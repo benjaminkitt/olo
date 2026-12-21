@@ -21,7 +21,7 @@ use std::time::Duration;
 use olo_armada_proto::{AuthLevel, QUIC_ALPN, RpcEnvelope, RpcReply, UserIdentity, new_id};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
-use crate::server::{unix_rpc_at, unix_subscribe_push};
+use crate::server::unix_rpc_at;
 
 /// Run the CNSA 2.0 QUIC bridge over stdout handshake -> UDP QUIC -> local `olo-armadad`.
 ///
@@ -113,7 +113,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
             let sock = sock_path.clone();
             let ident = identity.clone();
             tokio::spawn(async move {
-                let mut reader = BufReader::new(recv);
+                let mut reader = BufReader::with_capacity(64 * 1024, recv);
                 let mut header = String::new();
                 // (Who is asking, said at once and in a line of a header's length: before the
                 // token was checked, a line that never ended grew the bridge with what came.)
@@ -145,14 +145,15 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                         if daemon.write_all(format!("{} {writer}\n", olo_armada_proto::keys::KEYS_HEADER).as_bytes()).await.is_err() {
                             return;
                         }
-                        let (mut from_daemon, mut to_daemon) = daemon.into_split();
+                        let (from_daemon, mut to_daemon) = daemon.into_split();
                         let mut from_app = reader;
+                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
                         let inward = async {
-                            let _ = tokio::io::copy(&mut from_app, &mut to_daemon).await;
+                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
                             let _ = to_daemon.shutdown().await;
                         };
                         let outward = async {
-                            let _ = tokio::io::copy(&mut from_daemon, &mut send).await;
+                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
                             let _ = send.finish();
                         };
                         tokio::join!(inward, outward);
@@ -198,14 +199,15 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let _ = send.finish();
                             return;
                         }
-                        let (mut from_daemon, mut to_daemon) = daemon.into_split();
+                        let (from_daemon, mut to_daemon) = daemon.into_split();
                         let mut from_app = reader;
+                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
                         let inward = async {
-                            let _ = tokio::io::copy(&mut from_app, &mut to_daemon).await;
+                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
                             let _ = to_daemon.shutdown().await;
                         };
                         let outward = async {
-                            let _ = tokio::io::copy(&mut from_daemon, &mut send).await;
+                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
                             let _ = send.finish();
                         };
                         tokio::join!(inward, outward);
@@ -229,14 +231,15 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let _ = send.finish();
                             return;
                         }
-                        let (mut from_daemon, mut to_daemon) = daemon.into_split();
+                        let (from_daemon, mut to_daemon) = daemon.into_split();
                         let mut from_app = reader;
+                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
                         let inward = async {
-                            let _ = tokio::io::copy(&mut from_app, &mut to_daemon).await;
+                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
                             let _ = to_daemon.shutdown().await;
                         };
                         let outward = async {
-                            let _ = tokio::io::copy(&mut from_daemon, &mut send).await;
+                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
                             let _ = send.finish();
                         };
                         tokio::join!(inward, outward);
@@ -271,35 +274,49 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let _ = send.finish();
                             return;
                         }
-                        let (mut from_daemon, mut to_daemon) = daemon.into_split();
+                        let (from_daemon, mut to_daemon) = daemon.into_split();
                         let mut from_app = reader;
+                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
                         let inward = async {
-                            let _ = tokio::io::copy(&mut from_app, &mut to_daemon).await;
+                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
                             let _ = to_daemon.shutdown().await;
                         };
                         let outward = async {
-                            let _ = tokio::io::copy(&mut from_daemon, &mut send).await;
+                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
                             let _ = send.finish();
                         };
                         tokio::join!(inward, outward);
                         return;
                     }
                     if mode == "PUSH" {
-                        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(128);
-                        std::thread::spawn(move || {
-                            if let Ok(iter) = unix_subscribe_push(&sock) {
-                                for push in iter {
-                                    if let Ok(j) = serde_json::to_string(&push)
-                                        && tx.try_send(j).is_err()
-                                    {
-                                        // Drop slow push client rather than growing memory unboundedly.
-                                        break;
+                        // Raw JSON-line forwarding from daemon SUBSCRIBE_PUSH without parsing
+                        // and re-serializing every ServerPush; bounded queue drops slow clients.
+                        let Ok(mut daemon) = tokio::net::UnixStream::connect(&sock).await else {
+                            let _ = send.finish();
+                            return;
+                        };
+                        if daemon.write_all(b"SUBSCRIBE_PUSH\n").await.is_err() {
+                            let _ = send.finish();
+                            return;
+                        }
+                        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(128);
+                        tokio::spawn(async move {
+                            let mut daemon_r = BufReader::with_capacity(64 * 1024, daemon);
+                            let mut buf = Vec::new();
+                            loop {
+                                buf.clear();
+                                match daemon_r.read_until(b'\n', &mut buf).await {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) => {
+                                        if tx.try_send(std::mem::take(&mut buf)).is_err() {
+                                            break;
+                                        }
                                     }
                                 }
                             }
                         });
-                        while let Some(j) = rx.recv().await {
-                            if send.write_all(format!("{j}\n").as_bytes()).await.is_err() {
+                        while let Some(raw) = rx.recv().await {
+                            if send.write_all(&raw).await.is_err() {
                                 break;
                             }
                         }
@@ -311,25 +328,78 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                     return;
                 }
 
+                // Persistent BRIDGE_RPC connection per QUIC RPC stream: one UnixStream connect,
+                // zero per-RPC thread spawns or double JSON parse/serialize. Probe idle sockets
+                // before writing so hot-upgrades reconnect cleanly without ever replaying an RPC
+                // already written to a live socket; fall back only when an older daemon replies
+                // invalid_json to the BRIDGE_RPC handshake.
+                let ident_json = match serde_json::to_string(&ident) {
+                    Ok(j) => j,
+                    Err(_) => {
+                        let _ = send.finish();
+                        return;
+                    }
+                };
+                let mut persistent: Option<(BufReader<tokio::net::unix::OwnedReadHalf>, tokio::net::unix::OwnedWriteHalf)> = None;
+                let mut bridge_supported: Option<bool> = None;
                 let mut line = String::new();
                 while bounded_line(&mut reader, olo_armada_core::endpoints::MAX_REQUEST_LINE as u64, &mut line).await.is_some() {
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
-                        let reply = match serde_json::from_str::<RpcEnvelope>(trimmed) {
-                            Ok(mut env) => {
-                                // Stamp daemon-verified user identity onto every RPC!
-                                env.caller.user = Some(ident.clone());
-                                let s = sock.clone();
-                                // (The level of the wire the app reads, passed on as it said it.)
-                                let wire = olo_armada_proto::wire_of(trimmed);
-                                tokio::task::spawn_blocking(move || unix_rpc_at(&s, &env, wire)).await.unwrap_or_else(|e| Err(e.to_string())).unwrap_or_else(|e| RpcReply::err(0, "daemon_unreachable", e))
+                        if !trimmed.starts_with('{') {
+                            let reply = RpcReply::err(0, "invalid_json", "malformed RPC envelope: expected JSON object");
+                            if let Ok(mut out) = serde_json::to_string(&reply) {
+                                out.push('\n');
+                                if send.write_all(out.as_bytes()).await.is_err() {
+                                    break;
+                                }
                             }
-                            Err(e) => RpcReply::err(0, "invalid_json", e.to_string()),
-                        };
-                        if let Ok(out) = serde_json::to_string(&reply)
-                            && send.write_all(format!("{out}\n").as_bytes()).await.is_err()
-                        {
-                            break;
+                            line.clear();
+                            continue;
+                        }
+                        let mut handled = false;
+                        if bridge_supported != Some(false) {
+                            let rpc_wait = olo_armada_proto::answered_within_line(trimmed);
+                            match quic_bridge_rpc_call(&sock, &ident_json, trimmed, &mut persistent, &mut bridge_supported, AUTH_WAIT, rpc_wait).await {
+                                QuicBridgeCall::Reply(ans) => {
+                                    if send.write_all(&ans).await.is_err() {
+                                        break;
+                                    }
+                                    handled = true;
+                                }
+                                QuicBridgeCall::Unreachable(err) => {
+                                    let id = serde_json::from_str::<serde_json::Value>(trimmed).ok().and_then(|v| v["id"].as_u64()).unwrap_or(0);
+                                    let reply = RpcReply::err(id, "daemon_unreachable", err);
+                                    if let Ok(mut out) = serde_json::to_string(&reply) {
+                                        out.push('\n');
+                                        if send.write_all(out.as_bytes()).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    handled = true;
+                                }
+                                QuicBridgeCall::Fallback => {}
+                            }
+                        }
+                        if !handled {
+                            let reply = match RpcEnvelope::from_line(trimmed) {
+                                Ok((mut env, wire)) => {
+                                    // Stamp daemon-verified user identity onto every RPC!
+                                    env.caller.user = Some(ident.clone());
+                                    let s = sock.clone();
+                                    tokio::task::spawn_blocking(move || unix_rpc_at(&s, &env, wire))
+                                        .await
+                                        .unwrap_or_else(|e| Err(e.to_string()))
+                                        .unwrap_or_else(|e| RpcReply::err(0, "daemon_unreachable", e))
+                                }
+                                Err(e) => RpcReply::err(0, "invalid_json", e.to_string()),
+                            };
+                            if let Ok(mut out) = serde_json::to_string(&reply) {
+                                out.push('\n');
+                                if send.write_all(out.as_bytes()).await.is_err() {
+                                    break;
+                                }
+                            }
                         }
                     }
                     line.clear();
@@ -344,6 +414,91 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
 /// The longest header a stream may begin with, and how long it has to say it.
 const MAX_HEADER: u64 = 4096;
 const AUTH_WAIT: Duration = Duration::from_secs(10);
+
+type QuicPersistent = (BufReader<tokio::net::unix::OwnedReadHalf>, tokio::net::unix::OwnedWriteHalf);
+
+enum QuicBridgeCall {
+    Reply(Vec<u8>),
+    Fallback,
+    Unreachable(String),
+}
+
+async fn quic_bridge_rpc_call(
+    sock: &std::path::Path,
+    ident_json: &str,
+    trimmed: &str,
+    persistent: &mut Option<QuicPersistent>,
+    bridge_supported: &mut Option<bool>,
+    handshake_wait: Duration,
+    rpc_wait: Duration,
+) -> QuicBridgeCall {
+    use std::os::unix::io::AsRawFd as _;
+    if let Some((br, _)) = persistent.as_ref()
+        && !crate::stdio_bridge::unix_stream_alive(br.get_ref().as_ref().as_raw_fd(), br.buffer().len())
+    {
+        *persistent = None;
+    }
+    if persistent.is_none() {
+        let hs_res = tokio::time::timeout(handshake_wait, async {
+            let mut stream = tokio::net::UnixStream::connect(sock).await.map_err(|e| format!("{}: {e}", sock.display()))?;
+            let hs = format!("{} {ident_json}\n", olo_armada_proto::bridge::BRIDGE_RPC_HEADER);
+            stream.write_all(hs.as_bytes()).await.map_err(|_| "bridge handshake write failed".to_owned())?;
+            let (r, w) = stream.into_split();
+            let mut br = BufReader::with_capacity(64 * 1024, r);
+            let mut ack = String::new();
+            let n = br.read_line(&mut ack).await.map_err(|e| e.to_string())?;
+            Ok::<_, String>((n, ack, br, w))
+        })
+        .await;
+        match hs_res {
+            Ok(Ok((n, ack, br, w))) => match crate::stdio_bridge::classify_bridge_ack(n, &ack) {
+                crate::stdio_bridge::BridgeOpen::Ready(()) => {
+                    *bridge_supported = Some(true);
+                    *persistent = Some((br, w));
+                }
+                crate::stdio_bridge::BridgeOpen::Unsupported => {
+                    *bridge_supported = Some(false);
+                    return QuicBridgeCall::Fallback;
+                }
+                crate::stdio_bridge::BridgeOpen::Transient(msg) => {
+                    return QuicBridgeCall::Unreachable(msg);
+                }
+            },
+            Ok(Err(msg)) => return QuicBridgeCall::Unreachable(msg),
+            Err(_) => return QuicBridgeCall::Unreachable("bridge handshake timed out".into()),
+        }
+    }
+    let Some((br, w)) = persistent.as_mut() else {
+        return QuicBridgeCall::Unreachable("daemon unreachable".into());
+    };
+    let io_res = tokio::time::timeout(rpc_wait, async {
+        w.write_all(trimmed.as_bytes()).await?;
+        w.write_all(b"\n").await?;
+        let mut ans = Vec::new();
+        let n = br.read_until(b'\n', &mut ans).await?;
+        Ok::<_, std::io::Error>((n, ans))
+    })
+    .await;
+    match io_res {
+        Ok(Ok((n, ans))) if n > 0 && ans.ends_with(b"\n") => QuicBridgeCall::Reply(ans),
+        Ok(Ok((n, _))) if n > 0 => {
+            *persistent = None;
+            QuicBridgeCall::Unreachable("daemon closed connection mid-reply".into())
+        }
+        Ok(Ok(_)) => {
+            *persistent = None;
+            QuicBridgeCall::Unreachable("daemon closed connection".into())
+        }
+        Ok(Err(e)) => {
+            *persistent = None;
+            QuicBridgeCall::Unreachable(e.to_string())
+        }
+        Err(_) => {
+            *persistent = None;
+            QuicBridgeCall::Unreachable("daemon reply timed out".into())
+        }
+    }
+}
 
 /// The next line of `reader` into `out`, of at most `max` bytes with its end: None at the
 /// end, on an error, or where it is longer.
@@ -366,6 +521,98 @@ fn build_quic_server_config(cert: &olo_pqc::tls::MlDsa87Cert) -> Result<quinn::S
     let mut transport = quinn::TransportConfig::default();
     transport.max_idle_timeout(Some(Duration::from_secs(60).try_into().unwrap()));
     transport.keep_alive_interval(Some(Duration::from_secs(15)));
+    // Larger stream and connection receive windows sustain throughput over high-BDP WAN links.
+    transport.stream_receive_window(quinn::VarInt::from_u32(8 * 1024 * 1024));
+    transport.receive_window(quinn::VarInt::from_u32(32 * 1024 * 1024));
     server_cfg.transport_config(Arc::new(transport));
     Ok(server_cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead as _, Write as _};
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn quic_bridge_rpc_call_enforces_handshake_timeout_rpc_timeout_and_truncated_eof() {
+        use std::os::fd::AsRawFd as _;
+        let dir = tempfile::Builder::new().prefix("q").rand_bytes(4).tempdir_in(std::env::temp_dir()).unwrap();
+        let dir_fd = std::fs::File::open(dir.path()).unwrap();
+        // Use /proc/self/fd/<fd>/d.sock so sun_path stays ~23 ASCII bytes regardless of TMPDIR.
+        let sock = PathBuf::from(format!("/proc/self/fd/{}/d.sock", dir_fd.as_raw_fd()));
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let server = std::thread::spawn(move || {
+            // 1. Handshake stall.
+            let (conn1, _) = listener.accept().unwrap();
+            let mut r1 = std::io::BufReader::new(conn1.try_clone().unwrap());
+            let mut hs1 = String::new();
+            let _ = r1.read_line(&mut hs1);
+            let mut buf = [0u8; 1];
+            let _ = std::io::Read::read(&mut r1, &mut buf);
+            drop(r1);
+            drop(conn1);
+
+            // 2. Per-RPC trickling stall past the 120 ms deadline, finishing with a valid
+            //    newline-terminated reply so a missed timeout would yield Reply instead of
+            //    Unreachable.
+            let (mut conn2, _) = listener.accept().unwrap();
+            let mut r2 = std::io::BufReader::new(conn2.try_clone().unwrap());
+            let mut hs2 = String::new();
+            r2.read_line(&mut hs2).unwrap();
+            writeln!(conn2, "OK").unwrap();
+            let mut rpc2 = String::new();
+            r2.read_line(&mut rpc2).unwrap();
+            let valid_tail = r#""id":2,"ok":true,"data":{"kind":"ok"}}"#;
+            let mut ok = conn2.write_all(b"{").is_ok();
+            for _ in 0..15 {
+                if !ok {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                ok = conn2.write_all(b" ").is_ok();
+            }
+            if ok {
+                let _ = writeln!(conn2, "{valid_tail}");
+            }
+            drop(r2);
+            drop(conn2);
+
+            // 3. Truncated reply on EOF without trailing newline.
+            let (mut conn3, _) = listener.accept().unwrap();
+            let mut r3 = std::io::BufReader::new(conn3.try_clone().unwrap());
+            let mut hs3 = String::new();
+            r3.read_line(&mut hs3).unwrap();
+            writeln!(conn3, "OK").unwrap();
+            let mut rpc3 = String::new();
+            r3.read_line(&mut rpc3).unwrap();
+            conn3.write_all(br#"{"id":3,"ok":true"#).unwrap();
+            drop(r3);
+            drop(conn3);
+        });
+
+        let ident = r#"{"handle":"sam","email":"sam@example.org","display_name":"Sam","auth_level":{"verified_key":{"fingerprint":"SHA256:sam"}}}"#;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let mut persistent = None;
+            let mut supported = None;
+
+            let r1 = quic_bridge_rpc_call(&sock, ident, r#"{"id":1}"#, &mut persistent, &mut supported, Duration::from_millis(120), Duration::from_millis(120)).await;
+            assert!(matches!(r1, QuicBridgeCall::Unreachable(ref msg) if msg.contains("timed out")), "expected handshake timeout");
+            assert_eq!(supported, None, "handshake timeout must not permanently disable BRIDGE_RPC");
+            assert!(persistent.is_none());
+
+            let r2 = quic_bridge_rpc_call(&sock, ident, r#"{"id":2}"#, &mut persistent, &mut supported, Duration::from_secs(2), Duration::from_millis(120)).await;
+            assert!(matches!(r2, QuicBridgeCall::Unreachable(ref msg) if msg.contains("timed out")), "expected RPC reply timeout");
+            assert_eq!(supported, Some(true));
+            assert!(persistent.is_none());
+
+            let r3 = quic_bridge_rpc_call(&sock, ident, r#"{"id":3}"#, &mut persistent, &mut supported, Duration::from_secs(2), Duration::from_secs(2)).await;
+            assert!(matches!(r3, QuicBridgeCall::Unreachable(ref msg) if msg.contains("mid-reply")));
+            assert!(persistent.is_none());
+        });
+
+        server.join().unwrap();
+    }
 }

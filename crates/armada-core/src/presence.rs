@@ -7,7 +7,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::{BufReader, Write as _},
+    io::{BufReader, BufWriter, Write as _},
     os::unix::net::UnixStream,
     sync::{
         Arc,
@@ -18,7 +18,7 @@ use std::{
 };
 
 use olo_armada_proto::{
-    AuthLevel, PresenceEntry, ServerPush, UserIdentity, now_ms,
+    AuthLevel, PresenceEntry, ServerPush, UserIdentity, WIRE_LEVEL, now_ms,
     presence::{PLACE_NAME_MOST, PLACES_PUSHED_EVERY_MS, PersonHere, Place, PlaceTab, PresenceSays, PresenceVia, Presenting, SAYS_LINE_MOST, Showing},
 };
 use olo_sync::Mutex;
@@ -28,12 +28,15 @@ use olo_armada_proto::quick::{self, Notice};
 
 type Subs = crate::engine::PushSubs;
 
-// A terminal can repaint one short row at a time. Counting each as a full
-// push disconnected viewers after only a few kilobytes. Charge at least
-// 1 KiB per write and keep the old limit for all other pushes.
+// A terminal can repaint one short row at a time. Charging 1 KiB minimum
+// evicted scoped viewers after 4,097 tiny lines (~160 KiB of text). Charge
+// actual payload size with a 64-byte minimum per frame (matching compact
+// framing overhead) while keeping the 4 MiB total byte budget and a bounded
+// pointer slot cap so bursts cannot disconnect viewers or grow unboundedly.
 const SLOT: usize = 8 << 10;
 const BUDGET: usize = PUSH_QUEUE_CAP * SLOT;
-const SMALLEST: usize = 1 << 10;
+const SMALLEST: usize = 64;
+const PRESENCE_SLOTS: usize = 16_384;
 
 fn charge(push: &ServerPush, scoped: bool) -> usize {
     match push {
@@ -42,10 +45,46 @@ fn charge(push: &ServerPush, scoped: bool) -> usize {
     }
 }
 
+type WireSlot = Arc<std::sync::OnceLock<Option<Arc<str>>>>;
+type WireCache = Vec<((u32, bool), WireSlot)>;
+
+/// Shared push payload that serializes each `(wire_level, compact_pty)` JSON line at most
+/// once across all connected subscribers instead of cloning and re-serializing per client.
+pub(crate) struct WirePush {
+    pub(crate) push: ServerPush,
+    lines: Mutex<WireCache>,
+}
+
+impl WirePush {
+    pub(crate) fn new(push: ServerPush) -> Self {
+        Self { push, lines: Mutex::new(Vec::new()) }
+    }
+
+    pub(crate) fn line(&self, wire: u32, compact_pty: bool) -> Option<Arc<str>> {
+        let slot = {
+            let mut cache = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, existing)) = cache.iter().find(|(k, _)| *k == (wire, compact_pty)) {
+                existing.clone()
+            } else {
+                let created: WireSlot = Arc::new(std::sync::OnceLock::new());
+                cache.push(((wire, compact_pty), created.clone()));
+                created
+            }
+        };
+        slot.get_or_init(|| {
+            let mut json = if wire >= WIRE_LEVEL { self.push.to_json_line(compact_pty).ok()? } else { self.push.clone().for_wire(wire).to_json_line(compact_pty).ok()? };
+            json.push('\n');
+            Some(Arc::from(json))
+        })
+        .clone()
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum Sender {
     Plain(mpsc::SyncSender<ServerPush>),
-    Presence { tx: mpsc::SyncSender<Box<ServerPush>>, left: Arc<OutputQueue>, scoped: bool },
+    Wire(mpsc::SyncSender<Arc<WirePush>>),
+    Presence { tx: mpsc::SyncSender<Arc<WirePush>>, left: Arc<OutputQueue>, scoped: bool },
 }
 
 impl From<mpsc::SyncSender<ServerPush>> for Sender {
@@ -55,13 +94,14 @@ impl From<mpsc::SyncSender<ServerPush>> for Sender {
 }
 
 impl Sender {
-    pub(super) fn try_send(&self, push: ServerPush) -> Result<(), ()> {
+    pub(super) fn try_send(&self, push: &Arc<WirePush>) -> Result<(), ()> {
         match self {
-            Self::Plain(tx) => tx.try_send(push).map_err(|_| ()),
+            Self::Plain(tx) => tx.try_send(push.push.clone()).map_err(|_| ()),
+            Self::Wire(tx) => tx.try_send(push.clone()).map_err(|_| ()),
             Self::Presence { tx, left, scoped } => {
-                let cost = charge(&push, *scoped);
+                let cost = charge(&push.push, *scoped);
                 left.credit.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(cost)).map_err(|_| ())?;
-                tx.try_send(Box::new(push)).map_err(|_| {
+                tx.try_send(push.clone()).map_err(|_| {
                     left.release(cost);
                 })
             }
@@ -133,10 +173,11 @@ pub(crate) fn stalled_output() -> (OutputBudget, impl Fn(), impl FnOnce(), Arc<A
     let (tx, rx) = mpsc::sync_channel(2);
     let sender = Sender::Presence { tx, left: queue.clone(), scoped: true };
     let writer = Writer(queue.clone());
-    sender.try_send(ServerPush::SlotsChanged).unwrap();
+    let sample = Arc::new(WirePush::new(ServerPush::SlotsChanged));
+    sender.try_send(&sample).unwrap();
     let drain = move || {
-        queue.release(charge(&rx.try_recv().unwrap(), true));
-        sender.try_send(ServerPush::SlotsChanged).unwrap();
+        queue.release(charge(&rx.try_recv().unwrap().push, true));
+        sender.try_send(&sample).unwrap();
     };
     (budget, drain, move || drop(writer), count)
 }
@@ -250,11 +291,12 @@ impl People {
     /// full or closed are collected under the lock and evicted outside it.
     pub(crate) fn tell(&self, handle: &str, push: &ServerPush) -> bool {
         let (told, evict) = {
+            let wire = Arc::new(WirePush::new(push.clone()));
             let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
             let mut told = false;
             let mut evict = Vec::new();
             for (&id, conn) in reg.conns.iter().filter(|(_, c)| c.user.handle == handle) {
-                if conn.tx.try_send(push.clone()).is_ok() {
+                if conn.tx.try_send(&wire).is_ok() {
                     told = true;
                 } else {
                     evict.push(id);
@@ -316,7 +358,9 @@ impl People {
     }
 
     pub(super) fn quick_push(&self, conn: u64, notice: Notice) {
-        if let Some(tx) = self.quick_sender(conn) && tx.try_send(ServerPush::Quick(notice)).is_err() {
+        if let Some(tx) = self.quick_sender(conn)
+            && tx.try_send(&Arc::new(WirePush::new(ServerPush::Quick(notice)))).is_err()
+        {
             self.evict(&[conn]);
         }
     }
@@ -337,9 +381,10 @@ impl People {
 
     /// Sends `push` to channel `conn` alone: whether it took it.
     pub(crate) fn send_to(&self, conn: u64, push: ServerPush) -> bool {
+        let wire = Arc::new(WirePush::new(push));
         let ok = {
             let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
-            reg.conns.get(&conn).is_some_and(|c| c.tx.try_send(push).is_ok())
+            reg.conns.get(&conn).is_some_and(|c| c.tx.try_send(&wire).is_ok())
         };
         if !ok {
             self.evict(&[conn]);
@@ -349,11 +394,11 @@ impl People {
 
     /// Sends `push` to each channel in `conns` under one registry lock, returning those that
     /// were missing, closed, or full so the caller can evict them outside every lock.
-    pub(crate) fn send_to_many(&self, conns: &[u64], push: &ServerPush) -> Vec<u64> {
+    pub(crate) fn send_to_many(&self, conns: &[u64], push: &Arc<WirePush>) -> Vec<u64> {
         let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
         let mut failed = Vec::new();
         for &conn in conns {
-            let ok = reg.conns.get(&conn).is_some_and(|c| c.tx.try_send(push.clone()).is_ok());
+            let ok = reg.conns.get(&conn).is_some_and(|c| c.tx.try_send(push).is_ok());
             if !ok {
                 failed.push(conn);
             }
@@ -434,16 +479,7 @@ impl People {
     /// A channel of `user`'s opened (by `via`), replacing `replaces` where that is one of
     /// theirs: its number, told it first on `tx`; who is here pushed at once.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn join(
-        &self,
-        user: UserIdentity,
-        via: PresenceVia,
-        replaces: Option<u64>,
-        draws_pins: bool,
-        scoped_pty: bool,
-        tx: impl Into<Sender>,
-        socket: Option<Arc<UnixStream>>,
-    ) -> u64 {
+    pub(crate) fn join(&self, user: UserIdentity, via: PresenceVia, replaces: Option<u64>, draws_pins: bool, scoped_pty: bool, tx: impl Into<Sender>, socket: Option<Arc<UnixStream>>) -> u64 {
         let tx = tx.into();
         let (conn, evicted, extra_sockets) = {
             let mut reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
@@ -460,7 +496,7 @@ impl People {
                 replaced_sub = Some(old_conn.sub_id);
                 evicted.push(old_conn);
             }
-            let _ = tx.try_send(ServerPush::Present { conn });
+            let _ = tx.try_send(&Arc::new(WirePush::new(ServerPush::Present { conn })));
             let sub_id = crate::engine::push_sub_id();
             {
                 let mut subs = self.shared.subs.lock().unwrap_or_else(|e| e.into_inner());
@@ -574,11 +610,12 @@ fn push_now(shared: &Shared, reg: &mut Registry) -> (Vec<Conn>, Vec<Arc<UnixStre
     let mut evict_ids = Vec::new();
     let mut extra_sockets = Vec::new();
     // (With the registry still held: two changes are pushed in the order they were made.)
+    let wire = Arc::new(WirePush::new(ServerPush::PresenceUpdated(list)));
     {
         let mut subs = shared.subs.lock().unwrap_or_else(|e| e.into_inner());
         subs.retain(|sub| {
             let super::PushSink::Stream(tx) = &sub.tx else { return true };
-            if tx.try_send(ServerPush::PresenceUpdated(list.clone())).is_ok() {
+            if tx.try_send(&wire).is_ok() {
                 true
             } else {
                 if let Some(conn) = sub.present {
@@ -676,7 +713,7 @@ impl ArmadaEngine {
         let shutdown_sock = out.try_clone().ok().map(Arc::new);
         // Reserve pointers only. Even a quiet viewer used to reserve room for
         // 512 copies of the largest ServerPush variant.
-        let (tx, rx) = mpsc::sync_channel(BUDGET / SMALLEST);
+        let (tx, rx) = mpsc::sync_channel(PRESENCE_SLOTS);
         let left = OutputQueue::new();
         let tx = Sender::Presence { tx, left: left.clone(), scoped: presenting.scoped_pty };
         let draws_pins = presenting.draws.iter().any(|d| d == olo_armada_proto::presence::DRAWS_PIN);
@@ -688,17 +725,12 @@ impl ArmadaEngine {
         }
         self.ports_join(conn, handle, presenting.ports, presenting.via.unwrap_or_default());
         // (Pushes on a thread of their own, as they come; this one reads what the app says.)
+        // Buffer writes and flush once the channel drains so bursts batch syscalls while
+        // preserving every sequence number in order and adding zero latency when idle.
         let budget = Writer(left);
+        let wire = presenting.wire;
         let wrote = std::thread::Builder::new().name("armada-present".into()).spawn(move || {
-            let mut writer = writer;
-            while let Ok(push) = rx.recv() {
-                budget.0.release(charge(&push, scoped_pty));
-                let Ok(json) = push.for_wire(presenting.wire).to_json_line(scoped_pty) else { continue };
-                if writer.write_all(format!("{json}\n").as_bytes()).is_err() {
-                    break;
-                }
-            }
-            let _ = writer.shutdown(std::net::Shutdown::Both);
+            drain_present_writer(rx, writer, wire, scoped_pty, budget);
         });
         if wrote.is_ok() {
             while let Some(line) = crate::endpoints::read_line_bounded(&mut reader, SAYS_LINE_MOST) {
@@ -737,14 +769,46 @@ impl ArmadaEngine {
     /// `place` as kept: a tree the daemon doesn't have, or an agent not in it, as none; an
     /// agent only on the Agent tab; typing only to an agent.
     fn known_place(&self, place: Place) -> Place {
-        let tree_id = bounded(place.tree_id).filter(|t| self.db.get_tree(t).is_ok());
+        let tree_id = bounded(place.tree_id).filter(|t| self.db.has_tree(t).unwrap_or(false));
         let agent = match (&tree_id, place.tab) {
-            (Some(tree), Some(PlaceTab::Agent)) => bounded(place.agent).filter(|h| self.db.get_agent(tree, h).is_ok()),
+            (Some(tree), Some(PlaceTab::Agent)) => bounded(place.agent).filter(|h| self.db.has_agent(tree, h).unwrap_or(false)),
             _ => None,
         };
         let typing = place.typing.filter(|_| agent.is_some());
         Place { tab: place.tab.filter(|_| tree_id.is_some()), unlocked: place.unlocked && agent.is_some(), tree_id, agent, typing }
     }
+}
+
+/// Drain push messages into a 64 KiB `BufWriter`, flushing once each burst empties and
+/// unconditionally shutting down the underlying Unix socket on exit even after a flush error.
+fn drain_present_writer(rx: mpsc::Receiver<Arc<WirePush>>, out: UnixStream, wire: u32, scoped_pty: bool, budget: Writer) {
+    let mut writer = BufWriter::with_capacity(64 * 1024, out);
+    while let Ok(first) = rx.recv() {
+        let mut current = first;
+        let mut write_failed = false;
+        loop {
+            budget.0.release(charge(&current.push, scoped_pty));
+            if let Some(line) = current.line(wire, scoped_pty)
+                && writer.write_all(line.as_bytes()).is_err()
+            {
+                write_failed = true;
+                break;
+            }
+            match rx.try_recv() {
+                Ok(next) => current = next,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let _ = writer.flush();
+                    write_failed = true;
+                    break;
+                }
+            }
+        }
+        if write_failed || writer.flush().is_err() {
+            break;
+        }
+    }
+    let _ = writer.get_ref().shutdown(std::net::Shutdown::Both);
 }
 
 #[cfg(test)]
@@ -771,5 +835,66 @@ mod tests {
         assert_eq!(here.len(), 1, "one person");
         assert!(here[0].places.iter().any(|p| p.conn == other_app), "the other app was put out: {here:?}");
         assert_eq!(here[0].places.len(), 2);
+    }
+
+    #[test]
+    fn scoped_presence_survives_5000_tiny_pty_chunks_and_caches_wire_push_lines() {
+        let (tx, _rx) = mpsc::sync_channel(PRESENCE_SLOTS);
+        let left = OutputQueue::new();
+        let sender = Sender::Presence { tx, left, scoped: true };
+        for seq in 1..=5000u64 {
+            let wp = Arc::new(WirePush::new(ServerPush::PtyOutput { tree_id: "site".into(), handle: "worker".into(), bytes: vec![b'x'; 40], pty_id: Some("p1".into()), seq: Some(seq) }));
+            assert!(sender.try_send(&wp).is_ok(), "scoped presence evicted early at chunk {seq}");
+        }
+
+        // WirePush caches serialized JSON lines per (wire, compact_pty), sharing one
+        // encode across concurrent subscriber threads.
+        let wp = Arc::new(WirePush::new(ServerPush::SlotsChanged));
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let wp = wp.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    wp.line(WIRE_LEVEL, true).expect("cached line")
+                })
+            })
+            .collect();
+        let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        for line in &results[1..] {
+            assert!(Arc::ptr_eq(&results[0], line), "WirePush should reuse the same Arc<str> across concurrent readers");
+        }
+    }
+
+    #[test]
+    fn buffered_writer_get_ref_shutdown_wakes_peer_even_when_flush_fails() {
+        use std::io::Read as _;
+        let (a, b) = UnixStream::pair().unwrap();
+        // Keep `b`'s write half open while closing its read half so flushing buffered
+        // pushes on `a` hits EPIPE. A reader blocked on a clone of `a` can only wake
+        // with Ok(0) if production teardown calls `writer.get_ref().shutdown(Both)`
+        // despite the flush failure.
+        let mut a_reader = a.try_clone().unwrap();
+        a_reader.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        b.shutdown(std::net::Shutdown::Read).unwrap();
+        let reader_thread = std::thread::spawn(move || {
+            let mut buf = [0u8; 8];
+            a_reader.read(&mut buf)
+        });
+
+        let (tx, rx) = mpsc::sync_channel(8);
+        let left = OutputQueue::new();
+        let wp = Arc::new(WirePush::new(ServerPush::SlotsChanged));
+        let sender = Sender::Presence { tx, left: left.clone(), scoped: true };
+        assert!(sender.try_send(&wp).is_ok());
+        drop(sender);
+
+        drain_present_writer(rx, a, WIRE_LEVEL, true, Writer(left));
+        // `b` is still alive with its write half open; `a_reader` only sees EOF because
+        // `drain_present_writer` shut down `a`'s read half unconditionally.
+        let n = reader_thread.join().unwrap().expect("reader on a must wake with EOF rather than timing out");
+        assert_eq!(n, 0);
+        drop(b);
     }
 }

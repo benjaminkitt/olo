@@ -156,6 +156,34 @@ pub struct AgentRunScreens<'a> {
     pub handle: &'a str,
 }
 
+/// How long a per-agent `list_for` cache entry stays valid when directory stamps are unchanged.
+const LISTED_FOR_AGENT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DirStamp {
+    entries: Vec<(std::ffi::OsString, u64)>,
+}
+
+fn dir_stamp(dir: &Path) -> DirStamp {
+    let mtime = |p: &Path| std::fs::metadata(p).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+    let mut entries = vec![(std::ffi::OsString::new(), mtime(dir))];
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let path = e.path();
+            let mut ts = mtime(&path);
+            if path.is_dir() {
+                ts = ts.max(mtime(&path.join("screen.json")));
+            }
+            entries.push((name, ts));
+        }
+    }
+    entries.sort();
+    DirStamp { entries }
+}
+
+type AgentScreenCacheEntry = (Instant, DirStamp, DirStamp, Vec<RemoteScreenInfo>);
+
 pub struct ScreenManager {
     db: Arc<Db>,
     /// Where Olo is on this host, for its screens.
@@ -163,6 +191,9 @@ pub struct ScreenManager {
     /// The runtime folder the host's screens are kept in ([`runtime_dir`]).
     runtime: PathBuf,
     listed: Mutex<Option<(Instant, Vec<RemoteScreenInfo>)>>,
+    /// Per-run `list_for` cache keyed by `(run_dir, screens_state_dir)`, validated by
+    /// lightweight directory mtime stamps and cleared on mutations or inotify events.
+    listed_for: Mutex<std::collections::HashMap<(PathBuf, PathBuf), AgentScreenCacheEntry>>,
     /// What the installed `olo-screen` supports, cached by `(len, modified)`.
     tool_caps: Mutex<Option<((u64, std::time::SystemTime), ToolCaps)>>,
 }
@@ -338,7 +369,7 @@ impl ScreenManager {
     /// The host's screens, kept in runtime folder `runtime` (the account's: [`runtime_dir`]).
     pub fn new(db: Arc<Db>, home_dir: &Path, runtime: PathBuf) -> Self {
         let prefix = desktop_prefix(home_dir);
-        Self { db, prefix, runtime, listed: Mutex::new(None), tool_caps: Mutex::new(None) }
+        Self { db, prefix, runtime, listed: Mutex::new(None), listed_for: Mutex::new(std::collections::HashMap::new()), tool_caps: Mutex::new(None) }
     }
 
     fn program(&self) -> PathBuf {
@@ -362,7 +393,14 @@ impl ScreenManager {
     /// Drop cached listings and capability probes (for example after an Agent Screens update).
     pub fn invalidate_caches(&self) {
         *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.listed_for.lock().unwrap_or_else(|e| e.into_inner()).clear();
         *self.tool_caps.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Drop cached screen listings (without re-reading the `olo-screen` binary for caps).
+    pub fn invalidate_listings(&self) {
+        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.listed_for.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// Plain-words refusal when an installed `olo-screen` predates per-agent screen
@@ -526,9 +564,20 @@ impl ScreenManager {
             return Vec::new();
         }
         let Some(run_name) = ctx.run.file_name().map(|n| n.to_string_lossy().into_owned()) else { return Vec::new() };
+        let key = (ctx.run.to_path_buf(), ctx.screens_state.to_path_buf());
+        let rt_stamp = dir_stamp(&ctx.run.join("olo-screens"));
+        let st_stamp = dir_stamp(ctx.screens_state);
+        if let Some((at, prev_rt, prev_st, cached)) = self.listed_for.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
+            && at.elapsed() < LISTED_FOR_AGENT
+            && *prev_rt == rt_stamp
+            && *prev_st == st_stamp
+        {
+            return cached.clone();
+        }
         let Ok(out) = self.run_for(ctx, &["list"], None) else { return Vec::new() };
         let said: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_default();
-        said.iter()
+        let rows: Vec<RemoteScreenInfo> = said
+            .iter()
             .filter_map(|s| {
                 let mut info = listed_screen(s)?;
                 info.screen_id = format!("{}@{run_name}", info.screen_id);
@@ -537,7 +586,13 @@ impl ScreenManager {
                 info.screens_state = Some(ctx.screens_state.to_string_lossy().into_owned());
                 Some(info)
             })
-            .collect()
+            .collect();
+        let mut cache = self.listed_for.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() > 256 {
+            cache.retain(|_, (at, ..)| at.elapsed() < LISTED_FOR_AGENT);
+        }
+        cache.insert(key, (Instant::now(), rt_stamp, st_stamp, rows.clone()));
+        rows
     }
 
     /// A screen started for an agent, in its run (`ctx`), and a program run on it if one
@@ -554,11 +609,14 @@ impl ScreenManager {
             args.extend(command.iter().map(String::as_str));
             self.run_for(ctx, &args, None)?;
         }
+        self.invalidate_listings();
         Ok(name)
     }
 
     pub fn stop_for(&self, ctx: &AgentRunScreens<'_>, name: &str) -> Result<(), String> {
-        self.run_for(ctx, &["stop", name], None).map(|_| ())
+        let res = self.run_for(ctx, &["stop", name], None).map(|_| ());
+        self.invalidate_listings();
+        res
     }
 
     pub fn get(&self, screen_id: &str) -> Option<RemoteScreenInfo> {

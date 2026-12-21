@@ -258,8 +258,13 @@ impl ArmadaEngine {
     /// `change`; kept again where it says it changed what is kept.
     fn with_count<T>(&self, key: &(String, String), change: impl FnOnce(&mut Count) -> (T, bool)) -> T {
         let mut all = self.keep_going.lock().unwrap_or_else(|e| e.into_inner());
-        let count =
-            all.entry(key.clone()).or_insert_with(|| self.db.get_meta(&format!("{META}{}/{}", key.0, key.1)).ok().flatten().and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default());
+        let count = all.entry(key.clone()).or_insert_with(|| {
+            let meta_key = format!("{META}{}/{}", key.0, key.1);
+            if !self.db.has_keep_going_key(&meta_key) {
+                return Count::default();
+            }
+            self.db.get_meta(&meta_key).ok().flatten().and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+        });
         let (out, keep) = change(count);
         if keep {
             let kept = serde_json::to_string(count).ok();
@@ -299,6 +304,12 @@ impl ArmadaEngine {
     /// Keep It Going turned on again for `key`'s agent: counted from nothing.
     pub(super) fn keep_going_again(&self, key: &(String, String)) {
         self.with_count(key, |c| ((), std::mem::take(c) != Count::default()));
+    }
+
+    /// Removes in-memory and stored Keep It Going counters when an agent is pruned.
+    pub(super) fn forget_keep_going(&self, tree: &str, handle: &str) {
+        self.keep_going.lock().unwrap_or_else(|e| e.into_inner()).remove(&(tree.to_owned(), handle.to_owned()));
+        let _ = self.db.set_meta(&format!("{META}{tree}/{handle}"), None);
     }
 
     /// Keep It Going's rest for `ag`, as its view says it: said this many times in a row

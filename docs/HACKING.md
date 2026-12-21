@@ -57163,3 +57163,77 @@ The macOS client has not been built since the app took on the shared
 screen pane, which is Linux's own (`pidfd`, `/proc`): it is to be gated
 there before a release says it has one (TODO, AF-REAL; GitHub Actions
 was disabled and its workflow removed on 2026-12-18).
+
+### Daemon hot paths, SQLite reader pool, and remote bridge wire
+
+- Persistent bridge RPC (`BRIDGE_RPC <UserIdentity>`): Both `stdio_bridge`
+  and `quic_server` open one persistent Unix stream per RPC channel to the
+  daemon's operator socket (`endpoints::serve_peoples_with_bridge`), send
+  `BRIDGE_RPC <UserIdentity>\n` on the very first line, wait for `OK\n`,
+  and relay raw JSON lines without double parsing or per-request socket
+  connects. The daemon accepts `BRIDGE_RPC` only on the first line of the
+  operator socket when `Principal::Operator`, `may_bridge`
+  (`Whose::Other`), and `peer_of_mine` all hold, rejects `LocalPeer`,
+  validates `VerifiedKey` fingerprints (non-empty, at most 256 bytes, no
+  control characters) and `ClaimedHandle` consistency, marks the ask idle
+  immediately so quiet persistent bridges do not block hot-upgrades,
+  blocks any later protocol-upgrade header, and overwrites `caller.user`
+  on every RPC envelope. Both bridges enforce absolute deadlines matching
+  `AUTH_WAIT` (10 s) for handshakes (including non-blocking Unix `connect`
+  in `stdio_bridge`) and `answered_within_line` (matching
+  `Request::answered_within`, including `Wait` and extended budgets) for
+  each RPC write and reply, and require a terminating `\n` on both
+  handshake and reply reads. Before writing a request to a persistent
+  socket, both bridges probe it with `recv(MSG_PEEK | MSG_DONTWAIT)` and
+  reconnect if the peer closed while idle (for example after a
+  hot-upgrade); once bytes are written to a live socket, a timeout, EOF,
+  or truncated partial reply drops the socket and returns
+  `daemon_unreachable` without replaying the RPC. An `invalid_json`
+  handshake reply from an older daemon falls back to legacy per-request
+  connections, while a transient handshake EOF or timeout does not disable
+  `BRIDGE_RPC`.
+- Wire level 5 (`COMPACT_BYTES_WIRE`): `RpcEnvelope::line_at` serializes
+  borrowed envelope fields directly without an intermediate
+  `serde_json::Value` allocation, and `RpcEnvelope::from_line` reads the
+  envelope and wire level in one pass. At wire level 5 or higher,
+  `Request::PtyInput::bytes` and `home_upload::Ask::Entry::path` accept
+  either compact base64 strings or legacy JSON byte arrays on decode so
+  mixed-version clients and daemons stay interoperable.
+- SQLite WAL reader pool and cache linearizability (`crates/armada-core/src/db.rs`):
+  `Db` keeps a 4-connection read-only WAL pool (`SQLITE_OPEN_READ_ONLY`,
+  `busy_timeout`, `query_only = ON`, `cache_size = -32000`,
+  `temp_store = MEMORY`, 64 MiB `mmap_size`) declared before `open_dbs::Open`
+  so test handles drop in order. `with_conn` forces reads onto the writer
+  connection in tests so SQLite progress and authorizer hooks remain
+  observable. `get_tree` reads the tree and its unpruned agents in one
+  `LEFT JOIN` query so WAL readers never observe torn snapshots across
+  concurrent manifest updates, and `unpin_inbox` wraps its unpin `UPDATE`
+  and reminder-copy `DELETE` in one immediate transaction. In-memory
+  lookup caches (`pinned_inbox`, `standing_approvals`,
+  `codex_filter_keys`, `keep_going_keys`, `agent_versions`,
+  `tree_version`, `inbox_gen`) are updated while still holding `Db::conn`
+  (strict lock order `Db::conn` then one leaf mutex) so concurrent writers
+  cannot reorder SQLite commits against cache updates. Steady-state
+  `PtyInput` and `HelmPreview::recheck` use these caches to run with zero
+  SQLite queries.
+- Live resource overlay, quiescent monitor ticks, and per-stream file
+  workers (`crates/armada-core/src/engine.rs`,
+  `crates/armada-core/src/home_files.rs`,
+  `crates/armada-pty/src/proc_stats.rs`): The monitor tracks live PTY
+  identities separately from `watch_memo` (so personal terminals and
+  retained exited PTYs never defeat the gate), samples `/proc` every 2.4 s
+  for live sessions via `ProcTable::read_light` (skipping `/proc/<pid>/cwd`
+  and `comm` allocations, fetching descendant PIDs lazily only when
+  needed), stores live `ResourceStats` in `ArmadaEngine::live_resources`
+  bound to `pty_id` (preventing stale predecessor samples or late scans
+  from leaking across stop and restart), and overlays them in
+  `ArmadaEngine::view_of` so idle ticks write zero SQLite rows. CPU
+  broadcasts use hysteresis (`cpu_should_publish`) to suppress idle jitter
+  while publishing real load ramps and returns to idle even on skipped
+  looks. `WatchMemo` captures pre-read PTY sequence, agent version, and
+  transcript metadata before scraping or calling `TurnRecord::read_on`,
+  and checks `TurnRecord::has_unread` for both Codex and Antigravity so
+  mid-look prompts or multi-chunk transcript growth are never delayed.
+  `home_files::session` runs listings on a per-stream lazy bounded worker
+  pool (at most 4 threads per stream) so slow listings on one stream never
+  block another and queued closures drop immediately on disconnect.

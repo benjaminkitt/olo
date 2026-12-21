@@ -33,10 +33,42 @@ pub struct Entry {
     /// Each selected root starts a new group. IDs are consecutive from zero.
     pub root: usize,
     /// The root's name and any descendant components joined with /. Raw Unix bytes.
-    /// The directory for an entry must precede it in the manifest.
+    /// The directory for an entry must precede it in the manifest. Accepts either a
+    /// base64 string (compact wire form) or a JSON array of byte integers (legacy form).
+    #[serde(deserialize_with = "deserialize_path_bytes")]
     pub path: Vec<u8>,
     #[serde(flatten)]
     pub kind: Kind,
+}
+
+fn deserialize_path_bytes<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Visitor;
+
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a base64 string or a byte array")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.decode(value).map_err(E::custom)
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            while let Some(b) = seq.next_element::<u8>()? {
+                out.push(b);
+            }
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_any(Visitor)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -55,6 +87,28 @@ pub enum Ask {
     EndManifest,
     Choice { choice: Choice },
     Digest { sha256: String },
+}
+
+impl Ask {
+    /// Serializes this upload frame as JSON. When `compact` is true (host wire level at least
+    /// `COMPACT_BYTES_WIRE`), `Ask::Entry::path` is encoded as base64 instead of a JSON integer
+    /// array, shrinking manifest frames by roughly half.
+    pub fn to_json_line(&self, compact: bool) -> Result<String, serde_json::Error> {
+        if compact && let Self::Entry(entry) = self {
+            use base64::Engine as _;
+
+            #[derive(Serialize)]
+            struct CompactEntry<'a> {
+                upload: &'static str,
+                root: usize,
+                path: String,
+                #[serde(flatten)]
+                kind: &'a Kind,
+            }
+            return serde_json::to_string(&CompactEntry { upload: "entry", root: entry.root, path: base64::engine::general_purpose::STANDARD.encode(&entry.path), kind: &entry.kind });
+        }
+        serde_json::to_string(self)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -114,5 +168,34 @@ impl Bounds {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_entry_path_dual_accepts_compact_base64_and_legacy_byte_array() {
+        let entry = Entry { root: 0, path: b"project/crates/armada-core/src/home_files.rs".to_vec(), kind: Kind::File { size: 2048, executable: 0 } };
+        let ask = Ask::Entry(entry.clone());
+        let compact = ask.to_json_line(true).expect("compact upload entry");
+        let legacy = ask.to_json_line(false).expect("legacy upload entry");
+        assert!(compact.len() < legacy.len(), "compact upload frame must be smaller ({} vs {})", compact.len(), legacy.len());
+
+        let compact_val: serde_json::Value = serde_json::from_str(&compact).unwrap();
+        assert!(compact_val["path"].is_string());
+        let legacy_val: serde_json::Value = serde_json::from_str(&legacy).unwrap();
+        assert!(legacy_val["path"].is_array());
+
+        let decoded_compact: Ask = serde_json::from_str(&compact).expect("decode compact");
+        let decoded_legacy: Ask = serde_json::from_str(&legacy).expect("decode legacy");
+        match (decoded_compact, decoded_legacy) {
+            (Ask::Entry(a), Ask::Entry(b)) => {
+                assert_eq!(a, entry);
+                assert_eq!(b, entry);
+            }
+            other => panic!("unexpected decoded upload frames: {other:?}"),
+        }
     }
 }

@@ -206,6 +206,10 @@ enum Hand {
     Held,
 }
 
+/// Last applied PTY dimensions: `(cols, rows, cell_px)` where `cell_px` is `None` for an
+/// adopted PTY until an explicit resize sets it.
+type PtySize = (u16, u16, Option<(u16, u16)>);
+
 /// One live PTY session with its own `GhosttyTerminal` and strictly ordered writer.
 pub struct PtySession {
     pub pty_id: String,
@@ -231,6 +235,7 @@ pub struct PtySession {
     /// A job's terminal's own (`crate::job`): none for an agent's or a person's terminal.
     pub job: Option<Arc<JobTerm>>,
     last_proc: Mutex<Option<(u64, Instant)>>,
+    key_encoder: Mutex<Option<KeyEncoder>>,
     subscribers: Arc<Mutex<Vec<mpsc::Sender<PtyEvent>>>>,
     /// Where a hand-over to the build that takes over stands: while it is under way nothing
     /// is typed, and the reader reads nothing (or, its screen in the middle of a sequence,
@@ -265,8 +270,9 @@ pub struct PtySession {
     /// What its program last copied (OSC 52), for a person's app to take: the newest only,
     /// for [`PTY_COPY_KEPT`], none once the program has ended.
     copy: Arc<Mutex<Option<Kept>>>,
-    /// The size last set: columns, rows, and a cell's width and height in pixels.
-    size: Mutex<(u16, u16, u16, u16)>,
+    /// The size last set: columns, rows, and a cell's width and height in pixels (unknown
+    /// for an adopted terminal until an explicit resize sets it).
+    size: Mutex<PtySize>,
     /// How long its program ran, from its start to its end, once it has ended: none for one
     /// adopted from the build before (whose start this one didn't see), or still running.
     /// (Measured where it ends, not where it is looked at: a busy look 6 s on took a shell
@@ -285,7 +291,7 @@ impl PtySession {
     /// Spawn a new PTY session and start its reader + ordered writer threads.
     pub fn spawn(tree_id: String, handle: String, cfg: &PtySpawnConfig, on_event: Option<mpsc::Sender<PtyEvent>>) -> Result<Arc<Self>, PtyError> {
         let pty = Arc::new(SpawnedPty::spawn(cfg)?);
-        Self::from_spawned(new_id(), cfg.run, cfg.personal, tree_id, handle, pty, cfg.cols, cfg.rows, (None, 0), on_event, None, cfg.job.clone(), Lifetime::default())
+        Self::from_spawned(new_id(), cfg.run, cfg.personal, tree_id, handle, pty, cfg.cols, cfg.rows, Some((8, 16)), (None, 0), on_event, None, cfg.job.clone(), Lifetime::default())
     }
 
     /// Adopt an inherited PTY across a `SIGURG` hot-upgrade.
@@ -309,6 +315,7 @@ impl PtySession {
             pty,
             entry.cols,
             entry.rows,
+            None,
             (screen, entry.seq),
             on_event,
             entry.ended,
@@ -329,6 +336,7 @@ impl PtySession {
         pty: Arc<SpawnedPty>,
         cols: u16,
         rows: u16,
+        cell_px: Option<(u16, u16)>,
         // (Its screen and the number of its last change, as the build before left them: its
         // changes are numbered on from there, so a terminal's numbers only rise, whichever
         // build tells them.)
@@ -486,10 +494,11 @@ impl PtySession {
                     use std::os::fd::FromRawFd;
                     std::fs::File::from_raw_fd(dup_fd)
                 };
-                let mut buf = [0u8; 16 * 1024];
+                let mut buf = vec![0u8; 64 * 1024];
                 // (A copy's number: from the time, so one of a terminal taken up by the next
                 // build of the daemon is never the number of one made before it.)
                 let mut copies = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
+                let mut last_read_done: Option<Instant> = None;
                 loop {
                     // Asleep until the program writes or ends. Each read is made, put on the
                     // screen and passed on with the hand-over's lock held, and none is made
@@ -511,7 +520,46 @@ impl PtySession {
                     }
                     match reader.read(&mut buf) {
                         Ok(0) => break,
-                        Ok(n) => {
+                        Ok(mut n) => {
+                            // Coalesce burst output before locking the terminal or assigning a
+                            // sequence number so `seq` stays strictly contiguous for TermSync.
+                            // Interactive reads (after >2 ms idle) only drain bytes already
+                            // queued in the kernel (`poll(0)`), adding zero latency. Sustained
+                            // bursts coalesce up to 64 KiB within a 2 ms window.
+                            let in_burst = last_read_done.is_some_and(|at| at.elapsed() < Duration::from_millis(2));
+                            let burst_start = Instant::now();
+                            while n < buf.len() && *handing == Hand::Reading && !reader_wishing.load(Ordering::Acquire) {
+                                let mut more = libc::pollfd { fd: dup_fd, events: libc::POLLIN, revents: 0 };
+                                // SAFETY: valid pollfd for dup_fd owned by reader.
+                                let ready = unsafe { libc::poll(&mut more, 1, 0) };
+                                if ready > 0 && (more.revents & libc::POLLIN) != 0 {
+                                    match reader.read(&mut buf[n..]) {
+                                        Ok(0) => break,
+                                        Ok(extra) => {
+                                            n += extra;
+                                            continue;
+                                        }
+                                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                                        Err(_) => break,
+                                    }
+                                }
+                                if !in_burst || burst_start.elapsed() >= Duration::from_millis(2) {
+                                    break;
+                                }
+                                // SAFETY: valid pollfd for dup_fd owned by reader.
+                                let waited = unsafe { libc::poll(&mut more, 1, 1) };
+                                if waited > 0 && (more.revents & libc::POLLIN) != 0 {
+                                    match reader.read(&mut buf[n..]) {
+                                        Ok(0) => break,
+                                        Ok(extra) => n += extra,
+                                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                                        Err(_) => break,
+                                    }
+                                } else {
+                                    break;
+                                }
+                            }
+                            last_read_done = Some(Instant::now());
                             let chunk = buf[..n].to_vec();
                             // (A job's: kept before anyone is shown it.)
                             if let Some(job) = &reader_job {
@@ -663,6 +711,7 @@ impl PtySession {
             exited,
             job,
             last_proc: Mutex::new(None),
+            key_encoder: Mutex::new(None),
             subscribers,
             handing_over,
             end_claimed: AtomicBool::new(false),
@@ -674,7 +723,7 @@ impl PtySession {
             input_seen: Mutex::new(Vec::new()),
             typist,
             copy,
-            size: Mutex::new((cols, rows, 0, 0)),
+            size: Mutex::new((cols, rows, cell_px)),
             lived,
             drawn,
             typed_drawn,
@@ -887,23 +936,28 @@ impl PtySession {
         if keys.is_empty() || !PtyKey::fits(keys, &bytes) || !keys.iter().all(|k| KeyEncoder::knows(&k.key)) {
             return (bytes, 0);
         }
-        let Some((mut encoder, flags)) = self.encoder() else { return (bytes, 0) };
-        if flags == 0 {
-            return (bytes, 0);
-        }
-        let mut out = Vec::with_capacity(bytes.len() + 8 * keys.len());
-        let mut from = 0;
-        for k in keys {
-            let (at, end) = (k.at as usize, k.at as usize + k.len as usize);
-            out.extend_from_slice(&bytes[from..at]);
-            match encode(&mut encoder, k) {
-                Some(said) => out.extend_from_slice(&said),
-                None => out.extend_from_slice(&bytes[at..end]),
+        let encoded = self.with_encoder(|encoder, flags| {
+            if flags == 0 {
+                return None;
             }
-            from = end;
+            let mut out = Vec::with_capacity(bytes.len() + 8 * keys.len());
+            let mut from = 0;
+            for k in keys {
+                let (at, end) = (k.at as usize, k.at as usize + k.len as usize);
+                out.extend_from_slice(&bytes[from..at]);
+                match encode(encoder, k) {
+                    Some(said) => out.extend_from_slice(&said),
+                    None => out.extend_from_slice(&bytes[at..end]),
+                }
+                from = end;
+            }
+            out.extend_from_slice(&bytes[from..]);
+            Some((out, flags))
+        });
+        match encoded.flatten() {
+            Some(pair) => pair,
+            None => (bytes, 0),
         }
-        out.extend_from_slice(&bytes[from..]);
-        (out, flags)
     }
 
     /// The bytes for `key` alone, as the program asked to be told it: the kitty keyboard
@@ -912,22 +966,33 @@ impl PtySession {
     /// for a key the encoder makes nothing of. (`oa key`'s keys with modifiers its table
     /// hasn't: `ctrl-enter`.)
     pub fn pressed(&self, key: &PtyKey) -> Option<Vec<u8>> {
-        let (mut encoder, flags) = self.encoder()?;
         if key.text.len() > olo_armada_proto::PTY_KEY_TEXT_MOST {
             return None;
         }
-        match flags {
-            0 => xterm_key(key).or_else(|| encode(&mut encoder, key)),
-            _ => encode(&mut encoder, key),
-        }
+        self.with_encoder(|encoder, flags| match flags {
+            0 => xterm_key(key).or_else(|| encode(encoder, key)),
+            _ => encode(encoder, key),
+        })?
     }
 
-    /// A key encoder set from this terminal as it stands, and its kitty keyboard flags.
-    fn encoder(&self) -> Option<(KeyEncoder, u8)> {
-        let mut encoder = KeyEncoder::new().ok()?;
-        let term = self.term.lock().ok()?;
-        let flags = encoder.set_from_terminal(&term).ok()?;
-        Some((encoder, flags))
+    /// Reuses a per-session `KeyEncoder` synchronized with the terminal's current modes,
+    /// avoiding FFI allocation and teardown on every keystroke.
+    fn with_encoder<R>(&self, f: impl FnOnce(&mut KeyEncoder, u8) -> R) -> Option<R> {
+        let mut slot = self.key_encoder.lock().ok()?;
+        let encoder = match slot.as_mut() {
+            Some(enc) => enc,
+            None => slot.insert(KeyEncoder::new().ok()?),
+        };
+        let flags = {
+            let term = self.term.lock().ok()?;
+            encoder.set_from_terminal(&term).ok()?
+        };
+        Some(f(encoder, flags))
+    }
+
+    /// Current monotonic screen output/resize sequence number.
+    pub fn seq(&self) -> u64 {
+        self.seq.load(Ordering::Acquire)
     }
 
     /// What its program copied as copy `id` ([`PtyEvent::Copied`]), where that is still
@@ -956,10 +1021,11 @@ impl PtySession {
     /// its line again under the person's typing left stray letters.)
     pub fn resize(&self, cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> io::Result<()> {
         let mut size = self.size.lock().unwrap_or_else(|e| e.into_inner());
-        let (cell_w, cell_h) = if cell_w == 0 || cell_h == 0 { (size.2, size.3) } else { (cell_w, cell_h) };
-        if *size == (cols, rows, cell_w, cell_h) {
+        let next_cell = if cell_w == 0 || cell_h == 0 { size.2 } else { Some((cell_w, cell_h)) };
+        if *size == (cols, rows, next_cell) {
             return Ok(());
         }
+        let (cell_w, cell_h) = next_cell.unwrap_or((8, 16));
         // (The screen first, numbered and passed on, then its program told, as a terminal
         // of its own does: a program that draws again at once for its new size is read
         // into a screen of that size. Told first, a quick repaint could be read into the
@@ -973,7 +1039,7 @@ impl PtySession {
             }
         }
         self.pty.resize(cols, rows, cell_w, cell_h)?;
-        *size = (cols, rows, cell_w, cell_h);
+        *size = (cols, rows, Some((cell_w, cell_h)));
         Ok(())
     }
 
@@ -1172,6 +1238,17 @@ impl PtySession {
             *g = Some((snap.total_ticks, procs.at));
         }
         (snap, stats)
+    }
+
+    /// Lightweight monitor resource sample: avoids reading `/proc/<pid>/cwd` and allocating
+    /// per-process command names.
+    pub fn sample_resources_light(&self, procs: &ProcTable) -> (bool, ResourceStats) {
+        let prev = self.last_proc.lock().ok().and_then(|g| *g).map(|(ticks, at)| (ticks, procs.at.saturating_duration_since(at).as_secs_f64()));
+        let (alive, total_ticks, stats) = procs.tree_resources(self.pid, prev);
+        if alive && let Ok(mut g) = self.last_proc.lock() {
+            *g = Some((total_ticks, procs.at));
+        }
+        (alive, stats)
     }
 
     /// Ends the run, all of it: `SIGTERM` to its init (which ends everything below it:
@@ -1623,7 +1700,7 @@ impl PtyManager {
     }
 
     fn register(&self, key: (String, String), cfg: &PtySpawnConfig, on_event: Option<mpsc::Sender<PtyEvent>>, pty: SpawnedPty, id: String, lifetime: Lifetime) -> Result<Arc<PtySession>, PtyError> {
-        let sess = PtySession::from_spawned(id, cfg.run, cfg.personal, key.0.clone(), key.1.clone(), Arc::new(pty), cfg.cols, cfg.rows, (None, 0), on_event, None, None, lifetime.clone())
+        let sess = PtySession::from_spawned(id, cfg.run, cfg.personal, key.0.clone(), key.1.clone(), Arc::new(pty), cfg.cols, cfg.rows, Some((8, 16)), (None, 0), on_event, None, None, lifetime.clone())
             .inspect_err(|_| lifetime.reader_done(false))?;
         let mut sessions = self.sessions.lock().unwrap();
         // (One started meanwhile: this one ended whole, its group with it, not kept.)
@@ -1698,6 +1775,7 @@ impl PtyManager {
             Arc::new(pty),
             cfg.cols,
             cfg.rows,
+            Some((8, 16)),
             (None, 0),
             on_event,
             None,
@@ -2600,5 +2678,50 @@ mod tests {
         sess.terminate(Duration::from_millis(300));
         assert!(text.contains("listed"), "the terminal didn't start:\n{text}");
         assert!(!text.lines().any(|l| l.trim() == format!("fd:{fd}")), "the terminal had the daemon's descriptor {fd}:\n{text}");
+    }
+
+    #[test]
+    fn adopted_pty_applies_first_explicit_8x16_resize_over_non_default_kernel_cell_pixels() {
+        use std::os::fd::AsRawFd as _;
+        let dir = std::env::temp_dir().join(format!("armada-adopt-px-{}", new_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg = PtySpawnConfig {
+            argv: vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+            cwd: dir.clone(),
+            cols: 80,
+            rows: 24,
+            env: BTreeMap::new(),
+            env_strip: Vec::new(),
+            allow_token_pool: false,
+            init: None,
+            supervise: None,
+            run: 0,
+            personal: false,
+            inherit: Default::default(),
+            job: None,
+            gate: None,
+        };
+        let mgr = PtyManager::new();
+        let orig = mgr.spawn("t1".into(), "px".into(), &cfg, None).expect("spawn pty");
+        // Set non-default 10x20 cell pixels before handoff.
+        orig.resize(80, 24, 10, 20).expect("set 10x20 pixels");
+        let mut entries = mgr.prepare_all_handoffs(&dir);
+        assert_eq!(entries.len(), 1);
+        entries[0].master_fd = unsafe { libc::dup(entries[0].master_fd) };
+        let adopted = unsafe { PtySession::adopt(&entries[0], None, None) }.expect("adopt pty");
+
+        // Zero cell size on same cols/rows is a no-op and preserves existing kernel pixels.
+        adopted.resize(80, 24, 0, 0).expect("resize with 0 cell px");
+        let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::ioctl(adopted.pty.master.as_raw_fd(), libc::TIOCGWINSZ as _, &mut ws) }, 0);
+        assert_eq!((ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel), (80, 24, 800, 480));
+
+        // First explicit 8x16 resize must not early-return; it updates kernel pixels to 640x384.
+        adopted.resize(80, 24, 8, 16).expect("explicit 8x16 resize");
+        assert_eq!(unsafe { libc::ioctl(adopted.pty.master.as_raw_fd(), libc::TIOCGWINSZ as _, &mut ws) }, 0);
+        assert_eq!((ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel), (80, 24, 640, 384));
+
+        adopted.terminate(Duration::from_millis(300));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 use olo_armada_proto::{AuthLevel, RpcEnvelope, RpcReply, UserIdentity};
 
-use crate::server::{unix_rpc_at, unix_subscribe_push};
+use crate::server::unix_rpc_at;
 
 /// The app run's keys channel (`--mode keys --writer ID`): the daemon's lines out, the
 /// app's answers in, till either ends.
@@ -104,7 +104,7 @@ fn relay(mut daemon: std::os::unix::net::UnixStream) -> Result<(), String> {
     let mut to_daemon = daemon.try_clone().map_err(|e| e.to_string())?;
     let answers = std::thread::spawn(move || {
         let mut input = io::stdin().lock();
-        let mut buf = [0u8; 16 * 1024];
+        let mut buf = vec![0u8; 64 * 1024];
         while let Ok(n) = input.read(&mut buf) {
             if n == 0 || to_daemon.write_all(&buf[..n]).is_err() {
                 break;
@@ -115,7 +115,7 @@ fn relay(mut daemon: std::os::unix::net::UnixStream) -> Result<(), String> {
         let _ = to_daemon.shutdown(std::net::Shutdown::Write);
     });
     let mut out = io::stdout().lock();
-    let mut buf = [0u8; 16 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     while let Ok(n) = daemon.read(&mut buf) {
         if n == 0 || out.write_all(&buf[..n]).is_err() || out.flush().is_err() {
             break;
@@ -257,6 +257,287 @@ fn present_channel(sock_path: &std::path::Path, identity: UserIdentity) -> Resul
     relay(daemon)
 }
 
+/// Checks whether an idle persistent Unix socket is still open and free of unexpected
+/// unread bytes before writing a new RPC request. Uses `MSG_PEEK | MSG_DONTWAIT` so zero
+/// bytes are consumed; returns `false` on peer EOF, error, or buffered/pending protocol
+/// desync so the bridge reconnects before writing any bytes.
+pub(crate) fn unix_stream_alive(fd: std::os::unix::io::RawFd, buffered_bytes: usize) -> bool {
+    if buffered_bytes > 0 {
+        return false;
+    }
+    let mut byte = 0u8;
+    // SAFETY: nonblocking 1-byte peek on an open stream descriptor owned by the caller.
+    let n = unsafe { libc::recv(fd, (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+    if n < 0 {
+        let err = io::Error::last_os_error();
+        return matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted);
+    }
+    false
+}
+
+pub(crate) const BRIDGE_HANDSHAKE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub(crate) enum BridgeOpen<T> {
+    Ready(T),
+    Unsupported,
+    Transient(String),
+}
+
+pub(crate) fn classify_bridge_ack(n: usize, ack: &str) -> BridgeOpen<()> {
+    if n == 0 || !ack.ends_with('\n') {
+        BridgeOpen::Transient("daemon closed connection during bridge handshake".into())
+    } else if ack.trim() == "OK" {
+        BridgeOpen::Ready(())
+    } else if ack.contains("invalid_json") {
+        BridgeOpen::Unsupported
+    } else {
+        BridgeOpen::Transient(format!("bridge handshake rejected: {}", ack.trim()))
+    }
+}
+
+/// Write all of `data` to `stream` before `deadline`, updating `SO_SNDTIMEO` on each write so
+/// slow or stalled peers cannot stretch past the total budget.
+pub(crate) fn write_all_by_deadline(stream: &mut std::os::unix::net::UnixStream, mut data: &[u8], deadline: std::time::Instant) -> io::Result<()> {
+    while !data.is_empty() {
+        let rem = deadline.saturating_duration_since(std::time::Instant::now());
+        if rem.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon write timed out"));
+        }
+        stream.set_write_timeout(Some(rem))?;
+        match stream.write(data) {
+            Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "daemon closed connection")),
+            Ok(n) => data = &data[n..],
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                if deadline.saturating_duration_since(std::time::Instant::now()).is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon write timed out"));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Read one `\n`-terminated UTF-8 line from `reader` before `deadline`, updating `SO_RCVTIMEO`
+/// before each underlying read so trickling bytes cannot defeat the absolute timeout.
+pub(crate) fn read_line_by_deadline(reader: &mut io::BufReader<std::os::unix::net::UnixStream>, out: &mut String, deadline: std::time::Instant) -> io::Result<usize> {
+    use std::io::BufRead as _;
+    let mut raw = Vec::new();
+    loop {
+        let rem = deadline.saturating_duration_since(std::time::Instant::now());
+        if rem.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon reply timed out"));
+        }
+        reader.get_ref().set_read_timeout(Some(rem))?;
+        match reader.fill_buf() {
+            Ok(&[]) => break,
+            Ok(buf) => {
+                if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                    raw.extend_from_slice(&buf[..=pos]);
+                    reader.consume(pos + 1);
+                    break;
+                }
+                let n = buf.len();
+                raw.extend_from_slice(buf);
+                reader.consume(n);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon reply timed out"));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let s = String::from_utf8(raw).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let n = s.len();
+    out.push_str(&s);
+    Ok(n)
+}
+
+#[derive(Debug)]
+enum BridgeCall {
+    Reply(String),
+    Fallback,
+    Unreachable(String),
+}
+
+/// Connect to a Unix domain stream socket before `deadline`. Handles both `EINPROGRESS`
+/// (via `poll(POLLOUT)` + `SO_ERROR`) and Linux `AF_UNIX` full-backlog `EAGAIN` (with a
+/// 5 ms capped sleep between retries so we neither wedge indefinitely nor hot-spin CPU).
+fn connect_unix_by_deadline(path: &std::path::Path, deadline: std::time::Instant) -> io::Result<std::os::unix::net::UnixStream> {
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::net::UnixStream;
+
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: zeroed sockaddr_un is valid for AF_UNIX initialization.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.is_empty() || bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid unix socket path"));
+    }
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    // SAFETY: bounds checked above (`bytes.len() < addr.sun_path.len()`), leaving trailing NUL.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<libc::c_char>(), addr.sun_path.as_mut_ptr(), bytes.len());
+    }
+    let addr_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1) as libc::socklen_t;
+
+    // SAFETY: creates a new non-blocking cloexec AF_UNIX stream socket wrapped immediately in OwnedFd.
+    let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is a fresh valid file descriptor just returned by `socket`.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+
+    loop {
+        // SAFETY: `fd` is open and `addr` is a valid `sockaddr_un` of length `addr_len`.
+        let rc = unsafe { libc::connect(fd.as_raw_fd(), (&raw const addr).cast::<libc::sockaddr>(), addr_len) };
+        if rc == 0 {
+            break;
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            if deadline.saturating_duration_since(std::time::Instant::now()).is_zero() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon connect timed out"));
+            }
+            continue;
+        }
+        if err.raw_os_error() == Some(libc::EINPROGRESS) {
+            loop {
+                let rem = deadline.saturating_duration_since(std::time::Instant::now());
+                if rem.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon connect timed out"));
+                }
+                let timeout_ms = rem.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+                let mut pfd = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+                // SAFETY: `pfd` points to one valid pollfd struct for an open descriptor.
+                let pr = unsafe { libc::poll(&raw mut pfd, 1, timeout_ms) };
+                if pr == 0 {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon connect timed out"));
+                }
+                if pr < 0 {
+                    let pe = io::Error::last_os_error();
+                    if pe.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(pe);
+                }
+                let mut so_err: libc::c_int = 0;
+                let mut so_len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                // SAFETY: `fd` is open and `so_err` has length `so_len`.
+                if unsafe { libc::getsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut so_err).cast(), &raw mut so_len) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if so_err == 0 {
+                    break;
+                }
+                return Err(io::Error::from_raw_os_error(so_err));
+            }
+            break;
+        }
+        if err.kind() == io::ErrorKind::WouldBlock {
+            let rem = deadline.saturating_duration_since(std::time::Instant::now());
+            if rem.is_zero() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon connect timed out"));
+            }
+            std::thread::sleep(rem.min(std::time::Duration::from_millis(5)));
+            continue;
+        }
+        return Err(err);
+    }
+
+    let stream = UnixStream::from(fd);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
+fn open_bridge_with_timeout(sock: &std::path::Path, ident_json: &str, timeout: std::time::Duration) -> BridgeOpen<(io::BufReader<std::os::unix::net::UnixStream>, std::os::unix::net::UnixStream)> {
+    let deadline = std::time::Instant::now() + timeout;
+    let mut stream = match connect_unix_by_deadline(sock, deadline) {
+        Ok(s) => s,
+        Err(e) => return BridgeOpen::Transient(format!("{}: {e}", sock.display())),
+    };
+    let hs = format!("{} {ident_json}\n", olo_armada_proto::bridge::BRIDGE_RPC_HEADER);
+    if let Err(e) = write_all_by_deadline(&mut stream, hs.as_bytes(), deadline) {
+        return BridgeOpen::Transient(e.to_string());
+    }
+    let read = match stream.try_clone() {
+        Ok(r) => r,
+        Err(e) => return BridgeOpen::Transient(e.to_string()),
+    };
+    let mut reader = io::BufReader::with_capacity(64 * 1024, read);
+    let mut ack = String::new();
+    match read_line_by_deadline(&mut reader, &mut ack, deadline) {
+        Ok(n) => match classify_bridge_ack(n, &ack) {
+            BridgeOpen::Ready(()) => BridgeOpen::Ready((reader, stream)),
+            BridgeOpen::Unsupported => BridgeOpen::Unsupported,
+            BridgeOpen::Transient(msg) => BridgeOpen::Transient(msg),
+        },
+        Err(e) => BridgeOpen::Transient(e.to_string()),
+    }
+}
+
+fn bridge_rpc_call(
+    sock_path: &std::path::Path,
+    ident_json: &str,
+    trimmed: &str,
+    persistent: &mut Option<(io::BufReader<std::os::unix::net::UnixStream>, std::os::unix::net::UnixStream)>,
+    bridge_supported: &mut Option<bool>,
+    handshake_wait: std::time::Duration,
+    rpc_wait: std::time::Duration,
+) -> BridgeCall {
+    use std::os::unix::io::AsRawFd as _;
+    if let Some((reader, _)) = persistent.as_ref()
+        && !unix_stream_alive(reader.get_ref().as_raw_fd(), reader.buffer().len())
+    {
+        *persistent = None;
+    }
+    if persistent.is_none() {
+        match open_bridge_with_timeout(sock_path, ident_json, handshake_wait) {
+            BridgeOpen::Ready(pair) => {
+                *bridge_supported = Some(true);
+                *persistent = Some(pair);
+            }
+            BridgeOpen::Unsupported => {
+                *bridge_supported = Some(false);
+                return BridgeCall::Fallback;
+            }
+            BridgeOpen::Transient(e) => {
+                return BridgeCall::Unreachable(e);
+            }
+        }
+    }
+    let Some((reader, writer)) = persistent.as_mut() else {
+        return BridgeCall::Unreachable("daemon unreachable".into());
+    };
+    let deadline = std::time::Instant::now() + rpc_wait;
+    let mut line_bytes = Vec::with_capacity(trimmed.len() + 1);
+    line_bytes.extend_from_slice(trimmed.as_bytes());
+    line_bytes.push(b'\n');
+    if let Err(e) = write_all_by_deadline(writer, &line_bytes, deadline) {
+        *persistent = None;
+        return BridgeCall::Unreachable(e.to_string());
+    }
+    let mut ans = String::new();
+    match read_line_by_deadline(reader, &mut ans, deadline) {
+        Ok(n) if n > 0 && ans.ends_with('\n') => BridgeCall::Reply(ans),
+        Ok(n) if n > 0 => {
+            *persistent = None;
+            BridgeCall::Unreachable("daemon closed connection mid-reply".into())
+        }
+        Ok(_) => {
+            *persistent = None;
+            BridgeCall::Unreachable("daemon closed connection".into())
+        }
+        Err(e) => {
+            *persistent = None;
+            BridgeCall::Unreachable(e.to_string())
+        }
+    }
+}
+
 pub fn run_stdio_bridge(sock_path: PathBuf, mode: &str, user_handle: String, user_email: String, display_name: String, key_fingerprint: Option<String>, writer: Option<String>) -> Result<(), String> {
     let env_fp = std::env::var("OLO_ARMADA_KEY_FP").ok().filter(|s| !s.is_empty());
     let auth_level = match key_fingerprint.or(env_fp) {
@@ -267,23 +548,30 @@ pub fn run_stdio_bridge(sock_path: PathBuf, mode: &str, user_handle: String, use
 
     match mode {
         "push" => {
+            use std::io::Read as _;
+            let mut daemon = std::os::unix::net::UnixStream::connect(&sock_path).map_err(|e| format!("cannot reach the daemon at {}: {e}", sock_path.display()))?;
+            daemon.write_all(b"SUBSCRIBE_PUSH\n").map_err(|e| e.to_string())?;
+            daemon.flush().map_err(|e| e.to_string())?;
             let stdout = io::stdout();
             let mut out = stdout.lock();
-            let iter = unix_subscribe_push(&sock_path)?;
-            for push in iter {
-                if let Ok(line) = serde_json::to_string(&push)
-                    && (writeln!(out, "{line}").is_err() || out.flush().is_err())
-                {
+            let mut buf = vec![0u8; 64 * 1024];
+            while let Ok(n) = daemon.read(&mut buf) {
+                if n == 0 || out.write_all(&buf[..n]).is_err() || out.flush().is_err() {
                     break;
                 }
             }
             Ok(())
         }
         "rpc" => {
+            use std::io::BufReader;
+            use std::os::unix::net::UnixStream;
             let stdin = io::stdin();
             let stdout = io::stdout();
             let mut out = stdout.lock();
             let mut input = stdin.lock();
+            let ident_json = serde_json::to_string(&identity).map_err(|e| e.to_string())?;
+            let mut persistent: Option<(BufReader<UnixStream>, UnixStream)> = None;
+            let mut bridge_supported: Option<bool> = None;
             // (Each request as long as the daemon takes, and no longer: read whole, one with no
             // end grew this bridge with whatever was sent.)
             while let Some(line) = olo_armada_core::endpoints::read_line_bounded(&mut input, olo_armada_core::endpoints::MAX_REQUEST_LINE) {
@@ -292,11 +580,45 @@ pub fn run_stdio_bridge(sock_path: PathBuf, mode: &str, user_handle: String, use
                 if trimmed.is_empty() {
                     continue;
                 }
-                let reply = match serde_json::from_str::<RpcEnvelope>(trimmed) {
-                    Ok(mut env) => {
+                if !trimmed.starts_with('{') {
+                    let reply = RpcReply::err(0, "invalid_json", "malformed RPC envelope: expected JSON object");
+                    if let Ok(resp) = serde_json::to_string(&reply)
+                        && (writeln!(out, "{resp}").is_err() || out.flush().is_err())
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                // Try persistent BRIDGE_RPC raw-line relay first (1 Unix connection for the
+                // whole session, zero double JSON parse/serialize). Probe idle sockets before
+                // writing so hot-upgrades reconnect cleanly without ever replaying an RPC that
+                // was already written to a live socket.
+                if bridge_supported != Some(false) {
+                    let rpc_wait = olo_armada_proto::answered_within_line(trimmed);
+                    match bridge_rpc_call(&sock_path, &ident_json, trimmed, &mut persistent, &mut bridge_supported, BRIDGE_HANDSHAKE_WAIT, rpc_wait) {
+                        BridgeCall::Reply(ans) => {
+                            if out.write_all(ans.as_bytes()).is_err() || out.flush().is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        BridgeCall::Unreachable(err) => {
+                            let id = serde_json::from_str::<serde_json::Value>(trimmed).ok().and_then(|v| v["id"].as_u64()).unwrap_or(0);
+                            let reply = RpcReply::err(id, "daemon_unreachable", err);
+                            if let Ok(resp) = serde_json::to_string(&reply)
+                                && (writeln!(out, "{resp}").is_err() || out.flush().is_err())
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                        BridgeCall::Fallback => {}
+                    }
+                }
+                let reply = match RpcEnvelope::from_line(trimmed) {
+                    Ok((mut env, wire)) => {
                         env.caller.user = Some(identity.clone());
-                        // (The level of the wire the app reads, passed on as it said it.)
-                        unix_rpc_at(&sock_path, &env, olo_armada_proto::wire_of(trimmed)).unwrap_or_else(|e| RpcReply::err(env.id, "daemon_unreachable", e))
+                        unix_rpc_at(&sock_path, &env, wire).unwrap_or_else(|e| RpcReply::err(env.id, "daemon_unreachable", e))
                     }
                     Err(e) => RpcReply::err(0, "invalid_json", e.to_string()),
                 };
@@ -335,5 +657,187 @@ pub fn run_stdio_bridge(sock_path: PathBuf, mode: &str, user_handle: String, use
         "folders" => folders_channel(&sock_path, identity),
         "joblog" => job_log_channel(&sock_path),
         other => Err(format!("unknown stdio-bridge mode `{other}` (expected `rpc`, `push`, `present`, `keys`, `files`, `folders`, `port`, `login`, `helm`, `helm-preview` or `joblog`)")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead as _, BufReader};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn classify_bridge_ack_requires_trailing_newline() {
+        assert!(matches!(classify_bridge_ack(3, "OK\n"), BridgeOpen::Ready(())));
+        assert!(matches!(classify_bridge_ack(2, "OK"), BridgeOpen::Transient(_)));
+        assert!(matches!(classify_bridge_ack(20, "{\"error_code\":\"invalid_json\"}\n"), BridgeOpen::Unsupported));
+        assert!(matches!(classify_bridge_ack(20, "{\"error_code\":\"invalid_json\"}"), BridgeOpen::Transient(_)));
+        assert!(matches!(classify_bridge_ack(0, ""), BridgeOpen::Transient(_)));
+    }
+
+    #[test]
+    fn read_line_by_deadline_stops_trickling_peer_at_absolute_deadline() {
+        let (a, mut b) = UnixStream::pair().unwrap();
+        let trickle = std::thread::spawn(move || {
+            for _ in 0..20 {
+                if b.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let mut reader = BufReader::new(a);
+        let mut line = String::new();
+        let err = read_line_by_deadline(&mut reader, &mut line, Instant::now() + Duration::from_millis(120)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        drop(reader);
+        let _ = trickle.join();
+    }
+
+    #[test]
+    fn bridge_rpc_call_enforces_handshake_timeout_rpc_timeout_and_truncated_eof() {
+        use std::os::fd::AsRawFd as _;
+        let dir = tempfile::Builder::new().prefix("s").rand_bytes(4).tempdir_in(std::env::temp_dir()).unwrap();
+        let dir_fd = std::fs::File::open(dir.path()).unwrap();
+        // Use /proc/self/fd/<fd>/d.sock so sun_path stays ~23 ASCII bytes regardless of TMPDIR.
+        let sock = PathBuf::from(format!("/proc/self/fd/{}/d.sock", dir_fd.as_raw_fd()));
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let server = std::thread::spawn(move || {
+            // 1. Handshake timeout: accept and stall without answering.
+            let (conn1, _) = listener.accept().unwrap();
+            let mut r1 = BufReader::new(conn1.try_clone().unwrap());
+            let mut hs1 = String::new();
+            let _ = r1.read_line(&mut hs1);
+            // Hold open until client closes after timeout.
+            let mut buf = [0u8; 1];
+            let _ = std::io::Read::read(&mut r1, &mut buf);
+            drop(r1);
+            drop(conn1);
+
+            // 2. Per-RPC timeout: acknowledge handshake, read RPC, trickle bytes past the
+            //    120 ms deadline, then finish with a valid newline-terminated JSON reply so
+            //    a missed timeout would yield BridgeCall::Reply instead of Unreachable.
+            let (mut conn2, _) = listener.accept().unwrap();
+            let mut r2 = BufReader::new(conn2.try_clone().unwrap());
+            let mut hs2 = String::new();
+            r2.read_line(&mut hs2).unwrap();
+            writeln!(conn2, "OK").unwrap();
+            let mut rpc2 = String::new();
+            r2.read_line(&mut rpc2).unwrap();
+            let valid_tail = r#""id":2,"ok":true,"data":{"kind":"ok"}}"#;
+            let mut ok = conn2.write_all(b"{").is_ok();
+            for _ in 0..15 {
+                if !ok {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                ok = conn2.write_all(b" ").is_ok();
+            }
+            if ok {
+                let _ = writeln!(conn2, "{valid_tail}");
+            }
+            drop(r2);
+            drop(conn2);
+
+            // 3. Truncated reply on EOF without trailing \n.
+            let (mut conn3, _) = listener.accept().unwrap();
+            let mut r3 = BufReader::new(conn3.try_clone().unwrap());
+            let mut hs3 = String::new();
+            r3.read_line(&mut hs3).unwrap();
+            writeln!(conn3, "OK").unwrap();
+            let mut rpc3 = String::new();
+            r3.read_line(&mut rpc3).unwrap();
+            conn3.write_all(br#"{"id":3,"ok":true"#).unwrap();
+            drop(r3);
+            drop(conn3);
+        });
+
+        let ident = r#"{"handle":"sam","email":"sam@example.org","display_name":"Sam","auth_level":{"verified_key":{"fingerprint":"SHA256:sam"}}}"#;
+        let mut persistent = None;
+        let mut supported = None;
+
+        // 1. Handshake stall times out cleanly and does not disable BRIDGE_RPC.
+        let r1 = bridge_rpc_call(&sock, ident, r#"{"id":1}"#, &mut persistent, &mut supported, Duration::from_millis(120), Duration::from_millis(120));
+        assert!(matches!(r1, BridgeCall::Unreachable(ref msg) if msg.contains("timed out")), "expected handshake timeout");
+        assert_eq!(supported, None, "handshake timeout must not permanently disable BRIDGE_RPC");
+        assert!(persistent.is_none());
+
+        // 2. Per-RPC trickling stall times out cleanly and closes socket without replay.
+        let r2 = bridge_rpc_call(&sock, ident, r#"{"id":2}"#, &mut persistent, &mut supported, Duration::from_secs(2), Duration::from_millis(120));
+        assert!(matches!(r2, BridgeCall::Unreachable(ref msg) if msg.contains("timed out")), "expected RPC reply timeout");
+        assert_eq!(supported, Some(true));
+        assert!(persistent.is_none());
+
+        // 3. Partial JSON EOF without \n returns Unreachable and closes socket.
+        let r3 = bridge_rpc_call(&sock, ident, r#"{"id":3}"#, &mut persistent, &mut supported, Duration::from_secs(2), Duration::from_secs(2));
+        assert!(matches!(r3, BridgeCall::Unreachable(ref msg) if msg.contains("mid-reply")), "expected mid-reply error");
+        assert!(persistent.is_none());
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn bridge_rpc_connect_respects_handshake_deadline_on_full_backlog() {
+        use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let dir = tempfile::Builder::new().prefix("b").rand_bytes(4).tempdir_in(std::env::temp_dir()).unwrap();
+        let dir_fd = std::fs::File::open(dir.path()).unwrap();
+        let sock = PathBuf::from(format!("/proc/self/fd/{}/f.sock", dir_fd.as_raw_fd()));
+
+        // Create a Unix listener with backlog=1 and zero acceptors so its queue fills cleanly.
+        let raw_l = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+        assert!(raw_l >= 0);
+        let lfd = unsafe { OwnedFd::from_raw_fd(raw_l) };
+        let bytes = sock.as_os_str().as_bytes();
+        let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<libc::c_char>(), addr.sun_path.as_mut_ptr(), bytes.len());
+        }
+        let addr_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1) as libc::socklen_t;
+        assert_eq!(unsafe { libc::bind(lfd.as_raw_fd(), (&raw const addr).cast::<libc::sockaddr>(), addr_len) }, 0);
+        assert_eq!(unsafe { libc::listen(lfd.as_raw_fd(), 1) }, 0);
+
+        // Fill the listener's pending queue with non-blocking clients held open.
+        let mut held_clients: Vec<OwnedFd> = Vec::new();
+        let mut filled = false;
+        for _ in 0..128 {
+            let c = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC, 0) };
+            assert!(c >= 0);
+            let cfd = unsafe { OwnedFd::from_raw_fd(c) };
+            let rc = unsafe { libc::connect(cfd.as_raw_fd(), (&raw const addr).cast::<libc::sockaddr>(), addr_len) };
+            if rc == 0 {
+                held_clients.push(cfd);
+            } else {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::WouldBlock || err.raw_os_error() == Some(libc::EINPROGRESS) {
+                    filled = true;
+                    break;
+                }
+                panic!("unexpected error while filling backlog: {err}");
+            }
+        }
+        assert!(filled, "Unix listener backlog never filled");
+
+        let ident = r#"{"handle":"sam","email":"sam@example.org","display_name":"Sam","auth_level":{"verified_key":{"fingerprint":"SHA256:sam"}}}"#;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sock_for_worker = sock.clone();
+        let worker = std::thread::spawn(move || {
+            let mut persistent = None;
+            let mut supported = None;
+            let res = bridge_rpc_call(&sock_for_worker, ident, r#"{"id":99}"#, &mut persistent, &mut supported, Duration::from_millis(120), Duration::from_millis(120));
+            let _ = tx.send((res, supported, persistent.is_none()));
+        });
+        let outcome = rx.recv_timeout(Duration::from_secs(3));
+        drop(held_clients);
+        drop(lfd);
+        let _ = worker.join();
+        let (res, supported, persistent_none) = outcome.expect("bridge_rpc_call blocked past connect deadline on full Unix backlog");
+        assert!(matches!(res, BridgeCall::Unreachable(ref msg) if msg.contains("daemon connect timed out")), "full backlog connect must report daemon connect timed out, got {res:?}");
+        assert_eq!(supported, None, "connect timeout must not permanently disable BRIDGE_RPC");
+        assert!(persistent_none);
     }
 }

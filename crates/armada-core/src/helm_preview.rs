@@ -56,6 +56,8 @@ struct Sent {
 struct Slot {
     tile: Tile,
     source: Option<Preview>,
+    pty: Option<Arc<PtySession>>,
+    auth_tree_ver: u64,
     reported: bool,
     dense_at: Option<Instant>,
     last: Option<Frame>,
@@ -66,6 +68,8 @@ struct Slot {
 impl Slot {
     fn clear(&mut self) {
         self.source = None;
+        self.pty = None;
+        self.auth_tree_ver = 0;
         self.last = None;
         self.pieces.clear();
         self.pending = false;
@@ -170,15 +174,19 @@ impl Stream {
                 let mut old = std::mem::take(&mut self.slots);
                 old.retain(|slot| tiles.contains(&slot.tile));
                 for tile in tiles {
-                    let source = current(&self.engine, &self.caller, &tile).and_then(|pty| {
+                    let tree_ver = self.engine.db.tree_version();
+                    let found_pty = current(&self.engine, &self.caller, &tile);
+                    let source = found_pty.as_ref().and_then(|pty| {
                         if let Some(source) = old.iter_mut().find(|s| s.tile == tile).and_then(|s| s.source.take()) {
                             source.refresh();
                             Some(source)
                         } else {
-                            Preview::subscribe(&pty).ok()
+                            Preview::subscribe(pty).ok()
                         }
                     });
-                    self.slots.push(Slot { tile, source, last: None, pending: false, reported: false, dense_at: None, pieces: VecDeque::new() });
+                    let pty = source.as_ref().and(found_pty);
+                    let auth_tree_ver = if pty.is_some() { tree_ver } else { 0 };
+                    self.slots.push(Slot { tile, source, pty, auth_tree_ver, last: None, pending: false, reported: false, dense_at: None, pieces: VecDeque::new() });
                 }
                 Ok(Some(Reply::Watching { watch }))
             }
@@ -204,12 +212,30 @@ impl Stream {
     /// The listener calls this on account, permission and lead changes,
     /// including when the terminal is quiet or waiting for a receipt.
     pub fn recheck(&mut self, caller: &CallerContext) {
-        if caller.user != self.caller.user || caller.principal != self.caller.principal {
+        let caller_changed = caller.user != self.caller.user || caller.principal != self.caller.principal;
+        if caller_changed {
             self.caller = CallerContext::default();
         }
+        let tree_ver = self.engine.db.tree_version();
         for slot in &mut self.slots {
-            if slot.source.is_some() && current(&self.engine, &self.caller, &slot.tile).is_none() {
-                slot.clear();
+            if slot.source.is_none() {
+                continue;
+            }
+            // Fast path: when caller, tree/agent structure, PTY liveness, and endpoint registration
+            // are all unchanged, skip re-querying SQLite on every recheck.
+            if !caller_changed
+                && slot.auth_tree_ver == tree_ver
+                && slot.pty.as_ref().is_some_and(|p| p.is_alive() && p.pty_id == slot.tile.pty_id)
+                && (slot.tile.run == 0 || self.engine.endpoints.of_principal(&slot.tile.lead_id, slot.tile.run).is_some_and(|ep| ep.tree_id == slot.tile.tree_id))
+            {
+                continue;
+            }
+            match current(&self.engine, &self.caller, &slot.tile) {
+                Some(pty) => {
+                    slot.pty = Some(pty);
+                    slot.auth_tree_ver = tree_ver;
+                }
+                None => slot.clear(),
             }
         }
     }
@@ -1058,5 +1084,103 @@ mod tests {
             drop(input);
             thread.join().unwrap();
         }
+    }
+
+    #[test]
+    fn recheck_uses_cached_tile_auth_with_zero_sqlite_steps_until_tree_or_pty_changes() {
+        let (engine, _dir) = host();
+        let a = Lead::start(&engine, "one");
+        let caller = person();
+        let mut stream = Stream::new(engine.clone(), caller.clone());
+        stream.command(Request::Watch { watch: 1, tiles: vec![a.tile.clone()] }).unwrap();
+        assert!(stream.slots[0].source.is_some());
+
+        let steps = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counted = steps.clone();
+        let me = thread::current().id();
+        engine.db.with_conn(|c| {
+            c.progress_handler(
+                1,
+                Some(move || {
+                    if thread::current().id() == me {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                    }
+                    false
+                }),
+            )
+            .unwrap();
+        });
+        // Re-sync auth_tree_ver after with_conn bumped tree_version once, then assert 0 SQLite steps
+        // across 50 repeated recheck calls.
+        stream.recheck(&caller);
+        steps.store(0, Ordering::Relaxed);
+        for _ in 0..50 {
+            stream.recheck(&caller);
+        }
+        assert_eq!(steps.load(Ordering::Relaxed), 0, "steady HelmPreview::recheck must execute zero SQLite steps");
+        assert!(stream.slots[0].source.is_some());
+
+        // Changing the project's lead via update_tree bumps tree_version and invalidates
+        // cached tile authorization on the very next recheck. Insert a second eligible harness
+        // agent so lead_of switches away from "lead" instead of falling back to the lone agent.
+        engine.db.insert_agent(&AgentManifest::minimal("one", "other", CliKind::Codex, std::env::temp_dir().to_string_lossy())).unwrap();
+        engine
+            .db
+            .update_tree("one", |tree| {
+                tree.owner_role_handle = Some("other".into());
+            })
+            .unwrap();
+        stream.recheck(&caller);
+        assert!(stream.slots[0].source.is_none(), "update_tree changing owner_role_handle must invalidate cached preview slot");
+
+        // Restore lead ownership, re-watch, and verify retiring the lead endpoint also invalidates.
+        engine
+            .db
+            .update_tree("one", |tree| {
+                tree.owner_role_handle = Some("lead".into());
+            })
+            .unwrap();
+        stream.command(Request::Watch { watch: 2, tiles: vec![a.tile.clone()] }).unwrap();
+        assert!(stream.slots[0].source.is_some());
+        engine.endpoints.retire_run("one", "lead", a.tile.run);
+        stream.recheck(&caller);
+        assert!(stream.slots[0].source.is_none(), "retired lead must clear cached preview slot");
+
+        // Also verify steady-state PtyInput executes zero SQLite VM steps on this thread.
+        // Warm up RunMarks once (Lead::start spawns the PTY directly without start_agent).
+        let warm = engine.handle(olo_armada_proto::RpcEnvelope {
+            id: 500,
+            caller: caller.clone(),
+            request: olo_armada_proto::Request::PtyInput {
+                tree_id: "one".into(),
+                handle: "lead".into(),
+                bytes: vec![b'a'],
+                writer: Some("bench".into()),
+                seq: 1,
+                typed: true,
+                pty_id: None,
+                keys: Vec::new(),
+            },
+        });
+        assert!(warm.ok, "warm PtyInput failed: {:?}", warm.error);
+        steps.store(0, Ordering::Relaxed);
+        for seq in 2..=26u64 {
+            let reply = engine.handle(olo_armada_proto::RpcEnvelope {
+                id: 500 + seq,
+                caller: caller.clone(),
+                request: olo_armada_proto::Request::PtyInput {
+                    tree_id: "one".into(),
+                    handle: "lead".into(),
+                    bytes: vec![b'a'],
+                    writer: Some("bench".into()),
+                    seq,
+                    typed: true,
+                    pty_id: None,
+                    keys: Vec::new(),
+                },
+            });
+            assert!(reply.ok, "PtyInput failed: {:?}", reply.error);
+        }
+        assert_eq!(steps.load(Ordering::Relaxed), 0, "steady-state PtyInput must execute zero SQLite VM steps");
     }
 }

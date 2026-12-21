@@ -1,12 +1,25 @@
 //! One admission queue per managed program. A caller owns the right to
 //! submit one start. The worker owns its result, even if the caller leaves.
 use super::*;
-use crate::{ArmadaEngine, pool::managed::{Parked, Roster, Selection, Session, WriterFile}};
+use crate::{
+    ArmadaEngine,
+    pool::managed::{Parked, Roster, Selection, Session, WriterFile},
+};
+use crate::{
+    db::quota::{self, Sample, reader},
+    engine::{check, status},
+};
 use olo_armada_proto::{CliKind, activity::AccountStep};
-use crate::{db::quota::{self, Sample, reader}, engine::{check, status}};
-use std::{path::{Path, PathBuf}, time::Duration};
 use olo_armada_pty::{PtyEvent, PtySession, PtySpawnConfig, session::TerminalEnd};
-use std::sync::{Weak, mpsc::{self, Sender, Receiver}};
+use std::sync::{
+    Weak,
+    mpsc::{self, Receiver, Sender},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 type Result<T> = std::result::Result<T, String>;
 fn closed() -> String {
@@ -83,21 +96,26 @@ enum Request {
 }
 
 // The screen monitor can report the same model and transcript many
-// times. Only a new selection needs to move the file watch.
+// times. Track per-spawn state so concurrent runs of the same CLI
+// do not overwrite each other's dedup cache and trigger repeat refreshes.
 #[derive(Default)]
 struct Seen {
-    spawn: u64,
     session: Option<String>,
     unconfirmed: bool,
     path: Option<String>,
     model: Option<String>,
-    rejected_pty: Option<String>,
-    screen_spawn: u64,
     screen: Vec<Sample>,
 }
 
+#[derive(Default)]
+struct TrackedSpawns {
+    managed: HashSet<u64>,
+    seen: HashMap<u64, Seen>,
+}
+
 pub(in crate::engine) struct Worker {
-    seen: Mutex<Seen>,
+    tracked: Arc<Mutex<TrackedSpawns>>,
+    rejected_pty: Mutex<Option<String>>,
     failed_save: AtomicBool,
     source: Source,
     gate: Arc<Mutex<Gate>>,
@@ -118,6 +136,8 @@ impl Worker {
         let owner = source.clone();
         let tx = Arc::new(tx);
         let notify = Arc::downgrade(&tx);
+        let tracked = Arc::new(Mutex::new(TrackedSpawns::default()));
+        let tracked_srv = tracked.clone();
         std::thread::Builder::new().name("account-admission".into()).spawn(move || {
             let mut starts = Launches::new(&db, owner.account(), &weak);
             let mut change = None;
@@ -128,6 +148,7 @@ impl Worker {
                     starts.worker.lock().unwrap().open = false;
                     change = Some(held);
                 }
+                tracked_srv.lock().unwrap().managed.insert(run.spawn);
                 Some((run, terminal, writer))
             } else { None };
             if change.is_none() {
@@ -148,11 +169,11 @@ impl Worker {
                 }
             }
             if ready.send(starts.worker.clone()).is_ok() {
-                serve(starts, &owner, &weak, rx, notify, carried, change);
+                serve(starts, &owner, &weak, rx, notify, carried, change, tracked_srv);
             }
         }).map_err(|e| e.to_string())?;
         let gate = wait.recv().map_err(|_| closed())?;
-        Ok(Arc::new(Self { source, gate, tx, failed_save: AtomicBool::new(false), returning: AtomicBool::new(false), seen: Mutex::new(Seen::default()) }))
+        Ok(Arc::new(Self { source, gate, tx, failed_save: AtomicBool::new(false), returning: AtomicBool::new(false), tracked, rejected_pty: Mutex::new(None) }))
     }
 
     fn ask<T>(&self, request: impl FnOnce(Sender<T>) -> Request) -> Result<T> {
@@ -201,6 +222,10 @@ impl Worker {
         gate.open = false;
         // Zero is never a valid generation. Invalidate reads already in flight.
         gate.generation = 0;
+        drop(gate);
+        let mut tracked = self.tracked.lock().unwrap();
+        tracked.managed.clear();
+        tracked.seen.clear();
     }
 }
 
@@ -281,7 +306,17 @@ fn save(spawn: u64, finish: impl FnOnce() -> bool + Send + 'static, ending: Opti
     Saving { complete: rx, wait }
 }
 
-fn serve(mut starts: Launches<'_>, source: &Source, engine: &Weak<ArmadaEngine>, rx: Receiver<Request>, notify: Weak<Sender<Request>>, carried: Option<(Run, String, Session)>, change: Option<Change>) {
+#[allow(clippy::too_many_arguments)]
+fn serve(
+    mut starts: Launches<'_>,
+    source: &Source,
+    engine: &Weak<ArmadaEngine>,
+    rx: Receiver<Request>,
+    notify: Weak<Sender<Request>>,
+    carried: Option<(Run, String, Session)>,
+    change: Option<Change>,
+    tracked: Arc<Mutex<TrackedSpawns>>,
+) {
     let mut frozen = false;
     let mut ending: Option<Completion> = None;
     let mut saving: Option<Saving> = None;
@@ -552,6 +587,7 @@ fn serve(mut starts: Launches<'_>, source: &Source, engine: &Weak<ArmadaEngine>,
                 if let Some((_, terminal)) = slot.registered() && writers.contains_key(&spawn) {
                     meter.agent.clone_from(&terminal.endpoint.agent);
                     terminals.entry(spawn).or_insert_with(|| terminal.pty_id.clone());
+                    tracked.lock().unwrap().managed.insert(spawn);
                     if reader_exit == Some(spawn) {
                         reader_exit = None;
                         if let Some(tx) = notify.upgrade() {
@@ -568,6 +604,10 @@ fn serve(mut starts: Launches<'_>, source: &Source, engine: &Weak<ArmadaEngine>,
                     engine.account_returned(source.program);
                 }
                 if collected && slot.registered().is_none() {
+                    let mut guard = tracked.lock().unwrap();
+                    guard.managed.remove(&spawn);
+                    guard.seen.remove(&spawn);
+                    drop(guard);
                     if let Some(writer) = writers.remove(&spawn) {
                         saving = Some(save(spawn, move || writer.finish().is_ok(), ending.take(), notify.clone()));
                     } else if let Some(engine) = engine.upgrade() {
@@ -600,6 +640,10 @@ fn serve(mut starts: Launches<'_>, source: &Source, engine: &Weak<ArmadaEngine>,
                     }
                 };
                 if let Some(terminal) = terminals.remove(&spawn) {
+                    let mut guard = tracked.lock().unwrap();
+                    guard.managed.remove(&spawn);
+                    guard.seen.remove(&spawn);
+                    drop(guard);
                     // A registered child may have exited before its first
                     // transcript. Only the exact reader can retire it.
                     let open = starts.worker.lock().unwrap().open;
@@ -948,23 +992,31 @@ impl ArmadaEngine {
         let Some(ep) = self.endpoints.get(&m.tree_id, &m.handle) else { return };
         if ep.agent_id == agent.agent_id {
             let request = if worker.gate.lock().unwrap().pending.contains_key(&ep.spawn) {
-                Request::Collect(ep.spawn)
+                Some(Request::Collect(ep.spawn))
             } else {
-                let mut seen = worker.seen.lock().unwrap();
-                if seen.spawn == ep.spawn && seen.session == agent.lineage.conversation_id
-                    && seen.unconfirmed == agent.lineage.fresh_unconfirmed
-                    && seen.path == agent.lineage.transcript_path && seen.model.as_deref() == bucket(agent)
-                {
-                    return;
+                // Validate managed membership and mutate seen under the same lock as retirement
+                // so a concurrent exit cannot leave a recreated seen[spawn] behind.
+                let mut tracked = worker.tracked.lock().unwrap();
+                if tracked.managed.contains(&ep.spawn) {
+                    let seen = tracked.seen.entry(ep.spawn).or_default();
+                    if seen.session == agent.lineage.conversation_id
+                        && seen.unconfirmed == agent.lineage.fresh_unconfirmed
+                        && seen.path == agent.lineage.transcript_path && seen.model.as_deref() == bucket(agent)
+                    {
+                        return;
+                    }
+                    seen.unconfirmed = agent.lineage.fresh_unconfirmed;
+                    seen.session.clone_from(&agent.lineage.conversation_id);
+                    seen.path.clone_from(&agent.lineage.transcript_path);
+                    seen.model = bucket(agent).map(String::from);
+                    Some(Request::Read(ep.spawn, Input::Refresh))
+                } else {
+                    None
                 }
-                seen.spawn = ep.spawn;
-                seen.unconfirmed = agent.lineage.fresh_unconfirmed;
-                seen.session.clone_from(&agent.lineage.conversation_id);
-                seen.path.clone_from(&agent.lineage.transcript_path);
-                seen.model = bucket(agent).map(String::from);
-                Request::Read(ep.spawn, Input::Refresh)
             };
-            let _ = worker.tx.send(request);
+            if let Some(request) = request {
+                let _ = worker.tx.send(request);
+            }
             if !agent.lineage.fresh_unconfirmed && worker.returning.load(SeqCst) {
                 let _ = worker.tx.send(Request::Rollout);
             }
@@ -1324,7 +1376,7 @@ impl ArmadaEngine {
     pub(in crate::engine) fn account_canary(&self, cli: CliKind, pty: &PtySession, rejected: bool) {
         let Some(worker) = self.meter_for(cli).filter(|w| w.returning.load(SeqCst)) else { return };
         if rejected {
-            worker.seen.lock().unwrap().rejected_pty = Some(pty.pty_id.clone());
+            *worker.rejected_pty.lock().unwrap() = Some(pty.pty_id.clone());
         }
         let _ = worker.tx.send(Request::Rollout);
     }
@@ -1413,21 +1465,43 @@ impl ArmadaEngine {
         let cli = me.manifest.cli;
         if !matches!(cli, CliKind::Codex | CliKind::Antigravity) || pty.personal { return }
         let Some(worker) = self.meter_for(cli) else { return };
+        // Skip unmanaged runs before parsing their terminal screen, while always allowing
+        // active admitted runs, carried runs, and runs still in admission.
+        let managed = worker.tracked.lock().unwrap().managed.contains(&pty.run)
+            || {
+                let gate = worker.gate.lock().unwrap();
+                gate.bindings.contains_key(&pty.run) || gate.pending.contains_key(&pty.run)
+            };
+        if !managed {
+            return;
+        }
         let Some(bucket) = bucket(me) else { return };
         let now = self.clock_ms();
         let run = reader::Run { program: cli, bucket, session: "", cwd: Path::new(&me.manifest.cwd), started: now };
+        // Parse outside the worker lock, then re-check membership and update seen atomically
+        // with retirement so a concurrent Stop or exit cannot leave a resurrected seen entry.
         let samples = run.screen(text, now);
-        if samples.is_empty() { return }
-        let mut seen = worker.seen.lock().unwrap();
-        if seen.screen_spawn == pty.run && seen.screen.len() == samples.len()
-            && samples.iter().zip(&seen.screen).all(|(new, old)| new.source == old.source && new.period == old.period
-                && new.bucket == old.bucket && new.repeats(old))
+        if samples.is_empty() {
+            return;
+        }
+        let mut tracked = worker.tracked.lock().unwrap();
+        if !tracked.managed.contains(&pty.run) {
+            drop(tracked);
+            let gate = worker.gate.lock().unwrap();
+            if !gate.bindings.contains_key(&pty.run) && !gate.pending.contains_key(&pty.run) {
+                return;
+            }
+            drop(gate);
+            let _ = worker.tx.send(Request::Read(pty.run, Input::Report(samples)));
+            return;
+        }
+        let seen = tracked.seen.entry(pty.run).or_default();
+        if seen.screen.len() == samples.len() && samples.iter().zip(&seen.screen).all(|(new, old)| new.source == old.source && new.period == old.period && new.bucket == old.bucket && new.repeats(old))
         {
             return;
         }
-        seen.screen_spawn = pty.run;
         seen.screen.clone_from(&samples);
-        drop(seen);
+        drop(tracked);
         let _ = worker.tx.send(Request::Read(pty.run, Input::Report(samples)));
     }
 
@@ -1991,13 +2065,16 @@ impl ArmadaEngine {
                     return Err("The running terminal does not match the reserved start.".into());
                 }
                 let alive = pty.is_alive();
-                if !alive && (!row.ended || pty.exit_code().is_none_or(|code| code < 0)) { return Ok(()) }
+                if !alive && (!row.ended || pty.exit_code().is_none_or(|code| code < 0)) {
+                    return Ok(());
+                }
                 if matches!(agent.state, olo_armada_proto::AgentState::AuthExpired { .. })
-                    || self.meter_for(source.program).is_some_and(|w| w.source == *source
-                        && w.seen.lock().unwrap().rejected_pty.as_ref() == Some(&pty.pty_id))
+                    || self.meter_for(source.program).is_some_and(|w| w.source == *source && w.rejected_pty.lock().unwrap().as_ref() == Some(&pty.pty_id))
                 {
                     let roster = self.pool.roster(source.program).map_err(|_| closed())?;
-                    if Source::from_roster(source.program, &roster)? != *source { return Err(closed()) }
+                    if Source::from_roster(source.program, &roster)? != *source {
+                        return Err(closed());
+                    }
                     let version = roster.active().map_err(|_| closed())?;
                     let now = self.clock_ms();
                     let buckets = [bucket(&agent).ok_or_else(closed)?.to_owned()];
@@ -2224,5 +2301,148 @@ impl ArmadaEngine {
         {
             worker.retire();
         }
+    }
+}
+
+#[cfg(test)]
+mod worker_seen_tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn account_screen_tracks_carried_and_post_admission_runs_and_retires_seen_on_stop_and_reader_exit() {
+        const OWNER: Account<'static> = Account { program: CliKind::Codex, id: "000000000000000a", generation: 4, sign_in: 2 };
+        const CARRIED_SPAWN: u64 = 1 << 60;
+        let dir = crate::engine::tests::short_test_dir("ap");
+        let sockets = dir.join("run");
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&sockets).unwrap();
+        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "ben".into(), sockets.clone()).unwrap();
+
+        let tid = engine.db.create_project("studio", "/", None).unwrap();
+        let mut manifest = olo_armada_proto::AgentManifest::minimal(&tid, "kim", CliKind::Codex, "/");
+        manifest.model = Some("gpt-5.4".into());
+        let stored = engine.db.insert_agent(&manifest).unwrap();
+
+        // 1. Carried run: gate.bindings and gate.pending are empty, yet managed_spawns
+        //    tracks the carried spawn so screen quota samples still reach the worker.
+        let (stream, mut host) = UnixStream::pair().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        host.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut cmd = [0u8; 1];
+            for &expected in b"SF" {
+                if host.read_exact(&mut cmd).is_err() {
+                    break;
+                }
+                assert_eq!(cmd, [expected]);
+                writeln!(host, r#"{{"managed":"ok"}}"#).unwrap();
+            }
+        });
+        let run = Run { tree: tid.clone(), agent: stored.agent_id.clone(), spawn: CARRIED_SPAWN, session: "sess-1".into(), cwd: "/".into() };
+        let session = Session::for_update_test(stream, &sockets);
+        let worker = Worker::resume(&engine, Source::from(OWNER), Some((run, "kim-pty".into(), session, None))).unwrap();
+        let _ = engine.ownership.programs.set(Programs { updating: AtomicBool::new(false), by_program: Mutex::new(HashMap::from([(CliKind::Codex, worker.clone())])) });
+
+        assert!(worker.gate.lock().unwrap().bindings.is_empty());
+        assert!(worker.gate.lock().unwrap().pending.is_empty());
+        assert!(worker.tracked.lock().unwrap().managed.contains(&CARRIED_SPAWN));
+
+        let spawn_pty = |run_no: u64, handle: &str| {
+            let cfg = PtySpawnConfig {
+                argv: vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+                cwd: PathBuf::from("/"),
+                cols: 120,
+                rows: 40,
+                env: std::collections::BTreeMap::new(),
+                env_strip: Vec::new(),
+                allow_token_pool: false,
+                init: None,
+                supervise: None,
+                run: run_no,
+                personal: false,
+                inherit: Default::default(),
+                job: None,
+                gate: None,
+            };
+            PtySession::spawn(tid.clone(), handle.into(), &cfg, None).unwrap()
+        };
+        let carried_pty = spawn_pty(CARRIED_SPAWN, "kim");
+        let unmanaged_pty = spawn_pty(CARRIED_SPAWN + 1, "unmanaged");
+        let limit_screen = "■ You've hit your usage limit. Try again in 2 hours.\n────────\n› \n────────\n";
+
+        engine.account_screen(&stored, &carried_pty, limit_screen);
+        assert!(worker.tracked.lock().unwrap().seen.contains_key(&CARRIED_SPAWN), "carried managed run must record screen quota samples");
+        engine.account_screen(&stored, &unmanaged_pty, limit_screen);
+        assert!(!worker.tracked.lock().unwrap().seen.contains_key(&(CARRIED_SPAWN + 1)), "unmanaged run must be skipped before recording seen state");
+
+        // Stop path (account_taken_out -> ending + forwarded) must retire BOTH managed and seen.
+        worker.ending(CARRIED_SPAWN, "kim-pty");
+        worker.forwarded("kim-pty", 0);
+        let wait = worker.saving().unwrap().expect("saving completion fd");
+        let mut done = UnixStream::from(wait.try_clone().unwrap());
+        done.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        assert_eq!(done.read(&mut [0]).unwrap(), 0);
+        assert!(!worker.tracked.lock().unwrap().managed.contains(&CARRIED_SPAWN), "Stop/forwarded exit must remove managed entry");
+        assert!(!worker.tracked.lock().unwrap().seen.contains_key(&CARRIED_SPAWN), "Stop/forwarded exit must remove Worker.seen entry");
+        // A late account_screen after retirement cannot resurrect a seen entry for the stopped run.
+        engine.account_screen(&stored, &carried_pty, limit_screen);
+        assert!(!worker.tracked.lock().unwrap().seen.contains_key(&CARRIED_SPAWN), "retired run must never recreate seen entry");
+
+        carried_pty.terminate(Duration::from_millis(200));
+        unmanaged_pty.terminate(Duration::from_millis(200));
+        peer.join().unwrap();
+
+        // 2. Fresh admitted run: once Request::Collect clears gate.pending/bindings,
+        //    managed keeps the run admitted for account_screen until Exit::Reader retires it.
+        let (stream2, mut host2) = UnixStream::pair().unwrap();
+        stream2.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        host2.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let peer2 = std::thread::spawn(move || {
+            let mut cmd = [0u8; 1];
+            while host2.read_exact(&mut cmd).is_ok() {
+                writeln!(host2, r#"{{"managed":"ok"}}"#).unwrap();
+                if cmd[0] == b'F' {
+                    break;
+                }
+            }
+        });
+        let session2 = Session::for_update_test(stream2, &sockets);
+        let mut res = worker.reserve(&tid, &stored.agent_id, "/studio").unwrap();
+        let admitted_spawn = res.number();
+        res.attach(session2).unwrap();
+        assert!(res.producer.take().unwrap().submit(|rec| Ok(manager::register(rec, "valid", |_, _| {}))).unwrap().is_ok());
+        drop(res);
+
+        // Wait for Request::Collect to register admitted_spawn into managed.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !worker.tracked.lock().unwrap().managed.contains(&admitted_spawn) {
+            assert!(std::time::Instant::now() < deadline, "admitted run never settled into managed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Clear pending and bindings as admission settlement does once a conversation confirms,
+        // proving post-admission account_screen relies on tracked.managed rather than gate state.
+        {
+            let mut gate = worker.gate.lock().unwrap();
+            gate.bindings.remove(&admitted_spawn);
+            gate.pending.remove(&admitted_spawn);
+        }
+        assert!(worker.gate.lock().unwrap().bindings.is_empty(), "gate.bindings should be cleared after admission");
+        assert!(worker.gate.lock().unwrap().pending.is_empty(), "gate.pending should be cleared after admission");
+
+        let admitted_pty = spawn_pty(admitted_spawn, "kim");
+        engine.account_screen(&stored, &admitted_pty, limit_screen);
+        assert!(worker.tracked.lock().unwrap().seen.contains_key(&admitted_spawn), "post-admission run must still accept screen quota samples");
+
+        // Exit::Reader retires BOTH managed and seen.
+        let _ = worker.tx.send(Request::End(Exit::Reader(admitted_spawn)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while worker.tracked.lock().unwrap().managed.contains(&admitted_spawn) || worker.tracked.lock().unwrap().seen.contains_key(&admitted_spawn) {
+            assert!(std::time::Instant::now() < deadline, "Exit::Reader never retired managed/seen");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        admitted_pty.terminate(Duration::from_millis(200));
+        drop(worker);
+        peer2.join().unwrap();
     }
 }

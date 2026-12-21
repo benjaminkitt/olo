@@ -651,6 +651,7 @@ pub fn serve(engine: &ArmadaEngine, said: &str, reader: BufReader<UnixStream>, o
 /// it followed no longer followed.
 fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
     let asks = Arc::new(Asks::default());
+    let pool = StreamPool::new(fo::MAX_AT_ONCE);
     let followed: Followed = Arc::default();
     let mut watch: Option<olo_watch::Watch> = None;
     loop {
@@ -677,7 +678,7 @@ fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
             }
         };
         match ask {
-            FolderAsk::List { id, dir, hidden } => run(&asks, &out, id, {
+            FolderAsk::List { id, dir, hidden } => run(&pool, &asks, &out, id, {
                 let (home, out) = (home.clone(), out.clone());
                 move |stop: &AtomicBool| {
                     let listed = home.list(&dir, hidden, stop, |items| !stop.load(Ordering::Relaxed) && out.say(&FolderSaid::Items { id, items }));
@@ -690,7 +691,7 @@ fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
                     };
                 }
             }),
-            FolderAsk::Stat { id, path } => run(&asks, &out, id, {
+            FolderAsk::Stat { id, path } => run(&pool, &asks, &out, id, {
                 let (home, out) = (home.clone(), out.clone());
                 move |stop: &AtomicBool| {
                     let found = home.stat(&path);
@@ -735,24 +736,187 @@ fn session(home: Arc<Home>, mut reader: BufReader<UnixStream>, out: Out) {
         }
     }
     asks.stop_all();
+    drop(pool);
     drop(watch);
 }
 
-/// Ask `id` run on a thread of its own, when its turn comes.
-fn run(asks: &Arc<Asks>, out: &Out, id: u64, work: impl FnOnce(&AtomicBool) + Send + 'static) {
+#[cfg(test)]
+#[derive(Clone)]
+struct WakeGate(Arc<(Mutex<bool>, Condvar)>);
+
+#[cfg(test)]
+impl WakeGate {
+    fn new() -> Self {
+        Self(Arc::new((Mutex::new(true), Condvar::new())))
+    }
+
+    fn wait(&self) {
+        let mut held = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *held {
+            held = self.0.1.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn release(&self) {
+        *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.0.1.notify_all();
+    }
+}
+
+struct PoolQueue {
+    tasks: std::collections::VecDeque<Box<dyn FnOnce() + Send>>,
+    idle: usize,
+    workers: usize,
+    closed: bool,
+    #[cfg(test)]
+    hold_wake: Option<WakeGate>,
+}
+
+struct PoolShared {
+    queue: Mutex<PoolQueue>,
+    wake: Condvar,
+}
+
+/// Per-stream lazy bounded worker pool for File Manager List/Stat tasks.
+/// Reuses up to `max_workers` threads on this stream without blocking other streams,
+/// propagates spawn errors cleanly, and drops queued tasks immediately on disconnect.
+struct StreamPool {
+    shared: Arc<PoolShared>,
+    max_workers: usize,
+}
+
+impl StreamPool {
+    fn new(max_workers: usize) -> Self {
+        Self {
+            shared: Arc::new(PoolShared {
+                queue: Mutex::new(PoolQueue {
+                    tasks: std::collections::VecDeque::new(),
+                    idle: 0,
+                    workers: 0,
+                    closed: false,
+                    #[cfg(test)]
+                    hold_wake: None,
+                }),
+                wake: Condvar::new(),
+            }),
+            max_workers: max_workers.max(1),
+        }
+    }
+
+    fn submit(&self, task: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+        let mut pending_task = Some(task);
+        let (spawn_id, pushed) = {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            if q.closed {
+                return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stream pool closed"));
+            }
+            // Account for already-queued tasks so two rapid submissions before a woken
+            // idle worker reacquires the queue still spawn an additional worker.
+            let need_spawn = q.tasks.len() >= q.idle && q.workers < self.max_workers;
+            let had_live_worker = q.workers > 0;
+            let spawn_id = if need_spawn {
+                q.workers += 1;
+                Some(q.workers)
+            } else {
+                None
+            };
+            // On a warm pool (at least one live worker exists), enqueue immediately under
+            // the same lock so concurrent submissions observe the updated queue depth.
+            // On a cold pool, wait until the first worker spawns so a transient spawn error
+            // leaves the queue untouched and returns Err cleanly.
+            if had_live_worker {
+                q.tasks.push_back(pending_task.take().unwrap());
+                self.shared.wake.notify_one();
+                (spawn_id, true)
+            } else {
+                (spawn_id, false)
+            }
+        };
+        if let Some(id) = spawn_id {
+            let shared = self.shared.clone();
+            if let Err(err) = std::thread::Builder::new().name(format!("home-files-{id}")).spawn(move || {
+                loop {
+                    let task = {
+                        let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if q.closed {
+                                q.workers = q.workers.saturating_sub(1);
+                                return;
+                            }
+                            if let Some(task) = q.tasks.pop_front() {
+                                break task;
+                            }
+                            q.idle += 1;
+                            q = shared.wake.wait(q).unwrap_or_else(|e| e.into_inner());
+                            #[cfg(test)]
+                            {
+                                let gate = q.hold_wake.clone();
+                                if let Some(gate) = gate {
+                                    drop(q);
+                                    gate.wait();
+                                    q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                                }
+                            }
+                            q.idle = q.idle.saturating_sub(1);
+                        }
+                    };
+                    task();
+                }
+            }) {
+                let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                q.workers = q.workers.saturating_sub(1);
+                if q.workers == 0 && !pushed {
+                    return Err(err);
+                }
+            }
+        }
+        if let Some(task) = pending_task {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            if q.closed {
+                return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stream pool closed"));
+            }
+            q.tasks.push_back(task);
+            self.shared.wake.notify_one();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StreamPool {
+    fn drop(&mut self) {
+        let dropped = {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.closed = true;
+            #[cfg(test)]
+            let gate = q.hold_wake.take();
+            let tasks = std::mem::take(&mut q.tasks);
+            drop(q);
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                gate.release();
+            }
+            tasks
+        };
+        self.shared.wake.notify_all();
+        drop(dropped);
+    }
+}
+
+/// Ask `id` run on this stream's worker pool when its turn comes.
+fn run(pool: &StreamPool, asks: &Arc<Asks>, out: &Out, id: u64, work: impl FnOnce(&AtomicBool) + Send + 'static) {
     let Some(stop) = asks.take(id) else {
         out.refuse(Some(id), "busy", format!("{MAX_WAITING} asks are waiting already: ask again once some are answered"));
         return;
     };
     let asks2 = asks.clone();
-    let started = std::thread::Builder::new().name("home-files".into()).spawn(move || {
+    let sent = pool.submit(Box::new(move || {
         let ran = asks2.wait_turn(&stop);
         if ran {
             work(&stop);
         }
         asks2.done(id, ran);
-    });
-    if started.is_err() {
+    }));
+    if sent.is_err() {
         asks.done(id, false);
         out.refuse(Some(id), "failed", "the host couldn’t start reading it".into());
     }
@@ -1257,5 +1421,102 @@ mod tests {
         let said = s.stat(3, &"a/".repeat(2049));
         assert_eq!(refused(&said), ("too_long", "That path is too long: 4,098 bytes, at most 4,096"));
         assert!(matches!(s.stat(4, ""), FolderSaid::Info { id: 4, .. }), "the stream goes on");
+    }
+
+    #[test]
+    fn per_stream_pool_isolates_slow_streams_and_drops_queued_tasks_on_disconnect() {
+        use super::{Mutex, StreamPool, mpsc};
+        let pool_a = StreamPool::new(2);
+        let pool_b = StreamPool::new(2);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+
+        // Occupy all workers on pool A (each submits and starts independently).
+        for _ in 0..2 {
+            let started_tx = started_tx.clone();
+            let release_rx = release_rx.clone();
+            pool_a
+                .submit(Box::new(move || {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.lock().unwrap().recv();
+                }))
+                .unwrap();
+        }
+        for _ in 0..2 {
+            started_rx.recv_timeout(Duration::from_secs(5)).expect("worker started on pool A");
+        }
+
+        // Queue a task on pool A holding an Arc witness to verify drop on disconnect.
+        let witness = Arc::new(());
+        let witness_held = witness.clone();
+        pool_a
+            .submit(Box::new(move || {
+                let _keep = witness_held;
+            }))
+            .unwrap();
+        assert_eq!(Arc::strong_count(&witness), 2);
+
+        // Pool B completes work immediately while pool A is completely saturated.
+        let (b_tx, b_rx) = mpsc::channel();
+        pool_b
+            .submit(Box::new(move || {
+                let _ = b_tx.send(42u32);
+            }))
+            .unwrap();
+        assert_eq!(b_rx.recv_timeout(Duration::from_secs(5)).expect("pool B must not be blocked by pool A"), 42);
+
+        // Dropping pool A discards queued tasks immediately, releasing witness before active workers finish.
+        drop(pool_a);
+        assert_eq!(Arc::strong_count(&witness), 1, "queued closures must be dropped immediately on disconnect");
+        drop(release_tx);
+    }
+
+    #[test]
+    fn warm_stream_pool_spawns_second_worker_for_back_to_back_tasks() {
+        use super::{StreamPool, WakeGate, mpsc};
+        let pool = StreamPool::new(2);
+        // Warm up one worker and wait until it is idle on the condvar.
+        let (warm_tx, warm_rx) = mpsc::channel();
+        pool.submit(Box::new(move || {
+            let _ = warm_tx.send(());
+        }))
+        .unwrap();
+        warm_rx.recv_timeout(Duration::from_secs(5)).expect("warmup completed");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while pool.shared.queue.lock().unwrap().idle != 1 {
+            assert!(std::time::Instant::now() < until, "warm worker never returned to idle");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Hold the warmed worker before it decrements `idle` or pops task 1 so both
+        // back-to-back submissions deterministically observe `tasks == 1` and `idle == 1`.
+        struct ReleaseGate(WakeGate);
+        impl Drop for ReleaseGate {
+            fn drop(&mut self) {
+                self.0.release();
+            }
+        }
+        let gate = WakeGate::new();
+        pool.shared.queue.lock().unwrap().hold_wake = Some(gate.clone());
+        let release_gate = ReleaseGate(gate);
+
+        // Submit a blocking task and an immediate follow-up task back-to-back before the
+        // notified worker decrements `idle`. The pool must spawn a second worker immediately
+        // so the follow-up completes while the first remains blocked.
+        let (block_tx, block_rx) = mpsc::channel::<()>();
+        let (fast_tx, fast_rx) = mpsc::channel();
+        pool.submit(Box::new(move || {
+            let _ = block_rx.recv();
+        }))
+        .unwrap();
+        pool.submit(Box::new(move || {
+            let _ = fast_tx.send(99u32);
+        }))
+        .unwrap();
+        assert_eq!(pool.shared.queue.lock().unwrap().workers, 2, "second back-to-back task while idle worker has not reacquired queue must spawn a second worker");
+        drop(release_gate);
+        assert_eq!(fast_rx.recv_timeout(Duration::from_secs(5)).expect("second worker must run follow-up task while first blocks"), 99);
+        drop(block_tx);
     }
 }

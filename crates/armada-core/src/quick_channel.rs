@@ -203,7 +203,7 @@ impl Channel {
         // Queue in the order we changed the offer. A withdrawal on this
         // same visit must never arrive before the offer it withdraws.
         let current = Notice::Current { visit: target.visit, showing: target.showing, offer };
-        let full = out.try_send(ServerPush::Quick(current)).is_err();
+        let full = out.try_send(&std::sync::Arc::new(super::presence::WirePush::new(ServerPush::Quick(current)))).is_err();
         drop(state);
         if full {
             eng.people.evict(&[self.conn]);

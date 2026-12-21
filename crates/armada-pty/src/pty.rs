@@ -405,7 +405,7 @@ impl SpawnedPty {
         // SAFETY: getpid has no preconditions.
         let parent = unsafe { libc::getpid() };
 
-        let ws = libc::winsize { ws_row: cfg.rows, ws_col: cfg.cols, ws_xpixel: 0, ws_ypixel: 0 };
+        let ws = libc::winsize { ws_row: cfg.rows, ws_col: cfg.cols, ws_xpixel: cfg.cols.saturating_mul(8), ws_ypixel: cfg.rows.saturating_mul(16) };
         // (Both ends close-on-exec from the moment they exist: `olo_pty::open` says why.)
         let (master, slave) = olo_pty::open(&ws).map_err(PtyError::Io)?;
 

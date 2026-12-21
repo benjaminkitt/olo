@@ -287,6 +287,9 @@ pub struct TurnRecord {
     /// Another chunk of the rollout is already on disk. Its events
     /// can supersede a question or a completed turn in this chunk.
     catching_up: bool,
+    /// More bytes remain on disk after the last bounded chunk read,
+    /// for either Codex or Antigravity transcripts.
+    has_more: bool,
     /// Read with the turn, outside the engine lock. The screen alone
     /// decides whether a question is still pending.
     questions: Vec<CodexQuestion>,
@@ -416,6 +419,7 @@ impl TurnRecord {
     }
 
     fn unavailable(&mut self) -> u64 {
+        self.has_more = false;
         if self.question_file.is_some() {
             self.asked.invalidate();
         }
@@ -475,6 +479,7 @@ impl TurnRecord {
         }
         if len == self.read_to {
             self.catching_up = false;
+            self.has_more = false;
             return 0;
         }
         let first = self.read_to == 0;
@@ -497,6 +502,7 @@ impl TurnRecord {
         }
         let read = added.len() as u64;
         self.catching_up = !self.agy && upto < len;
+        self.has_more = upto < len;
         if upto == end {
             self.told_through = 0;
         }
@@ -683,6 +689,10 @@ impl TurnRecord {
 
     pub(crate) fn catching_up(&self) -> bool {
         self.catching_up
+    }
+
+    pub(crate) fn has_unread(&self) -> bool {
+        self.has_more
     }
 
     /// A missing transcript still allows the old terminal-only check.
@@ -4073,5 +4083,44 @@ mod tests {
         for mut record in [shorter, older] {
             assert_eq!(drain(&mut record).1, [Some("new".to_owned())]);
         }
+    }
+
+    #[test]
+    fn antigravity_turn_record_reports_has_unread_across_multi_chunk_growth() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let agy_step = |ty: &str, text: &str| format!(r#"{{"type":"{ty}","content":"{text}"}}"#) + "\n";
+
+        // Initial baseline read fits in one chunk: has_unread is false.
+        fs::write(&path, agy_step("USER_INPUT", "hello")).unwrap();
+        let mut record = TurnRecord::of(CliKind::Antigravity, path.clone()).unwrap();
+        record.look_bytes = 256;
+        assert!(record.read_on() > 0);
+        assert!(!record.has_unread(), "single-chunk initial read must clear has_unread");
+        assert!(!record.catching_up(), "Antigravity must keep catching_up false");
+
+        // Append more than two look_bytes chunks ending in a new completed turn.
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let pad = "a".repeat(200);
+        f.write_all(agy_step("TOOL_OUTPUT", &pad).as_bytes()).unwrap();
+        f.write_all(agy_step("TOOL_OUTPUT", &pad).as_bytes()).unwrap();
+        f.write_all(agy_step("USER_INPUT", "next").as_bytes()).unwrap();
+        f.write_all(agy_step("PLANNER_RESPONSE", "final answer").as_bytes()).unwrap();
+        drop(f);
+
+        // Chunk 1: bytes remain on disk, so has_unread must be true (preventing 30 s fast-skip).
+        assert!(record.read_on() > 0);
+        assert!(record.has_unread(), "Antigravity multi-chunk growth must set has_unread");
+        assert!(!record.catching_up(), "Antigravity catching_up semantics stay unchanged");
+
+        // Drain remaining chunks; has_unread clears once EOF is reached and final turn is surfaced.
+        let mut steps = 0usize;
+        while record.has_unread() {
+            steps += 1;
+            assert!(steps < 10, "has_unread did not clear");
+            assert!(record.read_on() > 0);
+        }
+        assert_eq!(record.untold_end(), Some(Some("final answer".to_owned())));
     }
 }
