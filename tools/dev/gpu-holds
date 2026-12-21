@@ -95,7 +95,7 @@ END { clear(@fs); clear(@ts); clear(@wl); clear(@ws); clear(@ss); }
 
 def read(path):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
             return f.read()
     except OSError:
         return ""

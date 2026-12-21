@@ -11,8 +11,9 @@ use std::{
 };
 
 use crate::{
+    config_home,
     desktop_entry::{self, DesktopEntry},
-    find_program, mime,
+    find_program, mime, reference,
 };
 
 /// What to open.
@@ -60,6 +61,20 @@ fn is_valid_local_file_authority(auth: &str) -> bool {
     !norm.is_empty() && !norm.bytes().all(|b| b == b'.')
 }
 
+/// Whether a `file:` URI's authority names this computer (RFC 8089):
+/// none, `localhost` or this computer's hostname, in any case, with a
+/// trailing dot or without.
+pub fn is_this_computer(authority: &str) -> bool {
+    if authority.is_empty() {
+        return true;
+    }
+    if !is_valid_local_file_authority(authority) {
+        return false;
+    }
+    let norm = authority.strip_suffix('.').unwrap_or(authority);
+    norm.eq_ignore_ascii_case("localhost") || local_hostname().is_some_and(|h| norm.eq_ignore_ascii_case(h.strip_suffix('.').unwrap_or(&h)))
+}
+
 fn local_hostname() -> Option<String> {
     #[cfg(unix)]
     {
@@ -93,13 +108,7 @@ pub(crate) fn parse_local_file_url(s: &str) -> Option<PathBuf> {
             after
         } else {
             let slash = after.find('/')?;
-            let authority = &after[..slash];
-            if !is_valid_local_file_authority(authority) {
-                return None;
-            }
-            let norm = authority.strip_suffix('.').unwrap_or(authority);
-            let is_this_host = norm.eq_ignore_ascii_case("localhost") || local_hostname().is_some_and(|h| norm.eq_ignore_ascii_case(h.strip_suffix('.').unwrap_or(&h)));
-            if !is_this_host {
+            if !is_this_computer(&after[..slash]) {
                 return None;
             }
             &after[slash..]
@@ -357,7 +366,7 @@ pub const WRITTEN: &str = "X-Olo-Written=true";
 /// (read before `mimeapps.list` while `XDG_CURRENT_DESKTOP` names Olo).
 /// Web pages and links stay the person's choice. `bin_dir` is where
 /// Olo's programs are.
-pub fn for_others(bin_dir: &Path) -> (Vec<(String, String)>, String) {
+pub fn for_others(bin_dir: &Path, choices: &Path) -> (Vec<(String, String)>, String) {
     let installed = |bin: &str| bin_dir.join(bin).is_file();
     let mut types: Vec<(&str, Vec<String>)> = OPENERS.iter().map(|(bin, _)| (*bin, Vec::new())).collect();
     for t in mime::known() {
@@ -371,8 +380,8 @@ pub fn for_others(bin_dir: &Path) -> (Vec<(String, String)>, String) {
         }
     }
     let mut entries = Vec::new();
-    let mut defaults =
-        String::from("# Written by olo-session: other programs open files in Olo's apps, as\n# Olo does (web pages and links stay with your default browser).\n[Default Applications]\n");
+    // Olo's app for each type: (the type, its line).
+    let mut ours: Vec<(&str, String)> = Vec::new();
     for ((bin, kind), (_, list)) in OPENERS.iter().zip(&types) {
         let (Some(app_id), false) = (crate::apps::app_id_of(bin), list.is_empty()) else { continue };
         let (name, icon) = crate::apps::our_app(&app_id).unwrap_or((bin, "application"));
@@ -386,7 +395,7 @@ pub fn for_others(bin_dir: &Path) -> (Vec<(String, String)>, String) {
             ),
         ));
         for t in list {
-            defaults.push_str(&format!("{t}={app_id}.desktop;\n"));
+            ours.push((t, format!("{t}={app_id}.desktop;\n")));
         }
     }
     // Browser can be chosen for links and HTML. Installing it does not
@@ -402,19 +411,45 @@ pub fn for_others(bin_dir: &Path) -> (Vec<(String, String)>, String) {
             ),
         ));
     }
-    // The person's own choices over Olo's (Preferences ▸ Default Apps).
-    if let Ok(text) = std::fs::read_to_string(choices_file()) {
-        let mut inside = false;
-        for line in text.lines().map(str::trim) {
-            if line.starts_with('[') {
-                inside = line == DEFAULTS;
-            } else if inside && let Some((t, ids)) = line.split_once('=') {
-                let ids: Vec<String> = ids.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
-                defaults = with_listed(&defaults, DEFAULTS, t.trim(), &ids);
+    // The person's own choices over Olo's (Preferences ▸ Default Apps):
+    // the last line for a type wins, and one with no app takes Olo's away.
+    let mut chosen: Vec<Option<String>> = Vec::new();
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let text = reference::read_text(choices, ASSOCIATION_LIMIT).unwrap_or_default();
+    let mut inside = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line == DEFAULTS;
+        } else if inside && let Some((t, ids)) = line.split_once('=') {
+            let t = t.trim();
+            // (As written: rebuilt, `;` and all, a line could make the
+            // person's lines longer than their list.)
+            let written = ids.split(';').any(|id| !id.trim().is_empty()).then(|| format!("{line}\n"));
+            match at.get(t) {
+                Some(&i) => chosen[i] = written,
+                None => {
+                    at.insert(t.to_owned(), chosen.len());
+                    chosen.push(written);
+                }
             }
         }
     }
-    (entries, defaults)
+    // As long as a mirror may be (`set_default` reads it back): the
+    // person's lines, then the comments and Olo's lines for the types they
+    // didn't choose, as many as fit (`fit_mirror`).
+    let mut defaults = String::from("# Written by olo-session: other programs open files in Olo's apps, as\n# Olo does (web pages and links stay with your default browser).\n");
+    defaults.push_str(DEFAULTS);
+    defaults.push('\n');
+    for line in chosen.iter().flatten() {
+        defaults.push_str(line);
+    }
+    for (_, line) in ours.iter().filter(|(t, _)| !at.contains_key(*t)) {
+        defaults.push_str(line);
+    }
+    // (It fits once they go: with the section's line, the person's lines
+    // are no longer than their list but for its last line break, which
+    // `fit_mirror` leaves out if need be.)
+    (entries, fit_mirror(&defaults, &text).unwrap_or_default())
 }
 
 /// Olo's Google Chrome's desktop entry (`apps/chrome`), in
@@ -439,17 +474,40 @@ pub fn browser_offer(apps: &Path) -> Option<String> {
 }
 
 /// Write [`browser_offer`] in `apps` (or take it away once Chrome is
-/// gone). True if it changed.
+/// gone). Leave unreadable offers in place. True if it changed.
 pub fn offer_browser(apps: &Path) -> io::Result<bool> {
+    // With no config folder, the person has no lists to keep clear of.
+    let lists = if crate::user_config_home().is_some() { vec![choices_file(), mirror_file(), crate::mime::own_kinds_file()] } else { Vec::new() };
+    offer_browser_in(apps, &lists.iter().map(PathBuf::as_path).collect::<Vec<_>>())
+}
+
+/// [`offer_browser`], keeping clear of the person's `lists` (their
+/// choices, the copy for others, their own kinds): the offer is left
+/// alone, not written or taken away, when it is one file with one of
+/// them, or would be made while one is a link to nothing
+/// ([`files_apart`]).
+pub fn offer_browser_in(apps: &Path, lists: &[&Path]) -> io::Result<bool> {
     let path = apps.join("olo-mimeapps.list");
+    let apart = || {
+        let apart = lists.iter().try_for_each(|list| files_apart(&[list, &path], &[&path]));
+        if let Err(error) = &apart {
+            tracing::warn!(path = %path.display(), %error, "Leaving the Chrome browser offer alone");
+        }
+        apart.is_ok()
+    };
+    let current = match read_list_for_edit(&path) {
+        Ok(current) => current,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "Skipping the Chrome browser offer");
+            return Ok(false);
+        }
+    };
     match browser_offer(apps) {
+        Some(text) if current.as_deref() == Some(text.as_str()) => Ok(false),
+        None if current.is_none() => Ok(false),
+        _ if !apart() => Ok(false),
         Some(text) => {
-            if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
-                return Ok(false);
-            }
-            let tmp = apps.join(".olo-mimeapps.list.new");
-            std::fs::write(&tmp, text)?;
-            std::fs::rename(&tmp, &path)?;
+            crate::replace_file(&path, text.as_bytes())?;
             Ok(true)
         }
         None => match std::fs::remove_file(&path) {
@@ -464,14 +522,21 @@ pub fn offer_browser(apps: &Path) -> io::Result<bool> {
 /// update-desktop-database writes it (GIO finds which apps open a type
 /// only through it): each type, and the entries that open it.
 pub fn mime_cache(dir: &Path) -> String {
-    fn walk(dir: &Path, prefix: &str, out: &mut std::collections::BTreeMap<String, Vec<String>>) {
+    // (Each folder once, by its device and inode: a link to a folder
+    // above it would loop.)
+    fn walk(dir: &Path, prefix: &str, walked: &mut std::collections::HashSet<(u64, u64)>, out: &mut std::collections::BTreeMap<String, Vec<String>>) {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(folder) = std::fs::metadata(dir) else { return };
+        if !walked.insert((folder.dev(), folder.ino())) {
+            return;
+        }
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         files.sort();
         for p in files {
             let Some(name) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
             if p.is_dir() {
-                walk(&p, &format!("{prefix}{name}-"), out);
+                walk(&p, &format!("{prefix}{name}-"), walked, out);
             } else if name.ends_with(".desktop")
                 && let Some(e) = desktop_entry::parse(&p)
             {
@@ -482,7 +547,7 @@ pub fn mime_cache(dir: &Path) -> String {
         }
     }
     let mut types = std::collections::BTreeMap::new();
-    walk(dir, "", &mut types);
+    walk(dir, "", &mut std::collections::HashSet::new(), &mut types);
     let mut text = String::from("[MIME Cache]\n");
     for (t, ids) in types {
         text.push_str(&format!("{t}={};\n", ids.join(";")));
@@ -495,17 +560,12 @@ fn is_web(mime: &str) -> bool {
     matches!(mime, "x-scheme-handler/http" | "x-scheme-handler/https" | "text/html" | "application/xhtml+xml")
 }
 
-fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
-}
-
 /// mimeapps.list files, most important first.
 fn mimeapps_files() -> Vec<PathBuf> {
     let mut v = Vec::new();
     let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(str::to_lowercase).collect();
     let mut config_dirs = vec![config_home()];
-    let sys = std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into());
-    config_dirs.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+    config_dirs.extend(crate::system_config_dirs());
     for dir in &config_dirs {
         for d in &desktops {
             v.push(dir.join(format!("{d}-mimeapps.list")));
@@ -577,7 +637,7 @@ pub fn handler(mime: &str) -> Option<Handler> {
     if let Some(h) = chosen(mime) {
         return Some(h);
     }
-    let files: Vec<String> = mimeapps_files().iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
+    let files: Vec<String> = mimeapps_files().iter().filter_map(|f| reference::read_text(f, ASSOCIATION_LIMIT)).collect();
     // The web browser is the person's choice (Olo's own Chrome
     // otherwise); everything else opens in Olo's apps first.
     if is_web(mime) {
@@ -618,15 +678,42 @@ pub fn handler(mime: &str) -> Option<Handler> {
 /// for it, in order (`[Open With]`). Olo reads them before its own apps;
 /// `olo-mimeapps.list` carries the defaults to other programs.
 pub fn choices_file() -> PathBuf {
-    config_home().join("olo/default-apps.list")
+    choices_file_in(&config_home())
 }
 
+/// [`choices_file`] under the config folder `config` (`$XDG_CONFIG_HOME`).
+pub fn choices_file_in(config: &Path) -> PathBuf {
+    config.join("olo").join("default-apps.list")
+}
+
+/// Where the person's defaults are copied for other programs.
+fn mirror_file() -> PathBuf {
+    config_home().join("olo-mimeapps.list")
+}
+
+const ASSOCIATION_LIMIT: u64 = 4 << 20;
 const DEFAULTS: &str = "[Default Applications]";
 const OFFERED: &str = "[Open With]";
 
-/// The ids listed for `mime` in `section` of a mimeapps-style `text`.
+fn read_list_for_edit(path: &Path) -> io::Result<Option<String>> {
+    match reference::try_read_text(path, ASSOCIATION_LIMIT) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The ids listed for `mime` in `section` of a mimeapps-style `text`: by
+/// its last line there, as [`for_others`] gives it to other programs.
 fn listed(text: &str, section: &str, mime: &str) -> Vec<String> {
+    entry(text, section, mime).unwrap_or_default()
+}
+
+/// [`listed`], telling no line for `mime` (None) from one with no app
+/// (`mime=`, which takes Olo's own app away from other programs).
+fn entry(text: &str, section: &str, mime: &str) -> Option<Vec<String>> {
     let mut inside = false;
+    let mut last = None;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
             inside = line == section;
@@ -636,18 +723,104 @@ fn listed(text: &str, section: &str, mime: &str) -> Vec<String> {
             && let Some((k, v)) = line.split_once('=')
             && k.trim() == mime
         {
-            return v.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+            last = Some(v);
         }
     }
-    Vec::new()
+    last.map(|v| v.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect())
 }
 
-/// `text` with `mime`'s line in `section` saying `ids` (none: taken out);
-/// the section made if it isn't there.
+/// The types `choices` gives an app in `[Default Applications]`, each by
+/// its last line.
+fn chosen_types(choices: &str) -> std::collections::HashSet<&str> {
+    let mut last = std::collections::HashMap::new();
+    let mut inside = false;
+    for line in choices.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line == DEFAULTS;
+        } else if inside && let Some((t, ids)) = line.split_once('=') {
+            last.insert(t.trim(), ids.split(';').any(|id| !id.trim().is_empty()));
+        }
+    }
+    last.into_iter().filter(|(_, any)| *any).map(|(t, _)| t).collect()
+}
+
+/// `mirror` made to fit ASSOCIATION_LIMIT with the person's own lines
+/// kept (the types `choices` gives an app): from the end, lines for other
+/// types go first (Olo's own, and any left from before), then comments
+/// and blank lines; section headers stay. The last line break goes only
+/// if the person's lines need its byte. Too large even so: an error.
+fn fit_mirror(mirror: &str, choices: &str) -> io::Result<String> {
+    if mirror.len() as u64 <= ASSOCIATION_LIMIT {
+        return Ok(mirror.to_owned());
+    }
+    let chosen = chosen_types(choices);
+    let lines: Vec<&str> = mirror.lines().collect();
+    // What each line is: 0 kept, 1 another type's, 2 a comment or blank.
+    let mut inside = false;
+    let kinds: Vec<u8> = lines
+        .iter()
+        .map(|l| {
+            let t = l.trim();
+            if t.starts_with('[') {
+                inside = t == DEFAULTS;
+                0
+            } else if t.is_empty() || t.starts_with('#') {
+                2
+            } else if inside && t.split_once('=').is_some_and(|(k, _)| chosen.contains(k.trim())) {
+                0
+            } else {
+                1
+            }
+        })
+        .collect();
+    let mut kept = vec![true; lines.len()];
+    let mut size: usize = lines.iter().map(|l| l.len() + 1).sum();
+    for drop in [1, 2] {
+        for i in (0..lines.len()).rev() {
+            if size as u64 <= ASSOCIATION_LIMIT {
+                break;
+            }
+            if kinds[i] == drop {
+                kept[i] = false;
+                size -= lines[i].len() + 1;
+            }
+        }
+    }
+    if size as u64 > ASSOCIATION_LIMIT + 1 {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    let mut out = String::with_capacity(size);
+    for line in lines.iter().zip(&kept).filter(|(_, k)| **k).map(|(l, _)| l) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    if size as u64 > ASSOCIATION_LIMIT {
+        out.pop();
+    }
+    Ok(out)
+}
+
+/// `text` with `mime`'s line in `section` saying `ids` (none: taken out,
+/// every line for it); the section made if it isn't there. With no line
+/// for it and none to write, `text` as it is.
 fn with_listed(text: &str, section: &str, mime: &str, ids: &[String]) -> String {
-    let line = (!ids.is_empty()).then(|| format!("{mime}={};", ids.join(";")));
+    with_line(text, section, mime, (!ids.is_empty()).then(|| format!("{mime}={};", ids.join(";"))))
+}
+
+/// `text` with `mime`'s [`entry`] in `section` as given: no line (None),
+/// a line with no app (`mime=`), or one listing its apps.
+fn with_entry(text: &str, section: &str, mime: &str, entry: Option<&[String]>) -> String {
+    match entry {
+        Some([]) => with_line(text, section, mime, Some(format!("{mime}="))),
+        Some(ids) => with_listed(text, section, mime, ids),
+        None => with_listed(text, section, mime, &[]),
+    }
+}
+
+/// [`with_listed`], with the line as written (`line`).
+fn with_line(text: &str, section: &str, mime: &str, line: Option<String>) -> String {
     let mut out = Vec::new();
-    let (mut inside, mut done, mut seen) = (false, false, false);
+    let (mut inside, mut done, mut seen, mut found) = (false, false, false, false);
     for l in text.lines() {
         let t = l.trim();
         if t.starts_with('[') {
@@ -658,6 +831,7 @@ fn with_listed(text: &str, section: &str, mime: &str, ids: &[String]) -> String 
             inside = t == section;
             seen |= inside;
         } else if inside && t.split_once('=').is_some_and(|(k, _)| k.trim() == mime) {
+            found = true;
             if !done {
                 out.extend(line.clone());
                 done = true;
@@ -665,6 +839,9 @@ fn with_listed(text: &str, section: &str, mime: &str, ids: &[String]) -> String 
             continue;
         }
         out.push(l.to_owned());
+    }
+    if !found && line.is_none() {
+        return text.to_owned();
     }
     if !done && line.is_some() {
         if !seen {
@@ -675,15 +852,6 @@ fn with_listed(text: &str, section: &str, mime: &str, ids: &[String]) -> String 
     let mut s = out.join("\n");
     s.push('\n');
     s
-}
-
-fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("new");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
 }
 
 /// The id a handler goes by in mimeapps lists (`org.gnome.Loupe.desktop`,
@@ -710,42 +878,293 @@ pub fn handler_of_id(id: &str) -> Option<Handler> {
 /// The person's choice of app for `mime` (or a broader kind of it), if
 /// they made one and it's still there.
 fn chosen(mime: &str) -> Option<Handler> {
-    let text = std::fs::read_to_string(choices_file()).ok()?;
+    let text = reference::read_text(&choices_file(), ASSOCIATION_LIMIT)?;
     std::iter::once(mime.to_owned()).chain(parents(mime)).find_map(|t| listed(&text, DEFAULTS, &t).iter().find_map(|id| handler_of_id(id)))
 }
 
 /// Whether the person chose `mime`'s app themselves.
 pub fn is_chosen(mime: &str) -> bool {
-    std::fs::read_to_string(choices_file()).is_ok_and(|t| !listed(&t, DEFAULTS, mime).is_empty())
+    reference::read_text(&choices_file(), ASSOCIATION_LIMIT).is_some_and(|t| !listed(&t, DEFAULTS, mime).is_empty())
 }
 
 /// Make `handler` the app `mime` opens in (None: Olo's choice again),
 /// for Olo and, through `olo-mimeapps.list`, for other programs.
 pub fn set_default(mime: &str, handler: Option<&Handler>) -> io::Result<()> {
-    let ids: Vec<String> = handler.and_then(handler_id).into_iter().collect();
-    let path = choices_file();
-    write_atomically(&path, &with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), DEFAULTS, mime, &ids))?;
-    // Others: the choice, or Olo's own app again.
-    let others = config_home().join("olo-mimeapps.list");
-    let theirs: Vec<String> = if ids.is_empty() { ours(mime).and_then(|b| handler_id(&Handler::Ours(b))).into_iter().collect() } else { ids };
-    write_atomically(&others, &with_listed(&std::fs::read_to_string(&others).unwrap_or_default(), DEFAULTS, mime, &theirs))?;
-    forget_handlers();
+    let mut choices = Choices::read()?;
+    choices.set_default(mime, handler);
+    choices.save().map(drop)
+}
+
+/// The person's choices and their copy for other programs
+/// (`olo-mimeapps.list`), read for an edit: changed here, then written
+/// together by [`Choices::save`], which checks both before it writes
+/// either. A list that can't be read is an error; a missing one is empty.
+pub struct Choices {
+    choices: Edited,
+    mirror: Edited,
+}
+
+/// A list of choices as it was and as it's to be, the lines changed (each
+/// type's, by section), and where it was read when it's kept as a link:
+/// it's written there or not at all.
+struct Edited {
+    path: PathBuf,
+    /// Where the list was read ([`crate::list_place`]).
+    place: crate::ListPlace,
+    before: Option<String>,
+    after: String,
+    touched: Vec<(&'static str, String)>,
+}
+
+impl Edited {
+    fn read(path: PathBuf) -> io::Result<Edited> {
+        let place = crate::list_place(&path)?;
+        let before = read_list_for_edit(&place.path)?;
+        let after = before.clone().unwrap_or_default();
+        Ok(Edited { path, place, before, after, touched: Vec::new() })
+    }
+
+    /// Whether the list is where it was read ([`crate::ListPlace::check`]).
+    fn check_link(&self) -> io::Result<()> {
+        self.place.check(&self.path)
+    }
+
+    /// Writes `text` where the list was read, and gives where it now is
+    /// ([`crate::replace_listed_file`]), for the edit to keep.
+    fn write(&self, text: &str) -> io::Result<crate::ListPlace> {
+        crate::replace_listed_file(&self.path, text.as_bytes(), &self.place)
+    }
+
+    /// Lists `ids` for `mime` in `section` (none: its line goes).
+    fn list(&mut self, section: &'static str, mime: &str, ids: &[String]) {
+        self.after = with_listed(&self.after, section, mime, ids);
+        self.touched.push((section, mime.to_owned()));
+    }
+
+    fn changed(&self) -> bool {
+        self.after != self.before.as_deref().unwrap_or_default()
+    }
+
+    /// Takes this edit back, where the list was read. If the list still
+    /// holds what was saved, it's put back whole (no list, if there was
+    /// none). If another writer changed it since, a line this edit changed
+    /// is put back as it was (no line, or one with no app) only where it
+    /// still says what the edit saved, so the other writer's choices stay.
+    /// `fit`: the choices a mirror is made to fit against. A list of
+    /// choices that would be too long to read again is left as it is: an
+    /// error.
+    fn take_back(&mut self, fit: Option<&str>) -> io::Result<()> {
+        self.check_link()?;
+        let now = read_list_for_edit(&self.place.path)?;
+        if now.as_deref() == Some(self.after.as_str()) {
+            return match &self.before {
+                Some(text) => {
+                    self.place = self.write(text)?;
+                    Ok(())
+                }
+                None => crate::remove_listed_file(&self.path, &self.place),
+            };
+        }
+        let now = now.unwrap_or_default();
+        let before = self.before.as_deref().unwrap_or_default();
+        let mut text = now.clone();
+        let mut done = std::collections::HashSet::new();
+        for (section, mime) in &self.touched {
+            if !done.insert((*section, mime.as_str())) {
+                continue;
+            }
+            let (was, saved) = (entry(before, section, mime), entry(&self.after, section, mime));
+            if was != saved && entry(&now, section, mime) == saved {
+                text = with_entry(&text, section, mime, was.as_deref());
+            }
+        }
+        if let Some(choices) = fit {
+            text = fit_mirror(&text, choices)?;
+        } else if text.len() as u64 > ASSOCIATION_LIMIT {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        if text == now {
+            return Ok(());
+        }
+        self.place = self.write(&text)?;
+        Ok(())
+    }
+}
+
+/// Checks, before either list is written, that none of the person's lists
+/// is one file with another ([`lists_apart`], `writing`: whether the
+/// choices and the mirror are to be written) and that the choices and
+/// their copy for other programs are both where they were read, the list
+/// that isn't to be written too.
+fn both_as_read(choices: &Edited, mirror: &Edited, writing: (bool, bool)) -> io::Result<()> {
+    let paths: Vec<&Path> = [(writing.0, &choices.path), (writing.1, &mirror.path)].into_iter().filter_map(|(w, p)| w.then_some(p.as_path())).collect();
+    lists_apart(&paths)?;
+    choices.check_link()?;
+    mirror.check_link()
+}
+
+/// Checks that none of the person's three lists (their choices, the copy
+/// for other programs and their own kinds) is one file with another
+/// ([`files_apart`]). Otherwise nothing may be written to any of them.
+pub(crate) fn lists_apart(writing: &[&Path]) -> io::Result<()> {
+    files_apart(&[&choices_file(), &mirror_file(), &crate::mime::own_kinds_file()], writing)
+}
+
+/// Checks that none of `lists` is one file with another (kept as a link
+/// to it, a hard link, or one name in one real folder) and, when a list in
+/// `writing` is to be made (nothing is there yet), that none of them is a
+/// link to nothing, which could name it and read it once it's made.
+/// Otherwise none of them may be written.
+pub fn files_apart(lists: &[&Path], writing: &[&Path]) -> io::Result<()> {
+    for (i, a) in lists.iter().enumerate() {
+        for b in &lists[i + 1..] {
+            if crate::same_file(a, b)? || crate::entry_place(a)? == crate::entry_place(b)? {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "two of the person's lists are one file"));
+            }
+        }
+    }
+    let mut making = false;
+    for path in writing {
+        making |= match std::fs::symlink_metadata(path) {
+            Ok(_) => false,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+            Err(e) => return Err(e),
+        };
+    }
+    if making {
+        for list in lists {
+            let link = match std::fs::symlink_metadata(list) {
+                Ok(m) => m.file_type().is_symlink(),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                Err(e) => return Err(e),
+            };
+            if link && let Err(e) = std::fs::metadata(list) {
+                if e.kind() == io::ErrorKind::NotFound {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "a list would be made while another of the person's lists is a link to nothing"));
+                }
+                return Err(e);
+            }
+        }
+    }
     Ok(())
+}
+
+impl Choices {
+    pub fn read() -> io::Result<Choices> {
+        Ok(Choices { choices: Edited::read(choices_file())?, mirror: Edited::read(mirror_file())? })
+    }
+
+    /// Makes `handler` the app `mime` opens in (None: Olo's choice again),
+    /// for Olo and for other programs.
+    pub fn set_default(&mut self, mime: &str, handler: Option<&Handler>) {
+        let ids: Vec<String> = handler.and_then(handler_id).into_iter().collect();
+        // Others: the choice, or Olo's own app again.
+        let theirs: Vec<String> = if ids.is_empty() { ours(mime).and_then(|b| handler_id(&Handler::Ours(b))).into_iter().collect() } else { ids.clone() };
+        self.choices.list(DEFAULTS, mime, &ids);
+        self.mirror.list(DEFAULTS, mime, &theirs);
+    }
+
+    /// Sets the apps Open With offers for `mime`, in order (none: Olo's
+    /// own choice).
+    pub fn set_offered(&mut self, mime: &str, handlers: &[Handler]) {
+        let ids: Vec<String> = handlers.iter().filter_map(handler_id).collect();
+        self.choices.list(OFFERED, mime, &ids);
+    }
+
+    /// Forgets every choice of the person's for `mime`: its app, here and
+    /// for other programs, and the apps Open With offers for it.
+    pub fn forget(&mut self, mime: &str) {
+        self.set_default(mime, None);
+        self.set_offered(mime, &[]);
+    }
+
+    /// Writes the lists that changed, the choices first, once both are
+    /// checked: the choices fit, and the mirror is made to fit with the
+    /// person's own lines kept (`fit_mirror`). If the mirror can't be
+    /// written, the choices are taken back. A list kept as a link is
+    /// written through it, where it was read. Both lists are checked
+    /// before either is written (`both_as_read`).
+    pub fn save(mut self) -> io::Result<Saved> {
+        if self.choices.after.len() as u64 > ASSOCIATION_LIMIT {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        if self.mirror.changed() {
+            self.mirror.after = fit_mirror(&self.mirror.after, &self.choices.after)?;
+        }
+        let (choices, mirror) = (self.choices.changed(), self.mirror.changed());
+        both_as_read(&self.choices, &self.mirror, (choices, mirror))?;
+        if choices {
+            self.choices.place = self.choices.write(&self.choices.after)?;
+        }
+        if mirror {
+            match self.mirror.write(&self.mirror.after) {
+                Ok(place) => self.mirror.place = place,
+                Err(e) => {
+                    if choices && let Err(error) = self.choices.take_back(None) {
+                        tracing::warn!(path = %self.choices.path.display(), %error, "The default apps chosen were not put back");
+                    }
+                    forget_handlers();
+                    return Err(e);
+                }
+            }
+        }
+        forget_handlers();
+        Ok(Saved { choices: self.choices, mirror: self.mirror, wrote: (choices, mirror) })
+    }
+}
+
+/// What a [`Choices::save`] wrote, to put back if what's saved after it
+/// can't be (Default Apps' own kinds).
+#[must_use]
+pub struct Saved {
+    choices: Edited,
+    mirror: Edited,
+    // Which of the two the save wrote.
+    wrote: (bool, bool),
+}
+
+impl Saved {
+    /// Takes back what the save wrote: whole if nothing else wrote since,
+    /// else only its own types' lines, so a choice another program made in
+    /// between stays. A list it made, unchanged since, goes. The choices go
+    /// first, then the mirror, made to fit against the choices as they are
+    /// then. If the choices can't be taken back, the mirror stays as saved,
+    /// so the two still agree. Both lists are checked before either is
+    /// written (`both_as_read`); a save that wrote neither has nothing to
+    /// take back.
+    pub fn undo(mut self) -> io::Result<()> {
+        let (choices, mirror) = self.wrote;
+        if !choices && !mirror {
+            return Ok(());
+        }
+        both_as_read(&self.choices, &self.mirror, self.wrote)?;
+        let undone = if choices { self.choices.take_back(None) } else { Ok(()) }.and_then(|()| {
+            let choices_now = reference::read_text(&choices_file(), ASSOCIATION_LIMIT).unwrap_or_default();
+            if mirror { self.mirror.take_back(Some(&choices_now)) } else { Ok(()) }
+        });
+        forget_handlers();
+        undone
+    }
 }
 
 /// The apps Open With offers for `mime`, in order, as the person set
 /// them (none: Olo's own choice, [`handlers_for`]).
 pub fn set_offered(mime: &str, handlers: &[Handler]) -> io::Result<()> {
     let ids: Vec<String> = handlers.iter().filter_map(handler_id).collect();
-    let path = choices_file();
-    write_atomically(&path, &with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), OFFERED, mime, &ids))?;
+    let mut choices = Edited::read(choices_file())?;
+    choices.list(OFFERED, mime, &ids);
+    if choices.after.len() as u64 > ASSOCIATION_LIMIT {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    lists_apart(&[&choices.path])?;
+    choices.write(&choices.after)?;
     forget_handlers();
     Ok(())
 }
 
 /// Whether the person set which apps Open With offers for `mime`.
 pub fn is_offered_set(mime: &str) -> bool {
-    std::fs::read_to_string(choices_file()).is_ok_and(|t| !listed(&t, OFFERED, mime).is_empty())
+    reference::read_text(&choices_file(), ASSOCIATION_LIMIT).is_some_and(|t| !listed(&t, OFFERED, mime).is_empty())
 }
 
 /// How many apps Open With offers at most.
@@ -764,7 +1183,7 @@ pub fn handlers_for(mime: &str) -> Vec<Handler> {
             out.push(h);
         }
     };
-    if let Ok(text) = std::fs::read_to_string(choices_file()) {
+    if let Some(text) = reference::read_text(&choices_file(), ASSOCIATION_LIMIT) {
         let set = listed(&text, OFFERED, mime);
         if !set.is_empty() {
             for h in set.iter().filter_map(|id| handler_of_id(id)) {
@@ -813,14 +1232,15 @@ pub fn every_app() -> Vec<Handler> {
     out
 }
 
-/// What an offer was worked out from: the person's choices and the
-/// applications installed, by when each last changed.
-type Stamp = (Option<std::time::SystemTime>, Vec<Option<std::time::SystemTime>>);
+/// What an offer was worked out from: the person's choices (which file,
+/// when its text or its permissions last changed, how long it is) and
+/// the applications installed, by when each last changed.
+type Stamp = (Option<crate::FileStamp>, Vec<Option<std::time::SystemTime>>);
 type Offers = Mutex<std::collections::HashMap<String, (Stamp, Offer)>>;
 static OFFERS: std::sync::OnceLock<Offers> = std::sync::OnceLock::new();
 
 fn offer_stamp() -> Stamp {
-    (std::fs::metadata(choices_file()).and_then(|m| m.modified()).ok(), desktop_entry::stamps())
+    (crate::file_stamp(&choices_file()), desktop_entry::stamps())
 }
 
 /// [`handlers_for`] (and the default) as last worked out by [`warm`], if
@@ -870,14 +1290,15 @@ fn forget_handlers() {
     }
 }
 
-type Handlers = Mutex<std::collections::HashMap<String, (std::time::Instant, Option<std::time::SystemTime>, Option<Handler>)>>;
+type Handlers = Mutex<std::collections::HashMap<String, (std::time::Instant, Option<crate::FileStamp>, Option<Handler>)>>;
 static HANDLERS: std::sync::OnceLock<Handlers> = std::sync::OnceLock::new();
 
 /// [`handler`], remembered per type for a while (it reads many files),
-/// and until the person changes a choice (here or in another app).
+/// and until the person's choices change (here or in another app, by
+/// any change to the file: [`crate::FileStamp`]).
 pub fn handler_cached(mime: &str) -> Option<Handler> {
     const FRESH: std::time::Duration = std::time::Duration::from_secs(30);
-    let stamp = std::fs::metadata(choices_file()).and_then(|m| m.modified()).ok();
+    let stamp = crate::file_stamp(&choices_file());
     let cache = HANDLERS.get_or_init(Default::default);
     if let Some((at, s, h)) = cache.lock().unwrap().get(mime)
         && at.elapsed() < FRESH
@@ -954,6 +1375,7 @@ fn command_line_for(entry: &DesktopEntry, exec: &str, target: Option<&Target>, l
             }
             "%c" => push(entry.name.as_ref())?,
             "%k" => push(entry.path.as_os_str())?,
+            "%%" => push("%".as_ref())?,
             w if w.len() == 2 && w.starts_with('%') => {}
             w => push(w.replace("%%", "%").as_ref())?,
         }
@@ -1004,6 +1426,7 @@ fn command_line_for_many(entry: &DesktopEntry, paths: &[PathBuf]) -> Option<Vec<
             }
             "%c" => argv.push(entry.name.clone().into()),
             "%k" => argv.push(entry.path.clone().into_os_string()),
+            "%%" => argv.push("%".into()),
             w if w.len() == 2 && w.starts_with('%') => {}
             w => argv.push(w.replace("%%", "%").into()),
         }
@@ -1219,6 +1642,203 @@ fn spawn_child(argv: &[OsString], launch: Option<&LaunchToken>, new_instance: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    const FIXTURE_KIND: &str = "application/x-olo-default-app-fixture";
+    const OTHER_CHOICE: &[u8] = b"[Default Applications]\nimage/png=other.desktop;\n";
+
+    #[test]
+    fn looking_up_a_choice_skips_a_fifo_list() {
+        crate::in_private_config(&["FIFO choices"], |_, _| {
+            let path = choices_file();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            crate::open_tests::fifo(&path);
+            assert!(!is_chosen(FIXTURE_KIND));
+        });
+    }
+
+    #[test]
+    fn looking_up_a_handler_reaches_the_next_list_after_a_fifo() {
+        crate::in_private_config(&["FIFO mimeapps.list"], |_, root| {
+            let config = root.join("config");
+            fs::create_dir_all(&config).unwrap();
+            crate::open_tests::fifo(&config.join("mimeapps.list"));
+            let apps = root.join("home/.local/share/applications");
+            fs::create_dir_all(&apps).unwrap();
+            fs::write(apps.join("olo-test-handler.desktop"), "[Desktop Entry]\nType=Application\nName=Test handler\nExec=/bin/true %F\n").unwrap();
+            fs::write(apps.join("mimeapps.list"), format!("{DEFAULTS}\n{FIXTURE_KIND}=olo-test-handler.desktop;\n")).unwrap();
+            assert_eq!(handler(FIXTURE_KIND).as_ref().and_then(handler_id).as_deref(), Some("olo-test-handler.desktop"));
+        });
+    }
+
+    #[test]
+    fn a_bad_default_apps_mirror_preserves_both_inputs() {
+        crate::in_private_config(&["invalid mirror"], |_, root| {
+            let choice = choices_file();
+            let others = root.join("config/olo-mimeapps.list");
+            let invalid = b"[Default Applications]\ntext/plain=\xff.desktop;\n";
+            fs::create_dir_all(choice.parent().unwrap()).unwrap();
+            fs::write(&choice, OTHER_CHOICE).unwrap();
+            fs::write(&others, invalid).unwrap();
+            let result = set_default(FIXTURE_KIND, Some(&Handler::Ours("olo-viewer")));
+            let observed = (result.as_ref().err().map(io::Error::kind), fs::read(choice).unwrap() == OTHER_CHOICE, fs::read(others).unwrap() == invalid);
+            assert_eq!(observed, (Some(io::ErrorKind::InvalidData), true, true));
+        });
+    }
+
+    /// A default the mirror can't take, with only the person's own lines
+    /// left in it, changes neither list.
+    #[test]
+    fn a_default_that_would_make_the_mirror_too_large_preserves_both_inputs() {
+        crate::in_private_config(&["mirror output limit"], |_, root| {
+            let choice = choices_file();
+            let others = root.join("config/olo-mimeapps.list");
+            fs::create_dir_all(choice.parent().unwrap()).unwrap();
+            fs::write(&choice, OTHER_CHOICE).unwrap();
+            // The line for the type the person chose (image/png) fills it.
+            let mut mirror = b"[Default Applications]\nimage/png=".to_vec();
+            mirror.resize((4 << 20) - 2, b'x');
+            mirror.extend(b";\n");
+            fs::write(&others, &mirror).unwrap();
+            let result = set_default(FIXTURE_KIND, Some(&Handler::Ours("olo-viewer")));
+            let observed = (result.as_ref().err().map(io::Error::kind), fs::read(&choice).unwrap() == OTHER_CHOICE, fs::read(&others).unwrap() == mirror);
+            assert_eq!(observed, (Some(io::ErrorKind::FileTooLarge), true, true));
+        });
+    }
+
+    #[test]
+    fn editing_offers_preserves_invalid_choices_and_dangling_links() {
+        crate::in_private_config(&["unreadable offers"], |_, _| {
+            let path = choices_file();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let invalid = b"[Open With]\nimage/png=\xff.desktop;\n";
+            fs::write(&path, invalid).unwrap();
+            let hands = [Handler::Ours("olo-viewer")];
+            let invalid_edit = set_offered(FIXTURE_KIND, &hands);
+            let same_bytes = fs::read(&path).unwrap() == invalid;
+            fs::remove_file(&path).unwrap();
+            symlink("absent.list", &path).unwrap();
+            let dangling_edit = set_offered(FIXTURE_KIND, &hands);
+            let same_link = fs::read_link(&path).is_ok_and(|p| p == Path::new("absent.list"));
+            assert_eq!(
+                (invalid_edit.as_ref().err().map(io::Error::kind), same_bytes, dangling_edit.as_ref().err().map(io::Error::kind), same_link),
+                (Some(io::ErrorKind::InvalidData), true, Some(io::ErrorKind::NotFound), true)
+            );
+        });
+    }
+
+    fn check_config_fallback(value: &str) {
+        crate::in_private_config_with(
+            &[value],
+            |case, _| PathBuf::from(case),
+            |case, root| {
+                let home = root.join("home/.config");
+                let other = Path::new(case);
+                let choices = home.join("olo/default-apps.list");
+                let mirror = home.join("olo-mimeapps.list");
+                fs::create_dir_all(choices.parent().unwrap()).unwrap();
+                fs::write(&choices, OTHER_CHOICE).unwrap();
+                fs::write(&mirror, OTHER_CHOICE).unwrap();
+                set_default(FIXTURE_KIND, Some(&Handler::Ours("olo-viewer"))).unwrap();
+                for path in [choices, mirror] {
+                    let text = fs::read_to_string(path).unwrap();
+                    assert_eq!(listed(&text, DEFAULTS, FIXTURE_KIND), ["olo.viewer.desktop"]);
+                    assert_eq!(listed(&text, DEFAULTS, "image/png"), ["other.desktop"]);
+                }
+                assert!(!other.join("olo/default-apps.list").exists());
+                assert!(!other.join("olo-mimeapps.list").exists());
+            },
+        );
+    }
+
+    #[test]
+    fn relative_config_home_keeps_associations_under_home() {
+        check_config_fallback("relative");
+    }
+
+    #[test]
+    fn empty_config_home_keeps_associations_under_home() {
+        check_config_fallback("");
+    }
+
+    #[test]
+    fn publishing_the_browser_offer_leaves_the_old_temporary_file_alone() {
+        let dir = crate::test_dir::new("browser-offer-");
+        let apps = dir.path();
+        let chrome = apps.join(CHROME_ENTRY);
+        let old = apps.join(".olo-mimeapps.list.new");
+        fs::write(&chrome, "").unwrap();
+        fs::write(&old, "keep this file").unwrap();
+        assert!(offer_browser(apps).unwrap());
+        assert_eq!(fs::read_to_string(&old).as_deref().ok(), Some("keep this file"));
+        let list = apps.join("olo-mimeapps.list");
+        assert_eq!(defaults_in(&fs::read_to_string(&list).unwrap(), "text/html"), [CHROME_ENTRY]);
+        assert!(!offer_browser(apps).unwrap());
+        fs::remove_file(chrome).unwrap();
+        assert!(offer_browser(apps).unwrap());
+        assert!(!list.exists());
+    }
+
+    #[test]
+    fn publishing_the_browser_offer_leaves_the_old_temporary_fifo_alone() {
+        use std::os::unix::fs::FileTypeExt;
+
+        crate::in_private_config(&["FIFO browser temporary file"], |_, root| {
+            fs::write(root.join(CHROME_ENTRY), "").unwrap();
+            let old = root.join(".olo-mimeapps.list.new");
+            crate::open_tests::fifo(&old);
+            assert!(offer_browser(root).unwrap());
+            assert!(old.symlink_metadata().unwrap().file_type().is_fifo());
+        });
+    }
+
+    fn check_bad_browser_offers(chrome: bool) {
+        use std::os::unix::fs::FileTypeExt;
+
+        enum Input<'a> {
+            File(&'a [u8]),
+            Fifo,
+            DanglingLink,
+        }
+
+        crate::in_private_config(&["unreadable browser offers"], |_, root| {
+            let invalid = b"[Default Applications]\ntext/html=\xff.desktop;\n";
+            let oversized = vec![b' '; ASSOCIATION_LIMIT as usize + 1];
+            let inputs = [("invalid", Input::File(invalid)), ("fifo", Input::Fifo), ("dangling", Input::DanglingLink), ("oversized", Input::File(&oversized))];
+            let mut observed = Vec::new();
+            for (name, input) in inputs {
+                let apps = root.join(name);
+                fs::create_dir(&apps).unwrap();
+                if chrome {
+                    fs::write(apps.join(CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\n").unwrap();
+                }
+                let path = apps.join("olo-mimeapps.list");
+                match &input {
+                    Input::File(bytes) => fs::write(&path, bytes).unwrap(),
+                    Input::Fifo => crate::open_tests::fifo(&path),
+                    Input::DanglingLink => symlink("missing.list", &path).unwrap(),
+                }
+                let result = offer_browser(&apps);
+                let preserved = match input {
+                    Input::File(bytes) => fs::read(&path).is_ok_and(|actual| actual == bytes),
+                    Input::Fifo => path.symlink_metadata().is_ok_and(|m| m.file_type().is_fifo()),
+                    Input::DanglingLink => fs::read_link(&path).is_ok_and(|target| target == Path::new("missing.list")),
+                };
+                observed.push((name, result, preserved));
+            }
+            assert!(observed.iter().all(|(_, result, preserved)| matches!(result, Ok(false)) && *preserved), "{observed:?}");
+        });
+    }
+
+    #[test]
+    fn installing_chrome_preserves_unreadable_browser_offers() {
+        check_bad_browser_offers(true);
+    }
+
+    #[test]
+    fn removing_chrome_preserves_unreadable_browser_offers() {
+        check_bad_browser_offers(false);
+    }
 
     #[test]
     fn desktop_children_keep_olos_log_and_only_requested_copies() {
@@ -1309,6 +1929,687 @@ mod tests {
         assert!(defaults_in(text, "image/gif").is_empty());
     }
 
+    /// What other programs are given keeps within a mirror's limit with
+    /// the person's own lines first: the last line for a type wins, as
+    /// Olo reads it, one with no app takes Olo's away, and a choice made
+    /// after still goes in, also when Olo's own lines fill the mirror.
+    #[test]
+    fn the_persons_choices_come_first_in_a_mirror_within_its_limit() {
+        crate::in_private_config(&["edit", "setup"], |case, root| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let mirror = config_home().join("olo-mimeapps.list");
+            let viewer = Handler::Ours("olo-viewer");
+            let mut wrong = Vec::new();
+            if case == "setup" {
+                let bin = root.join("bin");
+                fs::create_dir_all(&bin).unwrap();
+                fs::write(bin.join("olo-viewer"), "").unwrap();
+                let mut text = String::from(
+                    "[Default Applications]\nx-test/twice=first.desktop;\napplication/pdf=\nx-test/later=\nx-test/chosen=chosen.desktop;\nx-test/twice=second.desktop;\nx-test/later=later.desktop;\nx-test/long=",
+                );
+                while text.len() < ASSOCIATION_LIMIT as usize - 64 {
+                    text.push_str("another-app.desktop;");
+                }
+                text.push('\n');
+                fs::write(&choices, &text).unwrap();
+                let (_, defaults) = for_others(&bin, &choices);
+                if defaults.len() as u64 > ASSOCIATION_LIMIT {
+                    wrong.push(format!("{} bytes", defaults.len()));
+                }
+                for line in ["\nx-test/chosen=chosen.desktop;\n", "\nx-test/twice=second.desktop;\n", "\nx-test/later=later.desktop;\n", "\nx-test/long=another-app.desktop;"] {
+                    if !defaults.contains(line) {
+                        wrong.push(format!("the person's {line:?} left out"));
+                    }
+                }
+                if defaults.contains("first.desktop") || defaults.contains("\napplication/pdf=") {
+                    wrong.push("a choice taken back went to others".into());
+                }
+                if !is_chosen("x-test/later") {
+                    wrong.push("Olo read another line than others are given".into());
+                }
+                fs::write(&mirror, &defaults).unwrap();
+            } else {
+                fs::write(&choices, "[Default Applications]\nx-test/chosen=chosen.desktop;\n").unwrap();
+                let mut padded = String::from("[Default Applications]\nx-test/chosen=chosen.desktop;\n");
+                for n in 0.. {
+                    if padded.len() >= ASSOCIATION_LIMIT as usize - 16 {
+                        break;
+                    }
+                    padded.push_str(&format!("x-gen/{n}=olo.viewer.desktop;\n"));
+                }
+                fs::write(&mirror, &padded).unwrap();
+            }
+            if let Err(e) = set_default("x-test/new", Some(&viewer)) {
+                wrong.push(format!("a new choice refused: {e}"));
+            }
+            let after = fs::read_to_string(&mirror).unwrap();
+            if after.len() as u64 > ASSOCIATION_LIMIT || !after.contains("\nx-test/new=olo.viewer.desktop;\n") || !after.contains(if case == "setup" { "\nx-test/long=" } else { "\nx-test/chosen=" }) {
+                wrong.push("the mirror after the new choice".into());
+            }
+            assert!(wrong.is_empty(), "{case}: {wrong:?}");
+        });
+    }
+
+    /// Open With follows the person's choices again once the file can be
+    /// read again (a `chmod` changes no date of its).
+    #[test]
+    fn an_offer_follows_choices_that_can_be_read_again() {
+        use std::os::unix::fs::PermissionsExt;
+        crate::in_private_config(&["offer"], |_, root| {
+            // SAFETY: geteuid takes no arguments.
+            if unsafe { libc::geteuid() } == 0 {
+                return; // (Root reads the file anyway.)
+            }
+            let apps = root.join("home/.local/share/applications");
+            fs::create_dir_all(&apps).unwrap();
+            fs::write(apps.join("olo-test-chosen.desktop"), "[Desktop Entry]\nType=Application\nName=Chosen\nExec=chosen %f\n").unwrap();
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            fs::write(&choices, "[Default Applications]\nx-test/chosen=olo-test-chosen.desktop;\n").unwrap();
+            fs::set_permissions(&choices, fs::Permissions::from_mode(0o000)).unwrap();
+            assert_eq!(offer("x-test/chosen").default, None, "read while it can't be");
+            fs::set_permissions(&choices, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(offer("x-test/chosen").default.as_deref(), Some("olo-test-chosen.desktop"));
+        });
+    }
+
+    /// The person's choices are saved, and the save taken back, in a folder
+    /// its owner can write in and pass through but not list (mode 0300).
+    #[test]
+    fn a_list_is_saved_and_taken_back_in_a_folder_its_owner_cannot_list() {
+        use std::os::unix::fs::PermissionsExt;
+        /// Gives the folder its listing back, also when a check panics, so
+        /// the scratch folder can be removed.
+        struct Listable<'a>(&'a Path);
+        impl Drop for Listable<'_> {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+        crate::in_private_config(&["folder 0300"], |case, _| {
+            // SAFETY: geteuid has no preconditions.
+            if unsafe { libc::geteuid() } == 0 {
+                eprintln!("{case}: run as root, who lists any folder, so there is nothing to check");
+                return;
+            }
+            let choices = choices_file();
+            let olo = choices.parent().unwrap().to_owned();
+            fs::create_dir_all(&olo).unwrap();
+            let listable = Listable(&olo);
+            fs::set_permissions(&olo, fs::Permissions::from_mode(0o300)).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+            let done = edit.save().and_then(|saved| {
+                let written = fs::read_to_string(&choices)?;
+                saved.undo().map(|()| written)
+            });
+            let gone = fs::symlink_metadata(&choices).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            drop(listable);
+            assert!(done.as_ref().is_ok_and(|written| written.contains("x-test/a=")) && gone, "{case}: {done:?}, taken back {gone}");
+        });
+    }
+
+    /// What a save of the person's choices wrote, its undo puts back
+    /// (Default Apps undoes it when its kinds can't be saved after): whole
+    /// when nothing else wrote since, else only its own types, so a choice
+    /// made in between stays.
+    #[test]
+    fn saved_choices_are_put_back() {
+        crate::in_private_config(&["missing", "existing"], |case, _| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            if case == "existing" {
+                fs::write(&choices, "[Default Applications]\nx-test/chosen=chosen.desktop;\n[Open With]\nx-test/old=old.desktop;\n").unwrap();
+                fs::write(mirror_file(), "[Default Applications]\nx-test/chosen=chosen.desktop;\n").unwrap();
+            }
+            let (choices_before, mirror_before) = (fs::read(&choices).ok(), fs::read(mirror_file()).ok());
+            let viewer = Handler::Ours("olo-viewer");
+            let edit = |t: &str| {
+                let mut edit = Choices::read().unwrap();
+                edit.set_default(t, Some(&viewer));
+                edit.forget("x-test/old");
+                edit.save().unwrap()
+            };
+            let mut wrong = Vec::new();
+            edit("x-test/a").undo().unwrap();
+            if fs::read(&choices).ok() != choices_before || fs::read(mirror_file()).ok() != mirror_before {
+                wrong.push("the lists weren't put back whole");
+            }
+            let saved = edit("x-test/a");
+            set_default("x-test/b", Some(&viewer)).unwrap();
+            saved.undo().unwrap();
+            let (now, mirror) = (fs::read_to_string(&choices).unwrap_or_default(), fs::read_to_string(mirror_file()).unwrap_or_default());
+            if is_chosen("x-test/a") || mirror.contains("x-test/a=") {
+                wrong.push("the choice undone stayed");
+            }
+            if !is_chosen("x-test/b") || !mirror.contains("\nx-test/b=olo.viewer.desktop;\n") {
+                wrong.push("the choice made in between was lost");
+            }
+            if case == "existing" && !(now.contains("\nx-test/chosen=chosen.desktop;\n") && now.contains("\nx-test/old=old.desktop;\n") && mirror.contains("\nx-test/chosen=chosen.desktop;\n")) {
+                wrong.push("the lists' earlier lines");
+            }
+            assert!(wrong.is_empty(), "{case}: {wrong:?}");
+        });
+    }
+
+    /// An undo into lists another program filled meanwhile keeps a choice
+    /// it puts back in the copy for others, and never makes the person's
+    /// list too long to read again (and the copy then stays as saved, so
+    /// the two agree).
+    #[test]
+    fn an_undo_into_lists_others_filled_keeps_them_whole() {
+        crate::in_private_config(&["mirror full", "choices full"], |case, _| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let old = "[Default Applications]\nx-test/a=old.desktop;\n";
+            fs::write(&choices, old).unwrap();
+            fs::write(mirror_file(), old).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.forget("x-test/a");
+            let saved = edit.save().unwrap();
+            let mirror_saved = fs::read_to_string(mirror_file()).unwrap();
+            // Another program's list, just under the limit.
+            let (full, line) = if case == "mirror full" { (mirror_file(), "# ") } else { (choices.clone(), "x-test/b=") };
+            let mut text = format!("[Default Applications]\n{line}");
+            text.push_str(&"x".repeat(ASSOCIATION_LIMIT as usize - text.len() - ".desktop;\n".len() - 8));
+            text.push_str(".desktop;\n");
+            fs::write(&full, &text).unwrap();
+            let undone = saved.undo().map_err(|e| e.kind());
+            let mirror = fs::read_to_string(mirror_file()).unwrap();
+            let mut wrong = Vec::new();
+            if case == "mirror full" {
+                if undone.is_err() || !is_chosen("x-test/a") || !mirror.contains("\nx-test/a=old.desktop;") || mirror.len() as u64 > ASSOCIATION_LIMIT {
+                    wrong.push(format!("undone {undone:?}, the mirror ({} bytes) without x-test/a", mirror.len()));
+                }
+            } else {
+                if undone != Err(io::ErrorKind::FileTooLarge) || fs::read_to_string(&choices).unwrap() != text {
+                    wrong.push(format!("undone {undone:?}, the choices changed"));
+                }
+                if let Err(e) = Choices::read() {
+                    wrong.push(format!("the choices can't be read again: {e}"));
+                }
+                if mirror != mirror_saved {
+                    wrong.push("the mirror was taken back without the choices".to_owned());
+                }
+            }
+            assert!(wrong.is_empty(), "{case}: {wrong:?}");
+        });
+    }
+
+    /// An undo puts back only what its save changed and no one changed
+    /// since, each line as it was: an Open With list or a default set in
+    /// between stays, and a type the person left with no app keeps its
+    /// empty line (so others aren't given Olo's app for it).
+    #[test]
+    fn an_undo_puts_back_only_its_own_changes_as_they_were() {
+        crate::in_private_config(&["offered", "default", "empty"], |case, root| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let viewer = Handler::Ours("olo-viewer");
+            let mut wrong = Vec::new();
+            if case == "empty" {
+                fs::write(&choices, "[Default Applications]\napplication/pdf=\n").unwrap();
+                let mut edit = Choices::read().unwrap();
+                edit.set_default("application/pdf", Some(&viewer));
+                let saved = edit.save().unwrap();
+                set_default("x-test/b", Some(&viewer)).unwrap();
+                saved.undo().unwrap();
+                let bin = root.join("bin");
+                fs::create_dir_all(&bin).unwrap();
+                fs::write(bin.join("olo-viewer"), "").unwrap();
+                let (_, defaults) = for_others(&bin, &choices);
+                let now = fs::read_to_string(&choices).unwrap();
+                if !now.contains("\napplication/pdf=\n") || defaults.contains("application/pdf=olo.") || !is_chosen("x-test/b") {
+                    wrong.push(format!("the empty line for PDFs: {now:?}"));
+                }
+            } else {
+                let list = "[Default Applications]\nx-test/t=t.desktop;\n";
+                fs::write(&choices, list).unwrap();
+                fs::write(mirror_file(), list).unwrap();
+                let mut edit = Choices::read().unwrap();
+                edit.forget("x-test/t");
+                let saved = edit.save().unwrap();
+                if case == "offered" {
+                    set_offered("x-test/t", std::slice::from_ref(&viewer)).unwrap();
+                } else {
+                    set_default("x-test/t", Some(&viewer)).unwrap();
+                }
+                saved.undo().unwrap();
+                let (now, mirror) = (fs::read_to_string(&choices).unwrap(), fs::read_to_string(mirror_file()).unwrap());
+                if case == "offered" && !now.contains("[Open With]\nx-test/t=olo.viewer.desktop;\n") {
+                    wrong.push(format!("the Open With list set in between: {now:?}"));
+                }
+                let app = if case == "offered" { "t.desktop" } else { "olo.viewer.desktop" };
+                if !now.contains(&format!("[Default Applications]\nx-test/t={app};\n")) || !mirror.contains(&format!("\nx-test/t={app};\n")) {
+                    wrong.push(format!("the default: {now:?}, {mirror:?}"));
+                }
+            }
+            assert!(wrong.is_empty(), "{case}: {wrong:?}");
+        });
+    }
+
+    /// A choice is seen at once however the person's list changes: put in
+    /// its place with the old list's time, or made readable again.
+    #[test]
+    fn a_changed_choice_is_seen_at_once() {
+        use std::os::unix::fs::PermissionsExt as _;
+        crate::in_environment(
+            &["replaced", "made readable"],
+            |_, root| crate::private_env(root),
+            |case, root| {
+                if case == "made readable" && rustix::process::geteuid().is_root() {
+                    return;
+                }
+                let apps = root.join("home/.local/share/applications");
+                fs::create_dir_all(&apps).unwrap();
+                for name in ["a", "b"] {
+                    fs::write(apps.join(format!("olo-fixture-{name}.desktop")), format!("[Desktop Entry]\nType=Application\nName={name}\nExec=olo-fixture-{name} %f\n")).unwrap();
+                }
+                let path = choices_file();
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let list = |name: &str| format!("[Default Applications]\nx-test/t=olo-fixture-{name}.desktop;\n");
+                let chosen = || handler_cached("x-test/t").as_ref().and_then(handler_id);
+                if case == "replaced" {
+                    fs::write(&path, list("a")).unwrap();
+                    assert_eq!(chosen().as_deref(), Some("olo-fixture-a.desktop"), "{case}: the first choice");
+                    crate::replace_keeping_time(&path, list("b").as_bytes());
+                } else {
+                    fs::write(&path, list("b")).unwrap();
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+                    chosen();
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+                }
+                assert_eq!(chosen().as_deref(), Some("olo-fixture-b.desktop"), "{case}");
+            },
+        );
+    }
+
+    /// Defaults are read from the config folders `XDG_CONFIG_DIRS` names
+    /// that are absolute, and from `/etc/xdg` when it is empty.
+    #[test]
+    fn defaults_come_from_absolute_config_folders() {
+        crate::in_environment(
+            &["relative", "empty"],
+            |case, root| {
+                let mut env = crate::private_env(root);
+                env.push(("XDG_CONFIG_DIRS", if case == "relative" { "etc".into() } else { "".into() }));
+                env
+            },
+            |case, root| {
+                if case == "relative" {
+                    let apps = root.join("home/.local/share/applications");
+                    fs::create_dir_all(&apps).unwrap();
+                    fs::write(apps.join("olo-fixture-a.desktop"), "[Desktop Entry]\nType=Application\nName=A\nExec=olo-fixture-a %f\n").unwrap();
+                    fs::create_dir_all(root.join("etc")).unwrap();
+                    fs::write(root.join("etc/mimeapps.list"), "[Default Applications]\nx-test/planted=olo-fixture-a.desktop;\n").unwrap();
+                    assert_ne!(handler("x-test/planted").as_ref().and_then(handler_id).as_deref(), Some("olo-fixture-a.desktop"), "{case}");
+                } else {
+                    assert!(mimeapps_files().contains(&PathBuf::from("/etc/xdg/mimeapps.list")), "{case}");
+                }
+            },
+        );
+    }
+
+    /// A folder linked inside itself is walked once for mimeinfo.cache.
+    #[test]
+    fn a_looped_applications_folder_is_walked_once() {
+        let dir = crate::test_dir::new("xdg-mime-cache-");
+        let apps = dir.path();
+        fs::write(apps.join("x.desktop"), "[Desktop Entry]\nType=Application\nName=X\nExec=x %f\nMimeType=x-test/t;\n").unwrap();
+        symlink(".", apps.join("loop")).unwrap();
+        assert_eq!(mime_cache(apps), "[MIME Cache]\nx-test/t=x.desktop;\n");
+    }
+
+    /// The browser offer never writes or removes one of the person's lists
+    /// kept as a link to it, nor is made where a list's link points.
+    #[test]
+    fn the_browser_offer_leaves_the_persons_lists_alone() {
+        let cases = ["choices, Chrome there", "choices, Chrome gone", "copy, Chrome there", "kinds, Chrome gone", "dangling choices"];
+        crate::in_environment(
+            &cases,
+            |_, root| crate::private_env(root),
+            |case, root| {
+                let apps = root.join("home/.local/share/applications");
+                fs::create_dir_all(&apps).unwrap();
+                let offer = apps.join("olo-mimeapps.list");
+                let link = if case.starts_with("copy") {
+                    mirror_file()
+                } else if case.starts_with("kinds") {
+                    crate::mime::own_kinds_file()
+                } else {
+                    choices_file()
+                };
+                fs::create_dir_all(link.parent().unwrap()).unwrap();
+                let list = "[Default Applications]\nx-test/t=t.desktop;\n";
+                let dangling = case.starts_with("dangling");
+                if !dangling {
+                    fs::write(&offer, list).unwrap();
+                }
+                symlink(&offer, &link).unwrap();
+                if !case.ends_with("gone") {
+                    fs::write(apps.join(CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=google-chrome %U\n").unwrap();
+                }
+                let offered = offer_browser(&apps);
+                let now = fs::read_to_string(&link).ok();
+                assert!(matches!(offered, Ok(false)) && now == (!dangling).then(|| list.to_owned()), "{case}: offered {offered:?}, the list {now:?}");
+            },
+        );
+    }
+
+    /// A list read through a link, to its folder or to the list itself,
+    /// is saved, and an edit is taken back, only in the folder it was read
+    /// from. Once the link names another folder, or another folder takes
+    /// that one's name, the save or the undo is refused and the folder
+    /// there now stays as it was.
+    #[test]
+    fn a_list_is_saved_only_in_the_folder_it_was_read_from() {
+        let cases = ["choices", "kinds", "choices, folder replaced", "kinds, folder replaced", "undo, folder replaced", "linked list, folder replaced", "undo, first save, folder replaced"];
+        crate::in_environment(
+            &cases,
+            |_, root| crate::private_env(root),
+            |case, root| {
+                let config = root.join("config");
+                fs::create_dir_all(&config).unwrap();
+                let profiles = root.join("profiles");
+                let (current, other, old) = (profiles.join("current"), profiles.join("other"), profiles.join("old"));
+                let fill = |dir: &Path| {
+                    fs::create_dir_all(dir).unwrap();
+                    fs::write(dir.join("default-apps.list"), "[Default Applications]\nx-test/kept=t.desktop;\n").unwrap();
+                    fs::write(dir.join("kinds.list"), "Game saves|sav|application/x-olo-kind-sav\n").unwrap();
+                };
+                fill(&current);
+                fill(&other);
+                let olo = config.join("olo");
+                let first_save = case.contains("first save");
+                if case.starts_with("linked list") {
+                    fs::create_dir_all(&olo).unwrap();
+                    symlink(current.join("default-apps.list"), olo.join("default-apps.list")).unwrap();
+                } else if !first_save {
+                    symlink(&current, &olo).unwrap();
+                }
+                let lists = |dir: &Path| ["default-apps.list", "kinds.list"].map(|f| fs::read(dir.join(f)).ok());
+                // The link is moved to another folder, or a new folder
+                // takes the old one's name (with copies of its lists when
+                // `copied`). The folder whose lists must stay comes back.
+                let elsewhere = |copied: bool| {
+                    if first_save {
+                        // The olo folder the save made goes, and another
+                        // takes its name, with a copy of the saved list.
+                        let gone = config.join("olo-old");
+                        fs::rename(&olo, &gone).unwrap();
+                        fs::create_dir(&olo).unwrap();
+                        fs::copy(gone.join("default-apps.list"), olo.join("default-apps.list")).unwrap();
+                        return olo.clone();
+                    }
+                    if !case.ends_with("folder replaced") {
+                        fs::remove_file(&olo).unwrap();
+                        symlink(&other, &olo).unwrap();
+                        return other.clone();
+                    }
+                    fs::rename(&current, &old).unwrap();
+                    fill(&current);
+                    if copied {
+                        for f in ["default-apps.list", "kinds.list"] {
+                            fs::copy(old.join(f), current.join(f)).unwrap();
+                        }
+                    }
+                    current.clone()
+                };
+                let (there, before, done) = if case.starts_with("kinds") {
+                    let mut edit = crate::mime::edit_own_kinds().unwrap();
+                    edit.kinds.push(crate::mime::OwnKind { name: "Maps".into(), extensions: vec!["map".into()], mime: "application/x-olo-kind-map".into() });
+                    let there = elsewhere(false);
+                    let before = lists(&there);
+                    (there, before, edit.list().and_then(|l| l.save()))
+                } else {
+                    let mut choices = Choices::read().unwrap();
+                    choices.set_default("x-test/t", Some(&Handler::Ours("olo-viewer")));
+                    if case.starts_with("undo") {
+                        let saved = choices.save().unwrap();
+                        let there = elsewhere(true);
+                        let before = lists(&there);
+                        (there, before, saved.undo())
+                    } else {
+                        let there = elsewhere(false);
+                        let before = lists(&there);
+                        (there, before, choices.save().map(drop))
+                    }
+                };
+                assert!(done.is_err() && lists(&there) == before, "{case}: {done:?}");
+            },
+        );
+    }
+
+    /// With no config folder (no home, an absolute XDG_DATA_HOME), Chrome's
+    /// offer is still made, and taken away once Chrome is gone.
+    #[test]
+    fn the_browser_offer_is_made_without_a_config_folder() {
+        crate::in_environment(
+            &["no config folder"],
+            |_, root| vec![("XDG_DATA_HOME", root.join("data").into())],
+            |case, root| {
+                let apps = root.join("data/applications");
+                fs::create_dir_all(&apps).unwrap();
+                let (entry, offer) = (apps.join(CHROME_ENTRY), apps.join("olo-mimeapps.list"));
+                fs::write(&entry, "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=google-chrome %U\n").unwrap();
+                let made = offer_browser(&apps);
+                let there = offer.is_file();
+                fs::remove_file(&entry).unwrap();
+                let taken = offer_browser(&apps);
+                assert!(matches!(made, Ok(true)) && there && matches!(taken, Ok(true)) && !offer.exists(), "{case}: made {made:?}, there {there}, taken away {taken:?}");
+            },
+        );
+    }
+
+    /// A lone `%%` in a command is a `%`, for one file and for many.
+    #[test]
+    fn a_lone_double_percent_is_a_percent() {
+        let one = DesktopEntry { exec: Some("app %% %f".into()), ..Default::default() };
+        assert_eq!(command_line(&one, &Target::Path("/srv/a".into())).unwrap(), ["app", "%", "/srv/a"].map(OsString::from));
+        let many = DesktopEntry { exec: Some("app %% %F".into()), ..Default::default() };
+        assert_eq!(command_line_for_many(&many, &[PathBuf::from("/srv/a"), PathBuf::from("/srv/b")]).unwrap(), ["app", "%", "/srv/a", "/srv/b"].map(OsString::from));
+    }
+
+    /// None of the person's lists is made where another's link points
+    /// before it's there (the link would then read it), and an unrelated
+    /// link to nothing stops no edit of lists that are there.
+    #[test]
+    fn a_list_is_never_made_where_another_links() {
+        crate::in_private_config(&["kinds to the copy", "copy to the choices", "choices to the kinds", "unrelated dangling kinds"], |case, _| {
+            let (choices, mirror, kinds) = (choices_file(), mirror_file(), crate::mime::own_kinds_file());
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let viewer = Handler::Ours("olo-viewer");
+            let (link, to, target) = match case {
+                "kinds to the copy" => (&kinds, "../olo-mimeapps.list", &mirror),
+                "copy to the choices" => (&mirror, "olo/default-apps.list", &choices),
+                "choices to the kinds" => (&choices, "kinds.list", &kinds),
+                _ => (&kinds, "../nowhere.list", &choices),
+            };
+            symlink(to, link).unwrap();
+            let written = match case {
+                "kinds to the copy" => set_default("x-test/t", Some(&viewer)),
+                "copy to the choices" => set_offered("x-test/t", std::slice::from_ref(&viewer)),
+                "choices to the kinds" => {
+                    let mut edit = crate::mime::edit_own_kinds().unwrap();
+                    edit.kinds.push(crate::mime::OwnKind { name: "Game saves".into(), extensions: vec!["sav".into()], mime: "application/x-olo-kind-sav".into() });
+                    edit.list().and_then(|l| l.save())
+                }
+                _ => {
+                    let list = "[Default Applications]\nx-test/old=old.desktop;\n";
+                    fs::write(&choices, list).unwrap();
+                    fs::write(&mirror, list).unwrap();
+                    set_default("x-test/t", Some(&viewer))
+                }
+            };
+            let made = fs::symlink_metadata(target).is_ok();
+            if case == "unrelated dangling kinds" {
+                assert!(written.is_ok() && is_chosen("x-test/t"), "{case}: written {written:?}");
+            } else {
+                assert!(written.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::InvalidInput) && !made, "{case}: written {written:?}, {} made: {made}", target.display());
+            }
+        });
+    }
+
+    /// None of the person's lists is ever written over another kept as a
+    /// link to it: Open With into the copy for others, or their own kinds
+    /// over their choices or over that copy.
+    #[test]
+    fn lists_that_are_one_file_are_never_written() {
+        crate::in_private_config(&["Open With into the copy", "kinds over the choices", "kinds over the copy"], |case, _| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let list = "[Default Applications]\nx-test/t=t.desktop;\n";
+            let (target, link) = match case {
+                "Open With into the copy" => (mirror_file(), choices.clone()),
+                "kinds over the choices" => (choices.clone(), crate::mime::own_kinds_file()),
+                _ => (mirror_file(), crate::mime::own_kinds_file()),
+            };
+            fs::write(&target, list).unwrap();
+            symlink(&target, &link).unwrap();
+            let written = if case == "Open With into the copy" {
+                set_offered("x-test/t", &[Handler::Ours("olo-viewer")])
+            } else {
+                let mut edit = crate::mime::edit_own_kinds().unwrap();
+                edit.kinds.push(crate::mime::OwnKind { name: "Game saves".into(), extensions: vec!["sav".into()], mime: "application/x-olo-kind-sav".into() });
+                edit.list().and_then(|l| l.save())
+            };
+            let now = fs::read_to_string(&target).unwrap();
+            assert!(written.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::InvalidInput) && now == list, "{case}: written {written:?}, {now:?}");
+        });
+    }
+
+    /// A save checks both lists are where they were read before it writes
+    /// either, the list it leaves as it is too, and an undo checks both
+    /// lists before it takes either back.
+    #[test]
+    fn both_lists_are_checked_before_either_is_written() {
+        crate::in_private_config(&["retargeted, choices unchanged", "copy linked to the choices after the save"], |case, root| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let viewer = Handler::Ours("olo-viewer");
+            let mut wrong = Vec::new();
+            if case == "retargeted, choices unchanged" {
+                let (a, b) = (root.join("profile-a"), root.join("profile-b"));
+                let (in_a, in_b) = ("[Default Applications]\napplication/pdf=olo.viewer.desktop;\n", "[Default Applications]\napplication/pdf=other.desktop;\n");
+                fs::write(&a, in_a).unwrap();
+                fs::write(&b, in_b).unwrap();
+                symlink(&a, &choices).unwrap();
+                let mut edit = Choices::read().unwrap();
+                edit.set_default("application/pdf", Some(&viewer));
+                fs::remove_file(&choices).unwrap();
+                symlink(&b, &choices).unwrap();
+                let saved = edit.save().map(drop).map_err(|e| e.to_string());
+                if saved.is_ok() || mirror_file().exists() || fs::read_to_string(&a).unwrap() != in_a || fs::read_to_string(&b).unwrap() != in_b {
+                    wrong.push(format!("saved {saved:?}, a copy made: {}", mirror_file().exists()));
+                }
+            } else {
+                let mut edit = Choices::read().unwrap();
+                edit.set_offered("x-test/t", std::slice::from_ref(&viewer));
+                let saved = edit.save().unwrap();
+                symlink(&choices, mirror_file()).unwrap();
+                let undone = saved.undo().map_err(|e| e.to_string());
+                let kept = fs::read_to_string(&choices).is_ok_and(|t| t.contains("\nx-test/t=olo.viewer.desktop;"));
+                if undone.is_ok() || !kept || Choices::read().is_err() {
+                    wrong.push(format!("undone {undone:?}, the choices kept: {kept}"));
+                }
+            }
+            assert!(wrong.is_empty(), "{case}: {wrong:?}");
+        });
+    }
+
+    /// The person's choices kept as a link are saved only where they were
+    /// read, and not at all when they and their copy for others are one
+    /// file.
+    #[test]
+    fn a_list_is_written_only_where_it_was_read() {
+        crate::in_private_config(&["retargeted", "aliased"], |case, root| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let list = "[Default Applications]\nx-test/t=t.desktop;\n[Open With]\nx-test/t=t.desktop;\n";
+            let (a, b) = if case == "retargeted" { (root.join("profile-a"), root.join("profile-b")) } else { (mirror_file(), mirror_file()) };
+            fs::write(&a, list).unwrap();
+            fs::write(&b, list).unwrap();
+            symlink(&a, &choices).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.forget("x-test/t");
+            if case == "retargeted" {
+                fs::remove_file(&choices).unwrap();
+                symlink(&b, &choices).unwrap();
+            }
+            let saved = edit.save().map(drop).map_err(|e| e.kind());
+            let (now_a, now_b) = (fs::read_to_string(&a).unwrap(), fs::read_to_string(&b).unwrap());
+            let refused = if case == "aliased" { saved == Err(io::ErrorKind::InvalidInput) } else { saved.is_err() };
+            assert!(refused && now_a == list && now_b == list, "{case}: saved {saved:?}, {now_a:?}, {now_b:?}");
+        });
+    }
+
+    /// A list kept as a link, or private to the person, stays so when a
+    /// save is refused and put back, and when one goes through.
+    #[test]
+    fn a_refused_save_keeps_a_linked_or_private_list() {
+        use std::os::unix::fs::PermissionsExt;
+        crate::in_private_config(&["link", "private"], |case, root| {
+            // SAFETY: geteuid takes no arguments.
+            if unsafe { libc::geteuid() } == 0 {
+                return; // (Root writes in any folder.)
+            }
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let kept = if case == "link" {
+                let dotfiles = root.join("dotfiles");
+                fs::create_dir_all(&dotfiles).unwrap();
+                symlink(dotfiles.join("default-apps.list"), &choices).unwrap();
+                dotfiles.join("default-apps.list")
+            } else {
+                choices.clone()
+            };
+            let before = "[Default Applications]\nx-test/chosen=chosen.desktop;\n";
+            fs::write(&kept, before).unwrap();
+            fs::set_permissions(&kept, fs::Permissions::from_mode(0o600)).unwrap();
+            let save = || {
+                let mut edit = Choices::read()?;
+                edit.set_default("x-test/new", Some(&Handler::Ours("olo-viewer")));
+                edit.save().map(drop)
+            };
+            let as_kept = || (fs::symlink_metadata(&choices).unwrap().file_type().is_symlink() == (case == "link"), fs::metadata(&kept).unwrap().permissions().mode() & 0o777);
+            let config = root.join("config");
+            fs::set_permissions(&config, fs::Permissions::from_mode(0o500)).unwrap();
+            let refused = save().is_err();
+            fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
+            let mut wrong = Vec::new();
+            if !refused || fs::read_to_string(&kept).unwrap() != before || as_kept() != (true, 0o600) {
+                wrong.push(format!("refused, the list (link kept, mode) {:?}", as_kept()));
+            }
+            save().unwrap();
+            if !fs::read_to_string(&kept).unwrap().contains("\nx-test/new=") || as_kept() != (true, 0o600) {
+                wrong.push(format!("saved, the list (link kept, mode) {:?}", as_kept()));
+            }
+            assert!(wrong.is_empty(), "{case}: {wrong:?}");
+        });
+    }
+
+    /// A list of choices at its limit reaches other programs whole, its
+    /// last line as written (no `;`, no line break).
+    #[test]
+    fn a_full_choices_list_reaches_others_whole() {
+        let scratch = crate::test_dir::new("for-others-full-");
+        let bin = scratch.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("olo-viewer"), "").unwrap();
+        let last = "image/png=chosen.desktop";
+        let mut text = String::from("[Default Applications]\nx-test/long=");
+        text.push_str(&"x".repeat(ASSOCIATION_LIMIT as usize - text.len() - ".desktop;\n".len() - last.len()));
+        text.push_str(".desktop;\n");
+        text.push_str(last);
+        assert_eq!(text.len() as u64, ASSOCIATION_LIMIT);
+        let choices = scratch.path().join("default-apps.list");
+        fs::write(&choices, &text).unwrap();
+        let (_, defaults) = for_others(&bin, &choices);
+        let end = &defaults[defaults.len().saturating_sub(40)..];
+        assert!(defaults.len() as u64 <= ASSOCIATION_LIMIT && defaults.contains(&format!("\n{last}")) && !defaults.contains("image/png=olo."), "{} bytes, ending {end:?}", defaults.len());
+    }
+
     #[test]
     fn olo_opens_for_others() {
         let scratch = crate::test_dir::new("for-others-");
@@ -1318,7 +2619,7 @@ mod tests {
         for b in ["olo-viewer", "olo-styled-edit"] {
             std::fs::write(bin.join(b), "").unwrap();
         }
-        let (entries, defaults) = for_others(&bin);
+        let (entries, defaults) = for_others(&bin, &dir.join("no-choices"));
         // Tracker isn't there: no entry for it.
         let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["olo.viewer.desktop", "olo.styled-edit.desktop"]);
@@ -1575,7 +2876,7 @@ mod live {
     fn for_others() {
         let bin = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/bin");
         let t = std::time::Instant::now();
-        let (entries, defaults) = super::for_others(&bin);
+        let (entries, defaults) = super::for_others(&bin, &super::choices_file());
         println!("{:?} for {} types", t.elapsed(), defaults.lines().count());
         for (n, e) in &entries {
             println!("{n}: {} bytes, {} types", e.len(), e.matches(';').count());

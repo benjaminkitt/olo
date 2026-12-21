@@ -497,11 +497,6 @@ fn extension_of(name: &OsStr) -> Option<String> {
     Some(Path::new(name).extension()?.to_str()?.to_lowercase())
 }
 
-fn display_basename(name: &OsStr) -> String {
-    let shown = name.to_string_lossy();
-    if shown.contains(['\r', '\n']) { shown.replace("\r\n", " ").replace(['\r', '\n'], " ") } else { shown.into_owned() }
-}
-
 /// What a panel came to: the result, the filter chosen (if any were
 /// offered), the choices as made, and the folder it ended in.
 #[derive(Debug, Clone)]
@@ -635,7 +630,6 @@ pub enum PanelMsg {
     Menu(String),
     /// The folder pop-up, under its button.
     PathMenu(Bounds<Pixels>),
-    Place(String),
     Home,
     /// An app's choice set (which, its value).
     Choice(usize, String),
@@ -685,7 +679,7 @@ pub enum Checked {
 /// What is at `path` for a Save panel's check, its links followed: the
 /// reason for what isn't a name to save at, or a plain file's identity.
 fn at_name(path: &Path) -> Checked {
-    let name = display_basename(path.file_name().unwrap_or_default());
+    let name = files::display_basename(path.file_name().unwrap_or_default());
     let unknown =
         || Checked::Refused(olo_kit_base::tr!("Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.", name).into());
     // (What is at the name itself, sorted by that one answer; only a
@@ -713,6 +707,12 @@ fn at_name(path: &Path) -> Checked {
 struct RowMenu {
     kind: Option<String>,
     entries: Vec<(PathBuf, bool)>,
+}
+
+enum PlaceAction {
+    Ancestor(PathBuf),
+    Folder(PathBuf),
+    Favorite(PathBuf, bool),
 }
 
 pub struct PanelView {
@@ -1592,7 +1592,7 @@ impl PanelView {
     /// Put the basename in the Save field and keep its exact bytes.
     fn name_set(&mut self, name: OsString, cx: &mut Cx<Self>) {
         if let Some(field) = &self.name {
-            let shown = display_basename(&name);
+            let shown = files::display_basename(&name);
             self.row_name = Some(name);
             field.update(cx, |f, cx| {
                 f.set_text(shown, cx);
@@ -1689,57 +1689,56 @@ impl PanelView {
     /// The folder pop-up: the folders it is in, the standard ones,
     /// favourites (this one added or taken away) and the ones gone to
     /// lately.
-    fn places_menu(&self) -> Menu {
+    fn places_menu(&self) -> (Menu, Vec<PlaceAction>) {
         let dir = &self.panel.dir;
         let saved = places::load();
         let mut menu = Menu::new("");
-        for (k, a) in dir.ancestors().enumerate().skip(1) {
-            menu = menu.item(places::label(a), format!("a{k}")).icon("folder");
+        let mut targets = Vec::new();
+        let mut command = |target| {
+            let command = targets.len().to_string();
+            targets.push(target);
+            command
+        };
+        for a in dir.ancestors().skip(1) {
+            menu = menu.item(places::label(a), command(PlaceAction::Ancestor(a.to_owned()))).icon("folder");
         }
         menu = menu.separator();
         for (label, d) in places::standard() {
             let icon = if d == home() { "home" } else { "folder" };
-            menu = menu.item(label, format!("g{}", d.display())).icon(icon);
+            menu = menu.item(label, command(PlaceAction::Folder(d))).icon(icon);
         }
         let mut favorites = Menu::new("Favorites");
         for f in saved.favorites.iter().filter(|f| f.is_dir()) {
-            favorites = favorites.item(places::label(f), format!("g{}", f.display())).icon("folder");
+            favorites = favorites.item(places::label(f), command(PlaceAction::Folder(f.clone()))).icon("folder");
         }
         let favorite = saved.favorites.contains(dir);
         if !saved.favorites.is_empty() {
             favorites = favorites.separator();
         }
         let here = places::label(dir);
-        favorites = if favorite { favorites.item(format!("Remove “{here}” from Favorites"), "f-") } else { favorites.item(format!("Add “{here}” to Favorites"), "f+") };
+        let change = command(PlaceAction::Favorite(dir.clone(), !favorite));
+        favorites = if favorite { favorites.item(format!("Remove “{here}” from Favorites"), change) } else { favorites.item(format!("Add “{here}” to Favorites"), change) };
         menu = menu.separator().submenu(favorites);
         let recent: Vec<&PathBuf> = saved.recent.iter().filter(|r| *r != dir && r.is_dir()).collect();
         if !recent.is_empty() {
             let mut sub = Menu::new("Recent Folders");
             for r in recent {
-                sub = sub.item(places::label(r), format!("g{}", r.display())).icon("folder");
+                sub = sub.item(places::label(r), command(PlaceAction::Folder(r.clone()))).icon("folder");
             }
             menu = menu.submenu(sub);
         }
-        menu
+        (menu, targets)
     }
 
-    fn chose_place(&mut self, choice: &str, cx: &mut Cx<Self>) {
-        if choice.is_empty() {
-            return;
-        }
-        let dir = self.panel.dir.clone();
-        let to = match choice.split_at(1) {
-            ("a", k) => k.parse::<usize>().ok().and_then(|k| dir.ancestors().nth(k)).map(Path::to_path_buf),
-            ("g", d) => Some(PathBuf::from(d)).filter(|d| d.is_dir()),
-            ("f", on) => {
-                let on = on == "+";
+    fn chose_place(&mut self, action: &PlaceAction, cx: &mut Cx<Self>) {
+        match action {
+            PlaceAction::Ancestor(dir) => self.go(dir.clone(), true, cx),
+            PlaceAction::Folder(dir) if dir.is_dir() => self.go(dir.clone(), true, cx),
+            PlaceAction::Favorite(dir, on) => {
+                let (dir, on) = (dir.clone(), *on);
                 std::thread::spawn(move || places::set_favorite(&dir, on));
-                None
             }
-            _ => None,
-        };
-        if let Some(to) = to {
-            self.go(to, true, cx);
+            PlaceAction::Folder(_) => {}
         }
     }
 }
@@ -1816,10 +1815,17 @@ impl View for PanelView {
             PanelMsg::Context(at) => self.context_menu(at, cx),
             PanelMsg::Menu(command) => self.menu_chose(&command, cx),
             PanelMsg::PathMenu(at) => {
-                let chose = cx.msg_with(|choice: &str| PanelMsg::Place(choice.to_owned()));
-                menu::popup(cx, self.places_menu(), at, Corner::BottomLeft, chose);
+                let (menu, targets) = self.places_menu();
+                let visit = self.visit;
+                let chose = cx.listener(move |v, choice: &str, cx| {
+                    if v.visit == visit
+                        && let Some(action) = choice.parse::<usize>().ok().and_then(|i| targets.get(i))
+                    {
+                        v.chose_place(action, cx);
+                    }
+                });
+                menu::popup(cx, menu, at, Corner::BottomLeft, chose);
             }
-            PanelMsg::Place(choice) => self.chose_place(&choice, cx),
             PanelMsg::Home => self.go(home(), true, cx),
             PanelMsg::Choice(i, value) => {
                 if let Some(ch) = self.panel.choices.get_mut(i) {
@@ -1916,7 +1922,7 @@ impl View for PanelView {
         let home_w = crate::widgets::button_width("Home", false).max(64.0);
         let path_w = width - home_w - m::SPACING;
         let dir = self.panel.dir.clone();
-        let title: SharedString = dir.file_name().map_or_else(|| "/".to_string(), display_basename).into();
+        let title: SharedString = dir.file_name().map_or_else(|| "/".to_string(), files::display_basename).into();
         let icon = if dir == home() { "home" } else { "folder" };
         let path_button = Button::new("").id("panel-path").min_width(path_w).on_click(cx.listener(|_: &mut Self, _: &ClickEvent, cx| {
             let at = cx.listener_bounds();
@@ -2075,7 +2081,7 @@ impl View for PanelView {
         }
         let mut row = div().flex().items_center().gap(px(m::SPACING + 2.0)).h(px(m::CONTROL_HEIGHT));
         if let Some((existing, _, _)) = &self.confirm {
-            let msg = olo_kit_base::tr!("“{}” already exists. Replace it?", display_basename(existing.file_name().unwrap_or_default()));
+            let msg = olo_kit_base::tr!("“{}” already exists. Replace it?", files::display_basename(existing.file_name().unwrap_or_default()));
             let look = style::key(&msg);
             let said = msg.clone();
             let ask = canvas(move |g, b| {
@@ -2212,7 +2218,7 @@ fn read(dir: &Path, filters: &[Filter]) -> Result<Vec<Item>, String> {
                     }
                 }
             }
-            let name = display_basename(&raw_name);
+            let name = files::display_basename(&raw_name);
             Some(Item {
                 difference: Default::default(),
                 fits,
@@ -2315,6 +2321,43 @@ mod tests {
 
     fn drawn_panel<R: Send + 'static>(window: &WindowHandle<PanelView>, f: impl FnOnce(&mut PanelView, &mut Cx<PanelView>) -> R + Send + 'static) -> R {
         crate::lint::drawn(window, move |cx| cx.update_main_view(f).unwrap())
+    }
+
+    #[test]
+    fn choosing_home_in_the_location_menu_keeps_its_raw_path() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let root = crate::test_dir::new("panel-raw-home-");
+        let home = root.path().join(OsStr::from_bytes(b"Home-\xff"));
+        std::fs::create_dir(&home).unwrap();
+        in_home(&home, || {
+            let home = super::home();
+            let from = home.with_file_name("Initially");
+            std::fs::create_dir(&from).unwrap();
+            std::fs::create_dir(home.with_file_name("Home-\u{fffd}")).unwrap();
+            let _lint = crate::lint::Lint::new();
+            let panel = FilePanel::folder(&from);
+            let window = crate::open_window(window_options("Open"), move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx));
+            crate::lint::until_drawn(&window, "the initial folder", |v, _| !v.loading);
+            drawn_panel(&window, |v, cx| {
+                let at = Bounds::from_corners(point(px(10.0), px(10.0)), point(px(130.0), px(30.0)));
+                v.message(PanelMsg::PathMenu(at), cx);
+            });
+            assert!(crate::lint::drawn(&window, |cx| {
+                let popup = menu::shown(cx).unwrap();
+                let command = popup
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        menu::MenuItem::Action(action) if action.label == "Home" => Some(&action.command),
+                        _ => None,
+                    })
+                    .unwrap();
+                menu::choose_shown(cx, command)
+            }));
+            assert_eq!(drawn_panel(&window, |v, _| v.panel.dir.clone()), home);
+            window.close();
+        });
     }
 
     #[test]
@@ -2961,18 +3004,23 @@ mod tests {
     /// could say the header and footer would be kept where they couldn't.
     #[test]
     fn a_save_panel_waits_for_the_notes_of_its_folder() {
-        crate::test_language::in_language("en", || {
+        let home = crate::test_dir::new("panel-notes-home-");
+        let configure = |cmd: &mut std::process::Command| {
+            cmd.current_dir(home.path());
+        };
+        in_home_with(home.path(), configure, || {
             let mut lint = crate::lint::Lint::new();
-            let dir = crate::test_dir::new("panel-notes-");
-            let other = dir.path().join("Other");
+            let dir = Path::new("/proc/self/cwd");
+            let other = dir.join("Other");
             std::fs::create_dir(&other).unwrap();
             std::fs::write(other.join("Minutes.txt"), "there").unwrap();
+            let visited = other.clone();
             let answer = Arc::new(std::sync::Mutex::new(None));
             let (tx, rx) = std::sync::mpsc::channel();
             let given = answer.clone();
             let notes = |said: &str| ["md", "rtf", "txt"].map(|id| (id.to_owned(), Note::Loses(said.to_owned().into()))).to_vec();
             let (here, there) = (notes("Here."), notes("There."));
-            let panel = formats(dir.path(), "Minutes.txt").notes(here);
+            let panel = formats(dir, "Minutes.txt").notes(here);
             let _ = lint.tree_after(
                 &window_options("Save As"),
                 move |cx| {
@@ -2993,6 +3041,11 @@ mod tests {
             assert_eq!(rx.try_recv().expect("the panel wasn't driven"), (true, true), "Save went on under another folder's notes");
             let answer = answer.lock().unwrap().take().expect("no answer");
             assert_eq!(answer.note, Some(Note::Loses("There.".into())));
+            let deadline = std::time::Instant::now() + crate::lint::HANG_GUARD;
+            while places::load().recent.first() != Some(&visited) {
+                assert!(std::time::Instant::now() < deadline, "the navigation worker didn't write Places");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         });
     }
 

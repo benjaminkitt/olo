@@ -31,6 +31,13 @@ pub fn shown_sender(stored: &str) -> &str {
 /// of, 64 lowercase hex digits.
 pub const SHOW_SAVED: &str = "--show-saved=";
 
+/// The receipt of a Save All notice's Show in Tracker
+/// (`--show-saved=RECEIPT`, StyledEdit's and Viewer's), in one argument so
+/// older builds never read it as a filename: 64 lowercase hex digits.
+pub fn saved_receipt(args: &[String]) -> Option<&str> {
+    styled_edit_receipt(args)
+}
+
 /// StyledEdit takes the receipt in one argument so older builds never
 /// read it as a filename.
 pub fn styled_edit_receipt(args: &[String]) -> Option<&str> {
@@ -655,7 +662,7 @@ pub const WAITS_PROPERTY: &str = "olo-waits";
 
 impl Attention {
     pub fn path() -> std::path::PathBuf {
-        olo_xdg::state_runtime_dir().join(format!("attention-{}.json", olo_xdg::display_name()))
+        crate::runtime::state_dir().join(format!("attention-{}.json", olo_xdg::display_name()))
     }
 }
 
@@ -696,7 +703,7 @@ impl NoteApp {
 
 impl NotificationState {
     pub fn path() -> std::path::PathBuf {
-        olo_xdg::state_runtime_dir().join(format!("notifications-{}.json", olo_xdg::display_name()))
+        crate::runtime::state_dir().join(format!("notifications-{}.json", olo_xdg::display_name()))
     }
 
     pub fn load() -> Option<NotificationState> {

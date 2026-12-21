@@ -299,6 +299,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub dnd_icon: Option<DndIcon>,
     /// A Wayland drag-and-drop is under way (Escape ends it: `escape_drag`).
     pub dragging: bool,
+    /// The drag-and-drop under way is a finger's, not the pointer's.
+    pub drag_by_touch: bool,
     /// The tab a drag rests on, its window to come forward (shell/spring.rs),
     /// and the count its waits go by.
     pub spring: Option<crate::shell::spring::Spring>,
@@ -328,6 +330,11 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// and the move grab, ending, puts its window back (`MoveCancelled`).
     pub escaped: bool,
     pub move_cancelled: bool,
+    /// The press, on a window's tab or frame, of a move, resize, tab drag
+    /// or tab slide that begins once the press has been handled (`wm.rs`,
+    /// `tabdrag.rs`), until it does. Meanwhile the press holds what its
+    /// release would drop (`pointer_holds_a_drop`).
+    pub ssd_drag_pending: Option<Serial>,
 
     // input-related fields
     pub suppressed_keys: Vec<Keysym>,
@@ -349,6 +356,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Buttons still down, each with the device that pressed it, including
     /// presses taken by Overview or Twitcher (`pointer_button`).
     pub(crate) corner_buttons: Vec<(String, u32)>,
+    /// The presses of those that reached the seat (Smithay), each with its
+    /// device: what Smithay holds down, one device's press of a button for
+    /// all of them (`seat_button`).
+    pub(crate) seat_buttons: Vec<(String, u32)>,
     /// The lock screen (see `lock`).
     pub lock: crate::lock::Lock,
     /// Approving requests without asking, for a while (see `approve`).
@@ -365,6 +376,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// there have been.
     pub round: Option<crate::shell::rounds::Round>,
     pub rounds: u64,
+    /// How long a round waits for its slowest window (`rounds::LIMIT`). A
+    /// test of what a round waits for holds it longer, so no round of its
+    /// ends by the clock.
+    pub(crate) round_limit: std::time::Duration,
     /// The windows of a drag's last round, once the one on its way shows,
     /// and the ones a layout puts in it as it's made (`tile_drag_end`).
     pub round_then: Vec<crate::shell::WindowElement>,
@@ -472,9 +487,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// clipboard, with the window that had the keyboard before
     /// (`clipboard_helper`).
     pub clipboard_helpers: Vec<(crate::shell::WindowElement, Option<crate::shell::WindowElement>)>,
-    /// Buttons pressed on a Twitcher cell (choosing it), whose releases
-    /// go nowhere.
-    pub twitch_buttons: Vec<u32>,
+    /// Buttons pressed on a Twitcher cell (choosing it), each with its
+    /// device: those releases go nowhere.
+    pub twitch_buttons: Vec<(String, u32)>,
     pub settings: olo_protocol::Settings,
     /// This run on the DRM backend is the first on settings saved before
     /// Olo fitted new displays (`keep_displays_from_before`): every display
@@ -581,6 +596,14 @@ impl<BackendData: Backend> DataDeviceHandler for AnvilState<BackendData> {
 
 impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
     fn dnd_requested<S: Source>(&mut self, source: S, icon: Option<WlSurface>, seat: Seat<Self>, serial: Serial, type_: GrabType) {
+        // One drag-and-drop at a time, by the pointer or a finger, since
+        // Olo keeps one icon and one Escape for it. One begun while
+        // another goes on is cancelled, and the first goes on as it was.
+        if self.dragging {
+            info!(?type_, "a second drag-and-drop, cancelled");
+            source.cancel();
+            return;
+        }
         // The icon was committed (with its hotspot as a buffer offset)
         // before the drag began, while it wasn't known to be the icon:
         // take that offset now, or the pointer holds it by its corner.
@@ -592,6 +615,7 @@ impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
         });
 
         self.dragging = true;
+        self.drag_by_touch = matches!(type_, GrabType::Touch);
         match type_ {
             GrabType::Pointer => {
                 // Held: the closed hand, for as long as it's held (the
@@ -898,6 +922,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn drag_over(&mut self) {
         self.dnd_icon = None;
         self.dragging = false;
+        self.drag_by_touch = false;
         self.spring = None;
         if matches!(self.cursor_status, CursorImageStatus::Named(CursorIcon::Grabbing)) {
             self.cursor_status = CursorImageStatus::default_named();
@@ -1399,8 +1424,10 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
             state.decoration_mode = Some(Mode::ServerSide);
         });
 
+        // (Answered with a configure, as the protocol asks, the mode
+        // unchanged too: a decoration object made again hears its mode.)
         if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
+            toplevel.send_configure();
         }
     }
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
@@ -1409,9 +1436,29 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
             state.decoration_mode = Some(Mode::ServerSide);
         });
 
+        // (Answered as `request_mode` is.)
         if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
+            toplevel.send_configure();
         }
+    }
+    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
+        // Its frame goes as its app next draws, as the protocol says
+        // (`shell::shown_transition`).
+        crate::shell::decoration_gone(toplevel.wl_surface());
+    }
+}
+
+/// Gives `toplevel` Olo's frame again after its app took it from the
+/// screen with a null buffer, which forgets the mode settled with it.
+/// Without this, the configure that shows it again would say
+/// ClientSide, and its app would draw its own frame. This holds only
+/// while its app keeps its decoration object, over which Olo always
+/// settles ServerSide (`XdgDecorationHandler`). An app that destroyed
+/// its object draws its own frame.
+pub fn server_side_again(toplevel: &ToplevelSurface) {
+    use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+    if toplevel.has_decoration() {
+        toplevel.with_pending_state(|state| state.decoration_mode = Some(Mode::ServerSide));
     }
 }
 
@@ -1921,6 +1968,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             toplevel_handles: HashMap::new(),
             dnd_icon: None,
             dragging: false,
+            drag_by_touch: false,
             spring: None,
             app_chords: Vec::new(),
             chord_app: None,
@@ -1934,6 +1982,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             spring_token: 0,
             escaped: false,
             move_cancelled: false,
+            ssd_drag_pending: None,
             suppressed_keys: Vec::new(),
             keymap: Default::default(),
             tab_tip: Default::default(),
@@ -1945,6 +1994,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             power: crate::power::Power::new(BackendData::IS_SESSION),
             saver: Default::default(),
             corner_buttons: Vec::new(),
+            seat_buttons: Vec::new(),
             lock,
             auto_approve: None,
             approving: None,
@@ -1954,6 +2004,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             tile_drag: None,
             round: None,
             rounds: 0,
+            round_limit: crate::shell::rounds::LIMIT,
             round_then: Vec::new(),
             round_collecting: None,
             round_moves: Vec::new(),

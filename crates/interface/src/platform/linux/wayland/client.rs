@@ -455,7 +455,6 @@ pub(crate) struct WaylandClientState {
     /// Olo: what each drag's source allows (its offer's source_actions).
     offer_actions: FxHashMap<ObjectId, DndAction>,
     cursor: Cursor,
-    pending_activation: Option<PendingActivation>,
     /// Olo: tokens asked for with `Window::activation_token`, by request.
     token_requests: FxHashMap<u64, Box<dyn FnOnce(Option<String>)>>,
     next_token_request: u64,
@@ -562,11 +561,6 @@ pub(crate) struct KeyRepeat {
     /// What the key held down types, as its press made it (a composed
     /// character and all): what a repeat of it types again.
     current_keystroke: Option<Keystroke>,
-}
-
-pub(crate) enum PendingActivation {
-    /// A window from ourselves to raise.
-    Window(ObjectId),
 }
 
 /// Olo: the window a new window opened with `params` names as its
@@ -848,10 +842,6 @@ impl WaylandClientStatePtr {
 
     pub fn get_serial(&self, kind: SerialKind) -> u32 {
         self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
-    }
-
-    pub fn set_pending_activation(&self, window: ObjectId) {
-        self.0.upgrade().unwrap().borrow_mut().pending_activation = Some(PendingActivation::Window(window));
     }
 
     /// The text-input turned on afresh (`settle_ime`).
@@ -1262,7 +1252,6 @@ impl WaylandClient {
             data_offers: Vec::new(),
             offer_actions: FxHashMap::default(),
             cursor,
-            pending_activation: None,
             token_requests: FxHashMap::default(),
             next_token_request: 0,
             export_requests: FxHashMap::default(),
@@ -2141,32 +2130,32 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for WaylandClientStatePtr {
     }
 }
 
-impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for WaylandClientStatePtr {
+/// Olo: a token asked for to bring a window of ours forward
+/// (`Window::activate`) knows that window by its surface, so each token
+/// brings its own window forward, in the order they were asked for. (One
+/// slot held the window for every token. StyledEdit's document asked to
+/// come forward just after its alert had, so the alert's token brought
+/// the document forward, the document's own token found no window, and
+/// the alert never had the keyboard: 2026-12-20.) A window closed before
+/// its token came brings nothing forward.
+impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ObjectId> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
         token: &xdg_activation_token_v1::XdgActivationTokenV1,
         event: <xdg_activation_token_v1::XdgActivationTokenV1 as Proxy>::Event,
-        _: &(),
+        surface: &ObjectId,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let client = this.get_client();
-        let mut state = client.borrow_mut();
-
-        if let xdg_activation_token_v1::Event::Done { token } = event {
-            let _executor = state.common.background_executor.clone();
-            match state.pending_activation.take() {
-                Some(PendingActivation::Window(window)) => {
-                    let Some(window) = get_window(&mut state, &window) else {
-                        return;
-                    };
-                    let activation = state.globals.activation.as_ref().unwrap();
-                    activation.activate(token, &window.surface());
-                }
-                None => log::error!("activation token received with no pending activation"),
+        if let xdg_activation_token_v1::Event::Done { token: made } = event {
+            let client = this.get_client();
+            let mut state = client.borrow_mut();
+            if let Some(window) = get_window(&mut state, surface)
+                && let Some(activation) = state.globals.activation.as_ref()
+            {
+                activation.activate(made, &window.surface());
             }
         }
-
         token.destroy();
     }
 }

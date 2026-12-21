@@ -3,16 +3,17 @@
 //! password); Unix permissions, times and symbolic links kept.
 
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Read},
-    path::Path,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
 };
 
 use zip::{AesMode, CompressionMethod, DateTime, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use crate::{
     Control, Entry, EntryKind, Error, Result, safe_path,
-    sink::{Sink, WalkKind, Walked},
+    sink::{LINK_LIMIT, Sink, WalkKind, Walked},
     stopped_or,
 };
 
@@ -57,8 +58,8 @@ fn zip_error(e: ZipError) -> Error {
     }
 }
 
-pub fn list(path: &Path) -> Result<Vec<Entry>> {
-    let mut z = ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+pub fn list(file: File) -> Result<Vec<Entry>> {
+    let mut z = ZipArchive::new(file).map_err(zip_error)?;
     let mut out = Vec::with_capacity(z.len());
     for i in 0..z.len() {
         let f = z.by_index_raw(i).map_err(zip_error)?;
@@ -75,8 +76,8 @@ pub fn list(path: &Path) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-pub fn extract(path: &Path, sink: &mut Sink, password: Option<&str>, ctl: &Control) -> Result<()> {
-    let mut z = ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+pub fn extract(file: File, sink: &mut Sink, password: Option<&str>, ctl: &Control) -> Result<()> {
+    let mut z = ZipArchive::new(file).map_err(zip_error)?;
     let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().map(|f| f.size())).sum();
     ctl.total(total);
     for i in 0..z.len() {
@@ -93,9 +94,13 @@ pub fn extract(path: &Path, sink: &mut Sink, password: Option<&str>, ctl: &Contr
         if f.is_dir() {
             sink.dir(&rel, mode, mtime)?;
         } else if f.is_symlink() {
-            let mut target = String::new();
-            f.read_to_string(&mut target)?;
-            sink.symlink(&rel, &target);
+            // Its bytes as they are, and no more of them than a link can
+            // hold: a longer target is left out.
+            let mut target = Vec::new();
+            (&mut f).take(LINK_LIMIT as u64 + 1).read_to_end(&mut target)?;
+            if target.len() <= LINK_LIMIT {
+                sink.symlink(&rel, OsStr::from_bytes(&target));
+            }
         } else {
             let mut r = ctl.counted(&mut f);
             sink.file(&rel, &mut r, mode, mtime).map_err(|e| match zip_io(&e) {
@@ -113,13 +118,15 @@ fn zip_io(e: &io::Error) -> Option<Error> {
     (s.contains("password") || s.contains("invalid checksum") || s.contains("hmac")).then_some(Error::Password(true))
 }
 
-pub fn compress(walked: &[Walked], partial: &Path, password: Option<&str>, ctl: &Control) -> Result<()> {
-    let file = File::create_new(partial)?;
+pub fn compress(walked: &[Walked], file: File, password: Option<&str>, ctl: &Control) -> Result<()> {
     let mut z = ZipWriter::new(io::BufWriter::new(file));
     for w in walked {
         ctl.item(&w.name)?;
-        let mut o =
-            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(w.mode).last_modified_time(datetime_of(w.mtime)).large_file(w.size >= u32::MAX as u64);
+        let mut o = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(w.metadata.mode())
+            .last_modified_time(datetime_of(w.metadata.mtime()))
+            .large_file(w.size >= u32::MAX as u64);
         if let Some(pw) = password {
             o = o.with_aes_encryption(AesMode::Aes256, pw);
         }
@@ -128,8 +135,7 @@ pub fn compress(walked: &[Walked], partial: &Path, password: Option<&str>, ctl: 
             WalkKind::Symlink(target) => z.add_symlink(&w.name, target, o).map_err(zip_error)?,
             WalkKind::File => {
                 z.start_file(&w.name, o).map_err(zip_error)?;
-                let mut r = ctl.counted(crate::sink::open(&w.path)?);
-                io::copy(&mut r, &mut z).map_err(|e| stopped_or(e, ctl))?;
+                w.with_source(ctl, |r| io::copy(r, &mut z).map(|_| ()).map_err(|e| stopped_or(e, ctl)))?;
             }
         }
     }

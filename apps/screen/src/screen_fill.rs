@@ -265,8 +265,20 @@ mod tests {
         let dir = crate::test_dir::with_limit("olo-fill-", 107 - "/chunks.sock".len());
         let path = dir.path().join("chunks.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        let screen =
-            Screen { name: "qa".into(), wayland_display: "wayland-qa".into(), olo_socket: path.clone(), pid: 1, width: 800, height: 600, scale: 1.0, sound: false, started: 0, bus: None, a11y: None };
+        let screen = Screen {
+            name: "qa".into(),
+            wayland_display: "wayland-qa".into(),
+            olo_socket: path.clone(),
+            pid: 1,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            sound: false,
+            started: 0,
+            launch_token: None,
+            bus: None,
+            a11y: None,
+        };
         let (done, received) = std::sync::mpsc::channel();
         let fake = std::thread::spawn(move || {
             let mut chunks = Vec::new();

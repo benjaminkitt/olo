@@ -12,6 +12,332 @@ use std::{
 
 use super::*;
 
+thread_local! {
+    static REPLACEMENT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static UNREADABLE_ENTRIES: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// A folder to move away, where to, and how many things have been placed.
+    static SWAPPED_WHILE_PLACING: std::cell::RefCell<Option<(PathBuf, PathBuf, usize)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Before the check that comes before each thing an extraction puts in
+/// place: after the first, `a`, another program saves a file in it,
+/// and the folder is moved away and another made in its name.
+pub(super) fn before_placing() {
+    SWAPPED_WHILE_PLACING.with_borrow_mut(|swap| {
+        if let Some((into, moved, placed)) = swap {
+            if *placed == 1 {
+                fs::write(into.join("a/saved.txt"), "saved").unwrap();
+                fs::rename(&*into, &*moved).unwrap();
+                fs::create_dir(&*into).unwrap();
+            }
+            *placed += 1;
+        }
+    });
+}
+
+pub(super) fn walk_entries(path: &Path, entries: fs::ReadDir) -> impl Iterator<Item = io::Result<fs::DirEntry>> {
+    let fails = UNREADABLE_ENTRIES.with_borrow(|dir| dir.as_deref() == Some(path));
+    entries.enumerate().map(move |(i, entry)| if fails && i == 1 { Err(io::Error::from_raw_os_error(libc::EIO)) } else { entry })
+}
+
+pub(super) fn after_probe(path: &Path) {
+    if let Some(replacement) = REPLACEMENT.take() {
+        fs::rename(replacement, path).unwrap();
+    }
+}
+
+fn fifo(path: &Path) {
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: The name is NUL-terminated and belongs to the fixture.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+}
+
+#[test]
+fn pathname_archive_operations_return_without_a_fifo_peer() {
+    use std::{
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    const CASE: &str = "OLO_ARCHIVE_FIFO_CASE";
+    if let Ok(case) = std::env::var(CASE) {
+        let dir = crate::test_dir::new("archive-fifo-");
+        let root = dir.path();
+        let path = root.join("input.zip");
+        let into = root.join("output");
+        fs::create_dir(&into).unwrap();
+        let (stop, mut progress) = quiet();
+        let ctl = Control::new(&stop, &mut progress);
+        if case == "partial" {
+            let file = root.join("file.txt");
+            fs::write(&file, b"source").unwrap();
+            let partial = root.join(".output.7z.olo-partial");
+            fifo(&partial);
+            std::env::set_current_dir(root).unwrap();
+            let output = Path::new("output.7z");
+            compress(std::slice::from_ref(&file), Format::SevenZip, output, None, &ctl).unwrap();
+            assert_eq!(list(output, None, &stop).unwrap()[0].name, "file.txt");
+            assert_eq!(fs::metadata(output).unwrap().mode() & 0o777, fs::metadata(file).unwrap().mode() & 0o777);
+            use std::os::unix::fs::FileTypeExt;
+            assert!(partial.symlink_metadata().unwrap().file_type().is_fifo());
+        } else if case == "rar-list" || case == "rar-extract" {
+            let first = root.join("archive.part1.rar");
+            write_first_rar_volume(&first);
+            fifo(&root.join("archive.part2.rar"));
+            let error = if case == "rar-list" { list(&first, None, &stop).unwrap_err() } else { extract(&first, &into, None, &ctl).unwrap_err() };
+            assert!(matches!(error, Error::Unsupported(ref why) if why == "This RAR archive has more than one volume."), "{error:?}");
+        } else {
+            fifo(&path);
+            match case.as_str() {
+                "kind" => assert_eq!(kind(&path), None),
+                "list" => assert!(list(&path, None, &stop).is_err()),
+                "extract" => assert!(extract(&path, &into, None, &ctl).is_err()),
+                "extract-some" => assert!(extract_some(&path, &["entry".into()], "", &into, None, &ctl).is_err()),
+                _ => panic!("unknown fixture {case}"),
+            }
+        }
+        assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
+        return;
+    }
+
+    let mut children = ["kind", "list", "extract", "extract-some", "partial", "rar-list", "rar-extract"].map(|case| {
+        let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", std::thread::current().name().unwrap(), "--nocapture"]).env(CASE, case).spawn().unwrap();
+        (case, child)
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut failures = Vec::new();
+    for (case, child) in &mut children {
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                if !status.success() {
+                    failures.push(format!("{case}: {status}"));
+                }
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                failures.push(format!("{case}: blocked opening the input"));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+fn write_first_rar_volume(path: &Path) {
+    let mut data = b"Rar!\x1a\x07\x00".to_vec();
+    let mut header = |bytes: &[u8]| {
+        let mut crc = flate2::Crc::new();
+        crc.update(bytes);
+        data.extend((crc.sum() as u16).to_le_bytes());
+        data.extend(bytes);
+    };
+    // The main header names the first volume. The file continues in part 2.
+    header(&[0x73, 0x11, 0x01, 13, 0, 0, 0, 0, 0, 0, 0]);
+    header(&[0x74, 0x02, 0x80, 33, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 20, 0x30, 1, 0, 0xa4, 0x81, 0, 0, b'a']);
+    data.push(b'a');
+    fs::write(path, data).unwrap();
+}
+
+#[test]
+fn listing_and_extracting_keep_the_archive_that_was_probed() {
+    let dir = crate::test_dir::new("archive-probed-");
+    let root = dir.path();
+    let disk = root.join("disk.zip");
+    let path = root.join("archive.zip");
+    let replacement = root.join("replacement.zip");
+    let into = root.join("output");
+    fs::create_dir(&into).unwrap();
+    let zip = |path: &Path, entry: &str| {
+        let mut writer = zip::ZipWriter::new(File::create(path).unwrap());
+        writer.start_file(entry, zip::write::SimpleFileOptions::default()).unwrap();
+        writer.write_all(entry.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    };
+    zip(&disk, "original.txt");
+    let (stop, mut said) = quiet();
+    let mut listed = None;
+    let mut extracted = None;
+    for listing in [true, false] {
+        std::os::unix::fs::symlink(&disk, &path).unwrap();
+        zip(&replacement, "replacement.txt");
+        REPLACEMENT.replace(Some(replacement.clone()));
+        if listing {
+            listed = Some(list(&path, None, &stop).unwrap().remove(0).name);
+        } else {
+            let made = extract(&path, &into, None, &Control::new(&stop, &mut said)).unwrap();
+            extracted = Some(fs::read_to_string(&made[0]).unwrap());
+        }
+        fs::remove_file(&path).unwrap();
+    }
+    assert_eq!((listed.as_deref(), extracted.as_deref()), (Some("original.txt"), Some("original.txt")));
+
+    let mut file = File::open(&disk).unwrap();
+    file.seek(io::SeekFrom::Start(10)).unwrap();
+    let kind = kind_of_file(&file, &disk).unwrap();
+    assert_eq!(list_file(&file, &disk, kind, None, &stop).unwrap()[0].name, "original.txt");
+    assert_eq!(file.stream_position().unwrap(), 10);
+
+    File::create(&path).unwrap();
+    assert_eq!(super::kind(&path), None);
+    assert!(matches!(list(&path, None, &stop), Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn compression_refuses_a_file_replaced_after_the_walk() {
+    let dir = crate::test_dir::new("archive-source-");
+    let file = dir.path().join("input.txt");
+    let replacement = dir.path().join("replacement.txt");
+    let output = dir.path().join("output.zip");
+    fs::write(&file, b"original").unwrap();
+    fs::write(&replacement, b"replaced").unwrap();
+    let stop = AtomicBool::new(false);
+    let mut progress = |p: &Progress| {
+        if p.item == "input.txt" && replacement.exists() {
+            fs::rename(&replacement, &file).unwrap();
+        }
+    };
+    let ctl = Control::new(&stop, &mut progress);
+    assert!(compress(std::slice::from_ref(&file), Format::Zip, &output, None, &ctl).is_err());
+    assert!(!output.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn compression_rejects_invalid_leaves_and_keeps_raw_names_in_symlinked_folders() {
+    let dir = crate::test_dir::new("archive-publish-");
+    let file = dir.path().join("notes.txt");
+    let target = dir.path().join("target");
+    let alias = dir.path().join("alias");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &alias).unwrap();
+    let name = OsStr::from_bytes(b"notes-\xff.zip");
+    let output = alias.join(name);
+    fs::write(&file, b"notes").unwrap();
+    let (stop, mut progress) = quiet();
+    let ctl = Control::new(&stop, &mut progress);
+    for invalid in [output.join(""), alias.join("."), alias.join("..")] {
+        let result = compress(std::slice::from_ref(&file), Format::Zip, &invalid, None, &ctl);
+        assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::InvalidInput), "{invalid:?}");
+    }
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+    compress(&[file], Format::Zip, &output, None, &ctl).unwrap();
+    assert_eq!(list(&target.join(name), None, &stop).unwrap()[0].name, "notes.txt");
+}
+
+#[test]
+fn moving_the_output_folder_leaves_no_stage_on_cancel_or_publish_failure() {
+    let leftovers = [true, false].map(|cancel| {
+        let dir = crate::test_dir::new("archive-moved-parent-");
+        let source = dir.path().join("notes.txt");
+        let out = dir.path().join("out");
+        let moved = dir.path().join("moved");
+        fs::write(&source, b"notes").unwrap();
+        fs::create_dir(&out).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut progress = |p: &Progress| {
+            if p.item == "notes.txt" && !moved.exists() {
+                fs::rename(&out, &moved).unwrap();
+                stop.store(cancel, Ordering::Relaxed);
+            }
+        };
+        let ctl = Control::new(&stop, &mut progress);
+        let result = compress(&[source], Format::Zip, &out.join("notes.zip"), None, &ctl);
+        if cancel {
+            assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        } else {
+            assert!(matches!(&result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound), "{result:?}");
+        }
+        assert!(!out.exists());
+        fs::read_dir(&moved).unwrap().count()
+    });
+    assert_eq!(leftovers, [0, 0], "stage entries after Stop and after a failed publish");
+}
+
+#[test]
+fn replacing_the_output_folder_does_not_redirect_publication() {
+    let dir = crate::test_dir::new("archive-replaced-parent-");
+    let source = dir.path().join("notes.txt");
+    let out = dir.path().join("out");
+    let moved = dir.path().join("moved");
+    fs::write(&source, b"notes").unwrap();
+    fs::create_dir(&out).unwrap();
+    let stop = AtomicBool::new(false);
+    let mut progress = |p: &Progress| {
+        if p.item == "notes.txt" && !moved.exists() {
+            fs::rename(&out, &moved).unwrap();
+            fs::create_dir(&out).unwrap();
+        }
+    };
+    let ctl = Control::new(&stop, &mut progress);
+    let result = compress(&[source], Format::Zip, &out.join("notes.zip"), None, &ctl);
+    let moved_entries = fs::read_dir(&moved).unwrap().count();
+    let replacement_entries = fs::read_dir(&out).unwrap().count();
+    assert_eq!((matches!(&result, Err(Error::Io(_))), moved_entries, replacement_entries), (true, 0, 0), "{result:?}");
+}
+
+#[test]
+fn a_destination_created_during_compression_keeps_its_contents() {
+    let dir = crate::test_dir::new("archive-destination-");
+    let file = dir.path().join("notes.txt");
+    let output = dir.path().join("notes.zip");
+    fs::write(&file, b"notes").unwrap();
+    let stop = AtomicBool::new(false);
+    let mut progress = |p: &Progress| {
+        if p.done > 0 && p.done == p.total && !output.exists() {
+            fs::write(&output, b"somebody else's file").unwrap();
+        }
+    };
+    let result = compress(&[file], Format::Zip, &output, None, &Control::new(&stop, &mut progress));
+    assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists));
+    assert_eq!(fs::read(&output).unwrap(), b"somebody else's file");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn an_archive_source_truncated_after_the_first_read_prevents_publication() {
+    let dir = crate::test_dir::new("archive-truncated-");
+    let file = dir.path().join("notes.txt");
+    let mut results = Vec::new();
+    for format in [Format::Zip, Format::Tar, Format::SevenZip] {
+        let output = dir.path().join(format!("notes{}", format.extension()));
+        fs::write(&file, vec![b'a'; 256 << 10]).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut changed = false;
+        let mut progress = |p: &Progress| {
+            if !changed && p.done > 0 && p.done < p.total {
+                File::options().write(true).open(&file).unwrap().set_len(p.done).unwrap();
+                changed = true;
+            }
+        };
+        let mut ctl = Control::new(&stop, &mut progress);
+        ctl.report_each_read = true;
+        let result = compress(std::slice::from_ref(&file), format, &output, None, &ctl);
+        assert!(changed, "{format:?} must report a partial read");
+        results.push((format, result, output.exists()));
+    }
+    assert!(results.iter().all(|(_, r, published)| r.is_err() && !published), "{results:?}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_failed_directory_entry_prevents_publication() {
+    let dir = crate::test_dir::new("archive-unreadable-");
+    let input = dir.path().join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("one"), b"one").unwrap();
+    fs::write(input.join("two"), b"two").unwrap();
+    let output = dir.path().join("output.zip");
+    let (stop, mut progress) = quiet();
+    UNREADABLE_ENTRIES.replace(Some(input.clone()));
+    let result = compress(&[input], Format::Zip, &output, None, &Control::new(&stop, &mut progress));
+    UNREADABLE_ENTRIES.replace(None);
+    assert!(matches!(result, Err(Error::Io(e)) if e.raw_os_error() == Some(libc::EIO)));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
 /// photos/ (a.jpg, sub/b.txt, an executable, a link), and notes.txt.
 fn tree(root: &Path) -> Vec<PathBuf> {
     let p = root.join("photos");
@@ -166,6 +492,27 @@ fn nothing_is_written_outside() {
     assert!(!into.join("x.txt").exists());
 }
 
+/// A newc cpio of `entries` (name, mode, data), with its trailer.
+fn newc(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
+    let mut c = Vec::new();
+    for (name, mode, data) in entries.iter().chain(&[("TRAILER!!!", 0, &b""[..])]) {
+        let ns = name.len() + 1;
+        c.extend_from_slice(
+            format!("070701{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}", 1, mode, 0, 0, 1, 1_600_000_000u32, data.len(), 0, 0, 0, 0, ns, 0).as_bytes(),
+        );
+        c.extend_from_slice(name.as_bytes());
+        c.push(0);
+        while c.len() % 4 != 0 {
+            c.push(0);
+        }
+        c.extend_from_slice(data);
+        while c.len() % 4 != 0 {
+            c.push(0);
+        }
+    }
+    c
+}
+
 #[test]
 fn a_single_compressed_file_and_cpio() {
     let scratch = crate::test_dir::new("single-");
@@ -181,26 +528,7 @@ fn a_single_compressed_file_and_cpio() {
     assert_eq!(fs::read_to_string(d.join("log.txt")).unwrap(), "line\n");
 
     // A newc cpio: a folder, a file in it, a link.
-    let mut c = Vec::new();
-    let mut add = |name: &str, mode: u32, data: &[u8]| {
-        let ns = name.len() + 1;
-        c.extend_from_slice(
-            format!("070701{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}", 1, mode, 0, 0, 1, 1_600_000_000u32, data.len(), 0, 0, 0, 0, ns, 0).as_bytes(),
-        );
-        c.extend_from_slice(name.as_bytes());
-        c.push(0);
-        while c.len() % 4 != 0 {
-            c.push(0);
-        }
-        c.extend_from_slice(data);
-        while c.len() % 4 != 0 {
-            c.push(0);
-        }
-    };
-    add("init", 0o040755, b"");
-    add("init/hello", 0o100644, b"hi there");
-    add("init/link", 0o120777, b"hello");
-    add("TRAILER!!!", 0, b"");
+    let c = newc(&[("init", 0o040755, b""), ("init/hello", 0o100644, b"hi there"), ("init/link", 0o120777, b"hello")]);
     let cp = d.join("root.cpio");
     fs::write(&cp, &c).unwrap();
     assert_eq!(kind(&cp), Some(Kind::Cpio(Codec::None)));
@@ -320,7 +648,7 @@ fn a_udf_image_is_read() {
     // partition).
     for (name, maps) in [("u102.img", &["physical"][..]), ("u201.img", &["physical"]), ("u201s.img", &["physical"]), ("u250.img", &["physical", "virtual"])] {
         let img = udf_image(d, name);
-        assert_eq!(udf::Udf::open(&img).unwrap().map_kinds(), maps, "{name}");
+        assert_eq!(udf::Udf::open(File::open(&img).unwrap()).unwrap().map_kinds(), maps, "{name}");
         assert_eq!(kind(&img), Some(Kind::Iso), "{name}");
         assert_eq!(list(&img, None, &stop).map(|l| l.len()).map_err(|e| e.to_string()), Ok(0), "{name}");
     }
@@ -376,7 +704,7 @@ fn a_udf_image_is_read() {
     l[184..188].copy_from_slice(&(((plen - 4) * bs) as u32).to_le_bytes());
     checksum(l);
     fs::write(&img, &b).unwrap();
-    assert_eq!(udf::Udf::open(&img).unwrap().map_kinds(), ["physical", "metadata"]);
+    assert_eq!(udf::Udf::open(File::open(&img).unwrap()).unwrap().map_kinds(), ["physical", "metadata"]);
     assert_eq!(list(&img, None, &stop).map(|l| l.len()).map_err(|e| e.to_string()), Ok(0));
 }
 
@@ -432,7 +760,11 @@ fn rar_is_read() {
             let into = d.join("nopw");
             fs::create_dir_all(&into).unwrap();
             let r = extract(&rar, &into, None, &Control::new(&stop, &mut said));
-            assert!(matches!(r, Err(Error::Password(_))), "{name}: {r:?}");
+            assert!(matches!(r, Err(Error::Password(false))), "{name}: {r:?}");
+            // (No password has a NUL in it: the unpacker's wrapper panics on one.)
+            let r = extract(&rar, &into, Some("un\0rar"), &Control::new(&stop, &mut said));
+            assert!(matches!(r, Err(Error::Password(true))), "{name}: {r:?}");
+            assert_eq!(fs::read_dir(&into).unwrap().count(), 0, "nothing is left of an extraction that failed");
         }
         let entries = list(&rar, pw, &stop).unwrap();
         assert!(!entries.is_empty(), "{name}");
@@ -471,5 +803,407 @@ fn some_of_it_comes_out() {
         assert_eq!(names, ["a.jpg", "sub"], "{format:?}");
         assert_eq!(fs::read_to_string(into.join("sub/b.txt")).unwrap(), "hello", "{format:?}");
         assert!(!into.join("notes.txt").exists() && !into.join("run.sh").exists(), "{format:?}: only what was asked for");
+    }
+}
+
+/// Whether something, a dangling link too, is at `path`.
+fn there(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+#[test]
+fn a_link_is_followed_through_the_other_links_before_it_is_made() {
+    let scratch = crate::test_dir::new("chain-");
+    let d = scratch.path();
+    let into = d.join("deep/into");
+    fs::create_dir_all(&into).unwrap();
+    fs::write(into.join("outside.txt"), "beside the archive").unwrap();
+    let t = d.join("chain.tar");
+    fs::write(
+        &t,
+        raw_tar(&[
+            ("top/dir/in.txt", b'0', "", b"in"),
+            ("top/alias", b'2', "dir", b""),
+            ("top/via", b'2', "alias/in.txt", b""),
+            // The folder everything comes out in, then two folders above it.
+            ("top/root", b'2', "..", b""),
+            ("top/above", b'2', "root/top/root/../..", b""),
+            ("top/beside", b'2', "../outside.txt", b""),
+            ("top/loop", b'2', "loop", b""),
+            // By the folder's own name, which is another's when this one lands as "top 2".
+            ("top/twin", b'2', "../top/dir/in.txt", b""),
+        ]),
+    )
+    .unwrap();
+    let (stop, mut said) = quiet();
+    assert_eq!(extract(&t, &into, None, &Control::new(&stop, &mut said)).unwrap(), vec![into.join("top")]);
+    assert_eq!(fs::read_to_string(into.join("top/via")).unwrap(), "in", "a link through a link that stays inside is kept");
+    let made: Vec<&str> = ["root", "above", "beside", "loop", "twin"].into_iter().filter(|name| there(&into.join("top").join(name))).collect();
+    assert!(made.is_empty(), "links that end outside what came out: {made:?}");
+
+    // Several things at the top come out in one folder, and a link from one to another holds.
+    let t = d.join("pair.tar");
+    fs::write(&t, raw_tar(&[("a/x", b'2', "../b/y", b""), ("b/y", b'0', "", b"y"), ("latest", b'2', "b/y", b"")])).unwrap();
+    let made = extract(&t, &into, None, &Control::new(&stop, &mut said)).unwrap();
+    assert_eq!(made, vec![into.join("pair")]);
+    assert_eq!((fs::read_to_string(made[0].join("a/x")).unwrap(), fs::read_to_string(made[0].join("latest")).unwrap()), ("y".into(), "y".into()));
+
+    // A link is judged against the links that are made. `s` is a real
+    // folder once a file goes in it, so a link in it is made. The first
+    // link of a name is the only one of that name: `dup` is a loop, so
+    // no `dup` is made, nor `ref`, which was followed into the loop.
+    let t = d.join("placed.tar");
+    let entries = [
+        ("placed/dir/in.txt", b'0', "", &b"in"[..]),
+        ("placed/s", b'2', "dir", b""),
+        ("placed/s/x.txt", b'0', "", b"x"),
+        ("placed/s/another", b'2', "x.txt", b""),
+        ("placed/dup", b'2', "dup", b""),
+        ("placed/dup", b'2', "dir/in.txt", b""),
+        ("placed/ref", b'2', "dup", b""),
+    ];
+    fs::write(&t, raw_tar(&entries)).unwrap();
+    assert_eq!(extract(&t, &into, None, &Control::new(&stop, &mut said)).unwrap(), vec![into.join("placed")]);
+    assert_eq!(fs::read_to_string(into.join("placed/s/another")).unwrap(), "x");
+    assert!(!there(&into.join("placed/dup")) && !there(&into.join("placed/ref")));
+
+    // A link whose own path goes through another link is left out, and the rest comes out.
+    let t = d.join("under.tar");
+    fs::write(&t, raw_tar(&[("under/dir/in.txt", b'0', "", b"in"), ("under/alias", b'2', "dir", b""), ("under/alias/more", b'2', "in.txt", b"")])).unwrap();
+    assert_eq!(extract(&t, &into, None, &Control::new(&stop, &mut said)).unwrap(), vec![into.join("under")]);
+    assert_eq!(fs::read_link(into.join("under/alias")).unwrap(), Path::new("dir"));
+    assert!(!there(&into.join("under/dir/more")));
+}
+
+#[test]
+fn an_extraction_is_private_and_lands_only_in_the_folder_it_began_in() {
+    let scratch = crate::test_dir::new("extract-moved-");
+    let d = scratch.path();
+    let (into, moved) = (d.join("into"), d.join("moved"));
+    fs::create_dir(&into).unwrap();
+    let t = d.join("a.tar");
+    fs::write(&t, raw_tar(&[("top/one.txt", b'0', "", b"one"), ("top/two.txt", b'0', "", b"two")])).unwrap();
+    let stop = AtomicBool::new(false);
+    let mut modes = Vec::new();
+    let mut progress = |p: &Progress| {
+        if p.item == "top/two.txt" && !moved.exists() {
+            modes = fs::read_dir(&into).unwrap().map(|e| e.unwrap().metadata().unwrap().mode() & 0o777).collect();
+            fs::rename(&into, &moved).unwrap();
+            fs::create_dir(&into).unwrap();
+        }
+    };
+    let result = extract(&t, &into, None, &Control::new(&stop, &mut progress));
+    let left = |dir: &Path| fs::read_dir(dir).unwrap().count();
+    assert_eq!((matches!(&result, Err(Error::Io(_))), left(&moved), left(&into)), (true, 0, 0), "{result:?}");
+    assert_eq!(modes, [0o700], "all that is in the folder meanwhile is the extraction's own, closed to others");
+}
+
+#[test]
+fn a_destination_swapped_between_placements_keeps_what_landed_and_is_not_named() {
+    let scratch = crate::test_dir::new("extract-swapped-");
+    let d = scratch.path();
+    let (into, moved) = (d.join("into"), d.join("moved"));
+    fs::create_dir(&into).unwrap();
+    let t = d.join("two.tar");
+    fs::write(&t, raw_tar(&[("a/one.txt", b'0', "", b"one"), ("b/two.txt", b'0', "", b"two")])).unwrap();
+    let (stop, mut said) = quiet();
+    SWAPPED_WHILE_PLACING.set(Some((into.clone(), moved.clone(), 0)));
+    let result = extract_some(&t, &["a".into(), "b".into()], "", &into, None, &Control::new(&stop, &mut said));
+    SWAPPED_WHILE_PLACING.set(None);
+    assert_eq!((matches!(&result, Err(Error::Io(_))), fs::read_dir(&into).unwrap().count()), (true, 0), "{result:?}");
+    // What landed first stays, with what was saved in it since: it is
+    // no longer the extraction's to take back. `b` never landed.
+    let landed: Vec<_> = fs::read_dir(&moved).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(landed, ["a"]);
+    let kept = |name: &str| fs::read_to_string(moved.join(name)).unwrap();
+    assert_eq!((kept("a/one.txt"), kept("a/saved.txt")), ("one".to_owned(), "saved".to_owned()));
+}
+
+#[test]
+fn an_archive_named_without_a_folder_comes_out_in_the_working_folder() {
+    // The empty path is what `Path::parent` gives for "photos.zip". The
+    // test runs again as a child whose working folder is the test's
+    // own, and extracts only there.
+    const HERE: &str = "OLO_ARCHIVE_EXTRACT_HERE";
+    if let Some(here) = std::env::var_os(HERE) {
+        assert_eq!(std::env::current_dir().unwrap(), Path::new(&here));
+        let (stop, mut said) = quiet();
+        let made = extract(Path::new("one.tar"), Path::new(""), None, &Control::new(&stop, &mut said)).unwrap();
+        assert_eq!(made, vec![PathBuf::from("here.txt")]);
+        return;
+    }
+    let scratch = crate::test_dir::new("extract-here-");
+    let d = scratch.path().canonicalize().unwrap();
+    fs::write(d.join("one.tar"), raw_tar(&[("here.txt", b'0', "", b"here")])).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", std::thread::current().name().unwrap(), "--nocapture"]).env(HERE, &d).current_dir(&d).status().unwrap();
+    assert!(child.success());
+    assert_eq!(fs::read_to_string(d.join("here.txt")).unwrap(), "here");
+}
+
+#[test]
+fn a_zip_link_target_is_kept_as_bytes_or_left_out() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let scratch = crate::test_dir::new("zip-links-");
+    let d = scratch.path();
+    let z = d.join("links.zip");
+    let mut w = zip::ZipWriter::new(fs::File::create(&z).unwrap());
+    let o = zip::write::SimpleFileOptions::default();
+    w.start_file("top/ok.txt", o).unwrap();
+    w.write_all(b"ok").unwrap();
+    w.add_symlink("top/long", "a/".repeat(1 << 19), o).unwrap();
+    w.add_symlink("top/raw", "cafX", o).unwrap();
+    w.finish().unwrap();
+    // The last link's target, with a byte that isn't UTF-8, and its checksum.
+    let crc = |bytes: &[u8]| {
+        let mut crc = flate2::Crc::new();
+        crc.update(bytes);
+        crc.sum().to_le_bytes()
+    };
+    let mut bytes = fs::read(&z).unwrap();
+    let mut swapped = 0;
+    for (from, to) in [(&b"cafX"[..], &b"caf\xe9"[..]), (&crc(b"cafX"), &crc(b"caf\xe9"))] {
+        for at in 0..bytes.len() - 3 {
+            if bytes[at..at + 4] == *from {
+                bytes[at..at + 4].copy_from_slice(to);
+                swapped += 1;
+            }
+        }
+    }
+    assert_eq!(swapped, 3, "the target once, its checksum in both headers");
+    fs::write(&z, bytes).unwrap();
+    let (stop, mut said) = quiet();
+    let made = extract(&z, d, None, &Control::new(&stop, &mut said)).unwrap();
+    assert_eq!(made, vec![d.join("top")]);
+    assert_eq!(fs::read_to_string(d.join("top/ok.txt")).unwrap(), "ok");
+    assert!(!there(&d.join("top/long")), "a target too long for a link is left out");
+    assert_eq!(fs::read_link(d.join("top/raw")).unwrap().as_os_str().as_bytes(), b"caf\xe9");
+}
+
+#[test]
+fn a_cpio_link_too_long_to_make_is_left_out() {
+    let scratch = crate::test_dir::new("cpio-link-");
+    let d = scratch.path();
+    let cp = d.join("root.cpio");
+    fs::write(&cp, newc(&[("top", 0o040755, b""), ("top/long", 0o120777, &[b'a'; 5000]), ("top/after.txt", 0o100644, b"after")])).unwrap();
+    let (stop, mut said) = quiet();
+    assert_eq!(extract(&cp, d, None, &Control::new(&stop, &mut said)).unwrap(), vec![d.join("top")]);
+    assert_eq!(fs::read_to_string(d.join("top/after.txt")).unwrap(), "after");
+    assert!(!there(&d.join("top/long")));
+}
+
+/// An entry of a RAR 5 archive: its name, Unix mode, stored data and
+/// redirection (1 a symbolic link, 2 a Windows one, 4 a hard link, 5 a
+/// file copy) to a target.
+type Rar5Entry<'a> = (&'a str, u32, &'a [u8], Option<(u8, &'a str)>);
+
+/// A RAR 5 archive of `entries`, written by hand.
+fn rar5(entries: &[Rar5Entry]) -> Vec<u8> {
+    fn vint(mut n: u64, out: &mut Vec<u8>) {
+        while n >= 0x80 {
+            out.push(n as u8 | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+    }
+    fn block(body: &[u8], data: &[u8], out: &mut Vec<u8>) {
+        let mut sized = Vec::new();
+        vint(body.len() as u64, &mut sized);
+        sized.extend(body);
+        let mut crc = flate2::Crc::new();
+        crc.update(&sized);
+        out.extend(crc.sum().to_le_bytes());
+        out.extend(sized);
+        out.extend(data);
+    }
+    let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
+    block(&[1, 0, 0], &[], &mut out);
+    for (name, mode, data, redirect) in entries {
+        let mut extra = Vec::new();
+        if let Some((kind, target)) = redirect {
+            let mut record = vec![5, *kind, 0];
+            vint(target.len() as u64, &mut record);
+            record.extend(target.as_bytes());
+            vint(record.len() as u64, &mut extra);
+            extra.extend(record);
+        }
+        // The block's type and flags, the sizes of what follows it, then the file's own fields.
+        let mut body = vec![2];
+        vint(u64::from(!extra.is_empty()) | (2 * u64::from(!data.is_empty())), &mut body);
+        for size in [extra.len(), data.len()].into_iter().filter(|size| *size > 0) {
+            vint(size as u64, &mut body);
+        }
+        let folder = u64::from(mode & 0o170000 == 0o040000);
+        for field in [folder, data.len() as u64, u64::from(*mode), 0, 1, name.len() as u64] {
+            vint(field, &mut body);
+        }
+        body.extend(name.as_bytes());
+        body.extend(extra);
+        block(&body, data, &mut out);
+    }
+    block(&[5, 0, 0], &[], &mut out);
+    out
+}
+
+/// A RAR 4 archive written by hand: a stored file, and a Unix symbolic
+/// link to it, whose target is the entry's data.
+fn rar4_with_a_link() -> Vec<u8> {
+    fn header(bytes: &[u8], out: &mut Vec<u8>) {
+        let mut crc = flate2::Crc::new();
+        crc.update(bytes);
+        out.extend((crc.sum() as u16).to_le_bytes());
+        out.extend(bytes);
+    }
+    let mut out = b"Rar!\x1a\x07\x00".to_vec();
+    header(&[0x73, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0], &mut out);
+    for (name, mode, data) in [("f", 0x81a4u32, &b"data"[..]), ("l", 0xa1ff, b"f")] {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let size = (data.len() as u32).to_le_bytes();
+        let mut h = vec![0x74, 0x00, 0x80, 32 + name.len() as u8, 0];
+        h.extend([size, size].concat());
+        h.push(3);
+        h.extend(crc.sum().to_le_bytes());
+        h.extend([0, 0, 0, 0, 20, 0x30, name.len() as u8, 0]);
+        h.extend(mode.to_le_bytes());
+        h.extend(name.as_bytes());
+        header(&h, &mut out);
+        out.extend(data);
+    }
+    out
+}
+
+#[test]
+fn a_rar_file_comes_out_without_special_bits() {
+    let scratch = crate::test_dir::new("rar-bits-");
+    let d = scratch.path();
+    let rar = d.join("tool.rar");
+    fs::write(&rar, rar5(&[("tool", 0o106755, b"#!", None)])).unwrap();
+    let (stop, mut said) = quiet();
+    assert_eq!(extract(&rar, d, None, &Control::new(&stop, &mut said)).unwrap(), vec![d.join("tool")]);
+    assert_eq!(fs::read(d.join("tool")).unwrap(), b"#!");
+    assert_eq!(d.join("tool").metadata().unwrap().mode() & 0o7777, 0o755);
+}
+
+#[test]
+fn rar_links_are_made_last_and_by_the_same_rule() {
+    let scratch = crate::test_dir::new("rar-links-");
+    let d = scratch.path();
+    let rar = d.join("links.rar");
+    let link = |name, target| (name, 0o120777, &b""[..], Some((1, target)));
+    fs::write(
+        &rar,
+        rar5(&[
+            ("top/tool", 0o100644, b"tool", None),
+            ("top/sub/deep", 0o100644, b"deep", None),
+            ("top/in", 0o120777, b"", Some((1, "tool"))),
+            // A link as Windows names it.
+            ("top/win", 0o100644, b"", Some((2, "sub\\deep"))),
+            link("top/root", ".."),
+            link("top/up", "../../x"),
+            // A link, then a file through it: the file goes in a real folder.
+            link("top/s", "."),
+            ("top/s/x.txt", 0o100644, b"x", None),
+        ]),
+    )
+    .unwrap();
+    let (stop, mut said) = quiet();
+    assert_eq!(extract(&rar, d, None, &Control::new(&stop, &mut said)).unwrap(), vec![d.join("top")]);
+    assert_eq!(fs::read_to_string(d.join("top/in")).unwrap(), "tool");
+    assert_eq!(fs::read_link(d.join("top/win")).unwrap(), Path::new("sub/deep"));
+    assert!(!there(&d.join("top/root")) && !there(&d.join("top/up")));
+    assert!(d.join("top/s").symlink_metadata().unwrap().is_dir());
+    assert_eq!(fs::read_to_string(d.join("top/s/x.txt")).unwrap(), "x");
+    assert!(!there(&d.join("top/x.txt")));
+
+    // RAR 4 keeps a link's target in its data, where the header pass can't see it.
+    let rar = d.join("old.rar");
+    fs::write(&rar, rar4_with_a_link()).unwrap();
+    let made = extract(&rar, d, None, &Control::new(&stop, &mut said)).unwrap();
+    assert_eq!(fs::read_to_string(made[0].join("f")).unwrap_or_else(|_| fs::read_to_string(&made[0]).unwrap()), "data");
+    assert!(!there(&d.join("l")) && !there(&made[0].join("l")));
+}
+
+/// A RAR 5 archive of a file, a copy of it, a hard link to it, and
+/// another copy in a folder, then `more`.
+fn same_rar(more: &[Rar5Entry]) -> Vec<u8> {
+    let entry = |name, kind, target| (name, 0o100644, &b""[..], Some((kind, target)));
+    let same: [Rar5Entry; 4] = [("top/a.txt", 0o100640, b"same", None), entry("top/copy.txt", 5, "top/a.txt"), entry("top/hard.txt", 4, "top/a.txt"), entry("top/sub/far.txt", 5, "top/a.txt")];
+    rar5(&[&same, more].concat())
+}
+
+#[test]
+fn a_rar_copy_or_hard_link_of_a_copy_is_refused_however_it_is_taken_out() {
+    let scratch = crate::test_dir::new("rar-twice-");
+    let d = scratch.path();
+    let (stop, mut said) = quiet();
+    let rar = d.join("twice.rar");
+    let into = d.join("into");
+    fs::create_dir(&into).unwrap();
+    // A copy stands for a file with its bytes in the archive, never for another copy.
+    for kind in [5, 4] {
+        fs::write(&rar, same_rar(&[("top/again.txt", 0o100644, b"", Some((kind, "top/copy.txt")))])).unwrap();
+        let whole = extract(&rar, &into, None, &Control::new(&stop, &mut said));
+        let alone = extract_some(&rar, &["top/again.txt".into()], "top", &into, None, &Control::new(&stop, &mut said));
+        for r in [whole, alone] {
+            assert!(matches!(&r, Err(Error::Bad(why)) if why.contains("top/again.txt refers to top/copy.txt")), "{kind}: {r:?}");
+        }
+        assert_eq!(fs::read_dir(&into).unwrap().count(), 0, "{kind}");
+    }
+}
+
+#[test]
+fn a_rar_copy_or_hard_link_is_of_a_file_in_its_archive() {
+    let scratch = crate::test_dir::new("rar-copies-");
+    let d = scratch.path();
+    let stop = AtomicBool::new(false);
+    let rar = d.join("same.rar");
+    fs::write(&rar, same_rar(&[])).unwrap();
+    let listed: Vec<(String, EntryKind, u64)> = list(&rar, None, &stop).unwrap().into_iter().map(|e| (e.name, e.kind, e.size)).collect();
+    let file = |name: &str, size| (name.to_owned(), EntryKind::File, size);
+    assert_eq!(listed, [file("top/a.txt", 4), file("top/copy.txt", 0), file("top/hard.txt", 0), file("top/sub/far.txt", 0)]);
+    // The bytes written, and the bytes there were to write: the file and its two copies.
+    let mut last = (0, 0);
+    let mut progress = |p: &Progress| last = (p.done, p.total);
+    assert_eq!(extract(&rar, d, None, &Control::new(&stop, &mut progress)).unwrap(), vec![d.join("top")]);
+    assert_eq!(last, (12, 12));
+    let ino = |name: &str| d.join("top").join(name).metadata().unwrap().ino();
+    assert_eq!(fs::read_to_string(d.join("top/copy.txt")).unwrap(), "same");
+    assert_eq!(fs::read_to_string(d.join("top/hard.txt")).unwrap(), "same");
+    assert_eq!((ino("copy.txt") == ino("a.txt"), ino("hard.txt") == ino("a.txt")), (false, true), "a copy is a file of its own, a hard link is the same file");
+}
+
+#[test]
+fn a_rar_copy_or_hard_link_taken_out_alone_has_its_sources_bytes() {
+    let scratch = crate::test_dir::new("rar-alone-");
+    let d = scratch.path();
+    let (stop, mut said) = quiet();
+    let rar = d.join("same.rar");
+    fs::write(&rar, same_rar(&[])).unwrap();
+    // (The file each stands for stays in the archive.)
+    for (name, made) in [("top/copy.txt", "copy.txt"), ("top/hard.txt", "hard.txt"), ("top/sub", "sub/far.txt")] {
+        let into = d.join(made.replace('/', "-"));
+        fs::create_dir(&into).unwrap();
+        let top = into.join(made.split('/').next().unwrap());
+        assert_eq!(extract_some(&rar, &[name.into()], "top", &into, None, &Control::new(&stop, &mut said)).unwrap(), vec![top.clone()], "{name}");
+        assert_eq!(fs::read_to_string(into.join(made)).unwrap(), "same", "{name}");
+        assert_eq!(fs::read_dir(&into).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>(), [top], "{name}");
+    }
+}
+
+#[test]
+fn a_rar_entry_never_copies_or_links_a_file_outside_its_archive() {
+    let scratch = crate::test_dir::new("rar-reach-");
+    let d = scratch.path();
+    let (stop, mut said) = quiet();
+    let entry = |name, kind, target| (name, 0o100644, &b""[..], Some((kind, target)));
+    // The tests run in the crate's folder, which has a Cargo.toml.
+    assert!(Path::new("Cargo.toml").is_file());
+    let rar = d.join("reach.rar");
+    for (kind, target) in [(5, "Cargo.toml"), (5, "../../Cargo.toml"), (4, "Cargo.toml")] {
+        fs::write(&rar, rar5(&[("out/kept.txt", 0o100644, b"kept", None), entry("out/reached", kind, target)])).unwrap();
+        let r = extract(&rar, d, None, &Control::new(&stop, &mut said));
+        assert!(matches!(&r, Err(Error::Bad(why)) if why.contains("out/reached refers to")), "{kind} {target}: {r:?}");
+        let left: Vec<_> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["reach.rar"], "{kind} {target}: nothing is copied or linked from outside the archive");
     }
 }

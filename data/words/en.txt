@@ -2808,6 +2808,7 @@ Mail closes its window once the message being sent has gone.
 Mail didn’t close: a reply wasn’t sent (its card says why).
 Mail didn’t quit: a reply wasn’t sent (its card says why).
 Mail didn’t quit: the service couldn’t be told ({}).
+Mail quits once the message being sent has gone.
 Main display only
 Mirror Preview
 Moving the Vault
@@ -6114,6 +6115,7 @@ The picture on the desktop when {} is chosen. Backgrounds changes the desktop’
 The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
 The place search answered {}.
 The place search’s answer can’t be read: {}
 The place’s time zone can’t be looked up: {}
@@ -11751,7 +11753,6 @@ The document closed before the copy could be saved.
 The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
-StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 
 StyledEdit was still reading, saving or exporting the document, so nothing was exported.
 The document closed before it could be exported.
@@ -11885,6 +11886,10 @@ The folder “{}” can’t be found.
 “{0}” is on “{1}”, which isn’t connected.
 “{}” changed outside this window.
 New files can’t be saved in “{}” without the risk of replacing another file.
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
 It couldn’t be written ({}).
 Untitled
 Untitled {}
@@ -11957,3 +11962,7 @@ The picture “{}” can’t be read.
 {n} pictures in this document can’t be read.
 “{}” is a link to a file that isn’t there.
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+The {n} edited videos are exported beside the originals as the MP4s shown.
+It closes once it’s sent.

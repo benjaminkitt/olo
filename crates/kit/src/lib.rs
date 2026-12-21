@@ -22,6 +22,8 @@ mod app;
 pub mod app_menu;
 pub mod brand;
 pub mod card;
+mod chord;
+pub mod chord_panel;
 pub mod chosen;
 pub mod code;
 pub mod copy;
@@ -35,8 +37,6 @@ pub mod go_to;
 pub mod history;
 pub mod icons;
 mod kept;
-mod chord;
-pub mod chord_panel;
 pub mod keys;
 pub mod links;
 #[cfg(feature = "lint")]
@@ -70,8 +70,9 @@ fn emoji_output(args: &[&str]) -> Option<std::process::Output> {
 pub mod person;
 pub mod pictures;
 pub mod review;
-pub mod save_folder;
 mod roster;
+pub mod save_all;
+pub mod save_folder;
 pub mod search;
 pub mod spell;
 pub mod spotlight;

@@ -32,7 +32,7 @@ use olo_kit::moving::{self, MoveTo};
 use olo_kit::{tr, words};
 use olo_protocol::{Client, Reply, Request, UnixDeadlineStream, WindowInfo};
 
-use crate::screens::{CompositorClient, Screen};
+use crate::screens::{CompositorClient, INVENTORY_TIMEOUT, Screen};
 
 /// A display's session: the person's, or an agent screen's.
 #[derive(Debug, Clone)]
@@ -87,10 +87,7 @@ impl Place {
     }
 
     pub fn windows(&self) -> Result<Vec<WindowInfo>, String> {
-        match self.client()?.request(&Request::ListWindows).map_err(|e| e.to_string())? {
-            Reply::Windows { windows } => Ok(windows),
-            other => Err(format!("unexpected reply {other:?}")),
-        }
+        self.windows_within(INVENTORY_TIMEOUT)
     }
 
     /// Query this place's windows within a strict monotonic deadline (never
@@ -171,15 +168,20 @@ fn proxy_of(pid: u32, deadline: Instant) -> Option<PathBuf> {
 /// named surface, or all of the program on `from` if no surface is named.
 fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal, deadline: Instant) -> Result<impl Fn(Option<u32>) -> Result<(), Refusal>, Refusal> {
     let proxy = proxy_of(pid, deadline).ok_or_else(|| if Instant::now() < deadline { missing } else { Refusal::ProxySilent })?;
-    let (from, to) = (from.proxied().display().to_string(), to.proxied().display().to_string());
-    // Older proxies only know how to move the whole program.
-    let one_by_one = tell(&proxy, "version", deadline)?.first().and_then(|v| v.strip_prefix("ok ")).and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 2);
+    let version = proxy_version(&proxy, deadline)?;
+    let byte_paths = version >= olo_protocol::wlproxy::BYTE_PATH_VERSION;
+    let encode = |path: PathBuf| {
+        if byte_paths { Ok(olo_protocol::wlproxy::encode_path(&path)) } else { olo_protocol::wlproxy::legacy_path(&path).map(str::to_owned).ok_or(Refusal::OldProxy) }
+    };
+    let to = encode(to.proxied())?;
+    let from = (version >= 2).then(|| encode(from.proxied())).transpose()?;
+    let command = if byte_paths { "move-v4" } else { "move" };
     Ok(move |surface| {
-        let line = match (surface, one_by_one) {
-            (None, true) => format!("move {pid} {to} * {from}"),
-            (None, false) => format!("move {pid} {to}"),
-            (Some(_), false) => return Err(Refusal::OldProxy),
-            (Some(surface), true) => format!("move {pid} {to} {surface} {from}"),
+        let line = match (surface, &from) {
+            (None, Some(from)) => format!("{command} {pid} {to} * {from}"),
+            (None, None) => format!("{command} {pid} {to}"),
+            (Some(surface), Some(from)) => format!("{command} {pid} {to} {surface} {from}"),
+            (Some(_), None) => return Err(Refusal::OldProxy),
         };
         match tell(&proxy, &line, deadline)?.first().map(String::as_str) {
             Some("ok") => Ok(()),
@@ -190,6 +192,10 @@ fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal, deadline: I
             None => Err(Refusal::ProxySilent),
         }
     })
+}
+
+fn proxy_version(proxy: &Path, deadline: Instant) -> Result<u32, String> {
+    Ok(tell(proxy, "version", deadline)?.first().and_then(|line| line.strip_prefix("ok ")).and_then(|version| version.parse().ok()).unwrap_or(1))
 }
 
 // ---- Moving ----------------------------------------------------------------
@@ -542,12 +548,15 @@ fn place_on_workspace(person: &Place, index: u32, output: Option<String>, arriva
 /// index: where windows can be given.
 pub fn person_workspaces() -> Result<Vec<(String, u32, String)>, String> {
     let person = Place::person()?;
-    let count = match person.request(&Request::Workspaces)? {
+    let mut compositor = CompositorClient::connect_until(&person.olo_socket, Instant::now() + INVENTORY_TIMEOUT)?;
+    let count = match compositor.request(&Request::Workspaces)? {
         Reply::Workspaces { count, .. } => count,
+        Reply::Error { message } => return Err(message),
         _ => 1,
     };
-    let outputs = match person.request(&Request::Outputs)? {
+    let outputs = match compositor.request(&Request::Outputs)? {
         Reply::Outputs { outputs } => outputs,
+        Reply::Error { message } => return Err(message),
         _ => Vec::new(),
     };
     let mut displays: Vec<&olo_protocol::OutputInfo> = outputs.iter().filter(|o| o.in_desktop()).collect();
@@ -576,9 +585,16 @@ pub fn send_home(s: &Screen) {
     let deadline = Instant::now() + Duration::from_secs(3);
     let place = Place::screen(s);
     let from = place.proxied();
-    let home = format!("home {}", from.display());
+    let legacy_home = olo_protocol::wlproxy::legacy_path(&from).map(|path| format!("home {path}"));
+    let byte_home = legacy_home.is_none().then(|| format!("home-v4 {}", olo_protocol::wlproxy::encode_path(&from)));
     for p in proxies().into_iter().take_while(|_| Instant::now() < deadline) {
-        let _ = tell(&p, &home, deadline);
+        if let Some(home) = &legacy_home {
+            let _ = tell(&p, home, deadline);
+        } else if proxy_version(&p, deadline).is_ok_and(|version| version >= olo_protocol::wlproxy::BYTE_PATH_VERSION)
+            && let Some(home) = &byte_home
+        {
+            let _ = tell(&p, home, deadline);
+        }
     }
     if Instant::now() >= deadline {
         return;
@@ -718,6 +734,44 @@ mod tests {
         worker.join().unwrap();
     }
 
+    #[test]
+    fn capture_cluster_move_uses_lossless_paths_only_with_a_capable_proxy() {
+        isolated_move(concat!(module_path!(), "::capture_cluster_move_uses_lossless_paths_only_with_a_capable_proxy"), |_| {
+            use std::sync::{atomic::AtomicU32, mpsc};
+            let pid = std::process::id();
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-wlproxy-{pid}.sock"));
+            let (moved, received) = mpsc::channel();
+            let version = Arc::new(AtomicU32::new(4));
+            let reported = version.clone();
+            let worker = serve(&path, move |line| match line {
+                "list" => format!("{pid} -\n\n"),
+                "version" => format!("ok {}\n", reported.load(Ordering::Relaxed)),
+                _ => {
+                    moved.send(line.to_owned()).unwrap();
+                    "ok\n".to_owned()
+                }
+            });
+            let from = Place { screen: None, wayland_display: "first display".into(), olo_socket: "from.sock".into(), env: MoveTo::default() };
+            let to = Place { screen: None, wayland_display: "next display".into(), olo_socket: "to.sock".into(), env: MoveTo::default() };
+            let deadline = || Instant::now() + Duration::from_secs(3);
+            proxy_mover(pid, &from, &to, Refusal::NotThroughOlo, deadline()).ok().unwrap()(Some(7)).ok().unwrap();
+            let request = received.recv_timeout(Duration::from_secs(1)).unwrap();
+            let fields: Vec<_> = request.split(' ').collect();
+            let [verb, _, destination, selector, source] = fields.as_slice() else { panic!("unexpected move: {request}") };
+            assert_eq!((*verb, *selector), ("move-v4", "7"));
+            assert_eq!(olo_protocol::wlproxy::decode_path(destination), Some(to.proxied()));
+            assert_eq!(olo_protocol::wlproxy::decode_path(source), Some(from.proxied()));
+            version.store(3, Ordering::Relaxed);
+            assert!(matches!(proxy_mover(pid, &from, &to, Refusal::NotThroughOlo, deadline()), Err(Refusal::OldProxy)));
+            assert!(received.try_recv().is_err());
+            let plain_to = Place { wayland_display: "another".into(), ..to };
+            let plain_from = Place { wayland_display: "initial".into(), ..from };
+            proxy_mover(pid, &plain_from, &plain_to, Refusal::NotThroughOlo, deadline()).ok().unwrap()(Some(7)).ok().unwrap();
+            assert_eq!(received.recv_timeout(Duration::from_secs(1)).unwrap(), format!("move {pid} {} 7 {}", plain_to.proxied().display(), plain_from.proxied().display()));
+            stop_server(&path, worker);
+        });
+    }
+
     fn kit_surface(line: &str) -> Option<u64> {
         let request: Value = serde_json::from_str(line).unwrap();
         request.get("move").unwrap()["surface"].as_u64()
@@ -734,9 +788,56 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 0,
+            launch_token: None,
             bus: None,
             a11y: None,
         }
+    }
+
+    #[test]
+    fn screen_and_place_listings_bound_a_silent_compositor() {
+        isolated_move("moving::tests::screen_and_place_listings_bound_a_silent_compositor", |dir| {
+            let mut outcomes = Vec::new();
+            for direct in [true, false] {
+                let from = Place { screen: Some("source".into()), wayland_display: "source".into(), olo_socket: dir.join(if direct { "direct" } else { "place" }), env: MoveTo::default() };
+                let listener = UnixListener::bind(&from.olo_socket).unwrap();
+                let server = thread::spawn(move || {
+                    let (peer, _) = listener.accept().unwrap();
+                    peer.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+                    let mut peer = BufReader::new(peer);
+                    let mut line = String::new();
+                    peer.read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+                    peer.get_mut().read(&mut [0]).ok() == Some(0)
+                });
+                let result = if direct { fixture_screen(&from).windows() } else { from.windows() };
+                outcomes.push((direct, server.join().unwrap(), result.unwrap_err()));
+            }
+            assert!(outcomes.iter().all(|(_, closed, error)| *closed && error.contains("compositor request timed out")), "{outcomes:?}");
+        });
+    }
+
+    #[test]
+    fn workspace_inventory_shares_one_compositor_deadline() {
+        isolated_move("moving::tests::workspace_inventory_shares_one_compositor_deadline", |_| {
+            let person = Place::person().unwrap();
+            let (_release, hold) = std::sync::mpsc::channel::<()>();
+            let (sent, requests) = std::sync::mpsc::channel();
+            let worker = serve_requests(&person.olo_socket, move |_, line| {
+                let request = serde_json::from_str::<Request>(line).unwrap();
+                sent.send(request.clone()).unwrap();
+                let _ = hold.recv_timeout(Duration::from_millis(1300));
+                match request {
+                    Request::Workspaces => Some(format!("{}\n", json!({"type": "workspaces", "current": 0, "count": 2}))),
+                    Request::Outputs => None,
+                    other => panic!("unexpected request {other:?}"),
+                }
+            });
+            let result = person_workspaces();
+            stop_server(&person.olo_socket, worker);
+            assert_eq!(requests.into_iter().collect::<Vec<_>>(), [Request::Workspaces, Request::Outputs]);
+            assert!(result.unwrap_err().contains("compositor request timed out"));
+        });
     }
 
     fn give_with_destination(dir: &Path, count: u64, mut reply: impl FnMut(&Request) -> Option<Value> + Send + 'static) -> (Outcome, Vec<Request>) {
@@ -870,20 +971,21 @@ mod tests {
                 record.send(()).unwrap();
                 Vec::new()
             });
+            let mut replacement = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("25").env("OLO_SCREEN", "test").spawn().unwrap();
             let mut screen = fixture_screen(&from);
             screen.started = 1000;
-            let source = LocalScreenSource::from_running(&screen, None, None);
-            let selected = source.session_started();
-            assert_eq!(selected, Some(1000));
-
-            let mut replacement = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("25").env("OLO_SCREEN", &screen.name).spawn().unwrap();
             screen.pid = replacement.id() as i32;
-            screen.started = 2000;
+            screen.launch_token = Some([1; 16]);
+            let source = LocalScreenSource::from_running(&screen, None, None);
+            let selected = source.launch_identity();
+            assert_eq!(selected, Some(screen.launch_identity()));
+
+            screen.launch_token = Some([2; 16]);
             let folder = crate::screens::dir();
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join("test.json"), serde_json::to_vec(&screen).unwrap()).unwrap();
-            source.set_session_started(Some(screen.started));
-            assert_eq!(crate::screens::get(&screen.name).unwrap().started, 2000);
+            source.set_launch_identity(Some(screen.launch_identity()));
+            assert_eq!(crate::screens::get(&screen.name).unwrap().launch_identity(), screen.launch_identity());
 
             assert!(source.give_windows(None, None).unwrap_err().contains("could not be verified"));
             let why = source.give_windows(selected, None).unwrap_err();
@@ -1539,8 +1641,20 @@ mod tests {
         let dir = folder.path();
         let sock = dir.join("stalled-comp.sock");
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        let scr =
-            Screen { name: "qa".into(), wayland_display: "wayland-stalled".into(), olo_socket: sock, pid: 0, width: 800, height: 600, scale: 1.0, sound: false, started: 1000, bus: None, a11y: None };
+        let scr = Screen {
+            name: "qa".into(),
+            wayland_display: "wayland-stalled".into(),
+            olo_socket: sock,
+            pid: 0,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            sound: false,
+            started: 1000,
+            launch_token: None,
+            bus: None,
+            a11y: None,
+        };
         crate::test_wait::silent(listener, Request::ListWindows, move || send_home(&scr));
     }
 }

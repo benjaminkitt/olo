@@ -854,7 +854,7 @@ fn reconnecting_after_an_upgrade_watches_the_second_terminal_too() {
     host.version.store(VERSION, std::sync::atomic::Ordering::Release);
     ask(&window, |app, cx| {
         let generation = app.connections.generation("Office").unwrap();
-        app.message(Msg::HostLost("Office".into(), generation), cx);
+        app.message(Msg::HostLost("Office".into(), generation, String::new()), cx);
     });
     let _fresh = host.listing("upgraded", "a", "Running");
     let (mut new, _writer) = host.previews.recv_timeout(WAIT).unwrap();
@@ -1061,7 +1061,7 @@ fn reconnecting_to_the_same_pty_discards_the_old_connections_typing() {
             t.paste_text("old".into(), cx);
         });
         let generation = app.connections.generation("Office").unwrap();
-        app.message(Msg::HostLost("Office".into(), generation), cx);
+        app.message(Msg::HostLost("Office".into(), generation, String::new()), cx);
     });
     first.send(ResponseData::Ok).unwrap();
     let _fresh = host.listing("second", "a", "Working");

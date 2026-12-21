@@ -134,7 +134,7 @@ impl MemoryLimits {
 
     /// Browser holds a lock on this display's reading until it exits.
     pub fn path() -> std::path::PathBuf {
-        olo_xdg::state_runtime_dir().join(format!("browser-{}.limit", olo_xdg::display_name()))
+        crate::runtime::state_dir().join(format!("browser-{}.limit", olo_xdg::display_name()))
     }
 
     pub fn display(mib: u32, decimal: fn(f64) -> String) -> String {

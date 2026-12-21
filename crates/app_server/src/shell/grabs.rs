@@ -1,16 +1,17 @@
 use std::cell::RefCell;
 
 use smithay::{
+    backend::input::InputTime,
     desktop::WindowSurface,
     input::{
         pointer::{
-            AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
-            GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+            AxisFrame, ButtonEvent, CursorImageStatus, Focus, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+            GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
         },
         touch::{GrabStartData as TouchGrabStartData, TouchGrab},
     },
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
-    utils::{IsAlive, Logical, Point, Serial, Size},
+    utils::{IsAlive, Logical, Point, SERIAL_COUNTER, Serial, Size},
     wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
 };
 
@@ -104,6 +105,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             crate::window_drop::tell(window, None, false);
         }
         window.meta().resize_in_hand.set(false);
+        window.meta().move_in_hand.set(false);
         let Some(surface) = window.wl_surface() else { return };
         // (A resize let go a moment ago waits to place the app's late
         // drawing by its edge: anchored to nothing now, too.)
@@ -121,12 +123,314 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             window.meta().counted_move();
         }
         // (With neighbours following, it goes with theirs, in the drag's
-        // last round.)
-        if !self.drag_in_rounds_of(window) {
+        // last round. Its app may have closed it: `toplevel_destroyed`.)
+        if xdg.alive() && !self.drag_in_rounds_of(window) {
             xdg.send_pending_configure();
         }
         self.tile_drag_end_of(window);
     }
+
+    /// The window the pointer or a finger is moving, unless it was put
+    /// away since its move began (`put_away`). Only one window is moved
+    /// at a time (`may_move`).
+    pub(crate) fn moving_in_hand(&self) -> Option<WindowElement> {
+        let by_pointer = self.pointer.with_grab(|_, g| g.downcast_ref::<PointerMoveSurfaceGrab<BackendData>>().filter(|m| !m.away(self)).map(|m| m.window.clone())).flatten();
+        by_pointer.or_else(|| self.seat.get_touch()?.with_grab(|_, g| g.downcast_ref::<TouchMoveSurfaceGrab<BackendData>>().filter(|m| !m.away(self)).map(|m| m.window.clone())).flatten())
+    }
+
+    /// Whether a move of `window` may begin. Only one window is moved at
+    /// a time on the whole desktop, since there is one guide and one set
+    /// of its letters, and a window being resized isn't moved, nor a tile
+    /// following another's resize till it has drawn the last size asked
+    /// of it (`follows_a_drag`). A move asked for meanwhile, by either
+    /// device, is refused, and the press or the finger does what it would
+    /// have done with no move asked for.
+    pub(crate) fn may_move(&self, window: &WindowElement) -> bool {
+        self.moving_in_hand().is_none() && !window.meta().resize_in_hand.get() && !self.follows_a_drag(window)
+    }
+
+    /// Whether a resize of `window` may begin. Only one window is resized
+    /// at a time on the whole desktop, since the tiled neighbours
+    /// following a resize belong to one drag (`tile_drag`), and a window
+    /// being moved isn't resized. A resize is refused as a move is
+    /// (`may_move`).
+    pub(crate) fn may_resize(&self, window: &WindowElement) -> bool {
+        !self.space.elements().any(|w| w.meta().resize_in_hand.get()) && self.moving_in_hand().as_ref() != Some(window)
+    }
+
+    /// What the pointer's grab is: a move going on, one that is over, or
+    /// neither.
+    pub(crate) fn pointer_hold(&self) -> Hold {
+        self.pointer
+            .with_grab(|_, g| {
+                if let Some(m) = g.downcast_ref::<PointerMoveSurfaceGrab<BackendData>>() {
+                    if m.away(self) {
+                        Hold::Over
+                    } else if m.started || m.bundle_tab.is_some() {
+                        Hold::Moving
+                    } else {
+                        Hold::Nothing
+                    }
+                } else if g.downcast_ref::<PointerResizeSurfaceGrab<BackendData>>().is_some_and(PointerResizeSurfaceGrab::over) || g.is::<HeldPress<BackendData>>() {
+                    Hold::Over
+                } else {
+                    Hold::Nothing
+                }
+            })
+            .unwrap_or(Hold::Nothing)
+    }
+
+    /// What the touch's grab is (as the pointer's, `pointer_hold`).
+    pub(crate) fn touch_hold(&self) -> Hold {
+        self.seat
+            .get_touch()
+            .and_then(|touch| {
+                touch.with_grab(|_, g| {
+                    if let Some(m) = g.downcast_ref::<TouchMoveSurfaceGrab<BackendData>>() {
+                        if m.away(self) {
+                            Hold::Over
+                        } else if m.started {
+                            Hold::Moving
+                        } else {
+                            Hold::Nothing
+                        }
+                    } else if g.downcast_ref::<TouchResizeSurfaceGrab<BackendData>>().is_some_and(TouchResizeSurfaceGrab::over) || g.is::<HeldTouch<BackendData>>() {
+                        Hold::Over
+                    } else {
+                        Hold::Nothing
+                    }
+                })
+            })
+            .unwrap_or(Hold::Nothing)
+    }
+
+    /// Whether a finger moves or resizes a window, or is held after its
+    /// move ended (`HeldTouch`): a new finger reaches no window then
+    /// (`touch_down`), as none does a window that takes touch.
+    pub(crate) fn touch_in_hand(&self) -> bool {
+        self.seat
+            .get_touch()
+            .and_then(|touch| touch.with_grab(|_, g| g.is::<HeldTouch<BackendData>>() || g.is::<TouchMoveSurfaceGrab<BackendData>>() || g.is::<TouchResizeSurfaceGrab<BackendData>>()))
+            .unwrap_or(false)
+    }
+
+    /// Whether letting go of `device`'s press would drop what the
+    /// pointer holds: a window held down on in the Overview, a
+    /// drag-and-drop, a window moved or resized, a tab dragged or slid
+    /// along its strip, or a bundle's row or tab pressed or dragged, and
+    /// a press on a window's tab or frame whose move, resize or tab drag
+    /// is still to begin (`ssd_drag_pending`). (A finger working the
+    /// pointer gives no other finger its press then, `touch_down`.)
+    pub(crate) fn pointer_holds_a_drop(&self, device: &str) -> bool {
+        if self.overview_held_by(device) || (self.dragging && !self.drag_by_touch) || self.bundles.tab_held() {
+            return true;
+        }
+        if self.ssd_drag_pending.is_some_and(|serial| self.pointer.has_grab(serial)) {
+            return true;
+        }
+        self.pointer
+            .with_grab(|_, g| {
+                g.is::<PointerMoveSurfaceGrab<BackendData>>()
+                    || g.is::<PointerResizeSurfaceGrab<BackendData>>()
+                    || g.is::<super::tabdrag::TabDragGrab<BackendData>>()
+                    || g.is::<super::wm::TabSlideGrab<BackendData>>()
+            })
+            .unwrap_or(false)
+    }
+
+    /// Whether `serial` is the press's or the touch's whose move or
+    /// resize is over (`Hold::Over`). A move or resize its app asks for
+    /// with it begins nothing: that press or touch is spent till it's let
+    /// go. The other device's serial is its own, and may begin one.
+    pub(crate) fn spent_serial(&self, serial: Serial) -> bool {
+        let pointer = self.pointer.has_grab(serial) && self.pointer_hold() == Hold::Over;
+        pointer || (self.seat.get_touch().is_some_and(|touch| touch.has_grab(serial)) && self.touch_hold() == Hold::Over)
+    }
+
+    /// What the pointer holds ends now (a move or a drag-and-drop: its
+    /// grab's `unset` does what that end does), and with a button still
+    /// down, the press is held till every button is let go (`HeldPress`),
+    /// so the release reaches no window. Escape does this (`escape_drag`),
+    /// and so does a guide's letter (`snap_key`).
+    pub(crate) fn hold_press(&mut self) {
+        let pointer = self.pointer.clone();
+        let (serial, time) = (SERIAL_COUNTER.next_serial(), InputTime::now());
+        let start_data = pointer.grab_start_data();
+        let Some(start_data) = start_data.filter(|_| !self.corner_buttons.is_empty()) else {
+            pointer.unset_grab(self, serial, time);
+            return;
+        };
+        // (Held by no window: Smithay drops a grab whose window has gone,
+        // and its release would reach whatever is under the pointer.)
+        let start_data = PointerGrabStartData { focus: None, ..start_data };
+        pointer.set_grab(self, HeldPress { start_data }, serial, Focus::Clear);
+        self.cursor_status = CursorImageStatus::default_named();
+    }
+
+    /// A finger's move ends now (its grab's `unset` does what that end
+    /// does), and the finger is held till it lifts (`HeldTouch`): its
+    /// motion reaches no window.
+    pub(crate) fn hold_touch(&mut self) {
+        let Some(touch) = self.seat.get_touch() else { return };
+        let Some(start_data) = touch.grab_start_data() else { return };
+        // (Held by no window, as a press is: `hold_press`. Its lift is
+        // told to the window it touched by its slot.)
+        let start_data = TouchGrabStartData { focus: None, ..start_data };
+        touch.set_grab(self, HeldTouch { start_data }, SERIAL_COUNTER.next_serial());
+    }
+}
+
+/// What a device's grab holds (`pointer_hold`, `touch_hold`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Hold {
+    /// Nothing moved or over: no grab, a press not yet moved, a resize
+    /// going on, a menu's.
+    Nothing,
+    /// A window being moved (a bundle tab pressed counts from the press).
+    Moving,
+    /// A move or resize whose window was put away, a resize let go, or a
+    /// press or finger held after its move ended (`HeldPress`,
+    /// `HeldTouch`).
+    Over,
+}
+
+/// A press whose move or drag-and-drop ended with a button still down
+/// (`hold_press`): held, doing nothing, till every button is let go, so
+/// its release reaches no window. The pointer still moves and shows the
+/// arrow, and no window under it hears it or shows a hover. Further
+/// presses go nowhere, and so does a second Escape (`escape_drag`). Once
+/// every button is up, the window under the pointer has it at once
+/// (`repoint_soon`), with no motion needed.
+pub struct HeldPress<BackendData: Backend + 'static> {
+    pub start_data: PointerGrabStartData<AnvilState<BackendData>>,
+}
+
+impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for HeldPress<BackendData> {
+    fn motion(
+        &mut self,
+        data: &mut AnvilState<BackendData>,
+        handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>,
+        _focus: Option<(PointerFocusTarget, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(data, None, event);
+    }
+
+    fn relative_motion(
+        &mut self,
+        data: &mut AnvilState<BackendData>,
+        handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>,
+        _focus: Option<(PointerFocusTarget, Point<f64, Logical>)>,
+        event: &RelativeMotionEvent,
+    ) {
+        handle.relative_motion(data, None, event);
+    }
+
+    fn button(&mut self, data: &mut AnvilState<BackendData>, handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, event: &ButtonEvent) {
+        // (No window has the pointer, so the button reaches none.)
+        handle.button(data, event);
+        // Over once no device holds a button down (`corner_buttons`, each
+        // device's own, an overlay's press too: `held_press_free`). The
+        // pointer goes to what is under it now (`unset`), not to where it
+        // last moved, since the window it moved may have gone back from
+        // under it.
+        if data.corner_buttons.is_empty() {
+            handle.unset_grab(self, data, event.serial, event.time, false);
+        }
+    }
+
+    fn axis(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _details: AxisFrame) {}
+
+    fn frame(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>) {}
+
+    fn gesture_swipe_begin(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GestureSwipeBeginEvent) {}
+
+    fn gesture_swipe_update(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GestureSwipeUpdateEvent) {}
+
+    fn gesture_swipe_end(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GestureSwipeEndEvent) {}
+
+    fn gesture_pinch_begin(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GesturePinchBeginEvent) {}
+
+    fn gesture_pinch_update(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GesturePinchUpdateEvent) {}
+
+    fn gesture_pinch_end(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GesturePinchEndEvent) {}
+
+    fn gesture_hold_begin(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GestureHoldBeginEvent) {}
+
+    fn gesture_hold_end(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, _event: &GestureHoldEndEvent) {}
+
+    fn start_data(&self) -> &PointerGrabStartData<AnvilState<BackendData>> {
+        &self.start_data
+    }
+
+    fn unset(&mut self, data: &mut AnvilState<BackendData>) {
+        // (Inside the pointer's own dispatch: once it's done.)
+        data.repoint_soon();
+    }
+}
+
+/// A finger whose move ended while it was still down (`hold_touch`):
+/// held, doing nothing, till it lifts. Its motion reaches no window, and
+/// a new finger reaches none till then. As at the end of any move, the
+/// window that had its touch down is told it lifted (a touch down is
+/// always ended for its app), and so is a window another finger was
+/// already on when that one lifts.
+pub struct HeldTouch<BackendData: Backend + 'static> {
+    pub start_data: TouchGrabStartData<AnvilState<BackendData>>,
+}
+
+impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for HeldTouch<BackendData> {
+    fn down(
+        &mut self,
+        _data: &mut AnvilState<BackendData>,
+        _handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>,
+        _focus: Option<(<AnvilState<BackendData> as smithay::input::SeatHandler>::TouchFocus, Point<f64, Logical>)>,
+        _event: &smithay::input::touch::DownEvent,
+    ) {
+    }
+
+    fn up(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>, event: &smithay::input::touch::UpEvent) {
+        // (A finger that reached no window, come down while held, ends
+        // for none: Smithay sends an up only where it sent the down.)
+        handle.up(data, event);
+        if event.slot == self.start_data.slot {
+            handle.unset_grab(self, data);
+        }
+    }
+
+    fn motion(
+        &mut self,
+        _data: &mut AnvilState<BackendData>,
+        _handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>,
+        _focus: Option<(<AnvilState<BackendData> as smithay::input::SeatHandler>::TouchFocus, Point<f64, Logical>)>,
+        _event: &smithay::input::touch::MotionEvent,
+    ) {
+    }
+
+    fn frame(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {
+        handle.frame(data);
+    }
+
+    fn cancel(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {
+        handle.cancel(data);
+        handle.unset_grab(self, data);
+    }
+
+    fn shape(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>, _event: &smithay::input::touch::ShapeEvent) {}
+
+    fn orientation(
+        &mut self,
+        _data: &mut AnvilState<BackendData>,
+        _handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>,
+        _event: &smithay::input::touch::OrientationEvent,
+    ) {
+    }
+
+    fn start_data(&self) -> &smithay::input::touch::GrabStartData<AnvilState<BackendData>> {
+        &self.start_data
+    }
+
+    fn unset(&mut self, _data: &mut AnvilState<BackendData>) {}
 }
 
 /// The end of a move whose window was put away: its guide goes with
@@ -329,6 +633,13 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
     }
 
     fn unset(&mut self, data: &mut AnvilState<BackendData>) {
+        // However it ends, the move is over and its mark goes
+        // (`WindowMeta::move_in_hand`). Put away since it began, the
+        // window lost the mark then (`put_down`), and another move may
+        // hold it now.
+        if !parked(&self.window, self.parkings) {
+            self.window.meta().move_in_hand.set(false);
+        }
         // A click: nothing moved.
         if !self.started {
             data.move_cancelled = false;
@@ -388,9 +699,15 @@ pub struct TouchMoveSurfaceGrab<BackendData: Backend + 'static> {
     pub last_location: Point<f64, Logical>,
     /// The finger has gone `TOUCH_MOVE_AFTER` from where it touched.
     pub started: bool,
-    /// The touch was taken away (a gesture began, the screen went): the
-    /// window is as it was, not let go where it is.
+    /// The touch was taken away (a gesture began, the screen went), or
+    /// Escape was pressed (`escape_drag`): the window is as it was, not
+    /// let go where it is.
     pub cancelled: bool,
+    /// It was zoomed, and unzoomed as the move began (zoomed again if the
+    /// move is cancelled).
+    pub unzoomed: bool,
+    /// Where it was as the move began (a cancel puts it back).
+    pub back_to: Option<Point<i32, Logical>>,
     /// Its window was put away while in hand (`abandon`): the move is
     /// over, and the finger does nothing more till it's lifted.
     pub abandoned: bool,
@@ -427,12 +744,11 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
     }
 
     fn up(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>, event: &smithay::input::touch::UpEvent) {
-        if event.slot != self.start_data.slot {
-            return;
-        }
-
+        // A finger already on another window lifts for its app as usual.
         handle.up(data, event);
-        handle.unset_grab(self, data);
+        if event.slot == self.start_data.slot {
+            handle.unset_grab(self, data);
+        }
     }
 
     fn motion(
@@ -464,6 +780,7 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
             // (roll up) it.
             self.window.decoration().last_press = None;
             data.unfollow(&self.window);
+            self.back_to = data.space.element_location(&self.window);
             // (Its places come up, as when it's moved by the pointer:
             // `snap`.)
             let from = data.space.element_geometry(&self.window).unwrap_or_default();
@@ -471,6 +788,7 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
                 Some(at) => self.initial_window_location = at,
                 None => {
                     if data.unzoom_to_move(&self.window) {
+                        self.unzoomed = true;
                         self.initial_window_location = self.start_data.location.to_i32_round();
                     }
                 }
@@ -490,7 +808,9 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
         }
     }
 
-    fn frame(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {}
+    fn frame(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {
+        handle.frame(data);
+    }
 
     fn cancel(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {
         self.cancelled = true;
@@ -511,6 +831,12 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
     }
 
     fn unset(&mut self, data: &mut AnvilState<BackendData>) {
+        // (Its mark goes as a pointer's move's does.)
+        if !parked(&self.window, self.parkings) {
+            self.window.meta().move_in_hand.set(false);
+        }
+        // (Escape, as the pointer's is: `escape_drag`.)
+        let cancelled = std::mem::take(&mut data.move_cancelled) || self.cancelled;
         // A tap: nothing moved.
         if !self.started {
             return;
@@ -521,15 +847,26 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
         }
         // Let go in a place's pad: it's there; taken away: as it was
         // (`snap`).
-        let how = if self.cancelled { super::snap::End::Cancelled } else { super::snap::End::Dropped };
-        if !self.cancelled {
+        let how = if cancelled { super::snap::End::Cancelled } else { super::snap::End::Dropped };
+        if !cancelled {
             self.window.meta().counted_move();
         }
         if data.snap_end(&self.window, how) {
             return;
         }
-        let at = if self.cancelled { self.start_data.location } else { self.last_location };
-        data.auto_dropped(&self.window, at);
+        // Taken away with no places: back where it was, as it was (as
+        // the pointer's move, `PointerMoveSurfaceGrab::unset`).
+        if cancelled {
+            if let Some(at) = self.back_to {
+                data.space.map_element(self.window.clone(), at, true);
+            }
+            if self.unzoomed {
+                data.zoom_window(&self.window);
+            }
+            data.auto_dropped(&self.window, self.start_data.location);
+            return;
+        }
+        data.auto_dropped(&self.window, self.last_location);
     }
 }
 
@@ -717,6 +1054,13 @@ pub struct PointerResizeSurfaceGrab<BackendData: Backend + 'static> {
 }
 
 impl<BackendData: Backend> PointerResizeSurfaceGrab<BackendData> {
+    /// The resize is over (let go or its window put away), whether the
+    /// grab has seen it yet or not: the press is held till it's let go,
+    /// and Escape goes nowhere (`escape_drag`).
+    pub(crate) fn over(&self) -> bool {
+        self.finished || parked(&self.window, self.parkings)
+    }
+
     /// The resize is over, once: its window asked for the size it got to,
     /// and its neighbours let go of (`end_resize`, `tile_drag_end`). Put
     /// away (`park`), all that was done then (`put_down`), and the window
@@ -747,15 +1091,12 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerResiz
         // While the grab is active, no client has pointer focus
         handle.motion(data, None, event);
 
-        // It is impossible to get `min_size` and `max_size` of dead toplevel, so we return early.
-        if !self.window.alive() {
-            handle.unset_grab(self, data, event.serial, event.time, true);
-            return;
-        }
         if put_away(data, &self.window, self.parkings) {
             self.finish(data, event.serial);
         }
-        if self.finished {
+        // Closed by its app, it is put down as one put away is
+        // (`toplevel_destroyed`), and the press held till it's let go.
+        if self.finished || !self.window.alive() {
             return;
         }
         let e = self.edges;
@@ -919,6 +1260,11 @@ pub struct TouchResizeSurfaceGrab<BackendData: Backend + 'static> {
 }
 
 impl<BackendData: Backend> TouchResizeSurfaceGrab<BackendData> {
+    /// The resize is over (as a pointer's, `PointerResizeSurfaceGrab::over`).
+    pub(crate) fn over(&self) -> bool {
+        self.finished || parked(&self.window, self.parkings)
+    }
+
     /// The resize is over, once (as a pointer's,
     /// `PointerResizeSurfaceGrab::finish`).
     fn finish(&mut self, data: &mut AnvilState<BackendData>, serial: Serial) {
@@ -943,19 +1289,19 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchResizeSur
     }
 
     fn up(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>, event: &smithay::input::touch::UpEvent) {
-        if event.slot != self.start_data.slot {
-            return;
-        }
-        // Its app is told the finger lifted, as a move's is.
+        // Its app is told the finger lifted, as a move's is, and a finger
+        // already on another window lifts for that window's.
         handle.up(data, event);
-        self.finish(data, event.serial);
-        handle.unset_grab(self, data);
+        if event.slot == self.start_data.slot {
+            self.finish(data, event.serial);
+            handle.unset_grab(self, data);
+        }
     }
 
     fn motion(
         &mut self,
         data: &mut AnvilState<BackendData>,
-        handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>,
+        _handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>,
         _focus: Option<(<AnvilState<BackendData> as smithay::input::SeatHandler>::TouchFocus, Point<f64, Logical>)>,
         event: &smithay::input::touch::MotionEvent,
     ) {
@@ -963,15 +1309,12 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchResizeSur
             return;
         }
 
-        // It is impossible to get `min_size` and `max_size` of dead toplevel, so we return early.
-        if !self.window.alive() {
-            handle.unset_grab(self, data);
-            return;
-        }
         if put_away(data, &self.window, self.parkings) {
             self.finish(data, smithay::utils::SERIAL_COUNTER.next_serial());
         }
-        if self.finished {
+        // Closed by its app: the finger held till it lifts (as a press
+        // is, `PointerResizeSurfaceGrab::motion`).
+        if self.finished || !self.window.alive() {
             return;
         }
         let e = self.edges;
@@ -1043,7 +1386,9 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchResizeSur
         }
     }
 
-    fn frame(&mut self, _data: &mut AnvilState<BackendData>, _handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {}
+    fn frame(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {
+        handle.frame(data);
+    }
 
     fn cancel(&mut self, data: &mut AnvilState<BackendData>, handle: &mut smithay::input::touch::TouchInnerHandle<'_, AnvilState<BackendData>>) {
         handle.cancel(data);

@@ -205,6 +205,7 @@ pub struct Client {
     pub down: Conn,
     pub up: Option<Conn>,
     pub pid: i32,
+    pub control_id: u64,
     pub uid: u32,
     pub phase: Phase,
     /// The app_server we're connected to, and the one before.
@@ -304,7 +305,23 @@ pub struct Client {
 type Res<T = ()> = Result<T, String>;
 
 impl Client {
+    #[cfg(test)]
+    pub fn fixture_toplevel(&mut self, present: bool) {
+        use wayland_client::Proxy as _;
+        use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+        if present {
+            let mut object = Obj::new(XdgToplevel::interface(), 1, 2);
+            object.unsent = false;
+            self.objs.insert(2, object);
+        } else {
+            self.objs.remove(&2);
+        }
+        self.phase = Phase::Live;
+    }
+
     pub fn new(down: Conn, pid: i32, uid: u32) -> Client {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_CONTROL_ID: AtomicU64 = AtomicU64::new(1);
         let mut objs = HashMap::new();
         let mut display = Obj::new(ifs::display(), 1, 0);
         display.unsent = false;
@@ -313,6 +330,7 @@ impl Client {
             down,
             up: None,
             pid,
+            control_id: NEXT_CONTROL_ID.fetch_add(1, Ordering::Relaxed),
             uid,
             phase: Phase::Down,
             server: 0,

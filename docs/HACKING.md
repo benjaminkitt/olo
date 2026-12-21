@@ -1406,8 +1406,10 @@ address went are cut (`shutdown`, never `close`: whoever waits on one is
 told at once, and makes another); those whose way out changed but whose
 address is still there are watched closely (keepalive and
 `TCP_USER_TIMEOUT`: the kernel ends one whose peer stops answering for
-15 s, and leaves it be while it answers); then waiters are woken and the
-`on_change` hooks run. Loopback connections, listeners and other
+15 s, and leaves it be while it answers), and so are those whose address
+was taken away and given back within the same burst (a lease renewed, a
+link set up again: `went`), which were cut although they would have
+gone on; then waiters are woken and the `on_change` hooks run. Loopback connections, listeners and other
 processes' sockets are never touched. So in a program that talks over the
 network:
 
@@ -1485,7 +1487,7 @@ after a burst it says a change).
 | `crates/kit` | `olo-kit`: the Interface Kit (re-exported whole) with Olo's look, the BeOS widgets, menus and the menu bar, alerts, panels, the editor, icons, the agent tree and socket, the layout review and lint, upgrades. **All apps are built on it** ("The kit" below; the Olo Book, `docs/OLO-BOOK.md`). |
 | `crates/kit-base` | `olo-kit-base`: what the kit has that doesn't draw, re-exported by olo-kit under the same names: `instance` (one process per app), `settings`, `notify`, `files`, `places`, `watch`, `tracker`, `metrics` (the spacing system), `Proxy`, `search` (the query language, facets and suggestions), `masonry` (cards in columns), and `store` (an app's own files, written whole), `commands`, the socket agents and the command palette read apps through (its protocol, server and client), with `review`'s findings and `layout_review`'s checks, `list` (a list's selection and type-select), `spell` and `keys` (the keyboard profile's keys). Nothing in it draws. |
 | `crates/yuv` | `olo-yuv`: a video's picture as its decoder made it (`YuvFrame`: Y'CbCr 4:2:0 planes, or `YuvMemory`, the decoder's own memory) and the matrix that makes RGB of it. olo-interface draws it (`Painter::paint_yuv`) and re-exports it; what decodes (olo-images, olo-video, olo-vaapi) makes it. |
-| `crates/xdg` | `olo-xdg`: freedesktop plumbing shared by app_server and the kit: data dirs, `.desktop` entries, icon lookup/decoding (`load_icon`, in the current theme: `themes`; Olo's icons are drawings rendered for the size and kept, `svg`, a theme's colours over the classic set's, `svg::recolour`: docs/ICONS.md), our own apps (`apps::our_app`), MIME types (`mime::for_path`), opening files and URLs with the right app (`open::open`, `open::handler_cached`: never `xdg-open`; the person's own choice first (`open::set_default`, kept in `~/.config/olo/default-apps.list` in mimeapps.list's form and copied into `olo-mimeapps.list` for other programs; `handler_cached` notices it changed, in any process), then Olo's apps, except that links and web pages go to the browser chosen in mimeapps.list, else `olo-chrome`; Open With's few apps for a kind, `open::handlers_for`: as the person set them (`set_offered`, Preferences ▸ Default Apps ▸ Open With), else the one it opens in, Olo's own for it, then those whose entries claim it or a broader kind, by name, eight at most; worked out off the UI thread by `open::warm` (a folder's kinds, as Tracker lists it) and read by menus from `offer_cached`; `open::kind_of` names a kind by the file's name alone; `open::every_app` is every app whose command takes files (`DesktopEntry::takes_files`), Olo's first, and `Handler::icon` its icon; the person's own kinds of file are `mime::own_kinds` (`set_own_kinds`; `mime::type_for_extensions` keeps the type its extensions all share, else makes one of Olo's own, `application/x-olo-kind-EXT`, which `mime::from_name` gives first); desktop entries are kept until an applications folder changes, `desktop_entry::all_cached`; and the same for other programs: `open::for_others` gives the hidden `olo.viewer`, `olo.styled-edit` and `olo.tracker` desktop entries, each listing every type shared-mime-info knows that Olo opens with it, and an `olo-mimeapps.list` making them the defaults, which GIO, `gio open`/xdg-open and xdg-desktop-portal's OpenURI read before `mimeapps.list` while `XDG_CURRENT_DESKTOP` names Olo; olo-session writes them into `~/.local/share/applications` at start, makes that folder's `mimeinfo.cache` again when they change (`open::mime_cache`, as update-desktop-database would: GIO only finds an app for a type through it) and removes ones it wrote that are no longer wanted, `X-Olo-Written=true`; and, once Olo's Chrome is installed, `open::offer_browser` writes `~/.local/share/applications/olo-mimeapps.list` naming it for web pages and links, read after every `mimeapps.list` in the config directories so a browser the person chose wins, but ahead of the system's lists), `find_program`, `spawn_detached` (`spawn_detached_app` and `open::spawn_app` for a desktop entry's program, in a scope of its own: `scope`; Olo's own programs keep the launcher's stderr, the session's journal, so what Deskbar, Tracker or the palette starts logs like the rest; others' goes nowhere). Olo's own icons are drawings (`icons/svg/NAME.svg`), rendered for the size asked and kept once rendered (`svg`: the classes a drawing is drawn for its size by, `own`'s cache in `~/.cache/olo/icons`; docs/ICONS.md, "Drawings"); an icon not yet drawn uses its pre-scaled pictures. |
+| `crates/xdg` | `olo-xdg`: freedesktop plumbing shared by app_server and the kit: data dirs (`xdg_data_dirs`: an absolute `XDG_DATA_HOME`, else the home folder's, then the absolute folders `XDG_DATA_DIRS` names, the spec's two when it is unset or empty, for MIME types, icons, sounds and apps alike; the home folder, `home_dir`, is an absolute `HOME` and nothing else, and without one the person has no folders of their own and Olo's are under `/dev/null`, where no folder can be made, by root either, never under the folder a program started in or the account's real home), `.desktop` entries, icon lookup/decoding (`load_icon`, in the current theme: `themes`; Olo's icons are drawings rendered for the size and kept, `svg`, a theme's colours over the classic set's, `svg::recolour`: docs/ICONS.md), our own apps (`apps::our_app`), MIME types (`mime::for_path`), opening files and URLs with the right app (`open::open`, `open::handler_cached`: never `xdg-open`; the person's own choice first (`open::set_default`, kept in `~/.config/olo/default-apps.list` in mimeapps.list's form, the last line for a kind counting, and copied into `olo-mimeapps.list` for other programs; `open::Choices` edits both at once, checks both before it writes either and takes the choices back if the copy can't be written, and its `Saved::undo` takes back the choices, then the copy, whole if nothing else wrote since, else only the lines it changed that still say what it saved, each as it was (an empty `mime=` line too), so a choice another program made in between stays, and never makes a list too long to read; a list keeps its mode, and one kept as a link, or in a folder kept as a link, is written only while those links name the file the list was read from and that file's folder is the one it was read from, not another made under its name, `list_place`, `ListPlace::check`, `replace_listed_file` (which writes through a handle on the list's folder, checks the list's place again right before it publishes, and keeps that folder, the one a first save makes too, for taking the save back), a save or an undo checking both lists before it writes either; when any two of the person's lists (the choices, the copy and their own kinds, `open::lists_apart`, `files_apart`) are one file, none is written, nor is one made while another is a link to nothing (which could name it), and olo-session leaves the copy alone, as it does when the choices or the kinds are a link it can't follow, or missing under a folder that is one, whether or not the copy is there; `handler_cached` notices any change to the file, its time, mode, size or inode, in any process), then Olo's apps, except that links and web pages go to the browser chosen in mimeapps.list, else `olo-chrome`; Open With's few apps for a kind, `open::handlers_for`: as the person set them (`set_offered`, Preferences ▸ Default Apps ▸ Open With), else the one it opens in, Olo's own for it, then those whose entries claim it or a broader kind, by name, eight at most; worked out off the UI thread by `open::warm` (a folder's kinds, as Tracker lists it) and read by menus from `offer_cached`; `open::kind_of` names a kind by the file's name alone; `open::every_app` is every app whose command takes files (`DesktopEntry::takes_files`), Olo's first, and `Handler::icon` its icon; the person's own kinds of file are `mime::own_kinds` (`set_own_kinds`; `mime::type_for_extensions` keeps the type its extensions all share, else makes one of Olo's own, `application/x-olo-kind-EXT`, which `mime::from_name` gives first); desktop entries are kept until an applications folder changes, `desktop_entry::all_cached` (the folders `desktop_entry::app_dirs` gives: the data folder's, then each absolute one `XDG_DATA_DIRS` names, the spec's two when it's unset or empty); and the same for other programs: `open::for_others` gives the hidden `olo.viewer`, `olo.styled-edit` and `olo.tracker` desktop entries, each listing every type shared-mime-info knows that Olo opens with it, and an `olo-mimeapps.list` making them the defaults (the person's own choices first, the last line for a kind winning and one with no app taking Olo's away, kept to the 4 MiB a list of choices is read to: the person's lines as written, and when it would be longer, Olo's lines go first, then the comments, then the last line break, and the same when a choice is set, `fit_mirror`), which GIO, `gio open`/xdg-open and xdg-desktop-portal's OpenURI read before `mimeapps.list` while `XDG_CURRENT_DESKTOP` names Olo; olo-session writes them into the data folder's `applications` at start (an absolute `XDG_DATA_HOME`, else `~/.local/share`, `olo_xdg::user_data_home`; nothing if the home folder isn't absolute either), reading only a regular file already there and putting each in through a new file (`olo_xdg::replace_file`), so a FIFO in the way is replaced unread, makes that folder's `mimeinfo.cache` again when they change (`open::mime_cache`, as update-desktop-database would, walking each folder once, so a folder linked inside itself can't loop: GIO only finds an app for a type through it) and removes ones it wrote that are no longer wanted, `X-Olo-Written=true`; and, once Olo's Chrome is installed, `open::offer_browser` writes `~/.local/share/applications/olo-mimeapps.list` naming it for web pages and links, read after every `mimeapps.list` in the config directories so a browser the person chose wins, but ahead of the system's lists; it leaves that file alone when it is one of the person's lists or could become one, `offer_browser_in`; with no config folder there are no lists to check), `find_program`, `spawn_detached` (`spawn_detached_app` and `open::spawn_app` for a desktop entry's program, in a scope of its own: `scope`; Olo's own programs keep the launcher's stderr, the session's journal, so what Deskbar, Tracker or the palette starts logs like the rest; others' goes nowhere). Olo's own icons are drawings (`icons/svg/NAME.svg`), rendered for the size asked and kept once rendered (`svg`: the classes a drawing is drawn for its size by, `own`'s cache in `~/.cache/olo/icons`; docs/ICONS.md, "Drawings"); an icon not yet drawn uses its pre-scaled pictures. |
 | `crates/files` | `olo-files`: the rules about files Olo's file managers share, each kept and tested once, with nothing of a desktop's (no kit, D-Bus or Wayland: the Armada daemon builds it statically): the Trash (`trash`: a reserved place and its `.trashinfo`, where an item came from, putting it back) and the rename that never replaces (`file`), both re-exported by olo-xdg as `olo_xdg::trash` and `olo_xdg::file`; a copy's name (`names`: "notes copy.txt"); a job's counters, what counts as progress and the Stop that wakes a blocked worker (`progress`: `Progress`, `fraction`, `CancelWake`); the copy loop (`copy`: `copy_file_range` in chunks, Stop between them, nothing left at the name when stopped). Every app has it (through olo-xdg), so nothing of a search's is in it: that is `olo-find` and `olo-file-index`. |
 | `crates/find` | `olo-find`: Find's engine, on the file index's ignore rules and ripgrep's searcher (`grep-searcher`): names, contents or both under a folder, streamed in batches, Stop between files, each hit made the caller's own item by a `make` closure (Tracker's Find window, an `Entry`; the Armada daemon's). Find lists folders in parallel. It checks the shared mount list before asking for each entry’s type or opening ignore files. It skips virtual filesystems, runtime state and the drives the index skips. Pick a drive or a folder on it to search it directly. A crate of its own, never a feature of `olo-files`: the workspace unifies features across every package (`.cargo/config.toml`), so a feature one app turns on is on in every app's build, and every app would build ripgrep's crates. |
 | `crates/file-index` | The Palette and the Armada daemon use `olo-file-index`. Its entry point, `keep`, walks home once on a thread of its own, indexes up to 400,000 names and follows folders with `olo-watch`. Like `olo-find`, it has its own crate so apps that use only `olo-files` don’t have to build the search dependencies. Beyond the watch budget it walks again on request. Before opening a child it checks the mount table, read once per walk or burst of changes. Home itself stays searchable even on NFS. The automatic index skips network mounts, autofs triggers and all FUSE mounts below home, including encrypted folders and ntfs-3g disks. Even a local FUSE server can freeze before the walk finishes and hold up suspend. You can still browse those drives and use Tracker’s Find. |
@@ -1710,12 +1712,19 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   cut mark, `text/uri-list` and the paths as text (the kit's clipboard
   offers each form under its own MIME type);
   `copied_files(mime, data)` reads one of `FILES` back (paths, and
-  whether they were cut). `offers(types)` says whether the clipboard has
+  whether they were cut), and `copied_uris` its entries as written. A
+  list that isn't UTF-8 names nothing, nor does GNOME's without its
+  `copy` or `cut` line, and a `file://` URI of another computer names
+  no path (`uri_list_paths`, by XDG's `is_this_computer`: no host,
+  `localhost` or this computer's hostname). `offers(types)` says whether the clipboard has
   any of them, as the app last heard (its windows hear while they have
-  the keyboard): for enabling Paste. Tracker copies files so, and its
+  the keyboard): for enabling Paste. Tracker copies files so (its
+  `copy_clip` holds the paths as text, so its own fields paste them as
+  another program's do), and its
   Paste takes files (moving cut ones, then holding them copied where they
   went), a picture (`Pasted Picture.png`, of its kind) or text (a
-  clipping). `hold_then(clip, ready)` calls `ready` once the display has
+  clipping). A list of files that names none here pastes nothing, not
+  its text. `hold_then(clip, ready)` calls `ready` once the display has
   it; `read(types)` is what's copied, in the first of `types` offered.
   For another display (a socket's name in `XDG_RUNTIME_DIR` or its path;
   None, the environment's): `read_all(display)` is what's copied, every
@@ -2417,6 +2426,10 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   ticks it), and `headless_wakes_within()` how soon a view says a time
   again by itself (`holds_until`); a view at rest asks neither soon
   (Armada's `a_running_jobs_time_moves_by_itself_and_ended_ones_rest`).
+  A headless window brought forward (`activate_window`, `raise`) shows
+  nothing, so `headless_activations()` counts how often it was asked:
+  a test sees a window come forward by that count going up (Viewer's and
+  Mail's second Quit, `save_all` tests).
 * Layer-shell surfaces (Deskbar, desktop): `WindowOptions::layer(namespace,
   layer, anchor)` and `layer_options(|o| …)` (its output, keyboard,
   exclusive zone, margins). One naming an output not known yet waits for
@@ -2530,7 +2543,16 @@ nothing dropped: app_server's for a drag-and-drop (its source told it
 was cancelled, the window under it that it left: `escape_drag`) and
 for a window being moved (back where it was, zoomed again if it was,
 an auto-tiled one in its tile), the kit's Frame for a drag inside a
-window; the Escape reaches nobody. As in BeOS (the Be
+window; the Escape reaches nobody. A button still down is then held till
+every button is let go (`hold_press`), so its release reaches no window,
+and a finger moving a window is held till it lifts (`hold_touch`). A
+finger's drag-and-drop ends the same way, its finger held till it lifts,
+and what the pointer holds meanwhile (the edge of another window) is
+left as it is (`drag_by_touch`). Only one drag-and-drop goes at a
+time. One begun by the pointer while a finger's goes on, or the other
+way round, is cancelled at once and its source told so
+(`dnd_requested`), and the first goes on with its icon and its Escape.
+As in BeOS (the Be
 Book's `DragAndDrop.md`), a drag carries the same data in several types
 and offers actions; where it is dropped picks the type and the action.
 
@@ -3291,6 +3313,14 @@ app gives a `SaveAll`:
   sentence and the one about losing changes (why some go beside their
   files).
 
+The question draws each name and folder on one line: a line break in a
+document's name or a path (a file can be named with one) is drawn as a
+space (`style::one_line`, the rule a one-line field keeps for what is
+pasted into it), and agents read the same text. The paths the app
+writes to are never changed. Preview's card and its media title and
+subtitle (from the name or its tags), and Viewer's video editor bar,
+draw a name the same way.
+
 The window is on a looper of its own and holds no document. The app
 gives `ask_to_save_all(ask, app)` a messenger to its own looper
 (`Messenger::new(app.looper().handle(), …)`), which outlives every
@@ -3324,7 +3354,19 @@ looper with `failed_as`:
 
 A report dropped without any of these says `left`. `report.wrote(bytes)`
 moves the bar, and `report.stopped()` is true once the person pressed
-Stop, so a long save can give up between steps.
+Stop, so a long save can give up between steps. A writer on a worker of
+its own, while the report stays with the window, takes
+`report.stop_check()` (the same answer, `Send`) and `report.words()`, a
+`FailureWords` that words a failure there as `failed` would
+(`words.io(at, &error)`, `words.because(reason)`) and hands the sentence
+back for `failed_as`. A row that isn't a file (`Goes::To`, Mail's
+draft) is named in its words: no room, no permission to change it, a
+read-only disk or changed outside its window, said of the row's name,
+and otherwise "It couldn’t be written (…)", so a store's own path is
+never shown. `report.progress(done)` says how far a save whose size
+isn't known has gone (0 to 1, a video's export); with any row's bytes
+unknown the bar counts the rows ended and that fraction of the one
+under way, and its label still counts rows ("2 of 3").
 
 Saves that all end within `SAVING_SHOWS_AFTER` (400 ms) close the window
 with nothing shown in between. A slower run turns the same window into
@@ -3347,6 +3389,85 @@ report opens scrolled to its top, where what failed is listed. The
 example `crates/kit/examples/saveall.rs` shows every state (`saveall
 SCENE`; its doc comment lists them).
 
+**The act around the question** (`olo_kit::save_all::Act`). Quit and
+Close All in an app whose windows each hold a document run one act:
+count what each window has, ask once, save the rows, close what may
+close. `Act<T, R, P>` is that act as a state machine on the app's hub,
+with no windows of its own. `T` is what a window says it is at (a
+revision: a window whose `T` changed after it was counted is asked
+again), `R` its row and `P` the app's plan for saving it. The hub calls
+`start(docs, others)` (`others` None for Quit; Close All's other windows
+otherwise, closed once the documents have), passes on each window's
+answer (`counted`, `one`, `kept`, `closed`), the plan settled for each
+row (`planned`), the question (`asked`) and its events (`event`), and
+carries out the `Do`s each call returns:
+
+- `Do::Tell(window, ToWindow)`, a word for one window: `Count(turn)`
+  (answer with a `Count { token, unsaved, asking, finishing, row }`),
+  `AskOne(turn, leaving)` (the only window with changes asks its own
+  "save changes?", and answers `OneWord`), `PutAway` and `Forward` (its
+  own question closed or brought forward), `Save(turn, report, plan)`
+  (a row to save), `CloseIf { turn, token, discard }` (close if still
+  at `token`, its changes thrown away when `discard`; else say `kept`)
+  and `Waits(turn)` (the act holds its closing round for this window's
+  work under way: the window may say so where it shows that work, and
+  answers nothing). A window whose looper has gone is `closed` to the
+  act.
+- `Do::Ask { turn, leaving, rows }`: settle each row's plan on a worker
+  and ask `ask_to_save_all` there.
+- `Do::Closed(others)`: every document has gone; close `others`, or quit.
+- `Do::Ended`: cancelled, stopped short or failed; everything stays.
+- `Do::NewFiles(files)`: the files the run made, for the app's notice.
+
+A window that is `finishing` (a save or an export of its own under way)
+is never listed, and the act closes nothing while that work runs: the
+window says `finished(window, ok)` when it ends, and Don't Save or the
+rows saved wait for it before any window is closed. When the work went
+through, the act goes on, and a window changed meanwhile is counted
+again. When it failed, the act ends as Cancel would, or as Stop would
+once its rows are saving (`widgets::halt_save_all`): nothing more is
+saved or closed, no report is shown, and that window comes forward to
+say why itself. Work that goes through while the act is still counting
+has the window counted again, so the question sees it as it is now. A
+window that closes by itself while the act waits for it (a message
+sent) is out of the act, and the act ends with Close All's other
+windows closed once no document is left. A second `start` while an act is on brings its
+question, or the one window's own, forward and does nothing else, so
+Quit during Close All never leaves the app quitting after it. One that
+is already `asking` its own question is put away first. Don't Save closes only the windows still at the token they were
+counted at; a window changed meanwhile (an agent's edit) is counted
+and asked about again. A window whose own work was under way is left
+out of that: what is typed into it meanwhile is its own to save. The act ends by itself after a round that closed
+nothing with the count unchanged, so a window that won't close never
+holds Quit. A window whose own work moved it on from its count (an
+export that went through) is counted again rather than ending the act,
+and closes when nothing is left unsaved.
+
+`cancel()` gives the act up when what it was for failed elsewhere (a
+reply Mail was sending as it quit or closed): a question up ends as its
+Cancel or Stop ends it (a failure report stays to be read), a window's
+own question is put away, and `Do::Ended` follows. Later words of that
+act are dropped, nothing comes forward, and the app says why itself.
+
+**Receipts for a notice's Show** (`olo_kit::save_all::receipt`). A
+notice that a run saved new files offers Show in Tracker, which
+relaunches the app with `--show-saved=RECEIPT`. `receipt::record(app,
+new_files, written)` keeps the files the run wrote, each with the
+identity it was written with, under the app's state folder
+(`<state>/APP/saved`, a random 64-hex name, the last 200 kept, each at
+most 1 MiB), and answers the receipt's name, or None when it couldn't be
+kept (the notice then has no action). `receipt::still_there(app,
+receipt)` reads it back and answers only the files still the ones
+written: a file replaced since, or a receipt name that isn't one, shows
+nothing. Of each folder it answers what Tracker can be sent
+(`tracker::to_show`): the files whose paths are UTF-8, or, with none of
+them (each gone or none UTF-8), the folder itself while it is a folder
+with a UTF-8 path. An app records no receipt, and its notice offers no
+Show in Tracker, when `tracker::can_show(new_files)` finds neither a
+file nor its folder Tracker can be sent. The notifications centre relaunches only the programs on its
+list (`olo-styled-edit`, `olo-viewer`), each with one receipt and no
+file argument.
+
 **Where new documents go** (`olo_kit::save_folder`). An app's folder for
 documents it saves without asking (Save All's never-saved ones), and
 where its Save panel opens for a new one, is a setting of the desktop:
@@ -3363,11 +3484,19 @@ refuses a folder whose path isn't UTF-8 (the settings are text, and
 the path with its bytes replaced would be another folder), leaves the
 setting as it was and answers false. `FolderMenu` is the menu
 Preferences shows for it: the chosen folder first when it isn't one of
-the usual three, then Documents, Desktop and Home, then Choose a
-Folder…, which opens a folder panel. It is made from the usual folders
+the usual folders offered, then those, then Choose a Folder…, which
+opens a folder panel. `FolderMenu::new(chosen, own, usual, offered)`
+takes the usual folders to offer in their order:
+`save_folder::DOCUMENT_FOLDERS` (Documents, Desktop, Home: StyledEdit's
+Saving section) or `save_folder::PICTURE_FOLDERS` (Home, Desktop,
+Pictures: Screenshot's Save to menu). It is made from the usual folders
 read once on a worker (`save_folder::Usual::read()`, which also names
 a folder as Tracker does with `Usual::name`), so no looper reads the
-disk for it. Until they are read, `FolderMenu::reading(chosen)` shows
+disk for it. Each is offered once, under the first of its names asked
+for: where `user-dirs.dirs` gives Pictures and Documents one folder,
+Screenshot offers it as Pictures and StyledEdit as Documents
+(`places::labelled`, which keeps a folder for each name, unlike
+`places::standard`). Until they are read, `FolderMenu::reading(chosen)` shows
 the folder in use turned off, as wide as the menu will be. app_server keeps
 `save_folders` when an older client leaves it out of a settings change
 (`keep_omitted_rex_settings`), and Preferences' Undo takes back one
@@ -3569,8 +3698,19 @@ globs, indexed by suffix (most are `*.ext`), the few other patterns
 made into characters once, so a big folder is a few lookups a file
 (`/usr/bin`, 2,652 names: 1.5 ms); the person's own kinds
 (`mime::own_kinds`, `~/.config/olo/kinds.list`, `name|ext;ext|type`,
-looked at at most once a second) come first. Open and folder panels
-give the list the keyboard.
+looked at at most once a second, and read again after any change to
+the file) come first. A list whose first line
+is `# Olo kinds, format 2` escapes names and extensions with a
+backslash (`\\`, `\|`, `\;`, a leading `\#`, `\n`, `\r`); a list without
+it is read as written. Each kind added has a type of its own
+(`mime::type_for_extensions`), and every list Default Apps saves goes
+through a new file made beside it. Default Apps checks the new list
+(`mime::edit_own_kinds`, then `OwnKindsEdit::list`, which is saved
+only where the list was read) and the choices before it writes
+either. It saves the choices first and takes them back if the list
+can't be saved, so a refused edit changes no kind's apps, and a type
+whose apps can't be cleared never reaches a new kind. Open and folder
+panels give the list the keyboard.
 
 Pictures are read by `olo_images::open(path)` (`crates/images`, which
 app_server uses too): everything the `image` crate reads plus JPEG XL
@@ -4394,13 +4534,15 @@ it.
   Copy Link (the address, the mail address without `mailto:`, the
   number as written). Agents read each as a `Link` (its words, where it
   goes its value) and click it. Only a view with links hears the
-  pointer move without a button. `olo_kit::links`: what a reader takes
-  for a link and no more: any of the schemes a browser or a calendar
-  opens (`https`, `http`, `ftp`, `webcal`, `file`; another app's
-  scheme isn't a click away, as notes can come from anyone), a bare
-  `www.`, a mail address, `mailto:`/`tel:`; a sentence's full stop or
-  an unopened closing bracket after an address isn't in it
-  (Wikipedia's `…_(planet)` keeps its own). A number is one only as
+  pointer move without a button. Notes support `https`, `http`,
+  `webcal`, `mailto`, and `tel`, as well as bare `www.` addresses,
+  mail addresses and dialable numbers. Activity uses
+  `link_policy(links::Policy::WebOnly)` and requires an explicit
+  HTTP(S) address with a host. Mail offers web and mail links in
+  plain text and in HTML messages. The kit checks the surface's
+  policy when finding a link and again before opening it.
+  A sentence's full stop or an unopened closing bracket stays out of
+  the link (Wikipedia's `…_(planet)` keeps its own). A number is one only as
   numbers to dial are written: with its country code (`+1 650-555-0100`,
   `+44 (0)20 7946 0018`, as invitations give their dial-ins; at most
   fifteen digits, a `+1` one ending at its eleventh) or as a North
@@ -4410,9 +4552,7 @@ it.
   3966's visual separator: `tel:+1-650-555-0100`). `links::open` opens
   one off the UI thread with what opens its kind (`olo_xdg::open`): a
   page in the person's browser, an address in their mail app, a number
-  in Phone (`x-scheme-handler/tel`), at its card. Finding them in a
-  page of an invitation's notes ten times over (3.4 KB, 60 links): 26
-  µs, once per text (`finding_cost`, release). Underneath, the
+  in Phone (`x-scheme-handler/tel`), at its card. Underneath, the
   Interface Kit's text takes links (`Element::links`, `TextLink`: a
   range, a target, an underline colour or none): where each shows is
   worked out from how the text is laid out (`WrappedLine::range_rects`,
@@ -6023,6 +6163,11 @@ it.
   costs 30 to 90 µs a time (Viewer 29, Tracker 72 with 300 files,
   StyledEdit 92; release), once for each chord and at each other key
   nothing else in the window took.
+  An open popup keeps the items it was given. An item can carry its
+  destination in `menu::Action::popup_command`. The window checks that
+  destination when it receives the choice. Agent Screens captures the
+  selected launch when a person opens Control. Shortcuts and command listings use
+  `Action::command`.
   **They're never said from inside a view.** A view whose handler or
   body is running is taken out of its window, and reading it then
   (`Child::read`) ends the window's thread, so while one is
@@ -6184,6 +6329,20 @@ it.
 - `WindowCx::activate_window_with_token(token)` raises a
   window with an activation token another program gave (a notification
   clicked: `NoteEvent::Action`'s), which lets it take the focus.
+- `WindowCx::asked_forward()` says when the window last asked to come
+  forward (`activate_window`, `activate_window_with_token`): a count the
+  program's windows share, taken as each asks (0: never). It is the
+  order the program asked in, not the order the display heard. Two
+  windows on one looper that call `activate_window` get their tokens in
+  turn, so app_server brings the later forward last and it has the
+  keyboard. Windows on different loopers can reach the display in
+  either order, and `activate_window_with_token` uses its token at
+  once, ahead of an `activate_window` still waiting for its own. A test
+  on the headless display, which has no keyboard, checks the count
+  instead (StyledEdit's alert about a header and footer asks after its
+  document does). Each activation token the kit asks for carries its
+  own window, so two windows asked for in one turn both come forward,
+  in turn.
 - `WindowOptions::layer(namespace, layer, (top, bottom, left, right))`
   makes a layer surface (Deskbar, notifications, an overlay) instead of
   a window; `layer_options(|l| ...)` sets its exclusive zone, margins,
@@ -7590,11 +7749,13 @@ person's entry overrides the system's of the same name (`Hidden=true`
 turns one off); entries hidden, turned off
 (`X-GNOME-Autostart-enabled=false`), not for Olo (`OnlyShowIn` without
 it, `NotShowIn` with it) or whose `TryExec` isn't installed don't
-start. The system's (`$XDG_CONFIG_DIRS/autostart`) start only when
-their `OnlyShowIn` names Olo: Olo says it is GNOME too, and GNOME's
-settings daemons, keyring components and applets would otherwise start
-and fight Olo over power, keys and displays (none of Fedora's name
-Olo). A session resumed after an upgrade doesn't start them again.
+start. The system's (`autostart` in each absolute folder
+`XDG_CONFIG_DIRS` names, `/etc/xdg` when it is unset or empty) start
+only when their `OnlyShowIn` names Olo: Olo says it is GNOME too, and
+GNOME's settings daemons, keyring components and applets would
+otherwise start and fight Olo over power, keys and displays (none of
+Fedora's name Olo). A session resumed after an upgrade doesn't start
+them again.
 
 App scopes (`xdg/src/scope.rs`): a program started from a desktop entry
 (Deskbar, the palette, opening a file, Open With, login items) goes in a
@@ -7831,7 +7992,31 @@ for a 3-second `sleep`.
   whether it was an alert's or a dialog's (`Placement::transient`) and
   is only taken by its kind: a Terminal ended while its "Close it
   anyway?" alert was up came back with its window at the alert's place
-  and size. An app started again
+  and size. An alert's or a dialog's place also names the window it was
+  over (`Placement::parent` in memory, and that window's slot,
+  `Placement::parent_slot`, in the file). Only an alert or a dialog over
+  the same window, with the same key or title, takes it, and the place
+  of one over no window goes only to another over none: StyledEdit's
+  alert over its document, opened as the app came back, took the place
+  of the report about the whole run, which was over no window. As
+  windows come back, the keyboard app_server gives a window (the one
+  saved with it, in the minute after a restart) goes instead to the
+  front-most alert that has drawn over that window, once the windows are
+  stacked again, in whatever order the app's windows come back
+  (`alert_over`). A new alert drawn later in that minute, in front of
+  the alerts over that window, over the window or over an alert over it,
+  takes the keyboard again (`new_alert_shown`): it had the keyboard as
+  it opened. An alert back on its own over the window with the keyboard,
+  or over a window over that one, keeps it, and the front one of those
+  alerts has it once they are stacked again (`restore_placement`). A
+  dialog that isn't an alert, such as a Find panel, leaves the keyboard
+  in its window, and one back before its window gives the keyboard to
+  that window as it shows. A dialog or an alert an app opens as it
+  starts, before its window shows, keeps the keyboard. Drawn after its
+  window, it takes the keyboard back from that window as it draws
+  (`give_when_drawn`), unless the person went to another window
+  meanwhile or it opens out of sight, put away with a window on another
+  workspace. An app started again
   gets the place back but not a group the window was put in by hand
   (`Grouping::With` becomes `Auto`): it is another window with the same
   title ("Untitled 2"), and would join another app's windows. The place is claimed at
@@ -8383,8 +8568,9 @@ places below.
 * `legacy::adopt()` is the first line of every program's `main` (apps,
   termd, app_server, the session, wlproxy, op): `TABULA_*` variables
   become `OLO_*`, and `tabula` under the config, cache, state and data
-  folders moves to `olo`, leaving a `tabula -> olo` link. New programs
-  call it too.
+  folders (each one that is absolute or in an absolute home folder,
+  without the others) moves to `olo`, leaving a `tabula -> olo` link.
+  New programs call it too.
 * `legacy::runtime_file(dir, "olo-…")` finds a running Tabula session's
   `tabula-…` sockets, locks and files in `$XDG_RUNTIME_DIR` (the IPC,
   direct, proxied and termd sockets, pid and layout files, agent screens);
@@ -10269,6 +10455,18 @@ A configure of states alone that comes while the window's frames are
 throttled (hidden, waiting for a frame callback) is kept for the next
 one that isn't: what it held is told then, not lost (`held_after`).
 
+When a zoom or full screen ends with no size given (a configure of 0
+by 0, which leaves the size to the window), the Wayland window goes
+back to its own size: the last size a floating configure settled it
+at (`window_bounds`). A size on its way, which comes with the Resizing
+state (a step of a resize by hand, or of app_server's glide), isn't
+kept, and a glide into a zoom ends with the zoom's own configure
+rather than first asking for the zoom's size as a size of its own
+(`glide.rs`). Before, a child window (`WindowOptions::child`, which a
+drag takes out of a zoom with no size given) came back at the zoom's
+size, at 1× hanging off its display, and a window opened full screen
+stayed screen-sized when it left full screen (`tests/kit_unzoom.rs`).
+
 Across, the room is the display's it's on once it's placed and
 app_server has said where windows go there (`Request::UsableAreas`,
 `Event::UsableAreasChanged`, asked by name, and told once at once as
@@ -11979,7 +12177,10 @@ lint at a time).
   lights above SDR's white on the signal) (one picture at a time, only
   the latest asked for each output), kept in the output's user
   data and drawn under every surface; the workspace colour shows until
-  it is ready or if the file can't be read. The worker cuts it into
+  it is ready or if the file can't be read. A picture, a tile and a gain
+  map are read only from a regular file (`olo_images::open_regular`),
+  since a FIFO named as one held the worker for good. The worker cuts
+  it into
   strips of about 4 MB, each a texture of its own, and a new picture is
   uploaded a strip a frame while the old one stays up, then swapped in
   whole: a screen's whole picture (30 MB at 3456×2234) uploaded in one
@@ -13061,7 +13262,10 @@ step aside (`Overview::moving`). Agents read the pane as
 
 A click on a window, its letter or Return makes it the active window on
 its workspace (`close_overview(Some)` calls `restore_visible_tab`). Esc, its
-shortcut again or a click on nothing leaves everything as it was. Keys go to it before
+shortcut again or a click on nothing leaves everything as it was. A
+window held down on as it starts to leave is let go of where it was
+(`close_overview` drops `Overview::drag`), so its release during the
+fade moves it nowhere. Keys go to it before
 the keymap (`overview_key`, swallowing their releases too), except
 either overview's shortcut and modifiers; clicks on Deskbar and other layers over it
 go through, and anything else that chooses a window or a workspace
@@ -15228,12 +15432,21 @@ all it does with the guide on: the guide isn't laid out or drawn, and its
 letters are typed into the window (`Snap::hidden`).
 
 A window put away while it is moved or resized (minimized, or its
-workspace left) is moved or resized no more. `park` ends the move or
-resize at once (`put_down`): its guide goes, placing nothing, and a
-resize leaves the window the size it was last asked for, where it is,
-anchored to no edge, so where it's put next holds. Its app is told the
-resize ended, and its own tiled neighbours are let go. A move or resize
-its press asked for but that hadn't begun yet doesn't begin. `park`
+workspace left) is moved or resized no more, and neither is one its app
+takes from the screen (a null buffer, once it had drawn) or closes.
+`park`, the commit with the null buffer, or the toplevel's destruction
+ends the move or resize at once (`put_down`): its guide goes, placing
+nothing, and a resize leaves the window the size it was last asked
+for, where it is, anchored to no edge, so where it's put next holds.
+Its app is told the resize ended, and its own tiled neighbours are let
+go. A round of sizes waits for no window put away, closed, or taken
+off the screen by its app: the round on its way stops waiting for it
+(`round_skips`, `round_gone`), and a round to come sends a parked
+window, or one taken off the screen (`WindowMeta::taken_off`), its
+size without waiting for it to draw (`round_send`). A new window that
+hasn't drawn yet is still waited for, so it lands with the rest.
+A move or resize
+its press asked for but that hadn't begun yet doesn't begin. Each
 counts the put-away (`WindowMeta::parkings`), and a grab from before
 the count changed touches nothing more, not the guide, the resize or
 the neighbours of a newer move or resize of the window, even when the
@@ -15241,19 +15454,54 @@ window is back and the pointer or finger never moved. The press or
 touch stays in hand, doing nothing, until it is let go. Its release
 reaches no other window, the hidden app hears no more touch motion (its
 touch still ends with an up), a window restored before then stays where
-it is, and a bundle tab pressed opens nothing. Escape over a pointer
-move whose window is away ends nothing early and reaches no window, and
-a guide's letter ends only its own move. The grab holds the press
+it is, and a bundle tab pressed opens nothing. Escape over a move or
+resize whose window is away, by the pointer or a finger, ends nothing
+early and reaches no window, and a guide's letter ends only its own
+move. A move or resize its app asks for again with that press or touch
+begins nothing (`spent_serial`), though the other device may begin
+one, and a window gliding somewhere finishes its glide only once a
+resize of it has begun. Nor does a move or resize begin that its app
+asks for while it has the window off the screen, after a null buffer
+and before it draws again (`taken_off`, in `move_request_xdg` and
+`resize_request_xdg`). A window that hasn't drawn yet keeps a move it
+asks for till it shows (`pending_move`). The grab holds the press
 itself (`grabs.rs`, `put_away`), because `park` can run inside the
 pointer's own dispatch, where the pointer can't be asked which grab it
-holds.
+holds. For the same reason the move and resize grabs hold no window as
+their start focus (`begin_pointer_move`, `begin_pointer_resize`):
+Smithay drops a grab whose start focus dies, and the release would
+reach the window underneath. A window whose app closes it mid-move or
+mid-resize, with no Escape, is put down at its toplevel's destruction,
+and its grab holds the press or finger till it is let go.
 
-A window has one resize state, so one device at a time resizes it
-(`WindowMeta::resize_in_hand`). The pointer on its edge does nothing
-while a finger resizes it. The mark is cleared in the grab's `unset`,
-however the resize ends, or by `park`. A grab from before the window
-was last put away leaves it alone, since another resize may hold it by
-then.
+One window at a time is moved by hand, and one at a time is resized,
+on the whole desktop (`may_move`, `may_resize`). A window has one
+resize state, and the tiled neighbours following a resize belong to
+that one drag (`tile_drag`), so while a finger resizes a window the
+pointer on any window's edge does nothing, and the other way round
+(`WindowMeta::resize_in_hand`). A move asked for while another window
+is moved, by the pointer or a finger, doesn't begin, and neither does a
+move of a window being resized or a resize of a window being moved.
+What was refused does what it would have done with nothing asked: a
+press with the drag key held reaches the app. The resize mark is
+cleared in the grab's `unset`, however the resize ends, or by `park`. A
+grab from before the window was last put away leaves it alone, since
+another resize may hold it by then.
+
+A tile following another's resize isn't moved either, from the
+resize's start till it has drawn the last size the resize asked of it
+(`follows_a_drag`, `Follower::drag_asked`), since the resize's sizes
+would place it again as it went. The last size asked as the resize is
+let go counts too, also when another window's round held the resize's
+own rounds back, so the tile was asked nothing before. The tile is
+held at most `FOLLOW_LIMIT` after the resize last asked, for an app
+that never draws it, and a glide's or a layout's ask after that
+neither holds it nor holds it longer. A window gliding into its tile,
+or laid out, may still be taken. A resize begun while a tile is being
+moved leaves that tile out of the neighbours that follow it
+(`tile_drag_begin`), read from a mark on the window
+(`WindowMeta::move_in_hand`), since the resize's grab can't ask the
+pointer which grab it holds. The tile goes where the move takes it.
 
 
 For a resize from the top or left, `place_resized_window` holds the
@@ -15328,11 +15576,71 @@ the same app is omitted because dropping on it groups tabs via
 
 **Keys during a move** (`snap_key`): pressing any letter listed on the
 guide places, zooms, unlocks, or swaps the window immediately and ends the
-move (`pointer.unset_grab` / `touch.unset_grab`; the key release is
-swallowed; chords with ⌃, ⌥ or ⌘ pass through as shortcuts). Pressing
-Escape puts everything back as it was before the drag began (floating
-frame, tile, zoom, or auto-tiled slot). Pressing a letter is the only way
-to place a window into a slot during a drag.
+move (the key release is swallowed; chords with ⌃, ⌥ or ⌘ pass through
+as shortcuts). Pressing Escape puts everything back as it was before the
+drag began (floating frame, tile, zoom, or auto-tiled slot), whether the
+pointer or a finger moved it. Pressing a letter is the only way to place
+a window into a slot during a drag. After a letter or Escape, a button
+still down is held till every button is let go (`hold_press`,
+`HeldPress`): the pointer shows the arrow and moves without any window
+under it hearing it, further presses and a second Escape go nowhere, and
+once every button is up the window under the pointer has it at once,
+with no motion needed. Every button means every device's: the hold
+goes by app_server's own record of each device's buttons
+(`corner_buttons`). While held, a button reaches no overlay either
+(the switcher, the Overview, accents).
+
+The seat hears the buttons of every pointer as one pointer's
+(`seat_button`, by the rule Weston follows with libinput's seat button
+count). A press reaches Smithay only when no device's press of that
+button has, and a release only when its own press did and no other
+device's still holds that button (`seat_buttons`). Smithay keeps one
+list of the buttons down for all devices and takes a button off it at
+any release, so a second mouse's click of a button the first held
+used to end the first's click, move, resize, tab drag or
+drag-and-drop, and the first's release then reached the window under
+the pointer. Apps now hear one press and one release of a button
+however many devices press it. When a device goes or the session loses
+its input, each button whose press it brought to the seat, and that no
+other device holds there, is let go of (`buttons_gone`), as its release
+would be: the window's app hears it, a click, move, resize or
+drag-and-drop it held ends, and a held press is over once no button is
+left down. A release that comes after that, from a backend, reaches
+nothing (`pointer_button` drops a release with no press of its device
+to let go of). A finger acting as the pointer is let go of too,
+whether or not it had begun to drag: its late lift, cancel or panel
+removal does nothing, and the next finger on its slot works as any
+other does. Twitcher, the Overview and accents each take the release
+only of a press they took, from the same device, and forget that press
+when its device's input is lost or a held press takes its release
+(`overlay_presses_gone`). A window held down on in the Overview then
+goes back to its place. A press of a button its device already holds
+means the release of the press before never came. The overlays forget
+what they took of that press first (`pointer_button`), or the
+switcher, say, would take the new press's release from the window it
+reached, and that window's click would hold the pointer.
+
+After a letter or Escape, a finger still down is held as a press is,
+till it lifts (`hold_touch`, `HeldTouch`): its motion reaches no
+window, and the window it moved is told it lifted, as at the end of
+any move. While a
+finger moves or resizes a window, or is held, a new finger reaches no
+window, one that takes touch or one worked by the pointer
+(`touch_in_hand`), and a finger already on another window lifts for
+that window as usual. Neither hold is tied to the window it came from,
+so it lasts if that window closes. The same is true of a second finger
+on the panel of a finger working the pointer, while that finger's
+press holds what letting go would drop: a window held down on in the
+Overview, a drag-and-drop, a window moved or resized, a tab dragged or
+slid along its strip, or a bundle's row or tab pressed or dragged
+(`pointer_holds_a_drop`). A press on a window's tab or frame whose
+move, resize or tab drag begins once the press has been handled holds
+it from the press (`ssd_drag_pending`), so a second finger that comes
+in the same batch of input finds it held. The first finger
+lets go where it lifts, and a cancelled touch or a panel taken away
+still puts the window back. On anything else (an app's text being
+chosen, say) the two fingers scroll or pinch, and the first finger's
+press is let go.
 
 **Showing it from the keyboard** (issue #127). The shortcut "Show the
 places the window can go" (`Shortcut::ShowPlaces`, id `show-places`) is
@@ -15549,6 +15857,31 @@ away: `park`) has it there at once (`glide_finish`); another frame given
 it (`set_frame`) is where it glides to instead. A zoom at the end of a
 glide (`glide_then_zoom`) leaves what the window unzooms to as it was
 (`zoom_there`: `zoom_window` would take the zoom's own frame for it).
+Its last step is the zoom itself (`glide_tick`, `glide_finish`): the
+window isn't first asked for the zoom's size without the Maximized
+state, which an app (the kit, GTK) would keep as the size to go back
+to when a zoom ends with no size given. That zoom is on the display
+the glide was going to (`zoom_there`, from the glide's goal), whether
+the window's app has drawn its way there yet or not, and when the
+glide is landed at once. A glide says Resizing from its start
+(`glide_to`), so what its window is told before the first step (the
+sides it was held by, as it leaves a zoom, `sync_held_sides`) gives it
+no size of its own. However a glide ends (at its last step, landed at
+once, or stopped on its way by a zoom), what the window is asked next
+says it's resized no longer (`resized_no_longer`): left saying Resizing,
+an app keeps room to grow in its buffers, and the kit keeps no size it
+is given as its own. Stopped where nothing asks it a size (moved clear
+of Deskbar, or a tile let go of), the window is told so at once, at
+the size it is drawn at, not a step's size it hasn't drawn yet
+(`glide_stopped_in_place`). While a window is resized by an edge, only
+it and the neighbours that follow it are told Resizing or wait for the
+drag's rounds (`TileDrag::moves`, `in_drag_rounds`). Another window
+that ends its glide or is laid out meanwhile is given its size as its
+own, and sent it once its app catches up. Full screen asked on the way
+(`fullscreen_request`) has the window there at once, zoomed if the glide
+was into a zoom. Out of full screen it goes back where the glide was
+going, or into a zoom where the zoom put it, in the room the zoom has
+then.
 
 `crates/app_server/tests/drag_guide.rs` and `tools/dev/snap-check` test
 pointer moves through every former hotspot, every guide key (`Q W E A S
@@ -17791,7 +18124,8 @@ binaries, no linux-enable-ir-emitter.
   on.
 * **Installing** (Preferences ▸ Security ▸ Sign In ▸ Face Unlock ▸ Install…):
   Preferences looks for `olo-faced` beside itself or in the build
-  directory named by `share/olo/build-dir`. It looks for the module
+  directory named by `share/olo/build-dir`, which must be an absolute
+  path (a blank or relative one names none). It looks for the module
   beside the service or in the package's `lib/olo` alongside `bin`.
   Remove needs only the service.
   Before copying anything, `olo-faced install` finds the directory
@@ -18245,8 +18579,10 @@ on another panel cannot join that gesture. A surface that takes native
 Wayland touch on the other panel can still get its own touches. Each
 Wayland touch keeps the surface under its down through motion and up.
 Olo's single emulated pointer stays with the first panel until its gesture
-ends. If a device or display goes away, an emulated drag lets go without
-making a tap. A native cancellation ends the seat's Wayland touches.
+ends. If a device or display goes away, or the system cancels the touch,
+an emulated drag lets go as lost input does (`buttons_gone`), without
+making a tap, and a window it held down on in the Overview goes back to
+its place. A native cancellation ends the seat's Wayland touches.
 
 A finger on a client that has `wl_touch` (Chrome, GTK) sends native
 touch. In Olo apps and on the compositor's frames, tabs and menus the
@@ -19129,9 +19465,20 @@ Screens' Export Video uses too).
   stretches kept taken to the sample, and coded again by libfdk-aac (a
   test cuts half of each of a 440 Hz and an 880 Hz second: a second
   comes out, 440 then 880). A GIF is made of the edited video
-  (`gif::from_mp4`). On the caller's worker, `progress` told 0 to 1,
+  (`gif::from_mp4_into`), read back through the descriptor that wrote
+  it, never by its name. On the caller's worker, `progress` told 0 to 1,
   `cancel` checked between any two pictures (SIGINT or SIGTERM for the
-  command), written as `PATH.part` and put in place when whole. A 3 s
+  command), written as a hidden part of its own and put in place when
+  whole, only while its name still holds the file written: another
+  file put there meanwhile fails the export, and stays. The part's
+  folder is held open (`O_PATH`, so one that can be written but not
+  listed works too), and the part is put in place through it, only
+  while the destination's folder path still names that folder: a
+  folder moved meanwhile fails the export and keeps nothing of it. The
+  destination is split into folder and name at its last `/` as spelled,
+  not as `Path` tidies it: one ending in `/`, `/.` or `..`, or empty,
+  names no file and is refused (EISDIR) before anything is made, so
+  `--to Trip.mp4/` never replaces Trip.mp4. A 3 s
   1280 × 800 recording cut, cropped and made 320 wide: 2.6 s, most of it
   NVENC waking.
 - **Trimming** (`olo_video::trim`; the Viewer's Edit ▸ Trim…, ⌘T;
@@ -19586,18 +19933,43 @@ Screens' Export Video uses too).
   past the trim stops it (paused: the player stops only to let the
   video go). Export… asks Format (MP4 or GIF), Size (whole, three
   quarters, half, a quarter of the crop), Frame rate (as recorded, 60
-  down to 10) and Quality, then makes "NAME (edited).mp4" (or .gif,
-  "edited 2" if that's taken) beside it on a worker
-  (`olo_video::export`), its percentage and Cancel in the bar, then
-  "Exported …" and Show in Tracker. Done with edits not exported asks
-  first. Nothing changes the video itself. Agents read the timeline
-  (`Slider` Timeline, Trim Start, Trim End; each mark a `Button`; the
-  cuts, the stretch picked and the crop as labels) and drive the same
-  through `olo-screenshot --export`. Checked headless at 1×, 1.5× and 2×,
-  light and dark (`tsession review`: nothing found); a 12 s video with
-  sound and two marks cut, marked, cropped, muted and exported at half
-  size: 200 × 130 (half the 400 × 260 crop), no sound, the marks moved
-  back by the cut.
+  down to 10) and Quality, then makes the copy on a worker
+  (`olo_video::export::export_into`) into a draft beside the video, its
+  percentage and Cancel in the bar, and puts it under the first free
+  name once it is made, "NAME (edited).mp4" (or .gif), then "edited 2"
+  and on (`Entry::put_new_first`): a name taken while it ran, by a Save
+  All row or another program, is passed over, never replaced, and a
+  cancel puts nothing there. The copy is made of the file the editor
+  opened, read through one descriptor and only while it is still that
+  file and its name still leads to it, as a Save All row's is: a video
+  replaced, renamed over or written into meanwhile makes no copy
+  ("“NAME” changed outside this window."), its edits stay unexported,
+  and a Quit waiting for it ends. The video is looked at again once the
+  copy is sealed, before any name is tried, so a video renamed over
+  while the copy synced makes none either. Each look, once the video is
+  encoded and once the copy is sealed, takes a cancel first (a cancel
+  once the video is encoded seals nothing), then the folder, which is
+  looked at even when the video is unchanged (a folder moved away is
+  said as the put would say it), then the video. The copy goes into
+  a folder that can be written and searched but not listed too
+  (`Entry::leaf` falls back to `O_PATH`). A GIF's video, made first under a
+  hidden name beside where the GIF goes, is removed through its folder
+  held open (`O_PATH`, so a folder that can be written but not listed
+  works too), and a folder moved meanwhile keeps nothing of it. Then "Exported …", the name on one line, and Show in
+  Tracker, which shows the copy while it is still the file exported (a
+  copy gone or replaced since shows its folder), its folder when Tracker
+  can't be sent the copy's name, and isn't offered when it can be sent
+  neither (`tracker::to_show`, `tracker::can_show`). It looks and asks
+  Tracker on a worker, so a slow disk or a Tracker slow to answer never
+  stops the window. Done with edits
+  not exported asks first. Nothing changes the video itself. Agents read
+  the timeline (`Slider` Timeline, Trim Start, Trim End; each mark a
+  `Button`; the cuts, the stretch picked and the crop as labels) and
+  drive the same through `olo-screenshot --export`. Checked headless at
+  1×, 1.5× and 2×, light and dark (`tsession review`: nothing found); a
+  12 s video with sound and two marks cut, marked, cropped, muted and
+  exported at half size: 200 × 130 (half the 400 × 260 crop), no sound,
+  the marks moved back by the cut.
 - **For agents**, on their screen: `olo-screen record-video NAME
   [--seconds N] [--fps N] [--window ID] [--region X,Y,W,H]
   [--no-pointer] [--to PATH]` starts it on the screen's display and
@@ -19892,7 +20264,11 @@ gnome-control-center (GNOME's shortcuts dialog, under GNOME's portal)
 running. So while an Olo session runs the portal service alone is told
 the desktop is Olo: a drop-in in the runtime unit folder,
 `$XDG_RUNTIME_DIR/systemd/user/xdg-desktop-portal.service.d/olo.conf`
-(`Environment=XDG_CURRENT_DESKTOP=Olo`, `graphical::PORTAL_DROP_IN`),
+(`Environment=XDG_CURRENT_DESKTOP=Olo`, `graphical::PORTAL_DROP_IN`;
+when `XDG_RUNTIME_DIR` isn't absolute, the session first sets it to
+`olo_xdg::runtime_dir`, `/run/user/UID` or an absolute temporary
+folder, so what it starts looks in the same folder, never the one the
+session started in),
 which `stop` removes and the end of the login takes with the runtime
 folder; an agent screen's frontend is started with the same
 (`own_bus::PORTAL_FRONTEND_ENV`). Its log (`xdg-desktop-portal -v`)
@@ -20431,6 +20807,80 @@ offer).
   another file or closes the window during Save As, Viewer waits to ask
   about later edits until it knows the document's name. A video with
   unexported edits uses its Done alert on a step or close too.
+- **Quit and Close All are one act each** (`save_all.rs`, the kit's
+  `save_all::Act` on the hub). Quit (Deskbar's, an agent's `QuitApp`,
+  or ⌘Q from any window, the question and a Save panel included,
+  through `menu::on_quit_shortcut`) and Deskbar's Close All count every
+  window. One window with changes asks its own question in the act's
+  words ("before quitting?" or "before closing?"), and two or more are
+  asked about once (`Kind::Files`). A second Quit while the act runs
+  brings its question forward.
+  Where each row goes is settled on a worker (`settle`), every name
+  promised there so two rows never take one:
+  - A picture or PDF Viewer can write goes in place, only while the file
+    there is the one the window read or last wrote (`Doc::read_as`, the
+    identity of the descriptor it read through, `Put::OverOnly`), by the
+    exchange road of the kit's `files::entry`: the file that came out is
+    checked, and another file is put back. Another file at the name
+    fails its row ("“NAME” changed outside this window.") and nothing is
+    written; a file gone is made again with the non-replacing put. A
+    picture whose format Viewer can't write (HEIC, AVIF) goes beside it
+    as a PNG, "NAME copy.png", then "NAME copy 2.png"
+    (`save_folder::free_name`), and the note names the format.
+  - A video with unexported edits exports beside the name it was opened
+    by as "NAME (edited).mp4" (`video_edit::edited_names`) with
+    `Choices::default()`, from the file it was opened from (pinned when
+    the editor opened it, on a worker) into a draft of its own, put
+    under the name by `Entry::put_new_first`, which never replaces.
+    Once made, and again once sealed, the copy is kept only while that
+    file is unchanged and its name still leads to it: another video
+    renamed over it meanwhile fails the row as changed outside its
+    window. At both looks Stop comes first, then the folder, which is
+    looked at even when the video is unchanged
+    (`Entry::in_its_folder`), then the video.
+  - Every save writes a hidden draft of its own (`.olo-<random>.saving`,
+    made with `O_EXCL`) and removes only that. A name taken after the
+    question showed it is left alone: the row takes the next number
+    from the one shown ("Badge copy 3.png" after "Badge copy 2.png"),
+    never a lower one, and says "Saved as …". The original changed since
+    it was opened fails the row, exporting nothing. Stop cancels a
+    video's export at once (`StopCheck::also_cancels`) and leaves
+    nothing of it. Stop, or Stop Editing, once the export is encoded
+    still puts nothing under a name: the row looks again after the
+    draft is synced and before each name it tries. An export already
+    under way is left out and waited for, the one the editor counted
+    then: an older editor's export ending late is no word on it, and
+    an editor put away ends the wait. An export waited for that fails or
+    is cancelled ends the act: nothing closes, and its window says why.
+    Names are built from the name's own bytes, whatever their encoding,
+    each made only as it is tried.
+  - A save over whatever is at the name (Save, and Save As once its
+    panel asked) replaces a link there with the file and never writes
+    the file it led to, as before; only the act's save over the file
+    read (`Put::OverOnly`) follows a link at the name, to the file it
+    checks. Either way the window keeps the path it opened (a link's
+    name, its folder, its type), and the file put at the name keeps the
+    permissions of the file it replaces, or of the file a link there led
+    to, pictures and PDFs alike; a new file takes none. A save that
+    can't read those permissions fails. When
+    another file comes in as the exchange road puts its
+    own there and the undo is left part-way (`SaveWhy::Unfinished`),
+    the alert or the row says what is under the name now and the hidden
+    name of the file left over, and its folder where a link led out of
+    the window's (`unfinished` in Viewer's `main.rs`).
+  - The act's own question, put away by a Close or a move while it is
+    out of date, is answered as changed, and the act asks about the
+    window as it is now. A Close during the act's own Save leaves that
+    save the act's, and a name Viewer can't write chosen in its Save As
+    panel ends the act as Cancel in the panel would.
+  The editor edits only the picture shown: it reads the file through the
+  descriptor's identity the window showed (`Editor::of_shown`), and a
+  file replaced before it read says "“NAME” changed outside this
+  window." without editing it.
+  New files Save All made are said in one notice from `olo-viewer`
+  whose Show in Tracker runs `--show-saved=RECEIPT` (the kit's
+  `save_all::receipt`), showing only files Viewer wrote that are still
+  as written. Tests: `save_all::tests_seam`.
 - Everything but PDF is `olo_preview::kit::PreviewView` (olo-preview's
   `kit` feature): pictures in the kit's `ImageView` (zoom ⌘= ⌘- ⌘0 ⌘9,
   pan), formatted documents in `RichView`, sheets in `TableView`, and
@@ -20800,7 +21250,8 @@ editable).
 
 Every save writes the whole file as a draft beside the name, under a
 hidden name of its own (`.olo-<random>.saving`), and puts it under the
-name by one of the roads in `entry.rs`. An `entry::Entry` opens the real
+name by one of the roads in the kit's `files::entry` (olo-kit-base, as
+`olo_kit::files::entry`; Viewer's Save All uses it too). An `entry::Entry` opens the real
 folder once and works through it and the name: links in the folder and
 at the name are followed, a link is never replaced, and a link to a file
 that isn't there is refused (“… is a link to a file that isn’t there, so
@@ -20810,6 +21261,9 @@ nothing was saved.”). The roads:
   (`RENAME_NOREPLACE`), else a hard link. With neither, the save is
   refused (“StyledEdit can’t save a new file in “…” without the risk of
   replacing another file.”). A name taken meanwhile is asked about.
+  `Entry::put_new_first` tries names in turn (a row of Save All whose
+  name was taken after the question showed it) and puts the draft under
+  the first that is free.
 - A name the Save panel asked about replacing (`Entry::replace`): the
   names are exchanged (`RENAME_EXCHANGE`) and the file that came out is
   checked to be the one asked about, by its device, inode, size and time
@@ -20842,6 +21296,43 @@ which is removed only when it holds the draft as it was sealed. An undo
 that fails leaves what came out under the hidden name. A file kept
 under the hidden name is named in the alert. A change made between a
 look and the move after it isn't seen.
+
+Every road also looks, just before it puts the draft under a name, at
+whether what the entry was asked for still leads to it, by device and
+inode. For `Entry::leaf` that is the folder's path as it was asked
+for. For `Entry::open` it is the path as the caller spelled it: its
+folder's path still names the folder it named when opened, and the
+path, resolved again, still leads to the name in the folder open. A
+folder moved away meanwhile, with or without another made under its
+path, or a link in the folder's path pointed elsewhere, gets nothing:
+the save fails as the folder not found (“The folder “…” can’t be
+found.”), and the draft goes from the folder it is in. A path whose
+name now leads to another file (a link at it pointed elsewhere or
+removed, or another file put there) is refused as changed
+(`Refused::Changed`, ““…” changed outside this window.”). A change in
+the instant between that look and the put can't be told.
+
+A draft that takes the permissions of the file it replaces
+(`Entry::mode`, read through a link at the name, nothing written
+through it) is made `0600` and given them as it is sealed
+(`Draft::seal`), so it is never more open than that file meanwhile.
+Nothing at the name, or something other than a plain file, gives no
+permissions; a file that can't be looked at (a link into a folder this
+account can't search) fails the save before anything is written. A
+mode that can't be set fails the save: the draft goes and the name is
+left as it was. Every road that puts over a file (in place, road b,
+road c) reads the mode there again just before the put and gives it to
+the draft where it differs, then syncs the draft (a sync that fails
+refuses the put), so a file made private while the save ran stays
+private. That sync can take a while, so a road that made it looks
+again after it at its folder, its draft and the mode, and follows a
+mode changed again, up to three times; a mode that changes after every
+sync refuses the put (EAGAIN). Road b and road c take
+that mode only from the file they read (its identity), never from
+another program's file put there, and road b's fallback where names
+can't be exchanged gives the mode first, then looks at the draft and
+the name, with nothing that waits between that look and its move. A
+change in the instant between that look and the put can't be told.
 
 StyledEdit removes only the hidden names it made itself. The tests drive
 each road through `entry::Calls`, which refuses a call as a file system
@@ -20942,7 +21433,11 @@ a free name beside it (“NAME 2.EXT”). After a save as Markdown or Plain
 Text the window shows what the file holds, and its undo starts again.
 A save is done only once its folder is synced: a sync broken in on by a
 signal is made again, a file system that can't sync a folder (EINVAL,
-ENOTSUP) counts as synced, and a sync that fails once the file is under
+ENOTSUP) counts as synced, and so does a folder that can be written and
+searched but not listed. `Entry::open` and `Entry::leaf` open such a
+folder `O_PATH`, only when reading it is refused (EACCES), and no
+descriptor that can sync a folder opens without reading it, so its
+names can't be synced; the file itself still is. A sync that fails once the file is under
 its name leaves the window unsaved, its alert naming the file and where
 the original was kept (`Calls::fsync`). Under the window's own name,
 the window takes the new file as its own (`Refused::Failed`'s `put`)
@@ -30528,7 +31023,21 @@ Programs not built on the kit take Olo's look as far as their toolkit
 allows. `toolkits.rs` publishes the palette where GTK 3, GTK 4,
 libadwaita and Chrome read it (GSettings through dconf, the Olo and
 Olo-dark GTK themes, GTK 4's user stylesheet, BeOS's close-left,
-zoom-right title buttons); see its module comment. The GSettings keys
+zoom-right title buttons); see its module comment. It reads back only
+regular files, a megabyte at most, and writes through a file of a new
+name (`olo_xdg::replace_file`), so a FIFO where a theme file goes holds
+nothing up. The person's own stylesheet is left alone when it is
+anything but a regular file, and written where their link to it leads,
+so the link stays. It keeps its permissions (written into a file
+readable by the person alone till it has them), and it is left as it
+is if it, their link or its folder changed between Olo's read and its
+write (`UsersCss`). The folder is held open from the read, so a link
+to a profile pointed at another, or a folder moved away, is noticed,
+and the write and its clearing up go into the folder read. A folder
+is made only where none was at the read. The stylesheet is held by an
+`O_PATH` fd as its stamp is taken and read through that fd
+(`read_pinned`), so a FIFO put at its name meanwhile is never opened.
+The GSettings keys
 are `olo_theme::toolkit::desktop_settings`, which olo-portal's Settings
 serves too (sandboxed programs, and those asking the portal), so the
 two say the same.
@@ -30613,7 +31122,11 @@ home, desktop, trash), kinds of file, devices, applications and their
 categories, alerts and the session's actions (`ICONS`); everything else
 comes from Adwaita and hicolor, which it inherits. It is remade when the
 look, Olo's data folder or the cursors' version changes (`index.theme`
-records them).
+records them). Only regular files of the theme are read, so a FIFO in
+the place of one can't hold the toolkits' thread, and each file is
+written under a name of its own beside it and renamed into place
+(`olo_xdg::replace_file`), so no other file there is removed or written
+through.
 
 What an Olo session says it is (`XDG_CURRENT_DESKTOP`, set by
 olo-session, `olo_xdg::CURRENT_DESKTOP`) is `Olo:GNOME`: Olo, then the
@@ -30652,9 +31165,45 @@ decorations of its own and gets Olo's tab and frame
 (`KdeDecorationHandler` in state.rs, `kde_server_side`, read in
 `shell/xdg.rs` with the xdg-decoration mode). A window that asks for
 Client (a GTK headerbar, so every libadwaita app) keeps its own,
-coloured by the theme. Test with a throwaway GTK script in a headless
-session (`tsession run NAME GDK_BACKEND=wayland python3 test.py`, the
-private bus as DBUS_SESSION_BUS_ADDRESS).
+coloured by the theme. A window whose app takes it from the screen with
+a null buffer and shows it again keeps Olo's frame. Smithay forgets the
+mode settled over xdg-decoration with the null buffer, so app_server
+sets it again (`server_side_again`) while the app keeps its decoration
+object (`ToplevelSurface::has_decoration`, in Olo's Smithay). An app
+that destroyed the object draws its own frame, so Olo's frame over
+xdg-decoration needs the object at each step that decides it, with
+KDE's mode separate at each:
+
+- `server_side_again` queues the mode only with it.
+- `will_be_decorated` leaves room for the frame in a size asked only
+  with it.
+- `ack_configure` switches the frame on only if it is still there,
+  for a window put away too, so a window comes back with the frame its
+  app settled while it was away.
+- `shown_transition` takes the frame off a window shown again whose
+  object went after that ack. It also takes it off any window whose
+  app destroyed the object since its last commit
+  (`decoration_destroyed` in Olo's Smithay, `decoration_gone`), since
+  the protocol says the app draws its own frame from its next commit.
+- A tile or a zoom, along one axis too, whose frame went or came
+  since its last commit that showed it is fitted again
+  (`shown_transition`'s `reframed`, against `LastFramed`), its app
+  asked for the whole of it or for it less the frame. That holds
+  whatever changed the frame: that commit, the ack of a configure
+  before it, decoration objects made and destroyed between, a KDE
+  decoration's mode, or a decoration object made again while it
+  shows. Full screen, nothing is fitted, so the frame it had before
+  is compared at its first commit drawn out of full screen and not
+  asked into it. (A commit made after its app asked to leave, before
+  it answered, is still drawn for full screen.)
+- `request_mode` and `unset_mode` answer with a configure, the mode
+  unchanged too, as the protocol asks. A decoration object an app
+  makes again, after destroying its last, hears its mode at that
+  configure (Olo's Smithay keeps that each object hears one).
+
+Test with a throwaway GTK script in a headless session (`tsession run
+NAME GDK_BACKEND=wayland python3 test.py`, the private bus as
+DBUS_SESSION_BUS_ADDRESS).
 
 ## Tracker (apps/tracker)
 
@@ -31076,8 +31625,13 @@ deferred so the Tracker can update the window back):
   lists and changes it): the kit's window (`olo_kit::go_to`, shared
   with the file panels, "File panels" above) with Tracker's own names
   in its list (`goto::Names`: its icons, marks and a link's slant),
-  a dialog over the folder's window: the field holds a path copied
-  (absolute, `~/…` as written, a `file://` URI's:
+  a dialog over the folder's window: the field holds a file copied,
+  read from its list (`text/uri-list` or GNOME's) so that it names
+  exactly that file, a trailing space, a line break or a byte that
+  isn't UTF-8 kept (a list of several entries, or of one that isn't a
+  file on this computer, puts none in; a `rex://` entry counts only as
+  `rex://local`), else a path
+  copied as text (absolute, `~/…` as written, a `file://` URI's:
   `olo_kit_base::files::written_path`, which takes quotes and a
   trailing newline too, as the palette's Go to does), selected, so Return goes; the
   names its folder has that what's typed could be listed under it,
@@ -31118,16 +31672,107 @@ xz or zstd. (The `cdfs` crate was looked at for ISO and left: it
 requires FUSE, clap and a logger.)
 
 **Nothing outside.** Extraction goes into a hidden folder of its own in
-the destination (`.olo-extracting-PID-N`) through one `Sink`: every
+the destination (`.olo-extracting-XXXXXX`, `sink::Stage`) through one
+`Sink`: every
 name a `safe_path` (no `..`, nothing absolute, no drive letter, a
 backslash a separator), every file made new (`O_EXCL`, `O_NOFOLLOW`),
 every folder on the way one it made itself, and links made last: a
-symbolic one only when what it points to stays inside (never absolute,
-never more `..` than it's deep), a hard one only to a file it wrote; so
+symbolic one only when what it points to stays inside, a hard one only
+to a file it wrote; so
 an entry "through" a link to a folder lands in a real folder, never
 where the link points. setuid, setgid and sticky are dropped;
 permissions and times kept (a folder's set at the end, deepest first,
-so a read-only folder is still filled). Then what came out is put in
+so a read-only folder is still filled).
+
+The hidden folder has mode 0700, so nobody else reads a half-made
+extraction. `Stage` opens the destination once (the working folder for
+an empty path, which is what `Path::parent` gives for a bare
+`photos.zip`) and makes, fills and empties the hidden folder through
+that descriptor. Inside it, `out` is the sink's root and `aside` holds
+what a reader needs and never publishes (RAR, below). `sink::put`
+places what came out: it checks that the destination's path still
+names the folder held open before each thing it places and once more
+after the last. If the path names another folder, or a placement
+fails, the extraction fails at once ("… changed during extraction")
+and returns no paths. What is not yet placed goes with the hidden
+folder. What is already placed stays where it landed, in the folder
+held open: `put` never takes it back, because another program may
+have saved into it or put something else under its name since, and
+that can't be told from what was put there. A swap between one check
+and the move it guards can't be closed: that one thing lands in the
+folder held open, and the check after it fails the extraction.
+Several things at the top are placed in one move: `out` itself becomes
+the folder named for the archive.
+
+`Sink::finish` decides each symbolic link by following its target name
+by name from the link's folder, through the other links of the same
+archive, as the file system would once they are all made
+(`stays_inside`). Counting `..` in one target isn't enough: with
+`d/l -> ..`, the target `l/..` of `d/m` has as many names as `..`s and
+ends above `d`. The links it follows through are the links it will
+make. Only the first link of a name counts, and only where no file or
+folder was written under that name (a later entry `s/x.txt` makes `s`
+a real folder, and a link in it is then judged like any other). From
+those, `finish` drops every link that doesn't stay inside or whose own
+path goes through another link, checks the rest again against what is
+left, and stops when a round drops none. A link dropped in one round
+stays dropped, also when it failed only through a link dropped in the
+same round. A target must never be absolute, never go above the
+root and never end at the root. When several things come out at the
+top they go in one new folder together, and a link may go from one to
+another (`a/x -> ../b/y`). When one thing comes out, or each is put
+down by itself (`extract_some`), a link never goes above its own top
+folder: that folder gets another name when its own is taken
+("top 2"), and `../top/…` would then point into the person's own
+`top`. A link whose own path goes through another link is left out. A
+target keeps the bytes the archive has (it needn't be UTF-8), and one
+over 4095 bytes (`LINK_LIMIT`, the most Linux lets a link hold) is
+left out, never cut: zip's and cpio's readers read no more of it than
+that.
+
+RAR goes through the same sink. unrar resolves links, hard links and
+copies of a file ("file references", `rar -oi`) by its own rules, and
+through the `unrar` crate's `extract_to` it resolved a hard link's or a
+copy's source against the process's working folder. So `rar.rs` reads
+each header through unrar's C interface (`unrar_sys`), which says what
+the `unrar` crate leaves out (`RedirType`, `RedirName`), and handles
+the entry in the same step: unrar writes plain files only, each to a
+name the sink gave it, checked after as a regular file with one name
+and given the kept permissions (`sink::seal`). It passes over every
+link, hard link and copy. Links go to the sink. A hard link or a copy
+must stand for a plain file read earlier in the same archive, which is
+where RAR puts it, or the extraction fails ("… refers to …, which
+isn't a file in it"). `rar::extract` keeps the plain files it has
+written by their path in the archive and looks a source up only
+there, so a copy of a copy, or a hard link to one, fails the same way
+whether everything is taken out or one entry. A copy is read from that
+file, counted and stoppable like any other. A RAR 4 link keeps its
+target in its data, where only unrar would read it, and is left out.
+
+`rar::extract` reads the headers twice. The first pass opens the
+archive to list (`RAR_OM_LIST`, where passing over an entry reads none
+of it) and finds what the second will need (`needs`): the bytes it
+will write, which is the progress total, and the files that wanted
+copies and hard links stand for when those files aren't wanted
+themselves (`extract_some` of `top/copy.txt` alone). The second pass
+has unrar write each of those into the stage's `aside` folder under a
+number, never a name from the archive, and makes the copy from there.
+A hard link to a file kept aside comes out as a file with the same
+bytes. What the second pass does with an entry is decided by the
+header it has just read, never by the first pass.
+
+`rar::list` goes through the same interface. No callback is set, so
+none of our code runs inside unrar: a missing password comes back as
+an error number. `rar.rs` declares `RARHeaderDataEx` and
+`RAROpenArchiveDataEx` itself, packed to one byte as unrar's `dll.hpp`
+has them, with their sizes and offsets checked when it's compiled.
+`unrar_sys` 0.5.8 declares both unpacked. That puts every field of the
+header after `file_attr` four bytes off, and leaves four bytes Rust
+never sets where unrar reads half of the open structure's `CmtBufW`,
+a pointer it writes an archive's comment through when it isn't null.
+The `unrar` crate is kept for its error numbers and their wording.
+
+Then what came out is put in
 place as Finder's Archive Utility does: one thing at its top as it is,
 beside the archive; several in a folder named for the archive
 (`base_name`: "photos" for photos.tar.gz); a name taken gets a number
@@ -31195,7 +31840,15 @@ single compressed file what it unpacks to and how big.
 trips (contents, the executable bit, links but in 7-Zip, times), a
 password asked for and checked (zip, 7-Zip), a tar made by hand to
 write outside (`../`, absolute paths, links out, a file through a link)
-writes nothing outside, a single gzip, a cpio and an ISO 9660 made in
+writes nothing outside, links in tars, a zip, a cpio and RAR 5 archives
+made by hand (a chain of links that ends above the folder, a link to a
+file beside the archive, a target too long for a link, one that isn't
+UTF-8, a link in a folder that another link was to name, a name two
+links have; in RAR also a setuid file, a file through a link, a copy
+or hard link of a file outside the archive, one taken out alone, and
+one of a copy), the destination renamed during an extraction and
+between two placements, an archive named without a folder, a single
+gzip, a cpio and an ISO 9660 made in
 the test, UDF images made by real tools (genisoimage's 1.02 beside an
 ISO 9660 tree, its long and Unicode names, a file of 300 KB and an empty
 one; mkudffs's 1.02 in 512-byte blocks with strategy 4096, 2.01 with
@@ -31961,9 +32614,17 @@ notification saying why if nothing moved, `take_to_screen`):
   display-workspaces (`moving::give`, on a worker; an alert says what
   stayed).
 
-The pane checks the start token from the click before sending a move to
-a named screen. The source snapshot, destination preflight and move
-requests share a 15 s deadline. Arrival polling has its own 15 s.
+The pane checks the launch identity from the click before moving
+windows out of a named screen. Each new local session has a 128-bit
+token in its runtime descriptor. Older descriptors use PID and start
+time. The pane shows the move result only while it is bound to the
+screen and launch that sent it.
+
+The workspace menu shares a two-second deadline across its Workspaces
+and Outputs queries. While that request is out, opening the menu again
+uses the last completed list. Standalone window inventories also have
+a two-second deadline. The source snapshot, destination preflight and
+move requests share a 15 s deadline. Arrival polling has its own 15 s.
 An arrival whose window ID was in the preflight list counts only if
 the original and current owners are known and differ. Stop gives
 `send_home` 3 s for proxy and Kit requests and compositor checks,
@@ -32674,8 +33335,31 @@ as Olo lists it itself; rewritten when it isn't ours). Nothing needs
 root. Once a day (`.checked`), a start also runs `olo-chrome
 --olo-update` in the background: a newer version is put in beside the
 running one and becomes `current` for the next start (the one it
-replaced is kept, as Chrome reads its files as it runs; older ones go;
-`.updating` keeps it to one at a time). Test it with a fixture HOME (`tsession run NAME HOME=… XDG_DATA_HOME=…
+replaced is kept, as Chrome reads its files as it runs; older ones go).
+An install and an update each hold an exclusive lock on `.install.lock`
+from start to finish, so one runs at a time: an update that finds the
+lock held exits, and an install says that Chrome is already being
+installed or updated. The package is downloaded into an unnamed
+temporary file and unpacked in a private `.olo-chrome-unpack-*` folder,
+and the next holder of the lock removes any such folder a killed
+installer left. A version is digits and dots only, since it names its
+folder: the index's other records are passed over. The unpacked index
+is held to 64 MiB, and an archive entry's name or link target to 4 KiB.
+The names in an rpm 6 header are held to the same 4 KiB each and to
+16 MiB together, before any is built. The staged `google-chrome` must
+be a regular file, not a link, that this user can run
+(`olo_xdg::chrome::runnable` asks `access`, not the mode's bits) before
+`current` moves. A version that is already current and runnable is not
+downloaded again: its icons and desktop entry are written again, so a
+Try Again after they failed finishes them. When Cancel is pressed
+before an install succeeds, the window goes back to its offer and
+doesn't start Chrome. The desktop entry writes an
+ordinary path bare in its `Exec` lines, as every reader takes it. A
+path with a space or a character the Desktop Entry specification
+reserves is quoted and escaped, and a percent sign is doubled, so the
+path stays in one word. Deskbar reads the program from the parsed words
+(`exec_words`), never from the raw line. Test
+it with a fixture HOME (`tsession run NAME HOME=… XDG_DATA_HOME=…
 target/debug/olo-chrome`), never Ben's profile.
 
 If Google's Chrome package is installed at
@@ -36585,8 +37269,24 @@ every layout, light and dark.
   main window leaves Mail running (`stay_resident`). It appears in
   Background if you added that widget. The service keeps the mail in
   step. The composers report to the main window, so before it
-  closes each is closed (asked to save its changes) and a reply being
-  sent or a save is waited for, as Quit waits. A launch with no window
+  closes each is closed and a reply being sent or a save is waited for,
+  as Quit waits. Mail ▸ Close, Quit and Deskbar's Close All run one act
+  over the composers (`save_all.rs`, the kit's `save_all::Act` on the
+  main window, each composer known by its number): one composer with
+  changes asks its own "save changes?" in the act's words, and two or
+  more are asked about once (`Kind::Messages`), each row going to
+  “Drafts” and saved as Save Draft saves it. A draft kept here but not
+  on the server counts as saved. A failed row is worded from the
+  system's error and names the composer, never Mail's own files. A
+  composer sending or saving is never listed: the act waits for it,
+  saves what was typed meanwhile without asking, and closes it; if that
+  send or save fails, the composer stays open saying why, and the act
+  ends. While the act waits for a send, the composer says under the
+  message that it closes once it's sent (`ToWindow::Waits`), until it
+  closes or the act ends. ⌘Q in a window with no Quit of its own (the question, an alert,
+  a file panel) is Deskbar's Quit, decided on the app's looper
+  (`serve_quit_shortcut`), so a second Quit brings the question forward
+  and never quits past it. A launch with no window
   open (Deskbar's row, Mail chosen again) opens one with the last
   window's place and selection (`resident::keep`). An upgrade with no
   window open opens none (`Carried::windowless`). Quit (Mail ▸ Quit, or
@@ -41898,8 +42598,12 @@ and links should be clickable with super+click too").
   other scheme's by a pattern, a path on the host (`/…`, `~/…`,
   `./…`, with `:line`) to its preview. It was looked for in the one
   row clicked: an address over two rows opened as its first half.
-  An address of the host's own (`localhost:3000`) is forwarded here
-  as before (`open_link_from_pane`).
+  A remote pane opens HTTP(S) and mail links as URLs
+  (`open_link_from_pane`). A `file:` link for that host reveals its
+  path in Tracker, and a `rex://` link can point to a remote Tracker
+  location. The remote pane cannot hand local paths or other schemes
+  to the desktop opener. Rex can forward an address of the pane's
+  own host (`localhost:3000`) when that host allows it.
 - *What a program copies by OSC 52 is copied here*, from this computer
   or a far host, as in Terminal: the server's `clipboard_written`
   event. It was dropped for every host not granted the clipboard
@@ -51629,7 +52333,12 @@ in it is a fixture, a demo or a painted stand-in):
   signing key can be revoked. A `@cert-authority` entry gives no ordinary
   host pin. Unknown keys can be offered for trust. Rex checks the
   presented identity against the file again after a Yes and only
-  appends a pin if the key is still unknown. Rex and Armada refuse
+  appends a pin if the key is still unknown. Armada's Trust is pressed
+  some time after the host was refused, so `HostKey::trust` reads the
+  file again too. It appends the key only if it is still unknown. For
+  a key the file now refuses it writes nothing, and the connection it
+  makes next says the refusal. A file it cannot read is an error, and
+  nothing is written. Rex and Armada refuse
   changed or revoked keys and give the line number, counting comments
   and blank lines. A line whose key type russh can't read, such as the
   `ssh-mldsa44-ed25519` key a newer
@@ -53631,10 +54340,10 @@ in it is a fixture, a demo or a painted stand-in):
   person's click or choice shows anything, and only in a file manager:
   nothing a program prints opens anything, and an OSC 8 `file:` link's
   tip says the path it shows. A host's stream opened by a look is let go
-  as a closed file manager's is (`FILES_LINGER`). The kit's text views
-  (Activity's messages, pins, the Jobs view's facts, the board) find
-  only web, mail and phone links and open them on this computer, so a
-  path there is not a link yet.
+  as a closed file manager's is (`FILES_LINGER`). Activity links only
+  to explicit HTTP(S) addresses with a host. It skips addresses with
+  user information, control characters, bidi formatting or zero-width
+  characters.
   **The kit's slim bar scrolls a terminal's history**
   (`terminal_view/scroll_bar.rs`), from what the terminal says of it,
   so it moves with the wheel and Shift+Page Up; inside the pane's
@@ -54034,6 +54743,48 @@ in it is a fixture, a demo or a painted stand-in):
   `olo_net`. It needs no desktop service. If it can't follow changes,
   the push stream ending still starts the retries. The client sends a
   QUIC keepalive every 10 s.
+
+  The check (`ArmadaConn::probe`) is an SSH ping, then a
+  `DaemonStatus`, five seconds each. The daemon is asked on a QUIC
+  stream or an SSH command of its own, never on the terminal's
+  navigation line: behind an attach still loading, the question
+  waited its five seconds out and a working connection was dropped
+  and made again (issue #207). SSH gone loses the host. A ping left
+  unanswered loses it over QUIC, where SSH carries only keepalives.
+  A ping that could not be sent yet (a key exchange under way), and
+  on the SSH bridge a ping left unanswered, leave it to the daemon's
+  answer. On the SSH bridge the probe has a command of its own
+  (`ssh_probe`). A host that refuses the channel for it (sshd at
+  `MaxSessions`) answered over the session, so the host is kept. The
+  reply is the bridge's first whole line, and the probe closes its
+  channel itself without waiting for the command to end: a bridge
+  slow to end lost the host, and a channel dropped unclosed held one
+  of the host's sessions. The close waits for nothing either (the
+  channel's stream is dropped, and russh then sends the close by the
+  session's priority queue when the ordinary one is full): behind
+  another channel's data a close that waited for room was given up
+  at the probe's deadline. A bridge that answers `daemon_unreachable`
+  spoke for a daemon that didn't, on either road, and loses the
+  host. Any other reply is the daemon's own, a refusal too. One
+  probe of a connection is out at a time (`probe_host`): the changes
+  that come while it is out get one more probe after it, however
+  many they were. No probe is sent with the network away, where it
+  finds no route. One that fails then, or that was out when the
+  network went (`probe_stale`), says nothing of the host, which is
+  asked again when the network is back: a failure from before
+  dropped a host whose connection worked on the route that returned. When a live
+  connection is dropped, the log says which of the three did it: the
+  probe and its step, a navigation line and its reason, or the
+  host's stream of news ending.
+
+  A host QUIC failed to reach is connected to over the SSH bridge for
+  ten minutes without trying QUIC again (`quic_failed`), for hosts
+  whose firewall drops UDP. That failure is kept only for the network
+  it happened on (`olo_net::generation`), not when the network
+  changed while the handshake was out, and not for a host QUIC has
+  reached since the app started. One handshake missed while the
+  computer joined a network kept every connection on the slower
+  bridge until the app was quit.
 
   When the connection drops, the window says which host it lost. It
   tries again after 300 ms, then after 1, 2, 4 and 8 s, then every
@@ -54762,7 +55513,29 @@ in it is a fixture, a demo or a painted stand-in):
   in the tab, its progress and Stop in place of Save All; what was
   saved is remembered in Activity's record (`Saved`, by host, project
   and item), and the row then offers Open (`open_saved`: a program is
-  never opened) and Show in Folder. No small picture of a file is
+  never opened) and Show in Folder. The tab reads that record from
+  memory and never asks the disk as it draws. A worker checks a
+  recorded file once when its pin is first drawn, and again each time
+  the window is activated or a tab is chosen (`check_saved_paths`,
+  which Activity's rows use too). That covers the pins on Agent Pins
+  and the pin Activity's preview draws while the preview pane is on
+  screen (`ActivityPreview::drawn`: not with the pane hidden, the
+  sidebar alone in a narrow window, or no host connected). A file
+  found gone offers Save again. Open and Show in Folder
+  run on a worker after the same check. Stop is heard within a quarter
+  second while the host has not answered and between the pieces of its
+  answer (`transfers::read_line`), and once more before the file is
+  put in its folder. A save belongs to its host, project and pin. Its
+  progress and Stop show only on that pin, and View ▸ Actions ▸ Stop
+  Saving works only where that pin is shown (`pin_save_stops_here`).
+  If the pin is removed while its file is being saved, the save goes
+  on, a toast says so once, and Stop Saving stays available on Agent
+  Pins in the save's project. The toast is said when the host tells of
+  the pins or lists them without that pin (`pins_came`). A listing
+  whose pins the host failed to read removes no pin
+  (`FullSnapshot::pins_failed`, `pins_replaced`). Remove Pin chosen
+  for that pin says the toast in place of its own “Removed …”. No
+  small picture of a file is
   made (its bytes would leave the host before a Save): an agent that
   wants one seen pins it as a picture too.
   `DaemonStatus::pins` says what the daemon's pins can do (1: places,

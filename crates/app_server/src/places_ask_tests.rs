@@ -349,12 +349,12 @@ fn a_window_pressed_in_the_overview_refuses_the_request() {
             let cell = desk.rig.state.overview.as_ref().unwrap().cells.iter().find(|c| c.window.id() == desk.amber.id()).unwrap().to;
             desk.rig.state.warp_pointer((cell.loc.x + cell.size.w / 3.0, cell.loc.y + cell.size.h / 3.0).into());
             desk.rig.state.overview_pointer();
-            assert!(desk.rig.state.overview_button(BTN_LEFT, true) && !desk.rig.state.pointer.is_grabbed());
+            assert!(desk.rig.state.overview_button(super::SYNTHETIC_DEVICE, BTN_LEFT, true) && !desk.rig.state.pointer.is_grabbed());
         };
         let let_go = |desk: &mut Desk| {
             desk.rig.state.overview_tick();
             assert!(desk.rig.state.overview_held() && desk.rig.state.overview.as_ref().is_some_and(|o| !o.leaving()), "the refused request sent the Overview away");
-            assert!(desk.rig.state.overview_button(BTN_LEFT, false));
+            assert!(desk.rig.state.overview_button(super::SYNTHETIC_DEVICE, BTN_LEFT, false));
         };
         held_refuses(Desk::new(), press, let_go);
     });

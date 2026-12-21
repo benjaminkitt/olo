@@ -20,7 +20,11 @@
 use std::{
     cell::{Cell as StdCell, RefCell},
     collections::HashMap,
-    sync::Arc,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use alacritty_terminal::{
@@ -28,7 +32,7 @@ use alacritty_terminal::{
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionRange, SelectionType},
     term::{
-        TermDamage, TermMode,
+        Term, TermDamage, TermMode,
         cell::{Cell, Flags},
         color::COUNT,
     },
@@ -116,13 +120,16 @@ pub struct Mouse {
     /// When, where and how many times the button last went down.
     last_click: Option<(std::time::Instant, Point, u8)>,
     selecting: bool,
-    /// Button held while reporting to the program (for drag reports).
-    reporting: Option<u8>,
+    /// Buttons reported down, in press order, with their last reported cells.
+    reporting: Vec<(u8, Point, usize)>,
     last_cell: Option<Point>,
     /// Scroll that hasn't added up to a whole line yet.
     scroll: f32,
     /// The link under the pointer while ⌘ is held: its cells and target.
     pub hover: Option<Hover>,
+    queued_hover: Option<PathCandidates>,
+    link_press: Option<LinkPress>,
+    probing_link: Option<(u64, LinkPoint)>,
 }
 
 /// What a screen keeps between frames for drawing: its rows as last laid
@@ -137,11 +144,55 @@ pub struct Pane {
     pub bounds: StdCell<Bounds<Pixels>>,
     /// The frame drawn while the screen is being reflowed (`Session::resize`).
     last: RefCell<Option<Frame>>,
-    /// The scrollback scrolled by the point, and stretched past its ends.
-    smooth: RefCell<Smooth>,
-    /// How far the rows were drawn below their places (part of the row
-    /// above showing, or stretched past an end), for the mouse's cells.
-    pub shift: StdCell<f32>,
+    /// The rows as drawn, for link hit testing.
+    pub rows_drawn: StdCell<PaintedRows>,
+    painted_metrics: StdCell<Option<Metrics>>,
+    /// The last scrollbar position and extent read from this tab's grid.
+    scrollbar: StdCell<Option<(f32, f32, f32)>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct PaintedRows {
+    shift: f32,
+    extra_top: bool,
+    offset: Option<usize>,
+    size: Option<Size>,
+}
+
+impl PaintedRows {
+    pub(crate) fn unshift(self, pos: olo_kit::Point<Pixels>) -> olo_kit::Point<Pixels> {
+        point(pos.x, pos.y - px(self.shift))
+    }
+}
+
+impl Pane {
+    pub(crate) fn input_metrics(&self) -> Option<Metrics> {
+        self.painted_metrics.get()
+    }
+
+    pub(crate) fn scrollbar_metrics(&self, s: &Session) -> Option<(f32, f32, f32)> {
+        let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        if let Some(term) = term {
+            let history = term.grid().history_size() as f32;
+            let rows = term.screen_lines() as f32;
+            self.scrollbar.set(Some((history - term.grid().display_offset() as f32, rows, history + rows)));
+        }
+        self.scrollbar.get()
+    }
+}
+
+pub(crate) fn scrollbar_scroll(s: &Source, top: f32) -> bool {
+    let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+    let Some(mut term) = term else { return false };
+    s.drain_grid_edits(&mut term);
+    let history = term.grid().history_size();
+    let want = history.saturating_sub(top.round().max(0.0) as usize);
+    let offset = term.grid().display_offset();
+    if want == offset {
+        return false;
+    }
+    s.shared.scroll_display(&mut term, Scroll::Delta(want as i32 - offset as i32));
+    true
 }
 
 /// The normal screen's scrollback scrolled by the point, as everything
@@ -150,7 +201,7 @@ pub struct Pane {
 /// The kit's rubber band (`Elastic`), springing back. alacritty's display
 /// offset is its whole rows; the rest shifts the rows drawn.
 #[derive(Default)]
-struct Smooth {
+pub(crate) struct Smooth {
     elastic: olo_kit::Elastic,
     /// How far up the scrollback, in points (0: at its end, the live
     /// screen).
@@ -158,6 +209,14 @@ struct Smooth {
     /// The display offset `pos` last set: if the terminal's is another
     /// (output came, typing scrolled it down) that's where it is.
     rows: usize,
+    cell_height: f32,
+}
+
+pub(crate) struct WheelScroll {
+    dy: f32,
+    ch: f32,
+    kind: olo_kit::ScrollKind,
+    phase: olo_kit::TouchPhase,
 }
 
 impl Smooth {
@@ -168,11 +227,35 @@ impl Smooth {
         if display != self.rows {
             self.pos = display as f32 * ch;
             self.rows = display;
+        } else if self.cell_height != ch && self.cell_height > 0.0 {
+            let fraction = (self.pos - display as f32 * self.cell_height) / self.cell_height;
+            self.pos = (display as f32 + fraction) * ch;
+        }
+        if self.cell_height != ch {
+            self.cell_height = ch;
+            self.elastic = olo_kit::Elastic::default();
         }
         let max = history as f32 * ch;
         self.pos = self.pos.clamp(0.0, max);
         self.elastic.set_extent(size(px(0.0), px(max)), size(px(1.0), px(view)));
         (point(px(0.0), px(self.pos - max)), max)
+    }
+
+    pub fn wheel(&mut self, term: &mut Term<crate::session::Listener>, shared: &crate::io::Shared, WheelScroll { dy, ch, kind, phase }: WheelScroll) -> bool {
+        let offset = term.grid().display_offset();
+        let history = term.grid().history_size();
+        let previous = self.pos;
+        let (mut at, max) = self.sync(offset, history, term.screen_lines() as f32 * ch, ch);
+        let elastic_moved = self.elastic.scroll(&mut at, point(px(0.0), px(dy)), kind, phase);
+        self.pos = (f32::from(at.y) + max).clamp(0.0, max);
+        let moved = elastic_moved || self.pos != previous;
+        self.rows = ((self.pos / ch).floor() as usize).min(history);
+        if self.rows != offset {
+            shared.scroll_display(term, Scroll::Delta(self.rows as i32 - offset as i32));
+        } else if moved {
+            shared.link_generation.fetch_add(1, Ordering::Relaxed);
+        }
+        moved
     }
 }
 
@@ -257,10 +340,78 @@ fn selected_in(s: &SelectionRange, line: i32) -> Option<(usize, usize)> {
 
 #[derive(Clone)]
 pub struct Hover {
-    /// Grid point the pointer was over when this was found.
-    pub at: Point,
+    point: LinkPoint,
     cells: Vec<Point>,
-    pub target: Option<links::Target>,
+    target: Option<links::Target>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LinkPoint {
+    at: Point,
+    generation: u64,
+    offset: usize,
+}
+
+impl Hover {
+    fn none(point: LinkPoint) -> Self {
+        Self { point, cells: Vec::new(), target: None }
+    }
+
+    fn visible_cells(&self, generation: u64, offset: usize) -> Option<&[Point]> {
+        (self.target.is_some() && self.point.generation == generation && self.point.offset == offset).then_some(self.cells.as_slice())
+    }
+}
+
+struct PathCandidates {
+    point: LinkPoint,
+    candidates: Vec<Hover>,
+    fallback: Option<Hover>,
+}
+
+pub(crate) struct PathLookup {
+    id: u64,
+    paths: PathCandidates,
+}
+
+pub(crate) struct ResolvedPath {
+    id: u64,
+    hover: Hover,
+}
+
+impl PathLookup {
+    pub(crate) fn unavailable(&self) -> ResolvedPath {
+        ResolvedPath { id: self.id, hover: self.paths.fallback.clone().unwrap_or_else(|| Hover::none(self.paths.point)) }
+    }
+
+    pub(crate) fn resolve(self, cwd: impl Fn() -> Option<std::path::PathBuf>, exists: impl Fn(&Path) -> bool) -> ResolvedPath {
+        let mut directory = None;
+        for mut hover in self.paths.candidates {
+            if let Some(links::Target::Path(path, _)) = &mut hover.target
+                && let Some(full) = links::resolve_path(path, || directory.get_or_insert_with(&cwd).clone()).filter(|p| exists(p))
+            {
+                *path = full;
+                return ResolvedPath { id: self.id, hover };
+            }
+        }
+        ResolvedPath { id: self.id, hover: self.paths.fallback.unwrap_or_else(|| Hover::none(self.paths.point)) }
+    }
+}
+
+struct LinkPress {
+    point: LinkPoint,
+    queued: Option<PathCandidates>,
+    metrics: Metrics,
+    rect: Bounds<Pixels>,
+    position: olo_kit::Point<Pixels>,
+    count: usize,
+    mods: Mods,
+    moved: Option<(olo_kit::Point<Pixels>, Mods)>,
+    released: Option<(olo_kit::Point<Pixels>, Mods)>,
+}
+
+enum LinkAt {
+    Ready(Hover),
+    Bare(PathCandidates),
 }
 
 pub struct Output {
@@ -370,10 +521,14 @@ fn same_cells(a: &[Cell], b: &[Cell]) -> bool {
     long[..short.len()] == *short && short.last().is_none_or(|c| *c == blank) && long[short.len()..].iter().all(|c| *c == blank)
 }
 
-/// Draw the screen into `rect`.
-pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
+#[derive(Default)]
+pub(crate) struct Painted {
+    pub link: bool,
+    pub caret: Option<Bounds<Pixels>>,
+}
+
+pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) -> Painted {
     let Paint { source: s, scheme, metrics: m, font, focused, hover, preedit } = p;
-    pane.bounds.set(rect);
     // Being reflowed to a new width: its background, while that takes (the
     // new width shows the next frame).
     let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
@@ -381,8 +536,10 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
         if let Some(f) = &*pane.last.borrow() {
             g.paint_quad(olo_kit::fill(rect, f.background));
         }
-        return;
+        return Painted::default();
     };
+    s.drain_grid_edits(&mut term);
+    let bounds_changed = pane.bounds.replace(rect) != rect;
     // The lines changed since the screen was last drawn (alacritty's
     // damage, taken here, its only reader): the others needn't be looked
     // at. Scrolling (output, the view), a resize, a colour or a cleared
@@ -421,7 +578,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
     // past an end (on device pixels); the row above them too when part of
     // it shows. Still springing back: another frame.
     let (slide, max, seen, moving) = {
-        let mut sm = pane.smooth.borrow_mut();
+        let mut sm = s.smooth(&term);
         let (at, max) = sm.sync(offset as usize, history, rows as f32 * ch, ch);
         let (shown, moving) = sm.elastic.offset(at);
         let slide = sm.pos - offset as f32 * ch + f32::from(shown.y - at.y);
@@ -433,8 +590,13 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
     if moving {
         g.paint_again_within(0.0);
     }
-    pane.shift.set(slide);
-    let extra = usize::from(slide > 0.0 && (offset as usize) < history);
+    let painted = PaintedRows { shift: slide, extra_top: slide > 0.0 && (offset as usize) < history, offset: Some(offset as usize), size: Some(Size { cols, rows }) };
+    let metrics_changed = pane.painted_metrics.replace(Some(m)) != Some(m);
+    let rows_changed = pane.rows_drawn.replace(painted) != painted;
+    if bounds_changed || metrics_changed || rows_changed {
+        s.shared.link_generation.fetch_add(1, Ordering::Relaxed);
+    }
+    let extra = usize::from(painted.extra_top);
     origin.1 += slide - extra as f32 * ch;
     // The lines drawn: from `first`, `drawn` of them.
     let first = -offset - extra as i32;
@@ -704,9 +866,10 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
 
     // The hovered link, underlined.
     let cursor_color = hsla(scheme.resolve(Color::Named(NamedColor::Cursor), colors));
-    if let Some(h) = hover.filter(|h| h.target.is_some()) {
+    let link_cells = hover.and_then(|h| h.visible_cells(s.shared.link_generation.load(Ordering::Relaxed), offset as usize));
+    if let Some(cells) = link_cells {
         let t = line_px.max(0.5) * 2.0;
-        for p in &h.cells {
+        for p in cells {
             let (x, y) = at(p.line.0, p.column.0);
             g.paint_quad(olo_kit::fill(Bounds { origin: point(px(x), px(y + m.baseline + (m.row * 0.12).max(1.0))), size: size(px(cw), px(t)) }, cursor_color));
         }
@@ -726,14 +889,16 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
     }
     // The cursor: a solid block when focused (with its character in the
     // background colour), an outline when not.
-    let cursor_on_screen = show_cursor && (0..rows as i32).contains(&(cursor.point.line.0 + offset));
-    if cursor_on_screen {
+    let caret = (0..rows as i32).contains(&(cursor.point.line.0 + offset)).then(|| {
         let cell = &grid[cursor.point];
         let wide = !spacer(cell) && cell.flags.contains(Flags::WIDE_CHAR);
         let (x, y) = at(cursor.point.line.0, cursor.point.column.0);
-        let x = x + cursor_x;
         let w = if wide { cw * 2.0 } else { cw };
-        let r = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(ch)) };
+        Bounds { origin: point(px(x + cursor_x), px(y)), size: size(px(w), px(ch)) }
+    });
+    if let Some(r) = caret.filter(|_| show_cursor) {
+        let cell = &grid[cursor.point];
+        let (x, y, w) = (f32::from(r.origin.x), f32::from(r.origin.y), f32::from(r.size.width));
         match (focused, cursor.shape) {
             (true, CursorShape::Beam) => g.paint_quad(olo_kit::fill(Bounds { origin: r.origin, size: size(px((2.0 * line_px).max(1.0)), px(ch)) }, cursor_color)),
             (true, CursorShape::Underline) => {
@@ -763,6 +928,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
     }
     // (Where it is in the scrollback: the kit's slim scroll bar over the
     // screen, ui.rs.)
+    Painted { link: link_cells.is_some(), caret: caret.filter(|_| focused) }
 }
 
 /// Characters in one style on adjacent cells, laid out together.
@@ -1037,6 +1203,18 @@ fn crop(rgba: &[u8], width: u32, height: u32, [x, y, w, h]: [u32; 4]) -> Option<
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buffer)])))
 }
 
+fn append_link_cell(cell: &Cell, at: Point, text: &mut String, points: &mut Vec<Point>) {
+    if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+        return;
+    }
+    text.push(if cell.c == '\0' { ' ' } else { cell.c });
+    points.push(at);
+    if let Some(marks) = cell.zerowidth() {
+        text.extend(marks);
+        points.resize(points.len() + marks.len(), at);
+    }
+}
+
 /// The logical line (following wraps) through `pt`, as text with the grid
 /// point of each character.
 fn logical_line<T>(term: &alacritty_terminal::Term<T>, pt: Point) -> (String, Vec<Point>) {
@@ -1057,59 +1235,144 @@ fn logical_line<T>(term: &alacritty_terminal::Term<T>, pt: Point) -> (String, Ve
     let mut points = Vec::new();
     for line in first..=last {
         for col in 0..cols {
-            let c = &grid[Line(line)][Column(col)];
-            if c.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            text.push(if c.c == '\0' { ' ' } else { c.c });
-            points.push(Point::new(Line(line), Column(col)));
+            let at = Point::new(Line(line), Column(col));
+            append_link_cell(&grid[at.line][at.column], at, &mut text, &mut points);
         }
     }
     (text, points)
 }
 
-fn find_link(s: &Session, at: Point, cwd: &dyn Fn() -> Option<std::path::PathBuf>) -> Hover {
-    let term = s.term.lock();
-    let none = Hover { at, cells: Vec::new(), target: None };
+struct BrokenLine {
+    text: String,
+    hovered: usize,
+    points: Vec<Point>,
+    /// Byte offsets where the program started a new row.
+    hard_breaks: Vec<usize>,
+}
+
+impl BrokenLine {
+    fn find_from(&self, start: usize) -> Option<links::Link> {
+        let hovered = self.hovered.checked_sub(start)?;
+        let byte = self.text.char_indices().nth(start)?.0;
+        let mut link = links::candidate(&self.text[byte..], hovered, |i| self.hard_breaks.binary_search(&(byte + i)).is_ok())?;
+        link.start += start;
+        link.end += start;
+        Some(link)
+    }
+
+    fn retry_after_word(&self, rejected: &links::Link) -> Option<links::Link> {
+        let start_byte = self.text.char_indices().nth(rejected.start)?.0;
+        let mut checked_to = start_byte;
+        for boundary in self.hard_breaks.iter().copied().skip_while(|&byte| byte <= start_byte) {
+            let start = rejected.start + (boundary - start_byte);
+            if start > self.hovered || start >= rejected.end || !self.text.as_bytes()[checked_to..boundary].iter().all(u8::is_ascii_alphanumeric) {
+                break;
+            }
+            checked_to = boundary;
+            if let Some(link) = self.find_from(start)
+                && link.start == start
+                && matches!(&link.target, Some(links::Target::Url(_) | links::Target::File(_)))
+            {
+                return Some(link);
+            }
+        }
+        None
+    }
+}
+
+fn broken_line<T>(term: &alacritty_terminal::Term<T>, at: Point) -> Option<BrokenLine> {
+    let grid = term.grid();
+    let top = (at.line.0 - 24).max(grid.topmost_line().0);
+    let bottom = (at.line.0 + 24).min(grid.bottommost_line().0);
+    let cols = term.columns();
+    let rows: Vec<Vec<char>> = (top..=bottom)
+        .map(|l| {
+            (0..cols)
+                .map(|c| {
+                    let cell = &grid[Line(l)][Column(c)];
+                    // A wide glyph's second column still belongs to its word.
+                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) { '_' } else { cell.c }
+                })
+                .collect()
+        })
+        .collect();
+    let (_, _, cells) = links::broken(&rows, (at.line.0 - top) as usize, at.column.0, cols)?;
+    let mut text = String::new();
+    let mut points = Vec::with_capacity(cells.len());
+    let mut hard_breaks = Vec::new();
+    let mut previous = None;
+    for (row, col) in cells {
+        let point = Point::new(Line(top + row as i32), Column(col));
+        if let Some(line) = previous.replace(point.line)
+            && line != point.line
+            && !grid[line][Column(cols - 1)].flags.contains(Flags::WRAPLINE)
+        {
+            hard_breaks.push(text.len());
+        }
+        append_link_cell(&grid[point.line][point.column], point, &mut text, &mut points);
+    }
+    let hovered = points.iter().position(|p| *p == at)?;
+    Some(BrokenLine { text, hovered, points, hard_breaks })
+}
+
+fn find_link<T>(term: &alacritty_terminal::Term<T>, point: LinkPoint) -> LinkAt {
+    let grid = term.grid();
+    let mut at = point.at;
+    if at.column.0 > 0 && grid[at].flags.contains(Flags::WIDE_CHAR_SPACER) {
+        at.column.0 -= 1;
+    }
     // An OSC 8 hyperlink the program wrote.
-    let cell = &term.grid()[at.line][at.column];
+    let cell = &grid[at];
     if let Some(h) = cell.hyperlink()
         && graphics::parse_uri(h.uri()).is_none()
     {
-        let (_, points) = logical_line(&term, at);
+        let Some(target) = links::osc8_target(h.uri()) else { return LinkAt::Ready(Hover::none(point)) };
+        let (_, points) = logical_line(term, at);
         let id = h.id().to_owned();
-        let cells: Vec<Point> = points.into_iter().filter(|p| term.grid()[p.line][p.column].hyperlink().is_some_and(|o| o.id() == id)).collect();
-        let uri = h.uri().to_owned();
-        let target = match uri.strip_prefix("file://") {
-            Some(rest) => {
-                // file://host/path: drop the host.
-                let path = rest.find('/').map(|i| &rest[i..]).unwrap_or(rest);
-                links::Target::Path(path.into(), None)
-            }
-            None => links::Target::Url(uri),
-        };
-        return Hover { at, cells, target: Some(target) };
+        let cells: Vec<Point> = points.into_iter().filter(|p| grid[*p].hyperlink().is_some_and(|o| o.id() == id)).collect();
+        return LinkAt::Ready(Hover { point, cells: link_cells(grid, &cells), target: Some(target) });
     }
-    let (text, points) = logical_line(&term, at);
-    // The rows around, for a word a program broke over them itself.
-    let top = (at.line.0 - 24).max(term.grid().topmost_line().0);
-    let bottom = (at.line.0 + 24).min(term.grid().bottommost_line().0);
-    let cols = term.columns();
-    let rows: Vec<Vec<char>> = (top..=bottom).map(|l| (0..cols).map(|c| term.grid()[Line(l)][Column(c)].c).collect()).collect();
-    drop(term);
-    let Some(col) = points.iter().position(|p| *p == at) else { return none };
-    let Some(dir) = cwd() else { return none };
-    if let Some((joined, i, cells)) = links::broken(&rows, (at.line.0 - top) as usize, at.column.0, cols)
-        && let Some(l) = links::find(&joined, i, &dir, |p| p.exists())
-        && cells[l.start].0 != cells[l.end - 1].0
+    let (text, points) = logical_line(term, at);
+    let Some(col) = points.iter().position(|p| *p == at) else { return LinkAt::Ready(Hover::none(point)) };
+    let hover = |link: links::Link, points: &[Point]| Hover { point, cells: link_cells(grid, &points[link.start..link.end]), target: link.target };
+    let mut candidates = Vec::new();
+    if let Some(broken) = broken_line(term, at)
+        && let Some(joined) = broken.find_from(0)
+        && broken.points[joined.start].line != broken.points[joined.end - 1].line
     {
-        let cells = cells[l.start..l.end].iter().map(|&(r, c)| Point::new(Line(top + r as i32), Column(c))).collect();
-        return Hover { at, cells, target: Some(l.target) };
+        // A guessed join can attach the preceding row's last word to a URI's scheme.
+        let candidate = if joined.target.is_some() { Some(joined) } else { broken.retry_after_word(&joined) };
+        let Some(candidate) = candidate else { return LinkAt::Ready(Hover::none(point)) };
+        if !matches!(candidate.target, Some(links::Target::Path(..))) {
+            return LinkAt::Ready(hover(candidate, &broken.points));
+        }
+        candidates.push(hover(candidate, &broken.points));
     }
-    match links::find(&text, col, &dir, |p| p.exists()) {
-        Some(l) => Hover { at, cells: points[l.start..l.end.min(points.len())].to_vec(), target: Some(l.target) },
-        None => none,
+    let fallback = links::candidate(&text, col, |_| false).and_then(|candidate| {
+        let hit = hover(candidate, &points);
+        if matches!(hit.target, Some(links::Target::Path(..))) {
+            candidates.push(hit);
+            None
+        } else {
+            Some(hit)
+        }
+    });
+    if candidates.is_empty() { LinkAt::Ready(fallback.unwrap_or_else(|| Hover::none(point))) } else { LinkAt::Bare(PathCandidates { point, candidates, fallback }) }
+}
+
+fn link_cells(grid: &alacritty_terminal::Grid<Cell>, points: &[Point]) -> Vec<Point> {
+    let mut cells = Vec::with_capacity(points.len());
+    let mut previous = None;
+    for &point in points {
+        if previous.replace(point) == Some(point) {
+            continue;
+        }
+        cells.push(point);
+        if grid[point].flags.contains(Flags::WIDE_CHAR) && point.column.0 + 1 < grid.columns() {
+            cells.push(Point::new(point.line, Column(point.column.0 + 1)));
+        }
     }
+    cells
 }
 
 // ---- keyboard ---------------------------------------------------------------
@@ -1225,7 +1488,7 @@ pub fn key(s: &Session, k: Key, pressed: bool, repeat: bool) -> bool {
     if s.exited.is_some() {
         return false;
     }
-    let mode = *s.term.lock().mode();
+    let mode = s.input_mode();
     if pressed && k.shift && !mode.contains(TermMode::ALT_SCREEN) {
         // Shift+Page Up/Down scroll the history, as everywhere.
         let page = s.size.rows as i32 - 1;
@@ -1237,7 +1500,7 @@ pub fn key(s: &Session, k: Key, pressed: bool, repeat: bool) -> bool {
             _ => None,
         };
         if let Some(sc) = scroll {
-            s.term.lock().scroll_display(sc);
+            s.scroll(sc);
             return true;
         }
     }
@@ -1250,10 +1513,10 @@ pub fn key(s: &Session, k: Key, pressed: bool, repeat: bool) -> bool {
             1
         };
         if let Some(bytes) = kitty_key(k, mode, event) {
-            s.write(bytes);
             if pressed {
                 s.typed();
             }
+            s.write(bytes);
             return true;
         }
     }
@@ -1262,8 +1525,8 @@ pub fn key(s: &Session, k: Key, pressed: bool, repeat: bool) -> bool {
     }
     match key_bytes(k, mode) {
         Some(bytes) => {
-            s.write(bytes);
             s.typed();
+            s.write(bytes);
             true
         }
         None => false,
@@ -1275,8 +1538,8 @@ pub fn text(s: &Session, text: &str) {
     if s.exited.is_some() || text.is_empty() {
         return;
     }
-    s.write(text.as_bytes().to_vec());
     s.typed();
+    s.write(text.as_bytes().to_vec());
 }
 
 /// Send pasted text, bracketed when the program asked for that (so a
@@ -1285,7 +1548,8 @@ pub fn paste(s: &Session, text: &str) {
     if text.is_empty() {
         return;
     }
-    let mode = *s.term.lock().mode();
+    let mode = s.input_mode();
+    s.typed();
     if mode.contains(TermMode::BRACKETED_PASTE) {
         // A paste can't end the bracket early.
         let clean = text.replace("\x1b[201~", "");
@@ -1293,7 +1557,6 @@ pub fn paste(s: &Session, text: &str) {
     } else {
         s.write(text.replace("\r\n", "\r").replace('\n', "\r").into_bytes());
     }
-    s.typed();
 }
 
 // ---- mouse ------------------------------------------------------------------
@@ -1342,28 +1605,142 @@ fn button_code(b: olo_kit::MouseButton) -> Option<u8> {
     }
 }
 
+fn viewport(term: &Term<crate::session::Listener>) -> (Size, usize) {
+    (Size { cols: term.columns(), rows: term.screen_lines() }, term.grid().display_offset())
+}
+
 impl Mouse {
     /// A button pressed on the screen is still down (a selection being
     /// dragged, a press reported to the program): its release is the
     /// screen's wherever the pointer is.
     pub fn held(&self) -> bool {
-        self.selecting || self.reporting.is_some()
+        self.selecting || !self.reporting.is_empty() || self.link_press.as_ref().is_some_and(|p| p.released.is_none())
     }
 
-    /// The link under the pointer, while ⌘ is held: found once a cell.
-    pub fn hover_at(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: Option<olo_kit::Point<Pixels>>, command: bool, cwd: &dyn Fn() -> Option<std::path::PathBuf>) -> bool {
-        let before = self.hover.as_ref().map(|h| h.cells.clone());
-        match pos.filter(|p| command && !self.selecting && rect.contains(p)) {
-            Some(pos) => {
-                let offset = s.term.lock().grid().display_offset();
-                let (pt, _) = cell_at(pos, rect, m, s.size, offset);
-                if self.hover.as_ref().is_none_or(|h| h.at != pt) {
-                    self.hover = Some(find_link(s, pt, cwd));
-                }
-            }
-            None => self.hover = None,
+    pub(crate) fn clear_hover(&mut self) -> bool {
+        self.queued_hover = None;
+        self.hover.take().is_some()
+    }
+
+    pub(crate) fn cancel_link_press(&mut self) {
+        self.link_press = None;
+    }
+
+    fn link_point(
+        s: &Session,
+        term: &alacritty_terminal::Term<crate::session::Listener>,
+        m: &Metrics,
+        rect: Bounds<Pixels>,
+        (pos, painted): (olo_kit::Point<Pixels>, PaintedRows),
+    ) -> Option<LinkPoint> {
+        let offset = term.grid().display_offset();
+        if painted.offset.is_some_and(|drawn| drawn != offset) {
+            return None;
         }
-        self.hover.as_ref().map(|h| h.cells.clone()) != before
+        let size = Size { cols: term.columns(), rows: term.screen_lines() };
+        let pos = painted.unshift(pos);
+        let (mut at, _) = cell_at(pos, rect, m, size, offset);
+        if painted.shift != 0.0 {
+            // Keep the signed row for the exposed history line and the blank
+            // space at either end of an elastic scroll.
+            let row = ((f32::from(pos.y - rect.top()) - PAD.1) / m.cell.1).floor() as i32;
+            let line = row - offset as i32;
+            if row < -i32::from(painted.extra_top) || row >= size.rows as i32 || line < -(term.grid().history_size() as i32) {
+                return None;
+            }
+            at.line = Line(line);
+        }
+        Some(LinkPoint { at, generation: s.shared.link_generation.load(Ordering::Relaxed), offset })
+    }
+
+    fn link_is_current(s: &Session, point: LinkPoint) -> bool {
+        let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        term.is_some_and(|term| point.generation == s.shared.link_generation.load(Ordering::Relaxed) && point.offset == term.grid().display_offset())
+    }
+
+    /// The link under the pointer while ⌘ is held.
+    pub(crate) fn hover_at(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: (olo_kit::Point<Pixels>, PaintedRows), command: bool) -> bool {
+        if !command || self.selecting || !rect.contains(&pos.0) {
+            return self.clear_hover();
+        }
+        let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        let Some(term) = term else { return false };
+        let Some(point) = Self::link_point(s, &term, m, rect, pos) else { return self.clear_hover() };
+        if self.hover.as_ref().is_some_and(|h| h.point == point) {
+            return false;
+        }
+        self.queued_hover = None;
+        let hover = match find_link(&term, point) {
+            LinkAt::Ready(hover) => hover,
+            LinkAt::Bare(paths) => {
+                if !self.probing_link.is_some_and(|(_, active)| active == point) {
+                    self.queued_hover = Some(paths);
+                }
+                Hover::none(point)
+            }
+        };
+        let before = self.hover.as_ref().and_then(|h| h.visible_cells(point.generation, point.offset));
+        let redraw = hover.visible_cells(point.generation, point.offset) != before;
+        self.hover = Some(hover);
+        redraw
+    }
+
+    /// At most one lookup for a tab can be on a worker. A press goes before
+    /// a queued hover, and pointer moves replace that hover.
+    pub(crate) fn next_link_lookup(&mut self, s: &Session) -> Option<PathLookup> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        if self.probing_link.is_some() {
+            return None;
+        }
+        let generation = s.shared.link_generation.load(Ordering::Relaxed);
+        if self.link_press.as_ref().is_some_and(|p| p.point.generation != generation) {
+            self.link_press = None;
+        }
+        let paths = self.link_press.as_mut().and_then(|press| press.queued.take()).or_else(|| self.queued_hover.take().filter(|p| p.point.generation == generation))?;
+        if self.queued_hover.as_ref().is_some_and(|p| p.point == paths.point) {
+            self.queued_hover = None;
+        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.probing_link = Some((id, paths.point));
+        Some(PathLookup { id, paths })
+    }
+
+    pub(crate) fn link_resolved(&mut self, s: &Session, result: ResolvedPath) -> Option<links::Target> {
+        let point = result.hover.point;
+        if self.probing_link != Some((result.id, point)) {
+            return None;
+        }
+        self.probing_link = None;
+        if self.link_press.as_ref().is_some_and(|press| press.point == point && press.queued.is_some()) {
+            return None;
+        }
+        let current = Self::link_is_current(s, point);
+        let target = result.hover.target.clone();
+        if self.hover.as_ref().is_some_and(|h| h.point == point) {
+            self.hover = current.then_some(result.hover);
+        }
+        if self.link_press.as_ref().is_none_or(|press| press.point != point) {
+            return None;
+        }
+        let press = self.link_press.take()?;
+        if !current || target.is_some() {
+            return current.then_some(target).flatten();
+        }
+
+        // A missing file leaves the original press with the terminal. Catch
+        // up a drag or release that arrived during the lookup.
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        let button = olo_kit::MouseButton::Left;
+        let mods = Mods { command: false, ..press.mods };
+        self.press(s, (&press.metrics, press.rect, (press.position, PaintedRows::default())), button, press.count, mods, &mut out);
+        if let Some((pos, mods)) = press.moved {
+            self.moved(s, &press.metrics, press.rect, pos, true, mods);
+        }
+        if let Some((pos, mods)) = press.released {
+            self.up(s, &press.metrics, press.rect, pos, button, mods);
+        }
+        None
     }
 
     /// A scroll over the screen (`dy` points, up positive; from `kind`,
@@ -1371,26 +1748,19 @@ impl Mouse {
     /// the mouse, or on the alternate screen, gets it a line at a time).
     #[allow(clippy::too_many_arguments)]
     pub fn wheel(&mut self, s: &Session, pane: &Pane, m: &Metrics, rect: Bounds<Pixels>, pos: olo_kit::Point<Pixels>, dy: f32, (kind, phase): (olo_kit::ScrollKind, olo_kit::TouchPhase), mods: Mods) {
-        let (mode, offset) = {
-            let t = s.term.lock();
-            (*t.mode(), t.grid().display_offset())
-        };
+        let mut term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        let mode = term.as_ref().map_or_else(|| s.shared.mode(), |t| *t.mode());
         let reporting = mode.intersects(TermMode::MOUSE_MODE) && !mods.shift;
         if !reporting && !mode.contains(TermMode::ALT_SCREEN) {
-            let mut t = s.term.lock();
-            let history = t.grid().history_size();
-            let ch = m.cell.1;
-            let mut sm = pane.smooth.borrow_mut();
-            let (mut at, max) = sm.sync(offset, history, t.screen_lines() as f32 * ch, ch);
-            sm.elastic.scroll(&mut at, point(px(0.0), px(dy)), kind, phase);
-            sm.pos = (f32::from(at.y) + max).clamp(0.0, max);
-            let rows = ((sm.pos / ch).floor() as usize).min(history);
-            if rows != offset {
-                t.scroll_display(Scroll::Delta(rows as i32 - offset as i32));
+            if s.scroll_wheel(term.as_deref_mut(), WheelScroll { dy, ch: m.cell.1, kind, phase }) {
+                self.cancel_link_press();
+                self.clear_hover();
             }
-            sm.rows = rows;
             return;
         }
+        let painted = pane.rows_drawn.get();
+        let (size, offset) = term.as_ref().map_or_else(|| (painted.size.unwrap_or(s.size), painted.offset.unwrap_or(0)), |t| viewport(t));
+        drop(term);
         let lines = dy / m.cell.1;
         self.scroll += lines;
         let n = self.scroll.trunc() as i32;
@@ -1399,7 +1769,7 @@ impl Mouse {
             return;
         }
         if reporting {
-            let (pt, _) = cell_at(pos, rect, m, s.size, offset);
+            let (pt, _) = cell_at(pos, rect, m, size, offset);
             for _ in 0..n.unsigned_abs() {
                 report(s, if n > 0 { 64 } else { 65 }, pt, offset, true, mods);
             }
@@ -1411,24 +1781,53 @@ impl Mouse {
     }
 
     /// A button went down on the screen.
-    pub fn down(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: olo_kit::Point<Pixels>, button: olo_kit::MouseButton, count: usize, mods: Mods, out: &mut Output) {
-        let (mode, offset) = {
-            let t = s.term.lock();
-            (*t.mode(), t.grid().display_offset())
-        };
-        let (point, side) = cell_at(pos, rect, m, s.size, offset);
-        // ⌘-click on a link opens it, even in a program that takes the mouse.
-        if button == olo_kit::MouseButton::Left
-            && mods.command
-            && let Some(target) = self.hover.as_ref().and_then(|h| h.target.clone())
-        {
-            out.open = Some(target);
-            self.last_cell = Some(point);
+    pub(crate) fn down(&mut self, s: &Session, hit: (&Metrics, Bounds<Pixels>, (olo_kit::Point<Pixels>, PaintedRows)), button: olo_kit::MouseButton, count: usize, mods: Mods, out: &mut Output) {
+        self.cancel_link_press();
+        if !mods.command {
+            self.clear_hover();
+        }
+        self.press(s, hit, button, count, mods, out);
+    }
+
+    fn press(&mut self, s: &Session, (m, rect, raw): (&Metrics, Bounds<Pixels>, (olo_kit::Point<Pixels>, PaintedRows)), button: olo_kit::MouseButton, count: usize, mods: Mods, out: &mut Output) {
+        let opening = button == olo_kit::MouseButton::Left && mods.command && rect.contains(&raw.0);
+        let pos = raw.1.unshift(raw.0);
+        let mut term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        if let Some(t) = term.as_mut() {
+            s.drain_grid_edits(t);
+        } else if opening {
             return;
         }
+        let mode = term.as_ref().map_or_else(|| s.shared.mode(), |t| *t.mode());
+        let (size, offset) = term.as_ref().map_or_else(|| (raw.1.size.unwrap_or(s.size), raw.1.offset.unwrap_or(0)), |t| viewport(t));
+        let link = term.as_ref().filter(|_| opening).and_then(|t| Self::link_point(s, t, m, rect, raw).map(|point| find_link(t, point)));
+        let (point, side) = cell_at(pos, rect, m, size, offset);
+        // ⌘-click on a link opens it, even in a program that takes the mouse.
+        match link {
+            Some(LinkAt::Ready(hover)) => {
+                out.open = hover.target.clone();
+                self.queued_hover = None;
+                self.hover = Some(hover);
+                if out.open.is_some() {
+                    self.last_cell = Some(point);
+                    return;
+                }
+            }
+            Some(LinkAt::Bare(paths)) => {
+                let point = paths.point;
+                self.hover = Some(Hover::none(point));
+                self.queued_hover = None;
+                self.link_press = Some(LinkPress { point, queued: Some(paths), metrics: *m, rect, position: pos, count, mods, moved: None, released: None });
+                return;
+            }
+            None => {}
+        }
         if mode.intersects(TermMode::MOUSE_MODE) && !mods.shift {
-            if let Some(b) = button_code(button) {
-                self.reporting = Some(b);
+            drop(term);
+            if let Some(b) = button_code(button)
+                && !self.reporting.iter().any(|&(held, _, _)| b == held)
+            {
+                self.reporting.push((b, point, offset));
                 report(s, b, point, offset, true, mods);
             }
             self.last_cell = Some(point);
@@ -1439,6 +1838,7 @@ impl Mouse {
             olo_kit::MouseButton::Middle => out.paste = true,
             olo_kit::MouseButton::Right => out.context_menu = Some(pos),
             olo_kit::MouseButton::Left => {
+                let Some(mut t) = term else { return };
                 // Selection: drag for characters, double-click words,
                 // triple-click lines; Shift extends.
                 let now = std::time::Instant::now();
@@ -1447,7 +1847,6 @@ impl Mouse {
                     _ => count.clamp(1, 3) as u8,
                 };
                 self.last_click = Some((now, point, count));
-                let mut t = s.term.lock();
                 if mods.shift && t.selection.is_some() {
                     if let Some(sel) = t.selection.as_mut() {
                         sel.update(point, side);
@@ -1475,16 +1874,27 @@ impl Mouse {
     /// Returns the lines to scroll while a selection is dragged past an
     /// edge (the caller keeps scrolling while it's held there).
     pub fn moved(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: olo_kit::Point<Pixels>, held: bool, mods: Mods) -> bool {
-        let (mode, offset) = {
-            let t = s.term.lock();
-            (*t.mode(), t.grid().display_offset())
-        };
-        let (point, side) = cell_at(pos, rect, m, s.size, offset);
+        if held && let Some(press) = self.link_press.as_mut().filter(|press| press.released.is_none()) {
+            press.moved = Some((pos, mods));
+            return false;
+        }
+        let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        let Some(mut term) = term else { return false };
+        if self.selecting && held {
+            s.drain_grid_edits(&mut term);
+        }
+        let mode = *term.mode();
+        let (size, offset) = viewport(&term);
+        let (point, side) = cell_at(pos, rect, m, size, offset);
         if mode.intersects(TermMode::MOUSE_MODE) && !mods.shift {
+            drop(term);
             if self.last_cell != Some(point) {
-                if let Some(b) = self.reporting.filter(|_| mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)) {
-                    report(s, 32 + b, point, offset, true, mods);
-                } else if self.reporting.is_none() && mode.contains(TermMode::MOUSE_MOTION) && rect.contains(&pos) {
+                if let Some(reported) = self.reporting.last_mut() {
+                    if mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) {
+                        report(s, 32 + reported.0, point, offset, true, mods);
+                        *reported = (reported.0, point, offset);
+                    }
+                } else if mode.contains(TermMode::MOUSE_MOTION) && rect.contains(&pos) {
                     report(s, 35, point, offset, true, mods);
                 }
             }
@@ -1495,8 +1905,7 @@ impl Mouse {
         if !(self.selecting && held) {
             return false;
         }
-        let mut t = s.term.lock();
-        if let Some(sel) = t.selection.as_mut() {
+        if let Some(sel) = term.selection.as_mut() {
             sel.update(point, side);
         }
         // Past the top or bottom: a line scrolled.
@@ -1508,27 +1917,33 @@ impl Mouse {
             0
         };
         if past != 0 {
-            t.scroll_display(Scroll::Delta(past));
+            s.shared.scroll_display(&mut term, Scroll::Delta(past));
         }
         true
     }
 
     /// A button went up.
     pub fn up(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: olo_kit::Point<Pixels>, button: olo_kit::MouseButton, mods: Mods) {
-        let offset = s.term.lock().grid().display_offset();
-        let (point, _) = cell_at(pos, rect, m, s.size, offset);
-        if let Some(b) = self.reporting.filter(|&b| Some(b) == button_code(button)) {
-            self.reporting = None;
+        if button == olo_kit::MouseButton::Left
+            && let Some(press) = self.link_press.as_mut()
+        {
+            press.released = Some((pos, mods));
+            return;
+        }
+        if let Some(i) = self.reporting.iter().position(|&(b, _, _)| Some(b) == button_code(button)) {
+            let (b, last_point, last_offset) = self.reporting.remove(i);
+            let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+            let (point, offset) = term.map_or((last_point, last_offset), |term| {
+                let (size, offset) = viewport(&term);
+                (cell_at(pos, rect, m, size, offset).0, offset)
+            });
             report(s, b, point, offset, false, mods);
             return;
         }
         if button == olo_kit::MouseButton::Left && self.selecting {
             self.selecting = false;
-            let mut t = s.term.lock();
             // A plain click (no drag) clears the selection.
-            if t.selection.as_ref().is_some_and(|sel| sel.is_empty()) {
-                t.selection = None;
-            }
+            s.finish_selection();
         }
     }
 }
@@ -1546,6 +1961,995 @@ fn draws_nothing(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{path::Path, sync::mpsc, time::Duration};
+
+    use crate::{
+        Tab, TermWin, Terminal, Win,
+        client::Link,
+        session::{Message, Start, TermEvent},
+        ui::{Cx, WindowId},
+        undo::TabStep,
+    };
+
+    fn mouse_link_session() -> (Session, Link, mpsc::Receiver<()>) {
+        let link = Link::test_offline();
+        let (session, drawn) = mouse_link_session_on(&link);
+        (session, link, drawn)
+    }
+
+    fn mouse_link_session_on(link: &Link) -> (Session, mpsc::Receiver<()>) {
+        let (wake, drawn) = mpsc::channel();
+        let proxy = olo_kit_base::Proxy::new(move |message| {
+            if matches!(message.downcast::<Message>().as_deref(), Ok(Message(_, TermEvent::Wakeup))) {
+                let _ = wake.send(());
+            }
+        });
+        let session = Session::start(proxy, link, Size { cols: 80, rows: 4 }, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        (session, drawn)
+    }
+
+    fn print_link_row(session: &Session, link: &Link, drawn: &mpsc::Receiver<()>, text: &str) {
+        link.test_output(session.id, &format!("\x1b[H\x1b[2K{text}"));
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        session.woke();
+    }
+
+    fn mouse_link_point() -> (Metrics, Bounds<Pixels>, olo_kit::Point<Pixels>) {
+        let metrics = Metrics { size: 14.0, cell: (8.0, 16.0), advance: 8.0, baseline: 13.0, row: 16.0, scale: 1.0 };
+        let bounds = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(700.0), px(80.0)) };
+        (metrics, bounds, point(px(PAD.0 + 14.0), px(PAD.1 + 3.0)))
+    }
+
+    fn scroll_position(s: &Session) -> (f32, usize) {
+        let term = s.term.lock();
+        (s.source().smooth(&term).pos, term.grid().display_offset())
+    }
+
+    #[test]
+    fn terminal_metrics_rebase_fractional_scroll_at_the_same_offset() {
+        let mut smooth = Smooth::default();
+        smooth.sync(500, 700, 160.0, 16.0);
+        smooth.pos += 8.0;
+        smooth.sync(500, 700, 180.0, 18.0);
+        assert_eq!(smooth.pos, 9009.0);
+        smooth.sync(500, 700, 180.0, 18.0);
+        assert_eq!(smooth.pos, 9009.0);
+        smooth.sync(499, 700, 200.0, 20.0);
+        assert_eq!(smooth.pos, 9980.0);
+        let (mut at, _) = smooth.sync(700, 700, 200.0, 20.0);
+        smooth.elastic.scroll(&mut at, point(px(0.0), px(10.0)), olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved);
+        assert!(smooth.elastic.stretched());
+        smooth.sync(700, 700, 200.0, 24.0);
+        assert_eq!(smooth.pos, 16800.0);
+        assert!(!smooth.elastic.stretched());
+    }
+
+    #[test]
+    fn terminal_metrics_link_uses_the_panes_painted_scale() {
+        let (session, link, drawn) = mouse_link_session();
+        let (latest, bounds, base) = mouse_link_point();
+        let other = Pane::default();
+        other.painted_metrics.set(Some(latest));
+        let mut painted = latest;
+        painted.cell.1 = 16.5;
+        painted.scale = 2.0;
+        let pane = Pane::default();
+        pane.painted_metrics.set(Some(painted));
+        assert_ne!(pane.input_metrics().unwrap().cell, other.input_metrics().unwrap().cell);
+        let metrics = pane.input_metrics().unwrap();
+        print_link_row(&session, &link, &drawn, "https://example.org/first\r\nhttps://example.org/second");
+        let pos = point(base.x, px(PAD.1 + 16.25));
+        let shown = PaintedRows { offset: Some(0), ..PaintedRows::default() };
+        let mut mouse = Mouse::default();
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        mouse.hover_at(&session, &metrics, bounds, (pos, shown), true);
+        mouse.down(&session, (&metrics, bounds, (pos, shown)), olo_kit::MouseButton::Left, 1, Mods { command: true, ..Mods::default() }, &mut out);
+        let expected = Some(links::Target::Url("https://example.org/first".into()));
+        assert_eq!((mouse.hover.and_then(|hover| hover.target), out.open), (expected.clone(), expected));
+    }
+
+    #[test]
+    fn terminal_link_hit_test_follows_the_rows_drawn_during_smooth_scroll() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let links = ["https://example.org/history", "https://example.org/first", "https://example.org/second", "https://example.org/third", "https://example.org/last"];
+        print_link_row(&session, &link, &drawn, &links.join("\r\n"));
+        assert_eq!(session.term.lock().grid().history_size(), 1);
+        let mut hits = Vec::new();
+        for (offset, shift, y, expected) in
+            [(0, 10.0, 3.0, Some(links[0])), (0, 10.0, 8.0, Some(links[0])), (0, 10.0, 13.0, Some(links[1])), (0, -10.0, 11.0, Some(links[2])), (0, -10.0, 59.0, None), (1, 10.0, 8.0, None)]
+        {
+            let mut term = session.term.lock();
+            let old = term.grid().display_offset();
+            session.shared.scroll_display(&mut term, Scroll::Delta(offset - old as i32));
+            drop(term);
+            let expected = expected.map(|url| links::Target::Url(url.into()));
+            let mut mouse = Mouse::default();
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            let command = Mods { command: true, ..Mods::default() };
+            let pos = point(position.x, px(PAD.1 + y));
+            let painted = PaintedRows { shift, extra_top: shift > 0.0 && offset == 0, offset: Some(offset as usize), ..PaintedRows::default() };
+            mouse.hover_at(&session, &metrics, bounds, (pos, painted), true);
+            let hovered = mouse.hover.as_ref().and_then(|h| h.target.clone());
+            mouse.down(&session, (&metrics, bounds, (pos, painted)), olo_kit::MouseButton::Left, 1, command, &mut out);
+            if hovered != expected || out.open != expected {
+                hits.push((offset, shift, y, expected, hovered, out.open));
+            }
+        }
+        assert!(hits.is_empty(), "the hit test disagreed with the painted rows: {hits:?}");
+    }
+
+    #[test]
+    fn terminal_link_refuses_a_mismatched_painted_scroll_offset() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let position = point(position.x, px(PAD.1 + 8.0));
+        let shown = links::Target::Url("https://example.org/shown".into());
+        print_link_row(&session, &link, &drawn, "https://example.org/older\r\nhttps://example.org/shown\r\nhttps://example.org/live\r\n\r\n\r\nlast");
+        assert_eq!(session.term.lock().grid().history_size(), 2);
+        let pane = Pane::default();
+        let mut wheel = Mouse::default();
+        let scroll = (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved);
+        let command = Mods { command: true, ..Mods::default() };
+        let hit = |painted| {
+            let mut mouse = Mouse::default();
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            mouse.hover_at(&session, &metrics, bounds, (position, painted), true);
+            let hover = mouse.hover.as_ref().and_then(|hover| hover.target.clone());
+            mouse.down(&session, (&metrics, bounds, (position, painted)), olo_kit::MouseButton::Left, 1, command, &mut out);
+            (hover, out.open)
+        };
+
+        let unshifted = PaintedRows { offset: Some(0), ..PaintedRows::default() };
+        wheel.wheel(&session, &pane, &metrics, bounds, position, 12.0, scroll, Mods::default());
+        assert_eq!(scroll_position(&session), (12.0, 0));
+        let painted = PaintedRows { shift: 12.0, extra_top: true, offset: Some(0), ..PaintedRows::default() };
+        assert_eq!(hit(painted), (Some(shown.clone()), Some(shown.clone())));
+
+        wheel.wheel(&session, &pane, &metrics, bounds, position, 6.0, scroll, Mods::default());
+        assert_eq!(scroll_position(&session), (18.0, 1));
+        let stale = [hit(painted), hit(unshifted)];
+        assert_eq!(stale, [(None, None), (None, None)], "mixed painted and live offsets opened a link");
+        let repainted = PaintedRows { shift: 2.0, extra_top: true, offset: Some(1), ..PaintedRows::default() };
+        assert_eq!(hit(repainted), (Some(shown.clone()), Some(shown)));
+    }
+
+    fn during_locked_reflow<T: Send>(s: &mut Session, drawn: &mpsc::Receiver<()>, action: impl FnOnce(&Session) -> T + Send) -> (bool, T) {
+        let grid = s.term.clone();
+        let held = grid.lock();
+        s.resize(Size { cols: 72, rows: 3 }, (8, 16));
+        assert!(s.reflowing());
+        let s = &*s;
+        let result = std::thread::scope(|scope| {
+            let (started, starting) = mpsc::channel();
+            let (done, finished) = mpsc::channel();
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                done.send(action(s)).unwrap();
+            });
+            starting.recv_timeout(Duration::from_secs(5)).unwrap();
+            let early = finished.recv_timeout(Duration::from_millis(400)).ok();
+            drop(held);
+            let completed_before_release = early.is_some();
+            (completed_before_release, early.unwrap_or_else(|| finished.recv_timeout(Duration::from_secs(5)).unwrap()))
+        });
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        s.woke();
+        assert!(!s.reflowing());
+        result
+    }
+
+    #[test]
+    fn terminal_fix1_local_wheel_during_reflow_keeps_fraction_and_order() {
+        let controls = [false, true].map(|keyboard_scroll| {
+            let (mut session, link, drawn) = mouse_link_session();
+            let (metrics, bounds, pos) = mouse_link_point();
+            print_link_row(&session, &link, &drawn, "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8");
+            let (early, ()) = during_locked_reflow(&mut session, &drawn, move |s| {
+                let pane = Pane::default();
+                let mut mouse = Mouse::default();
+                let step = (olo_kit::ScrollKind::Wheel, olo_kit::TouchPhase::Moved);
+                mouse.wheel(s, &pane, &metrics, bounds, pos, 16.0, step, Mods::default());
+                if keyboard_scroll {
+                    assert!(key(s, Key { name: "end", shift: true, ctrl: false, alt: false }, true, false));
+                    let fingers = (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved);
+                    mouse.wheel(s, &pane, &metrics, bounds, pos, 10.0, fingers, Mods::default());
+                    mouse.wheel(s, &pane, &metrics, bounds, pos, 14.0, fingers, Mods::default());
+                }
+            });
+            assert!(early, "local wheel input waited for the grid");
+            let (position, offset) = scroll_position(&session);
+            (offset, position - offset as f32 * metrics.cell.1)
+        });
+        assert_eq!(controls, [(1, 0.0), (1, 8.0)], "reflow lost or reordered local scroll input");
+    }
+
+    #[test]
+    fn terminal_metrics_pty_keys_text_and_paste_during_reflow() {
+        let (link, input) = Link::test_recording();
+        let (mut session, drawn) = mouse_link_session_on(&link);
+        print_link_row(&session, &link, &drawn, "\x1b[?2004h\x1b[?1004h\x1b[>3u1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        let (early, bytes) = during_locked_reflow(&mut session, &drawn, move |s| {
+            let k = Key { name: "c", ctrl: true, alt: false, shift: false };
+            assert!(key(s, k, true, false));
+            assert!(key(s, k, true, true));
+            assert!(key(s, k, false, false));
+            s.report_focus(false);
+            text(s, "猫");
+            paste(s, "x\ny");
+            s.report_focus(true);
+            assert!(key(s, Key { name: "home", ctrl: false, alt: false, shift: true }, true, false));
+            input.drain()
+        });
+        assert!(early, "key, IME text, paste or keyboard scroll waited for reflow");
+        assert_eq!(bytes, "\x1b[99;5u\x1b[99;5:2u\x1b[99;5:3u\x1b[O猫\x1b[200~x\ny\x1b[201~\x1b[I".as_bytes());
+        let term = session.term.lock();
+        assert!(term.is_focused);
+        assert!(term.grid().history_size() > 0);
+        assert_eq!(term.grid().display_offset(), term.grid().history_size());
+    }
+
+    #[test]
+    fn terminal_metrics_pty_mouse_buttons_and_wheel_during_reflow() {
+        let (link, input) = Link::test_recording();
+        let (mut session, drawn) = mouse_link_session_on(&link);
+        print_link_row(&session, &link, &drawn, "\x1b[?1002h\x1b[?1006h");
+        let (metrics, bounds, position) = mouse_link_point();
+        let hit = (&metrics, bounds, (position, PaintedRows { offset: Some(0), ..PaintedRows::default() }));
+        let (left, right) = (olo_kit::MouseButton::Left, olo_kit::MouseButton::Right);
+        let mods = Mods::default();
+        let mut mouse = Mouse::default();
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        mouse.down(&session, hit, left, 1, mods, &mut out);
+        let (early, (bytes, held)) = during_locked_reflow(&mut session, &drawn, move |s| {
+            mouse.down(s, hit, right, 1, mods, &mut out);
+            mouse.up(s, &metrics, bounds, position, right, mods);
+            mouse.up(s, &metrics, bounds, position, left, mods);
+            mouse.up(s, &metrics, bounds, position, left, mods);
+            mouse.wheel(s, &Pane::default(), &metrics, bounds, position, 16.0, (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved), mods);
+            (input.drain(), mouse.held())
+        });
+        assert!(early, "PTY mouse input waited for reflow");
+        assert_eq!(bytes, b"\x1b[<0;2;1M\x1b[<2;2;1M\x1b[<2;2;1m\x1b[<0;2;1m\x1b[<64;2;1M");
+        assert!(!held);
+    }
+
+    #[test]
+    fn terminal_metrics_selection_release_during_reflow() {
+        let (mut session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let mods = Mods::default();
+        let mut mouse = Mouse::default();
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        let pane = Pane::default();
+        print_link_row(&session, &link, &drawn, "1\r\n2\r\n3\r\n4\r\n5");
+        mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), olo_kit::MouseButton::Left, 1, mods, &mut out);
+        assert!(session.term.lock().selection.as_ref().is_some_and(Selection::is_empty));
+        let (early, held) = during_locked_reflow(&mut session, &drawn, move |s| {
+            mouse.up(s, &metrics, bounds, position, olo_kit::MouseButton::Left, mods);
+            mouse.wheel(s, &pane, &metrics, bounds, position, 10.0, (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Ended), mods);
+            mouse.held()
+        });
+        assert!(early, "local selection release or wheel waited for the grid");
+        assert!(!held);
+        assert!(session.term.lock().selection.is_none());
+    }
+
+    #[test]
+    fn terminal_mouse_motion_returns_while_reflow_holds_the_grid() {
+        let (mut session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        print_link_row(&session, &link, &drawn, "https://example.org/a");
+        let (early, _) = during_locked_reflow(&mut session, &drawn, |s| {
+            let mut mouse = Mouse::default();
+            assert!(!mouse.hover_at(s, &metrics, bounds, (position, PaintedRows::default()), true));
+            mouse.moved(s, &metrics, bounds, position, false, Mods::default());
+        });
+        assert!(early, "mouse motion waited for the reflowing grid");
+    }
+
+    #[test]
+    fn terminal_unowned_mouse_up_returns_while_reflow_holds_the_grid() {
+        let (mut session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        print_link_row(&session, &link, &drawn, "scrollbar release");
+        let (early, _) = during_locked_reflow(&mut session, &drawn, |s| {
+            let mut mouse = Mouse::default();
+            assert!(!mouse.held());
+            mouse.up(s, &metrics, bounds, position, olo_kit::MouseButton::Left, Mods::default());
+        });
+        assert!(early, "an unowned mouse release waited for the reflowing grid");
+    }
+
+    #[test]
+    fn terminal_scrollbar_uses_its_own_pane_metrics_during_reflow() {
+        let (mut session, link, drawn) = mouse_link_session();
+        print_link_row(&session, &link, &drawn, "history\r\nfirst\r\nsecond\r\nthird\r\nlast");
+        let pane = Pane::default();
+        let before = pane.scrollbar_metrics(&session);
+        let (early, (cached, uncached, scrolled, pane)) = during_locked_reflow(&mut session, &drawn, move |s| {
+            let cached = pane.scrollbar_metrics(s);
+            let uncached = Pane::default().scrollbar_metrics(s);
+            let scrolled = scrollbar_scroll(&s.source(), 0.0);
+            (cached, uncached, scrolled, pane)
+        });
+        assert!(early, "scrollbar construction or input waited for the reflowing grid");
+        assert_eq!(cached, before);
+        assert!(uncached.is_none());
+        assert!(!scrolled);
+        assert_eq!(pane.scrollbar_metrics(&session).unwrap().1, 3.0);
+        assert!(scrollbar_scroll(&session.source(), 0.0));
+        assert_eq!(pane.scrollbar_metrics(&session).unwrap().0, 0.0);
+    }
+
+    #[test]
+    fn terminal_link_click_reads_the_cell_after_redraw() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let mods = Mods { command: true, ..Default::default() };
+        let mut found = Vec::new();
+        for text in ["https://example.org/b", "plain text"] {
+            let mut mouse = Mouse::default();
+            print_link_row(&session, &link, &drawn, "https://example.org/a");
+            assert!(mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true));
+            print_link_row(&session, &link, &drawn, text);
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), olo_kit::MouseButton::Left, 1, mods, &mut out);
+            found.push(out.open);
+        }
+        assert_eq!(found, [Some(links::Target::Url("https://example.org/b".into())), None], "a press reused the link from before the redraw");
+    }
+
+    #[test]
+    fn terminal_replacing_a_hovered_link_with_the_same_span_requests_redraw() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let mut mouse = Mouse::default();
+        print_link_row(&session, &link, &drawn, "https://example.org/a");
+        assert!(mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true));
+        let before = mouse.hover.as_ref().unwrap().point;
+        print_link_row(&session, &link, &drawn, "https://example.org/b");
+        assert!(!Mouse::link_is_current(&session, before));
+        assert!(mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true), "a current replacement at the same span did not request a redraw");
+        print_link_row(&session, &link, &drawn, "plain text");
+        let generation = session.shared.link_generation.load(Ordering::Relaxed);
+        assert!(mouse.hover.as_ref().unwrap().visible_cells(generation, 0).is_none(), "plain text left a current underline and hand cursor");
+    }
+
+    #[test]
+    fn terminal_plain_press_clears_a_pending_path_hover() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let mut mouse = Mouse::default();
+        print_link_row(&session, &link, &drawn, "src/example.rs");
+        mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
+        let active = mouse.next_link_lookup(&session).unwrap();
+        let other = point(position.x + px(metrics.cell.0), position.y);
+        mouse.hover_at(&session, &metrics, bounds, (other, PaintedRows::default()), true);
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        mouse.down(&session, (&metrics, bounds, (other, PaintedRows::default())), olo_kit::MouseButton::Left, 1, Mods::default(), &mut out);
+        mouse.link_resolved(&session, active.resolve(|| Some("/work".into()), |_| true));
+        assert!(mouse.next_link_lookup(&session).is_none(), "a plain press left a hover probe queued");
+        assert!(mouse.hover.is_none(), "a late file lookup restored Command-hover after a plain press");
+    }
+
+    #[test]
+    fn terminal_link_actions_wait_for_a_busy_grid_outside_reflow() {
+        let text = "https://example.org/a";
+        let (session, link, drawn) = mouse_link_session();
+        print_link_row(&session, &link, &drawn, text);
+        assert!(!session.reflowing());
+        let (metrics, bounds, position) = mouse_link_point();
+        let point = Mouse::link_point(&session, &session.term.lock(), &metrics, bounds, (position, PaintedRows::default())).unwrap();
+        let (target, current) = std::thread::scope(|scope| {
+            let guard = session.term.lock();
+            let (starting, ready) = mpsc::channel();
+            let validate = starting.clone();
+            let (clicked, click) = mpsc::channel();
+            let (checked, check) = mpsc::channel();
+            let session = &session;
+            scope.spawn(move || {
+                starting.send(()).unwrap();
+                let mut mouse = Mouse::default();
+                let mut out = Output { paste: false, context_menu: None, open: None };
+                mouse.down(session, (&metrics, bounds, (position, PaintedRows::default())), olo_kit::MouseButton::Left, 1, Mods { command: true, ..Default::default() }, &mut out);
+                clicked.send(out.open).unwrap();
+            });
+            scope.spawn(move || {
+                validate.send(()).unwrap();
+                checked.send(Mouse::link_is_current(session, point)).unwrap();
+            });
+            let wait = Duration::from_secs(5);
+            ready.recv_timeout(wait).unwrap();
+            ready.recv_timeout(wait).unwrap();
+            let early_click = click.recv_timeout(Duration::from_millis(250)).ok();
+            let early_check = check.recv_timeout(Duration::from_millis(250)).ok();
+            drop(guard);
+            (early_click.unwrap_or_else(|| click.recv_timeout(wait).unwrap()), early_check.unwrap_or_else(|| check.recv_timeout(wait).unwrap()))
+        });
+        assert_eq!((target, current), (Some(links::Target::Url(text.into())), true), "the busy grid discarded a Command-click or a current link result");
+    }
+
+    #[test]
+    fn terminal_clear_history_invalidates_link_points_at_offset_zero() {
+        let (session, link, drawn) = mouse_link_session();
+        print_link_row(&session, &link, &drawn, "\r\n\r\n\r\n\r\n\x1b[Hsrc/example.rs");
+        let (metrics, bounds, position) = mouse_link_point();
+        let point = {
+            let term = session.term.lock();
+            assert!(term.grid().history_size() > 0);
+            assert_eq!(term.grid().display_offset(), 0);
+            Mouse::link_point(&session, &term, &metrics, bounds, (position, PaintedRows::default())).unwrap()
+        };
+        assert!(Mouse::link_is_current(&session, point));
+        session.clear_history();
+        assert_eq!(session.term.lock().grid().display_offset(), 0);
+        assert!(!Mouse::link_is_current(&session, point), "clearing history left the old link point current");
+    }
+
+    #[test]
+    fn terminal_path_hover_does_not_wait_for_a_directory_probe() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        print_link_row(&session, &link, &drawn, "src/example.rs");
+        let mut mouse = Mouse::default();
+        mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
+        let lookup = mouse.next_link_lookup(&session).unwrap();
+        let (started, probe) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            lookup.resolve(
+                || {
+                    started.send(()).unwrap();
+                    released.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Some("/work".into())
+                },
+                |_| true,
+            )
+        });
+        probe.recv_timeout(Duration::from_secs(5)).unwrap();
+        print_link_row(&session, &link, &drawn, "src/replacement.rs");
+        mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
+        assert!(mouse.next_link_lookup(&session).is_none(), "started another probe while the first was blocked");
+        release.send(()).unwrap();
+        assert!(mouse.link_resolved(&session, handle.join().unwrap()).is_none());
+        assert!(mouse.hover.as_ref().unwrap().target.is_none(), "an obsolete probe replaced the hover");
+        let latest = mouse.next_link_lookup(&session).unwrap().resolve(|| Some("/work".into()), |_| true);
+        mouse.link_resolved(&session, latest);
+        assert_eq!(mouse.hover.unwrap().target, Some(links::Target::Path("/work/src/replacement.rs".into(), None)));
+    }
+
+    #[test]
+    fn terminal_delayed_path_click_matches_the_press_and_visible_grid() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let command = Mods { command: true, ..Default::default() };
+        let left = olo_kit::MouseButton::Left;
+        let mut mouse = Mouse::default();
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        print_link_row(&session, &link, &drawn, "\r\n\r\n\r\n\r\n\x1b[Hsrc/example.rs");
+        for invalidated in ["redraw", "scroll", "scroll round trip", "new press", "none"] {
+            print_link_row(&session, &link, &drawn, "src/example.rs");
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
+            let lookup = mouse.next_link_lookup(&session).unwrap();
+            mouse.up(&session, &metrics, bounds, position, left, command);
+            match invalidated {
+                "redraw" => print_link_row(&session, &link, &drawn, "src/different.rs"),
+                "scroll" | "scroll round trip" => {
+                    let mut term = session.term.lock();
+                    session.shared.scroll_display(&mut term, Scroll::Delta(1));
+                    assert!(term.grid().display_offset() > 0);
+                    if invalidated == "scroll round trip" {
+                        session.shared.scroll_display(&mut term, Scroll::Bottom);
+                    }
+                }
+                "new press" => mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, Mods::default(), &mut out),
+                _ => {}
+            }
+            assert!(out.open.is_none());
+            let resolved = lookup.resolve(|| Some("/work".into()), |_| true);
+            let expected = (invalidated == "none").then(|| links::Target::Path("/work/src/example.rs".into(), None));
+            assert_eq!(mouse.link_resolved(&session, resolved), expected, "{invalidated}");
+            session.shared.scroll_display(&mut session.term.lock(), Scroll::Bottom);
+        }
+    }
+
+    #[test]
+    fn terminal_second_press_on_the_same_file_uses_its_own_lookup() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let command = Mods { command: true, ..Default::default() };
+        let left = olo_kit::MouseButton::Left;
+        let mut mouse = Mouse::default();
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        print_link_row(&session, &link, &drawn, "src/example.rs");
+        mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
+        let first = mouse.next_link_lookup(&session).unwrap();
+        mouse.up(&session, &metrics, bounds, position, left, command);
+        mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
+        mouse.up(&session, &metrics, bounds, position, left, command);
+        assert!(mouse.next_link_lookup(&session).is_none());
+        let earlier = first.resolve(|| Some("/earlier".into()), |_| true);
+        assert!(mouse.link_resolved(&session, earlier).is_none(), "a second press on the same cell opened the first lookup's file");
+        let later = mouse.next_link_lookup(&session).unwrap().resolve(|| Some("/later".into()), |_| true);
+        assert_eq!(mouse.link_resolved(&session, later), Some(links::Target::Path("/later/src/example.rs".into(), None)));
+    }
+
+    #[test]
+    fn terminal_delayed_path_click_is_cancelled_on_tab_selection() {
+        let (metrics, bounds, position) = mouse_link_point();
+        let command = Mods { command: true, ..Default::default() };
+        let left = olo_kit::MouseButton::Left;
+        for (tiled, exists) in [(true, true), (false, true), (true, false), (false, false)] {
+            let (a, link, drawn) = mouse_link_session();
+            let (b, _, _) = mouse_link_session();
+            print_link_row(&a, &link, &drawn, "src/example.rs");
+            let mut window = crate::TermWin::new(vec![crate::Tab::new(a), crate::Tab::new(b)], 0, None, Vec::new());
+            window.tiled = tiled;
+            let tab = &mut window.tabs[0];
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            tab.mouse.down(&tab.session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
+            let lookup = tab.mouse.next_link_lookup(&tab.session).unwrap();
+            tab.mouse.up(&tab.session, &metrics, bounds, position, left, command);
+            window.select(1);
+            assert_eq!(window.drawn(0), tiled);
+            if !tiled {
+                window.select(0);
+            }
+            assert!(window.drawn(0));
+            let tab = &mut window.tabs[0];
+            let resolved = lookup.resolve(|| Some("/work".into()), |_| exists);
+            assert!(tab.mouse.link_resolved(&tab.session, resolved).is_none(), "a delayed path opened after a tab switch (tiled: {tiled})");
+            assert!(tab.mouse.last_click.is_none(), "a missed lookup replayed a click after a tab switch (tiled: {tiled})");
+        }
+    }
+
+    fn terminal_for_undo(link: Link) -> Terminal {
+        Terminal {
+            link,
+            windows: Default::default(),
+            link_press_shell: None,
+            history: Default::default(),
+            closing_as: Default::default(),
+            detaching_as: None,
+            settings: Default::default(),
+            font: Fonts::default(),
+            metrics: None,
+            look: olo_kit::theme::palette(),
+            search: Default::default(),
+            respawn: false,
+            front: None,
+            saved_groups: Default::default(),
+            agents: crate::agent::Watcher::test_offline(),
+            git: crate::git::Watcher::test_offline(),
+            worktrees: Default::default(),
+            branches: Default::default(),
+            prs: Default::default(),
+            worktrees_at: Default::default(),
+            keep_going_says: String::new(),
+            tint_tabs: false,
+            look_chosen: None,
+            look_changes: 0,
+            look_waiting: None,
+            notifier: olo_kit_base::notify::Notifier::unconnected(),
+            waiting_said: Vec::new(),
+            waiting_made_of: 0,
+            notes: Default::default(),
+            remembered: None,
+            remembering: false,
+            retitling: false,
+            agent_context: None,
+            agent_snapshot: None,
+            sudo_approved: Default::default(),
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum UndoPathPress {
+        Close,
+        RejoinDestination,
+        RejoinSource,
+    }
+
+    fn undo_during_path_press(action: UndoPathPress, earlier: bool, exists: bool) -> (Option<links::Target>, bool) {
+        let (a, link, a_drawn) = mouse_link_session();
+        let (b, b_drawn) = mouse_link_session_on(&link);
+        let (a_shell, b_shell) = (a.id, b.id);
+        let (main, detached) = (WindowId(1), WindowId(2));
+        let press_moved_tab = matches!(action, UndoPathPress::RejoinSource);
+        let (pressed, press_window) = if press_moved_tab {
+            print_link_row(&b, &link, &b_drawn, "src/example.rs");
+            (b_shell, detached)
+        } else {
+            print_link_row(&a, &link, &a_drawn, "src/example.rs");
+            (a_shell, main)
+        };
+        let mut tabs = vec![Tab::new(a)];
+        if earlier {
+            tabs.insert(0, Tab::new(mouse_link_session_on(&link).0));
+        }
+        let mut terminal = terminal_for_undo(link);
+        let mut cx = Cx;
+        match action {
+            UndoPathPress::Close => {
+                tabs.insert(0, Tab::new(b));
+                let active = tabs.len() - 1;
+                terminal.windows.insert(main, Win::Term(Box::new(TermWin::new(tabs, active, None, Vec::new()))));
+                terminal.close_tab(&mut cx, main, b_shell);
+            }
+            UndoPathPress::RejoinDestination | UndoPathPress::RejoinSource => {
+                let active = tabs.len() - 1;
+                terminal.windows.insert(main, Win::Term(Box::new(TermWin::new(tabs, active, None, Vec::new()))));
+                terminal.windows.insert(detached, Win::Term(Box::new(TermWin::new(vec![Tab::new(b)], 0, None, Vec::new()))));
+                terminal.detached(TabStep::Detached { shell: b_shell, from: main, at: 0, group: None });
+            }
+        }
+        let Some(Win::Term(window)) = terminal.windows.get_mut(&press_window) else { panic!("missing original window") };
+        let tab = window.tab_mut();
+        assert_eq!(tab.session.id, pressed);
+        let (metrics, bounds, position) = mouse_link_point();
+        let command = Mods { command: true, ..Default::default() };
+        let left = olo_kit::MouseButton::Left;
+        let mut out = Output { paste: false, context_menu: None, open: None };
+        tab.mouse.down(&tab.session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
+        let lookup = tab.mouse.next_link_lookup(&tab.session).unwrap();
+        tab.mouse.up(&tab.session, &metrics, bounds, position, left, command);
+
+        terminal.undo_redo(&mut cx, false);
+        assert!(!terminal.windows.contains_key(&detached));
+        let Some(Win::Term(window)) = terminal.windows.get_mut(&main) else { panic!("missing Undo destination") };
+        assert_eq!(window.active, 0);
+        assert_ne!(window.tab().session.id, a_shell);
+        if !press_moved_tab {
+            let step = olo_kit::tab_step(&olo_kit::Keystroke::parse("ctrl-shift-tab").unwrap());
+            window.select((window.active as i32 + step).rem_euclid(window.tabs.len() as i32) as usize);
+        }
+        let tab = window.tab_mut();
+        assert_eq!(tab.session.id, pressed);
+        let resolved = lookup.resolve(|| Some("/work".into()), |_| exists);
+        (tab.mouse.link_resolved(&tab.session, resolved), tab.mouse.last_click.is_some())
+    }
+
+    #[test]
+    fn terminal_undo_close_tab_cancels_a_delayed_path_press() {
+        for earlier in [false, true] {
+            let results = [true, false].map(|exists| undo_during_path_press(UndoPathPress::Close, earlier, exists));
+            assert_eq!(results, [(None, false), (None, false)], "Undo Close Tab left a delayed path press active");
+        }
+    }
+
+    #[test]
+    fn terminal_undo_detach_cancels_the_destination_tabs_delayed_path_press() {
+        for earlier in [false, true] {
+            let results = [true, false].map(|exists| undo_during_path_press(UndoPathPress::RejoinDestination, earlier, exists));
+            assert_eq!(results, [(None, false), (None, false)], "Undo Detach left the destination tab's delayed path press active");
+        }
+    }
+
+    #[test]
+    fn terminal_undo_detach_cancels_the_moved_tabs_delayed_path_press() {
+        let results = [true, false].map(|exists| undo_during_path_press(UndoPathPress::RejoinSource, false, exists));
+        assert_eq!(results, [(None, false), (None, false)], "Undo Detach carried a delayed path press into the other window");
+    }
+
+    #[test]
+    fn terminal_missed_path_press_preserves_newer_hover() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let next_row = point(position.x, position.y + px(metrics.cell.1));
+        let command = Mods { command: true, ..Default::default() };
+        let left = olo_kit::MouseButton::Left;
+        let found = ["https://example.org/b", "src/other.rs"].map(|next| {
+            print_link_row(&session, &link, &drawn, &format!("src/missing.rs\r\n\x1b[2K{next}"));
+            let mut mouse = Mouse::default();
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
+            let miss = mouse.next_link_lookup(&session).unwrap().resolve(|| Some("/work".into()), |_| false);
+            mouse.up(&session, &metrics, bounds, position, left, command);
+            mouse.hover_at(&session, &metrics, bounds, (next_row, PaintedRows::default()), true);
+            assert!(mouse.link_resolved(&session, miss).is_none());
+            assert!(mouse.last_click.is_some(), "a miss stopped delivering the original press");
+            if let Some(probe) = mouse.next_link_lookup(&session) {
+                mouse.link_resolved(&session, probe.resolve(|| Some("/work".into()), |_| true));
+            }
+            mouse.hover.and_then(|hover| hover.target)
+        });
+        assert_eq!(
+            found,
+            [Some(links::Target::Url("https://example.org/b".into())), Some(links::Target::Path("/work/src/other.rs".into(), None))],
+            "a missed press cleared a newer URL hover or queued path hover"
+        );
+    }
+
+    #[test]
+    fn terminal_delayed_path_click_is_cancelled_by_subrow_scroll() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let command = Mods { command: true, ..Default::default() };
+        let left = olo_kit::MouseButton::Left;
+        print_link_row(&session, &link, &drawn, "\r\n\r\n\r\n\r\n\x1b[Hsrc/example.rs");
+        assert!(session.term.lock().grid().history_size() > 0);
+        let mut opened = Vec::new();
+        for round_trip in [false, true] {
+            session.scroll(Scroll::Bottom);
+            let mut mouse = Mouse::default();
+            let pane = Pane::default();
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
+            let lookup = mouse.next_link_lookup(&session).unwrap();
+            mouse.up(&session, &metrics, bounds, position, left, command);
+            let scroll = (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved);
+            mouse.wheel(&session, &pane, &metrics, bounds, position, 10.0, scroll, Mods::default());
+            assert_eq!(scroll_position(&session), (10.0, 0));
+            if round_trip {
+                mouse.wheel(&session, &pane, &metrics, bounds, position, -10.0, scroll, Mods::default());
+                assert_eq!(scroll_position(&session), (0.0, 0));
+            }
+            let resolved = lookup.resolve(|| Some("/work".into()), |_| true);
+            opened.push(mouse.link_resolved(&session, resolved));
+        }
+        assert_eq!(opened, [None, None], "a delayed path opened after sub-row scrolling or a scroll round trip");
+    }
+
+    fn link_grid(cols: usize, rows: &[&str]) -> alacritty_terminal::Term<alacritty_terminal::event::VoidListener> {
+        use alacritty_terminal::{Term, event::VoidListener, term::Config, vte::ansi::Handler as _};
+
+        let mut term = Term::new(Config::default(), &Size { cols, rows: rows.len() + 1 }, VoidListener);
+        for (i, row) in rows.iter().enumerate() {
+            if i != 0 {
+                term.carriage_return();
+                term.linefeed();
+            }
+            for c in row.chars() {
+                term.input(c);
+            }
+        }
+        term
+    }
+
+    #[test]
+    fn terminal_printed_uris_need_neither_a_directory_nor_a_path_probe() {
+        let mut found = Vec::new();
+        for text in ["https://example.org/a", "file:///work/notes.txt"] {
+            let term = link_grid(40, &[text]);
+            let point = LinkPoint { at: Point::new(Line(0), Column(4)), generation: 0, offset: 0 };
+            let LinkAt::Ready(hover) = find_link(&term, point) else { panic!("an explicit printed URI requested a path probe") };
+            found.push(hover.target);
+        }
+        assert_eq!(found, [Some(links::Target::Url("https://example.org/a".into())), Some(links::Target::File("/work/notes.txt".into()))]);
+    }
+
+    #[test]
+    fn terminal_wrapped_path_takes_precedence_over_single_row_web_link() {
+        let prefix = "abcdefghijklmnop/dir/";
+        let suffix = "www.example.org";
+        let term = link_grid(prefix.len() + 2, &[prefix, suffix]);
+        let point = LinkPoint { at: Point::new(Line(1), Column(5)), generation: 0, offset: 0 };
+        let path = Path::new("/work").join(format!("{prefix}{suffix}"));
+        let (targets, cells): (Vec<_>, Vec<_>) = [true, false]
+            .map(|present| {
+                let hover = match find_link(&term, point) {
+                    LinkAt::Ready(hover) => hover,
+                    LinkAt::Bare(paths) => PathLookup { id: 0, paths }.resolve(|| Some("/work".into()), |p| present && p == path).hover,
+                };
+                (hover.target, hover.cells)
+            })
+            .into_iter()
+            .unzip();
+        assert_eq!(targets, [Some(links::Target::Path(path, None)), Some(links::Target::Url(format!("https://{suffix}")))], "a single-row URI displaced a wrapped bare path");
+        assert!(cells[0].iter().any(|p| p.line == Line(0)));
+        assert!(cells[1].iter().all(|p| p.line == Line(1)));
+    }
+
+    #[test]
+    fn terminal_file_uri_covers_both_cells_of_a_wide_glyph() {
+        let mut missed = Vec::new();
+        for (width, row, col) in [(40, 0, 13), (15, 0, 13), (14, 1, 0)] {
+            let term = link_grid(width, &["file:///work/猫.txt"]);
+            let glyph = Point::new(Line(row), Column(col));
+            let spacer = Point::new(Line(row), Column(col + 1));
+            assert!(term.grid()[glyph].flags.contains(Flags::WIDE_CHAR));
+            assert!(term.grid()[spacer].flags.contains(Flags::WIDE_CHAR_SPACER));
+            for at in [glyph, spacer] {
+                let point = LinkPoint { at, generation: 0, offset: 0 };
+                let LinkAt::Ready(hover) = find_link(&term, point) else { panic!("a file URI requested a path probe") };
+                if hover.target != Some(links::Target::File("/work/猫.txt".into())) || !hover.cells.contains(&glyph) || !hover.cells.contains(&spacer) {
+                    missed.push((width, at, hover.target, hover.cells));
+                }
+            }
+        }
+        assert!(missed.is_empty(), "a wide file link missed a glyph cell or changed the target: {missed:?}");
+    }
+
+    #[test]
+    fn printed_file_names_keep_combining_marks_in_logical_and_broken_rows() {
+        let base = Path::new("/work");
+        let marked = base.join("Cafe\u{301}猫.txt");
+        let plain = base.join("Cafe猫.txt");
+        let exists = |path: &Path| path == marked || path == plain;
+        let accent = Point::new(Line(0), Column("file:/work/Caf".len()));
+        let mut found = Vec::new();
+        let mut counts = Vec::new();
+        for wrapped in [false, true] {
+            let (text, hovered, points) = if wrapped {
+                let term = link_grid(20, &["file:/work/Cafe\u{301}猫", "  .txt"]);
+                assert_eq!(term.grid()[accent].zerowidth(), Some(['\u{301}'].as_slice()));
+                let broken = broken_line(&term, Point::new(Line(1), Column(3))).unwrap();
+                (broken.text, broken.hovered, broken.points)
+            } else {
+                let term = link_grid(30, &["file:/work/Cafe\u{301}猫.txt"]);
+                assert_eq!(term.grid()[accent].zerowidth(), Some(['\u{301}'].as_slice()));
+                let (text, points) = logical_line(&term, accent);
+                let hovered = points.iter().position(|p| *p == accent).unwrap();
+                (text, hovered, points)
+            };
+            found.push(links::find(&text, hovered, base, exists).and_then(|link| link.target));
+            counts.push(points.iter().filter(|&&p| p == accent).count());
+        }
+        assert_eq!((found, counts), (vec![Some(links::Target::File(marked)); 2], vec![2, 2]));
+    }
+
+    #[test]
+    fn a_directional_character_stored_on_a_cell_reaches_uri_validation() {
+        let term = link_grid(48, &["file://localhos\u{202e}t/work/notes.txt"]);
+        let at = Point::new(Line(0), Column("file://localho".len()));
+        assert_eq!(term.grid()[at].zerowidth(), Some(['\u{202e}'].as_slice()));
+        let (text, points) = logical_line(&term, at);
+        let hovered = points.iter().position(|p| *p == at).unwrap();
+        let link = links::find(&text, hovered, Path::new("/work"), |_| false).unwrap();
+        assert_eq!(link.target, None);
+    }
+
+    #[test]
+    fn guessed_joins_leave_independent_urls_and_keep_rejected_file_links_inactive() {
+        let cases = [
+            (24, ["The result is available", "https://example.org/a"], 8, Some(links::Target::Url("https://example.org/a".into()))),
+            (24, ["file://files.invalid", "  /work/notes.txt"], 8, None),
+            (24, ["file://files.invalid/O'", "  Brien.txt"], 4, None),
+            (24, ["file://files.invalid/", "  https://docs.invalid/a"], 8, None),
+            (18, ["x-file:///work/", "  notes.txt"], 4, None),
+            (24, ["The scheme is called x-", "https://example.org/a"], 8, None),
+        ];
+        let errors: Vec<_> = cases
+            .into_iter()
+            .filter_map(|(cols, rows, col, expected)| {
+                let term = link_grid(cols, &rows);
+                let found = hover_in_joined_grid(&term, 1, col);
+                let cell_count = expected.as_ref().map_or(0, |_| rows[1].len());
+                let expected_cells: Vec<_> = (0..cell_count).map(|col| Point::new(Line(1), Column(col))).collect();
+                (found.target != expected || found.cells != expected_cells).then_some((rows, found.target, found.cells, expected))
+            })
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    fn hover_in_joined_grid(term: &alacritty_terminal::Term<alacritty_terminal::event::VoidListener>, row: i32, col: usize) -> Hover {
+        let at = Point::new(Line(row), Column(col));
+        assert!(broken_line(term, at).is_some(), "expected a guessed row continuation at {at:?}");
+        match find_link(term, LinkPoint { at, generation: 0, offset: 0 }) {
+            LinkAt::Ready(hover) => hover,
+            LinkAt::Bare(paths) => PathLookup { id: 0, paths }.resolve(|| Some("/work".into()), |_| true).hover,
+        }
+    }
+
+    #[test]
+    fn links_after_a_prose_row_keep_their_continuations_and_file_authority() {
+        let mut errors = Vec::new();
+        let pieces = ["The result is available", "https://example.org/pro", "  jects/42"];
+        let term = link_grid(24, &pieces);
+        let expected = Some(links::Target::Url("https://example.org/projects/42".into()));
+        let cells: Vec<_> = (0..pieces[1].len()).map(|c| Point::new(Line(1), Column(c))).chain((2..pieces[2].len()).map(|c| Point::new(Line(2), Column(c)))).collect();
+        for (row, col) in [(1, 9), (2, 4)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target != expected || found.cells != cells {
+                errors.push((row, found.target, found.cells, expected.clone()));
+            }
+        }
+        let local = ["The result is available", "file:///work/notes.txt"];
+        let term = link_grid(24, &local);
+        let expected = Some(links::Target::File("/work/notes.txt".into()));
+        let cells: Vec<_> = (0..local[1].len()).map(|c| Point::new(Line(1), Column(c))).collect();
+        let found = hover_in_joined_grid(&term, 1, 9);
+        if found.target != expected || found.cells != cells {
+            errors.push((1, found.target, found.cells, expected));
+        }
+        let term = link_grid(24, &["The result is available", "file://files.invalid/work/notes.txt"]);
+        for (row, col) in [(1, 9), (2, 4)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target.is_some() || !found.cells.is_empty() {
+                errors.push((row, found.target, found.cells, None));
+            }
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn independent_uri_after_two_words_keeps_its_own_row() {
+        let first = "The result is available";
+        let uri = "https://example.org/a";
+        let expected = [Some(links::Target::Url(uri.into())), None];
+        let mut found_targets = Vec::new();
+        let mut found_cells = Vec::new();
+        for word in ["abcdef1234567890abcdef", "abcdef1234567890abcde-"] {
+            let term = link_grid(24, &[first, word, uri]);
+            let found = hover_in_joined_grid(&term, 2, 9);
+            found_targets.push(found.target);
+            found_cells.push(found.cells);
+        }
+        let cells: Vec<_> = (0..uri.len()).map(|col| Point::new(Line(2), Column(col))).collect();
+        assert_eq!((found_targets, found_cells), (expected.to_vec(), vec![cells, Vec::new()]));
+    }
+
+    #[test]
+    fn quoted_links_end_at_hard_rows_and_keep_apostrophe_continuations() {
+        let mut errors = Vec::new();
+        for (uri, target) in [("'file:///work/notes.txt'", links::Target::File("/work/notes.txt".into())), ("'https://example.org/a'", links::Target::Url("https://example.org/a".into()))] {
+            for after in ["Done", "'Done'"] {
+                let term = link_grid(25, &[uri, after]);
+                let found = hover_in_joined_grid(&term, 0, 8);
+                let cells: Vec<_> = (1..uri.len() - 1).map(|c| Point::new(Line(0), Column(c))).collect();
+                if found.target.as_ref() != Some(&target) || found.cells != cells {
+                    errors.push(([uri, after], 0, found.target, found.cells));
+                }
+                let found = hover_in_joined_grid(&term, 1, 2);
+                if found.target.is_some() || !found.cells.is_empty() {
+                    errors.push(([uri, after], 1, found.target, found.cells));
+                }
+            }
+        }
+        for rows in [["file://files.invalid/O'", "  Brien.txt"], ["'file://files.invalid/O'", "  Brien.txt'"]] {
+            let term = link_grid(25, &rows);
+            for (row, col) in [(0, 8), (1, 4)] {
+                let found = hover_in_joined_grid(&term, row, col);
+                if found.target.is_some() || !found.cells.is_empty() {
+                    errors.push((rows, row, found.target, found.cells));
+                }
+            }
+        }
+        let local = ["'file:///work/O'", "  Brien.txt'"];
+        let term = link_grid(19, &local);
+        let target = Some(links::Target::File("/work/O'Brien.txt".into()));
+        let cells: Vec<_> = (1..local[0].len()).map(|c| Point::new(Line(0), Column(c))).chain((2..local[1].len() - 1).map(|c| Point::new(Line(1), Column(c)))).collect();
+        for (row, col) in [(0, 8), (1, 4)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target != target || found.cells != cells {
+                errors.push((local, row, found.target, found.cells));
+            }
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn quoted_links_before_a_period_at_the_row_edge_end_at_the_quote() {
+        let file = ("'file:///work/notes.txt'.", links::Target::File("/work/notes.txt".into()));
+        let web = ("'https://one.invalid/a'.", links::Target::Url("https://one.invalid/a".into()));
+        let cases = [(26, &file, "Done"), (26, &file, "'Done'"), (25, &web, "Next")];
+        let mut errors = Vec::new();
+        for (cols, (uri, target), after) in cases {
+            let uri = *uri;
+            let term = link_grid(cols, &[uri, after]);
+            let found = hover_in_joined_grid(&term, 0, 8);
+            let cells: Vec<_> = (1..uri.len() - 2).map(|col| Point::new(Line(0), Column(col))).collect();
+            if found.target.as_ref() != Some(target) || found.cells != cells {
+                errors.push(([uri, after], 0, found.target, found.cells));
+            }
+            let found = hover_in_joined_grid(&term, 1, 2);
+            if found.target.is_some() || !found.cells.is_empty() {
+                errors.push(([uri, after], 1, found.target, found.cells));
+            }
+        }
+        let local = ["'file:///work/James'.", "  txt'"];
+        let term = link_grid(23, &local);
+        let target = Some(links::Target::File("/work/James'.txt".into()));
+        let cells: Vec<_> = (1..local[0].len()).map(|c| Point::new(Line(0), Column(c))).chain((2..local[1].len() - 1).map(|c| Point::new(Line(1), Column(c)))).collect();
+        for (row, col) in [(0, 8), (1, 3)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target != target || found.cells != cells {
+                errors.push((local, row, found.target, found.cells));
+            }
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
 
     #[test]
     fn a_tabs_cell_draws_nothing() {

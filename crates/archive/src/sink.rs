@@ -4,21 +4,26 @@
 //! every name is a `safe_path` (no `..`, nothing absolute), every file is
 //! made new (never through something already there), every folder on the
 //! way is one it made itself, and links are made last, a symbolic one
-//! only when what it points to stays inside the folder, a hard one only
-//! to a file it wrote. setuid and setgid are dropped from permissions; a
-//! folder's own permissions and time are set at the end, deepest first,
-//! so a read-only folder is still filled.
+//! only when what it points to, followed through the other links of the
+//! same archive, ends in something that came out with it, a hard one
+//! only to a file it wrote. setuid and setgid are dropped from
+//! permissions; a folder's own permissions and time are set at the end,
+//! deepest first, so a read-only folder is still filled.
 
 use std::{
-    collections::HashSet,
-    fs::{self, File, OpenOptions},
+    collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
+    fs::{self, File, Metadata, OpenOptions, Permissions},
     io::{self, Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::{Error, Result, unique};
+use crate::{Control, Error, Result, unique};
 
 pub struct Sink {
     root: PathBuf,
@@ -26,7 +31,7 @@ pub struct Sink {
     dirs: HashSet<PathBuf>,
     /// Files written (relative), for hard links to point to.
     files: HashSet<PathBuf>,
-    symlinks: Vec<(PathBuf, String)>,
+    symlinks: Vec<(PathBuf, OsString)>,
     hardlinks: Vec<(PathBuf, PathBuf)>,
     /// Folders' permissions and times, set at the end.
     dir_meta: Vec<(PathBuf, Option<u32>, Option<i64>)>,
@@ -40,6 +45,35 @@ pub struct Sink {
 fn plain(mode: u32) -> u32 {
     mode & 0o777
 }
+
+/// What a reader wrote by itself at `path` (one from `file_path`, or in
+/// the stage's private folder), given the permissions that are kept.
+/// False when it isn't a regular file with one name: a link, or a file
+/// something else names too. A reader that wrote nothing there is an
+/// error.
+pub(crate) fn seal(path: &Path) -> io::Result<bool> {
+    let pinned = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path)?;
+    let m = pinned.metadata()?;
+    if !m.is_file() || m.nlink() != 1 {
+        return Ok(false);
+    }
+    fs::set_permissions(crate::descriptor_path(&pinned), Permissions::from_mode(plain(m.mode()) | 0o400))?;
+    Ok(true)
+}
+
+/// The regular file at `path`, open to read. None for a link or
+/// anything else there, and for nothing there.
+pub(crate) fn open_plain(path: &Path) -> io::Result<Option<File>> {
+    match File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
+        Ok(file) => Ok(file.metadata()?.is_file().then_some(file)),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ELOOP)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The longest target a symbolic link can have: Linux's `PATH_MAX`, less
+/// the NUL that ends it.
+pub(crate) const LINK_LIMIT: usize = 4095;
 
 /// Set `path`'s modification time (not following a link).
 pub(crate) fn set_mtime(path: &Path, mtime: i64) {
@@ -145,10 +179,16 @@ impl Sink {
         Ok(())
     }
 
+    /// A file this sink wrote, open to read, for a copy of it. None for
+    /// anything else.
+    pub(crate) fn written(&self, rel: &Path) -> io::Result<Option<File>> {
+        if self.files.contains(rel) { open_plain(&self.root.join(rel)) } else { Ok(None) }
+    }
+
     /// A symbolic link `rel` to `target`, made at the end if it stays
     /// inside.
-    pub fn symlink(&mut self, rel: &Path, target: &str) {
-        self.symlinks.push((rel.to_owned(), target.to_owned()));
+    pub fn symlink(&mut self, rel: &Path, target: impl AsRef<OsStr>) {
+        self.symlinks.push((rel.to_owned(), target.as_ref().to_owned()));
     }
 
     /// A hard link `rel` to the file `target` (both inside).
@@ -167,16 +207,50 @@ impl Sink {
                 fs::copy(self.root.join(&target), &full)?;
             }
         }
-        for (rel, target) in std::mem::take(&mut self.symlinks) {
-            if !stays_inside(&rel, &target) {
-                continue;
+        let symlinks = std::mem::take(&mut self.symlinks);
+        // The first link of a name is the only one of that name, and it
+        // is one only where nothing written has that name.
+        let mut first: HashMap<&Path, &OsStr> = HashMap::new();
+        let mut names: HashSet<&Path> = HashSet::new();
+        for (rel, target) in &symlinks {
+            if names.insert(rel) && self.root.join(rel).symlink_metadata().is_err() {
+                first.insert(rel, target);
             }
-            self.parents(&rel)?;
-            let full = self.root.join(&rel);
-            if full.symlink_metadata().is_ok() {
-                continue;
+        }
+        // The links to make are those that stay inside when followed
+        // through the links to make, so each round checks against what
+        // the last one left, until a round leaves them all. A link whose
+        // own path goes through another goes too: it would be made
+        // through it.
+        let placed = |floor: usize| {
+            let mut links = first.clone();
+            loop {
+                let kept: HashMap<&Path, &OsStr> = links
+                    .iter()
+                    .filter(|(rel, target)| !rel.ancestors().skip(1).any(|above| links.contains_key(above)) && stays_inside(rel, target, &links, floor))
+                    .map(|(rel, target)| (*rel, *target))
+                    .collect();
+                if kept.len() == links.len() {
+                    return kept;
+                }
+                links = kept;
             }
-            std::os::unix::fs::symlink(&target, &full)?;
+        };
+        // Several things at the top are put in place together in one
+        // folder, and there a link may go from one to another. One
+        // thing, or each put down by itself (`only`), can get another
+        // name where it lands, so its links stay under it.
+        let mut links = placed(0);
+        let mut tops = fs::read_dir(&self.root)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<HashSet<OsString>>>()?;
+        tops.extend(links.keys().filter_map(|rel| rel.iter().next().map(OsStr::to_owned)));
+        if self.only.is_some() || tops.len() < 2 {
+            links = placed(1);
+        }
+        // (In the archive's order.)
+        for (rel, _) in &symlinks {
+            let Some(target) = links.remove(rel.as_path()) else { continue };
+            self.parents(rel)?;
+            std::os::unix::fs::symlink(target, self.root.join(rel))?;
         }
         let mut metas = std::mem::take(&mut self.dir_meta);
         metas.sort_by_key(|(p, ..)| std::cmp::Reverse(p.components().count()));
@@ -193,75 +267,149 @@ impl Sink {
     }
 }
 
-/// Whether a link at `rel` to `target` points inside the folder: never
-/// absolute, and never more `..` than it is deep.
-fn stays_inside(rel: &Path, target: &str) -> bool {
-    if target.is_empty() || target.starts_with('/') || target.contains('\0') {
+/// Whether a link at `rel` to `target` ends inside what came out. The
+/// target is followed name by name from the link's folder, and through
+/// `links`, the links of the same extraction, as the file system would
+/// follow it: `d/l -> ..` and `d/m -> l/..` count their names the same,
+/// and `d/m` ends above `d`. On its way it never goes above `floor`
+/// names from the root (0 the root itself, 1 the link's own top
+/// folder), and it never ends at the root.
+fn stays_inside(rel: &Path, target: &OsStr, links: &HashMap<&Path, &OsStr>, floor: usize) -> bool {
+    if target.is_empty() || target.len() > LINK_LIMIT || target.as_bytes().contains(&0) {
         return false;
     }
-    let mut depth: i64 = rel.components().count() as i64 - 1;
-    for c in Path::new(target).components() {
-        match c {
-            Component::ParentDir => depth -= 1,
-            Component::Normal(_) => depth += 1,
+    let mut at: Vec<&OsStr> = rel.parent().into_iter().flat_map(Path::iter).collect();
+    if at.len() < floor {
+        return false;
+    }
+    let mut left: Vec<Component> = Path::new(target).components().rev().collect();
+    let mut followed = 0;
+    while let Some(part) = left.pop() {
+        match part {
             Component::CurDir => {}
+            Component::ParentDir => {
+                if at.len() <= floor {
+                    return false;
+                }
+                at.pop();
+            }
+            Component::Normal(name) => {
+                at.push(name);
+                if let Some(next) = links.get(at.iter().collect::<PathBuf>().as_path()) {
+                    // (As many as Linux follows before it gives up.)
+                    followed += 1;
+                    if followed > 40 {
+                        return false;
+                    }
+                    at.pop();
+                    left.extend(Path::new(next).components().rev());
+                }
+            }
             _ => return false,
         }
-        if depth < 0 {
-            return false;
-        }
     }
-    true
+    !at.is_empty()
 }
 
-/// A hidden folder of its own in `into`, for what's extracted.
-pub(crate) fn stage_dir(into: &Path) -> io::Result<PathBuf> {
-    static N: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let p = into.join(format!(".olo-extracting-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        match fs::create_dir(&p) {
-            Ok(()) => return Ok(p),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+/// Where an extraction is put together: a hidden folder of its own in
+/// `into`, for nobody else to read, reached through `into` held open. A
+/// path that comes to name another folder meanwhile gets nothing.
+pub(crate) struct Stage {
+    // (The folder is removed before the descriptor its path goes through is closed.)
+    dir: tempfile::TempDir,
+    out: PathBuf,
+    into: File,
+}
+
+/// `into` as a folder to open: the empty path, which `Path::parent`
+/// gives for a bare name, is the working folder.
+fn folder(into: &Path) -> &Path {
+    if into.as_os_str().is_empty() { Path::new(".") } else { into }
+}
+
+impl Stage {
+    pub(crate) fn new(into: &Path) -> io::Result<Stage> {
+        let into = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(folder(into))?;
+        let dir = tempfile::Builder::new().prefix(".olo-extracting-").permissions(Permissions::from_mode(0o700)).tempdir_in(crate::descriptor_path(&into))?;
+        // (With the permissions any new folder gets: when several things
+        // come out, this is the folder put in place.)
+        let out = dir.path().join("out");
+        fs::create_dir(&out)?;
+        Ok(Stage { dir, out, into })
+    }
+
+    /// Where the extraction is written. What is here at the end is put
+    /// in place.
+    pub(crate) fn path(&self) -> &Path {
+        &self.out
+    }
+
+    /// A folder beside it, for what is needed to make an entry and is
+    /// none itself. It is never put in place. Whoever uses it makes it.
+    pub(crate) fn aside(&self) -> PathBuf {
+        self.dir.path().join("aside")
+    }
+
+    /// What was written, by name.
+    fn top(&self) -> io::Result<Vec<PathBuf>> {
+        let mut top = fs::read_dir(&self.out)?.map(|e| e.map(|e| e.path())).collect::<io::Result<Vec<_>>>()?;
+        top.sort();
+        Ok(top)
+    }
+
+    /// That `into` still names the folder held open.
+    fn bound(&self, into: &Path) -> io::Result<()> {
+        let (now, held) = (folder(into).metadata()?, self.into.metadata()?);
+        if (now.dev(), now.ino()) != (held.dev(), held.ino()) {
+            return Err(io::Error::other(format!("{} changed during extraction", into.display())));
         }
+        Ok(())
     }
 }
 
 /// What came out, put in place: one thing as it is beside the archive,
 /// several in a folder named for it (a name taken gets a number).
-pub(crate) fn settle(stage: &Path, into: &Path, base: &str) -> Result<Vec<PathBuf>> {
-    let mut top: Vec<PathBuf> = fs::read_dir(stage)?.flatten().map(|e| e.path()).collect();
-    top.sort();
+pub(crate) fn settle(stage: &Stage, into: &Path, base: &str) -> Result<Vec<PathBuf>> {
+    let top = stage.top()?;
     match top.as_slice() {
         [] => Ok(Vec::new()),
-        [one] => Ok(vec![place(one, &into.join(one.file_name().unwrap_or_default()))?]),
-        _ => {
-            // (A folder of its own, made new: `create_dir` refuses a name taken.)
-            let folder = loop {
-                let folder = unique(&into.join(base));
-                match fs::create_dir(&folder) {
-                    Ok(()) => break folder,
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => return Err(e.into()),
-                }
-            };
-            for p in top {
-                fs::rename(&p, folder.join(p.file_name().unwrap_or_default()))?;
-            }
-            Ok(vec![folder])
-        }
+        [one] => put(stage, into, &[(one.clone(), one.file_name().unwrap_or_default().to_owned())]),
+        // (Together, in the folder they were written in: one move puts them all in place.)
+        _ => put(stage, into, &[(stage.out.clone(), OsString::from(base))]),
     }
 }
 
 /// What came out, each thing at the top put in `into` as it is (a name
 /// taken gets a number).
-pub(crate) fn settle_each(stage: &Path, into: &Path) -> Result<Vec<PathBuf>> {
-    let mut top: Vec<PathBuf> = fs::read_dir(stage)?.flatten().map(|e| e.path()).collect();
-    top.sort();
+pub(crate) fn settle_each(stage: &Stage, into: &Path) -> Result<Vec<PathBuf>> {
+    let named = |p: PathBuf| {
+        let name = p.file_name().unwrap_or_default().to_owned();
+        (p, name)
+    };
+    let things: Vec<(PathBuf, OsString)> = stage.top()?.into_iter().map(named).collect();
+    put(stage, into, &things)
+}
+
+/// Each of `things` (where it is in the stage, and the name it wants)
+/// put in the folder held open, and where each is under `into`. `into`
+/// must name that folder before each one and after the last. When it
+/// doesn't, or one can't be placed, that is the answer at once: what
+/// isn't placed yet stays in the stage and goes with it, and what is
+/// placed stays where it landed. Nothing placed is taken back: another
+/// program may have saved into it or put something else in its name
+/// since, and that can't be told from what was put there. (One thing
+/// can still land in the folder held open after `into` stopped naming
+/// it, between its check and its move. The check after it refuses.)
+fn put(stage: &Stage, into: &Path, things: &[(PathBuf, OsString)]) -> Result<Vec<PathBuf>> {
+    let held = crate::descriptor_path(&stage.into);
     let mut made = Vec::new();
-    for p in top {
-        made.push(place(&p, &into.join(p.file_name().unwrap_or_default()))?);
+    for (from, name) in things {
+        #[cfg(test)]
+        crate::tests::before_placing();
+        stage.bound(into)?;
+        made.push(into.join(place(from, &held.join(name))?.file_name().unwrap_or_default()));
     }
+    stage.bound(into)?;
     Ok(made)
 }
 
@@ -311,8 +459,35 @@ pub struct Walked {
     pub name: String,
     pub kind: WalkKind,
     pub size: u64,
-    pub mode: u32,
-    pub mtime: i64,
+    pub metadata: Metadata,
+}
+
+impl Walked {
+    fn changed(&self) -> io::Error {
+        io::Error::other(format!("{} changed during compression", self.path.display()))
+    }
+
+    fn check_file(&self, file: &File) -> io::Result<()> {
+        let opened = file.metadata()?;
+        let stamp = |m: &Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec(), m.mtime(), m.mtime_nsec());
+        if opened.is_file() && stamp(&opened) == stamp(&self.metadata) { Ok(()) } else { Err(self.changed()) }
+    }
+
+    pub(crate) fn with_source(&self, ctl: &Control, write: impl FnOnce(&mut dyn Read) -> Result<()>) -> Result<()> {
+        let pinned = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(&self.path)?;
+        self.check_file(&pinned)?;
+        let mut file = crate::reopen_regular(&pinned)?;
+        drop(pinned);
+
+        let mut input = Read::by_ref(&mut file).take(self.size);
+        write(&mut ctl.counted(&mut input))?;
+        ctl.check()?;
+        if input.limit() != 0 || crate::read_up_to(&mut file, &mut [0])? != 0 {
+            return Err(self.changed().into());
+        }
+        self.check_file(&file)?;
+        Ok(())
+    }
 }
 
 /// Everything under `sources`, each under its own name (links not
@@ -332,15 +507,17 @@ fn walk_one(path: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBoo
         return Err(Error::Cancelled);
     }
     let m = path.symlink_metadata()?;
-    use std::os::unix::fs::MetadataExt;
-    let base = |kind, size| Walked { path: path.to_owned(), name: name.clone(), kind, size, mode: m.mode() & 0o7777, mtime: m.mtime() };
+    let base = |kind, size| Walked { path: path.to_owned(), name: name.clone(), kind, size, metadata: m.clone() };
     let ft = m.file_type();
     if ft.is_symlink() {
         let target = fs::read_link(path)?.to_string_lossy().into_owned();
         out.push(base(WalkKind::Symlink(target), 0));
     } else if ft.is_dir() {
         out.push(base(WalkKind::Dir, 0));
-        let mut children: Vec<_> = fs::read_dir(path)?.flatten().collect();
+        let children = fs::read_dir(path)?;
+        #[cfg(test)]
+        let children = crate::tests::walk_entries(path, children);
+        let mut children = children.collect::<io::Result<Vec<_>>>()?;
         children.sort_by_key(|e| e.file_name());
         for c in children {
             let child = format!("{name}/{}", c.file_name().to_string_lossy());
@@ -350,11 +527,6 @@ fn walk_one(path: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBoo
         out.push(base(WalkKind::File, m.len()));
     }
     Ok(())
-}
-
-/// `path`, opened to read (for an archive's entry).
-pub(crate) fn open(path: &Path) -> io::Result<File> {
-    File::open(path)
 }
 
 #[cfg(test)]
@@ -379,9 +551,8 @@ mod tests {
                     s.spawn(move || {
                         (0..each)
                             .flat_map(|i| {
-                                let stage = dir.join(format!("stage-{w}-{i}"));
-                                fs::create_dir(&stage).unwrap();
-                                fs::write(stage.join("report.txt"), format!("{w}:{i}")).unwrap();
+                                let stage = Stage::new(into).unwrap();
+                                fs::write(stage.path().join("report.txt"), format!("{w}:{i}")).unwrap();
                                 if i % 2 == 0 { settle(&stage, into, "archive").unwrap() } else { settle_each(&stage, into).unwrap() }
                             })
                             .collect::<Vec<_>>()
@@ -392,14 +563,5 @@ mod tests {
         });
         let held: std::collections::HashSet<String> = landed.iter().map(|p| fs::read_to_string(p).unwrap()).collect();
         assert_eq!((landed.len(), held.len(), fs::read_dir(&into).unwrap().count()), (workers * each, workers * each, workers * each), "every one landed, whole, under its own name");
-    }
-
-    #[test]
-    fn links_stay_inside() {
-        assert!(stays_inside(Path::new("a/link"), "b"));
-        assert!(stays_inside(Path::new("a/link"), "../c"));
-        assert!(!stays_inside(Path::new("a/link"), "../../etc/passwd"));
-        assert!(!stays_inside(Path::new("link"), "/etc/passwd"));
-        assert!(!stays_inside(Path::new("link"), ".."));
     }
 }

@@ -103,12 +103,14 @@ fn link(path: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// `path` a file holding `bytes` (in place of a link to a theme's).
+/// `path` a file holding `bytes`, in place of a link to a theme's file
+/// or anything else there that isn't a regular file (a FIFO there isn't
+/// read).
 fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if !path.is_symlink() && std::fs::read(path).is_ok_and(|b| b == bytes) {
+    if !path.is_symlink() && olo_xdg::reference::read_bytes(path, bytes.len() as u64).is_some_and(|b| b == bytes) {
         return Ok(());
     }
-    crate::icon_theme::put(path, bytes)
+    olo_xdg::replace_file(path, bytes)
 }
 
 #[cfg(test)]

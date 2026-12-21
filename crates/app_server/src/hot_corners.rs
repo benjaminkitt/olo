@@ -250,7 +250,9 @@ mod tests {
                     key(&mut rig, 1, false);
                     key(&mut rig, 56, false);
                 }
-                assert!(!rig.state.pointer.is_grabbed());
+                // (After Escape, the press is held till it's let go:
+                // `HeldPress`.)
+                assert_eq!(rig.state.pointer.is_grabbed(), drag);
                 key(&mut rig, SHIFT, true);
                 mouse_to(&mut rig, RIGHT, BOTTOM);
                 assert!(!window.meta().minimized.get(), "the button is still down (drag: {drag})");

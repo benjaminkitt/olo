@@ -22,9 +22,11 @@
 //! - this process's connections whose address went are cut (`shutdown`:
 //!   whoever waits on one is told at once, and makes another, on the
 //!   network there is now);
-//! - those whose way out changed are watched closely: the kernel ends one
-//!   by itself if its peer stops answering for 15 s, and leaves it be
-//!   while it answers (keepalive, `TCP_USER_TIMEOUT`);
+//! - those whose way out changed, and those whose address was taken away
+//!   and given back within the change (a lease renewed, a link set up
+//!   again), are watched closely: the kernel ends one by itself if its
+//!   peer stops answering for 15 s, and leaves it be while it answers
+//!   (keepalive, `TCP_USER_TIMEOUT`);
 //! - whoever waits for a network ([`wait_online`]) looks again, and the
 //!   hooks ([`on_change`]) run.
 //!
@@ -165,13 +167,13 @@ fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
         // every message of a burst: a container Docker starts and stops is
         // some thirty, and a desktop at rest beside a build in containers
         // woke for each. The rest check, 2026-11-24.)
-        let mut gone: BTreeSet<IpAddr> = BTreeSet::new();
+        let mut taken: BTreeSet<IpAddr> = BTreeSet::new();
         let mut take = |news: Vec<(u16, u32, Vec<u8>)>| {
             for (kind, _, m) in news {
                 if kind == netlink::RTM_DELADDR
                     && let Some((_, a)) = netlink::address(&m)
                 {
-                    gone.insert(a);
+                    taken.insert(a);
                 }
             }
         };
@@ -203,11 +205,9 @@ fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
         }
         let started = Instant::now();
         let now = Snapshot::read(&ask);
-        // (An address that went with its news lost.)
-        gone.extend(was.addrs.iter().filter(|x| !now.addrs.contains(x)).map(|(_, a)| *a));
-        gone.retain(|a| !a.is_loopback());
+        let (gone, back) = went(taken, &was, &now);
         let moved = now.key() != was.key();
-        if !moved && gone.is_empty() {
+        if !moved && gone.is_empty() && back.is_empty() {
             was = now;
             continue;
         }
@@ -218,9 +218,10 @@ fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
         NET.wired.store(now.wired(), SeqCst);
         let (mut cut, mut watched) = (0, 0);
         for t in sockets::all(false) {
-            if gone.contains(&t.local.ip()) {
+            let local = t.local.ip();
+            if gone.contains(&local) {
                 cut += usize::from(sockets::cut(&t));
-            } else if moved && ask.way_to(t.peer.ip()).and_then(|w| w.from) != Some(t.local.ip()) {
+            } else if back.contains(&local) || (moved && ask.way_to(t.peer.ip()).and_then(|w| w.from) != Some(local)) {
                 watched += usize::from(sockets::watch_closely(&t));
             }
         }
@@ -229,6 +230,23 @@ fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
         was = now;
         told();
     }
+}
+
+/// What became of the addresses a burst's news took away (`taken`, each `RTM_DELADDR`'s),
+/// between the network as it `was` and as it is `now`: those gone, whose connections are
+/// cut, and those back, taken away and given again within the burst (a lease renewed, a
+/// link set up again), whose connections are watched closely instead. A connection on an
+/// address that is back goes on if the network is the one it was made on. Cut, each was
+/// lost on every such burst: an SSH session, a download.
+fn went(taken: BTreeSet<IpAddr>, was: &Snapshot, now: &Snapshot) -> (BTreeSet<IpAddr>, BTreeSet<IpAddr>) {
+    let mut gone = taken;
+    // (An address that went with its news lost.)
+    gone.extend(was.addrs.iter().filter(|x| !now.addrs.contains(x)).map(|(_, a)| *a));
+    gone.retain(|a| !a.is_loopback());
+    let here: BTreeSet<IpAddr> = now.addrs.iter().map(|(_, a)| *a).collect();
+    let back = gone.intersection(&here).copied().collect();
+    gone.retain(|a| !here.contains(a));
+    (gone, back)
 }
 
 /// Waiters woken, and the hooks run: the network changed.
@@ -562,6 +580,23 @@ mod tests {
         SEED.call_once(|| if online { testing::seed_online() } else { testing::seed_offline() });
         pretend_change(online, None);
         guard
+    }
+
+    /// A lease renewed, or a link set up again, takes an address away and gives it back
+    /// in one burst. Every connection on it was cut, though the address was there and the
+    /// connection would have gone on.
+    #[test]
+    fn an_address_given_back_within_a_burst_is_not_one_that_went() {
+        let kept: IpAddr = "192.0.2.7".parse().unwrap();
+        let left: IpAddr = "198.51.100.9".parse().unwrap();
+        let was = Snapshot { addrs: [(2, kept), (3, left)].into(), ..Default::default() };
+        let now = Snapshot { addrs: [(2, kept)].into(), ..Default::default() };
+        // (The kernel's news took both away. Only one is still gone when the burst is read.)
+        let (gone, back) = went([kept, left].into(), &was, &now);
+        assert_eq!(gone, [left].into(), "the connections to cut");
+        assert_eq!(back, [kept].into(), "the connections to watch");
+        // (Its news lost, an address that went is found by what was there before.)
+        assert_eq!(went(BTreeSet::new(), &was, &now), ([left].into(), BTreeSet::new()));
     }
 
     #[test]

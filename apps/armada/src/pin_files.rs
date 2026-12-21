@@ -8,6 +8,7 @@
 //! name is text, cut, its whole in its tip; a note is a pin's words. No picture of one is
 //! made: an agent that wants one seen pins it as a picture.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use olo_armada_proto::PinFile;
@@ -15,7 +16,7 @@ use olo_armada_proto::files::{Delivery, DeliveryKind, DeliveryOwner, NOTE_MAX, s
 use olo_kit::widgets::{SMALL_BUTTON_HEIGHT, button_width};
 
 use super::*;
-use crate::activity_tab::{SavedKey, SavedReceipt, SavingEnd};
+use crate::activity_tab::{SavedKey, SavedProbe, SavedReceipt, SavingEnd};
 use crate::saving::{self, Progress};
 
 /// The least a file's name keeps beside its buttons: less, and they go on the line under it.
@@ -34,11 +35,16 @@ pub(crate) struct PinFiles {
     placed: Vec<String>,
 }
 
-/// Files of a pin being saved: whose, where they are filed, how far, and the way to stop.
+/// Files of a pin being saved: whose (the pin, of its project on its host), how far, and
+/// the way to stop.
 pub(crate) struct PinSaving {
+    host: String,
+    tree: String,
     pin: String,
     stop: Arc<AtomicBool>,
     progress: Progress,
+    /// Its pin went from the pins while it ran, and the person was told.
+    removed_said: bool,
 }
 
 #[derive(Clone)]
@@ -48,6 +54,9 @@ pub(crate) enum FilesMsg {
     /// A saved file (its item) opened, or shown in its folder.
     Open(String),
     Show(String),
+    /// A worker's answer to either: the file, whether it was still there, and what came of
+    /// opening or showing it.
+    Opened(SavedKey, SavedProbe, bool, Result<(), String>),
     Stop,
     Progress(Progress),
     /// One file saved and recorded, as the rest go on.
@@ -81,7 +90,7 @@ impl PinsPane {
     pub(super) fn pin_files_foot<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, width: f32) -> Option<Element> {
         let rest: Vec<&PinFile> = pin.files.iter().filter(|f| !self.files.placed.contains(&f.key)).collect();
         let unsaved: Vec<String> = pin.files.iter().filter(|f| !self.files.saved.contains_key(&f.item_id)).map(|f| f.item_id.clone()).collect();
-        let saving = self.files.saving.as_ref().filter(|s| s.pin == pin.name);
+        let saving = self.saving_of(pin);
         if rest.is_empty() && unsaved.len() < 2 && saving.is_none() {
             return None;
         }
@@ -90,7 +99,7 @@ impl PinsPane {
         for file in rest {
             col = col.child(self.file_row(cx, pin, file, None, beside));
         }
-        if let Some(saving) = self.files.saving.as_ref().filter(|s| s.pin == pin.name) {
+        if let Some(saving) = self.saving_of(pin) {
             let pr = &saving.progress;
             let label = if pr.count > 1 { olo_kit::tr!("Saving {} of {}: {}…", pr.index, pr.count, pr.name) } else { olo_kit::tr!("Saving {}…", pr.name) };
             let fraction = if pr.total > 0 { pr.done as f32 / pr.total as f32 } else { 0.0 };
@@ -109,6 +118,12 @@ impl PinsPane {
             col = col.child(div().flex().flex_row().w_full().child(div().flex_1()).child(div().flex_shrink_0().child(all)));
         }
         Some(col.into_element())
+    }
+
+    /// The save under way, where it is of `pin`: the pin of that name in the save's project
+    /// on its host. (By the name alone, a pin of that name in another project showed it.)
+    fn saving_of(&self, pin: &PinInfo) -> Option<&PinSaving> {
+        self.files.saving.as_ref().filter(|s| s.pin == pin.name && s.tree == pin.tree_id && s.host == self.host)
     }
 
     /// Whether a file's buttons stand beside its name in a pin `width` across (its name
@@ -197,15 +212,109 @@ fn item_of(tree: &str, pin: &str, file: &PinFile) -> Delivery {
 
 impl ArmadaApp {
     /// What of the pins' files is saved on this computer, as Activity's record says for the
-    /// host and project shown (a file since moved or deleted isn't).
+    /// host and project shown, but for a file a worker found moved or deleted. Read from
+    /// memory: no disk is asked here ([`Self::check_saved_paths`] has workers ask).
     pub(crate) fn pin_files_known(&mut self) {
         let host = self.host_key();
         let saved = &self.activity.saved;
-        self.pins_pane.files.saved = self.pins.iter().flat_map(|pin| pin.files.iter().map(move |f| (pin, f))).filter_map(|(pin, f)| saved.get(&host, &pin.tree_id, &f.item_id).filter(|p| p.is_file()).map(|p| (f.item_id.clone(), p.clone()))).collect();
+        let files = self.pins.iter().flat_map(|pin| pin.files.iter().map(move |f| (pin, f)));
+        self.pins_pane.files.saved = files
+            .filter_map(|(pin, f)| {
+                let path = saved.get(&host, &pin.tree_id, &f.item_id)?;
+                let key = SavedKey { host: host.clone(), tree: pin.tree_id.clone(), item: f.item_id.clone() };
+                (!saved.missing(&key)).then(|| (f.item_id.clone(), path.clone()))
+            })
+            .collect();
+    }
+
+    /// The recorded files of `pins`, as Activity's record keys them: what
+    /// [`Self::check_saved_paths`] is given, for a first check as a pin is drawn or for a
+    /// check of each when the window is looked at again.
+    pub(crate) fn pin_file_keys<'a>(&self, pins: impl Iterator<Item = &'a PinInfo>) -> BTreeSet<SavedKey> {
+        let host = self.host_key();
+        let saved = &self.activity.saved;
+        let files = pins.flat_map(|pin| pin.files.iter().map(move |f| (pin, f)));
+        files.filter(|(pin, f)| saved.get(&host, &pin.tree_id, &f.item_id).is_some()).map(|(pin, f)| SavedKey { host: host.clone(), tree: pin.tree_id.clone(), item: f.item_id.clone() }).collect()
+    }
+
+    /// The pins a person can see now: Agent Pins' own in front, or the one pin Activity's
+    /// preview draws; none on another tab or under Helm.
+    fn pins_shown(&self) -> impl Iterator<Item = &PinInfo> {
+        let (all, one) = match self.tab {
+            _ if self.helm.active => (None, None),
+            MainTab::Pins => (Some(self.pins.iter()), None),
+            MainTab::Activity => (None, self.previewed_pin()),
+            _ => (None, None),
+        };
+        all.into_iter().flatten().chain(one)
+    }
+
+    /// The recorded files of the pins shown now.
+    pub(crate) fn pin_file_keys_shown(&self) -> BTreeSet<SavedKey> {
+        self.pin_file_keys(self.pins_shown())
+    }
+
+    /// Whether the save under way is stopped from here: View ▸ Actions ▸ Stop Saving is
+    /// offered, and a Stop is taken. On the save's host, either its pin is shown now (where
+    /// its Stop is drawn), or its pin has gone from the pins and Agent Pins is in front in
+    /// the save's project (no row is left to stop it from, and no other Save is offered
+    /// until it ends). A save goes on when the person turns to another project, host or
+    /// tab, and nothing there stops it.
+    pub(crate) fn pin_save_stops_here(&self) -> bool {
+        let Some(saving) = &self.pins_pane.files.saving else { return false };
+        if self.helm.active || saving.host != self.host_key() {
+            return false;
+        }
+        let its_pin = |pin: &PinInfo| pin.name == saving.pin && pin.tree_id == saving.tree;
+        self.pins_shown().any(its_pin) || (self.tab == MainTab::Pins && self.active_tree.as_deref() == Some(saving.tree.as_str()) && !self.pins.iter().any(its_pin))
+    }
+
+    /// Whether pin `pin` of project `tree`, on the host shown, is the pin of the save under
+    /// way, its removal not said yet: the pins that come without it will say so
+    /// ([`Self::pin_of_save_gone`]).
+    pub(crate) fn pin_save_will_say_gone(&self, pin: &str, tree: &str) -> bool {
+        self.pins_pane.files.saving.as_ref().is_some_and(|saving| !saving.removed_said && saving.pin == pin && saving.tree == tree && saving.host == self.host_key())
+    }
+
+    /// The pins came without the pin of the save under way, with the save's host and
+    /// project in front: said once for the save. The save goes on, and the words name
+    /// where it is stopped, since its row went with the pin: Agent Pins, whichever tab is
+    /// in front (Activity's Stop Saving is for Activity's own saves).
+    pub(crate) fn pin_of_save_gone(&mut self, cx: &mut Cx<Self>) {
+        let host = self.host_key();
+        let Some(saving) = &mut self.pins_pane.files.saving else { return };
+        if saving.removed_said || saving.host != host || self.active_tree.as_deref() != Some(saving.tree.as_str()) || self.pins.iter().any(|pin| pin.name == saving.pin && pin.tree_id == saving.tree) {
+            return;
+        }
+        saving.removed_said = true;
+        let said = olo_kit::tr!("The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.", saving.progress.name);
+        self.say_for(said, false, crate::FAILED_FOR, cx);
+    }
+
+    /// A saved file opened (or shown in its folder, `show`) by a worker, once it has found
+    /// the file still there: its kind is read and the desktop asked off the window's thread.
+    fn open_pin_file(&mut self, item: String, show: bool, cx: &mut Cx<Self>) {
+        if !self.pins_pane.files.saved.contains_key(&item) {
+            return;
+        }
+        let Some((tree, name)) = self.pins.iter().find_map(|pin| pin.files.iter().find(|f| f.item_id == item).map(|f| (pin.tree_id.clone(), f.name.clone()))) else { return };
+        let key = SavedKey { host: self.host_key(), tree, item };
+        let Some(probe) = self.activity.saved.probe(key.clone()) else { return };
+        cx.work(
+            move || {
+                let there = probe.check();
+                let done = match (there, show) {
+                    (false, _) => Ok(()),
+                    (true, true) => saving::show_in_folder(probe.path()),
+                    (true, false) => saving::open_saved(probe.path(), &name),
+                };
+                (key, probe, there, done)
+            },
+            |(key, probe, there, done)| Msg::Pins(PinsMsg::Files(FilesMsg::Opened(key, probe, there, done))),
+        );
     }
 
     pub(crate) fn pin_files_message(&mut self, msg: FilesMsg, cx: &mut Cx<Self>) {
-        let named = |this: &Self, item: &str| this.pins.iter().flat_map(|p| &p.files).find(|f| f.item_id == item).map(|f| f.name.clone());
         match msg {
             FilesMsg::Save(pin, items) => {
                 let Some(conn) = self.conn.clone() else { return };
@@ -222,7 +331,7 @@ impl ArmadaApp {
                 let progress = Progress { name: first.name.clone(), index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() };
                 let host = self.host_key();
                 let writer = self.activity.saved.writer();
-                self.pins_pane.files.saving = Some(PinSaving { pin, stop: stop.clone(), progress });
+                self.pins_pane.files.saving = Some(PinSaving { host: host.clone(), tree: tree.clone(), pin, stop: stop.clone(), progress, removed_said: false });
                 let label = self.saves_under();
                 let to = cx.messenger();
                 let worker = std::thread::Builder::new().name("armada-pin-save".into()).spawn(move || {
@@ -264,20 +373,26 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
-            FilesMsg::Open(item) => {
-                let (Some(path), Some(name)) = (self.pins_pane.files.saved.get(&item).cloned(), named(self, &item)) else { return };
-                if let Err(why) = saving::open_saved(&path, &name) {
-                    self.say(why, true, cx);
+            FilesMsg::Open(item) => self.open_pin_file(item, false, cx),
+            FilesMsg::Show(item) => self.open_pin_file(item, true, cx),
+            FilesMsg::Opened(key, probe, there, done) => {
+                // (A file found gone: its row offers Save again, as Activity's does.)
+                if self.activity.saved.observe(probe, there, true) {
+                    self.update_picture_windows();
+                    cx.invalidate();
                 }
-            }
-            FilesMsg::Show(item) => {
-                let Some(path) = self.pins_pane.files.saved.get(&item).cloned() else { return };
-                if let Err(why) = saving::show_in_folder(&path) {
+                // (Said where it was asked: not over another host's or project's pins.)
+                if let Err(why) = done
+                    && key.host == self.host_key()
+                    && self.active_tree.as_deref() == Some(key.tree.as_str())
+                {
                     self.say(why, true, cx);
                 }
             }
             FilesMsg::Stop => {
-                if let Some(saving) = &self.pins_pane.files.saving {
+                if self.pin_save_stops_here()
+                    && let Some(saving) = &self.pins_pane.files.saving
+                {
                     saving.stop.store(true, Ordering::Relaxed);
                 }
             }
@@ -307,7 +422,7 @@ impl ArmadaApp {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::tests::{WAIT, ask, conn_to, inside, named, on_pins, pin, pins_host, until_nodes};
+    use super::super::tests::{HostSays, WAIT, ask, conn_to, inside, named, on_pins, pin, pins_host, pins_host_saying, until_nodes};
     use super::*;
     use crate::picture_window::saved_io_test;
     use olo_kit_base::commands::UiNode;
@@ -359,6 +474,433 @@ pub(crate) mod tests {
 
     fn save_report(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) {
         app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Save("docs".into(), vec!["i-report".into()]))), cx);
+    }
+
+    /// A window on pin docs with its report recorded as saved at `path`, and which thread
+    /// checks that file, each time from the window's opening on, until
+    /// [`saved_io_test::unwatch`].
+    fn on_a_saved_report(path: &Path) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<std::thread::ThreadId>) {
+        on_a_saved_report_in(path, 1060.0)
+    }
+
+    /// [`on_a_saved_report`] in a window `width` wide.
+    fn on_a_saved_report_in(path: &Path, width: f32) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<std::thread::ThreadId>) {
+        let receipt = crate::activity_tab::Saved::default().writer().record(SavedKey { host: String::new(), tree: "t".into(), item: "i-report".into() }, path.to_path_buf());
+        let checks = saved_io_test::watch(path.to_path_buf());
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", width, 760.0), move |cx| {
+            let mut app = on_pins(vec![pin_with_report()], None, cx);
+            app.activity.saved.recorded(receipt);
+            app
+        });
+        (window, checks)
+    }
+
+    /// A window on pin docs whose report is being saved, the save held as it starts to
+    /// write: the window, what lets the save go on, its folder, and the host's channels.
+    fn a_held_save(home: &Path) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Sender<()>, PathBuf, impl Sized) {
+        a_held_save_on(home, |_| None)
+    }
+
+    /// [`a_held_save`] on a host that answers some requests as `says`.
+    fn a_held_save_on(home: &Path, says: HostSays) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Sender<()>, PathBuf, impl Sized) {
+        let socket = home.join("d.sock");
+        let (asked, fetched) = pins_host_saying(&socket, vec![("i-report".into(), b"report".to_vec())], 0, says);
+        let conn = conn_to(&socket);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![pin_with_report()], Some(conn), cx));
+        let folder = choose_downloads(home, "Inbound").join("Olo Agent Armada/olo-armadad");
+        let (entered, release) = saved_io_test::hold(folder.clone());
+        window.update(save_report);
+        assert_eq!(fetched.recv_timeout(WAIT).unwrap(), "i-report");
+        entered.recv_timeout(WAIT).unwrap();
+        (window, release, folder, (asked, fetched))
+    }
+
+    /// The menu's Stop Saving, as the window stands: whether it is offered, and whether
+    /// choosing it stopped the save.
+    fn stop_saving(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) -> (bool, bool) {
+        let offered = app.pin_actions(olo_kit::Menu::new("Actions"), cx).find_action("pins.stop_save").is_some_and(|a| a.enabled);
+        app.pin_action_command("pins.stop_save", cx);
+        (offered, app.pins_pane.files.saving.as_ref().is_some_and(|s| s.stop.load(Ordering::Relaxed)))
+    }
+
+    /// The same from another host's pins, the window put back after.
+    fn stop_saving_from_another_host(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) -> (bool, bool) {
+        app.connected_host = Some(serde_json::from_value(serde_json::json!({ "id": "other", "label": "Other", "address": "sam@other.example" })).unwrap());
+        let stopped = stop_saving(app, cx);
+        app.connected_host = None;
+        stopped
+    }
+
+    /// Activity in front with two rows of pin docs: the pin's own (2) and a question of it
+    /// (1).
+    fn show_the_pin_in_activity(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) {
+        use crate::activity_tab::tests::item;
+        use olo_armada_proto::activity::{ActivityItem, ActivityKind, ActivityTarget};
+        let of_the_pin = |kind, seq| ActivityItem { kind, target: ActivityTarget::Pin { name: "docs".into() }, seen: true, ..item(seq) };
+        (app.tab, app.activity.tree_id, app.activity.listed) = (MainTab::Activity, Some("t".into()), true);
+        app.activity.items = vec![of_the_pin(ActivityKind::Pin, 2), of_the_pin(ActivityKind::WantsYou, 1)];
+        app.activity_sync_rows();
+        cx.invalidate();
+    }
+
+    /// What the window says of a pin removed while its report is being saved.
+    fn removed_while_saving() -> String {
+        olo_kit::tr!("The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.", "report.md")
+    }
+
+    /// The host's news that project t has no pins left.
+    fn no_pins_left() -> Msg {
+        Msg::Push(Box::new(olo_armada_proto::ServerPush::PinsUpdated { tree_id: "t".into(), pins: Vec::new() }))
+    }
+
+    fn press(window: &olo_kit::WindowHandle<ArmadaApp>, msg: FilesMsg) {
+        ask(window, move |app, cx| app.message(Msg::Pins(PinsMsg::Files(msg)), cx));
+    }
+
+    /// Whether a saved pin file is still on this computer is found out by a worker, once,
+    /// and kept: drawing Agent Pins again reads no disk. Looked at again, the window finds
+    /// a file gone, and its row offers Save. (Fault: every drawing of the tab asked the
+    /// disk about every saved file, on the window's thread.)
+    #[test]
+    fn a_pins_saved_files_are_checked_off_the_window_thread() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-files-presence");
+        let path = dir.join("report.md");
+        std::fs::write(&path, "report").unwrap();
+        let (window, checks) = on_a_saved_report(&path);
+        let looper = ask(&window, |_, _| std::thread::current().id());
+        until_nodes(&window, "Open for the saved file", |nodes| named(nodes, "Button", olo_kit::words::tr("Open")).len() == 1);
+        let first = checks.recv_timeout(WAIT).expect("the saved file is checked");
+        for _ in 0..4 {
+            ask(&window, |_, cx| cx.invalidate());
+        }
+        let again = checks.try_iter().count();
+        std::fs::remove_file(&path).unwrap();
+        ask(&window, |app, cx| {
+            olo_kit::View::window_activated(app, true, cx);
+            cx.invalidate();
+        });
+        until_nodes(&window, "Save once the file is gone", |nodes| named(nodes, "Button", olo_kit::words::tr("Open")).is_empty() && named(nodes, "Button", olo_kit::words::tr("Save")).len() == 1);
+        let after: Vec<_> = checks.try_iter().collect();
+        saved_io_test::unwatch(&path);
+        window.close();
+        assert_eq!((first == looper, again, after.contains(&looper)), (false, 0, false), "the first check on the window's thread; checks in four more drawings; a later check on the window's thread");
+    }
+
+    /// Open and Show in Folder find out the file's kind and ask the desktop on a worker,
+    /// after a check that the file is there. One that has gone opens nothing, and its row
+    /// offers Save. (Fault: both ran in the window's message handler.)
+    #[test]
+    fn a_pins_file_opens_and_shows_off_the_window_thread() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-files-open");
+        let path = dir.join("report.md");
+        std::fs::write(&path, "report").unwrap();
+        let (window, _checks) = on_a_saved_report(&path);
+        let looper = ask(&window, |_, _| std::thread::current().id());
+        until_nodes(&window, "Open for the saved file", |nodes| named(nodes, "Button", olo_kit::words::tr("Open")).len() == 1);
+        let by = saving::test_open::watch_thread(path.clone());
+        let opened = saving::test_open::watch(path.clone());
+        press(&window, FilesMsg::Open("i-report".into()));
+        let open = (opened.recv_timeout(WAIT), by.recv_timeout(WAIT).map(|thread| thread == looper));
+        let shown = saving::test_open::watch(path.clone());
+        press(&window, FilesMsg::Show("i-report".into()));
+        let show = (shown.recv_timeout(WAIT), by.recv_timeout(WAIT).map(|thread| thread == looper));
+        std::fs::remove_file(&path).unwrap();
+        let gone = saving::test_open::watch(path.clone());
+        press(&window, FilesMsg::Open("i-report".into()));
+        ask(&window, |_, cx| cx.invalidate());
+        until_nodes(&window, "Save once the file is found gone", |nodes| {
+            named(nodes, "Button", olo_kit::words::tr("Open")).is_empty() && named(nodes, "Button", olo_kit::words::tr("Save")).len() == 1
+        });
+        let opened_gone = gone.try_recv().is_ok();
+        saving::test_open::unwatch(&path);
+        saved_io_test::unwatch(&path);
+        window.close();
+        assert_eq!((open, show, opened_gone), ((Ok(false), Ok(false)), (Ok(true), Ok(false)), false), "Open and Show: what was done, and whether on the window's thread; a file gone opened");
+    }
+
+    /// A save's progress and Stop show on the pin it is of, on its host and in its project,
+    /// and View ▸ Actions ▸ Stop Saving stops it only where that pin is shown. (Faults: kept
+    /// by the pin's name alone, they showed on a pin of that name in another project; and
+    /// the menu's command stopped a save from another project's or host's pins.)
+    #[test]
+    fn a_save_is_shown_and_stopped_only_where_its_pin_is() {
+        let Some(home) = in_a_home_of_its_own("pins::pin_files::tests::a_save_is_shown_and_stopped_only_where_its_pin_is") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, release, _folder, _host) = a_held_save(&home);
+        let own = until_nodes(&window, "the save's Stop on its pin", |nodes| !named(nodes, "Group", "Docs Handoff").is_empty());
+        let on_its_own = named(&own, "Button", olo_kit::words::tr("Stop")).len();
+        ask(&window, |app, cx| {
+            let mut other = pin_with_report();
+            other.tree_id = "u".into();
+            app.pins = vec![other];
+            app.active_tree = Some("u".into());
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
+        let other = olo_kit::lint::nodes(&window);
+        let (drawn, on_the_other) = (named(&other, "Group", "Docs Handoff").len(), named(&other, "Button", olo_kit::words::tr("Stop")).len());
+        let from_the_other_project = ask(&window, stop_saving);
+        let from_another_host = ask(&window, |app, cx| {
+            (app.pins, app.active_tree) = (vec![pin_with_report()], Some("t".into()));
+            stop_saving_from_another_host(app, cx)
+        });
+        let from_its_own = ask(&window, stop_saving);
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "the pin-file save to finish", |app, _| app.pins_pane.files.saving.is_none());
+        window.close();
+        assert_eq!((on_its_own, drawn, on_the_other), (1, 1, 0), "Stop on the save's own pin; the other project's pin drawn; Stop on it");
+        assert_eq!(
+            (from_the_other_project, from_another_host, from_its_own),
+            ((false, false), (false, false), (true, true)),
+            "Stop Saving offered, and the save stopped: from another project, from another host, from its own pins"
+        );
+    }
+
+    /// A pin Activity's preview draws follows its saved file as Agent Pins does: looked at
+    /// again, the window finds a file gone, or back, on a worker, for a pin's row and for a
+    /// pin's question. (Fault: Activity checked again only its own file rows, so the
+    /// preview kept Open for a file deleted, and Save for one put back.)
+    #[test]
+    fn a_pin_in_activitys_preview_follows_its_saved_file() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-files-preview");
+        let path = dir.join("report.md");
+        std::fs::write(&path, "report").unwrap();
+        let (window, checks) = on_a_saved_report(&path);
+        let looper = ask(&window, |_, _| std::thread::current().id());
+        let choose = |seq: u64| {
+            ask(&window, move |app, cx| {
+                app.activity.selected = [seq].into();
+                app.activity_sync_rows();
+                cx.invalidate();
+            })
+        };
+        let look = || {
+            ask(&window, |app, cx| {
+                olo_kit::View::window_activated(app, true, cx);
+                cx.invalidate();
+            })
+        };
+        // (The pin's own buttons, in its box: Activity's foot has an Open and a Save too.)
+        let offers = |what: &str, open: usize, save: usize| {
+            until_nodes(&window, what, |nodes| {
+                let Some(boxed) = named(nodes, "Group", "Docs Handoff").first().copied() else { return false };
+                let within = |label: &'static str| named(nodes, "Button", olo_kit::words::tr(label)).into_iter().filter(|b| inside(b, boxed)).count();
+                (within("Open"), within("Save")) == (open, save)
+            });
+        };
+        ask(&window, show_the_pin_in_activity);
+        choose(2);
+        offers("Open in the pin's preview", 1, 0);
+        std::fs::remove_file(&path).unwrap();
+        look();
+        offers("Save in the pin's preview once the file is gone", 0, 1);
+        choose(1);
+        offers("Save in the preview of the pin's question", 0, 1);
+        std::fs::write(&path, "report").unwrap();
+        look();
+        offers("Open in the preview of the pin's question once the file is back", 1, 0);
+        let by: Vec<_> = checks.try_iter().collect();
+        saved_io_test::unwatch(&path);
+        window.close();
+        assert!(!by.is_empty() && !by.contains(&looper), "the file's checks: {}, on the window's thread: {}", by.len(), by.contains(&looper));
+    }
+
+    /// A pin removed while its file is being saved leaves the save running, says so once,
+    /// and leaves the way to stop it: View ▸ Actions ▸ Stop Saving, on Agent Pins in the
+    /// save's project on its host. (Fault: with the pin gone nothing stopped the save, and
+    /// every other pin's Save stayed disabled until it ended.)
+    #[test]
+    fn a_save_whose_pin_is_removed_can_still_be_stopped() {
+        let Some(home) = in_a_home_of_its_own("pins::pin_files::tests::a_save_whose_pin_is_removed_can_still_be_stopped") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, release, folder, _host) = a_held_save(&home);
+        let said = removed_while_saving();
+        let toast = ask(&window, |app, cx| {
+            app.pins_came(Vec::new(), cx);
+            cx.invalidate();
+            app.toast.clone()
+        });
+        ask(&window, |_, _| ());
+        let drawn = olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some(said.as_str()));
+        let again = ask(&window, |app, cx| {
+            app.toast = None;
+            app.pins_came(Vec::new(), cx);
+            app.toast.clone()
+        });
+        let from_another_project = ask(&window, |app, cx| {
+            app.active_tree = Some("u".into());
+            let stopped = stop_saving(app, cx);
+            app.active_tree = Some("t".into());
+            stopped
+        });
+        let from_another_host = ask(&window, stop_saving_from_another_host);
+        let from_its_own = ask(&window, stop_saving);
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_none());
+        let left = std::fs::read_dir(&folder).map_or(0, |files| files.count());
+        window.close();
+        assert_eq!(
+            ((toast, drawn, again), (from_another_project, from_another_host, from_its_own, left)),
+            ((Some((said, false)), true, None), ((false, false), (false, false), (true, true), 0)),
+            "what was said as the pin went, in plain ink, whether the window shows it, and what the next pins said; Stop Saving offered and the save stopped from another project, from another host \
+             and from its own, and the files left in the folder"
+        );
+    }
+
+    /// A pin in Activity's preview is a pin shown only while the preview is drawn. With the
+    /// preview hidden, looking at the window checks none of its files, and nothing there
+    /// stops a save of it. (Fault: the row selected was enough, also with no preview on
+    /// screen.)
+    #[test]
+    fn a_pin_in_a_hidden_preview_is_not_a_pin_shown() {
+        // (The window looked at, and Stop sent for a save of the pin: the checks of saved
+        // files started, and whether the save was stopped.)
+        fn looked_and_stopped(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) -> (usize, bool) {
+            let stop = Arc::new(AtomicBool::new(false));
+            let progress = Progress { name: "report.md".into(), index: 1, count: 1, done: 0, total: 6 };
+            app.pins_pane.files.saving = Some(PinSaving { host: String::new(), tree: "t".into(), pin: "docs".into(), stop: stop.clone(), progress, removed_said: false });
+            olo_kit::View::window_activated(app, true, cx);
+            app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Stop)), cx);
+            app.pins_pane.files.saving = None;
+            (app.activity.checks_under_way(), stop.load(Ordering::Relaxed))
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-files-hidden-preview");
+        let path = dir.join("report.md");
+        std::fs::write(&path, "report").unwrap();
+        let (window, _checks) = on_a_saved_report(&path);
+        let settled = |what: &str| olo_kit::lint::until_drawn(&window, what, |app, _| app.activity.checks_under_way() == 0);
+        until_nodes(&window, "Open for the saved file", |nodes| named(nodes, "Button", olo_kit::words::tr("Open")).len() == 1);
+        ask(&window, |app, cx| {
+            show_the_pin_in_activity(app, cx);
+            app.activity.selected = [2].into();
+            app.activity_sync_rows();
+            assert!(app.command("preview", cx) && app.activity.split.collapsed(), "View ▸ Hide Preview");
+        });
+        until_nodes(&window, "Activity with its preview hidden", |nodes| named(nodes, "Group", "Docs Handoff").is_empty() && !named(nodes, "Splitter", "Activity Preview").is_empty());
+        settled("the first check of the file");
+        let hidden = ask(&window, looked_and_stopped);
+        ask(&window, |app, cx| assert!(app.command("preview", cx) && !app.activity.split.collapsed(), "View ▸ Show Preview"));
+        until_nodes(&window, "the pin in Activity's preview", |nodes| !named(nodes, "Group", "Docs Handoff").is_empty());
+        settled("the checks started before");
+        let shown = ask(&window, looked_and_stopped);
+        // (No host: the notice that none is connected stands in the page's place.)
+        ask(&window, |app, cx| {
+            app.connecting = false;
+            cx.invalidate();
+        });
+        until_nodes(&window, "the notice in the page's place", |nodes| named(nodes, "Group", "Docs Handoff").is_empty());
+        settled("the checks started before");
+        let disconnected = ask(&window, looked_and_stopped);
+        saved_io_test::unwatch(&path);
+        window.close();
+        // (A window too narrow for the sidebar and the page: one at a time.)
+        let (narrow, _checks) = on_a_saved_report_in(&path, 407.0);
+        let settled = |what: &str| olo_kit::lint::until_drawn(&narrow, what, |app, _| app.activity.checks_under_way() == 0);
+        ask(&narrow, |app, cx| {
+            show_the_pin_in_activity(app, cx);
+            app.activity.selected = [2].into();
+            app.activity_sync_rows();
+            app.message(Msg::SidePagePressed, cx);
+        });
+        until_nodes(&narrow, "the pin in Activity's preview, the page in front", |nodes| !named(nodes, "Group", "Docs Handoff").is_empty());
+        ask(&narrow, |app, cx| {
+            app.message(Msg::ShowSidebar, cx);
+            assert!(app.side_pane.alone() && app.side_pane.showing(), "at 407 points the sidebar doesn't stand alone in front");
+        });
+        until_nodes(&narrow, "the sidebar in the page's place", |nodes| named(nodes, "Group", "Docs Handoff").is_empty());
+        settled("the checks started before");
+        let behind_the_sidebar = ask(&narrow, looked_and_stopped);
+        saved_io_test::unwatch(&path);
+        narrow.close();
+        assert_eq!(
+            (hidden, shown, disconnected, behind_the_sidebar),
+            ((0, false), (1, true), (0, false), (0, false)),
+            "checks started and the save stopped: with the preview hidden, with it shown, with no host connected, with the sidebar alone in a narrow window"
+        );
+    }
+
+    /// The host of a project t whose pins are gone.
+    fn with_no_pins(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+        match request {
+            Request::TreeList => Some(Ok(ResponseData::Trees(vec![crate::projects::test_host::project("t", "t", 0)]))),
+            Request::PinList { .. } => Some(Ok(ResponseData::Pins(Vec::new()))),
+            _ => None,
+        }
+    }
+
+    /// Remove Pin chosen for the pin whose report is being saved, the host's news of the
+    /// pins coming before the answer (`told_first`, the daemon's order) or after it: what
+    /// the window says once Remove Pin is answered, and once it has the news too.
+    fn remove_the_pin_being_saved(test: &str, told_first: bool) {
+        let Some(home) = in_a_home_of_its_own(test) else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, release, _folder, _host) = a_held_save_on(&home, with_no_pins);
+        ask(&window, move |app, cx| {
+            app.message(Msg::Pins(PinsMsg::Remove("docs".into())), cx);
+            if told_first {
+                app.message(no_pins_left(), cx);
+            }
+        });
+        olo_kit::lint::until_drawn(&window, "Remove Pin to be answered", |app, _| app.actions_out == 0);
+        let answered = ask(&window, |app, _| app.toast.clone());
+        let told = ask(&window, |app, cx| {
+            app.message(no_pins_left(), cx);
+            app.toast.clone()
+        });
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_none());
+        window.close();
+        let said = Some((removed_while_saving(), false));
+        assert_eq!((answered, told), (said.clone(), said), "what the window says once Remove Pin is answered, and once the host has told of the pins too");
+    }
+
+    /// A person who removes the pin whose file is being saved is told the save goes on and
+    /// where to stop it, and that stays up. (Fault: Remove Pin's own “Removed …” took its
+    /// place as soon as the host answered, and the notice is said once for a save.)
+    #[test]
+    fn a_pin_removed_here_while_saving_keeps_its_notice() {
+        remove_the_pin_being_saved("pins::pin_files::tests::a_pin_removed_here_while_saving_keeps_its_notice", true);
+    }
+
+    /// The same where the host's answer comes before its news of the pins.
+    #[test]
+    fn a_pin_removed_here_keeps_its_notice_when_the_news_comes_last() {
+        remove_the_pin_being_saved("pins::pin_files::tests::a_pin_removed_here_keeps_its_notice_when_the_news_comes_last", false);
+    }
+
+    /// A host that fails to list its pins.
+    fn with_pins_unlisted(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+        matches!(request, Request::PinList { .. }).then_some(Err("The pins could not be read."))
+    }
+
+    /// A listing of the project whose pins the host failed to read says nothing of a pin
+    /// removed: the pin may be there still. The host's next news that it is gone is said.
+    /// (Fault: the failed listing counted as no pins, so the window said the pin was
+    /// removed, and had nothing left to say when it was.)
+    #[test]
+    fn a_pin_listing_that_failed_removes_no_pin() {
+        let Some(home) = in_a_home_of_its_own("pins::pin_files::tests::a_pin_listing_that_failed_removes_no_pin") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, release, _folder, _host) = a_held_save_on(&home, with_pins_unlisted);
+        window.update(|app, cx| app.refresh_project(cx));
+        olo_kit::lint::until_drawn(&window, "the project read again", |app, _| app.last_updated.is_some());
+        let unlisted = ask(&window, |app, _| (app.toast.take(), app.pins_pane.files.saving.as_ref().is_some_and(|saving| saving.removed_said)));
+        let removed = ask(&window, |app, cx| {
+            app.message(no_pins_left(), cx);
+            app.toast.clone()
+        });
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "the pin-file save to end", |app, _| app.pins_pane.files.saving.is_none());
+        window.close();
+        assert_eq!(
+            (unlisted, removed),
+            ((None, false), Some((removed_while_saving(), false))),
+            "what the failed listing said, and whether the save's notice was spent on it; what the host's news of the pin gone said"
+        );
     }
 
     #[test]

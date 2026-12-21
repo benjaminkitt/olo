@@ -48,7 +48,9 @@ use olo_kit::{
     held_clipboard,
     instance::{self, Launch},
     menu::{self, Menu},
-    metrics as m, point, px, size, style, theme,
+    metrics as m, point, px,
+    save_folder::{self, FolderMenu, Picked},
+    size, style, theme,
     widgets::{Button, CheckBox, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_width, open_alert, separator, text_field},
 };
 use serde::{Deserialize, Serialize};
@@ -163,8 +165,9 @@ struct Screenshot {
     busy: Option<Busy>,
     /// What happened last ("Copied to the clipboard"), under the preview.
     note: String,
-    /// Folders offered in "Save in:" besides the chosen one.
-    folders: Vec<PathBuf>,
+    /// The usual folders, as "Save in:" names and offers them: Home,
+    /// Desktop and Pictures, besides the chosen one.
+    usual: save_folder::Usual,
     /// Saved: the window is gone and the app stays only to hand out
     /// where the picture went.
     holding: bool,
@@ -180,10 +183,6 @@ struct Saved {
     /// The picture being shown (in the runtime dir; kept across a reload).
     png: Option<PathBuf>,
     name: String,
-}
-
-fn folder_label(path: &Path) -> String {
-    if path == capture::home() { "Home".into() } else { path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()) }
 }
 
 /// `image` made `w` × `h` (device pixels) on a worker, area-averaged, as
@@ -418,13 +417,7 @@ fn form_rows(top: f32) -> [(f32, f32); 8] {
 
 impl Screenshot {
     /// The window, showing the first picture taken (or saying why not).
-    fn new(settings: Settings, first: Result<Shot, String>, name: Option<String>, cx: &mut Cx<Self>) -> Self {
-        let mut folders = Vec::new();
-        for f in [Some(capture::home()), olo_xdg::user_dir("DESKTOP"), olo_xdg::user_dir("PICTURES")].into_iter().flatten() {
-            if !folders.contains(&f) {
-                folders.push(f);
-            }
-        }
+    fn new(settings: Settings, first: Result<Shot, String>, name: Option<String>, usual: save_folder::Usual, cx: &mut Cx<Self>) -> Self {
         let name = text_field(cx, |f| f.name("Name").with_text(name.unwrap_or_default()));
         let delay = text_field(cx, |f| f.name("Delay").with_text(settings.delay.to_string()));
         cx.subscribe(&name, |s: &mut Screenshot, e: &TextFieldEvent, cx| match e {
@@ -475,7 +468,7 @@ impl Screenshot {
             proposed: String::new(),
             busy: Some(Busy::Taking),
             note: String::new(),
-            folders,
+            usual,
             holding: false,
             recordings: Default::default(),
             encoders: Default::default(),
@@ -971,16 +964,10 @@ impl View for Screenshot {
         };
         let labels: Vec<SharedString> = Format::ALL.iter().map(|f| SharedString::from(f.label())).collect();
         let fi = Format::ALL.iter().position(|f| *f == self.settings.format).unwrap_or(0);
-        // The chosen folder first if it isn't a usual one, then Choose
-        // folder….
+        // The chosen folder first if it isn't a usual one, then Choose a
+        // Folder….
         let current = self.settings.folder();
-        let mut folders = self.folders.clone();
-        if !folders.contains(&current) {
-            folders.insert(0, current.clone());
-        }
-        let mut names: Vec<SharedString> = folders.iter().map(|f| folder_label(f).into()).collect();
-        names.push("Choose folder…".into());
-        let di = folders.iter().position(|f| *f == current).unwrap_or(0);
+        let folders = FolderMenu::new(Some(&current), &current, &self.usual, save_folder::PICTURE_FOLDERS);
         let (fx, fw) = (l.form_x, l.form_w);
         let form = div()
             .child(at(fx, rows[0].0, fw).child(check("Capture active window", self.settings.window, true, |s, v| s.window = v)))
@@ -1000,13 +987,13 @@ impl View for Screenshot {
                 s.settings.format = Format::ALL[*i];
                 s.settings_changed(cx);
             }))))
-            .child(at(fx, rows[7].0, fw).child(MenuField::new("folder", names, di).label("Save in:").divider(DIVIDER).width(fw).on_change(cx.listener(move |s: &mut Screenshot, i: &usize, cx| {
-                match folders.get(*i) {
-                    Some(f) => {
-                        s.settings.folder = Some(f.clone());
+            .child(at(fx, rows[7].0, fw).child(folders.field("folder").label("Save in:").divider(DIVIDER).width(fw).on_change(cx.listener(move |s: &mut Screenshot, i: &usize, cx| {
+                match folders.picked(*i) {
+                    Picked::Folder(f) => {
+                        s.settings.folder = Some(f);
                         s.settings_changed(cx);
                     }
-                    None => s.choose_folder(cx),
+                    Picked::Choose => s.choose_folder(cx),
                 }
             }))));
 
@@ -1035,7 +1022,7 @@ impl View for Screenshot {
 /// What the app's looper is told: the first picture (the window opens
 /// with it), and launches.
 enum AppMsg {
-    First(Result<Shot, String>, Option<String>),
+    First(Result<Shot, String>, Option<String>, save_folder::Usual),
 }
 
 /// ⌘⇧3 and friends: one picture, saved, no window.
@@ -1228,13 +1215,18 @@ fn main() -> std::process::ExitCode {
         // (holding the clipboard); its window closed otherwise ends it.
         olo_kit::background_app();
         let restored = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Saved>(&s).ok());
-        std::thread::spawn(move || match restored {
-            // The picture shown before an in-place reload.
-            Some(Saved { png: Some(png), name }) if png.is_file() => {
-                let r = image::open(&png).map_err(|e| e.to_string()).map(|img| Shot { png, image: Arc::new(img.into_rgba8()) });
-                proxy.send(AppMsg::First(r, Some(name)));
-            }
-            _ => proxy.send(AppMsg::First(capture::take(&Settings::load(), false), None)),
+        std::thread::spawn(move || {
+            let (shot, name) = match restored {
+                // The picture shown before an in-place reload.
+                Some(Saved { png: Some(png), name }) if png.is_file() => {
+                    let r = image::open(&png).map_err(|e| e.to_string()).map(|img| Shot { png, image: Arc::new(img.into_rgba8()) });
+                    (r, Some(name))
+                }
+                _ => (capture::take(&Settings::load(), false), None),
+            };
+            // (The usual folders, for its Save In menu, read here: the
+            // window's looper never looks at the disk for them.)
+            proxy.send(AppMsg::First(shot, name, save_folder::Usual::read()));
         });
         let mut window: Option<WindowHandle<Screenshot>> = None;
         olo_kit::message_handler(app, move |message, _| {
@@ -1242,10 +1234,10 @@ fn main() -> std::process::ExitCode {
             if message.is::<Launch>() {
                 olo_kit::raise(window.as_ref());
             } else if let Ok(first) = message.downcast::<AppMsg>() {
-                let AppMsg::First(shot, name) = *first;
+                let AppMsg::First(shot, name, usual) = *first;
                 let mut options = WindowOptions::new("Screenshot", WIDTH, layout(WIDTH, DEFAULT_ASPECT, button_widths()).height).fits_content();
                 options.fixed = true;
-                window = Some(olo_kit::open_window(options, move |cx| Screenshot::new(Settings::load(), shot, name, cx)));
+                window = Some(olo_kit::open_window(options, move |cx| Screenshot::new(Settings::load(), shot, name, usual, cx)));
             }
         });
     });

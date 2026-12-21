@@ -3810,6 +3810,7 @@ mod tests {
             sound: false,
             pid: None,
             started: None,
+            launch_token: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -3860,6 +3861,7 @@ mod tests {
             sound: false,
             pid: None,
             started: None,
+            launch_token: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -3903,6 +3905,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1_750_000_123,
+            launch_token: None,
             bus: None,
             a11y: None,
         };

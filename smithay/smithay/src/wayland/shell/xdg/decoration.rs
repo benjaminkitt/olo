@@ -171,6 +171,12 @@ pub trait XdgDecorationHandler {
 
     /// Notification the client does not prefer a particular decoration mode on the toplevel.
     fn unset_mode(&mut self, toplevel: ToplevelSurface);
+
+    /// (Olo) Notification the client destroyed the toplevel's decoration object: per the
+    /// protocol, the toplevel has no server-side decorations from its next commit.
+    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
+        let _ = toplevel;
+    }
 }
 
 pub(super) fn send_decoration_configure(
@@ -251,6 +257,15 @@ where
                 *decoration_guard = Some(toplevel_decoration);
                 drop(decoration_guard);
 
+                // (Olo) A new object has heard no mode yet: the next configure
+                // tells it, unchanged or not. (The flag is the toplevel's, so a
+                // second object made after the first was destroyed heard none.)
+                crate::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
+                    if let Some(data) = states.data_map.get::<super::XdgToplevelSurfaceData>() {
+                        data.lock().unwrap().initial_decoration_configure_sent = false;
+                    }
+                });
+
                 state.new_decoration(toplevel);
             }
 
@@ -295,6 +310,8 @@ where
                 if let Some(data) = self.xdg_toplevel().data::<XdgShellSurfaceUserData>() {
                     data.decoration.lock().unwrap().take();
                 }
+                // (Olo)
+                state.decoration_destroyed(self.clone());
             }
 
             _ => unreachable!(),

@@ -173,43 +173,198 @@ pub fn marks_of(path: &Path) -> Vec<(f64, String)> {
     out
 }
 
-/// `src` edited (`edit`) and made as `opts` say into `dst` (written as
-/// `dst.part` and put in place when whole); `progress` told how far (0
-/// to 1).
+/// `src` edited (`edit`) and made as `opts` say into `dst`; `progress`
+/// told how far (0 to 1). It is written under a hidden name of its own
+/// beside `dst`, made new so no other file is written into, and put in
+/// place when whole, through its folder held open, only while `dst`'s
+/// folder path still leads there. What it made under its hidden names is
+/// removed however it ends, and nothing else is. A `dst` ending in `/`,
+/// `/.` or `..` names no file, and is refused before anything is made
+/// ([`split`]).
 pub fn export(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
-    let part = PathBuf::from(format!("{}.part", dst.display()));
-    let made = match opts.format {
-        Format::Mp4 => to_mp4(src, &part, edit, opts, cancel, progress),
-        Format::Gif => {
-            // The edited video first (finely: the GIF's colours are what
-            // lose), then the GIF of it.
-            let video = PathBuf::from(format!("{}.video.part", dst.display()));
-            let fps = if opts.fps == 0 { 15 } else { opts.fps.min(50) };
-            let first = Options { format: Format::Mp4, fps, quality: Quality::High, encoder: Choice::Cpu, codec: Codec::H264, ..*opts };
-            let made = to_mp4(src, &video, &Edit { mute: true, ..edit.clone() }, &first, cancel, &|p| progress(0.6 * p)).and_then(|m| {
-                crate::gif::from_mp4(&video, &part, &crate::gif::Options { fps, width: 0 }, cancel, &|p| progress(0.6 + 0.4 * p))
-                    .map(|g| Exported { seconds: g.seconds, frames: g.frames, width: g.width, height: g.height, bytes: g.bytes, sound: false, encoder: "GIF" })
-                    .map(|e| Exported { seconds: m.seconds, ..e })
-            });
-            let _ = std::fs::remove_file(&video);
-            made
+    let said = |e: std::io::Error| format!("{}: {e}", dst.display());
+    let (folder, name) = split(dst).map_err(said)?;
+    let part = Hidden::in_folder(folder, "part").map_err(said)?;
+    // (From here every road out goes past the part's removal.)
+    let made = part.file.try_clone().map_err(said).and_then(|out| export_into(src, src, out, dst, edit, opts, cancel, progress));
+    let made = made.and_then(|mut m| {
+        // (Another file put under the part's hidden name is never put in
+        // place, nor removed.)
+        if !part.holds() {
+            return Err(said(std::io::Error::other("another file took the place of the one being written")));
         }
-    };
+        part.put_as(name).map_err(said)?;
+        m.bytes = part.file.metadata().map(|m| m.len()).unwrap_or(m.bytes);
+        Ok(m)
+    });
     match made {
-        Ok(mut m) => {
-            std::fs::rename(&part, dst).map_err(|e| format!("{}: {e}", dst.display()))?;
-            m.bytes = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(m.bytes);
+        Ok(m) => {
             progress(1.0);
             Ok(m)
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&part);
+            part.remove();
             Err(e)
         }
     }
 }
 
-fn to_mp4(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
+/// [`export`] into `out`, a file its caller made and puts in place
+/// itself, as whichever format `opts` says; `name` is the video's own
+/// name where `src` reaches it by another road (a descriptor of it pinned
+/// open, as `/proc/self/fd/N`). A GIF's video is made first under a
+/// hidden name of its own beside `beside`, where the GIF is to go, and
+/// removed however it ends. `progress` is told up to the end of the
+/// making, not of the putting in place.
+#[allow(clippy::too_many_arguments)]
+pub fn export_into(src: &Path, name: &Path, out: File, beside: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
+    let said = |e: std::io::Error| format!("{}: {e}", beside.display());
+    match opts.format {
+        Format::Mp4 => to_mp4(src, name, out, edit, opts, cancel, progress),
+        Format::Gif => {
+            // The edited video first (finely: the GIF's colours are what
+            // lose), then the GIF of it.
+            let video = split(beside).and_then(|(folder, _)| Hidden::in_folder(folder, "video.part")).map_err(said)?;
+            let fps = if opts.fps == 0 { 15 } else { opts.fps.min(50) };
+            let first = Options { format: Format::Mp4, fps, quality: Quality::High, encoder: Choice::Cpu, codec: Codec::H264, ..*opts };
+            // (Read back through its own descriptor: another file put under
+            // its hidden name is never what the GIF is made of.)
+            use std::os::fd::AsRawFd as _;
+            let held = PathBuf::from(format!("/proc/self/fd/{}", video.file.as_raw_fd()));
+            let made = video.file.try_clone().map_err(said).and_then(|into| to_mp4(src, name, into, &Edit { mute: true, ..edit.clone() }, &first, cancel, &|p| progress(0.6 * p))).and_then(|m| {
+                crate::gif::from_mp4_into(&held, out, &crate::gif::Options { fps, width: 0 }, cancel, &|p| progress(0.6 + 0.4 * p))
+                    .map(|(g, _)| Exported { seconds: g.seconds, frames: g.frames, width: g.width, height: g.height, bytes: g.bytes, sound: false, encoder: "GIF" })
+                    .map(|e| Exported { seconds: m.seconds, ..e })
+            });
+            video.remove();
+            made
+        }
+    }
+}
+
+/// [`export`] as an MP4 (whatever `opts.format` says) into `out`, a file
+/// its caller made and puts in place itself; `name` is the video's own
+/// name where `src` reaches it by another road (a descriptor of it
+/// pinned open, as `/proc/self/fd/N`).
+pub fn export_mp4_into(src: &Path, name: &Path, out: File, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
+    let opts = Options { format: Format::Mp4, ..*opts };
+    to_mp4(src, name, out, edit, &opts, cancel, progress)
+}
+
+/// A file made new under a hidden name of its own beside another, chosen
+/// at random, in its folder held open: put in place and removed through
+/// that folder, only while its name there still holds it, wherever the
+/// folder has gone meanwhile.
+struct Hidden {
+    /// The path its folder was opened by.
+    folder: PathBuf,
+    dir: std::os::fd::OwnedFd,
+    name: std::ffi::CString,
+    file: File,
+}
+
+/// `dst` split at its last `/` as spelled, into the folder it names and
+/// the file's name there. (`Path::parent` and `Path::file_name` tidy a
+/// trailing `/` or `/.` away, so `Trip.mp4/` would name Trip.mp4.) A path
+/// whose last part is empty, `.` or `..` names no file: EISDIR. The name
+/// keeps its bytes as they are.
+fn split(dst: &Path) -> std::io::Result<(&Path, &std::ffi::OsStr)> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let bytes = dst.as_os_str().as_bytes();
+    let (folder, name): (&[u8], &[u8]) = match bytes.iter().rposition(|&b| b == b'/') {
+        Some(0) => (b"/", &bytes[1..]),
+        Some(at) => (&bytes[..at], &bytes[at + 1..]),
+        None => (b".", bytes),
+    };
+    if matches!(name, b"" | b"." | b"..") {
+        return Err(std::io::Error::from_raw_os_error(libc::EISDIR));
+    }
+    Ok((Path::new(std::ffi::OsStr::from_bytes(folder)), std::ffi::OsStr::from_bytes(name)))
+}
+
+impl Hidden {
+    /// Made in `folder`, a path [`split`] gave.
+    fn in_folder(folder: &Path, ending: &str) -> std::io::Result<Hidden> {
+        use std::os::{fd::FromRawFd as _, unix::fs::OpenOptionsExt as _};
+        // (Held, not read: a folder that can be written and searched but
+        // not listed is opened too. Its descriptors are the export's
+        // alone: none goes on to a program it starts.)
+        let dir: std::os::fd::OwnedFd = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC).open(folder)?.into();
+        loop {
+            let mut bytes = [0u8; 16];
+            getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+            let base = format!(".olo-{:032x}.{ending}", u128::from_ne_bytes(bytes));
+            let name = std::ffi::CString::new(base.as_str()).map_err(std::io::Error::other)?;
+            // SAFETY: an open folder and a C string, alive for the call.
+            let fd = unsafe { libc::openat(std::os::fd::AsRawFd::as_raw_fd(&dir), name.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC, 0o666 as libc::c_uint) };
+            if fd < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    continue;
+                }
+                return Err(e);
+            }
+            // SAFETY: a descriptor just opened, owned from here.
+            let file = unsafe { File::from_raw_fd(fd) };
+            return Ok(Hidden { folder: folder.to_path_buf(), dir, name, file });
+        }
+    }
+
+    /// Whether its name in its folder still holds this file.
+    fn holds(&self) -> bool {
+        use std::os::{fd::AsRawFd as _, unix::fs::MetadataExt as _};
+        let Ok(own) = self.file.metadata().map(|m| (m.dev(), m.ino())) else { return false };
+        // SAFETY: zeroes are a valid `stat`, filled in by the call.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: an open folder, a C string and a `stat` to fill, alive
+        // for the call.
+        let found = unsafe { libc::fstatat(self.dir.as_raw_fd(), self.name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } == 0;
+        found && (st.st_dev, st.st_ino) == own
+    }
+
+    /// Put in place as `name` in its folder, through that folder held
+    /// open, only while the path the folder was opened by still leads to
+    /// it: a folder moved meanwhile gets nothing, and another put at its
+    /// path gets nothing either. (A move in the instant between the look
+    /// and the put still puts it in the folder it was made in, wherever
+    /// that is now.)
+    fn put_as(&self, name: &std::ffi::OsStr) -> std::io::Result<()> {
+        use std::os::{fd::AsRawFd as _, unix::ffi::OsStrExt as _, unix::fs::MetadataExt as _};
+        let moved = || std::io::Error::other("its folder was moved while the export ran");
+        let there = match std::fs::metadata(&self.folder) {
+            Ok(there) => there,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(moved()),
+            Err(e) => return Err(e),
+        };
+        // SAFETY: zeroes are a valid `stat`, filled in by the call.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: an open folder and a `stat` to fill, alive for the call.
+        if unsafe { libc::fstat(self.dir.as_raw_fd(), &mut st) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        #[allow(clippy::unnecessary_cast)]
+        if (there.dev(), there.ino()) != (st.st_dev as u64, st.st_ino as u64) {
+            return Err(moved());
+        }
+        let to = std::ffi::CString::new(name.as_bytes()).map_err(std::io::Error::other)?;
+        // SAFETY: an open folder and two C strings, alive for the call.
+        if unsafe { libc::renameat(self.dir.as_raw_fd(), self.name.as_ptr(), self.dir.as_raw_fd(), to.as_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Its name removed from its folder, if it still holds this file.
+    fn remove(self) {
+        use std::os::fd::AsRawFd as _;
+        if self.holds() {
+            // SAFETY: an open folder and a C string, alive for the call.
+            let _ = unsafe { libc::unlinkat(self.dir.as_raw_fd(), self.name.as_ptr(), 0) };
+        }
+    }
+}
+
+fn to_mp4(src: &Path, name: &Path, out: File, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
     let video = Video::open(src)?;
     let starts = crate::trim::edit_starts(src).unwrap_or_default();
     // (A trimmed recording plays from its edit list's start: what's before
@@ -225,9 +380,9 @@ fn to_mp4(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBo
     let (ow, oh) = out_size((crop[2], crop[3]), opts.width);
     let fps = opts.fps.min(120);
     let mut enc = Encoder::with_quality(ow, oh, if fps == 0 { 30 } else { fps }, opts.encoder, opts.codec, opts.quality)?;
-    let mut mp4 = Mp4::create_for(dst, ow, oh, 1000, enc.codec()).map_err(|e| e.to_string())?;
+    let mut mp4 = Mp4::create_in(out, ow, oh, 1000, enc.codec()).map_err(|e| e.to_string())?;
     // (An export of Olo's recording is one too.)
-    if crate::made_by_olo(src) || src.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Screen Recording")) {
+    if crate::made_by_olo(src) || name.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Screen Recording")) {
         mp4.mark_olo();
     }
     // An output moment (seconds) to the MP4's ticks: on the frame rate's
@@ -486,6 +641,218 @@ mod tests {
         let grey = at(5, 10);
         assert!((100..160).contains(&grey[0]), "{grey:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An export writes only files of its own: what is at the names it
+    /// once wrote first (“e.mp4.part”, and “e.gif.video.part” for a GIF)
+    /// is another program's and stays as it was, and an export that
+    /// stops leaves nothing behind. Before, it wrote into those names,
+    /// and removed or renamed what was there.
+    #[test]
+    fn an_export_writes_only_files_of_its_own() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let src = two_shades(dir);
+        let theirs: &[u8] = b"another program's";
+        let sentinels = ["e.mp4.part", "e.gif.part", "e.gif.video.part"];
+        for name in sentinels {
+            std::fs::write(dir.join(name), theirs).unwrap();
+        }
+        let (edit, never) = (Edit { keep: vec![(0.0, 2.0)], mute: true, ..Edit::default() }, AtomicBool::new(false));
+        for (format, name) in [(Format::Mp4, "e.mp4"), (Format::Gif, "e.gif")] {
+            export(&src, &dir.join(name), &edit, &Options { format, encoder: Choice::Cpu, ..Options::default() }, &never, &|_| {}).unwrap();
+        }
+        let stopped = AtomicBool::new(true);
+        assert!(export(&src, &dir.join("s.mp4"), &edit, &Options { encoder: Choice::Cpu, ..Options::default() }, &stopped, &|_| {}).is_err(), "a stopped export finished");
+        for name in sentinels {
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), theirs, "{name} was written into");
+        }
+        assert_eq!(&std::fs::read(dir.join("e.mp4")).unwrap()[4..8], b"ftyp", "the export isn't an MP4");
+        assert_eq!(&std::fs::read(dir.join("e.gif")).unwrap()[..3], b"GIF", "the export isn't a GIF");
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["e.gif", "e.gif.part", "e.gif.video.part", "e.mp4", "e.mp4.part", "r.mp4"], "an export left a file of its own behind");
+    }
+
+    /// A GIF's video, made under a hidden name beside where the GIF goes,
+    /// is removed when the export stops, from a folder moved away while
+    /// it was made too. Before, it was looked for under the folder's old
+    /// path and left in the folder where it had gone.
+    #[test]
+    fn a_gifs_video_part_goes_from_a_folder_moved_meanwhile() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (a, b) = (scratch.path().join("A"), scratch.path().join("B"));
+        std::fs::create_dir(&a).unwrap();
+        let src = two_shades(scratch.path());
+        let gif = a.join("e.gif");
+        let out = File::create(&gif).unwrap();
+        let (edit, stop) = (Edit { keep: vec![(0.0, 2.0)], mute: true, ..Edit::default() }, AtomicBool::new(false));
+        let moved = std::cell::Cell::new(false);
+        let made = export_into(&src, &src, out, &gif, &edit, &Options { format: Format::Gif, encoder: Choice::Cpu, ..Options::default() }, &stop, &|_| {
+            if !moved.get() {
+                moved.set(true);
+                std::fs::rename(&a, &b).unwrap();
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(moved.get(), "the export said nothing of how far it was");
+        assert!(made.is_err(), "a stopped export finished");
+        let left: Vec<String> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".olo-")).collect();
+        assert!(left.is_empty(), "the GIF's video was left in the folder moved: {left:?}");
+    }
+
+    /// An export puts its file only into the folder it was made in: when
+    /// that folder is moved away as the export runs, and another made
+    /// under its path holds a file under the export's hidden name, the
+    /// export fails, puts nothing in the new folder and leaves that file
+    /// as it was, and the moved folder keeps nothing of it. Before, it
+    /// looked at its own file in the moved folder, then moved the other
+    /// folder's file into place by its path, as the export.
+    #[test]
+    fn an_export_puts_its_file_only_in_the_folder_it_was_made_in() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (out, moved) = (scratch.path().join("out"), scratch.path().join("moved"));
+        std::fs::create_dir(&out).unwrap();
+        let src = two_shades(scratch.path());
+        let theirs: &[u8] = b"another program's";
+        let (edit, never) = (Edit { keep: vec![(0.0, 2.0)], mute: true, ..Edit::default() }, AtomicBool::new(false));
+        let hidden = std::cell::RefCell::new(None);
+        let made = export(&src, &out.join("e.mp4"), &edit, &Options { encoder: Choice::Cpu, ..Options::default() }, &never, &|_| {
+            if hidden.borrow().is_some() {
+                return;
+            }
+            let name = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).find(|n| n.to_string_lossy().starts_with(".olo-")).expect("the export made no hidden part");
+            std::fs::rename(&out, &moved).unwrap();
+            std::fs::create_dir(&out).unwrap();
+            std::fs::write(out.join(&name), theirs).unwrap();
+            *hidden.borrow_mut() = Some(name);
+        });
+        let name = hidden.into_inner().expect("the export said nothing of how far it was");
+        assert!(made.is_err(), "the export was put into a folder it wasn't made in");
+        assert!(!out.join("e.mp4").exists(), "another program's file was put in place as the export");
+        assert_eq!(std::fs::read(out.join(&name)).unwrap(), theirs, "another program's file was moved or written into");
+        let left: Vec<String> = std::fs::read_dir(&moved).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".olo-")).collect();
+        assert!(left.is_empty(), "the export left its file in the folder moved: {left:?}");
+    }
+
+    /// A path ending in `/` or `/.` names a folder, though
+    /// `Path::file_name` tidies those away: an export to it is refused
+    /// before anything is made, and the file the path would name without
+    /// them is left as it was. So is one to “.”, “..”, “” or “/”. Before,
+    /// an export to `Trip.mp4/` or `Trip.mp4/.` replaced Trip.mp4.
+    #[test]
+    fn an_export_to_a_path_ending_in_a_slash_replaces_nothing() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let src = two_shades(scratch.path());
+        let trip = scratch.path().join("Trip.mp4");
+        let original: &[u8] = b"a video of the person's own";
+        std::fs::write(&trip, original).unwrap();
+        let (edit, never) = (Edit { keep: vec![(0.0, 2.0)], mute: true, ..Edit::default() }, AtomicBool::new(false));
+        let spelled = |tail: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(&[trip.as_os_str().as_bytes(), tail].concat()));
+        let folder = std::io::Error::from_raw_os_error(libc::EISDIR).to_string();
+        for dst in [spelled(b"/"), spelled(b"/."), PathBuf::from("."), PathBuf::from(".."), PathBuf::new(), PathBuf::from("/")] {
+            let made = export(&src, &dst, &edit, &Options { encoder: Choice::Cpu, ..Options::default() }, &never, &|_| {});
+            assert!(made.as_ref().is_err_and(|e| e.ends_with(&folder)), "{dst:?}: {made:?}");
+            assert_eq!(std::fs::read(&trip).unwrap(), original, "an export to {dst:?} replaced Trip.mp4");
+        }
+        let left: Vec<String> = std::fs::read_dir(scratch.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".olo-")).collect();
+        assert!(left.is_empty(), "the export left its file: {left:?}");
+    }
+
+    /// An export goes into a folder its user can write and search but not
+    /// list (0300), as a path given with `--to` can be. Before, its hidden
+    /// file's folder was opened to be read, which that folder refuses.
+    #[test]
+    fn an_export_goes_into_a_folder_it_can_write_but_not_list() {
+        use std::os::unix::fs::PermissionsExt as _;
+        /// The folder opened again, however the test ends.
+        struct Shut<'a>(&'a Path);
+        impl Drop for Shut<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        // SAFETY: no arguments, and it can't fail.
+        if unsafe { libc::geteuid() } == 0 {
+            eprintln!("not run: root can list any folder");
+            return;
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let src = two_shades(scratch.path());
+        let shut = scratch.path().join("shut");
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let _open_after = Shut(&shut);
+        let (edit, never) = (Edit { keep: vec![(0.0, 2.0)], mute: true, ..Edit::default() }, AtomicBool::new(false));
+        if let Err(why) = export(&src, &shut.join("e.mp4"), &edit, &Options { encoder: Choice::Cpu, ..Options::default() }, &never, &|_| {}) {
+            panic!("an export into a folder it can't list failed: {why}");
+        }
+        assert!(std::fs::metadata(shut.join("e.mp4")).is_ok_and(|m| m.len() > 0), "the export isn't there");
+    }
+
+    /// A two-second video in `dir`, “r.mp4”: a dark second, then a light
+    /// one.
+    fn two_shades(dir: &Path) -> PathBuf {
+        let src = dir.join("r.mp4");
+        let (w, h) = (64u32, 48u32);
+        let mut enc = crate::H264::new(w, h, 30).unwrap();
+        let mut mp4 = Mp4::create(&src, w, h, 1000).unwrap();
+        for shade in [60u8, 180] {
+            let (bits, key) = enc.encode(&vec![shade; (w * h * 4) as usize], w as usize * 4, Order::Bgra).unwrap();
+            mp4.add(&bits, key, 1000).unwrap();
+        }
+        mp4.finish().unwrap();
+        src
+    }
+
+    /// Another program's file put under the export's hidden file whose
+    /// name ends in `ending`, as the export runs: whether there was one.
+    fn put_over_hidden(dir: &Path, ending: &str, theirs: &[u8]) -> bool {
+        let hidden = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).find(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with(".olo-") && name.ends_with(ending)
+        });
+        let Some(hidden) = hidden else { return false };
+        let impostor = dir.join("impostor");
+        std::fs::write(&impostor, theirs).unwrap();
+        std::fs::rename(&impostor, hidden).unwrap();
+        true
+    }
+
+    /// An export puts in place only the file it wrote, and makes a GIF
+    /// only of the video it made: another program's file put under either
+    /// hidden name meanwhile is never put in place, read or removed.
+    /// Before, the part's name was moved into place whatever it held by
+    /// then, and the GIF read its video back by name.
+    #[test]
+    fn an_export_publishes_and_reads_only_its_own_parts() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let src = two_shades(dir);
+        let theirs: &[u8] = b"another program's";
+        let (edit, never) = (Edit { keep: vec![(0.0, 2.0)], mute: true, ..Edit::default() }, AtomicBool::new(false));
+        let opts = |format| Options { format, encoder: Choice::Cpu, ..Options::default() };
+        let put = std::cell::Cell::new(false);
+        let made = export(&src, &dir.join("e.mp4"), &edit, &opts(Format::Mp4), &never, &|_| {
+            if !put.get() {
+                put.set(put_over_hidden(dir, ".part", theirs));
+            }
+        });
+        assert!(put.get(), "the export made no hidden part");
+        assert!(made.is_err() && !dir.join("e.mp4").exists(), "another program's file was put in place as the export");
+        let put = std::cell::Cell::new(false);
+        export(&src, &dir.join("e.gif"), &edit, &opts(Format::Gif), &never, &|_| {
+            if !put.get() {
+                put.set(put_over_hidden(dir, ".video.part", theirs));
+            }
+        })
+        .expect("the GIF wasn't made of the export's own video");
+        assert!(put.get(), "the GIF's export made no hidden video");
+        assert_eq!(&std::fs::read(dir.join("e.gif")).unwrap()[..3], b"GIF", "the export isn't a GIF");
+        let left: Vec<Vec<u8>> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(".olo-")).map(|p| std::fs::read(p).unwrap()).collect();
+        assert_eq!(left, [theirs, theirs], "another program's file was removed, or the export left one of its own");
     }
 
     /// The sound cut to the sample: a second of 440 Hz then a second of

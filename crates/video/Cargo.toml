@@ -40,3 +40,5 @@ md5 = "0.8"
 png = "0.18"
 # Dmabufs to encode from (`vaapi_dmabuf_frames_come_back`).
 gbm = { version = "0.18", default-features = false }
+# A private folder for each test that writes files.
+tempfile = "3"

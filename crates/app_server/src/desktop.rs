@@ -118,12 +118,21 @@ pub struct WindowMeta {
     /// commit of its own surface begins to be handled
     /// (`shell::shown_transition`), so whatever that commit does sees it.
     pub no_buffer: Cell<bool>,
+    /// Its app took it off the screen (a null buffer, once it had drawn),
+    /// and it hasn't drawn since: no round waits for it (`round_send`).
+    /// One not drawn yet is waited for: it lands with the rest.
+    pub taken_off: Cell<bool>,
     /// The displays changed before it had drawn anything: fitted to them
     /// as it shows (`refit`), not to a frame of its decoration alone.
     pub refit_on_map: Cell<bool>,
     /// It was the focused window before an in-place restart, put back at
     /// this time.
     pub restored_focus: Cell<Option<std::time::Instant>>,
+    /// A new window not drawn yet that a window coming back took the
+    /// keyboard from (`restore_placement`): the id of the window that
+    /// took it, which gives it back as this one draws, if it still has
+    /// it (`give_when_drawn`).
+    pub focus_when_drawn: Cell<Option<u64>>,
     /// A window placed behind as one of an act a newer one superseded:
     /// an alert naming no parent (`layout::place_in_display_middle`), or
     /// a window opened directly over its parent without the keyboard
@@ -166,6 +175,11 @@ pub struct WindowMeta {
     /// The id of the window it came back as (`Placement::id`; 0: none),
     /// by which others back on their own are stacked beside it.
     pub was: Cell<u64>,
+    /// The window it names as its parent, by id, once that has gone (0:
+    /// none): a client's windows go one by one, its alert after the
+    /// window it was over, and the alert is remembered as over that
+    /// window still (`Placement::parent`).
+    pub parent_went: Cell<u64>,
     /// A move it asked for before it showed (a tab torn off a strip,
     /// moved from its first frame): started once it is in its place.
     pub pending_move: Cell<Option<smithay::utils::Serial>>,
@@ -234,11 +248,18 @@ pub struct WindowMeta {
     /// (`layout::check_restored`).
     pub moved_on_purpose: Cell<bool>,
     /// A resize of it is in hand (`grabs.rs`), by the pointer or a finger.
-    /// A window has one resize state (`SurfaceData::resize_state`), so
-    /// another device's resize doesn't begin till this one's grab ends,
-    /// however it ends.
+    /// A window has one resize state (`SurfaceData::resize_state`), and
+    /// the tiled neighbours following a resize are one drag's
+    /// (`tile_drag`), so no other resize begins, of it or of any window,
+    /// till this one's grab ends, however it ends (`may_resize`).
     pub resize_in_hand: Cell<bool>,
-    /// How many times it was put away (`park`). A move or resize in hand
+    /// A move of it is in hand (`grabs.rs`), by the pointer or a finger,
+    /// begun or not. Set and cleared as `resize_in_hand` is, it says so
+    /// where neither grab can be asked (inside one of them): a resize
+    /// links no window being moved to follow it (`tile_drag_begin`).
+    pub move_in_hand: Cell<bool>,
+    /// How many times it was put away (`park`), or taken from the screen
+    /// by its app (a null buffer, once drawn). A move or resize in hand
     /// that finds one more than when it began is over, even with the
     /// window back by then (`grabs.rs`, `put_away`).
     pub parkings: Cell<u64>,
@@ -387,8 +408,10 @@ impl WindowElement {
             saved_location: Cell::new(Point::default()),
             placed: Cell::new(false),
             no_buffer: Cell::new(false),
+            taken_off: Cell::new(false),
             refit_on_map: Cell::new(false),
             restored_focus: Cell::new(None),
+            focus_when_drawn: Cell::new(None),
             kept_back: Cell::new(false),
             held_at: Cell::new(None),
             born_in: Cell::new(None),
@@ -400,6 +423,7 @@ impl WindowElement {
             put_back: Cell::new(false),
             slot: Cell::new(0),
             was: Cell::new(0),
+            parent_went: Cell::new(0),
             pending_move: Cell::new(None),
             centred: Cell::new(None),
             in_use: Cell::new(false),
@@ -422,6 +446,7 @@ impl WindowElement {
             glow_pieces: Default::default(),
             moved_on_purpose: Cell::new(false),
             resize_in_hand: Cell::new(false),
+            move_in_hand: Cell::new(false),
             parkings: Cell::new(0),
             moves_by_hand: Cell::new(0),
             away: RefCell::new(None),
@@ -1652,6 +1677,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         *window.meta().left_among.borrow_mut() = self.display_frames();
         self.space.unmap_elem(window);
         self.parked.0.borrow_mut().push(window.clone());
+        // Nobody sees it draw now: a round of sizes waits for it no more,
+        // the one on its way or the next (`round_skips`, `round_send`).
+        self.round_skips(window);
         self.sight_changed = true;
         self.repoint_soon();
     }
@@ -2387,11 +2415,12 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// A click while switching: on a cell, that one is chosen, as
-    /// letting go of ⌘ chooses (and the click's release goes nowhere).
-    /// True if it took the button.
-    pub fn twitch_button(&mut self, button: u32, pressed: bool) -> bool {
+    /// letting go of ⌘ chooses (and the release of that device's press
+    /// goes nowhere; another device's goes where it would). True if it
+    /// took the button.
+    pub fn twitch_button(&mut self, device: &str, button: u32, pressed: bool) -> bool {
         if !pressed {
-            let Some(i) = self.twitch_buttons.iter().position(|b| *b == button) else { return false };
+            let Some(i) = self.twitch_buttons.iter().position(|(by, b)| by == device && *b == button) else { return false };
             self.twitch_buttons.swap_remove(i);
             return true;
         }
@@ -2401,8 +2430,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         self.twitch_show();
         self.twitch_done();
-        self.twitch_buttons.push(button);
+        self.twitch_buttons.push((device.to_owned(), button));
         true
+    }
+
+    /// The presses on Twitcher's cells that `gone` names are let go of
+    /// with no release to take (`overlay_presses_gone`).
+    pub(crate) fn twitch_presses_gone(&mut self, gone: &dyn Fn(&str, u32) -> bool) {
+        self.twitch_buttons.retain(|(by, b)| !gone(by, *b));
     }
 
     /// ⌘ released: the chosen window stays in front, the rest where they

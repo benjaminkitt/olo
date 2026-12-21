@@ -8,7 +8,6 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     os::unix::fs::FileExt,
-    path::Path,
 };
 
 use crate::{Control, Entry, EntryKind, Result, safe_path, sink::Sink, stopped_or, udf};
@@ -17,25 +16,23 @@ const SECTOR: u64 = 2048;
 
 /// An ISO 9660 image, or a UDF one (whose recognition sequence starts
 /// where ISO 9660's would).
-pub fn is_iso(path: &Path) -> bool {
-    let Ok(f) = File::open(path) else { return false };
+pub fn is_iso(f: &File) -> bool {
     let mut b = [0u8; 6];
-    f.read_exact_at(&mut b, 16 * SECTOR).is_ok() && ((b[0] == 1 && &b[1..6] == b"CD001") || (&b[1..6] == b"BEA01" && udf::is_udf(&f)))
+    f.read_exact_at(&mut b, 16 * SECTOR).is_ok() && ((b[0] == 1 && &b[1..6] == b"CD001") || (&b[1..6] == b"BEA01" && udf::is_udf(f)))
 }
 
 /// The UDF tree, when it's the one to read: there's no ISO 9660 tree,
 /// or it hasn't Rock Ridge's (Unix's own) names and permissions.
-fn udf_tree(path: &Path) -> io::Result<Option<udf::Udf>> {
-    let f = File::open(path)?;
+fn udf_tree(f: &File) -> io::Result<Option<udf::Udf>> {
     let mut pvd = [0u8; 2048];
     let iso = f.read_exact_at(&mut pvd, 16 * SECTOR).is_ok() && pvd[0] == 1 && &pvd[1..6] == b"CD001";
     if iso {
         let (lba, len) = (u32::from_le_bytes([pvd[158], pvd[159], pvd[160], pvd[161]]) as u64, u32::from_le_bytes([pvd[166], pvd[167], pvd[168], pvd[169]]) as u64);
-        if records(&f, lba, len, false)?.iter().any(|r| r.mode.is_some()) {
+        if records(f, lba, len, false)?.iter().any(|r| r.mode.is_some()) {
             return Ok(None);
         }
     }
-    match udf::Udf::open(path) {
+    match udf::Udf::open(f.try_clone()?) {
         Ok(u) => Ok(Some(u)),
         Err(_) if iso => Ok(None),
         Err(e) => Err(e),
@@ -179,8 +176,7 @@ fn records(f: &File, lba: u64, len: u64, joliet: bool) -> io::Result<Vec<Rec>> {
 }
 
 /// Every record in the tree, with its path, depth first.
-fn walk(path: &Path) -> io::Result<(File, Vec<(String, Rec)>)> {
-    let f = File::open(path)?;
+fn walk(f: &File) -> io::Result<Vec<(String, Rec)>> {
     let mut pvd = [0u8; 2048];
     f.read_exact_at(&mut pvd, 16 * SECTOR)?;
     if pvd[0] != 1 || &pvd[1..6] != b"CD001" {
@@ -189,7 +185,7 @@ fn walk(path: &Path) -> io::Result<(File, Vec<(String, Rec)>)> {
     let root_of = |vd: &[u8]| (u32::from_le_bytes([vd[158], vd[159], vd[160], vd[161]]) as u64, u32::from_le_bytes([vd[166], vd[167], vd[168], vd[169]]) as u64);
     let (mut lba, mut len) = root_of(&pvd);
     // Rock Ridge if the primary tree has its entries; else Joliet's tree if there is one.
-    let rr = records(&f, lba, len, false)?.iter().any(|r| r.mode.is_some());
+    let rr = records(f, lba, len, false)?.iter().any(|r| r.mode.is_some());
     let mut joliet = false;
     if !rr {
         for s in 17..32u64 {
@@ -211,7 +207,7 @@ fn walk(path: &Path) -> io::Result<(File, Vec<(String, Rec)>)> {
         if !seen.insert(lba) || depth > 64 {
             continue;
         }
-        let mut recs = records(&f, lba, len, joliet)?;
+        let mut recs = records(f, lba, len, joliet)?;
         recs.sort_by(|a, b| b.name.cmp(&a.name));
         for r in recs {
             let p = if prefix.is_empty() { r.name.clone() } else { format!("{prefix}/{}", r.name) };
@@ -221,7 +217,7 @@ fn walk(path: &Path) -> io::Result<(File, Vec<(String, Rec)>)> {
             out.push((p, r));
         }
     }
-    Ok((f, out))
+    Ok(out)
 }
 
 fn entry(name: String, r: &Rec) -> Entry {
@@ -233,19 +229,19 @@ fn entry(name: String, r: &Rec) -> Entry {
     Entry { path: safe_path(&name), name, kind, size: if r.dir { 0 } else { r.len }, mode: r.mode.map(|m| m & 0o7777), mtime: r.mtime, encrypted: false }
 }
 
-pub fn list(path: &Path) -> Result<Vec<Entry>> {
-    if let Some(u) = udf_tree(path).map_err(|e| crate::Error::Bad(e.to_string()))? {
+pub fn list(file: &File) -> Result<Vec<Entry>> {
+    if let Some(u) = udf_tree(file).map_err(|e| crate::Error::Bad(e.to_string()))? {
         return udf::list(&u).map_err(|e| crate::Error::Bad(e.to_string()));
     }
-    let (_, recs) = walk(path).map_err(|e| crate::Error::Bad(e.to_string()))?;
+    let recs = walk(file).map_err(|e| crate::Error::Bad(e.to_string()))?;
     Ok(recs.into_iter().map(|(n, r)| entry(n, &r)).collect())
 }
 
-pub fn extract(path: &Path, sink: &mut Sink, ctl: &Control) -> Result<()> {
-    if let Some(u) = udf_tree(path).map_err(|e| crate::Error::Bad(e.to_string()))? {
+pub fn extract(file: &mut File, sink: &mut Sink, ctl: &Control) -> Result<()> {
+    if let Some(u) = udf_tree(file).map_err(|e| crate::Error::Bad(e.to_string()))? {
         return udf::extract(&u, sink, ctl);
     }
-    let (mut f, recs) = walk(path).map_err(|e| crate::Error::Bad(e.to_string()))?;
+    let recs = walk(file).map_err(|e| crate::Error::Bad(e.to_string()))?;
     ctl.total(recs.iter().filter(|(_, r)| !r.dir && r.link.is_none()).map(|(_, r)| r.len).sum());
     for (name, r) in recs {
         let Some(rel) = crate::safe_path(&name).and_then(|r| sink.map(r)) else { continue };
@@ -256,8 +252,8 @@ pub fn extract(path: &Path, sink: &mut Sink, ctl: &Control) -> Result<()> {
         } else if r.dir {
             sink.dir(&rel, mode, r.mtime)?;
         } else {
-            f.seek(SeekFrom::Start(r.lba * SECTOR))?;
-            let mut data = ctl.counted((&mut f).take(r.len));
+            file.seek(SeekFrom::Start(r.lba * SECTOR))?;
+            let mut data = ctl.counted((&mut *file).take(r.len));
             sink.file(&rel, &mut data, mode, r.mtime).map_err(|e| stopped_or(e, ctl))?;
         }
     }

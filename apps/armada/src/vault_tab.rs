@@ -380,7 +380,26 @@ impl ArmadaApp {
             .collect();
         if !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable) {
             let ids: HashSet<_> = pane.rows.iter().map(|&i| &self.vault.items[i].item_id).collect();
+            let before = self.selected_vault_items.len();
             self.selected_vault_items.retain(|id| ids.contains(id));
+            if self.selected_vault_items.len() != before {
+                self.keep_vault_question();
+            }
+        }
+    }
+
+    /// Whether the items selected are exactly `ids`.
+    pub(crate) fn vault_selection_is(&self, ids: &[String]) -> bool {
+        let selected: HashSet<_> = self.selected_vault_items.iter().collect();
+        ids.len() == selected.len() && ids.iter().all(|id| selected.contains(id))
+    }
+
+    /// The selection changed. The question about removing several items is put away
+    /// unless they are still the selection: its card counts them, and would remove some no
+    /// longer highlighted. One item alone is named by its card, and its question stays.
+    pub(crate) fn keep_vault_question(&mut self) {
+        if matches!(&self.pending_confirm, Some(ConfirmAction::RemoveVaultItems { item_ids, .. }) if !self.vault_selection_is(item_ids)) {
+            self.pending_confirm = None;
         }
     }
 
@@ -435,6 +454,7 @@ impl ArmadaApp {
     pub(crate) fn vault_picked(&mut self, cx: &mut Cx<Self>) {
         self.selected_vault_items =
             self.vault_pane.items.selected_rows().into_iter().filter_map(|row| self.vault_pane.rows.get(row).and_then(|&i| self.vault.items.get(i)).map(|item| item.item_id.clone())).collect();
+        self.keep_vault_question();
         cx.invalidate();
     }
 
@@ -444,6 +464,7 @@ impl ArmadaApp {
         let Some(item) = self.vault_pane.rows.get(self.vault_pane.items.app_row(row)).and_then(|&i| self.vault.items.get(i)) else { return };
         if !self.selected_vault_items.contains(&item.item_id) {
             self.selected_vault_items = vec![item.item_id.clone()];
+            self.keep_vault_question();
         }
         let idle = self.pending_confirm.is_none() && self.sheet == InlineSheet::None;
         let mut menu = Menu::new("Item");
@@ -862,6 +883,198 @@ mod tests {
         });
         let (folded, unfolded) = folded_and_not(&window, |nodes| columns(nodes).iter().any(|(title, _)| title == "Title"));
         assert_eq!(columns(&folded), columns(&unfolded), "the Vault's columns folded, and unfolded in a page as wide");
+        window.close();
+    }
+
+    /// The question about removing several items goes with the selection it was asked over.
+    /// Another selection, a row's menu on another row, an item gone in the host's news, an
+    /// item of the window's own landing, or a search that hides one of them puts it away,
+    /// and an answer sent after reaches nobody. The same selection said again, news that
+    /// keeps every item and a search that hides none leave it. One item's question names
+    /// it, and stays. (Fault: the card stood while other rows were selected. It counted
+    /// items no longer highlighted, and its answer removed them.)
+    #[test]
+    fn a_remove_question_about_several_items_goes_with_the_selection() {
+        use crate::projects::test_host::{WAIT, serve};
+        fn item(id: &str, title: &str) -> serde_json::Value {
+            serde_json::json!({ "item_id": id, "tree_id": "t", "title": title, "category": "login", "username": "sam", "created_by": "sam", "created_at": 0, "updated_at": 0 })
+        }
+        // (Alpha, Beta and Gamma, as the table orders them, less the one named.)
+        fn vault(without: &str) -> VaultSnapshot {
+            let items: Vec<_> = [("v1", "Alpha"), ("v2", "Beta"), ("v3", "Gamma")].into_iter().filter(|(id, _)| *id != without).map(|(id, title)| item(id, title)).collect();
+            serde_json::from_value(serde_json::json!({ "tree_id": "t", "owner_handle": "", "supports_key_use": true, "items": items })).unwrap()
+        }
+        // (The host's news of the Vault.)
+        fn news(app: &mut ArmadaApp, without: &str, cx: &mut Cx<ArmadaApp>) {
+            app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::VaultUpdated(vault(without)))), cx);
+        }
+        fn search(app: &mut ArmadaApp, text: &'static str, cx: &mut Cx<ArmadaApp>) {
+            app.vault_pane.search.update(cx, |s, cx| s.set_text(text, cx));
+            app.message(Msg::VaultFilter, cx);
+        }
+        fn asked_about(app: &ArmadaApp) -> Option<Vec<String>> {
+            match &app.pending_confirm {
+                Some(ConfirmAction::RemoveVaultItems { item_ids, .. }) => Some(item_ids.clone()),
+                _ => None,
+            }
+        }
+        // (A late answer sent, then the question put away, so the next case starts clean.)
+        fn answer_late(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) {
+            app.message(Msg::ExecuteConfirm, cx);
+            app.message(Msg::CancelConfirm, cx);
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("vault-question-test");
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, |req| match req {
+            Request::VaultRemove { .. } | Request::VaultRemoveMany { .. } => Ok(ResponseData::Ok),
+            _ => Err(("not_here".into(), "not in this test".into())),
+        });
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, move |app, cx| {
+            app.connecting = false;
+            app.conn = Some(conn);
+            app.active_tree = Some("t".into());
+            app.vault = vault("");
+            app.vault_changed();
+            app.tab = MainTab::Vault;
+            cx.invalidate();
+        });
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let select = |rows: &'static [usize]| {
+            ask(&window, move |app, cx| {
+                app.vault_pane.items.state_mut().selected = rows.iter().copied().collect();
+                app.message(Msg::VaultPicked, cx);
+            })
+        };
+        // (The question about two rows, opened as the foot's Remove Items… opens it: about
+        // Alpha and Gamma where it must not be answered, about Beta and Gamma in the end.)
+        let ask_of = |rows: &'static [usize], about: &[&str]| {
+            select(rows);
+            let asked = ask(&window, |app, cx| {
+                app.message(Msg::RemoveSelectedVaultItem, cx);
+                asked_about(app)
+            });
+            assert_eq!(asked, Some(ids(about)), "Remove asked nothing of two items");
+        };
+        let ask_outer = || ask_of(&[0, 2], &["v1", "v3"]);
+        let mut wrong: Vec<String> = Vec::new();
+
+        // The same rows said again leave the question. Another row puts it away.
+        ask_outer();
+        select(&[0, 2]);
+        let stood = ask(&window, |app, _| asked_about(app).is_some());
+        select(&[1]);
+        let stands = ask(&window, |app, cx| {
+            let stands = app.pending_confirm.is_some();
+            answer_late(app, cx);
+            stands
+        });
+        if (stood, stands) != (true, false) {
+            wrong.push(format!("the same rows selected again, then another: the question stood, stands: {:?}", (stood, stands)));
+        }
+
+        // A row's menu: on a row of the selection it leaves the question; on another it
+        // selects that row alone, and the question goes.
+        ask_outer();
+        let came = ask(&window, |app, cx| {
+            let at = olo_kit::point(olo_kit::px(40.0), olo_kit::px(40.0));
+            app.message(Msg::VaultContext(0, at), cx);
+            olo_kit::menu::put_away(cx);
+            let own = asked_about(app).is_some();
+            app.message(Msg::VaultContext(1, at), cx);
+            olo_kit::menu::put_away(cx);
+            let came = (own, app.pending_confirm.is_some(), app.selected_vault_items.clone());
+            answer_late(app, cx);
+            came
+        });
+        if came != (true, false, ids(&["v2"])) {
+            wrong.push(format!("a row's menu: the question stood over a row of the selection, stands over another, what is selected: {came:?}"));
+        }
+
+        // The host's news of the Vault. With every item there the question stands. With
+        // Alpha gone, Gamma alone is selected and the question goes.
+        ask_outer();
+        let came = ask(&window, |app, cx| {
+            news(app, "", cx);
+            let stood = asked_about(app).is_some();
+            news(app, "v1", cx);
+            let came = (stood, app.pending_confirm.is_some(), app.selected_vault_items.clone());
+            answer_late(app, cx);
+            news(app, "", cx);
+            came
+        });
+        if came != (true, false, ids(&["v3"])) {
+            wrong.push(format!("the Vault's news: the question stood with every item there, stands with Alpha gone, what is selected: {came:?}"));
+        }
+
+        // An item this window added lands, and is selected alone.
+        ask_outer();
+        let came = ask(&window, |app, cx| {
+            let landed: olo_armada_proto::VaultItemSummary = serde_json::from_value(item("v4", "Delta")).unwrap();
+            app.message(Msg::VaultItemLanded(app.project_generation, landed, false), cx);
+            let came = (app.pending_confirm.is_some(), app.selected_vault_items.clone());
+            answer_late(app, cx);
+            news(app, "", cx);
+            came
+        });
+        if came != (false, ids(&["v4"])) {
+            wrong.push(format!("an item landed: the question stands, what is selected: {came:?}"));
+        }
+
+        // The search. One that hides neither item leaves the question. One that hides
+        // Gamma leaves Alpha selected, and the question goes.
+        ask_outer();
+        let came = ask(&window, |app, cx| {
+            search(app, "a", cx);
+            let stood = asked_about(app).is_some();
+            search(app, "alp", cx);
+            let came = (stood, app.pending_confirm.is_some(), app.selected_vault_items.clone());
+            answer_late(app, cx);
+            search(app, "", cx);
+            came
+        });
+        if came != (true, false, ids(&["v1"])) {
+            wrong.push(format!("the search: the question stood with neither item hidden, stands with Gamma hidden, what is selected: {came:?}"));
+        }
+
+        // One item's question names it, and stays whatever is selected after.
+        select(&[0]);
+        let stands = ask(&window, |app, cx| {
+            app.message(Msg::RemoveSelectedVaultItem, cx);
+            app.vault_pane.items.state_mut().selected = [1].into();
+            app.message(Msg::VaultPicked, cx);
+            let stands = matches!(&app.pending_confirm, Some(ConfirmAction::RemoveVaultItem { item_id, .. }) if item_id == "v1");
+            app.message(Msg::CancelConfirm, cx);
+            stands
+        });
+        if !stands {
+            wrong.push("the question about Alpha alone went as Beta was selected".to_owned());
+        }
+
+        // An answer looks at the selection too. (Set apart by hand: no press leaves the
+        // question over another selection now.)
+        ask_outer();
+        ask(&window, |app, cx| {
+            app.selected_vault_items = vec!["v2".to_owned()];
+            app.message(Msg::ExecuteConfirm, cx);
+        });
+
+        // Asked of Beta and Gamma, and answered: the first removal the daemon hears, and
+        // of those two. Alpha was asked about only where no answer may be taken.
+        ask_of(&[1, 2], &["v2", "v3"]);
+        ask(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
+        let heard = loop {
+            match asked.recv_timeout(WAIT).expect("the daemon is asked to remove") {
+                Request::VaultRemoveMany { item_ids, .. } => break format!("remove {}", item_ids.join(" ")),
+                Request::VaultRemove { item_id, .. } => break format!("remove {item_id}"),
+                _ => {}
+            }
+        };
+        assert_eq!((wrong, heard.as_str()), (Vec::new(), "remove v2 v3"));
         window.close();
     }
 }

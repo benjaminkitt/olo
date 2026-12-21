@@ -382,6 +382,12 @@ pub struct Follower {
     /// let go, and the tiles laid out again) goes where that one put it,
     /// not where the newest would put a frame of another size.
     before: Vec<(Rectangle<i32, Logical>, Rectangle<i32, Logical>)>,
+    /// When an edge drag last asked it for a frame (a neighbour following
+    /// it, or the window dragged, once let go). It isn't moved till it has
+    /// drawn, for at most `FOLLOW_LIMIT` from then (`follows_a_drag`). A
+    /// glide's or a layout's ask leaves it as it is, so one asked by those
+    /// alone may be taken.
+    drag_asked: Option<Instant>,
 }
 
 /// Asks a follower remembers ([`Follower::before`]).
@@ -1377,10 +1383,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             && !self.is_zoomed(window)
             && let (Some(output), Some(frame)) = (self.window_output(window), self.space.element_geometry(window))
         {
+            // (Not one being moved, which goes where the move takes it. Its
+            // mark is read, since this runs inside the resize's grab, where
+            // no grab can be asked: `WindowMeta::move_in_hand`.)
             let others: Vec<_> = self
                 .windows_on(&output)
                 .into_iter()
-                .filter(|w| w != window && Self::tiled(w).is_some() && !self.is_zoomed(w))
+                .filter(|w| w != window && !w.meta().move_in_hand.get() && Self::tiled(w).is_some() && !self.is_zoomed(w))
                 .filter_map(|w| Some((w.clone(), self.space.element_geometry(&w)?)))
                 .collect();
             links = links_for(frame, sides, &others, self.tile_gap());
@@ -1489,6 +1498,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.tile_drag.as_ref().is_some_and(|t| !t.links.is_empty())
     }
 
+    /// `window` is the window dragged in rounds (`drag_in_rounds`) or a
+    /// neighbour following it. Such a window's sizes go with the rounds.
+    pub fn in_drag_rounds(&self, window: &WindowElement) -> bool {
+        self.tile_drag.as_ref().is_some_and(|t| !t.links.is_empty() && t.moves(window))
+    }
+
     /// `window`'s own drag, its neighbours following (`drag_in_rounds`):
     /// another window's drag is that window's to end.
     pub fn drag_in_rounds_of(&self, window: &WindowElement) -> bool {
@@ -1518,7 +1533,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if t.applied != d {
             t.applied = d;
             for (w, start, target) in targets(&t.links, d) {
-                self.ask_to_follow(&w, start, target);
+                self.ask_to_follow(&w, start, target, true);
                 windows.push(w);
             }
         }
@@ -1529,7 +1544,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// if it has answered the last size asked, else when it does. It moves
     /// when it draws it (`tile_follower_drew`).
     pub(super) fn follow(&mut self, window: &WindowElement, start: Rectangle<i32, Logical>, target: Rectangle<i32, Logical>) {
-        self.ask_to_follow(window, start, target);
+        self.ask_to_follow(window, start, target, false);
         // (A drag's last round being made: it goes with that.)
         if let Some(collecting) = self.round_collecting.as_mut() {
             collecting.push(window.clone());
@@ -1542,14 +1557,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    /// `follow`, the size left to send (a round sends it).
-    fn ask_to_follow(&mut self, window: &WindowElement, start: Rectangle<i32, Logical>, target: Rectangle<i32, Logical>) {
+    /// `follow`, the size left to send (a round sends it). `by_drag`: an
+    /// edge drag asks, its rounds or its last as it is let go
+    /// (`Follower::drag_asked`).
+    fn ask_to_follow(&mut self, window: &WindowElement, start: Rectangle<i32, Logical>, target: Rectangle<i32, Logical>, by_drag: bool) {
         // (Asked by a layout or a drag while it glides somewhere: theirs
         // now, `glide`.)
         if !self.glide_stepping {
             self.glide_stop(window);
         }
         let asked = Instant::now();
+        let drag_asked = by_drag.then_some(asked);
         match self.tile_followers.iter_mut().find(|f| f.window == *window) {
             Some(f) => {
                 if f.target != target {
@@ -1557,6 +1575,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     f.before.truncate(ASKS_KEPT);
                 }
                 (f.start, f.target, f.asked) = (start, target, asked);
+                f.drag_asked = drag_asked.or(f.drag_asked);
             }
             None => {
                 // Its ask before this one: where it is, at the size last
@@ -1573,7 +1592,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     }
                     _ => Vec::new(),
                 };
-                self.tile_followers.push(Follower { window: window.clone(), start, target, asked, before });
+                self.tile_followers.push(Follower { window: window.clone(), start, target, asked, before, drag_asked });
             }
         }
         let content = window.inner_size(target.size);
@@ -1583,8 +1602,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // swapchain of GPU memory each, and each new buffer checked and
         // freed here too, which a round then waits for.)
         // (And one gliding to a frame, at each size on its way but the
-        // last: `glide`.)
-        let resizing = self.tile_drag.is_some() || self.glide_resizing;
+        // last: `glide`.) Only the drag's own window and the neighbours
+        // following it are told so. Another window, laid out or at its
+        // glide's end meanwhile, is given its size as its own, since
+        // nothing would tell it otherwise when the drag ends.
+        let resizing = self.glide_resizing || self.tile_drag.as_ref().is_some_and(|d| d.moves(window));
         let WindowSurface::Wayland(t) = window.0.underlying_surface();
         t.with_pending_state(|state| {
             state.states.unset(xdg_toplevel::State::Maximized);
@@ -1601,6 +1623,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// asked for (`follow`).
     pub(super) fn following_from(&self, window: &WindowElement) -> Option<Rectangle<i32, Logical>> {
         self.tile_followers.iter().find(|f| f.window == *window).map(|f| f.start)
+    }
+
+    /// Whether `window` follows an edge drag: a neighbour of the window
+    /// dragged, or one of the drag's windows not yet drawn at the last
+    /// size it asked, for as long as one is waited for (`FOLLOW_LIMIT`
+    /// from the drag's ask, `Follower::drag_asked`). Such a window isn't
+    /// moved (`may_move`), since the drag's sizes would place it again as
+    /// it went.
+    pub(crate) fn follows_a_drag(&self, window: &WindowElement) -> bool {
+        self.tile_drag.as_ref().is_some_and(|d| d.links.iter().any(|l| l.window == *window))
+            || self.tile_followers.iter().any(|f| f.window == *window && f.drag_asked.is_some_and(|at| at.elapsed() <= FOLLOW_LIMIT))
     }
 
     /// `window` is where it was going (put there by other means): it
@@ -1657,11 +1690,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         match window.0.underlying_surface() {
             WindowSurface::Wayland(t) => {
+                // (A drag of other windows holds nothing back. A window at
+                // its glide's end meanwhile is sent its last size, and is
+                // done once it has drawn it.)
                 if t.has_pending_changes() {
-                    if !self.drag_in_rounds() && !self.round_has(window) {
+                    if !self.in_drag_rounds(window) && !self.round_has(window) {
                         super::grabs::send_when_caught_up(t);
                     }
-                } else if self.tile_drag.is_none() && !super::grabs::awaiting_ack(t) && (geo.size == target.size || !can_be(window, target.size) || asked.elapsed() > FOLLOW_LIMIT) {
+                } else if !self.tile_drag.as_ref().is_some_and(|d| d.moves(window))
+                    && !super::grabs::awaiting_ack(t)
+                    && (geo.size == target.size || !can_be(window, target.size) || asked.elapsed() > FOLLOW_LIMIT)
+                {
                     self.tile_followers.remove(i);
                 }
             }
@@ -1683,8 +1722,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let mut windows = vec![t.window.clone()];
         if t.applied != t.wanted {
             t.applied = t.wanted;
+            // (The drag's own ask, though `tile_drag` is let go by now.)
             for (w, start, target) in targets(&t.links, t.wanted) {
-                self.ask_to_follow(&w, start, target);
+                self.ask_to_follow(&w, start, target, true);
                 windows.push(w);
             }
         }
@@ -1713,7 +1753,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 && !self.tile_followers.iter().any(|f| f.window == window)
             {
                 let before = on_its_way.filter(|r| *r != last).map(|r| vec![(t.start, r)]).unwrap_or_default();
-                self.tile_followers.push(Follower { window: window.clone(), start: t.start, target: last, asked: Instant::now(), before });
+                let asked = Instant::now();
+                self.tile_followers.push(Follower { window: window.clone(), start: t.start, target: last, asked, before, drag_asked: Some(asked) });
             }
             // Auto-tiled: the splits move just there, and what that lays out
             // otherwise than the drag left it (a least size holding an edge

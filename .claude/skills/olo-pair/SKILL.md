@@ -128,9 +128,10 @@ second review. Where the UX changed, the designer (Claude Fable 5.2 at
 `high`, up to 1 lane) checks the pictures against its design. Both read
 a package only after your own review has passed.
 
-The builder (Claude Opus 5.5 at `xhigh`, up to 3 lanes: 1 features, 2
-bugs; or GPT 6.2 Sol at `xhigh` on Codex, up to 3 more lanes for bugs
-only) sends its review package (the patch or commit ids with a SHA-256,
+The builder (Claude Opus 5.5 at `xhigh`, up to 4 lanes for features and
+bugs; or GPT 6.2 Sol at `xhigh` on Codex, up to 4 more lanes for bugs
+only, with Claude Fable 5.2 at `high` fallback on repeated Codex false
+content notices) sends its review package (the patch or commit ids with a SHA-256,
 the base commit, what it is for, the tests run, and pictures where the
 UX or the words changed) to `olo/olo-lead` alone, never straight to
 `olo/code-review` or the designer. Ben, 2026-12-19 at 21:39 UTC: "btw,
@@ -198,7 +199,10 @@ worth is what you put into it:
     sandbox, or anything holding a secret;
   - what runs as root, udev rules, the installer, upgrades or
     `host-upgrade`;
-  - more than about 400 lines outside tests (ask for it in parts).
+  - large changes (more than about 400 lines outside tests): read twice
+    with care, and keep cohesive features and like-work together in one
+    pass rather than forcing multi-phase rollouts (`CLAUDE.md`, "Work in
+    large bundles and avoid multi-phase rollouts").
 - Still unsure after that: ask the builder to prove the point with a
   test, or ask Ben. Do not commit on a doubt.
 
@@ -231,10 +235,10 @@ worth is what you put into it:
      `LANDED: HASH — …`. More than two lines to say: write a file and
      `tools/dev/pair tell qa FILE` after. QA ends its pass with `QA
      HASH: N findings`.
-3. **A release** once every item in hand is done and pushed (`CLAUDE.md`,
-   "One release when the work in hand is done" and "One release, and its
-   two exceptions"; ask Ben on the decisions pin before any interim
-   release):
+3. **A nightly release** on the standing ~6:00 PM Seattle time cadence,
+   or an extra release anytime when needed (`CLAUDE.md`, "Nightly
+   release goal (~6:00 PM Seattle time)" and "Nightly release cadence
+   and extra cuts"; skipping a night is fine when a line isn't ready):
    - Before publishing, both `qa-opus` and `qa-neon` must independently
      complete a thorough edge-case QA pass on the exact same release
      candidate (`CLAUDE.md`, "Lanes and limits" and "High release

@@ -764,7 +764,10 @@ impl TextField {
     /// Pastes `text` as if from the clipboard (the app's Paste command):
     /// in one line, a line break becomes a space (`one_line`).
     pub fn insert(&mut self, text: &str, cx: &mut Cx<Self>) {
-        let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n").into() } else { one_line(text) };
+        // (Pasted or from an input method into a field of one line: each
+        // line break one space, before a field that keeps no control
+        // characters drops what is left of them.)
+        let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n").into() } else { crate::style::one_line(text) };
         self.replace(self.selected.clone(), &text, cx);
     }
 
@@ -1163,7 +1166,7 @@ impl TextField {
     /// single-line field, as Paste puts it (`one_line`), then cleaned in a
     /// field that keeps no control characters.
     fn input_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        let text = if self.multiline { text.into() } else { one_line(text) };
+        let text = if self.multiline { text.into() } else { crate::style::one_line(text) };
         if self.no_controls && text.chars().any(char::is_control) {
             text.chars().filter_map(|c| if c == '\t' { Some(' ') } else { (!c.is_control()).then_some(c) }).collect::<String>().into()
         } else {
@@ -1179,16 +1182,6 @@ impl TextField {
             unsafe { text.as_bytes_mut().fill(0) };
         }
     }
-}
-
-/// Text put in a field of one line, pasted or from an input method: each
-/// line break (CR LF, CR or LF) one space, before a field that keeps no
-/// control characters drops what is left of them.
-fn one_line(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains(['\n', '\r']) {
-        return text.into();
-    }
-    text.replace("\r\n", " ").replace(['\n', '\r'], " ").into()
 }
 
 impl TextInput for TextField {

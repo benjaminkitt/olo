@@ -47,6 +47,10 @@ thread_local! {
     static HOLDS_UNTIL: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
+/// How many times the program's windows have asked to come forward
+/// (`WindowCx::asked_forward`).
+static ASKED_FORWARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// What the view whose `body` is running says holds only until `at` (a
 /// time said relative to now, "3 min ago", until the next minute): it
 /// says what it shows again then, by itself, with no timer of its own;
@@ -254,6 +258,9 @@ pub(crate) struct WindowCore {
     /// Files being dragged over the window, from somewhere else: handed
     /// to what they're dropped on (`InteractiveElement::on_drop`).
     pub(crate) dropping: Option<crate::ExternalPaths>,
+    /// When the window last asked to come forward
+    /// ([`WindowCx::asked_forward`]).
+    pub(crate) asked_forward: u64,
     /// What's dragged over the window now (its types and what its
     /// source allows), and what the display thread was last told the
     /// window takes it as (`View::drop_over`).
@@ -797,6 +804,7 @@ impl WindowCore {
             modifiers: Modifiers::default(),
             hovered: Vec::new(),
             dropping: None,
+            asked_forward: 0,
             drop_offer: None,
             drop_accept_sent: None,
             pressed: Vec::new(),
@@ -3053,6 +3061,18 @@ impl<'a> WindowCx<'a> {
         rx
     }
 
+    /// How many times a window with no display was asked to come forward
+    /// (`activate_window`, a raise), as a compositor would be asked. Read
+    /// on the display thread, after what it was sent before.
+    #[doc(hidden)]
+    pub fn headless_activations(&self) -> std::sync::mpsc::Receiver<u64> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.on_display(move |window| {
+            let _ = tx.send(window.activations());
+        });
+        rx
+    }
+
     /// Shows `buffer` as the picture `key` (another program's memory on
     /// the GPU, an Agent Screen's frame), in place of the one before,
     /// where a drawing placed it (`Painter::place_external`), at once,
@@ -3110,6 +3130,7 @@ impl<'a> WindowCx<'a> {
 
     /// Brings the window forward and gives it the keyboard.
     pub fn activate_window(&mut self) {
+        self.core.asked_forward = ASKED_FORWARD.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         self.on_display(|window| window.activate());
     }
 
@@ -3117,8 +3138,25 @@ impl<'a> WindowCx<'a> {
     /// over for it (a notification's action: the notification service's
     /// own, so the compositor lets it take the keyboard).
     pub fn activate_window_with_token(&mut self, token: &str) {
+        self.core.asked_forward = ASKED_FORWARD.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let token = token.to_owned();
         self.on_display(move |window| window.activate_with_token(&token));
+    }
+
+    /// When the window last asked to come forward
+    /// ([`activate_window`](Self::activate_window) or
+    /// [`activate_window_with_token`](Self::activate_window_with_token)):
+    /// a count the program's windows share, taken as each asks (0: never).
+    /// It is the order the program asked in, not the order the display
+    /// heard. Two windows on one looper that call `activate_window` get
+    /// their tokens in turn, so the display brings the later forward last
+    /// and it has the keyboard. Windows on different loopers can reach the
+    /// display in either order, and `activate_window_with_token` uses its
+    /// token at once, ahead of an `activate_window` still waiting for its
+    /// own. A test on the headless display, which has no keyboard, checks
+    /// this count instead.
+    pub fn asked_forward(&self) -> u64 {
+        self.core.asked_forward
     }
 
     /// Moves the window with the pointer, as if dragged by its tab,

@@ -58,7 +58,9 @@ fn service_dirs() -> Option<impl Iterator<Item = PathBuf>> {
 }
 
 fn service_dirs_in(here: PathBuf) -> impl Iterator<Item = PathBuf> {
-    let built = olo_xdg::reference::read_text(&here.join("../share/olo/build-dir"), 16 * 1024).map(|s| PathBuf::from(s.trim()));
+    // (Only an absolute folder: a blank or relative one would be looked
+    // for in the folder Preferences runs in.)
+    let built = olo_xdg::reference::read_text(&here.join("../share/olo/build-dir"), 16 * 1024).map(|s| PathBuf::from(s.trim())).filter(|p| p.is_absolute());
     [Some(here), built].into_iter().flatten().filter(|d| d.join("olo-faced").is_file())
 }
 
@@ -313,7 +315,7 @@ mod tests {
     };
 
     #[test]
-    fn face_service_lookup_skips_a_nonregular_build_marker() {
+    fn face_service_lookup_takes_only_a_regular_absolute_build_marker() {
         const CHILD: &str = "OLO_TEST_FACE_BUILD_FIFO";
         if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
             let bin = root.join("bin");
@@ -334,8 +336,16 @@ mod tests {
             fs::remove_file(&marker).unwrap();
             let alias = PathBuf::from("/proc/self/cwd/tree/target/release");
             assert_eq!(alias.canonicalize().unwrap(), build.canonicalize().unwrap());
-            fs::write(marker, " /proc/self/cwd/tree/target/release\n").unwrap();
-            assert_eq!(service_dirs_in(bin.clone()).collect::<Vec<_>>(), [bin, alias]);
+            fs::write(&marker, " /proc/self/cwd/tree/target/release\n").unwrap();
+            assert_eq!(service_dirs_in(bin.clone()).collect::<Vec<_>>(), [bin.clone(), alias]);
+            // A marker that names no absolute folder names none, though
+            // olo-faced is in the folder Preferences runs in.
+            fs::remove_file(bin.join("olo-faced")).unwrap();
+            fs::write(root.join("olo-faced"), "").unwrap();
+            for relative in ["tree/target/release\n", "\n"] {
+                fs::write(&marker, relative).unwrap();
+                assert_eq!(service_dirs_in(bin.clone()).collect::<Vec<_>>(), Vec::<PathBuf>::new(), "build-dir {relative:?}");
+            }
             return;
         }
 

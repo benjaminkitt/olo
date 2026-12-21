@@ -1980,6 +1980,13 @@ for good (290 by 211 or 11 by 32, seen 2026-12-17; a P3 on the list).
 In a script, wait until `list_windows` gives each new window's frame
 its size before moving the window.
 
+A window's frame changing sends no `WindowsChanged`, and the event
+carries no `frame`, `content` or `settling` (only `ListWindows` fills
+them in). A test that waits for a window's size subscribes to `Windows`
+and `Painted` and asks `ListWindows` again at each event
+(`crates/app_server/tests/kit_unzoom.rs`, `windows_once`). Waiting on
+`WindowsChanged` alone ran into the hang guard (2026-12-20).
+
 Still run builds and tests from a script that unsets `OLO_ARMADA_SOCK`, `OLO_ARMADA_AGENT`,
 `OLO_ARMADA_TREE` and `OLO_ARMADA_SESSION`: the release build has no guard.
 `oa slot exec build -- CMD` is itself a client of the host's daemon, found by
@@ -2746,6 +2753,17 @@ commit is made of whatever was staged before: the three deletions alone,
 under the bundle's whole message (2026-12-02; not pushed, amended). Don't
 name what is already staged as deleted; chain the commit to the add with
 `&&`; and read `git show --stat HEAD` before pushing.
+
+### `git diff` against a fresh temporary index cleans every LFS file
+
+A temporary index made with `GIT_INDEX_FILE=… git read-tree COMMIT`
+has no file times in it, so `git diff` against it reads every file of
+the working tree again, and each file under Git LFS goes through
+`git-lfs filter-process`. In this repository that took minutes and
+seemed to hang after printing `--stat` (2026-12-20). To compare a few
+files with a commit, read each from it (`git show COMMIT:PATH`) and
+`diff -u` it against the working file. To put a file back, write
+`git show COMMIT:PATH` over it.
 
 ### A test that waits for a program's line waits with an end
 
@@ -10020,3 +10038,25 @@ line was caught.
   looper (`WindowHandle::with`) waits behind anything holding it, and
   the looper runs on while that window is open after its opener has
   closed.
+
+## `unrar_sys`'s structures aren't packed as unrar's are (2026-12-20)
+
+unrar's `dll.hpp` wraps its structures in `#pragma pack(push, 1)`.
+`unrar_sys` 0.5.8 declares `HeaderDataEx` as plain `#[repr(C)]`, so
+Rust pads before `comment_buffer` and every field after `file_attr` is
+four bytes from where unrar reads and writes it. The `unrar` crate
+never notices: it reads nothing after `file_attr` and leaves the rest
+zero. Setting `redir_name` and `redir_name_size` there makes unrar read
+the pointer from the wrong bytes, and `RARReadHeaderEx` crashes
+(SIGSEGV) on the first entry that is a link or a file copy.
+`OpenArchiveDataEx` has the same fault later on: unrar's `CmtBufW` is
+at bytes 68 to 76, and Rust pads 68 to 72 before `comment_buffer_w`.
+Those four bytes are never set, and when they aren't zero unrar takes
+`CmtBufW` for a buffer and writes the archive's comment through it.
+The `unrar` crate's own open has this hazard, so
+`crates/archive/src/rar.rs` no longer opens an archive through it. It
+declares its own packed `HeaderData` and `OpenData`, and its own
+`RARReadHeaderEx` and `RAROpenArchiveEx`, with the sizes (14,340 and
+176 bytes) and the offsets of `redir_name` (10,348), `flags` (44) and
+`comment_buffer_w` (68) asserted at compile time. Check them against
+`dll.hpp` when the crate is updated.

@@ -335,7 +335,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         {
             held.0.on_commit();
             if &root == surface {
-                let (_, unmapped) = shown_transition(surface, held);
+                let (_, unmapped, _) = shown_transition(surface, held);
                 if unmapped {
                     let held = held.clone();
                     self.focus_after_unmap(surface, &held);
@@ -358,7 +358,21 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     // commit does looks: a null buffer draws nothing, and
                     // placing it can sync the groups; code review,
                     // 2026-12-19, FIX 5's finding 2.)
-                    let (appeared, unmapped) = shown_transition(surface, &window);
+                    let (appeared, unmapped, reframed) = shown_transition(surface, &window);
+                    // Gone from the screen by its app's own doing (a null
+                    // buffer, once it had drawn): a move or resize of it in
+                    // hand is over, as when it is put away (`park`). Its
+                    // guide goes, placing nothing, its neighbours are let
+                    // go, and the press or finger does nothing more till
+                    // it's let go (`grabs.rs`, `put_away`).
+                    // Nor does a round of sizes wait for it to draw, the one
+                    // on its way or one to come (`round_skips`,
+                    // `WindowMeta::taken_off`).
+                    if unmapped {
+                        window.meta().parkings.set(window.meta().parkings.get() + 1);
+                        self.put_down(&window);
+                        self.round_skips(&window);
+                    }
                     place_resized_window(&mut self.space, surface, &window);
                     // Drawn since it came to the front of its group: it
                     // shows (`Decoration::fronting`), if at its group's
@@ -399,6 +413,12 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                             self.refit(&window);
                         }
                         self.repoint_soon();
+                    } else if reframed && (self.arranged(&window) || Self::zoomed_axis(&window).is_some()) {
+                        // Its frame went or came since it last drew, so a
+                        // tile or a zoom (along one axis too) is fitted
+                        // again, its app asked for the whole of it or for
+                        // it less the frame.
+                        self.refit(&window);
                     } else if unmapped && window.meta().fullscreen.replace(false) {
                         if let Some(before) = window.meta().before_fullscreen.take() {
                             self.space.relocate_element(&window, before.loc);
@@ -434,7 +454,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 // at it, with no other commit to come.
                 window.0.on_commit();
                 if &root == surface {
-                    let (_, unmapped) = shown_transition(surface, &window);
+                    let (_, unmapped, _) = shown_transition(surface, &window);
                     if unmapped && window.meta().fullscreen.replace(false) {
                         if let Some(before) = window.meta().before_fullscreen.take() {
                             window.meta().saved_location.set(before.loc);
@@ -901,6 +921,21 @@ fn one_size(min: Size<i32, Logical>, max: Size<i32, Logical>) -> bool {
 /// Whether a window's surface had a buffer at its last commit (`shown_transition`).
 struct WindowShown(std::cell::Cell<bool>);
 
+/// Its app destroyed its decoration object since its last commit
+/// (`decoration_gone`, `shown_transition`).
+#[derive(Default)]
+struct DecorationGone(std::cell::Cell<bool>);
+
+/// Whether a window had Olo's frame at its last commit that showed it
+/// drawn out of full screen and not asked into it (`shown_transition`).
+struct LastFramed(std::cell::Cell<bool>);
+
+/// `surface`'s app destroyed its toplevel's decoration object: its frame
+/// goes at its next commit (`shown_transition`), as the protocol says.
+pub(crate) fn decoration_gone(surface: &WlSurface) {
+    with_states(surface, |states| states.data_map.get_or_insert(DecorationGone::default).0.set(true));
+}
+
 /// Whether `surface` has a buffer, as its last commit left it.
 fn has_buffer(surface: &WlSurface) -> bool {
     with_states(surface, buffer_in)
@@ -911,15 +946,66 @@ fn buffer_in(states: &smithay::wayland::compositor::SurfaceData) -> bool {
 }
 
 /// Whether `surface`, `window`'s own, transitioned into (`came`) or out
-/// of (`went`, null-buffer unmap) having a buffer on this commit; the
-/// window told whether it has one (`WindowMeta::no_buffer`).
-fn shown_transition(surface: &WlSurface, window: &WindowElement) -> (bool, bool) {
-    with_states(surface, |states| {
+/// of (`went`, null-buffer unmap) having a buffer on this commit, and
+/// whether it shows with Olo's frame and didn't at its last commit that
+/// showed it, or the other way round (`reframed`); the
+/// window told whether it has a buffer (`WindowMeta::no_buffer`). Gone,
+/// it has Olo's frame again if it had it (`server_side_again`), since
+/// the null buffer forgot it and the configure that shows it again
+/// would not say so. Come, it keeps Olo's frame only if something still
+/// asks for it, since its app can destroy its decoration object after
+/// answering the configure that turned the frame on, before it draws.
+/// An app that destroyed its decoration object since its last commit
+/// draws its own frame from this one (`decoration_gone`), shown or not.
+/// `reframed` is the same whatever took the frame off or put it on
+/// between those commits: this commit, the ack of a configure, or a
+/// KDE decoration's mode, and however many decoration objects came and
+/// went. Full screen, its frame still goes as above, but the change is
+/// taken only at its first commit drawn out of full screen and not asked
+/// into it: nothing is fitted till then (`refit`), and a commit drawn
+/// for full screen is measured without the frame (`decorated`).
+fn shown_transition(surface: &WlSurface, window: &WindowElement) -> (bool, bool, bool) {
+    let (came, went, shown, gone) = with_states(surface, |states| {
         let shown = buffer_in(states);
         window.meta().no_buffer.set(!shown);
         let was = states.data_map.get_or_insert(|| WindowShown(std::cell::Cell::new(false))).0.replace(shown);
-        (shown && !was, !shown && was)
-    })
+        if shown || was {
+            window.meta().taken_off.set(!shown);
+        }
+        let gone = states.data_map.get::<DecorationGone>().is_some_and(|g| g.0.replace(false));
+        (shown && !was, !shown && was, shown, gone)
+    });
+    if went && let Some(toplevel) = window.0.toplevel() {
+        crate::state::server_side_again(toplevel);
+    }
+    let unframe = (came || gone) && window.has_ssd() && window.0.toplevel().is_some_and(|toplevel| !toplevel.has_decoration()) && !crate::state::kde_server_side(surface);
+    if unframe {
+        window.set_ssd(false);
+    }
+    let framed = window.has_ssd();
+    let changed = shown
+        && with_states(surface, |states| match states.data_map.get::<LastFramed>() {
+            Some(last) if came => {
+                last.0.set(framed);
+                false
+            }
+            Some(last) => last.0.get() != framed,
+            None => {
+                states.data_map.insert_if_missing(|| LastFramed(std::cell::Cell::new(framed)));
+                false
+            }
+        });
+    // (Read only on a change, and outside `with_states`: what it drew is
+    // read through the surface's states too.)
+    let reframed = changed && !window.meta().fullscreen.get() && !window.drawn_fullscreen();
+    if reframed {
+        with_states(surface, |states| {
+            if let Some(last) = states.data_map.get::<LastFramed>() {
+                last.0.set(framed);
+            }
+        });
+    }
+    (came, went, reframed)
 }
 
 fn ensure_initial_configure<B: Backend + 'static>(surface: &WlSurface, state: &mut AnvilState<B>, rounds: bool) {

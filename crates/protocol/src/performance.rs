@@ -619,7 +619,7 @@ impl EcStorm {
     }
 
     pub fn path() -> std::path::PathBuf {
-        Self::path_under(&std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir))
+        Self::path_under(&crate::runtime::dir())
     }
 
     /// The storm going on, if the file at `path` says one is.
@@ -650,8 +650,7 @@ impl EcStorm {
 
 impl SupervisorState {
     pub fn path() -> std::path::PathBuf {
-        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        dir.join("olo-supervisor.json")
+        crate::runtime::dir().join("olo-supervisor.json")
     }
 
     /// What it published, if its process is still there (else off).

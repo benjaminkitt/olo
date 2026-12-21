@@ -697,6 +697,12 @@ const PR_EVERY_ANON: Duration = Duration::from_secs(300);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 impl Watcher {
+    #[cfg(test)]
+    pub(crate) fn test_offline() -> Self {
+        let (asks, _) = mpsc::channel();
+        Self { list: Arc::default(), nudge: Nudge::default(), asks }
+    }
+
     pub fn start(proxy: Proxy) -> Watcher {
         let list: Tabs = Arc::default();
         let nudge = Nudge::default();

@@ -8431,6 +8431,9 @@ Mail 没有退出：有一封回复未发送（卡片上写明了原因）。
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail 没有退出：无法通知服务（{}）。
 
+Mail quits once the message being sent has gone.
+正在发送的邮件发出后，Mail 会退出。
+
 Main display only
 仅主显示器
 
@@ -18348,6 +18351,9 @@ The picture couldn’t be saved to attach it ({}).
 
 The pin stays as it is, and {} can set a command again.
 固定项保持原样，{} 可以再次设置命令。
+
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+保存“{}”时固定项已被移除。若要停止保存，请在“智能体置顶”中选取“视图”▸“操作”▸“停止存储”。
 
 The place search answered {}.
 地点搜索响应：{}。
@@ -35656,6 +35662,18 @@ The folder “{}” can’t be found.
 New files can’t be saved in “{}” without the risk of replacing another file.
 在“{}”中保存新文件可能会替换其他文件，因此无法保存在此文件夹中。
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}”在保存时发生了更改，Viewer 无法将文件恢复为该名称。原本在那里的文件现在名为“{}”，位于同一文件夹中。
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{}”在保存时发生了更改，Viewer 无法将文件恢复为该名称。原本在那里的文件现在名为“{}”，位于“{}”中。
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}”在保存时发生了更改，因此您的更改未保存。原本在那里的文件已恢复为该名称。保存时留下的一个文件现在名为“{}”，位于同一文件夹中，其中可能包含其他程序的更改。
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+“{}”在保存时发生了更改，因此您的更改未保存。原本在那里的文件已恢复为该名称。保存时留下的一个文件现在名为“{}”，位于“{}”中，其中可能包含其他程序的更改。
+
 It couldn’t be written ({}).
 无法写入（{}）。
 
@@ -35871,3 +35889,15 @@ other: 此文档中有 {n} 张图片无法读取。
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit 无法判断“{}”是否已在此窗口外更改。请换用其他名称保存，或将其替换。
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer 无法写入 {} 格式，因此这张图片会以显示的名称存为 PNG，保存在原文件旁边。
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+other: Viewer 无法以原格式写入 {n} 张图片，因此会以显示的名称存为 PNG，保存在原文件旁边。
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+other: 编辑过的 {n} 个视频会以显示的名称导出为 MP4，保存在原文件旁边。
+
+It closes once it’s sent.
+邮件发出后会关闭。

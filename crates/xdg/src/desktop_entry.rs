@@ -40,12 +40,14 @@ pub struct EntryAction {
 
 /// Where applications' desktop entries are, most personal first.
 pub fn app_dirs() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        v.push(Path::new(&home).join(".local/share/applications"));
-    }
-    let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(|s| Path::new(s).join("applications")));
+    app_dirs_from(|key| std::env::var_os(key))
+}
+
+/// [`app_dirs`] for the environment `var` gives: the person's data folder
+/// ([`crate::user_data_home`]), then `XDG_DATA_DIRS`' absolute folders
+/// (the spec's two when it's unset or empty).
+fn app_dirs_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = crate::xdg_data_dirs_from(var).into_iter().map(|d| d.join("applications")).collect();
     v.push("/var/lib/flatpak/exports/share/applications".into());
     // AppImages' (last: one installed wins).
     v.push(appimages_dir());
@@ -339,6 +341,27 @@ impl DesktopEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Apps are looked for in the data folders the XDG variables name: an
+    /// absolute `XDG_DATA_HOME` over the home folder's, `XDG_DATA_DIRS`
+    /// without its relative entries, and the spec's folders when it's
+    /// empty.
+    #[test]
+    fn apps_are_looked_for_where_the_xdg_variables_say() {
+        fn env(data_home: &'static str, data_dirs: &'static str) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+            move |key| match key {
+                "HOME" => Some("/home/sam".into()),
+                "XDG_DATA_HOME" => Some(data_home.into()),
+                "XDG_DATA_DIRS" => Some(data_dirs.into()),
+                _ => None,
+            }
+        }
+        let apps = |dirs: &[&str]| dirs.iter().map(|d| Path::new(d).join("applications")).collect::<Vec<_>>();
+        let found = app_dirs_from(env("/data/sam", "share:/opt/share"));
+        assert_eq!(found[..2], apps(&["/data/sam", "/opt/share"]), "{found:?}");
+        let found = app_dirs_from(env("relative", ""));
+        assert_eq!(found[..3], apps(&["/home/sam/.local/share", "/usr/local/share", "/usr/share"]), "{found:?}");
+    }
 
     /// Olo's own icon wins over the one a program's entry names (Slack's
     /// is a path into its install).

@@ -153,6 +153,12 @@ pub struct ActivityPane {
 }
 
 impl ActivityPane {
+    /// How many saved files a worker is checking now.
+    #[cfg(test)]
+    pub(crate) fn checks_under_way(&self) -> usize {
+        self.presence_pending.len()
+    }
+
     /// Its pane, keeping where it saved each item in `saved_at`.
     pub fn new(saved_at: PathBuf, sort: Option<ActivitySort>, split_kept: Option<(f32, bool)>, cx: &mut Cx<ArmadaApp>) -> Self {
         let split = olo_kit::widgets::Split::new(crate::activity_preview::PREVIEW_HEIGHT, crate::activity_preview::PREVIEW_LEAST)
@@ -408,7 +414,7 @@ impl Saved {
         (self.revision(key), self.presence.get(key).map_or(0, |presence| presence.change))
     }
 
-    fn probe(&self, key: SavedKey) -> Option<SavedProbe> {
+    pub(crate) fn probe(&self, key: SavedKey) -> Option<SavedProbe> {
         let path = self.get(&key.host, &key.tree, &key.item)?.clone();
         let revision = self.revision(&key);
         Some(SavedProbe::new(key, path, revision))
@@ -1361,7 +1367,12 @@ impl ArmadaApp {
     /// The tab in front, in the window the person is using: what it lists is seen now,
     /// and kept new on the rows until the tab is left.
     pub(crate) fn activity_looked(&mut self, cx: &mut Cx<Self>) {
-        self.refresh_activity_paths(true, cx);
+        // (Each saved file shown is checked again: Activity's file rows, and the files of
+        // the pins shown, which are Agent Pins' in front or the pin Activity's preview
+        // draws. In one call, so a file that is both is checked once.)
+        let mut keys = self.activity_file_keys();
+        keys.extend(self.pin_file_keys_shown());
+        self.check_saved_paths(keys, true, cx);
         self.activity_seen(cx);
     }
 
@@ -1513,25 +1524,52 @@ impl ArmadaApp {
     }
 
     fn refresh_activity_paths(&mut self, all: bool, cx: &mut Cx<Self>) {
+        let keys = self.activity_file_keys();
+        self.check_saved_paths(keys, all, cx);
+    }
+
+    /// The files Activity's rows are of, as its record keys them; none where Activity is
+    /// not in front.
+    fn activity_file_keys(&self) -> BTreeSet<SavedKey> {
         if self.tab != MainTab::Activity || self.helm.active {
-            return;
+            return BTreeSet::new();
         }
-        let Some(tree) = self.activity.tree_id.as_deref() else { return };
+        let Some(tree) = self.activity.tree_id.as_deref() else { return BTreeSet::new() };
         let host = &self.activity.host;
-        let saved = &self.activity.saved;
-        let pending = &mut self.activity.presence_pending;
-        let keys: BTreeSet<_> = self
-            .activity
+        self.activity
             .items
             .iter()
             .filter_map(|row| match &row.target {
                 ActivityTarget::File { item_id } => Some(SavedKey { host: host.clone(), tree: tree.to_owned(), item: item_id.clone() }),
                 _ => None,
             })
-            .filter(|key| all || !saved.presence.contains_key(key))
-            .collect();
+            .collect()
+    }
+
+    /// The pin Activity's preview draws as Agent Pins does: the preview pane drawn, one row
+    /// selected, of a pin (its row, or a question of it), the pin not removed and still
+    /// among the pins.
+    pub(crate) fn previewed_pin(&self) -> Option<&olo_armada_proto::PinInfo> {
+        if !self.activity.preview.drawn {
+            return None;
+        }
+        let [item] = self.activity_chosen()[..] else { return None };
+        let ActivityTarget::Pin { name } = &item.target else { return None };
+        if !matches!(item.kind, ActivityKind::Pin | ActivityKind::WantsYou) || item.state == ActivityState::Removed {
+            return None;
+        }
+        self.pins.iter().find(|pin| &pin.name == name)
+    }
+
+    /// The recorded copies of `keys` checked on a worker: each of them (`all`), or those
+    /// never checked. A file being checked is not checked a second time beside it; asked
+    /// for with `all` meanwhile, it is checked once more after.
+    pub(crate) fn check_saved_paths(&mut self, keys: BTreeSet<SavedKey>, all: bool, cx: &mut Cx<Self>) {
+        let saved = &self.activity.saved;
+        let pending = &mut self.activity.presence_pending;
         let probes = keys
             .into_iter()
+            .filter(|key| all || !saved.presence.contains_key(key))
             .filter_map(|key| saved.probe(key))
             .filter(|p| match pending.entry((p.key.clone(), p.revision)) {
                 std::collections::btree_map::Entry::Occupied(mut at) => {
@@ -1802,20 +1840,18 @@ impl ArmadaApp {
                     let key = (probe.key.clone(), probe.revision);
                     let again = self.activity.presence_pending.remove(&key).unwrap_or(false);
                     changed |= self.activity.saved.observe(probe, exists, false);
-                    if again
-                        && self.tab == MainTab::Activity
-                        && !self.helm.active
-                        && self.activity.host == key.0.host
-                        && self.activity.tree_id.as_deref() == Some(key.0.tree.as_str())
-                        && self.activity.saved.revision(&key.0) == key.1
-                    {
+                    if again && !self.helm.active && self.activity.saved.revision(&key.0) == key.1 {
                         again_keys.push(key);
                     }
                 }
+                // (A file asked for again while its check ran is checked once more where it
+                // is still shown: a file row Activity lists, or a file of a pin shown. Both
+                // sets are made once for the batch, not looked up row by row for each file.)
                 if !again_keys.is_empty() {
-                    let listed: BTreeSet<_> = self
-                        .activity
-                        .items
+                    let of_pins = self.pin_file_keys_shown();
+                    let on_activity = self.tab == MainTab::Activity;
+                    let rows = if on_activity { self.activity.items.as_slice() } else { &[] };
+                    let listed: BTreeSet<_> = rows
                         .iter()
                         .filter_map(|row| {
                             #[cfg(test)]
@@ -1826,11 +1862,12 @@ impl ArmadaApp {
                             }
                         })
                         .collect();
+                    let (host, tree) = (&self.activity.host, self.activity.tree_id.as_deref());
                     let saved = &self.activity.saved;
                     let pending = &mut self.activity.presence_pending;
                     let follow = again_keys
                         .into_iter()
-                        .filter(|(key, _)| listed.contains(key.item.as_str()))
+                        .filter(|(key, _)| of_pins.contains(key) || (on_activity && key.host == *host && tree == Some(key.tree.as_str()) && listed.contains(key.item.as_str())))
                         .filter_map(|key| {
                             let probe = saved.probe(key.0.clone())?;
                             pending.insert(key, false);
@@ -2134,6 +2171,10 @@ impl ArmadaApp {
         let middle_h = (avail_h - chrome_h).max(0.0);
         let rest = olo_kit::widgets::list_height(3, m::LIST_ROW, true);
         let (pane_h, list_h) = if show_split { crate::board::split_heights(&self.activity.split, middle_h, rest) } else { (0.0, middle_h) };
+        // (Set at every build: what the preview draws counts as shown only while it does.
+        // In a narrow window with the sidebar in front the page is built and not drawn.)
+        let behind_sidebar = self.side_pane.alone() && self.side_pane.showing();
+        self.activity.preview.drawn = show_split && pane_h > 0.0 && !self.activity.split.gave_way() && !behind_sidebar;
 
         let list: Element = if let Some(reading) = self.activity.reading.filter(|_| self.conn.is_some()) {
             let said = olo_kit::tr!("The host reads its history once after an update, to list it here: {}% read.", reading.percent());
@@ -2613,7 +2654,7 @@ pub(crate) mod tests {
         window.close();
     }
 
-    fn item(seq: u64) -> ActivityItem {
+    pub(crate) fn item(seq: u64) -> ActivityItem {
         ActivityItem {
             seq,
             seqs: vec![seq],
@@ -2633,6 +2674,36 @@ pub(crate) mod tests {
             archived: false,
             file: None,
         }
+    }
+
+    #[test]
+    fn activity_preview_only_links_explicit_web_addresses() {
+        use crate::projects::test_host::{ask, drawn_sized};
+        const WEB: &str = "HTTPS://notes.example/agenda";
+        let _lint = olo_kit::lint::Lint::new();
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 960.0, 700.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, cx| {
+            app.connecting = true;
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Activity;
+            let suffix = concat!(
+                r"https://notes.example/ok\bad https://notes.example\@other.example ",
+                "www.example.test/report desk@example.test file:///fixture/report.txt tel:+15550100123 ",
+                "https://@notes.example/empty https://name@notes.example/named ",
+                "https://notes.example/zero\u{200b}width https://notes.example/bidi\u{202e}mark https://notes.example/control\u{0001}mark",
+            );
+            let line = format!("{WEB} {suffix}");
+            app.activity.items = vec![ActivityItem { line, seen: true, ..item(1) }];
+            app.activity.listed = true;
+            app.activity.selected.insert(1);
+            app.activity_sync_rows();
+            cx.invalidate();
+        });
+        let (nodes, _) = drawn_sized(&window, 960.0, 700.0, |ns| ns.iter().any(|n| n.role == "Link" && n.value.as_deref() == Some(WEB)));
+        let targets: Vec<_> = nodes.iter().filter(|n| n.role == "Link").filter_map(|n| n.value.as_deref()).collect();
+        window.close();
+        assert_eq!(targets, [WEB]);
     }
 
     /// A refresh asks the host no further than it gives: one that answers "more" with

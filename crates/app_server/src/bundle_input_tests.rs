@@ -1279,6 +1279,48 @@ fn dragging_a_row_to_another_strip_transfers_only_that_tab() {
     });
 }
 
+/// A finger working the pointer drags a bundle's row. A second finger,
+/// down and up, lets go of nothing: the row is still held and its tab
+/// still in the bundle, till the first finger lifts.
+#[test]
+fn a_second_finger_leaves_a_row_dragged_by_a_finger() {
+    isolated("input_handler::bundle_input_tests::a_second_finger_leaves_a_row_dragged_by_a_finger", || {
+        use crate::test_panels::{HEIGHT, WIDTH};
+        use smithay::utils::Point;
+        let on_screen = |p: Point<i32, smithay::utils::Logical>| (f64::from(p.x) / f64::from(WIDTH), f64::from(p.y) / f64::from(HEIGHT));
+
+        let mut rig = Rig::start();
+        let screen = crate::input_thread::test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let (_clients, _windows) = bundle(&mut rig);
+        let front = rig.state.focused_bundle().unwrap();
+        let at = rig.state.space.element_location(&front).unwrap() + crate::shell::deco::content_offset();
+        let face = front.decoration().bundle.as_ref().unwrap().face.clone();
+        while !face.ready() {
+            rig.step();
+        }
+        let (id, row, _) = face.layout().rows[0];
+        let from = at + Point::from((row.x + row.w / 2, row.y + row.h / 2));
+        let (fx, fy) = on_screen(from);
+        rig.down(&screen, Some(0), fx, fy);
+        rig.step();
+        let (fx, fy) = on_screen(from + Point::from((40, 150)));
+        rig.motion(&screen, Some(0), fx, fy);
+        rig.step();
+        assert!(rig.state.bundles.tab_held(), "the finger isn't dragging the row");
+
+        let (fx, fy) = on_screen(from + Point::from((200, 60)));
+        rig.down(&screen, Some(1), fx, fy);
+        rig.up(&screen, Some(1));
+        rig.step();
+        assert!(rig.state.bundles.tab_held(), "a second finger let go of the row the first was dragging");
+        assert!(rig.state.bundles.of(id).unwrap().contains(id), "a second finger dropped the row's tab out of its bundle");
+        rig.up(&screen, Some(0));
+        rig.step();
+        assert!(!rig.state.bundles.tab_held(), "the row is still held after the finger lifted");
+    });
+}
+
 fn command_drag(rig: &mut Rig, window: &crate::shell::WindowElement, to: (i32, i32), cancel: bool) {
     use super::{InputTime, wl_pointer::ButtonState};
     use smithay::utils::Point;
@@ -1423,7 +1465,7 @@ fn overview_names_and_picks_the_panel_instead_of_its_backing_client() {
         let f = panel.frame;
         state.warp_pointer(((f.x + f.width / 2) as f64, (f.y + f.height + 14) as f64).into());
         for down in [true, false] {
-            assert!(state.overview_button(0x110, down));
+            assert!(state.overview_button(super::SYNTHETIC_DEVICE, 0x110, down));
         }
         assert!(!state.overview_info().shown);
         assert_eq!(state.focused_bundle(), Some(front));
@@ -1450,12 +1492,12 @@ fn overview_drag_by_caption_moves_only_the_picked_twin() {
         state.warp_pointer(((f.x + f.width / 2) as f64, (f.y + f.height + 14) as f64).into());
         state.overview_pointer();
         assert!(state.overview_info().windows[0].chosen);
-        assert!(state.overview_button(0x110, true));
+        assert!(state.overview_button(super::SYNTHETIC_DEVICE, 0x110, true));
         let target = info.panes.iter().find(|p| p.new && p.output == second.output).unwrap();
         let p = target.frame;
         state.warp_pointer(((p.x + p.width / 2) as f64, (p.y + p.height / 2) as f64).into());
         state.overview_pointer();
-        assert!(state.overview_button(0x110, false));
+        assert!(state.overview_button(super::SYNTHETIC_DEVICE, 0x110, false));
         let after = state.overview_info();
         let moved = after.windows.iter().find(|w| w.id == first.id).unwrap();
         assert_eq!((&moved.output, moved.workspace), (&target.output, target.workspace));

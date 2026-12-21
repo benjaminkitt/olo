@@ -555,7 +555,7 @@ pub async fn handle_bridge_request(
                     && let Some((h, p, tmpl)) = parse_localhost_url(a)
                     && let Ok(local_port) = forward_localhost(h, p).await
                 {
-                    rewritten_args.push(tmpl.replace("{PORT}", &local_port.to_string()));
+                    rewritten_args.push(url_at_forwarded_port(&tmpl, local_port));
                 } else {
                     rewritten_args.push(a.clone());
                 }
@@ -794,21 +794,34 @@ pub fn screen_opens_addresses(args: &[String]) -> bool {
     matches!(args.iter().find(|a| !a.starts_with('-')).map(String::as_str), Some("run" | "start"))
 }
 
+fn url_at_forwarded_port(template: &str, port: u16) -> String {
+    template.replacen("{PORT}", &port.to_string(), 1)
+}
+
 /// Open a URL or file via Olo's native `olo_xdg::open` (triggering Olo Chrome's
 /// window picker for web URLs), automatically creating a `-L` forward when a remote
 /// `localhost:<port>` URL is given and `autoforward` is allowed.
 pub async fn open_url_with_autoforward(raw: &str, autoforward: bool, forward_localhost: Option<&LocalhostForwardFn>) -> Result<String, String> {
+    open_with_autoforward(raw, autoforward, forward_localhost, Target::parse).await
+}
+
+/// Open a remote pane's validated web or mail URL as a URL.
+pub(crate) async fn open_remote_pane_url_with_autoforward(raw: &str, autoforward: bool, forward_localhost: Option<&LocalhostForwardFn>) -> Result<String, String> {
+    open_with_autoforward(raw, autoforward, forward_localhost, |url| Target::Url(url.to_owned())).await
+}
+
+async fn open_with_autoforward(raw: &str, autoforward: bool, forward_localhost: Option<&LocalhostForwardFn>, target: fn(&str) -> Target) -> Result<String, String> {
     let final_target = if autoforward
         && let Some(fwd) = forward_localhost
         && let Some((host, port, tmpl)) = parse_localhost_url(raw)
     {
         let local_port = fwd(host, port).await?;
-        tmpl.replace("{PORT}", &local_port.to_string())
+        url_at_forwarded_port(&tmpl, local_port)
     } else {
         raw.to_owned()
     };
 
-    let parsed = Target::parse(&final_target);
+    let parsed = target(&final_target);
     let target_clone = final_target.clone();
     tokio::task::spawn_blocking(move || olo_xdg::open::open(&parsed)).await.map_err(|e| format!("open task failed: {e}"))?.map_err(|e| format!("failed to open {target_clone}: {e}"))?;
     Ok(final_target)
@@ -1102,6 +1115,12 @@ pub fn open_uri_in_tracker(uri: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forwarding_preserves_literal_port_text_in_the_url_suffix() {
+        let (_, _, template) = parse_localhost_url("http://localhost:8080?label={PORT}#part-{PORT}").unwrap();
+        assert_eq!(url_at_forwarded_port(&template, 5180), "http://localhost:5180?label={PORT}#part-{PORT}");
+    }
 
     /// A host's localhost address is made a forward's only where the
     /// screen opens it: never in text typed or set into a page.

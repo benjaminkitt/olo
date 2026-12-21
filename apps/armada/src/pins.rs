@@ -466,7 +466,7 @@ impl ArmadaApp {
             .item("Show File in Folder", "pins.show")
             .enabled(saved)
             .item("Stop Saving", "pins.stop_save")
-            .enabled(files.saving.is_some())
+            .enabled(self.pin_save_stops_here())
             .separator()
             .item("Update Now", "pins.update")
             .enabled(source.is_some() && t.pin.is_some_and(|p| !self.pins_pane.updating.contains(&p.name)))
@@ -1081,7 +1081,11 @@ impl ArmadaApp {
                 self.pins_pane.commands.retain(|(of, _), _| *of != pin);
                 self.pins_pane.times.retain(|(of, _, _), _| *of != pin);
                 self.pins_pane.sections_here.retain(|(of, _), _| *of != pin);
-                self.run_daemon_action(Request::PinRemove { tree_id, name: pin }, olo_kit::tr!("Removed “{}”. Its agent can pin it again.", title), cx);
+                // (The pin of the save under way: the pins that come without it say where the
+                // save is stopped, `pin_of_save_gone`. “Removed” came after those words, with
+                // the host's answer, and took their place.)
+                let said = if self.pin_save_will_say_gone(&pin, &tree_id) { String::new() } else { olo_kit::tr!("Removed “{}”. Its agent can pin it again.", title) };
+                self.run_daemon_action(Request::PinRemove { tree_id, name: pin }, said, cx);
             }
             PinsMsg::Source(pin, ask) => self.ask_source(pin, ask, cx),
             PinsMsg::StopUpdating(pin) => self.stop_updating_alert(pin, cx),
@@ -1226,11 +1230,19 @@ impl ArmadaApp {
         });
     }
 
-    /// The pins as the daemon has them now: what is kept for them that they no longer
-    /// name let go (pictures not shown, rows pressed on a pin set again since, the commands
-    /// of pins gone); a picture that couldn't be fetched for the connection's trouble, or
-    /// on a connection since let go, asked for again.
+    /// The pins as the daemon has them now, told by it or listed: [`Self::pins_replaced`],
+    /// and a save whose pin is not among them says so (`pin_of_save_gone`).
     pub(crate) fn pins_came(&mut self, pins: Vec<PinInfo>, cx: &mut Cx<Self>) {
+        self.pins_replaced(pins, cx);
+        self.pin_of_save_gone(cx);
+    }
+
+    /// The window's pins become `pins`: what is kept for them that they no longer name let
+    /// go (pictures not shown, rows pressed on a pin set again since, the commands of pins
+    /// gone); a picture that couldn't be fetched for the connection's trouble, or on a
+    /// connection since let go, asked for again. Called by itself for a listing whose pins
+    /// the host failed to read: it shows none, and says nothing of a pin removed.
+    pub(crate) fn pins_replaced(&mut self, pins: Vec<PinInfo>, cx: &mut Cx<Self>) {
         self.pins_pane.buttons.clear();
         self.pins = pins;
         let named: Vec<(&str, &str)> = self.pins.iter().flat_map(|p| p.pictures.iter().map(|pic| (pic.sha256.as_str(), pic.item_id.as_str()))).collect();
@@ -1317,6 +1329,10 @@ impl ArmadaApp {
         self.pins_pane.keys.clear();
         self.pins_pane.me = Some(self.config.user.handle.clone());
         self.pins_pane.defaults_held = !self.page_default();
+        // (A first check of each recorded file, on a worker: a walk of the pins' files as
+        // the tab is drawn, and nothing more once each is checked.)
+        let files = self.pin_file_keys(self.pins.iter());
+        self.check_saved_paths(files, false, cx);
         self.pin_files_known();
         let mut head = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0();
         if self.back_in_page() {
@@ -1445,6 +1461,12 @@ impl ArmadaApp {
         self.pins_pane.keys.clear();
         self.pins_pane.me = Some(self.config.user.handle.clone());
         self.pins_pane.defaults_held = !self.page_default();
+        // (Checked where the preview is on screen: built behind the sidebar alone, its pin
+        // is not a pin shown.)
+        if self.activity.preview.drawn {
+            let files = self.pin_file_keys(std::iter::once(pin));
+            self.check_saved_paths(files, false, cx);
+        }
         self.pin_files_known();
         (self.pins_pane.conn, self.pins_pane.tree, self.pins_pane.host) = (self.conn.clone(), self.active_tree.clone(), self.host_key());
         self.pins_pane.owners = self.agents.iter().filter(|a| a.handle == pin.owner).map(|a| (a.handle.clone(), (a.cli, a.state.is_live()))).collect();
@@ -2839,6 +2861,15 @@ mod tests {
     /// asked of a project other than t); a file put (`FileAsk::Put`) it takes whole, its
     /// path said as the daemon's is, telling `put HANDLE/NAME` there.
     pub(super) fn pins_host(sock: &std::path::Path, items: Vec<(String, Vec<u8>)>, refuse: usize) -> (mpsc::Receiver<Request>, mpsc::Receiver<String>) {
+        pins_host_saying(sock, items, refuse, |_| None)
+    }
+
+    /// What a test's host says to a request: its answer, or a daemon error in those words.
+    /// None leaves the request to [`pins_host`]'s own answer.
+    pub(super) type HostSays = fn(&Request) -> Option<Result<ResponseData, &'static str>>;
+
+    /// [`pins_host`] with the test's own answers (`says`) to the requests it has one for.
+    pub(super) fn pins_host_saying(sock: &std::path::Path, items: Vec<(String, Vec<u8>)>, refuse: usize, says: HostSays) -> (mpsc::Receiver<Request>, mpsc::Receiver<String>) {
         use std::io::{BufRead, Read as _, Write};
         let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
         let (tx, asked) = mpsc::channel();
@@ -2885,9 +2916,11 @@ mod tests {
                         let Ok(env) = serde_json::from_str::<olo_armada_proto::RpcEnvelope>(&line) else { return };
                         let refused = matches!(env.request, Request::PinAction { .. })
                             && refuse.try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
-                        let reply = match &env.request {
+                        let reply = match (&env.request, says(&env.request)) {
                             _ if refused => olo_armada_proto::RpcReply::err(env.id, "agent_not_running", REFUSED),
-                            Request::InboxList { .. } => olo_armada_proto::RpcReply::ok(env.id, ResponseData::Inbox(Vec::new())),
+                            (_, Some(Ok(data))) => olo_armada_proto::RpcReply::ok(env.id, data),
+                            (_, Some(Err(why))) => olo_armada_proto::RpcReply::err(env.id, "daemon_error", why),
+                            (Request::InboxList { .. }, None) => olo_armada_proto::RpcReply::ok(env.id, ResponseData::Inbox(Vec::new())),
                             _ => olo_armada_proto::RpcReply::ok(env.id, ResponseData::Ok),
                         };
                         let _ = tx.send(env.request);

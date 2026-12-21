@@ -1,0 +1,202 @@
+//! What a Save All notification's Show in Tracker reveals: a receipt of
+//! the new files a run wrote, each with what it was as it was written,
+//! kept in the app's state folder under a random name. The notification
+//! starts the app again with `--show-saved=RECEIPT`
+//! (`olo_protocol::notifications::SHOW_SAVED`), and the app reveals only
+//! files it wrote that are still as it wrote them.
+
+use std::{
+    io::{Read as _, Write as _},
+    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
+    path::{Path, PathBuf},
+};
+
+use olo_kit_base::files::Identity;
+use serde::{Deserialize, Serialize};
+
+/// How many receipts an app keeps: the oldest go past this.
+const KEPT: usize = 200;
+
+/// The most a receipt is read: far more than a run of any size writes.
+const MOST_BYTES: u64 = 1 << 20;
+
+/// A run's receipt: each folder it saved into, with the files it wrote
+/// there as it wrote them.
+#[derive(Serialize, Deserialize, Default)]
+struct Receipt {
+    folders: Vec<Saved>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    #[serde(with = "kept_path")]
+    folder: Option<PathBuf>,
+    files: Vec<SavedFile>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedFile {
+    #[serde(with = "kept_path")]
+    path: Option<PathBuf>,
+    identity: Identity,
+}
+
+/// Where `app`'s receipts are kept (`app` is its state folder's name,
+/// "viewer").
+fn folder(app: &str) -> PathBuf {
+    olo_xdg::state_dir().join(app).join("saved")
+}
+
+/// Writes a receipt for `new_files`, with what each is (`written`): its
+/// name, 64 hex digits, or None when it couldn't be kept (the notice then
+/// has no Show in Tracker). Whole and renamed into place; the oldest go
+/// past [`KEPT`], never this one. A file not named whole (a path from
+/// the folder a program started in) is left out: what reads a receipt
+/// refuses one that names it. Looks at the disk.
+pub fn record(app: &str, new_files: &[PathBuf], written: &[(PathBuf, Identity)]) -> Option<String> {
+    let mut receipt = Receipt::default();
+    for path in new_files.iter().filter(|p| p.is_absolute()) {
+        let Some((_, identity)) = written.iter().find(|(p, _)| p == path) else { continue };
+        let folder = path.parent().map(Path::to_path_buf);
+        let file = SavedFile { path: Some(path.clone()), identity: *identity };
+        match receipt.folders.iter_mut().find(|s| s.folder == folder) {
+            Some(saved) => saved.files.push(file),
+            None => receipt.folders.push(Saved { folder, files: vec![file] }),
+        }
+    }
+    if receipt.folders.is_empty() {
+        return None;
+    }
+    let json = serde_json::to_vec(&receipt).ok().filter(|json| json.len() as u64 <= MOST_BYTES)?;
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).ok()?;
+    let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = folder(app);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).ok()?;
+    // (Made new and the account's alone, then renamed whole into place;
+    // removed again if it couldn't be.)
+    let part = dir.join(format!(".{name}.part"));
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).ok()?;
+    if (&file).write_all(&json).is_err() || std::fs::rename(&part, dir.join(&name)).is_err() {
+        let _ = std::fs::remove_file(&part);
+        return None;
+    }
+    prune(&dir, &name);
+    Some(name)
+}
+
+/// Whether `name` is a receipt's: 64 lowercase hex digits.
+fn is_receipt(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// The oldest receipts removed, past [`KEPT`]: `new`, the one just
+/// written, is kept whatever times the others say.
+fn prune(dir: &Path, new: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|name| is_receipt(name) && name != new) && e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    let room = KEPT.saturating_sub(1);
+    if others.len() <= room {
+        return;
+    }
+    others.sort();
+    for (_, path) in &others[..others.len() - room] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+impl Receipt {
+    /// As [`record`] writes one: each folder named whole, with a file or
+    /// more, each named whole in that folder by a name of its own (not
+    /// `.` or `..`). No name has a NUL in it.
+    fn as_written(&self) -> bool {
+        use std::os::unix::ffi::OsStrExt as _;
+        let whole = |p: &Path| p.is_absolute() && !p.as_os_str().as_bytes().contains(&0);
+        // (The last part as written: `Path` reads “Plan.md/.” as “Plan.md”.)
+        let named = |p: &Path| p.file_name().is_some_and(|name| p.as_os_str().as_bytes().rsplit(|&b| b == b'/').next() == Some(name.as_bytes()));
+        !self.folders.is_empty()
+            && self.folders.iter().all(|saved| {
+                let folder = saved.folder.as_deref().filter(|f| whole(f));
+                folder.is_some() && !saved.files.is_empty() && saved.files.iter().all(|f| f.path.as_deref().is_some_and(|p| whole(p) && named(p) && p.parent() == folder))
+            })
+    }
+}
+
+/// `app`'s receipt `receipt`, if the name is a receipt's and the file is
+/// a plain file of a receipt's size, as [`record`] writes one. Never read
+/// through a link, nor waited on: a pipe at its name is no receipt.
+fn read(app: &str, receipt: &str) -> Option<Receipt> {
+    if !is_receipt(receipt) {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(folder(app).join(receipt)).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MOST_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    (&file).take(MOST_BYTES).read_to_end(&mut bytes).ok()?;
+    serde_json::from_slice::<Receipt>(&bytes).ok().filter(Receipt::as_written)
+}
+
+/// What `app`'s receipt `receipt` still shows, as Tracker can be sent it
+/// ([`olo_kit_base::tracker::to_show`]): each file it names that is still
+/// a plain file (no link) and still the one written, and a folder still
+/// there with none of those to show. Folders that have gone are left out.
+/// Looks at the disk.
+pub fn still_there(app: &str, receipt: &str) -> Vec<PathBuf> {
+    let Some(receipt) = read(app, receipt) else { return Vec::new() };
+    let mut shown = Vec::new();
+    for saved in receipt.folders {
+        let files: Vec<PathBuf> = saved
+            .files
+            .into_iter()
+            .filter_map(|f| {
+                let path = f.path?;
+                let meta = std::fs::symlink_metadata(&path).ok()?;
+                (meta.file_type().is_file() && Identity::of(&meta) == f.identity).then_some(path)
+            })
+            .collect();
+        shown.extend(olo_kit_base::tracker::to_show(saved.folder.as_deref(), files));
+    }
+    shown
+}
+
+/// A path kept as text where it is UTF-8, else as its bytes.
+mod kept_path {
+    use std::{
+        ffi::OsString,
+        os::unix::ffi::{OsStrExt as _, OsStringExt as _},
+        path::PathBuf,
+    };
+
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(path: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
+        match path.as_deref() {
+            None => s.serialize_none(),
+            Some(path) => match path.to_str() {
+                Some(text) => s.serialize_some(text),
+                None => s.serialize_some(path.as_os_str().as_bytes()),
+            },
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        Text(String),
+        Bytes(Vec<u8>),
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PathBuf>, D::Error> {
+        Ok(Option::<Kept>::deserialize(d)?.map(|kept| match kept {
+            Kept::Text(text) => PathBuf::from(text),
+            Kept::Bytes(bytes) => PathBuf::from(OsString::from_vec(bytes)),
+        }))
+    }
+}

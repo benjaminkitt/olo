@@ -55,9 +55,8 @@ pub struct TextView {
     anchor: Option<usize>,
     /// Its bar only while the text overflows (`auto_hide`).
     auto_hide: bool,
-    /// Its links found ([`TextView::links`]), and those found: once for a
-    /// text, as it's set.
-    find_links: bool,
+    /// The policy and links for the current text, set before drawing.
+    link_policy: Option<links::Policy>,
     links: Vec<links::Link>,
     /// The link under the pointer (underlined), by its place in `links`.
     hovered: Option<usize>,
@@ -91,7 +90,7 @@ pub fn text_view<V: View>(cx: &mut Cx<V>, build: impl FnOnce(TextView) -> TextVi
             selected: 0..0,
             anchor: None,
             auto_hide: false,
-            find_links: false,
+            link_policy: None,
             links: Vec::new(),
             hovered: None,
             pressed: None,
@@ -186,18 +185,32 @@ impl TextView {
         (size * style::LINE_HEIGHT).ceil()
     }
 
-    /// Its web addresses, mail addresses and numbers to dial as links
-    /// (the module's doc): an event's notes, a message.
-    pub fn links(mut self, on: bool) -> Self {
-        self.find_links = on;
+    /// Show links for web and calendar addresses, mail, and phone numbers.
+    pub fn links(self, on: bool) -> Self {
+        self.with_link_policy(on.then_some(links::Policy::Prose))
+    }
+
+    /// Show and open only the links allowed by this policy.
+    pub fn link_policy(self, policy: links::Policy) -> Self {
+        self.with_link_policy(Some(policy))
+    }
+
+    fn with_link_policy(mut self, policy: Option<links::Policy>) -> Self {
+        self.link_policy = policy;
         self.found();
         self
     }
 
     /// Its links, found again for its text.
     fn found(&mut self) {
-        self.links = if self.find_links { links::find(&self.text) } else { Vec::new() };
+        self.links = self.link_policy.map(|policy| links::find_with_policy(&self.text, policy)).unwrap_or_default();
         (self.hovered, self.pressed) = (None, None);
+    }
+
+    fn open_link(&self, i: usize) {
+        if let Some((link, policy)) = self.links.get(i).zip(self.link_policy) {
+            links::open_with_policy(&link.target, policy);
+        }
     }
 
     /// The link the pointer at `at` (in the window) is on, if any.
@@ -337,8 +350,8 @@ impl TextView {
         let m = m.item("Copy", "copy").enabled(any).keys("⌘C").item("Select All", "select-all").keys("⌘A");
         let chosen = cx.listener(move |v: &mut Self, cmd: &str, cx| match cmd {
             "open-link" => {
-                if let Some(l) = on.and_then(|i| v.links.get(i)) {
-                    links::open(l);
+                if let Some(i) = on {
+                    v.open_link(i);
                 }
             }
             "copy-link" => {
@@ -397,7 +410,7 @@ impl TextView {
             && self.selected.is_empty()
             && self.link_at(e.position, cx) == Some(i)
         {
-            links::open(&self.links[i]);
+            self.open_link(i);
         }
     }
 }

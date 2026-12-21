@@ -53,6 +53,8 @@ pub(crate) struct HeadlessWindow {
     renderer: Option<RefCell<crate::platform::blade::OffscreenRenderer>>,
     /// What hears the next frame drawn (`PlatformWindow::capture`).
     capture: Capture,
+    /// How many times it was asked to come forward.
+    activations: std::cell::Cell<u64>,
     /// Its sight watches (in the kit's own tests only: elsewhere a
     /// window with no display can't be watched).
     #[cfg(test)]
@@ -88,6 +90,7 @@ impl HeadlessWindow {
             offscreen,
             renderer: None,
             capture: RefCell::new(None),
+            activations: Default::default(),
             #[cfg(test)]
             sights: RefCell::default(),
         }
@@ -152,7 +155,13 @@ impl PlatformWindow for HeadlessWindow {
         None
     }
 
-    fn activate(&self) {}
+    fn activate(&self) {
+        self.activations.set(self.activations.get() + 1);
+    }
+
+    fn activations(&self) -> u64 {
+        self.activations.get()
+    }
 
     fn place_externals(&self, places: &[(u64, Bounds<Pixels>)]) {
         self.state.borrow_mut().externals = places.to_vec();

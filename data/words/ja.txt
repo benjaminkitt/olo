@@ -8431,6 +8431,9 @@ Mailは終了しませんでした：返信が送信されませんでした（�
 Mail didn’t quit: the service couldn’t be told ({}).
 Mailは終了しませんでした：サービスに通知できませんでした（{}）。
 
+Mail quits once the message being sent has gone.
+送信中のメッセージが送られたら、Mailは終了します。
+
 Main display only
 メインディスプレイのみ
 
@@ -18348,6 +18351,9 @@ The picture couldn’t be saved to attach it ({}).
 
 The pin stays as it is, and {} can set a command again.
 ピンはそのまま残り、{}はもう一度コマンドを設定できます。
+
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+「{}」の保存中にピンが削除されました。保存を中止するには、「エージェントのピン」で「表示」▸「操作」▸「保存を中止」を選んでください。
 
 The place search answered {}.
 場所検索の応答：{}。
@@ -35656,6 +35662,18 @@ The folder “{}” can’t be found.
 New files can’t be saved in “{}” without the risk of replacing another file.
 他のファイルを置き換える恐れがあるため、「{}」には新しいファイルを保存できません。
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+「{}」は保存中に変更され、Viewerはファイルをその名前に戻せませんでした。そこにあったファイルは、同じフォルダー内で「{}」という名前になっています。
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+「{0}」は保存中に変更され、Viewerはファイルをその名前に戻せませんでした。そこにあったファイルは、「{2}」内で「{1}」という名前になっています。
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+「{}」は保存中に変更されたため、変更内容は保存されませんでした。そこにあったファイルはその名前に戻っています。保存で残ったファイル（他のプログラムの変更が含まれている可能性があります）は、同じフォルダー内で「{}」という名前になっています。
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+「{0}」は保存中に変更されたため、変更内容は保存されませんでした。そこにあったファイルはその名前に戻っています。保存で残ったファイル（他のプログラムの変更が含まれている可能性があります）は、「{2}」内で「{1}」という名前になっています。
+
 It couldn’t be written ({}).
 書き込めませんでした（{}）。
 
@@ -35871,3 +35889,15 @@ other: このドキュメントの画像{n}個を読み込めません。
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEditは、「{}」がこのウィンドウの外で変更されたかどうかを判断できません。別の名前で保存するか、置き換えてください。
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewerは{}形式で書き込めないため、この画像は元のファイルの横に、表示された名前のPNGとして保存します。
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+other: Viewerは{n}件の画像を元の形式で書き込めないため、元のファイルの横に、表示された名前のPNGとして保存します。
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+other: 編集した{n}件の動画は、元のファイルの横に、表示された名前のMP4として書き出します。
+
+It closes once it’s sent.
+メッセージが送られたら閉じます。

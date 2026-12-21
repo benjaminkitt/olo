@@ -231,6 +231,11 @@ fn worth_following(path: &std::path::Path, runtime: &std::path::Path, writer: bo
     writer || path.parent() != Some(runtime) || std::fs::symlink_metadata(path).is_ok()
 }
 
+fn followed_service_paths(paths: impl IntoIterator<Item = (PathBuf, bool)>, writers_running: bool) -> impl Iterator<Item = PathBuf> {
+    let runtime = olo_protocol::runtime_dir();
+    paths.into_iter().filter_map(move |(path, shown)| (shown && worth_following(&path, &runtime, writers_running)).then_some(path))
+}
+
 /// The supervisor (Preferences ▸ Performance) as its tray item shows
 /// it: only what the glyph and the tip say. What it found and how many
 /// processes it lowered are read when its menu opens (`supervisor_menu`).
@@ -614,10 +619,9 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
     // looked at again as its settings change). The Agent Screens' folder
     // always: a screen is started at any time, by any agent, and the first
     // makes it (no setting says one will).
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let services = olo_xdg::session::real_display().is_some();
     let mut followed = vec![notes, screens, upgrades, sharing, perf, voice, recording, backup_settings.clone(), airplay, paired];
-    followed.extend([(supervising, installed), (pods, true), (phone, true), (doctor, true)].into_iter().filter(|(p, shown)| *shown && worth_following(p, &runtime, services)).map(|(p, _)| p));
+    followed.extend(followed_service_paths([(supervising, installed), (pods, true), (phone, true), (doctor, true)], services));
     let backup_following = Arc::new(Mutex::new(backup_shown_by(&olo_protocol::diskbackup::Settings::load())));
     let backup_followed = *backup_following.lock().unwrap_or_else(|e| e.into_inner());
     followed.extend(backup_followed.then_some(backup_state));
@@ -1384,6 +1388,31 @@ mod tests {
         std::fs::write(&phone, b"{}").unwrap();
         assert!(worth_following(&phone, root, false), "there already");
         assert!(worth_following(&root.join("olo-state/sharing-wayland-1.json"), root, false), "a folder of Olo's own");
+    }
+
+    #[test]
+    fn a_relative_runtime_dir_does_not_make_deskbar_follow_an_absent_service() {
+        use std::{env, ffi::OsStr, process::Command};
+
+        const CHILD: &str = "OLO_TEST_DESKBAR_RUNTIME_WATCH_CHILD";
+        if env::var_os(CHILD).as_deref() == Some(OsStr::new("1")) {
+            let mut missing = olo_protocol::doctor::DoctorFound::path();
+            missing.set_file_name(format!("olo-deskbar-absent-service-{}.json", std::process::id()));
+            assert!(!missing.exists());
+            assert_eq!(followed_service_paths([(missing, true)], false).next(), None);
+            return;
+        }
+
+        let scratch = crate::test_dir::new("deskbar-runtime-watch-");
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "status::tests::a_relative_runtime_dir_does_not_make_deskbar_follow_an_absent_service"])
+            .current_dir(scratch.path())
+            .env(CHILD, "1")
+            .env("XDG_RUNTIME_DIR", "relative-runtime")
+            .env("TMPDIR", scratch.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     }
 
     /// DiskBackup's state is followed while it shows here and not

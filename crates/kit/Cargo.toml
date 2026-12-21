@@ -33,9 +33,12 @@ fast_image_resize = "5"
 image = { version = "0.25", default-features = false }
 olo-images.workspace = true
 libc = "0.2"
+# A Save All receipt's name (`save_all::receipt`).
+getrandom = "0.4"
 smallvec = "1.6"
 unicode-segmentation = "1.12"
 unicode-normalization = "0.1"
+url = "2"
 
 [dev-dependencies]
 tempfile = "3"

@@ -29,7 +29,20 @@ use olo_kit::{
     },
 };
 
-use crate::{After, Content, Doc, DocMsg, crop::CropFrame};
+use olo_kit::{
+    files::{
+        Identity,
+        entry::{self, Entry, Refused},
+    },
+    save_all::{OneWord, Turn},
+    widgets::Report,
+};
+
+use crate::{
+    After, Content, Doc, DocMsg,
+    crop::CropFrame,
+    save_all::{ActHere, Plan, RowEnd},
+};
 
 /// The timeline's rows (points): the marks' flags, the pictures, the
 /// waveform.
@@ -145,13 +158,20 @@ pub struct VideoEdit {
     pub note: Option<String>,
     /// The edits exported last (nothing to lose on Done if they're these).
     exported: Option<Edits>,
+    /// The video as it was when editing began, from the descriptor it was
+    /// looked at through: a Save All export of a file changed since makes
+    /// nothing.
+    pub source: Option<Identity>,
+    /// Its pictures' width, as read then (what a smaller export is a share
+    /// of).
+    width: u32,
     /// Where the timeline's strip was drawn (window points).
     strip: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
 }
 
 impl VideoEdit {
-    fn new(id: u64, path: PathBuf, duration: f64) -> VideoEdit {
-        let marks = olo_video::export::marks_of(&path);
+    fn new(id: u64, path: PathBuf, duration: f64, opened: Opened) -> VideoEdit {
+        let Opened { source, width, marks } = opened;
         VideoEdit {
             id,
             question: None,
@@ -172,7 +192,61 @@ impl VideoEdit {
             exporting: None,
             note: None,
             exported: None,
+            source: Some(source),
+            width,
             strip: Default::default(),
+        }
+    }
+
+    /// The edits as they are, given: whether they are all exported.
+    pub fn is_exported(&self, edits: &Edits) -> bool {
+        self.exported.as_ref() == Some(edits)
+    }
+
+    /// Its number (what its workers' words name).
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Whether it is the editor `id` (what its workers' words name).
+    pub fn is(&self, id: u64) -> bool {
+        self.id == id
+    }
+
+    /// Whether its question about stopping without exporting is up.
+    pub fn has_question(&self) -> bool {
+        self.question.is_some()
+    }
+
+    /// Its question put away, as if Keep Editing.
+    pub(crate) fn put_question_away(&mut self, cx: &mut Cx<Doc>) {
+        if let Some(question) = self.question.take() {
+            question.close(cx);
+        }
+    }
+
+    /// Its question brought forward.
+    pub(crate) fn raise_question(&self, cx: &mut Cx<Doc>) {
+        if let Some(question) = self.question {
+            question.with(cx, |cx| cx.activate_window());
+        }
+    }
+
+    /// The options of an export made with `choices`.
+    fn options(&self, choices: Choices) -> olo_video::export::Options {
+        let gif = choices.format == 1;
+        let width = {
+            let full = self.now.crop.map(|c| c[2]).unwrap_or(self.width);
+            let share = SIZES[choices.size.min(SIZES.len() - 1)].1;
+            if share >= 1.0 { 0 } else { (full as f32 * share).round() as u32 }
+        };
+        olo_video::export::Options {
+            format: if gif { olo_video::export::Format::Gif } else { olo_video::export::Format::Mp4 },
+            width,
+            fps: RATES[choices.fps.min(RATES.len() - 1)].1,
+            quality: QUALITIES[choices.quality.min(QUALITIES.len() - 1)].1,
+            encoder: olo_video::Choice::Auto,
+            codec: olo_video::Codec::H264,
         }
     }
 
@@ -271,14 +345,322 @@ fn next_mark_title(marks: &[(f64, String)]) -> String {
     format!("Mark {n}")
 }
 
-/// A name beside `src` for its edited copy ("NAME (edited).mp4", then
-/// "NAME (edited 2).mp4"…), not taken.
-fn edited_name(src: &Path, ext: &str) -> PathBuf {
-    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    (1..)
-        .map(|n| if n == 1 { src.with_file_name(format!("{stem} (edited).{ext}")) } else { src.with_file_name(format!("{stem} (edited {n}).{ext}")) })
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| src.with_extension(ext))
+/// The names an edited copy of `src` is given, in turn: "NAME
+/// (edited).mp4", "NAME (edited 2).mp4" and on. Looks at nothing.
+pub(crate) fn edited_names<'a>(src: &'a Path, ext: &str) -> impl Iterator<Item = PathBuf> + 'a {
+    // (The name's own bytes, whatever their encoding.)
+    let stem = src.file_stem().unwrap_or_default().to_os_string();
+    let ext = ext.to_owned();
+    (1..).map(move |n| {
+        let mut name = stem.clone();
+        name.push(if n == 1 { format!(" (edited).{ext}") } else { format!(" (edited {n}).{ext}") });
+        src.with_file_name(name)
+    })
+}
+
+/// How many names an edited copy tries before it gives up.
+pub(crate) const NAMES_TRIED: usize = 1000;
+
+/// What a video is, read for its editor through one descriptor: the file
+/// it is (a Save All export checks the one it exports is still that), its
+/// pictures' width and its marks.
+pub(crate) struct Opened {
+    source: Identity,
+    width: u32,
+    marks: Vec<(f64, String)>,
+}
+
+/// `path` read for its editor ([`Opened`]), a video Olo can make again,
+/// or why not. On a worker.
+fn open_to_edit(path: &Path) -> Result<Opened, String> {
+    let (file, source) = pinned(path).map_err(|e| e.to_string())?;
+    let at = by_descriptor(&file);
+    let width = olo_video::read::Video::open(&at)?.width;
+    Ok(Opened { source, width, marks: olo_video::export::marks_of(&at) })
+}
+
+/// The plain file a video's name leads to, opened (a link at its name
+/// followed as it is shown), and which file it is.
+fn pinned(path: &Path) -> std::io::Result<(std::fs::File, Identity)> {
+    let entry = Entry::open_to_read(path)?.ok_or(std::io::ErrorKind::NotFound)?;
+    let file = entry.read_file()?;
+    let identity = Identity::of(&file.metadata()?);
+    Ok((file, identity))
+}
+
+/// Whether a video read through `file`, pinned as `source`, is still the
+/// one edited: not written into, and still the file its name `src` leads
+/// to, as [`pinned`] follows it. (Another video renamed over it leaves
+/// the file held as it was.) The name is only looked at, so a pipe put
+/// there holds up nothing.
+fn still_edited(src: &Path, file: &std::fs::File, source: Option<Identity>) -> bool {
+    let of = |m: std::io::Result<std::fs::Metadata>| m.ok().map(|m| Identity::of(&m));
+    source.is_some() && of(file.metadata()) == source && of(std::fs::metadata(src)) == source
+}
+
+/// A name that reaches `file` itself, while it is open, whatever is put
+/// at its own name meanwhile.
+fn by_descriptor(file: &std::fs::File) -> PathBuf {
+    use std::os::fd::AsRawFd as _;
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// A Save All row's export of `src`'s `edit` to `to` (or the next of its
+/// names after it, past those `promised` and never over anything),
+/// through a draft beside it: on a worker. The video is read through one
+/// descriptor, held open till the export is done, and only while it is
+/// still the file edited (`source`). `stop` is Stop's, `cancel` the
+/// export's own; `progress` hears how far it is.
+#[allow(clippy::too_many_arguments)]
+fn export_row(
+    src: &Path,
+    source: Option<Identity>,
+    to: &Path,
+    promised: &[PathBuf],
+    edit: &olo_video::export::Edit,
+    opts: &olo_video::export::Options,
+    stop: &olo_kit::widgets::StopCheck,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(f32),
+    words: &olo_kit::widgets::FailureWords,
+) -> RowEnd {
+    let original = || RowEnd::Failed(olo_kit::tr!("“{}” changed outside this window.", crate::file_name(src)));
+    let file = match pinned(src) {
+        Ok((file, identity)) if Some(identity) == source => file,
+        Ok(_) => return original(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return original(),
+        Err(e) => return RowEnd::Failed(words.io(src, &e)),
+    };
+    let folder = to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let entry = match to.file_name().map(|name| Entry::leaf(folder, name)) {
+        Some(Ok(entry)) => entry,
+        Some(Err(e)) => return RowEnd::Failed(words.io(folder, &e)),
+        None => return RowEnd::Failed(words.io(folder, &std::io::ErrorKind::InvalidInput.into())),
+    };
+    let mut draft = match entry.draft(0o666) {
+        Ok(draft) => draft,
+        Err(e) => return RowEnd::Failed(words.io(folder, &e)),
+    };
+    // (Dropped on any road out but the last, the draft removes itself, and
+    // nothing else.)
+    let made = draft.file().try_clone().map_err(|e| e.to_string()).and_then(|out| olo_video::export::export_mp4_into(&by_descriptor(&file), src, out, edit, opts, cancel, progress));
+    if let Err(why) = made {
+        return if stop.stopped() || cancel.load(Ordering::Relaxed) { RowEnd::Left } else { RowEnd::Failed(olo_kit::tr!("It couldn’t be written ({}).", why)) };
+    }
+    #[cfg(test)]
+    export_hold::encoded();
+    // (Stopped, or the editor gone: nothing goes under a name, and the
+    // draft goes.)
+    let halted = || stop.stopped() || cancel.load(Ordering::Relaxed);
+    // (What the put, or the look at its folder, refused.)
+    let refused = |why: Refused| match why {
+        Refused::NoSafeNew => RowEnd::Failed(words.because(olo_kit::widgets::Reason::NoSafeNewFile)),
+        Refused::Failed { error, .. } => RowEnd::Failed(words.io(to, &error)),
+        _ => RowEnd::Failed(words.io(to, &std::io::ErrorKind::AlreadyExists.into())),
+    };
+    // (The folder is looked at first, even when the video is unchanged,
+    // and one moved away is said as the put would say it. Then the video:
+    // one written into or renamed over meanwhile is no longer the one
+    // edited.)
+    let moved_or_changed = || match entry.in_its_folder() {
+        Err(why) => Some(refused(why)),
+        Ok(()) => (!still_edited(src, &file, source)).then(original),
+    };
+    if halted() {
+        return RowEnd::Left;
+    }
+    if let Some(end) = moved_or_changed() {
+        return end;
+    }
+    let identity = match draft.seal(None) {
+        Ok(identity) => identity,
+        Err(e) => return RowEnd::Failed(words.io(folder, &e)),
+    };
+    #[cfg(test)]
+    export_hold::sealed();
+    // (Again once the draft is synced, before any name is tried.)
+    if halted() {
+        return RowEnd::Left;
+    }
+    if let Some(end) = moved_or_changed() {
+        return end;
+    }
+    drop(file);
+    // (`to`, then the names after it in the sequence but those promised to
+    // other rows, bounded before the search: a name outside the sequence
+    // finds nothing after it. Each is made just before it is tried, and a
+    // stop ends the tries.)
+    let after = edited_names(src, "mp4").take(NAMES_TRIED).skip_while(|n| n != to).skip(1).filter(|n| !promised.contains(n));
+    let tried = std::iter::once(to.to_path_buf()).chain(after).filter_map(|n| n.file_name().map(|n| n.to_os_string())).take_while(|_| !halted());
+    match entry.put_new_first(draft, tried, &entry::System) {
+        Ok(name) => RowEnd::Saved(entry.folder().join(name), Some(identity)),
+        Err(Refused::Taken) if halted() => RowEnd::Left,
+        Err(why) => refused(why),
+    }
+}
+
+/// An export asked for (Export…): `src`'s `edit` made as `opts` say,
+/// through a draft beside it, under the first of its edited names that is
+/// free once it is made (“NAME (edited).mp4”, “NAME (edited 2).mp4” and
+/// on), never over anything: a name taken while it ran, by a Save All row
+/// or another program, is passed over. The video is read through one
+/// descriptor, held open till the export is made, and only while it is
+/// still the file edited (`source`), as a Save All row's is. Cancelled
+/// (Cancel, or the editor put away), nothing goes under a name. Where it
+/// went and which file it is, or why not in the export's words. On a
+/// worker.
+fn export_new(
+    src: &Path,
+    source: Option<Identity>,
+    edit: &olo_video::export::Edit,
+    opts: &olo_video::export::Options,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(f32),
+) -> Result<(PathBuf, Identity), String> {
+    let said = |at: &Path, e: std::io::Error| format!("{}: {e}", at.display());
+    let changed = || olo_kit::tr!("“{}” changed outside this window.", crate::file_name(src));
+    let cancelled = || cancel.load(Ordering::Relaxed);
+    let file = match pinned(src) {
+        Ok((file, identity)) if Some(identity) == source => file,
+        Ok(_) => return Err(changed()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(changed()),
+        Err(e) => return Err(said(src, e)),
+    };
+    let mut names = edited_names(src, opts.format.extension()).take(NAMES_TRIED);
+    let first = names.next().unwrap_or_else(|| src.to_path_buf());
+    let folder = first.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let entry = first.file_name().map_or_else(|| Err(std::io::ErrorKind::InvalidInput.into()), |name| Entry::leaf(folder, name)).map_err(|e| said(folder, e))?;
+    // (Dropped on any road out but the last, the draft removes itself, and
+    // nothing else.)
+    let mut draft = entry.draft(0o666).map_err(|e| said(folder, e))?;
+    let out = draft.file().try_clone().map_err(|e| said(&first, e))?;
+    let made = olo_video::export::export_into(&by_descriptor(&file), src, out, &first, edit, opts, cancel, progress);
+    #[cfg(test)]
+    export_hold::encoded();
+    // (Cancelled while it encoded, at its last step too: the copy is never
+    // sealed, and nothing the encode said is shown.)
+    if cancelled() {
+        return Err("cancelled".into());
+    }
+    // (What the put, or the look at its folder, refused.)
+    let refused = |why: Refused| match why {
+        Refused::NoSafeNew => olo_kit::tr!("New files can’t be saved in “{}” without the risk of replacing another file.", crate::file_name(folder)),
+        Refused::Failed { error, .. } => said(&first, error),
+        _ => said(&first, std::io::ErrorKind::AlreadyExists.into()),
+    };
+    // (The folder is looked at first, even when the video is unchanged,
+    // and one moved away is said as the put would say it. Then the video:
+    // one written into or renamed over meanwhile is no longer the one
+    // edited.)
+    let moved_or_changed = || match entry.in_its_folder() {
+        Err(why) => Some(refused(why)),
+        Ok(()) => (!still_edited(src, &file, source)).then(changed),
+    };
+    // (Looked at whatever came of the export.)
+    if let Some(why) = moved_or_changed() {
+        return Err(why);
+    }
+    made?;
+    let identity = draft.seal(None).map_err(|e| said(&first, e))?;
+    #[cfg(test)]
+    export_hold::sealed();
+    if cancelled() {
+        return Err("cancelled".into());
+    }
+    // (Again once the draft is synced, before any name is tried.)
+    if let Some(why) = moved_or_changed() {
+        return Err(why);
+    }
+    drop(file);
+    // (Each name made just before it is tried, and a cancel ends the
+    // tries.)
+    let tried = std::iter::once(first.clone()).chain(names).filter_map(|n| n.file_name().map(|n| n.to_os_string())).take_while(|_| !cancelled());
+    match entry.put_new_first(draft, tried, &entry::System) {
+        Ok(name) => {
+            progress(1.0);
+            Ok((src.with_file_name(name), identity))
+        }
+        Err(_) if cancelled() => Err("cancelled".into()),
+        Err(why) => Err(refused(why)),
+    }
+}
+
+/// A test's hold on a Save All row's export, mid-way.
+#[cfg(test)]
+pub(crate) mod export_hold {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+
+    type Held = (mpsc::Sender<()>, mpsc::Receiver<()>);
+
+    /// One point an export can be held at, for the next export to reach
+    /// it.
+    struct Hold(Mutex<Option<Held>>);
+
+    impl Hold {
+        /// The first receiver hears the export is held there, and it goes
+        /// on when the second's sender says so.
+        fn set(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+            let ((there, heard), (go, waits)) = (mpsc::channel(), mpsc::channel());
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((there, waits));
+            (heard, go)
+        }
+
+        /// Held here, if set: whether it was.
+        fn wait(&self) -> bool {
+            let held = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let Some((there, go)) = held else { return false };
+            let _ = there.send(());
+            let _ = go.recv_timeout(std::time::Duration::from_secs(75));
+            true
+        }
+    }
+
+    static PROGRESS: Hold = Hold(Mutex::new(None));
+    static SEALED: Hold = Hold(Mutex::new(None));
+    static ENCODED: Hold = Hold(Mutex::new(None));
+    static WENT_ON: AtomicUsize = AtomicUsize::new(0);
+
+    /// Holds the next export (a row's or one asked for) at its first word
+    /// of progress.
+    pub(crate) fn next() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        WENT_ON.store(0, Ordering::SeqCst);
+        PROGRESS.set()
+    }
+
+    /// Holds the next export (a row's or one asked for) once its draft
+    /// is sealed, before any name is tried.
+    pub(crate) fn at_seal() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        SEALED.set()
+    }
+
+    /// Holds the next export (a row's or one asked for) once its video is
+    /// encoded, before anything else.
+    pub(crate) fn at_encoded() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        ENCODED.set()
+    }
+
+    /// The words of progress the export held gave after it went on.
+    pub(crate) fn went_on() -> usize {
+        WENT_ON.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn here() {
+        if !PROGRESS.wait() {
+            WENT_ON.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    pub(super) fn sealed() {
+        SEALED.wait();
+    }
+
+    pub(super) fn encoded() {
+        ENCODED.wait();
+    }
 }
 
 /// The export's choices, as the panel offers them.
@@ -306,19 +688,36 @@ impl Doc {
     /// make again: an MP4 of H.264, HEVC or AV1).
     pub(crate) fn start_video_edit(&mut self, cx: &mut Cx<Self>) {
         let Content::Other(prev) = &self.content else { return };
+        if self.video_edit.is_some() || self.opening_video || !prev.read(cx).is_video() {
+            return;
+        }
+        // (Read on a worker: a video on a slow disk holds up no frame.)
+        self.opening_video = true;
+        let (load, path) = (self.load_id, self.path.clone());
+        cx.work(move || open_to_edit(&path), move |opened| DocMsg::VideoOpened(load, opened));
+    }
+
+    /// The video read for its editor (`open_to_edit`): the editor under
+    /// it, or why it can't be edited.
+    pub(crate) fn video_opened(&mut self, load: u64, opened: Result<Opened, String>, cx: &mut Cx<Self>) {
+        if load != self.load_id {
+            return;
+        }
+        self.opening_video = false;
+        let Content::Other(prev) = &self.content else { return };
         if self.video_edit.is_some() || !prev.read(cx).is_video() {
             return;
         }
-        if let Err(e) = olo_video::read::Video::open(&self.path) {
-            return self.error(format!("Olo can’t edit this video.\n\n{e}"), cx);
-        }
-        let Content::Other(prev) = &self.content else { return };
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(e) => return self.error(format!("Olo can’t edit this video.\n\n{e}"), cx),
+        };
         let duration = prev.read(cx).duration().unwrap_or(0.0);
         // (Its pictures and waveform are made as it's first drawn, for the
         // window's scale: `video_edit_area`.)
         // (While it plays, what's cut is skipped: the video tells the
         // window of each picture, `PreviewEvent::Played`, `skip_cuts`.)
-        self.video_edit = Some(VideoEdit::new(self.next_video_edit, self.path.clone(), duration));
+        self.video_edit = Some(VideoEdit::new(self.next_video_edit, self.path.clone(), duration, opened));
         self.next_video_edit += 1;
         prev.update(cx, |p, cx| p.set_trimming(false, cx));
         // The window taller by the editor (within its screen), the video
@@ -471,8 +870,10 @@ impl Doc {
                 }
             }
             "edit-show" => {
-                if let Some(path) = e.note.as_ref().and(Some(())).and_then(|_| last_export(&e.path)) {
-                    let _ = olo_kit::tracker::open(&path);
+                if let Some((path, identity)) = e.note.as_ref().and_then(|_| exported_copy(&e.path)) {
+                    // (On a worker: a folder on a slow disk, or a Tracker
+                    // slow to answer, never stops the window.)
+                    std::thread::spawn(move || show_export(path, identity));
                 }
             }
             _ => return,
@@ -486,41 +887,114 @@ impl Doc {
         if e.exporting.is_some() {
             return;
         }
-        let gif = choices.format == 1;
-        let width = {
-            let full = e.now.crop.map(|c| c[2]).unwrap_or_else(|| olo_video::read::Video::open(&e.path).map(|v| v.width).unwrap_or(0));
-            let share = SIZES[choices.size.min(SIZES.len() - 1)].1;
-            if share >= 1.0 { 0 } else { (full as f32 * share).round() as u32 }
-        };
-        let opts = olo_video::export::Options {
-            format: if gif { olo_video::export::Format::Gif } else { olo_video::export::Format::Mp4 },
-            width,
-            fps: RATES[choices.fps.min(RATES.len() - 1)].1,
-            quality: QUALITIES[choices.quality.min(QUALITIES.len() - 1)].1,
-            encoder: olo_video::Choice::Auto,
-            codec: olo_video::Codec::H264,
-        };
-        let dst = edited_name(&e.path, opts.format.extension());
+        let opts = e.options(choices);
         let cancel = Arc::new(AtomicBool::new(false));
         e.exporting = Some(Exporting { progress: 0.0, cancel: cancel.clone() });
         e.note = None;
-        let (src, edit, edits, to) = (e.path.clone(), e.edit(), e.now.clone(), cx.messenger());
+        let (src, source, edit, edits, to) = (e.path.clone(), e.source, e.edit(), e.now.clone(), cx.messenger());
         std::thread::spawn(move || {
             let last = std::cell::Cell::new(-1i32);
             let progress = |p: f32| {
+                #[cfg(test)]
+                export_hold::here();
                 let pc = (p * 100.0) as i32;
                 if pc != last.get() {
                     last.set(pc);
                     to.send(DocMsg::ExportProgress(id, p));
                 }
             };
-            let r = olo_video::export::export(&src, &dst, &edit, &opts, &cancel, &progress).map(|_| {
-                remember_export(&src, &dst);
-                dst
-            });
-            to.send(DocMsg::Exported(id, r, edits));
+            let r = export_new(&src, source, &edit, &opts, &cancel, &progress);
+            if let Ok((made, identity)) = &r {
+                remember_export(&src, made, Some(*identity));
+            }
+            to.send(DocMsg::Exported(id, r.map(|(made, _)| made), edits));
         });
         cx.invalidate();
+    }
+
+    /// A Save All row: the video exported with the usual choices
+    /// (`Choices::default`: MP4, as recorded, full size, high quality) to
+    /// the name its row shows, on a worker, its progress the row's. Left
+    /// when there is nothing to export or an export is under way already.
+    pub(crate) fn export_row(&mut self, report: Report, plan: Plan, cx: &mut Cx<Self>) {
+        let Some(e) = self.video_edit.as_mut().filter(|e| e.exporting.is_none() && e.unsaved()) else { return report.left() };
+        let opts = e.options(Choices::default());
+        let cancel = Arc::new(AtomicBool::new(false));
+        e.exporting = Some(Exporting { progress: 0.0, cancel: cancel.clone() });
+        e.note = None;
+        let (id, src, source, edit, edits, to) = (e.id, e.path.clone(), e.source, e.edit(), e.now.clone(), cx.messenger());
+        let (stop, words) = (report.stop_check(), report.words());
+        // (Stop stops the export at once, not at its next word of progress.)
+        stop.also_cancels(cancel.clone());
+        let (dst, promised) = (plan.to.clone(), plan.promised.clone());
+        self.act = Some(ActHere::Saving { report, plan, export: Some(id) });
+        std::thread::spawn(move || {
+            let last = std::cell::Cell::new(-1i32);
+            let progress = |p: f32| {
+                #[cfg(test)]
+                export_hold::here();
+                let pc = (p * 100.0) as i32;
+                if pc != last.get() {
+                    last.set(pc);
+                    to.send(DocMsg::ExportProgress(id, p));
+                }
+            };
+            let end = export_row(&src, source, &dst, &promised, &edit, &opts, &stop, &cancel, &progress, &words);
+            if let RowEnd::Saved(made, identity) = &end {
+                remember_export(&src, made, *identity);
+            }
+            to.send(DocMsg::RowExported(id, end, edits));
+        });
+        cx.invalidate();
+    }
+
+    /// What a Save All row's export came to. Its row ends even when the
+    /// editor that made it has gone since (Done, Stop Editing).
+    pub(crate) fn row_exported(&mut self, id: u64, end: RowEnd, edits: Edits, cx: &mut Cx<Self>) {
+        if let Some(e) = self.video_edit.as_mut().filter(|e| e.id == id) {
+            e.exporting = None;
+            if let RowEnd::Saved(made, _) = &end {
+                // (Exported: nothing to lose on Done, or on quitting.)
+                e.exported = Some(edits);
+                e.note = Some(format!("Exported “{}”.", made.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+            }
+        }
+        if matches!(self.act, Some(ActHere::Saving { export: Some(export), .. }) if export == id) {
+            self.row_ended(end);
+        }
+        cx.invalidate();
+    }
+
+    /// Save All's question about this one window, a video with edits not
+    /// exported: the editor's own, its window brought forward.
+    pub(crate) fn ask_video_for_act(&mut self, turn: Turn, cx: &mut Cx<Self>) {
+        let Some(e) = &mut self.video_edit else { return self.act_one(turn, OneWord::Ended) };
+        let (doc, id, asked) = (cx.view_ref(), e.id, e.now.clone());
+        e.question = olo_kit::widgets::open_alert(
+            cx,
+            "Viewer",
+            "warning",
+            "Stop editing without exporting? Your edits to this video haven’t been exported; the video itself is as it was.",
+            &["Keep Editing", "Stop Editing"],
+            move |choice, cx| {
+                let (stop, asked) = (*choice == Some(1), asked.clone());
+                doc.update(cx, move |d, cx| {
+                    // (The editor gone since: the act counts again.)
+                    let Some(e) = d.video_edit.as_mut().filter(|e| e.id == id) else { return d.act_one(turn, OneWord::Changed) };
+                    e.question = None;
+                    let word = match stop {
+                        true if e.now == asked && e.exporting.is_none() => OneWord::DontSave,
+                        true => OneWord::Changed,
+                        false => OneWord::Ended,
+                    };
+                    d.act_one(turn, word);
+                    cx.invalidate();
+                });
+            },
+        );
+        if self.video_edit.as_ref().is_some_and(|e| e.question.is_none()) {
+            self.act_one(turn, OneWord::Ended);
+        }
     }
 
     pub(crate) fn leave_video_edit(&mut self, after: After, cx: &mut Cx<Self>) {
@@ -562,6 +1036,9 @@ impl Doc {
             if let Some(x) = &e.exporting {
                 x.cancel.store(true, Ordering::Relaxed);
             }
+            // (Its export is stopped: the act stops waiting for it, and
+            // counts the window, now showing something else, again.)
+            self.act_export_done(e.id(), true);
             if let Some(question) = e.question {
                 question.close(cx);
             }
@@ -849,7 +1326,8 @@ impl Doc {
             (None, Some(n)) => n.clone(),
             (None, None) => olo_kit::tr!("{} kept of {}", olo_preview::media::format_duration(kept), olo_preview::media::format_duration(e.duration)),
         };
-        let shown_export = e.note.as_ref().is_some_and(|n| n.starts_with("Exported")) && !busy;
+        // (No Show in Tracker when Tracker can be sent nothing of the copy.)
+        let shown_export = e.note.as_ref().is_some_and(|n| n.starts_with("Exported")) && !busy && last_export(&e.path).is_some_and(|made| olo_kit::tracker::can_show(&[made]));
         let mute = e.now.mute;
         // (A bar along the window's foot: its ground painted, so it sets
         // its own insets, as a tool bar's.)
@@ -873,7 +1351,8 @@ impl Doc {
                     .items_center()
                     .child(CheckBox::new("Mute", mute).height(SMALL_BUTTON_HEIGHT).enabled(!busy).on_toggle(cx.listener(|d: &mut Doc, _: &bool, cx| d.video_edit_command("edit-mute", cx)))),
             )
-            .child(div().flex_1().min_w_0().overflow_hidden().child(StringView::new(status).dim(!busy && e.note.is_none())));
+            // (A name with a line break in it, on one line.)
+            .child(div().flex_1().min_w_0().overflow_hidden().child(StringView::new(style::one_line(&status).into_owned()).dim(!busy && e.note.is_none())));
         if shown_export {
             row = row.child(Button::new("Show in Tracker").small().on_click(cmd("edit-show")));
         }
@@ -972,16 +1451,43 @@ impl Doc {
 
 /// Where each video's last export went (this process), for Show in
 /// Tracker.
-static EXPORTS: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+static EXPORTS: std::sync::Mutex<Vec<(PathBuf, PathBuf, Option<Identity>)>> = std::sync::Mutex::new(Vec::new());
 
-fn remember_export(src: &Path, dst: &Path) {
+/// `dst`, the copy of `src` just exported, and which file it is.
+fn remember_export(src: &Path, dst: &Path, identity: Option<Identity>) {
     let mut all = EXPORTS.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|(s, _)| s != src);
-    all.push((src.to_path_buf(), dst.to_path_buf()));
+    all.retain(|(s, ..)| s != src);
+    all.push((src.to_path_buf(), dst.to_path_buf(), identity));
 }
 
-fn last_export(src: &Path) -> Option<PathBuf> {
-    EXPORTS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(s, _)| s == src).map(|(_, d)| d.clone())
+/// The copy of `src` exported last, and which file it was.
+fn exported_copy(src: &Path) -> Option<(PathBuf, Option<Identity>)> {
+    EXPORTS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(s, ..)| s == src).map(|(_, d, identity)| (d.clone(), *identity))
+}
+
+/// The copy of `src` exported last: what its bar says it exported, and
+/// what its Show in Tracker shows while it is still there.
+pub(crate) fn last_export(src: &Path) -> Option<PathBuf> {
+    exported_copy(src).map(|(copy, _)| copy)
+}
+
+/// Show in Tracker for an exported copy, `path`: the copy while it is
+/// still the file exported (`identity`), as a Save All receipt shows its
+/// files, else its folder; its folder too when Tracker can't be sent the
+/// copy's name ([`olo_kit::tracker::to_show`]). Looks at the disk and
+/// waits for Tracker: on a worker.
+fn show_export(path: PathBuf, identity: Option<Identity>) {
+    let folder = path.parent().map(Path::to_path_buf);
+    let there = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file() && identity == Some(Identity::of(&m)));
+    let shown = olo_kit::tracker::to_show(folder.as_deref(), if there { vec![path] } else { Vec::new() });
+    #[cfg(test)]
+    crate::save_all::tests_seam::revealed(shown);
+    #[cfg(not(test))]
+    if !shown.is_empty()
+        && let Err(error) = olo_kit::tracker::reveal(&shown)
+    {
+        tracing::warn!(%error, "Viewer couldn't show the exported video in Tracker");
+    }
 }
 
 /// Export Video: the choices, then Export (it runs under the video, in the
@@ -1074,10 +1580,19 @@ mod tests {
         let scratch = crate::test_dir::new("edit-names-");
         let dir = scratch.path();
         let src = dir.join("Screen Recording.mp4");
-        assert_eq!(edited_name(&src, "mp4"), dir.join("Screen Recording (edited).mp4"));
-        std::fs::write(dir.join("Screen Recording (edited).mp4"), b"").unwrap();
-        assert_eq!(edited_name(&src, "mp4"), dir.join("Screen Recording (edited 2).mp4"));
-        assert_eq!(edited_name(&src, "gif"), dir.join("Screen Recording (edited).gif"));
+        assert_eq!(edited_names(&src, "mp4").take(2).collect::<Vec<_>>(), [dir.join("Screen Recording (edited).mp4"), dir.join("Screen Recording (edited 2).mp4")]);
+        assert_eq!(edited_names(&src, "gif").next(), Some(dir.join("Screen Recording (edited).gif")));
         assert_eq!(next_mark_title(&[(1.0, "Mark 1".into())]), "Mark 2");
+    }
+
+    /// An edited copy of a video whose name isn't UTF-8 keeps the name's
+    /// own bytes. Before, they were read as UTF-8 and “Caf\xe9” became
+    /// “Caf\u{fffd}”, another name.
+    #[test]
+    fn an_edited_name_keeps_its_bytes() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let src = Path::new(std::ffi::OsStr::from_bytes(b"/Films/Caf\xe9.mp4"));
+        let names: Vec<PathBuf> = edited_names(src, "mp4").take(2).collect();
+        assert_eq!(names, [Path::new(std::ffi::OsStr::from_bytes(b"/Films/Caf\xe9 (edited).mp4")), Path::new(std::ffi::OsStr::from_bytes(b"/Films/Caf\xe9 (edited 2).mp4"))]);
     }
 }

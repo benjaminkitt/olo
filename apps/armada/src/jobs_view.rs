@@ -323,8 +323,9 @@ pub(crate) struct JobsPane {
     /// (`JobShow`): a job older than its newest 200, ended. A name is a search of the
     /// listing alone.
     look_up: Option<String>,
-    /// That job, as the host said it, while it is the one chosen: never listed, and ended,
-    /// so never changing.
+    /// That job, as the host said it, while it is the one chosen. The listing may hold the
+    /// job too, history's copy above all: the two are kept the same (`held_in_step`), and
+    /// one said to run that the host's listing holds no more is let go (`jobs_listed`).
     held: Option<JobRecord>,
     /// Where the output shown stands in its last line, for what is followed of it.
     lines: Lines,
@@ -439,7 +440,7 @@ impl JobsPane {
 
     // History holds an exact job ID. A new job named like that ID
     // cannot take the place of a job that was removed.
-    pub(super) fn visit(&mut self, id: Option<String>, query: String, held: Option<JobRecord>, cx: &mut Cx<ArmadaApp>) {
+    fn visit(&mut self, id: Option<String>, query: String, held: Option<JobRecord>, cx: &mut Cx<ArmadaApp>) {
         self.query = query.clone();
         self.search.update(cx, |s, cx| s.set_text(query, cx));
         self.hold = None;
@@ -480,13 +481,14 @@ impl JobsPane {
         self.slots.state().selected.iter().copied().collect()
     }
 
-    /// The job looked up let go (another chosen, another project shown), and chosen no more
-    /// where it was.
+    /// The job looked up let go (another chosen, another project shown, or said to run
+    /// and listed no more), and chosen and selected no more where it was.
     pub(crate) fn let_go_of_held(&mut self) {
         if let Some(held) = self.held.take()
             && self.chosen.as_deref() == Some(held.job_id.as_str())
         {
             self.chosen = None;
+            self.picked.retain(|id| *id != held.job_id);
         }
     }
 
@@ -644,6 +646,25 @@ pub(crate) fn status_said(status: JobStatus) -> (StatusMark, &'static str) {
 
 pub(crate) fn active(job: &JobRecord) -> bool {
     matches!(job.status, JobStatus::Running | JobStatus::Queued)
+}
+
+/// The held job and the listing's record of the same job made the same. A job that has
+/// ended never runs again, so where one says it has ended and the other that it runs or
+/// waits, it has ended: an ended held copy is written over the listing's, whichever came
+/// first. Otherwise the listing's is the held copy's. (History hands the view its own copy
+/// of a job. It said the job ran after the listing said it had ended; and a listing read
+/// before the job ended made an ended copy run again, with Cancel offered.)
+fn held_in_step(held: &mut Option<JobRecord>, jobs: &mut [JobRecord]) {
+    if let Some(held) = held
+        && let Some(listed) = jobs.iter_mut().find(|j| j.job_id == held.job_id && j.tree_id == held.tree_id)
+        && held != listed
+    {
+        if !active(held) && active(listed) {
+            listed.clone_from(held);
+        } else {
+            held.clone_from(listed);
+        }
+    }
 }
 
 /// Which jobs query `q` lists as for archiving: those not archived, unless its Status
@@ -1138,9 +1159,30 @@ impl ArmadaApp {
         }
     }
 
+    /// The Jobs view as history had it: job `id` chosen, `query` searched for, and the job
+    /// as history holds it, put in step with the listing at once; a question Cancel asks
+    /// too.
+    pub(super) fn visit_jobs(&mut self, id: Option<String>, query: String, held: Option<JobRecord>, cx: &mut Cx<Self>) {
+        self.jobs_pane.visit(id, query, held, cx);
+        self.jobs_changed();
+    }
+
+    /// Whether `job` can be cancelled: it runs or waits, and the listing holds it. The
+    /// host's listing has every job that runs or waits, so a held copy alone that says the
+    /// job runs is older or newer than the listing, and is no ground to stop anything.
+    fn can_cancel(&self, job: &JobRecord) -> bool {
+        active(job) && (self.jobs_pane.held.as_ref().is_none_or(|h| h.job_id != job.job_id) || self.jobs.iter().any(|j| j.job_id == job.job_id))
+    }
+
     pub(super) fn chosen_job(&self) -> Option<&JobRecord> {
-        let id = self.jobs_pane.chosen.as_deref()?;
-        self.jobs.iter().find(|j| j.job_id == id).or_else(|| self.jobs_pane.held.as_ref().filter(|j| j.job_id == id))
+        self.job_now(self.jobs_pane.chosen.as_deref()?)
+    }
+
+    /// Job `id` as it is now: as the listing has it, or, where the listing holds it not,
+    /// the held copy of the project in front.
+    fn job_now(&self, id: &str) -> Option<&JobRecord> {
+        let held = || self.jobs_pane.held.as_ref().filter(|j| j.job_id == id && self.active_tree.as_deref() == Some(j.tree_id.as_str()));
+        self.jobs.iter().find(|j| j.job_id == id).or_else(held)
     }
 
     /// Why job `job` can't run again, where it can't: it hasn't ended (a second copy beside
@@ -1176,6 +1218,8 @@ impl ArmadaApp {
                 pane.look_up = Some(asked);
             }
         }
+        // (Before the rows: a search may ask for a status.)
+        held_in_step(&mut pane.held, &mut self.jobs);
         pane.rows = job_order(&self.jobs, &pane.query, pane.sort.as_ref().map(|(c, up)| (c.as_str(), *up)), now);
         // (A job looked up is held while it is the one chosen, of the project in front. Kept
         // past a change of project, it stood chosen there, Run Again and Save Log on it.)
@@ -1207,6 +1251,65 @@ impl ArmadaApp {
         if (state.anchor, state.cursor) != (anchor, cursor) {
             (state.anchor, state.cursor) = (anchor, cursor);
         }
+        drop(state);
+        self.keep_jobs_question();
+    }
+
+    /// What is left to cancel of the jobs a question asked about, as the jobs and the
+    /// selection are now. A job that has ended by itself, or is listed no more, is counted
+    /// no more. One job left is named by its card, whatever is selected. Several stand
+    /// only while they are the jobs selected that still run or wait: their card counts
+    /// them, and would stop some no longer highlighted.
+    fn still_to_cancel(&self, asked: &mut Vec<(String, String)>) {
+        asked.retain(|(id, _)| self.job_now(id).is_some_and(|j| self.can_cancel(j)));
+        if asked.len() > 1 {
+            let selected: std::collections::HashSet<&str> = self.picked_jobs().into_iter().filter(|j| self.can_cancel(j)).map(|j| j.job_id.as_str()).collect();
+            if asked.len() != selected.len() || !asked.iter().all(|(id, _)| selected.contains(id.as_str())) {
+                asked.clear();
+            }
+        }
+    }
+
+    /// The question about cancelling jobs is kept to what is left to cancel, and put away
+    /// with nothing left.
+    fn keep_jobs_question(&mut self) {
+        let Some(ConfirmAction::CancelJobs { jobs }) = &mut self.pending_confirm else { return };
+        let mut asked = std::mem::take(jobs);
+        self.still_to_cancel(&mut asked);
+        self.pending_confirm = (!asked.is_empty()).then_some(ConfirmAction::CancelJobs { jobs: asked });
+    }
+
+    /// The host's word of the project's jobs has come: its listing, which has every job
+    /// that runs or waits. A held job said to run that it holds no more has ended since:
+    /// it is let go, and nothing is asked or answered about it. One held as ended and
+    /// listed no more stays, as it ended.
+    pub(crate) fn jobs_listed(&mut self) {
+        let pane = &mut self.jobs_pane;
+        if pane.held.as_ref().is_some_and(|h| active(h) && self.active_tree.as_deref() == Some(h.tree_id.as_str()) && !self.jobs.iter().any(|j| j.job_id == h.job_id)) {
+            pane.let_go_of_held();
+        }
+        self.jobs_changed();
+    }
+
+    /// The jobs, the search or the job chosen changed outside a drawing. The held job and
+    /// the listing are put in step. While Cancel asks, the selection is put in step with
+    /// them at once, and the question with it: left to the next drawing, the Job menu was
+    /// drawn before it with the question as it was, and a question gone then gave the
+    /// keyboard back to nothing. With nothing asked, the drawing does that, as before.
+    pub(crate) fn jobs_changed(&mut self) {
+        held_in_step(&mut self.jobs_pane.held, &mut self.jobs);
+        if matches!(self.pending_confirm, Some(ConfirmAction::CancelJobs { .. })) {
+            self.sync_jobs();
+        }
+    }
+
+    /// The jobs to cancel as a question about `asked` is answered: what the view's next
+    /// drawing would leave of it. An answer may come before that drawing, after the host's
+    /// word that a job has ended.
+    pub(crate) fn jobs_to_cancel(&mut self, mut asked: Vec<(String, String)>) -> Vec<(String, String)> {
+        self.sync_jobs();
+        self.still_to_cancel(&mut asked);
+        asked
     }
 
     /// The jobs selected, as they are: the one chosen (listed or looked up), or each of
@@ -1234,6 +1337,7 @@ impl ArmadaApp {
             pane.slots.state_mut().selected.clear();
             pane.locks.state_mut().selected.clear();
         }
+        self.keep_jobs_question();
     }
 
     /// The list's columns as laid out now (`titles`), and its sort shown at its column's
@@ -1354,6 +1458,30 @@ impl ArmadaApp {
     }
 
     pub(crate) fn jobs_message(&mut self, msg: JobsMsg, cx: &mut Cx<Self>) {
+        // (Those that can change the jobs, the job chosen, the selection, the search or the
+        // sort. A job's output comes a read at a time, and its saving a step at a time:
+        // each built the rows again while Cancel asked.)
+        let changes = matches!(
+            msg,
+            JobsMsg::Selected
+                | JobsMsg::SelectAll
+                | JobsMsg::Context(..)
+                | JobsMsg::Searched
+                | JobsMsg::Filtered(_)
+                | JobsMsg::Sorted
+                | JobsMsg::Cancel
+                | JobsMsg::Reran(Ok(_))
+                | JobsMsg::Looked(_, Ok(Some(_)))
+                | JobsMsg::HoldChosen(_)
+                | JobsMsg::ShowHolder(_)
+        );
+        self.take_jobs_message(msg, cx);
+        if changes {
+            self.jobs_changed();
+        }
+    }
+
+    fn take_jobs_message(&mut self, msg: JobsMsg, cx: &mut Cx<Self>) {
         match msg {
             JobsMsg::Selected => {
                 self.take_selection();
@@ -1428,7 +1556,7 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             JobsMsg::Cancel => {
-                let jobs: Vec<(String, String)> = self.picked_jobs().into_iter().filter(|j| active(j)).map(|j| (j.job_id.clone(), j.name.clone())).collect();
+                let jobs: Vec<(String, String)> = self.picked_jobs().into_iter().filter(|j| self.can_cancel(j)).map(|j| (j.job_id.clone(), j.name.clone())).collect();
                 if jobs.is_empty() {
                     return;
                 }
@@ -1844,7 +1972,7 @@ impl ArmadaApp {
         let jobs = self.picked_jobs();
         let one = if let [job] = jobs.as_slice() { Some(*job) } else { None };
         if cancel {
-            menu = menu.item(if jobs.len() > 1 { "Cancel Jobs…" } else { "Cancel Job…" }, "job.cancel").enabled(jobs.iter().any(|j| active(j)) && self.pending_confirm.is_none());
+            menu = menu.item(if jobs.len() > 1 { "Cancel Jobs…" } else { "Cancel Job…" }, "job.cancel").enabled(jobs.iter().any(|j| self.can_cancel(j)) && self.pending_confirm.is_none());
         }
         if rerun {
             menu = menu.item("Run Again", "job.rerun").enabled(self.conn.is_some() && jobs.iter().any(|j| self.rerun_refused(j).is_none()));
@@ -2242,7 +2370,7 @@ impl ArmadaApp {
 
         // What a person does with it: the buttons as wide as their words, the pull-down
         // last; short of room, Run Again goes to the pull-down's menu.
-        let cancel = Button::new("Cancel Job…").enabled(active(&job) && self.pending_confirm.is_none()).on_click(cx.msg(Msg::Jobs(JobsMsg::Cancel)));
+        let cancel = Button::new("Cancel Job…").enabled(self.can_cancel(&job) && self.pending_confirm.is_none()).on_click(cx.msg(Msg::Jobs(JobsMsg::Cancel)));
         let refused = self.rerun_refused(&job);
         let mut rerun = Button::new("Run Again").enabled(refused.is_none() && self.conn.is_some()).on_click(cx.msg(Msg::Jobs(JobsMsg::Rerun)));
         if let Some(why) = refused.clone() {
@@ -2446,7 +2574,7 @@ impl ArmadaApp {
             return armada_empty_well_for("process", title, "", avail_h);
         }
         let archived = jobs.iter().all(|j| j.archived_at.is_some());
-        let (running, archivable) = (jobs.iter().any(|j| active(j)), jobs.iter().any(|j| !active(j) && j.archived_at.is_some() == archived));
+        let (running, archivable) = (jobs.iter().any(|j| self.can_cancel(j)), jobs.iter().any(|j| !active(j) && j.archived_at.is_some() == archived));
         let again = self.conn.is_some() && jobs.iter().any(|j| self.rerun_refused(j).is_none());
         let buttons = div()
             .flex()
@@ -2819,6 +2947,397 @@ fn job_command(command: &str) -> Option<JobsMsg> {
 
 #[cfg(test)]
 mod tests {
+    /// What the tests of Cancel's question share: the project's jobs, the host's word of
+    /// them, the selection, the question and its answer.
+    mod asking {
+        use super::super::*;
+        use crate::projects::test_host::{ask, serve};
+
+        pub(super) fn job(id: &str, status: &str, at: i64) -> JobRecord {
+            serde_json::from_value(
+                serde_json::json!({ "job_id": id, "tree_id": "t", "requested_by": "b-1", "name": id, "command": ["make", id], "cwd": "/var/tmp", "status": status, "created_at": at }),
+            )
+            .unwrap()
+        }
+        // (As the list orders them: build and lint running, deploy waiting, audit ended.
+        // Those of `ended` have succeeded instead, and `gone` is listed no more.)
+        pub(super) fn jobs(ended: &[&str], gone: &str) -> Vec<JobRecord> {
+            let all = [("build", "running", 4), ("lint", "running", 3), ("deploy", "queued", 2), ("audit", "succeeded", 1)];
+            all.into_iter().filter(|(id, ..)| *id != gone).map(|(id, status, at)| job(id, if ended.contains(&id) { "succeeded" } else { status }, at)).collect()
+        }
+        // (The host's answer about the project's jobs, asked again as they change.)
+        pub(super) fn loaded(app: &mut ArmadaApp, ended: &[&str], gone: &str, cx: &mut Cx<ArmadaApp>) {
+            app.message(Msg::JobsLoaded(app.connect_generation, "t".into(), Some(jobs(ended, gone)), None, None), cx);
+        }
+        pub(super) fn select(app: &mut ArmadaApp, ids: &[&str], cx: &mut Cx<ArmadaApp>) {
+            let rows = ids.iter().filter_map(|id| app.jobs_pane.rows.iter().position(|i| app.jobs[*i].job_id == *id)).collect();
+            app.jobs_pane.list.state_mut().selected = rows;
+            app.message(Msg::Jobs(JobsMsg::Selected), cx);
+        }
+        pub(super) fn asked_about(app: &ArmadaApp) -> Option<Vec<String>> {
+            match &app.pending_confirm {
+                Some(ConfirmAction::CancelJobs { jobs }) => Some(jobs.iter().map(|(id, _)| id.clone()).collect()),
+                _ => None,
+            }
+        }
+        // (A late answer sent, then the question put away, so the next case starts clean.)
+        pub(super) fn answer_late(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) {
+            app.message(Msg::ExecuteConfirm, cx);
+            app.message(Msg::CancelConfirm, cx);
+        }
+        // (The answer sent: whether anything was asked of the host for it.)
+        pub(super) fn answer(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) -> bool {
+            let out = app.actions_out;
+            app.message(Msg::ExecuteConfirm, cx);
+            app.actions_out > out
+        }
+
+        /// A window on the project's jobs, as the list orders them, and a daemon that takes a
+        /// cancel and nothing else: what it is asked, and its folder.
+        pub(super) fn window(dir: &str) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>, crate::test_dir::TestDir) {
+            let dir = crate::test_dir::TestDir::new(dir);
+            let sock = dir.join("d.sock");
+            let asked = serve(&sock, |req| match req {
+                Request::JobCancel { .. } => Ok(ResponseData::Ok),
+                _ => Err(("not_here".into(), "not in this test".into())),
+            });
+            let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+            let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+            ask(&window, move |app, cx| {
+                app.connecting = false;
+                app.conn = Some(conn);
+                app.active_tree = Some("t".into());
+                app.tab = MainTab::Board;
+                app.board_pane.view = crate::board::BoardView::Jobs;
+                app.jobs = jobs(&[], "");
+                cx.invalidate();
+            });
+            (window, asked, dir)
+        }
+    }
+
+    /// The question about cancelling several jobs goes with the selection: other rows, a
+    /// row's menu on another row or a search that hides a job still running puts it away,
+    /// and an answer sent after reaches nobody. A job that ends by itself, or is listed no
+    /// more, is counted no more, and the answer cancels the rest alone, also under a
+    /// search that the ended job leaves. With none left the question goes, and the list
+    /// has the keyboard again. All of it at the host's word, before the view is drawn. One
+    /// job's question names it, and stays whatever is selected. (Faults: the card stood
+    /// while other rows were selected, counted jobs no longer highlighted, and its answer
+    /// stopped them; then, a job ended under `status:running` took the whole question with
+    /// it, and a question gone at the drawing left the keyboard nowhere.)
+    #[test]
+    fn a_cancel_question_about_several_jobs_goes_with_the_selection_and_counts_again() {
+        use super::*;
+        use crate::projects::test_host::{WAIT, ask};
+        use asking::*;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, _dir) = window("jobs-question-test");
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        // (Every job as at first, drawn, and the question about `about` opened as the
+        // foot's Cancel Jobs… opens it: about build and lint where it must not be answered
+        // whole, about lint and deploy in the end.)
+        let ask_of = |about: &'static [&'static str]| {
+            ask(&window, |app, cx| {
+                app.message(Msg::CancelConfirm, cx);
+                loaded(app, &[], "", cx);
+            });
+            let asked = ask(&window, move |app, cx| {
+                select(app, about, cx);
+                app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+                asked_about(app)
+            });
+            assert_eq!(asked, Some(ids(about)), "Cancel asked nothing of two jobs");
+        };
+        let ask_running = || ask_of(&["build", "lint"]);
+        // (What the window holds once it has drawn again.)
+        let drawn = || ask(&window, |app, _| (asked_about(app), app.jobs_pane.picked.clone()));
+        // (The jobs the daemon is asked to cancel next, `n` of them.)
+        let hear = |n: usize| -> Vec<String> {
+            let mut heard = Vec::new();
+            while heard.len() < n {
+                if let Request::JobCancel { job_id } = asked.recv_timeout(WAIT).expect("the daemon is asked to cancel") {
+                    heard.push(format!("cancel {job_id}"));
+                }
+            }
+            heard
+        };
+        let (mut wrong, mut heard): (Vec<String>, Vec<String>) = Default::default();
+        // (An answer that must cancel one job: heard, or said to have asked nothing.)
+        let took = |what: &str, sent: bool, wrong: &mut Vec<String>, heard: &mut Vec<String>| {
+            if sent {
+                heard.extend(hear(1));
+            } else {
+                wrong.push(format!("{what}: the answer asked nothing of the host"));
+            }
+        };
+
+        // The same rows said again leave the question. Other rows put it away.
+        ask_running();
+        let came = ask(&window, |app, cx| {
+            select(app, &["build", "lint"], cx);
+            let stood = asked_about(app).is_some();
+            select(app, &["build", "deploy"], cx);
+            let came = (stood, app.pending_confirm.is_some());
+            answer_late(app, cx);
+            came
+        });
+        if came != (true, false) {
+            wrong.push(format!("the same rows selected again, then others: the question stood, stands: {came:?}"));
+        }
+
+        // A row's menu on a row outside the selection selects it alone, and the question
+        // goes.
+        ask_running();
+        let came = ask(&window, |app, cx| {
+            let row = app.jobs_pane.rows.iter().position(|i| app.jobs[*i].job_id == "audit").expect("audit is listed");
+            app.message(Msg::Jobs(JobsMsg::Context(row, olo_kit::point(olo_kit::px(40.0), olo_kit::px(40.0)))), cx);
+            olo_kit::menu::put_away(cx);
+            let came = (app.pending_confirm.is_some(), app.jobs_pane.picked.clone());
+            answer_late(app, cx);
+            came
+        });
+        if came != (false, ids(&["audit"])) {
+            wrong.push(format!("a row's menu on another row: the question stands, what is selected: {came:?}"));
+        }
+
+        // A search that hides build, which still runs, leaves lint selected, and the
+        // question goes at once, before the view has drawn.
+        ask_running();
+        let came = ask(&window, |app, cx| {
+            app.jobs_pane.search.update(cx, |s, cx| s.set_text("lint", cx));
+            app.message(Msg::Jobs(JobsMsg::Searched), cx);
+            let came = (asked_about(app), app.jobs_pane.picked.clone());
+            answer_late(app, cx);
+            app.jobs_pane.search.update(cx, |s, cx| s.set_text("", cx));
+            app.message(Msg::Jobs(JobsMsg::Searched), cx);
+            came
+        });
+        if came != (None, ids(&["lint"])) {
+            wrong.push(format!("a search that hides build: the question, what is selected: {came:?}"));
+        }
+
+        // build listed no more has ended too: the question is about lint alone at the
+        // host's word, and its answer cancels lint alone.
+        ask_running();
+        let (came, sent) = ask(&window, |app, cx| {
+            loaded(app, &[], "build", cx);
+            ((asked_about(app), app.jobs_pane.picked.clone()), answer(app, cx))
+        });
+        if came != (Some(ids(&["lint"])), ids(&["lint"])) {
+            wrong.push(format!("build listed no more: the question, what is selected: {came:?}"));
+        }
+        took("build listed no more", sent, &mut wrong, &mut heard);
+
+        // build ends by itself, the selection as it was: the question is about lint alone,
+        // and its answer cancels lint alone, sent at the host's word or once drawn.
+        ask_running();
+        let (came, sent) = ask(&window, |app, cx| {
+            loaded(app, &["build"], "", cx);
+            ((asked_about(app), app.jobs_pane.picked.clone()), answer(app, cx))
+        });
+        if came != (Some(ids(&["lint"])), ids(&["build", "lint"])) {
+            wrong.push(format!("build ended by itself: the question, what is selected: {came:?}"));
+        }
+        took("build ended by itself", sent, &mut wrong, &mut heard);
+        ask_running();
+        ask(&window, |app, cx| loaded(app, &["build"], "", cx));
+        let came = drawn();
+        if came != (Some(ids(&["lint"])), ids(&["build", "lint"])) {
+            wrong.push(format!("build ended by itself, once drawn: the question, what is selected: {came:?}"));
+        }
+        took("build ended by itself, once drawn", ask(&window, answer), &mut wrong, &mut heard);
+
+        // The same under the Status filter's own search, where the job that ends leaves the
+        // rows and the selection with them.
+        ask(&window, |app, cx| app.message(Msg::Jobs(JobsMsg::Filtered("status:running".to_owned())), cx));
+        ask_running();
+        let (came, sent) = ask(&window, |app, cx| {
+            loaded(app, &["build"], "", cx);
+            ((asked_about(app), app.jobs_pane.picked.clone()), answer(app, cx))
+        });
+        ask(&window, |app, cx| app.message(Msg::Jobs(JobsMsg::Filtered(String::new())), cx));
+        if came != (Some(ids(&["lint"])), ids(&["lint"])) {
+            wrong.push(format!("build ended by itself under status:running: the question, what is selected: {came:?}"));
+        }
+        took("build ended by itself under status:running", sent, &mut wrong, &mut heard);
+
+        // Both end by themselves: nothing is left to cancel. The question goes at the
+        // host's word, and the jobs' list has the keyboard again. (It is put on the window
+        // first, where it is left when the button that had it goes.)
+        ask_running();
+        let came = ask(&window, |app, cx| {
+            app.navigation.fallback.focus(cx);
+            let had = app.jobs_pane.list.is_focused(cx);
+            loaded(app, &["build", "lint"], "", cx);
+            let came = (had, asked_about(app), app.jobs_pane.list.is_focused(cx));
+            answer_late(app, cx);
+            came
+        });
+        if came != (false, None, true) {
+            wrong.push(format!("build and lint ended by themselves: the list had the keyboard before, the question, the list has the keyboard: {came:?}"));
+        }
+
+        // One job's question names it, and stays whatever is selected after.
+        ask(&window, |app, cx| {
+            app.message(Msg::CancelConfirm, cx);
+            loaded(app, &[], "", cx);
+        });
+        let came = ask(&window, |app, cx| {
+            select(app, &["build"], cx);
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            select(app, &["deploy", "audit"], cx);
+            asked_about(app)
+        });
+        let after = drawn().0;
+        ask(&window, |app, cx| app.message(Msg::CancelConfirm, cx));
+        if (&came, &after) != (&Some(ids(&["build"])), &Some(ids(&["build"]))) {
+            wrong.push(format!("the question about build alone, as others were selected and once drawn: {came:?}, {after:?}"));
+        }
+
+        // Asked of lint and deploy, and answered. Until here the daemon was asked to cancel
+        // lint alone, four times: build was asked about only where its cancel may not be
+        // sent.
+        ask_of(&["lint", "deploy"]);
+        ask(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
+        heard.extend(hear(2));
+        assert_eq!((wrong, heard), (Vec::new(), ids(&["cancel lint", "cancel lint", "cancel lint", "cancel lint", "cancel lint", "cancel deploy"])));
+        window.close();
+    }
+
+    /// A job chosen from history or looked up is held beside the listing, and the two can
+    /// differ. It is shown, and Cancel asks about it, by the host's newest word of it: a
+    /// job that has ended runs no more whatever an older word says, and a job said to run
+    /// that the host's listing holds no more has ended. Cancel asks only about a job the
+    /// listing holds. (Faults: history's copy said a job ran after the listing had dropped
+    /// it, and its cancel was sent; an older listing made an ended job run again, with
+    /// Cancel offered; a job looked up and not listed was asked about.)
+    #[test]
+    fn a_held_job_is_shown_and_cancelled_by_the_hosts_newest_word() {
+        use super::*;
+        use crate::projects::test_host::{WAIT, ask};
+        use asking::*;
+        // (Nothing chosen or asked, every job as at first.)
+        fn fresh(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) {
+            app.message(Msg::CancelConfirm, cx);
+            app.visit_jobs(None, String::new(), None, cx);
+            loaded(app, &[], "", cx);
+        }
+        // (build come back to as history brings it, held as `status`.)
+        fn back_to_build(app: &mut ArmadaApp, status: &str, cx: &mut Cx<ArmadaApp>) {
+            app.visit_jobs(Some("build".to_owned()), String::new(), Some(job("build", status, 4)), cx);
+        }
+        // (What the job chosen is said to do, and what Cancel Job… asks about; a late answer
+        // to it sent.)
+        fn said(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) -> (Option<JobStatus>, Option<Vec<String>>) {
+            let status = app.chosen_job().map(|j| j.status);
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            let asks = asked_about(app);
+            answer_late(app, cx);
+            (status, asks)
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, _dir) = window("jobs-held-test");
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let mut wrong: Vec<String> = Vec::new();
+        let (runs, ended) = (Some(JobStatus::Running), Some(JobStatus::Succeeded));
+
+        // build is held as running and asked about. The host's listing holds it no more:
+        // it has ended. The question goes at once, build is chosen and selected no more,
+        // and Cancel asks nothing.
+        let came = ask(&window, |app, cx| {
+            fresh(app, cx);
+            back_to_build(app, "running", cx);
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            let asked = asked_about(app);
+            loaded(app, &[], "build", cx);
+            let gone = asked_about(app);
+            answer_late(app, cx);
+            (asked, gone, app.jobs_pane.chosen.clone(), app.jobs_pane.picked.clone(), said(app, cx))
+        });
+        if came != (Some(ids(&["build"])), None, None, Vec::new(), (None, None)) {
+            wrong.push(format!("build held as running, then listed no more: the question as asked, then; build chosen, selected; its status and Cancel's question: {came:?}"));
+        }
+
+        // The listing says build runs, and history's newer word is that it succeeded: it
+        // has, at once and once drawn, in the listing too. An older listing that comes
+        // late and says it runs changes nothing, nor one that holds it no more.
+        let at_once = ask(&window, |app, cx| {
+            fresh(app, cx);
+            back_to_build(app, "succeeded", cx);
+            said(app, cx)
+        });
+        let drawn = ask(&window, |app, cx| (app.jobs.iter().find(|j| j.job_id == "build").map(|j| j.status), said(app, cx)));
+        let late = ask(&window, |app, cx| {
+            loaded(app, &[], "", cx);
+            said(app, cx)
+        });
+        let dropped = ask(&window, |app, cx| {
+            loaded(app, &[], "build", cx);
+            said(app, cx)
+        });
+        let came = (at_once, drawn, late, dropped);
+        if came != ((ended, None), (ended, (ended, None)), (ended, None), (ended, None)) {
+            wrong.push(format!("build held as succeeded over a listing that says it runs: at once; the listing's and once drawn; after an older listing; once listed no more: {came:?}"));
+        }
+
+        // build is held as running and asked about, and the listing says it has succeeded:
+        // the question goes at once. Listed no more after, it has succeeded still.
+        let came = ask(&window, |app, cx| {
+            fresh(app, cx);
+            back_to_build(app, "running", cx);
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            let asked = asked_about(app);
+            loaded(app, &["build"], "", cx);
+            let after = asked_about(app);
+            answer_late(app, cx);
+            let then = said(app, cx);
+            loaded(app, &[], "build", cx);
+            (asked, after, then, said(app, cx))
+        });
+        if came != (Some(ids(&["build"])), None, (ended, None), (ended, None)) {
+            wrong.push(format!("build held as running, then said to have succeeded, then listed no more: the question as asked, then; its status and Cancel's question, twice: {came:?}"));
+        }
+
+        // A job looked up that began after the listing in hand runs, and the listing does
+        // not hold it: Cancel asks nothing of it. A listing that holds it: Cancel asks
+        // about it. One that holds it no more: it is chosen and selected no more.
+        let came = ask(&window, |app, cx| {
+            fresh(app, cx);
+            app.message(Msg::Jobs(JobsMsg::Looked("test".into(), Ok(Some(Box::new(job("test", "running", 9)))))), cx);
+            let unlisted = said(app, cx);
+            let mut with = jobs(&[], "");
+            with.push(job("test", "running", 9));
+            app.message(Msg::JobsLoaded(app.connect_generation, "t".into(), Some(with), None, None), cx);
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            let listed = asked_about(app);
+            app.message(Msg::CancelConfirm, cx);
+            loaded(app, &[], "", cx);
+            (unlisted, listed, app.jobs_pane.chosen.clone(), app.jobs_pane.picked.clone())
+        });
+        if came != ((runs, None), Some(ids(&["test"])), None, Vec::new()) {
+            wrong.push(format!("a job looked up that the listing holds not: its status and Cancel's question; Cancel's once listed; chosen and selected once listed no more: {came:?}"));
+        }
+
+        // Until here no answer may have reached the host. lint is cancelled, and that is
+        // the first cancel the daemon hears.
+        ask(&window, fresh);
+        ask(&window, |app, cx| {
+            select(app, &["lint"], cx);
+            app.message(Msg::Jobs(JobsMsg::Cancel), cx);
+            app.message(Msg::ExecuteConfirm, cx);
+        });
+        let heard = loop {
+            if let Request::JobCancel { job_id } = asked.recv_timeout(WAIT).expect("the daemon is asked to cancel") {
+                break job_id;
+            }
+        };
+        assert_eq!((wrong, heard.as_str()), (Vec::new(), "lint"));
+        window.close();
+    }
+
     /// A job's log reaches the view a read at a time, each once the view has taken the
     /// last: followed as it is written faster than the view takes it (20 MiB, a slow view),
     /// never more than one read waits in the window's queue, and all of it comes, then its

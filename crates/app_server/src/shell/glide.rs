@@ -33,7 +33,11 @@
 
 use std::time::Instant;
 
-use smithay::utils::{IsAlive as _, Logical, Rectangle};
+use smithay::{
+    desktop::WindowSurface,
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+    utils::{IsAlive as _, Logical, Rectangle},
+};
 
 use super::{WindowElement, wm::ZoomedFrom};
 use crate::state::{AnvilState, Backend};
@@ -62,6 +66,16 @@ pub struct Glide {
     asked: Rect,
     /// Zoomed once it's there (`zoom_window`: its frame is the zoom's).
     zoom: bool,
+}
+
+/// `window`'s glide ends other than by the last step of its own that
+/// would tell it it is resized no longer (`ask_to_follow`): what it is
+/// asked next tells it instead. Left saying Resizing, an app keeps room
+/// to grow in its buffers, and the kit keeps no size it is given as its
+/// own.
+fn resized_no_longer(window: &WindowElement) {
+    let WindowSurface::Wayland(t) = window.0.underlying_surface();
+    t.with_pending_state(|state| state.states.unset(xdg_toplevel::State::Resizing));
 }
 
 fn edges(r: Rect) -> [f64; 4] {
@@ -109,6 +123,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         if (0..4).all(|i| (target[i] - at[i]).abs() < THERE) {
             return;
         }
+        // On its way from now, and told so by what it's told before its
+        // first step too. Out of a zoom, the sides it was held by are told
+        // before then (`sync_held_sides`) with the zoom's size still asked
+        // of it: told without Resizing, an app keeps that as its own size.
+        let WindowSurface::Wayland(t) = window.0.underlying_surface();
+        t.with_pending_state(|state| state.states.set(xdg_toplevel::State::Resizing));
         self.glides.push(Glide { window: window.clone(), at, to, last: Instant::now(), asked: from, zoom: false });
         self.backend_data.wake(None);
     }
@@ -126,7 +146,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn glide_then_zoom(&mut self, window: &WindowElement) {
         match self.glides.iter_mut().find(|g| g.window == *window) {
             Some(g) => g.zoom = true,
-            None => self.zoom_there(window),
+            None => self.zoom_there(window, None),
         }
     }
 
@@ -138,9 +158,13 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// `window` zoomed where it is (it has glided into the zoom's frame),
     /// what it unzooms to left as it was: `zoom_window` takes that to be
     /// where the window is now, which is the zoom's own frame here.
-    pub(super) fn zoom_there(&mut self, window: &WindowElement) {
+    /// Gliding to `to`, it's zoomed on the display `to` is on: where its
+    /// app last drew it can still be on the display it came from (landed
+    /// at once, or its app slow to draw its way there).
+    pub(super) fn zoom_there(&mut self, window: &WindowElement, to: Option<Rect>) {
         let from = window.user_data().get::<ZoomedFrom>().and_then(|z| *z.0.borrow());
-        self.zoom_window(window);
+        let area = to.and_then(|to| self.frame_output(window, Some(to))).and_then(|o| self.tile_area(&o));
+        self.zoom_window_into(window, area);
         if let Some(z) = window.user_data().get::<ZoomedFrom>() {
             *z.0.borrow_mut() = from;
         }
@@ -149,8 +173,29 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// `window` is something else's to place now: on no way of its own
     /// any more.
     pub fn glide_stop(&mut self, window: &WindowElement) {
-        if !self.glides.is_empty() {
-            self.glides.retain(|g| g.window != *window);
+        if let Some(i) = self.glides.iter().position(|g| g.window == *window) {
+            self.glides.remove(i);
+            resized_no_longer(window);
+        }
+    }
+
+    /// `window` had its glide stopped (`glide_stop`) and was only moved,
+    /// with no size asked of it. It is told now that it's resized no
+    /// longer, which otherwise only its next configure would say. It is
+    /// told the size it is drawn at where it was moved, since a step's
+    /// size it hasn't drawn yet would grow it from there. One asked a
+    /// size (`follow`) is told with that size.
+    pub(super) fn glide_stopped_in_place(&mut self, window: &WindowElement) {
+        if self.following_from(window).is_some() {
+            return;
+        }
+        let drawn = window.content_size();
+        let WindowSurface::Wayland(t) = window.0.underlying_surface();
+        if drawn.w > 0 && drawn.h > 0 {
+            t.with_pending_state(|state| state.size = Some(drawn));
+        }
+        if t.is_initial_configure_sent() {
+            t.send_pending_configure();
         }
     }
 
@@ -160,9 +205,14 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn glide_finish(&mut self, window: &WindowElement) {
         let Some(i) = self.glides.iter().position(|g| g.window == *window) else { return };
         let g = self.glides.remove(i);
-        self.set_frame(window, g.to, false);
+        resized_no_longer(window);
+        // (Into a zoom: asked for its size zoomed, as at a glide's end,
+        // `glide_tick`.)
         if g.zoom {
-            self.zoom_there(window);
+            self.unfollow(window);
+            self.zoom_there(window, Some(g.to));
+        } else {
+            self.set_frame(window, g.to, false);
         }
     }
 
@@ -185,6 +235,18 @@ impl<B: Backend + 'static> AnvilState<B> {
             let Some(drawn) = self.space.element_geometry(&g.window) else { return false };
             let (at, there) = step(g.at, edges(g.to), now.duration_since(g.last).as_secs_f64());
             (g.at, g.last) = (at, now);
+            // There, into a zoom: the zoom asks for its size, zoomed, in
+            // this tick (`zoom_there`) and places the window. Asked for
+            // that size first as a size of its own, an app keeps the
+            // zoom's size to go back to, and a zoom ended with no size
+            // left the window zoom-sized. A size a step before asked for,
+            // drawn late, stays where the zoom put the window (`unfollow`).
+            if there && g.zoom {
+                self.unfollow(&g.window);
+                resized_no_longer(&g.window);
+                zoom.push((g.window.clone(), g.to));
+                return false;
+            }
             let want = if there { g.to } else { rect(at) };
             // (Told it's being resized at each size but the last, as a
             // window following a drag is: it keeps room to grow into,
@@ -213,19 +275,25 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             self.glide_resizing = false;
             g.asked = want;
-            if there && g.zoom {
-                zoom.push(g.window.clone());
-            }
             !there
         });
         self.glide_stepping = false;
         // (Any begun meanwhile, by what a step set off, after them.)
         glides.append(&mut self.glides);
         self.glides = glides;
-        for w in zoom {
-            self.zoom_there(&w);
+        for (w, to) in zoom {
+            self.zoom_there(&w, Some(to));
         }
         self.backend_data.wake(None);
+    }
+
+    /// (Tests: every glide's clock put back, so its next tick takes the
+    /// longest step there is, `STEP_MOST`.)
+    #[cfg(test)]
+    pub fn glides_later(&mut self) {
+        for g in &mut self.glides {
+            g.last = g.last.checked_sub(std::time::Duration::from_secs(1)).unwrap_or(g.last);
+        }
     }
 }
 

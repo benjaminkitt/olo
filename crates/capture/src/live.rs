@@ -7,11 +7,14 @@
 //! frame.
 
 use std::{
+    net::Shutdown,
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
+    os::unix::net::UnixStream,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 use wayland_client::protocol::wl_buffer;
@@ -65,6 +68,19 @@ struct Wake {
 }
 
 impl Waker {
+    /// Create the waker before connecting, so stopping can cancel setup too.
+    pub fn new() -> Result<Self, String> {
+        // SAFETY: eventfd(2); the descriptor is ours from here on.
+        let fd = unsafe {
+            let raw = libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK);
+            if raw < 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            OwnedFd::from_raw_fd(raw)
+        };
+        Ok(Self(Arc::new(Wake { fd, released: Mutex::new(Vec::new()), stop: AtomicBool::new(false) })))
+    }
+
     /// Buffer `id` is no longer shown: it can be drawn into again.
     pub fn released(&self, id: u64) {
         self.0.released.lock().unwrap_or_else(|e| e.into_inner()).push(id);
@@ -73,7 +89,7 @@ impl Waker {
 
     /// [`Live::next`] returns None from now on.
     pub fn stop(&self) {
-        self.0.stop.store(true, Ordering::Relaxed);
+        self.0.stop.store(true, Ordering::Release);
         self.poke();
     }
 
@@ -81,6 +97,37 @@ impl Waker {
         let one = 1u64.to_ne_bytes();
         // SAFETY: an eventfd of ours, written eight bytes.
         unsafe { libc::write(self.0.fd.as_raw_fd(), one.as_ptr().cast(), 8) };
+    }
+
+    fn stopped(&self) -> bool {
+        self.0.stop.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Debug)]
+pub enum FrameError {
+    Allocation(String),
+    Capture(String),
+}
+
+impl FrameError {
+    /// An error preparing a dmabuf or exporting its planes for capture.
+    pub fn allocation(error: impl ToString) -> Self {
+        Self::Allocation(error.to_string())
+    }
+}
+
+impl From<String> for FrameError {
+    fn from(error: String) -> Self {
+        Self::Capture(error)
+    }
+}
+
+impl std::fmt::Display for FrameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Allocation(error) | Self::Capture(error) => f.write_str(error),
+        }
     }
 }
 
@@ -107,20 +154,25 @@ impl Live {
     /// takes (then take pictures another way).
     pub fn start(display: Option<&str>, source: &Source, cursor: bool, shown: &[u64]) -> Result<Live, String> {
         let capture = Capture::on(display, source, cursor)?;
+        Self::with_capture(capture, shown, Waker::new()?)
+    }
+
+    /// Set up an output capture over an explicit socket. The setup deadline
+    /// ends once negotiated. The waker remains valid for receiving frames.
+    pub fn start_output(socket: UnixStream, cursor: bool, shown: &[u64], deadline: Instant, wake: Waker) -> Result<Live, String> {
+        let capture = during_setup(&socket, deadline, &wake, || {
+            let conn = wayland_client::Connection::from_socket(socket.try_clone().map_err(|error| error.to_string())?).map_err(|error| format!("can't reach app_server: {error}"))?;
+            Capture::on_connection(conn, &Source::Output(None), cursor)
+        })?;
+        Self::with_capture(capture, shown, wake)
+    }
+
+    fn with_capture(capture: Capture, shown: &[u64], wake: Waker) -> Result<Live, String> {
         let drawn = capture.dma_modifiers().ok_or("frames can't come as dmabufs here")?;
         let modifiers: Vec<u64> = drawn.into_iter().filter(|m| shown.contains(m)).collect();
         if modifiers.is_empty() {
             return Err("no dmabuf layout both app_servers take".into());
         }
-        // SAFETY: eventfd(2); the descriptor is ours from here on.
-        let fd = unsafe {
-            let raw = libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK);
-            if raw < 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-            OwnedFd::from_raw_fd(raw)
-        };
-        let wake = Waker(Arc::new(Wake { fd, released: Mutex::new(Vec::new()), stop: AtomicBool::new(false) }));
         let conn = capture.fd()?;
         Ok(Live { capture, modifiers, bufs: Vec::new(), drawing: None, wake, failures: 0, conn })
     }
@@ -134,8 +186,13 @@ impl Live {
     /// to draw it in); None once stopped. An error ends the capture (the
     /// screen went, or app_server did).
     pub fn next(&mut self) -> Result<Option<LiveFrame>, String> {
+        self.next_frame().map_err(|error| error.to_string())
+    }
+
+    /// Read a frame and distinguish buffer allocation from capture I/O.
+    pub fn next_frame(&mut self) -> Result<Option<LiveFrame>, FrameError> {
         loop {
-            if self.wake.0.stop.load(Ordering::Relaxed) {
+            if self.wake.stopped() {
                 return Ok(None);
             }
             for id in std::mem::take(&mut *self.wake.0.released.lock().unwrap_or_else(|e| e.into_inner())) {
@@ -144,7 +201,7 @@ impl Live {
                 }
             }
             if self.capture.stopped() {
-                return Err("app_server ended the capture".into());
+                return Err(FrameError::Capture("app_server ended the capture".into()));
             }
             if self.drawing.is_none() {
                 self.ask()?;
@@ -165,7 +222,7 @@ impl Live {
                     }
                     self.failures += 1;
                     if self.failures >= FAILURES {
-                        return Err(e);
+                        return Err(e.into());
                     }
                     continue;
                 }
@@ -177,8 +234,8 @@ impl Live {
 
     /// Ask for the next frame into a free buffer, if there is one (made
     /// anew at a new size).
-    fn ask(&mut self) -> Result<(), String> {
-        let (w, h) = self.capture.size().ok_or("app_server gave no size")?;
+    fn ask(&mut self) -> Result<(), FrameError> {
+        let (w, h) = self.capture.size().ok_or_else(|| FrameError::Capture("app_server gave no size".into()))?;
         if self.bufs.first().is_some_and(|b| (b.width, b.height) != (w, h)) {
             // (Ones still shown stay alive with the compositor that shows
             // them; their releases name ids gone.)
@@ -187,11 +244,11 @@ impl Live {
             }
         }
         while self.bufs.len() < BUFFERS {
-            let bo = self.capture.allocate(w, h, &self.modifiers)?;
-            let wl = self.capture.import(&bo)?;
+            let bo = self.capture.allocate(w, h, &self.modifiers).map_err(FrameError::allocation)?;
+            let wl = self.capture.import(&bo).map_err(FrameError::allocation)?;
             let mut planes = Vec::new();
             for plane in 0..bo.plane_count() as i32 {
-                let fd = bo.fd_for_plane(plane).map_err(|e| e.to_string())?;
+                let fd = bo.fd_for_plane(plane).map_err(FrameError::allocation)?;
                 planes.push((Arc::new(fd), bo.offset(plane), bo.stride_for_plane(plane)));
             }
             let modifier = u64::from(bo.modifier());
@@ -230,5 +287,74 @@ impl Drop for Live {
         for b in self.bufs.drain(..) {
             b.wl.destroy();
         }
+    }
+}
+
+fn during_setup<T>(socket: &UnixStream, deadline: Instant, wake: &Waker, setup: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let check = || {
+        if wake.stopped() {
+            Err("capture paused or stopped".to_owned())
+        } else if Instant::now() >= deadline {
+            Err("timed out while setting up capture".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    let finished = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        // Wayland's registry roundtrip can block before an event queue exists.
+        // Shutting down this socket wakes it. Join the closer before any frames.
+        let closer = std::thread::Builder::new()
+            .name("capture-setup".into())
+            .spawn_scoped(scope, || {
+                let mut fd = libc::pollfd { fd: wake.0.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                while !finished.load(Ordering::Acquire) {
+                    if check().is_err() {
+                        let _ = socket.shutdown(Shutdown::Both);
+                        return;
+                    }
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let ms = left.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
+                    // SAFETY: fd belongs to the waker for the duration of setup.
+                    let ready = unsafe { libc::poll(&mut fd, 1, ms) };
+                    if ready < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                        let _ = socket.shutdown(Shutdown::Both);
+                        return;
+                    }
+                    if ready > 0 {
+                        let mut count = [0u8; 8];
+                        // SAFETY: reading the eventfd's count into eight bytes.
+                        unsafe { libc::read(fd.fd, count.as_mut_ptr().cast(), 8) };
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        let result = setup();
+        finished.store(true, Ordering::Release);
+        wake.poke();
+        closer.join().map_err(|_| "capture setup monitor stopped".to_owned())?;
+        result
+    });
+    check()?;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Read as _, time::Duration};
+
+    #[test]
+    fn capture_cluster_setup_uses_one_deadline() {
+        let (mut socket, _fixture) = UnixStream::pair().unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let monitor = socket.try_clone().unwrap();
+        let result = during_setup(&monitor, Instant::now() + Duration::from_millis(80), &Waker::new().unwrap(), || {
+            let mut received = [0];
+            assert_eq!(socket.read(&mut received).unwrap(), 0, "setup was not interrupted at its deadline");
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err(), "timed out while setting up capture");
     }
 }

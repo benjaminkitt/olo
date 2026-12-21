@@ -11,7 +11,6 @@ use std::{
     fs::File,
     io::{self, Read},
     os::unix::fs::FileExt,
-    path::Path,
 };
 
 use crate::{Control, Entry, EntryKind, Result, safe_path, sink::Sink, stopped_or};
@@ -205,8 +204,7 @@ fn sequence(f: &File, bs: u64, (len, loc): (u32, u32)) -> io::Result<(Vec<(u16, 
 }
 
 impl Udf {
-    pub fn open(path: &Path) -> io::Result<Udf> {
-        let f = File::open(path)?;
+    pub fn open(f: File) -> io::Result<Udf> {
         if !is_udf(&f) {
             return Err(bad("no UDF volume"));
         }

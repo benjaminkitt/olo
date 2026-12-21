@@ -70,7 +70,10 @@ fn open_with_limit(path: &Path, limit: u64) -> io::Result<(File, u64)> {
     Ok((file, meta.len()))
 }
 
-pub(crate) fn read_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+/// Read a file of at most `limit` bytes, following symlinks to regular
+/// files. Anything else (a FIFO, a device, a larger file) is `None`, and
+/// is never read.
+pub fn read_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
     try_read_bytes(path, limit).ok()
 }
 

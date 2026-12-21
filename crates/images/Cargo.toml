@@ -31,5 +31,7 @@ flate2 = "1"
 # WebM with alpha (`webm`: Telegram's video stickers; vendored, reading
 # the blocks' additions).
 matroska-demuxer = "0.8"
+libc = "0.2"
 
 [dev-dependencies]
+tempfile = "3"

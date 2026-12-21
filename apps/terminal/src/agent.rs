@@ -107,6 +107,11 @@ pub struct Watcher {
 }
 
 impl Watcher {
+    #[cfg(test)]
+    pub(crate) fn test_offline() -> Self {
+        Self { list: Arc::default(), nudge: Nudge::default() }
+    }
+
     pub fn start(proxy: Proxy) -> Watcher {
         let list: Arc<Mutex<Vec<Watched>>> = Arc::default();
         let nudge = Nudge::default();

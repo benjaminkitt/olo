@@ -2,9 +2,9 @@
 //! AES-256 and its names hidden with a password). 7-Zip keeps no
 //! symbolic links: they're left out of an archive made here.
 
-use std::{fs::File, path::Path};
+use std::{fs::File, io::Read, os::unix::fs::MetadataExt};
 
-use sevenz_rust2::{Archive, ArchiveEntry, ArchiveReader, ArchiveWriter, EncoderMethod, Password, encoder_options::AesEncoderOptions};
+use sevenz_rust2::{Archive, ArchiveEntry, ArchiveReader, ArchiveWriter, EncoderMethod, NtTime, Password, encoder_options::AesEncoderOptions};
 
 use crate::{
     Control, Entry, EntryKind, Error, Result, safe_path,
@@ -39,8 +39,8 @@ fn mode(e: &ArchiveEntry) -> Option<u32> {
     (e.has_windows_attributes && e.windows_attributes & 0x8000 != 0).then_some(e.windows_attributes >> 16)
 }
 
-pub fn list(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
-    let a = Archive::open_with_password(path, &password(pw)).map_err(seven_error)?;
+pub fn list(mut file: File, pw: Option<&str>) -> Result<Vec<Entry>> {
+    let a = Archive::read(&mut file, &password(pw)).map_err(seven_error)?;
     Ok(a.files
         .iter()
         .filter(|e| !e.is_anti_item)
@@ -56,10 +56,9 @@ pub fn list(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
         .collect())
 }
 
-pub fn extract(path: &Path, sink: &mut Sink, pw: Option<&str>, ctl: &Control) -> Result<()> {
-    let a = Archive::open_with_password(path, &password(pw)).map_err(seven_error)?;
-    ctl.total(a.files.iter().map(|e| e.size).sum());
-    let mut r = ArchiveReader::open(path, password(pw)).map_err(seven_error)?;
+pub fn extract(file: File, sink: &mut Sink, pw: Option<&str>, ctl: &Control) -> Result<()> {
+    let mut r = ArchiveReader::new(file, password(pw)).map_err(seven_error)?;
+    ctl.total(r.archive().files.iter().map(|e| e.size).sum());
     let mut failed: Option<Error> = None;
     let walked = r.for_each_entries(|e, data| {
         if e.is_anti_item {
@@ -90,30 +89,46 @@ pub fn extract(path: &Path, sink: &mut Sink, pw: Option<&str>, ctl: &Control) ->
     walked.map_err(seven_error)
 }
 
-pub fn compress(walked: &[Walked], partial: &Path, pw: Option<&str>, ctl: &Control) -> Result<()> {
-    let mut w = ArchiveWriter::create(partial).map_err(seven_error)?;
+pub fn compress(walked: &[Walked], file: File, pw: Option<&str>, ctl: &Control) -> Result<()> {
+    let mut w = ArchiveWriter::new(file).map_err(seven_error)?;
     if let Some(p) = pw {
         w.set_content_methods(vec![AesEncoderOptions::new(Password::new(p)).into(), EncoderMethod::LZMA2.into()]);
         w.set_encrypt_header(true);
     }
     for item in walked {
         ctl.item(&item.name)?;
-        let mut e = ArchiveEntry::from_path(&item.path, item.name.clone());
+        let (mut e, file_type) = match &item.kind {
+            WalkKind::Dir => (ArchiveEntry::new_directory(&item.name), libc::S_IFDIR),
+            WalkKind::File => (ArchiveEntry::new_file(&item.name), libc::S_IFREG),
+            WalkKind::Symlink(_) => continue,
+        };
         // (Unix permissions in the attributes' high half, as p7zip keeps them.)
         e.has_windows_attributes = true;
-        e.windows_attributes = (e.windows_attributes & 0xffff) | 0x8000 | (item.mode << 16) | if matches!(item.kind, WalkKind::Dir) { libc::S_IFDIR << 16 } else { libc::S_IFREG << 16 };
-        match &item.kind {
-            WalkKind::Dir => {
-                w.push_archive_entry::<File>(e, None).map_err(seven_error)?;
-            }
-            WalkKind::File => {
-                let r = ctl.counted(crate::sink::open(&item.path)?);
-                w.push_archive_entry(e, Some(r)).map_err(|err| match err {
-                    sevenz_rust2::Error::Io(io, _) => stopped_or(io, ctl),
-                    other => seven_error(other),
-                })?;
-            }
-            WalkKind::Symlink(_) => {}
+        let metadata = &item.metadata;
+        e.windows_attributes = 0x8000 | (((metadata.mode() & 0o7777) | file_type) << 16);
+        let timestamp = |time: std::io::Result<std::time::SystemTime>| time.ok().and_then(|time| NtTime::try_from(time).ok()).filter(|time| u64::from(*time) > 0);
+        if let Some(time) = timestamp(metadata.modified()) {
+            e.has_last_modified_date = true;
+            e.last_modified_date = time;
+        }
+        if let Some(time) = timestamp(metadata.created()) {
+            e.has_creation_date = true;
+            e.creation_date = time;
+        }
+        if let Some(time) = timestamp(metadata.accessed()) {
+            e.has_access_date = true;
+            e.access_date = time;
+        }
+        let push = |source: Option<&mut dyn Read>| {
+            w.push_archive_entry(e, source).map(|_| ()).map_err(|err| match err {
+                sevenz_rust2::Error::Io(io, _) => stopped_or(io, ctl),
+                other => seven_error(other),
+            })
+        };
+        if matches!(&item.kind, WalkKind::File) {
+            item.with_source(ctl, |source| push(Some(source)))?;
+        } else {
+            push(None)?;
         }
     }
     w.finish().map_err(Error::Io)?;

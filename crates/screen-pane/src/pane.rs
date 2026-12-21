@@ -43,7 +43,7 @@ use crate::{
     replay::{self, Replay, ReplayUpdated},
     screens,
     shares::Shares,
-    source::{ExportCancel, LiveEvent, LiveHandle, LiveStatus, PasswordsMode, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
+    source::{CaptureEvent, CaptureGeneration, ExportCancel, LiveEvent, LiveHandle, LiveStatus, PasswordsMode, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
     stats,
 };
 
@@ -147,6 +147,7 @@ fn status_said_whole(label: &str, tone: CompactStatusTone, fits: impl Fn(&str) -
 }
 
 const CONTROL_LABELS: [&str; 3] = ["Take Control", "Taking Control…", "Stop Controlling"];
+const CONTROL_POPUP_PREFIX: &str = "screen-pane-control:";
 const STOP_HISTORY_UNREADABLE: &str = "Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.";
 
 fn control_label(controlling: bool, pending: bool) -> &'static str {
@@ -603,9 +604,9 @@ struct PaneState {
     info_rev: u64,
     tab: Tab,
     controlling: bool,
-    /// True while waiting for an asynchronous remote host to confirm Take
-    /// Control (neither `controlling` nor `Tab::Live` commits until granted).
+    /// An acquisition is pending. The tab and input routing change on success.
     control_pending: bool,
+    local_control_attempt: Option<u64>,
     /// The screen it said the person controls (or requested control of).
     controlled_source: Option<Arc<dyn ScreenSource>>,
     /// Its clipboard and the person's as one, while they control it.
@@ -649,6 +650,7 @@ impl PaneState {
             tab,
             controlling: false,
             control_pending: false,
+            local_control_attempt: None,
             controlled_source: None,
             joined_clipboard: None,
             held: [false; 3],
@@ -895,15 +897,19 @@ impl PaneState {
         was_controlling && !self.controlling
     }
 
-    fn take_control(&mut self) -> Result<ControlAcquire, String> {
+    fn control_candidate(&self) -> Option<&Arc<dyn ScreenSource>> {
         if !self.visible || self.controlling || self.control_pending {
-            return Ok(ControlAcquire::Noop);
+            return None;
         }
-        let Some(info) = &self.info else { return Ok(ControlAcquire::Noop) };
+        let info = self.info.as_ref()?;
         if !info.is_running() || !info.capabilities.can_control || info.capabilities.host_disconnected {
-            return Ok(ControlAcquire::Noop);
+            return None;
         }
-        let Some(source) = self.source.clone() else { return Ok(ControlAcquire::Noop) };
+        self.source.as_ref()
+    }
+
+    fn take_control(&mut self) -> Result<ControlAcquire, String> {
+        let Some(source) = self.control_candidate().cloned() else { return Ok(ControlAcquire::Noop) };
         self.control_note = None;
         // Acquire control BEFORE committing the switch to Tab::Live so a
         // refused/failed lock leaves the previous tab untouched.
@@ -916,11 +922,16 @@ impl PaneState {
             self.controlled_source = Some(source);
             return Ok(ControlAcquire::Pending);
         }
+        self.grant_control(source);
+        Ok(ControlAcquire::Acquired)
+    }
+
+    fn grant_control(&mut self, source: Arc<dyn ScreenSource>) {
+        self.control_pending = false;
         self.tab = Tab::Live;
         self.controlling = true;
-        self.controlled_source = Some(source.clone());
         self.joined_clipboard = source.join_clipboard();
-        Ok(ControlAcquire::Acquired)
+        self.controlled_source = Some(source);
     }
 
     /// Update live stream status; losing or reconnecting the stream explicitly
@@ -990,6 +1001,13 @@ impl PaneState {
         self.screen_id() == Some(id) && self.source.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, source) && (expected_started.is_none() || cur.session_started() == expected_started))
     }
 
+    fn matches_captured_stop(&self, id: &ScreenId, source: &Arc<dyn ScreenSource>, started: Option<u64>, launch: Option<screens::LaunchIdentity>) -> bool {
+        match launch {
+            Some(launch) => self.matches_captured_session(id, source, None) && source.launch_identity() == Some(launch),
+            None => source.local_control_source().is_none() && self.matches_captured_session(id, source, started),
+        }
+    }
+
     /// Drain held keys/buttons and detach the controlled source so a worker
     /// thread (such as `ask_stop`) can run `release_control_and_wait` before
     /// executing a command that requires `.control` to be gone.
@@ -1001,7 +1019,13 @@ impl PaneState {
         let mut up: Vec<SyntheticEvent> = self.down.drain(..).map(|(_, key)| SyntheticEvent::Key { key, pressed: false }).collect();
         up.extend(MODIFIERS.iter().zip(self.held).filter(|(_, held)| *held).map(|(&key, _)| SyntheticEvent::Key { key, pressed: false }));
         up.extend(self.pressed.drain().map(|button| SyntheticEvent::Button { button, pressed: false }));
-        let source = self.controlled_source.take();
+        let mut source = self.controlled_source.take();
+        if let Some(attempt) = self.local_control_attempt.take()
+            && let Some(source) = source.take()
+            && let Some(local) = source.local_control_source()
+        {
+            local.cancel_control_attempt(attempt);
+        }
         self.held = [false; 3];
         self.controlling = false;
         self.control_pending = false;
@@ -1371,6 +1395,7 @@ pub enum PaneMsg {
     LiveDmabuf {
         watch: u64,
         conn_gen: u64,
+        capture: CaptureGeneration,
         buffer: ExternalBuffer,
     },
     LiveStatus {
@@ -1383,20 +1408,41 @@ pub enum PaneMsg {
         held: bool,
         reason: Option<String>,
     },
+    LocalControl {
+        attempt: u64,
+        binding: u64,
+        revision: u64,
+        source: Arc<dyn ScreenSource>,
+        result: Result<screens::LaunchIdentity, String>,
+    },
     LiveFailed {
         watch: u64,
         conn_gen: u64,
+        capture: Option<CaptureGeneration>,
         message: String,
     },
     Started(ScreenId, Box<Result<ScreenInfo, String>>),
-    Stopped(ScreenId, Arc<dyn ScreenSource>, Option<u64>, Result<(), String>),
+    Stopped {
+        id: ScreenId,
+        source: Arc<dyn ScreenSource>,
+        started: Option<u64>,
+        launch: Option<screens::LaunchIdentity>,
+        binding: u64,
+        result: Result<(), String>,
+    },
     Cleared(ScreenId, Arc<dyn ScreenSource>, Result<(), String>),
     Renamed(ScreenId, Arc<dyn ScreenSource>, u64, Option<String>, Result<(), String>),
     /// The person's display-workspaces (display, index, name), where a
     /// screen's windows can be given.
-    Spaces(Vec<(String, u32, String)>),
+    Spaces(u64, Result<Vec<(String, u32, String)>, String>),
     /// A screen's windows given to the person and the chosen workspace's label.
-    Given(Option<String>, Result<moving::Outcome, String>),
+    Given {
+        id: ScreenId,
+        binding: u64,
+        launch: Option<screens::LaunchIdentity>,
+        label: Option<String>,
+        result: Result<moving::Outcome, String>,
+    },
     /// Where the history's video goes (the file panel's answer), carrying the
     /// screen, source, and selected action indices captured when opening the
     /// panel so later selection or filter changes cannot redirect the export.
@@ -1419,8 +1465,15 @@ pub enum PaneMsg {
     Shot(u64, Result<PathBuf, String>),
 }
 
-/// Single-slot mailbox holding only the newest RGBA frame `(watch, conn_gen, shot)` from `watch_live`.
-type PendingLiveFrame = Arc<Mutex<Option<(u64, u64, Arc<Shot>)>>>;
+struct QueuedPicture {
+    watch: u64,
+    conn_gen: u64,
+    capture: Option<CaptureGeneration>,
+    shot: Arc<Shot>,
+}
+
+/// Single-slot mailbox holding the newest RGBA frame from `watch_live`.
+type PendingLiveFrame = Arc<Mutex<Option<QueuedPicture>>>;
 
 /// Tracks displayed vs retired `(watch, conn_gen)` so an asynchronous
 /// `Reconnecting` status for a retired generation never wipes a newer
@@ -1442,7 +1495,7 @@ impl LiveGenTracker {
     fn retire(&mut self, pending_live: &PendingLiveFrame, watch: u64, retired_gen: u64) -> (bool, bool) {
         {
             let mut slot = pending_live.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.as_ref().is_some_and(|(w, g, _)| *w == watch && *g <= retired_gen) {
+            if slot.as_ref().is_some_and(|picture| picture.watch == watch && picture.conn_gen <= retired_gen) {
                 *slot = None;
             }
         }
@@ -1510,6 +1563,7 @@ pub struct ScreenPane {
     /// Monotonic counter incremented on every `set_source` replacement so open
     /// Stop / Clear confirmation dialogs expire if the source/connection is replaced (Astra #1).
     source_binding_gen: u64,
+    workspace_request: Option<u64>,
     /// When true, the host renders the `Screen ▾` menu button in its own narrow
     /// breadcrumb strip (`tile-v-third`), so the pane header omits its action
     /// button row to save ~32 pt height and give the title/subtitle full width (Opus #3).
@@ -1564,7 +1618,7 @@ impl ScreenPane {
         });
         let live_at = live.read(cx).shown_at();
         let modifiers = if std::env::var_os("OLO_SCREEN_PICTURES").is_some() { Vec::new() } else { olo_kit::external_modifiers(XRGB8888) };
-        let pane = ScreenPane {
+        ScreenPane {
             state: PaneState::new(initial_tab),
             me,
             width: None,
@@ -1577,6 +1631,7 @@ impl ScreenPane {
             raw_command_check: None,
             live_scale_cb: None,
             source_binding_gen: 0,
+            workspace_request: None,
             hide_header_actions: false,
             live_only_when_cramped: false,
             beside_sheet: false,
@@ -1596,9 +1651,7 @@ impl ScreenPane {
             passwords_scroll: ScrollHandle::new(),
             renaming: None,
             title_at: Default::default(),
-        };
-        pane.learn_spaces();
-        pane
+        }
     }
 
     /// Delegate header Start Screen / Stop Screen… clicks to the host via
@@ -1694,14 +1747,10 @@ impl ScreenPane {
     /// Open the full `Screen ▾` overflow menu at `at` (used when a narrow host
     /// breadcrumb bar hosts the `Screen ▾` button in `tile-v-third` — Opus #3).
     pub fn open_screen_menu_at(&mut self, at: Point<Pixels>, cx: &mut Cx<Self>) {
-        self.learn_spaces();
+        self.learn_spaces(cx);
         let mut menu = self.overflow_menu(true, true, true, true, cx);
         olo_kit::menu::resolve(std::slice::from_mut(&mut menu), self.raw_shortcuts);
-        let me = cx.view_ref();
-        olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
-            let cmd = cmd.to_owned();
-            me.update(cx, move |p, cx| p.run_overflow_command(&cmd, cx));
-        });
+        self.open_bound_menu(menu, at, Self::run_overflow_command, cx);
     }
 
     /// Detach active Take Control on the UI thread for an external host Stop
@@ -1713,9 +1762,15 @@ impl ScreenPane {
     /// returns `Some((source, Vec::new()))` when bound to that session even if an
     /// alert already triggered an async release on deactivation, so the worker's
     /// `release_control_and_wait` awaits any in-flight `pending_release`.
-    pub fn detach_control_for_stop(&mut self, id: &ScreenId, expected_started: Option<u64>, cx: &mut Cx<Self>) -> Option<(Arc<dyn ScreenSource>, Vec<SyntheticEvent>)> {
+    pub fn detach_control_for_stop(
+        &mut self,
+        id: &ScreenId,
+        expected_started: Option<u64>,
+        expected_launch: Option<screens::LaunchIdentity>,
+        cx: &mut Cx<Self>,
+    ) -> Option<(Arc<dyn ScreenSource>, Vec<SyntheticEvent>)> {
         let cur_src = self.state.source().cloned()?;
-        if !self.state.matches_captured_session(id, &cur_src, expected_started) {
+        if !self.state.matches_captured_stop(id, &cur_src, expected_started, expected_launch) {
             return None;
         }
         self.pending_take_control = false;
@@ -1761,7 +1816,7 @@ impl ScreenPane {
             } else {
                 self.replay = None;
             }
-            self.learn_spaces();
+            self.learn_spaces(cx);
         }
         self.sync_watch(cx);
         self.sync_history(cx);
@@ -1946,10 +2001,12 @@ impl ScreenPane {
     pub fn stop_controlling(&mut self, cx: &mut Cx<Self>) {
         self.pending_take_control = false;
         let id = self.state.screen_id().cloned();
-        if self.state.stop_controlling() {
-            if let Some(id) = id {
-                cx.emit(ScreenPaneEvent::Controlling(id, false));
-            }
+        let pending = self.state.control_pending;
+        let was_controlling = self.state.stop_controlling();
+        if was_controlling && let Some(id) = id {
+            cx.emit(ScreenPaneEvent::Controlling(id, false));
+        }
+        if pending || was_controlling {
             cx.invalidate();
         }
     }
@@ -2011,9 +2068,51 @@ impl ScreenPane {
         m
     }
 
+    /// Bind the standalone Control menu's popup actions to this screen.
+    pub fn bind_control_menu(&self, menu: &mut Menu) {
+        fn bind(menu: &mut Menu, binding: &str, control: &str) {
+            use olo_kit::menu::MenuItem;
+
+            for item in &mut menu.items {
+                match item {
+                    MenuItem::Action(action) => {
+                        let command = match action.command.as_ref() {
+                            "control" => control,
+                            command if command == "give-here" || command.starts_with("give:") => command,
+                            _ => continue,
+                        };
+                        action.popup_command = Some(format!("{CONTROL_POPUP_PREFIX}{binding}\t{command}").into());
+                    }
+                    MenuItem::Submenu(menu) => bind(menu, binding, control),
+                    MenuItem::Separator => {}
+                }
+            }
+        }
+
+        if let Some(binding) = self.control_menu_binding() {
+            let control = if self.state.controlling() { "stop-controlling" } else { "take-control" };
+            bind(menu, &binding, control);
+        }
+    }
+
+    fn control_menu_binding(&self) -> Option<String> {
+        let source = self.state.source()?;
+        let launch = source.launch_identity().map(|launch| (launch.pid, launch.started, launch.token));
+        serde_json::to_string(&(source.id(), self.source_binding_gen, launch)).ok()
+    }
+
     /// Dispatch a pane-scoped menu or shortcut command. Returns `true` if
     /// recognized and handled.
     pub fn run_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let (command, from_popup) = if let Some(bound) = command.strip_prefix(CONTROL_POPUP_PREFIX) {
+            let Some((binding, command)) = bound.split_once('\t') else { return true };
+            if self.control_menu_binding().as_deref() != Some(binding) {
+                return true;
+            }
+            (command, true)
+        } else {
+            (command, false)
+        };
         match command {
             "rename" => self.start_rename(cx),
             "start-screen" => self.start_screen(cx),
@@ -2059,6 +2158,8 @@ impl ScreenPane {
                     self.take_control(cx);
                 }
             }
+            "take-control" if from_popup => self.take_control(cx),
+            "stop-controlling" if from_popup => self.stop_controlling(cx),
             "give-here" => self.give(None, cx),
             c if c.starts_with("give:") => {
                 if let Some(place) = workspace_choice(&c["give:".len()..], &self.state.spaces) {
@@ -2087,28 +2188,39 @@ impl ScreenPane {
         let conn_gen = Arc::new(AtomicU64::new(1));
         let handle = source.watch_live(
             self.modifiers.clone(),
-            Box::new(move |ev| match ev {
-                LiveEvent::Dmabuf(buffer) => {
-                    let cg = conn_gen.load(Ordering::Acquire);
-                    me.send(PaneMsg::LiveDmabuf { watch, conn_gen: cg, buffer });
-                }
-                LiveEvent::Rgba(shot) => {
-                    let cg = conn_gen.load(Ordering::Acquire);
-                    *pending_live.lock().unwrap_or_else(|e| e.into_inner()) = Some((watch, cg, shot));
+            Box::new(move |ev| {
+                let queue_picture = |shot, capture: Option<CaptureGeneration>| {
+                    {
+                        let mut slot = pending_live.lock().unwrap_or_else(|e| e.into_inner());
+                        if capture.as_ref().is_some_and(|capture| !capture.is_current()) {
+                            return;
+                        }
+                        *slot = Some(QueuedPicture { watch, conn_gen: conn_gen.load(Ordering::Acquire), capture, shot });
+                    }
                     if !live_frame_queued.swap(true, Ordering::AcqRel) {
                         me.send(PaneMsg::LiveFrameReady);
                     }
-                }
-                LiveEvent::Status(status) => {
-                    let cg = if matches!(status, LiveStatus::Reconnecting | LiveStatus::Disconnected(_)) { conn_gen.fetch_add(1, Ordering::AcqRel) } else { conn_gen.load(Ordering::Acquire) };
-                    me.send(PaneMsg::LiveStatus { watch, conn_gen: cg, status });
-                }
-                LiveEvent::Control { held, reason } => {
-                    me.send(PaneMsg::LiveControl { watch, held, reason });
-                }
-                LiveEvent::Failed(message) => {
-                    let cg = conn_gen.fetch_add(1, Ordering::AcqRel);
-                    me.send(PaneMsg::LiveFailed { watch, conn_gen: cg, message });
+                };
+                let queue_failure = |message, capture| {
+                    me.send(PaneMsg::LiveFailed { watch, conn_gen: conn_gen.fetch_add(1, Ordering::AcqRel), capture, message });
+                };
+                match ev {
+                    LiveEvent::Capture { generation, event } => match event {
+                        CaptureEvent::Dmabuf(buffer) => {
+                            me.send(PaneMsg::LiveDmabuf { watch, conn_gen: conn_gen.load(Ordering::Acquire), capture: generation, buffer });
+                        }
+                        CaptureEvent::Rgba(shot) => queue_picture(shot, Some(generation)),
+                        CaptureEvent::Failed(message) => queue_failure(message, Some(generation)),
+                    },
+                    LiveEvent::Rgba(shot) => queue_picture(shot, None),
+                    LiveEvent::Status(status) => {
+                        let cg = if matches!(status, LiveStatus::Reconnecting | LiveStatus::Disconnected(_)) { conn_gen.fetch_add(1, Ordering::AcqRel) } else { conn_gen.load(Ordering::Acquire) };
+                        me.send(PaneMsg::LiveStatus { watch, conn_gen: cg, status });
+                    }
+                    LiveEvent::Control { held, reason } => {
+                        me.send(PaneMsg::LiveControl { watch, held, reason });
+                    }
+                    LiveEvent::Failed(message) => queue_failure(message, None),
                 }
             }),
         );
@@ -2126,6 +2238,10 @@ impl ScreenPane {
         let running_id = if host_disconnected { None } else { self.state.running_screen_id() };
         let want_live = self.state.should_watch_live();
         if self.watching.as_ref().map(|(id, _, _, _)| id) != running_id.as_ref() && self.watching.take().is_some() {
+            self.forget_live(cx);
+        }
+        if want_live.is_some() && self.watching.as_ref().is_some_and(|(_, _, paused, handle)| *paused && handle.reopen_on_resume()) {
+            self.watching = None;
             self.forget_live(cx);
         }
         if self.watching.is_none() && want_live.is_some() {
@@ -2188,8 +2304,41 @@ impl ScreenPane {
         // Ensure the live stream exists before asking a remote source for
         // control (remote `set_controlled(true)` writes `Control` over it),
         // without committing the tab switch until acquisition succeeds.
-        self.ensure_live_watch_open();
-        match self.state.take_control() {
+        let result = match self.state.control_candidate().cloned() {
+            Some(source) if source.local_control_source().is_some() => self.take_local_control(source),
+            _ => {
+                self.ensure_live_watch_open();
+                self.state.take_control()
+            }
+        };
+        self.apply_control_result(id, prev_tab, result, cx);
+    }
+
+    fn take_local_control(&mut self, source: Arc<dyn ScreenSource>) -> Result<ControlAcquire, String> {
+        if let Some(failure) = &self.state.failure {
+            return Err(failure.clone());
+        }
+        let local = source.local_control_source().expect("local control source");
+        self.state.control_note = None;
+        let (attempt, revision) = local.reserve_control()?;
+        let binding = self.source_binding_gen;
+        let worker_source = source.clone();
+        let me = self.me.clone();
+        if let Err(error) = std::thread::Builder::new().name("screen-control".into()).spawn(move || {
+            let result = worker_source.local_control_source().expect("local control source").acquire_reserved_control(attempt);
+            me.send(PaneMsg::LocalControl { attempt, binding, revision, source: worker_source, result });
+        }) {
+            local.cancel_control_attempt(attempt);
+            return Err(error.to_string());
+        }
+        self.state.control_pending = true;
+        self.state.local_control_attempt = Some(attempt);
+        self.state.controlled_source = Some(source);
+        Ok(ControlAcquire::Pending)
+    }
+
+    fn apply_control_result(&mut self, id: ScreenId, prev_tab: Tab, result: Result<ControlAcquire, String>, cx: &mut Cx<Self>) {
+        match result {
             Ok(ControlAcquire::Acquired) => {
                 if prev_tab != Tab::Live {
                     cx.emit(ScreenPaneEvent::TabChanged(Tab::Live));
@@ -2233,6 +2382,11 @@ impl ScreenPane {
     fn ask_stop(&mut self, cx: &mut Cx<Self>) {
         let Some(info) = self.state.info().filter(|i| i.is_running()).cloned() else { return };
         let Some(source) = self.state.source().cloned() else { return };
+        let expected_launch = source.launch_identity().filter(|_| info.id.is_local());
+        if source.local_control_source().is_some() && expected_launch.is_none() {
+            self.alert(tr!("The screen or its connection changed. Try again."), cx);
+            return;
+        }
         // Capture BOTH `started` and `last_used` BY VALUE via the strict helper
         // (sends `Some(0)` ONLY for verified-empty history and fails closed on
         // unreadable/unverified local history or unknown remote `started` — Astra #6 / Neon #2).
@@ -2277,7 +2431,7 @@ impl ScreenPane {
             me.update(cx, move |p, cx| {
                 // Astra #1: expire confirmation if the source/connection was
                 // replaced while the confirmation dialog was open.
-                if p.source_binding_gen != captured_gen || !p.state.matches_captured_session(&id, &source, expected_started) {
+                if p.source_binding_gen != captured_gen || !p.state.matches_captured_stop(&id, &source, expected_started, expected_launch) {
                     p.alert(tr!("The screen or its connection changed. Try again."), cx);
                     return;
                 }
@@ -2294,14 +2448,16 @@ impl ScreenPane {
                     // Astra #3: propagate control-release timeout as an error
                     // instead of proceeding with Stop while keys or ControlLock
                     // are still held.
-                    let res = match release_first {
-                        Some((ctrl_src, up)) => match ctrl_src.release_control_and_wait(up) {
-                            Ok(()) => source.stop_if_expected(expected_started, expected_last_used),
-                            Err(err) => Err(err),
-                        },
-                        None => source.stop_if_expected(expected_started, expected_last_used),
+                    let released = release_first.map_or(Ok(()), |(ctrl_src, up)| match expected_launch {
+                        Some(launch) => ctrl_src.release_control_for_launch(launch, up),
+                        None => ctrl_src.release_control_and_wait(up),
+                    });
+                    let result = match (released, expected_launch) {
+                        (Err(err), _) => Err(err),
+                        (Ok(()), Some(launch)) => source.stop_if_launch(launch, expected_last_used),
+                        (Ok(()), None) => source.stop_if_expected(expected_started, expected_last_used),
                     };
-                    messenger.send(PaneMsg::Stopped(id, source, expected_started, res));
+                    messenger.send(PaneMsg::Stopped { id, source, started: expected_started, launch: expected_launch, binding: captured_gen, result });
                 });
                 cx.invalidate();
             });
@@ -2542,17 +2698,17 @@ impl ScreenPane {
     }
 
     /// The person's display-workspaces, asked on a worker.
-    fn learn_spaces(&self) {
+    fn learn_spaces(&mut self, cx: &mut Cx<Self>) {
+        if self.workspace_request.is_some() {
+            return;
+        }
         let Some(source) = self.state.source().cloned() else { return };
         if !source.info().capabilities.can_move_windows {
             return;
         }
-        let me = self.me.clone();
-        std::thread::spawn(move || {
-            if let Ok(spaces) = source.person_workspaces() {
-                me.send(PaneMsg::Spaces(spaces));
-            }
-        });
+        let binding = self.source_binding_gen;
+        self.workspace_request = Some(binding);
+        cx.work(move || source.person_workspaces(), move |result| PaneMsg::Spaces(binding, result));
     }
 
     /// Every window on the chosen screen to the person's workspace
@@ -2562,23 +2718,53 @@ impl ScreenPane {
             return;
         }
         let Some(source) = self.state.source().cloned() else { return };
-        let expected_started = source.session_started();
+        let id = source.id().clone();
+        let binding = self.source_binding_gen;
+        let launch = source.launch_identity();
         self.state.giving = true;
         let me = self.me.clone();
-        std::thread::spawn(move || {
+        let worker = std::thread::Builder::new().name("screen-give".into()).spawn(move || {
             let (label, target) = to.map_or((None, None), |place| (Some(place.label), Some((place.index, place.output))));
-            me.send(PaneMsg::Given(label, source.give_windows(expected_started, target)))
+            let result = source.give_windows(launch, target);
+            me.send(PaneMsg::Given { id, binding, launch, label, result })
         });
+        if let Err(error) = worker {
+            self.state.giving = false;
+            if let Some(message) = give_result_alert(None, Err(error.to_string())) {
+                self.alert(&message, cx);
+            }
+        }
         cx.invalidate();
     }
 
-    /// `menu` at `at`: what's chosen from it is done here.
     fn menu_at(&mut self, menu: Menu, at: Point<Pixels>, cx: &mut Cx<Self>) {
+        self.open_bound_menu(
+            menu,
+            at,
+            |pane, cmd, cx| {
+                pane.run_command(cmd, cx);
+            },
+            cx,
+        );
+    }
+
+    fn matches_binding(&self, id: &ScreenId, binding: u64, launch: Option<screens::LaunchIdentity>) -> bool {
+        self.source_binding_gen == binding && self.state.source().is_some_and(|source| source.id() == id && source.launch_identity() == launch)
+    }
+
+    fn open_bound_menu(&self, menu: Menu, at: Point<Pixels>, run: fn(&mut Self, &str, &mut Cx<Self>), cx: &mut Cx<Self>) {
+        let Some(source) = self.state.source() else { return };
+        let id = source.id().clone();
+        let binding = self.source_binding_gen;
+        let launch = source.launch_identity();
         let me = cx.view_ref();
         olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
             let cmd = cmd.to_owned();
-            me.update(cx, move |p, cx| {
-                p.run_command(&cmd, cx);
+            let id = id.clone();
+            me.update(cx, move |pane, cx| {
+                if pane.matches_binding(&id, binding, launch) {
+                    run(pane, &cmd, cx);
+                }
             });
         });
     }
@@ -3048,16 +3234,12 @@ impl ScreenPane {
         let make_overflow_btn = |inc_export: bool, inc_shot: bool, inc_life: bool, inc_move: bool, cx: &mut Cx<Self>| {
             overflow.on_click(cx.listener(move |p: &mut ScreenPane, _, cx| {
                 if inc_move {
-                    p.learn_spaces();
+                    p.learn_spaces(cx);
                 }
                 let mut menu = p.overflow_menu(inc_export, inc_shot, inc_life, inc_move, cx);
                 olo_kit::menu::resolve(std::slice::from_mut(&mut menu), p.raw_shortcuts);
                 let at = cx.mouse_position();
-                let me = cx.view_ref();
-                olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
-                    let cmd = cmd.to_owned();
-                    me.update(cx, move |p, cx| p.run_overflow_command(&cmd, cx));
-                });
+                p.open_bound_menu(menu, at, Self::run_overflow_command, cx);
             }))
         };
 
@@ -3433,7 +3615,7 @@ impl ScreenPane {
         // display-workspaces.
         let offer_move = info.capabilities.can_move_windows && olo_kit::moving::menus_offer();
         let give = Button::new("Move Windows To…").id("give-windows").enabled(!self.state.giving).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
-            p.learn_spaces();
+            p.learn_spaces(cx);
             let menu = p.give_menu();
             let at = cx.mouse_position();
             p.menu_at(menu, at, cx);
@@ -3474,8 +3656,9 @@ impl ScreenPane {
             PaneMsg::LiveFrameReady => {
                 self.live_frame_queued.store(false, Ordering::Release);
                 let pending = self.pending_live.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some((watch, conn_gen, shot)) = pending
+                if let Some(QueuedPicture { watch, conn_gen, capture, shot }) = pending
                     && self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch)
+                    && capture.as_ref().is_none_or(CaptureGeneration::is_current)
                     && self.live_gen.accept_frame(watch, conn_gen)
                 {
                     let had_shot = self.live.read(cx).has_shot();
@@ -3502,8 +3685,8 @@ impl ScreenPane {
                 }
                 return;
             }
-            PaneMsg::LiveDmabuf { watch, conn_gen, buffer } => {
-                if !self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) || !self.live_gen.accept_frame(watch, conn_gen) {
+            PaneMsg::LiveDmabuf { watch, conn_gen, capture, buffer } => {
+                if !self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) || !capture.is_current() || !self.live_gen.accept_frame(watch, conn_gen) {
                     return (buffer.released)(buffer.id);
                 }
                 let had_shot = self.live.read(cx).has_shot();
@@ -3589,21 +3772,64 @@ impl ScreenPane {
                     }
                 }
             }
-            PaneMsg::LiveFailed { watch, conn_gen, message } => {
-                if self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) {
+            PaneMsg::LocalControl { attempt, binding, revision, source, result } => {
+                let pending = self.state.local_control_attempt == Some(attempt);
+                let same_source = self.state.source().is_some_and(|s| Arc::ptr_eq(s, &source));
+                let local = source.local_control_source();
+                let current = local.is_some_and(|local| local.accepts_control_result(attempt, revision, result.as_ref().ok().copied()));
+                if !pending || !same_source || self.source_binding_gen != binding || !current {
+                    if let Some(local) = local {
+                        local.cancel_control_attempt(attempt);
+                    }
+                    if pending {
+                        self.stop_controlling(cx);
+                        self.sync_watch(cx);
+                    }
+                    return;
+                }
+                let prev_tab = self.state.tab();
+                let id = source.id().clone();
+                self.state.local_control_attempt = None;
+                self.state.control_pending = false;
+                self.state.controlled_source = None;
+                let result = result.map(|_| {
+                    self.state.grant_control(source);
+                    ControlAcquire::Acquired
+                });
+                self.apply_control_result(id, prev_tab, result, cx);
+            }
+            PaneMsg::LiveFailed { watch, conn_gen, capture, message } => {
+                if self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) && capture.as_ref().is_none_or(CaptureGeneration::is_current) {
                     let stale = self.forget_live_retired(watch, conn_gen, cx);
                     if !stale {
                         self.live.update(cx, |w, cx| w.clear(Some(SharedString::from(message.clone())), cx));
                         let id = self.state.screen_id().cloned();
+                        let refusal = (self.state.local_control_attempt.is_some() && self.state.shown_tab() != Tab::Live).then(|| message.clone());
                         if self.state.on_live_failed(message)
                             && let Some(id) = id
                         {
                             cx.emit(ScreenPaneEvent::Controlling(id, false));
                         }
+                        if let Some(message) = refusal {
+                            self.alert(&tr!("Couldn’t take control: {}", message), cx);
+                            cx.invalidate();
+                        }
                     }
                 }
             }
-            PaneMsg::Spaces(spaces) => self.state.spaces = spaces,
+            PaneMsg::Spaces(binding, result) => {
+                if self.workspace_request != Some(binding) {
+                    return;
+                }
+                self.workspace_request = None;
+                if self.source_binding_gen != binding {
+                    self.learn_spaces(cx);
+                    return;
+                }
+                if let Ok(spaces) = result {
+                    self.state.spaces = spaces;
+                }
+            }
             PaneMsg::Shot(shot_id, Ok(path)) => {
                 self.state.finish_shot(shot_id);
                 let message = tr!("The screenshot “{}” is saved.", path.file_name().and_then(|n| n.to_str()).unwrap_or(""));
@@ -3664,9 +3890,11 @@ impl ScreenPane {
                 self.sync_history(cx);
                 self.exported(&result, cx);
             }
-            PaneMsg::Given(label, r) => {
+            PaneMsg::Given { id, binding, launch, label, result } => {
                 self.state.giving = false;
-                if let Some(message) = give_result_alert(label.as_deref(), r) {
+                if self.matches_binding(&id, binding, launch)
+                    && let Some(message) = give_result_alert(label.as_deref(), result)
+                {
                     self.alert(&message, cx);
                 }
             }
@@ -3680,11 +3908,14 @@ impl ScreenPane {
                     self.alert(&tr!("The screen couldn’t be started: {}", e), cx);
                 }
             },
-            PaneMsg::Stopped(id, source, expected_started, r) => {
-                if let Err(e) = r {
+            PaneMsg::Stopped { id, source, started, launch, binding, result } => {
+                if let Err(e) = result {
                     self.alert(&e, cx);
                 } else {
-                    if self.state.on_stopped_reply(&id, &source, expected_started) {
+                    if self.source_binding_gen == binding
+                        && launch.is_none_or(|launch| source.launch_identity().is_none_or(|current| current == launch))
+                        && self.state.on_stopped_reply(&id, &source, started.filter(|_| launch.is_none()))
+                    {
                         cx.emit(ScreenPaneEvent::Controlling(id.clone(), false));
                     }
                     cx.emit(ScreenPaneEvent::Stopped(id));
@@ -4132,7 +4363,8 @@ fn should_show_disconnected_for_history(host_disconnected: bool, replay_state: O
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
 
     use olo_kit::Point;
     use olo_screen_codec::Frame;
@@ -4156,11 +4388,15 @@ mod tests {
         }
     }
 
+    type TestQuery<T> = mpsc::Sender<mpsc::Sender<Result<T, String>>>;
+
     struct MockSource {
         id: ScreenId,
         info: Mutex<ScreenInfo>,
         log: Arc<Mutex<MockLog>>,
         allow_clipboard: bool,
+        workspace_queries: Option<TestQuery<Vec<(String, u32, String)>>>,
+        give_queries: Option<TestQuery<moving::Outcome>>,
     }
 
     impl MockSource {
@@ -4181,7 +4417,7 @@ mod tests {
                 owner: None,
                 capabilities: PaneCapabilities::local(name),
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true, workspace_queries: None, give_queries: None })
         }
 
         fn remote_running(host_id: &str, host_label: &str, name: &str, can_control: bool, reason: Option<&str>) -> Arc<MockSource> {
@@ -4204,7 +4440,7 @@ mod tests {
                 owner: None,
                 capabilities: caps,
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None })
         }
     }
 
@@ -4260,6 +4496,221 @@ mod tests {
             self.info.lock().unwrap().title = title.map(str::to_owned);
             Ok(())
         }
+        fn person_workspaces(&self) -> Result<Vec<(String, u32, String)>, String> {
+            let Some(queries) = &self.workspace_queries else { return Ok(Vec::new()) };
+            let (reply, result) = mpsc::channel();
+            queries.send(reply).map_err(|e| e.to_string())?;
+            result.recv_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?
+        }
+        fn give_windows(&self, _: Option<screens::LaunchIdentity>, _: Option<(u32, String)>) -> Result<moving::Outcome, String> {
+            let Some(queries) = &self.give_queries else { return Err("no move fixture".into()) };
+            let (reply, result) = mpsc::channel();
+            queries.send(reply).map_err(|e| e.to_string())?;
+            result.recv_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?
+        }
+    }
+
+    fn change_pane(window: &olo_kit::WindowHandle<ScreenPane>, change: impl FnOnce(&mut ScreenPane, &mut Cx<ScreenPane>) + Send + 'static) {
+        let (done, called) = mpsc::channel();
+        window.with(move |cx| {
+            cx.update_main_view(change).unwrap();
+            done.send(()).unwrap();
+        });
+        called.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn the_pane_coalesces_outstanding_workspace_queries() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (queries, asked) = mpsc::channel();
+        let mut source = MockSource::local_running("workspace-test");
+        Arc::get_mut(&mut source).unwrap().workspace_queries = Some(queries);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Workspace test", 640.0, 480.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| pane.set_source(Some(source), cx));
+        let reply = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        change_pane(&window, |pane, cx| {
+            pane.learn_spaces(cx);
+            pane.learn_spaces(cx);
+        });
+        let extra = asked.recv_timeout(Duration::from_millis(500));
+        reply.send(Err("desktop did not answer".into())).unwrap();
+        assert!(matches!(extra, Err(mpsc::RecvTimeoutError::Timeout)), "a refresh started while another was outstanding");
+        olo_kit::lint::until_drawn(&window, "the failed workspace refresh", |pane, _| pane.workspace_request.is_none());
+        change_pane(&window, |pane, cx| pane.learn_spaces(cx));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(vec![("DP-1".into(), 0, "Workspace 1".into())])).unwrap();
+        olo_kit::lint::until_drawn(&window, "the refreshed workspace menu", |pane, _| pane.state.spaces.iter().any(|(_, _, label)| label == "Workspace 1"));
+        window.close();
+    }
+
+    #[test]
+    fn a_move_menu_cannot_move_windows_from_a_replacement_screen() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (queries, asked) = mpsc::channel();
+        let first = MockSource::local_running("move-menu-test");
+        let mut replacement = MockSource::local_running("move-menu-test");
+        Arc::get_mut(&mut replacement).unwrap().give_queries = Some(queries);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Move menu test", 640.0, 480.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| pane.set_source(Some(first), cx));
+        change_pane(&window, |pane, cx| pane.menu_at(pane.give_menu(), point(px(20.0), px(20.0)), cx));
+        change_pane(&window, move |pane, cx| pane.set_source(Some(replacement), cx));
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "give-here")));
+        let giving = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.state.giving).unwrap());
+        if giving {
+            asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(moving::Outcome::default())).unwrap();
+        }
+        assert!(!giving, "a stale menu started a move on the replacement screen");
+        change_pane(&window, |pane, cx| pane.menu_at(pane.give_menu(), point(px(20.0), px(20.0)), cx));
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "give-here")));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(moving::Outcome::default())).unwrap();
+        window.close();
+    }
+
+    #[test]
+    fn a_give_reply_from_another_screen_does_not_show_an_alert() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (queries, asked) = mpsc::channel();
+        let mut first = MockSource::local_running("first");
+        Arc::get_mut(&mut first).unwrap().give_queries = Some(queries.clone());
+        let mut second = MockSource::local_running("second");
+        Arc::get_mut(&mut second).unwrap().give_queries = Some(queries);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Give test", 640.0, 480.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| {
+            pane.set_source(Some(first), cx);
+            pane.give(None, cx);
+        });
+        let reply = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        change_pane(&window, move |pane, cx| pane.set_source(Some(second), cx));
+        reply.send(Err("first screen refused the move".into())).unwrap();
+        olo_kit::lint::until_drawn(&window, "the first move reply", |pane, _| !pane.state.giving);
+        let alert_title = tr!("Agent Screens");
+        let alerts = || {
+            olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                (tree.title == alert_title).then_some(tree.nodes)
+            })
+        };
+        let stale = alerts();
+        change_pane(&window, |pane, cx| pane.give(None, cx));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Err("second screen refused the move".into())).unwrap();
+        olo_kit::lint::until_drawn(&window, "the second move reply", |pane, _| !pane.state.giving);
+        let current = alerts();
+        olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
+            let tree = olo_kit::agent::tree(cx);
+            if tree.title == alert_title {
+                cx.close_window();
+            }
+            Some(())
+        });
+        window.close();
+        assert!(stale.is_empty(), "a move on the previous screen opened an alert");
+        assert!(current.iter().flatten().any(|node| node.name.as_deref().is_some_and(|name| name.contains("second screen refused the move"))));
+    }
+
+    #[test]
+    fn deadlines_fix1_the_pane_discards_capture_events_queued_before_resume() {
+        struct FixtureCaptureHandle(CaptureGeneration);
+
+        impl LiveHandle for FixtureCaptureHandle {
+            fn set_paused(&mut self, paused: bool) {
+                if paused {
+                    self.0.cancel();
+                }
+            }
+        }
+
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Capture test", 800.0, 600.0), |cx| ScreenPane::new(Tab::Live, cx));
+        let (send, result) = mpsc::channel();
+        change_pane(&window, move |pane, cx| {
+            let source: Arc<dyn ScreenSource> = MockSource::local_running("capturing");
+            pane.set_source(Some(source.clone()), cx);
+            pane.ensure_live_watch_open();
+            let generation = CaptureGeneration::default();
+            let (_, watch, _, handle) = pane.watching.as_mut().unwrap();
+            let watch = *watch;
+            *handle = Box::new(FixtureCaptureHandle(generation.clone()));
+            let earlier = Arc::new(Shot { size: [1, 1], rgba: vec![1, 2, 3, 255] });
+            *pane.pending_live.lock().unwrap() = Some(QueuedPicture { watch, conn_gen: 1, capture: Some(generation.clone()), shot: earlier });
+            let delayed_failure = PaneMsg::LiveFailed { watch, conn_gen: 2, capture: Some(generation.clone()), message: "earlier capture failed".into() };
+            let released = Arc::new(AtomicBool::new(false));
+            let released_by_pane = released.clone();
+            let delayed_dmabuf = PaneMsg::LiveDmabuf {
+                watch,
+                conn_gen: 3,
+                capture: generation,
+                buffer: ExternalBuffer { id: 9, width: 2, height: 2, fourcc: 0, modifier: 0, planes: Vec::new(), released: Arc::new(move |_| released_by_pane.store(true, Ordering::Release)) },
+            };
+            pane.set_tab(Tab::History, cx);
+            pane.set_tab(Tab::Live, cx);
+            pane.state.failure = Some("current capture is still recovering".into());
+            pane.told(PaneMsg::LiveFrameReady, cx);
+            let rgba_ignored = pane.state.failure.is_some() && pane.state.live_pixel_size.is_none();
+            pane.state.failure = None;
+            pane.state.grant_control(source);
+            pane.told(delayed_failure, cx);
+            let failure_ignored = pane.controlling() && pane.state.failure.is_none();
+            pane.told(delayed_dmabuf, cx);
+            let dmabuf_ignored = pane.state.live_pixel_size.is_none() && released.load(Ordering::Acquire);
+            let current = CaptureGeneration::default();
+            let shot = Arc::new(Shot { size: [3, 1], rgba: vec![4; 12] });
+            *pane.pending_live.lock().unwrap() = Some(QueuedPicture { watch, conn_gen: 4, capture: Some(current.clone()), shot });
+            pane.told(PaneMsg::LiveFrameReady, cx);
+            let rgba_accepted = pane.state.live_pixel_size == Some((3, 1));
+            pane.told(PaneMsg::LiveFailed { watch, conn_gen: 5, capture: Some(current), message: "current capture failed".into() }, cx);
+            let failure_accepted = !pane.controlling() && pane.state.failure.as_deref() == Some("current capture failed");
+            pane.set_tab(Tab::History, cx);
+            pane.told(PaneMsg::LiveFailed { watch, conn_gen: 6, capture: None, message: "watch retired".into() }, cx);
+            let terminal_accepted = pane.state.failure.as_deref() == Some("watch retired");
+            send.send([rgba_ignored, failure_ignored, dmabuf_ignored, rgba_accepted, failure_accepted, terminal_accepted]).unwrap();
+            pane.stop_all(cx);
+        });
+        window.close();
+        assert_eq!(result.recv().unwrap(), [true; 6], "the pane mishandled a stale, current or terminal capture event");
+    }
+
+    #[test]
+    fn local_watch_failure_reports_a_pending_take_from_history_once() {
+        if olo_kit::lint::own_program("pane::tests::local_watch_failure_reports_a_pending_take_from_history_once").is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Take test", 800.0, 600.0), |cx| ScreenPane::new(Tab::History, cx));
+        let alert_title = tr!("Agent Screens");
+        for cancelled in [false, true] {
+            change_pane(&window, move |pane, cx| {
+                let source: Arc<dyn ScreenSource> = MockSource::local_running("taking");
+                pane.set_source(Some(source.clone()), cx);
+                pane.ensure_live_watch_open();
+                let watch = pane.watching.as_ref().unwrap().1;
+                let attempt = u64::from(cancelled) + 1;
+                pane.state.control_pending = true;
+                pane.state.local_control_attempt = Some(attempt);
+                pane.state.controlled_source = Some(source.clone());
+                if cancelled {
+                    pane.stop_controlling(cx);
+                }
+                pane.told(PaneMsg::LiveFailed { watch, conn_gen: 1, capture: None, message: "fixture launch was replaced".into() }, cx);
+                pane.told(PaneMsg::LocalControl { attempt, binding: pane.source_binding_gen, revision: 0, source, result: Err("fixture late take refusal".into()) }, cx);
+                assert_eq!(pane.shown_tab(), Tab::History);
+                assert!(!pane.state.control_pending);
+            });
+            let messages = olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                if tree.title == alert_title && tree.nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("fixture "))) {
+                    cx.close_window();
+                    Some(tree.nodes.into_iter().filter_map(|node| node.name).collect::<Vec<_>>())
+                } else {
+                    None
+                }
+            });
+            if cancelled {
+                assert!(messages.is_empty(), "a cancelled take reported a late error");
+            } else {
+                assert_eq!(messages.len(), 1, "the current watch failure did not report the pending take exactly once");
+                assert!(messages[0].iter().any(|name| name.contains("fixture launch was replaced")), "{messages:?}");
+            }
+        }
+        window.close();
     }
 
     fn keystroke(key: &str, mods: Modifiers) -> Keystroke {
@@ -4548,7 +4999,8 @@ mod tests {
             }
         }
         let inner = MockSource::local_running("agent");
-        let refusing = Arc::new(RefusingSource(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false }));
+        let refusing =
+            Arc::new(RefusingSource(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(refusing));
         assert_eq!(pane.tab(), Tab::History);
@@ -4684,7 +5136,7 @@ mod tests {
         }
         let inner = MockSource::remote_running("h1", "box", "qa", true, None);
         let log = inner.log.clone();
-        let remote = Arc::new(AsyncRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: log.clone(), allow_clipboard: false }));
+        let remote = Arc::new(AsyncRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: log.clone(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(remote));
 
@@ -4783,7 +5235,8 @@ mod tests {
             }
         }
         let inner = MockSource::remote_running("h1", "box", "qa", true, None);
-        let remote = Arc::new(LazyRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false }));
+        let remote =
+            Arc::new(LazyRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
         let mut pane = PaneState::new(Tab::Live);
         pane.set_source(Some(remote.clone()));
         assert!(!pane.should_follow_history(), "Live tab must not open remote history");
@@ -4945,14 +5398,14 @@ mod tests {
 
         assert!(tracker.accept_frame(7, 1));
         // Delivery worker queued Reconnecting(gen=1), then new conn put (watch=7, gen=2, shot2) in pending_live.
-        *pending.lock().unwrap() = Some((7, 2, shot2.clone()));
+        *pending.lock().unwrap() = Some(QueuedPicture { watch: 7, conn_gen: 2, capture: None, shot: shot2.clone() });
         let (clear_displayed, newer_shown) = tracker.retire(&pending, 7, 1);
         assert!(clear_displayed, "old gen-1 displayed picture must be cleared");
         assert!(!newer_shown);
         // Gen-2 keyframe in pending_live MUST still be present!
         let taken = pending.lock().unwrap().take().expect("gen-2 keyframe must survive gen-1 Reconnecting");
-        assert_eq!((taken.0, taken.1), (7, 2));
-        assert!(tracker.accept_frame(taken.0, taken.1), "gen-2 keyframe must be accepted");
+        assert_eq!((taken.watch, taken.conn_gen), (7, 2));
+        assert!(tracker.accept_frame(taken.watch, taken.conn_gen), "gen-2 keyframe must be accepted");
         assert!(!tracker.accept_frame(7, 1), "stale gen-1 frame must be rejected after gen-1 retired");
 
         // If gen-2 was ALREADY shown before a late gen-1 status arrives, do not clear displayed or revert status!
@@ -4978,10 +5431,10 @@ mod tests {
 
         // B.2 (#5/#24): Stop confirmation verifies exact captured source + generation before releasing control.
         let captured: Arc<dyn ScreenSource> = local.clone();
-        assert!(pane.matches_captured_session(local.id(), &captured, local.session_started()));
+        assert!(pane.matches_captured_stop(local.id(), &captured, local.session_started(), None));
         let replacement = MockSource::local_running("local-hidden");
         pane.set_source(Some(replacement.clone()));
-        assert!(!pane.matches_captured_session(local.id(), &captured, local.session_started()), "stale Stop dialog must not match replacement source under same ScreenId");
+        assert!(!pane.matches_captured_stop(local.id(), &captured, local.session_started(), None), "stale Stop dialog must not match replacement source under same ScreenId");
 
         // B.3 (#4) & Astra #10: shared `capture_stop_expectations` sends Some(0)
         // for verified-empty screens (`Some(0)`), fails closed on local unknown

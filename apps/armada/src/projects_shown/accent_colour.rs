@@ -508,7 +508,7 @@ fn a_host_connected_again_keeps_nothing_of_the_last_connections_colours() {
     let gone = ask(&window, move |app, cx| {
         let gone = link(app);
         let generation = app.connections.generation("a").unwrap();
-        app.message(Msg::HostLost("a".into(), generation), cx);
+        app.message(Msg::HostLost("a".into(), generation, String::new()), cx);
         gone
     });
     assert!(comes_to(&window, "a", Some("shop")), "a isn't connected again");

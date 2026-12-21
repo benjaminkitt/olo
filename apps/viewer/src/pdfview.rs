@@ -21,6 +21,7 @@ use olo_kit::{
     theme,
     widgets::{SCROLL_BAR, ScrollView, TextField, TextFieldEvent, text_field},
 };
+use olo_preview::edit::{Put, Stop};
 
 use crate::{
     pdfdoc::{self, Field, FieldKind, Mark, MarkKind, Model, PageGeom, PdfRect, Value},
@@ -85,9 +86,18 @@ enum Editing {
     Mark(usize),
 }
 
+/// The edits a question about them was asked at: the fields, the marks
+/// and what is being typed.
+#[derive(Clone)]
 pub(super) struct QuestionEdits {
     model: Model,
     typing: Option<(Editing, String)>,
+}
+
+impl PartialEq for QuestionEdits {
+    fn eq(&self, other: &QuestionEdits) -> bool {
+        self.model.fields == other.model.fields && self.model.marks == other.model.marks && self.typing == other.typing
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -559,7 +569,7 @@ impl PdfView {
     /// Apply a worker event; true when the window should resize (opened).
     pub fn event(&mut self, ev: Event, cx: &mut Cx<Self>) -> bool {
         let opened = match ev {
-            Event::Opened { geoms, model, editable } => {
+            Event::Opened { geoms, model, editable, .. } => {
                 self.geoms = geoms;
                 // (The page it was on before an upgrade in place.)
                 if let Some(page) = self.start.take().filter(|p| *p > 0 && !self.geoms.is_empty()) {
@@ -639,8 +649,14 @@ impl PdfView {
 
     /// Ask the worker to write a captured PDF model.
     pub fn save_snapshot(&mut self, to: PathBuf, model: Model, flatten: bool) -> Result<u64, String> {
+        self.save_put(to, model, flatten, Put::Over, None)
+    }
+
+    /// [`PdfView::save_snapshot`], put under its name as `put` says, and
+    /// stopped before that if `stop` says so.
+    pub fn save_put(&mut self, to: PathBuf, model: Model, flatten: bool, put: Put, stop: Option<Stop>) -> Result<u64, String> {
         let id = self.next_save;
-        self.tx.send(Request::Save { id, model, to, flatten, adopt: !flatten }).map_err(|e| e.to_string())?;
+        self.tx.send(Request::Save { id, model, to, flatten, adopt: !flatten, put, stop }).map_err(|e| e.to_string())?;
         self.next_save += 1;
         self.saving = true;
         Ok(id)
@@ -2312,7 +2328,7 @@ mod tests {
         let page = PageGeom { size: (300.0, 400.0), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 480.0, 320.0), move |cx| {
             let mut v = PdfView::new(tx);
-            v.event(Event::Opened { geoms: vec![page; 3], model: Model::default(), editable: false }, cx);
+            v.event(Event::Opened { geoms: vec![page; 3], model: Model::default(), editable: false, source: None }, cx);
             v
         });
         olo_kit::lint::settle(&window);

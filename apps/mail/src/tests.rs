@@ -132,3 +132,5 @@ mod selection;
 mod replacement;
 
 mod resident;
+
+mod save_all;

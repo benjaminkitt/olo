@@ -6,6 +6,9 @@ use std::sync::{Mutex, mpsc};
 
 type Answer = Result<RpcReply, String>;
 
+/// What a line tells when it fails, and why, for the log.
+type Lost = Box<dyn FnOnce(&str) + Send>;
+
 const MAX_PENDING: usize = 128;
 
 struct Waiting {
@@ -17,7 +20,7 @@ struct Waiting {
 #[derive(Default)]
 struct Pending {
     waiting: VecDeque<Waiting>,
-    lost: Option<Box<dyn FnOnce() + Send>>,
+    lost: Option<Lost>,
     broken: Option<String>,
 }
 
@@ -33,10 +36,10 @@ impl Pending {
         for request in self.waiting.drain(..) {
             let _ = request.to.send(Err(why.clone()));
         }
-        self.broken = Some(why);
         if let Some(lost) = self.lost.take() {
-            lost();
+            lost(&why);
         }
+        self.broken = Some(why);
     }
 }
 
@@ -73,7 +76,7 @@ impl ArmadaConn {
 }
 
 impl NavigationLine {
-    pub(crate) fn lost(&self, lost: impl FnOnce() + Clone + Send + 'static) {
+    pub(crate) fn lost(&self, lost: impl FnOnce(&str) + Clone + Send + 'static) {
         self.lists.lost(lost.clone());
         self.terminal.lost(lost);
     }
@@ -122,10 +125,10 @@ impl Line {
         Ok(Self { pipe: Mutex::new(pipe), pending })
     }
 
-    fn lost(&self, lost: impl FnOnce() + Send + 'static) {
+    fn lost(&self, lost: impl FnOnce(&str) + Send + 'static) {
         let mut state = self.pending.lock().unwrap();
-        if state.broken.is_some() {
-            lost();
+        if let Some(why) = &state.broken {
+            lost(why);
         } else {
             state.lost = Some(Box::new(lost));
         }
@@ -225,7 +228,9 @@ fn a_silent_list_stream_loses_the_host_even_when_the_probe_answers() {
             lists.batch([Request::TreeList], ANSWER_WAIT).unwrap();
             let line = NavigationLine { lists, terminal: Line::open(&conn).unwrap() };
             let (tx, lost) = mpsc::channel();
-            line.lost(move || { let _ = tx.send(()); });
+            line.lost(move |_| {
+                let _ = tx.send(());
+            });
             let limit = if expire { 1 } else { MAX_PENDING };
             let reads = std::iter::repeat_with(|| Request::TreeList).take(limit);
             assert!(line.batch(reads, Duration::ZERO).is_err());
@@ -240,4 +245,66 @@ fn a_silent_list_stream_loses_the_host_even_when_the_probe_answers() {
             assert_eq!(host.envelopes.load(SeqCst), limit + 2);
         }
     }
+}
+
+/// A network change asks each host whether it still answers. The question went on the
+/// terminal's line, behind an attach still loading, waited its five seconds out there, and
+/// a connection that worked was dropped and made again.
+#[cfg(test)]
+#[test]
+fn a_probe_is_answered_while_the_terminal_line_is_still_loading() {
+    use super::test_rpc::{MockRpcController, quic_conn, ssh_conn};
+    use std::sync::atomic::Ordering::SeqCst;
+    for road in ["quic", "ssh"] {
+        let host = MockRpcController::new();
+        let conn = if road == "quic" { quic_conn(host.clone()) } else { ssh_conn(host.clone()) };
+        // The terminal's line is the host's first stream. After one reply it says no more,
+        // as while an attach's answer is on its way.
+        host.set_blackhole_after_answers(1);
+        let terminal = Line::open(&conn).unwrap();
+        terminal.batch([Request::DaemonStatus], ANSWER_WAIT).unwrap();
+        let line = Arc::new(NavigationLine { terminal, lists: Line::open(&conn).unwrap() });
+        conn.calls().line.set(Arc::downgrade(&line)).unwrap();
+        let attach = Request::PtyAttach { tree_id: "project".into(), handle: "a".into(), cols: 80, rows: 24, present: Some(1), view_seq: Some(1) };
+        assert!(line.call(attach, Duration::ZERO).is_err());
+        host.wait_until("the attach", ANSWER_WAIT, |h| h.envelopes.load(SeqCst) == 2);
+        assert_eq!(conn.probe(), Ok(()), "{road}: a probe behind a loading terminal lost the host");
+        assert_ne!(host.routes.lock().unwrap().last().copied(), Some(1), "{road}: the probe went on the terminal's line");
+        // A terminal line that stays silent still loses the host, by the line's own rule.
+        let (tx, lost) = mpsc::channel();
+        line.lost(move |why| {
+            let _ = tx.send(why.to_owned());
+        });
+        line.terminal.pending.lock().unwrap().waiting.front_mut().unwrap().deadline = Instant::now();
+        assert!(line.call(Request::DaemonStatus, Duration::ZERO).is_err());
+        assert_eq!(lost.recv_timeout(ANSWER_WAIT).as_deref(), Ok("navigation reply timed out"), "{road}");
+    }
+}
+
+/// A host at its limit of sessions (sshd's `MaxSessions`) refuses the channel a probe asks
+/// on. The refusal counted as the host lost, so each network change dropped a connection
+/// whose lines worked.
+#[cfg(test)]
+#[test]
+fn a_probe_refused_a_channel_leaves_the_host_and_its_lines_alone() {
+    use super::test_rpc::{MockRpcController, ssh_conn};
+    use russh::ChannelOpenFailure::{AdministrativelyProhibited, ResourceShortage};
+    use russh::client::PingProbe::{Alive, TimedOut};
+    use std::sync::atomic::Ordering::SeqCst;
+    let host = MockRpcController::new();
+    let conn = ssh_conn(host.clone());
+    let line = Arc::new(NavigationLine { terminal: Line::open(&conn).unwrap(), lists: Line::open(&conn).unwrap() });
+    conn.calls().line.set(Arc::downgrade(&line)).unwrap();
+    line.call(Request::DaemonStatus, ANSWER_WAIT).unwrap();
+    line.call(Request::TreeList, ANSWER_WAIT).unwrap();
+    let asked = host.envelopes.load(SeqCst);
+    // (OpenSSH's own reason, and the one the SSH protocol has for a full host.)
+    for reason in [AdministrativelyProhibited, ResourceShortage] {
+        host.set_refuse_sessions(Some(reason.clone()));
+        assert_eq!(conn.probed(Alive), Ok(()), "{reason:?}");
+        assert_eq!(conn.probed(TimedOut), Ok(()), "{reason:?}");
+    }
+    assert_eq!(host.envelopes.load(SeqCst), asked, "the probe asked on one of the host's lines");
+    line.call(Request::DaemonStatus, ANSWER_WAIT).unwrap();
+    line.call(Request::TreeList, ANSWER_WAIT).unwrap();
 }

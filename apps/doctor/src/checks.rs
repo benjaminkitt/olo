@@ -471,7 +471,7 @@ const POOL_PORT: u16 = 17891;
 /// `TMPDIR` (systemd's user manager's, else ours) and whether it's in
 /// memory too; the user's config folder (for the fix's file) and data
 /// folder (for D-Bus activation files: `file_manager`), and the
-/// session's runtime folder (the activation files an Olo session writes).
+/// paths for Session, Kit and Protocol state.
 #[derive(Debug, Clone, Default)]
 pub struct TempFiles {
     pub tmp_in_memory: bool,
@@ -482,7 +482,12 @@ pub struct TempFiles {
     pub tmpdir_in_memory: bool,
     pub config: PathBuf,
     pub data: PathBuf,
+    /// Kit's upgrade markers and Session's activation files use this directory.
     pub runtime: PathBuf,
+    pub ec_storm_file: PathBuf,
+    pub phone_state_file: PathBuf,
+    pub diskbackup_settings_file: PathBuf,
+    pub diskbackup_state_file: PathBuf,
     /// Olo's cache folder (~/.cache/olo): where the boot splash is drawn
     /// before it's installed (`start_up_screen`).
     pub cache: PathBuf,
@@ -515,7 +520,6 @@ impl TempFiles {
         let session_env = manager.as_ref().ok().cloned();
         let tmpdir = session_tmpdir(manager.ok(), olo_system::env::tmpdir_in_file(&config), std::env::var("TMPDIR").ok());
         let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".local/share"));
-        let runtime = olo_xdg::runtime_dir();
         TempFiles {
             cache: olo_xdg::cache_dir(),
             tmp_in_memory: olo_system::env::in_memory(Path::new("/tmp")),
@@ -524,7 +528,11 @@ impl TempFiles {
             session_env,
             config,
             data,
-            runtime,
+            runtime: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir),
+            ec_storm_file: olo_protocol::performance::EcStorm::path(),
+            phone_state_file: olo_protocol::phone::PhoneState::path(),
+            diskbackup_settings_file: olo_protocol::diskbackup::Settings::path(),
+            diskbackup_state_file: olo_protocol::diskbackup::State::path(),
         }
     }
 }
@@ -1603,10 +1611,10 @@ fn size_of(v: &str) -> Option<u64> {
 
 fn diskbackup(roots: &Roots, r: &mut Report) {
     use olo_protocol::diskbackup::{Settings, State, Target};
-    if roots.temp.config.as_os_str().is_empty() {
+    if roots.temp.diskbackup_settings_file.as_os_str().is_empty() {
         return;
     }
-    let settings: Settings = read(&roots.temp.config.join("olo/diskbackup.json")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let settings: Settings = read(&roots.temp.diskbackup_settings_file).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     if settings.target == Target::None {
         r.findings.push(Finding {
             id: "diskbackup:not-set-up".into(),
@@ -1617,7 +1625,7 @@ fn diskbackup(roots: &Roots, r: &mut Report) {
         });
         return;
     }
-    let state: State = read(&roots.temp.runtime.join("olo-diskbackup.json")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let state: State = read(&roots.temp.diskbackup_state_file).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let running = state.pid != 0 && roots.fs.join(format!("proc/{}", state.pid)).exists();
     let start = |label: &str, argv: &[&str]| Some(Fix { label: label.into(), root: false, steps: vec![Step::StartProgram { argv: argv.iter().map(|a| a.to_string()).collect() }] });
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -3410,7 +3418,7 @@ fn phone_link(roots: &Roots, r: &mut Report) {
     if !roots.phone {
         return;
     }
-    let state: Option<olo_protocol::phone::PhoneState> = read(&roots.temp.runtime.join("olo-phone.json")).and_then(|t| serde_json::from_str(&t).ok());
+    let state: Option<olo_protocol::phone::PhoneState> = read(&roots.temp.phone_state_file).and_then(|t| serde_json::from_str(&t).ok());
     let running = state.as_ref().is_some_and(|s| s.pid > 0 && roots.fs.join(format!("proc/{}", s.pid)).exists());
     let Some(state) = state.filter(|_| running) else {
         r.findings.push(Finding {
@@ -5060,7 +5068,7 @@ fn ec_guard(roots: &Roots, r: &mut Report) {
 /// it. Nothing here mends it: only a full power-off does.
 fn ec_storm(roots: &Roots, r: &mut Report) {
     use olo_protocol::performance::EcStorm;
-    let Some(storm) = EcStorm::load(&EcStorm::path_under(&roots.temp.runtime)) else { return };
+    let Some(storm) = EcStorm::load(&roots.temp.ec_storm_file) else { return };
     r.findings.push(Finding { id: "ec-storm".into(), severity: Severity::Critical, title: EcStorm::title().into(), detail: storm.detail(), fix: None });
 }
 
@@ -6975,10 +6983,11 @@ mod tests {
         crate::test_language::in_language("de", || {
             let (fs, mut roots) = machine("words");
             roots.temp.config = fs.clone();
-            roots.temp.runtime = fs.clone();
+            roots.temp.diskbackup_settings_file = fs.join("olo/diskbackup.json");
+            roots.temp.diskbackup_state_file = fs.join("olo-diskbackup.json");
             std::fs::create_dir_all(fs.join("olo")).unwrap();
-            std::fs::write(fs.join("olo/diskbackup.json"), r#"{"enabled":true,"target":{"kind":"folder","path":"/mnt/Archive"},"key_in_passwords":true}"#).unwrap();
-            std::fs::write(fs.join("olo-diskbackup.json"), r#"{"pid":902,"doing":"idle","last":{"error":"Sam's disk (EIO)"}}"#).unwrap();
+            std::fs::write(&roots.temp.diskbackup_settings_file, r#"{"enabled":true,"target":{"kind":"folder","path":"/mnt/Archive"},"key_in_passwords":true}"#).unwrap();
+            std::fs::write(&roots.temp.diskbackup_state_file, r#"{"pid":902,"doing":"idle","last":{"error":"Sam's disk (EIO)"}}"#).unwrap();
             let mut report = Report::default();
             remappers(&roots, &processes(&fs), &input_device_names(&fs), &mut report);
             diskbackup(&roots, &mut report);
@@ -7111,10 +7120,10 @@ mod tests {
     fn an_ec_storm_is_said_while_it_lasts() {
         use olo_protocol::performance::EcStorm;
         let (fs, mut roots) = machine("ec-storm");
-        roots.temp.runtime = fs.join("run/user/1000");
+        let file = EcStorm::path_under(&fs.join("run/user/1000"));
+        roots.temp.ec_storm_file = file.clone();
         let found = |roots: &Roots| scan(roots).findings.into_iter().find(|f| f.id == "ec-storm");
         assert!(found(&roots).is_none());
-        let file = EcStorm::path_under(&roots.temp.runtime);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, serde_json::to_vec(&EcStorm { since: 1, events_per_second: 46.2, waiting: 352 }).unwrap()).unwrap();
         let f = found(&roots).expect("said");
@@ -7124,6 +7133,83 @@ mod tests {
         assert!(found(&roots).is_none(), "over");
         std::fs::write(&file, "not json").unwrap();
         assert!(found(&roots).is_none());
+    }
+
+    #[test]
+    fn doctor_reads_session_and_protocol_paths_with_a_relative_runtime_dir() {
+        use std::{env, ffi::OsStr, process::Command};
+
+        use olo_protocol::{diskbackup, performance::EcStorm, phone::PhoneState};
+
+        const CHILD: &str = "OLO_TEST_DOCTOR_RUNTIME_CHILD";
+        const RUNTIME: &str = "relative-runtime";
+        const BUS: &str = "unix:path=doctor-test-bus";
+        if let Some(scratch) = env::var_os(CHILD) {
+            let scratch = Path::new(&scratch);
+            assert_eq!(env::current_dir().unwrap(), scratch, "Doctor test child must run in its scratch directory");
+            assert_eq!(env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(OsStr::new(RUNTIME)));
+            assert_eq!(env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(), Some(OsStr::new(BUS)));
+            for (key, relative) in [("TMPDIR", ""), ("XDG_CONFIG_HOME", ""), ("XDG_DATA_HOME", "data"), ("OLO_PHONE_DIR", "phone"), ("OLO_DISKBACKUP_DIR", "diskbackup")] {
+                assert_eq!(env::var_os(key).map(PathBuf::from), Some(scratch.join(relative)), "{key}");
+            }
+
+            let (fs, mut roots) = machine("doctor-runtime-paths");
+            roots.temp = TempFiles::real();
+            assert_eq!(roots.temp.ec_storm_file, EcStorm::path());
+            assert_eq!(roots.temp.phone_state_file, PhoneState::path());
+            assert_eq!(roots.temp.diskbackup_state_file, diskbackup::State::path());
+
+            let pid = std::process::id();
+            let marker = olo_kit_base::restore::waiting_marker(pid);
+            assert!(marker.starts_with(RUNTIME));
+            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            std::fs::write(marker, "").unwrap();
+
+            roots.bin = fs.join("bin");
+            std::fs::create_dir_all(&roots.bin).unwrap();
+            std::fs::write(roots.bin.join("olo-tracker"), "").unwrap();
+            let service = Path::new(RUNTIME).join("dbus-1/services").join(format!("{FILE_MANAGER}.service"));
+            std::fs::create_dir_all(service.parent().unwrap()).unwrap();
+            std::fs::write(service, format!("[D-BUS Service]\nName={FILE_MANAGER}\nExec=/olo/bin/olo-tracker --file-manager\n")).unwrap();
+            let mut report = Report::default();
+            file_manager(&roots, &mut report);
+            assert_eq!(
+                (finishing(&roots, pid as i32), report.find("dbus:file-manager").is_none() && !report.fine.is_empty()),
+                (true, true),
+                "Doctor should see the Kit upgrade marker and the Session file-manager service"
+            );
+
+            let normal_settings = roots.temp.config.join("olo/diskbackup.json");
+            std::fs::create_dir_all(normal_settings.parent().unwrap()).unwrap();
+            std::fs::write(normal_settings, r#"{"enabled":true,"target":{"kind":"folder","path":"/mnt/disk-a"}}"#).unwrap();
+            let settings = diskbackup::Settings { enabled: true, target: diskbackup::Target::Folder { path: "/mnt/disk-b".into() }, key_in_passwords: true, ..Default::default() };
+            settings.save().unwrap();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+            let state = diskbackup::State { pid: 4242, last_ok: Some(now - 60), ..Default::default() };
+            std::fs::create_dir_all(roots.fs.join("proc").join(state.pid.to_string())).unwrap();
+            state.save().unwrap();
+            let mut report = Report::default();
+            diskbackup(&roots, &mut report);
+            let backup = report.fine.iter().find(|f| f.title == "Your files are backed up").expect("DiskBackup should report its recent backup");
+            assert!(backup.detail.contains("/mnt/disk-b"), "{}", backup.detail);
+            return;
+        }
+
+        let scratch = crate::test_dir::new("doctor-runtime-");
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "checks::tests::doctor_reads_session_and_protocol_paths_with_a_relative_runtime_dir"])
+            .current_dir(scratch.path())
+            .env(CHILD, scratch.path())
+            .env("XDG_RUNTIME_DIR", RUNTIME)
+            .env("XDG_CONFIG_HOME", scratch.path())
+            .env("XDG_DATA_HOME", scratch.path().join("data"))
+            .env("OLO_PHONE_DIR", scratch.path().join("phone"))
+            .env("OLO_DISKBACKUP_DIR", scratch.path().join("diskbackup"))
+            .env("TMPDIR", scratch.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", BUS)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     }
 
     /// Realtime: without the account's leave, Allow Realtime (the account
@@ -7869,10 +7955,10 @@ mod tests {
             std::fs::create_dir_all(backend.parent().unwrap()).unwrap();
             std::fs::write(backend, "").unwrap();
             roots.phone = true;
-            roots.temp.runtime = fs.join("run/user/1000");
-            std::fs::create_dir_all(&roots.temp.runtime).unwrap();
+            roots.temp.phone_state_file = fs.join("run/user/1000/olo-phone.json");
+            std::fs::create_dir_all(roots.temp.phone_state_file.parent().unwrap()).unwrap();
             let state = olo_protocol::phone::PhoneState { pid: 900, trouble: "sam (E42)".into(), ..Default::default() };
-            std::fs::write(roots.temp.runtime.join("olo-phone.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+            std::fs::write(&roots.temp.phone_state_file, serde_json::to_vec(&state).unwrap()).unwrap();
             let mut r = Report::default();
             phone(&roots, &mut r);
             phone_link(&roots, &mut r);
@@ -8454,12 +8540,14 @@ mod tests {
     fn diskbackup_checks() {
         let (fs, mut roots) = machine("diskbackup");
         roots.temp.config = fs.join("home/me/.config");
-        roots.temp.runtime = fs.join("run/user/1000");
+        let settings = roots.temp.config.join("olo/diskbackup.json");
+        roots.temp.diskbackup_settings_file = settings.clone();
+        let state = fs.join("run/user/1000/olo-diskbackup.json");
+        roots.temp.diskbackup_state_file = state.clone();
         let w = |p: &Path, c: &str| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, c).unwrap();
         };
-        let (settings, state) = (roots.temp.config.join("olo/diskbackup.json"), roots.temp.runtime.join("olo-diskbackup.json"));
         let ids = |r: &Report| -> Vec<String> { r.findings.iter().chain(&r.ignored).filter(|f| f.id.starts_with("diskbackup:")).map(|f| f.id.clone()).collect() };
         assert_eq!(ids(&scan(&roots)), ["diskbackup:not-set-up"]);
         assert!(scan(&roots).find("diskbackup:not-set-up").unwrap().fix.is_none());
@@ -8937,7 +9025,13 @@ WantedBy=multi-user.target
     fn finds_what_is_wrong_and_what_is_fine() {
         let (fs, mut roots) = machine("wrong");
         // Programs' temporary files in memory too.
-        roots.temp = TempFiles { tmp_in_memory: true, config: fs.join("home/me/.config"), data: fs.join("home/me/.local/share"), ..TempFiles::default() };
+        roots.temp = TempFiles {
+            tmp_in_memory: true,
+            config: fs.join("home/me/.config"),
+            data: fs.join("home/me/.local/share"),
+            diskbackup_settings_file: fs.join("home/me/.config/olo/diskbackup.json"),
+            ..TempFiles::default()
+        };
         // (The account may make threads realtime: the voice services'
         // aren't, started before.)
         let limits = fs.join("proc/self/limits");
@@ -9100,8 +9194,8 @@ WantedBy=multi-user.target
     #[test]
     fn a_paired_phone_needs_the_service_and_its_profiles() {
         let (fs, mut roots) = machine("phone-link");
-        roots.temp.runtime = fs.join("run/user/1000");
-        std::fs::create_dir_all(&roots.temp.runtime).unwrap();
+        roots.temp.phone_state_file = fs.join("run/user/1000/olo-phone.json");
+        std::fs::create_dir_all(roots.temp.phone_state_file.parent().unwrap()).unwrap();
         let found = |roots: &Roots| scan(roots).findings.into_iter().filter(|f| f.id.starts_with("phone-")).map(|f| f.id).collect::<Vec<_>>();
         let state = |pid: u32, profiles: bool| {
             let s = olo_protocol::phone::PhoneState {
@@ -9111,7 +9205,7 @@ WantedBy=multi-user.target
                 trouble: if profiles { String::new() } else { "Another program has the phone’s message profiles.".into() },
                 ..Default::default()
             };
-            std::fs::write(roots.temp.runtime.join("olo-phone.json"), serde_json::to_string(&s).unwrap()).unwrap();
+            std::fs::write(&roots.temp.phone_state_file, serde_json::to_string(&s).unwrap()).unwrap();
         };
         assert!(found(&roots).is_empty(), "no phone paired: nothing said");
         roots.phone = true;
@@ -9140,7 +9234,7 @@ WantedBy=multi-user.target
                 trouble: "Bluetooth couldn’t open the phone’s messages (br-connection-busy).".into(),
                 ..Default::default()
             };
-            std::fs::write(roots.temp.runtime.join("olo-phone.json"), serde_json::to_string(&s).unwrap()).unwrap();
+            std::fs::write(&roots.temp.phone_state_file, serde_json::to_string(&s).unwrap()).unwrap();
             roots.phone_connected = connected;
             scan(&roots).findings.into_iter().find(|f| f.id == "phone-messages")
         };
@@ -10775,8 +10869,7 @@ WantedBy=multi-user.target
                     session_env: None,
                     config: PathBuf::from("/home/me/.config"),
                     data: PathBuf::from("/home/me/.local/share"),
-                    runtime: PathBuf::new(),
-                    cache: PathBuf::new(),
+                    ..TempFiles::default()
                 },
                 pool_port: POOL_PORT,
                 kernels_bbr: None,

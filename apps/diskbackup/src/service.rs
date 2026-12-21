@@ -217,8 +217,8 @@ fn to_repair() -> Vec<Id> {
 }
 
 fn kept_path() -> std::path::PathBuf {
-    match std::env::var_os("OLO_DISKBACKUP_DIR") {
-        Some(d) => std::path::PathBuf::from(d).join("diskbackup-kept.json"),
+    match olo_protocol::diskbackup::directory_override() {
+        Some(d) => d.join("diskbackup-kept.json"),
         None => olo_xdg::state_dir().join("diskbackup.json"),
     }
 }
@@ -1403,7 +1403,45 @@ fn listen(tx: mpsc::Sender<Event>, cancel: Arc<AtomicBool>) {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        env,
+        ffi::OsStr,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+
     use olo_protocol::diskbackup::{Settings, Target};
+
+    #[test]
+    fn kept_backup_state_requires_an_absolute_override() {
+        const CHILD: &str = "OLO_TEST_DISKBACKUP_KEPT_CHILD";
+        const EXPECTED: &str = "OLO_TEST_DISKBACKUP_KEPT_PATH";
+        if env::var_os(CHILD).as_deref() == Some(OsStr::new("1")) {
+            assert_eq!(super::kept_path(), PathBuf::from(env::var_os(EXPECTED).unwrap()));
+            return;
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let state = scratch.path().join("state");
+        let fallback = state.join("olo/diskbackup.json");
+        let isolated = scratch.path().join("service");
+        let isolated_kept = isolated.join("diskbackup-kept.json");
+        for (override_dir, expected) in [(Some(Path::new("relative-service")), &fallback), (Some(Path::new("")), &fallback), (None, &fallback), (Some(isolated.as_path()), &isolated_kept)] {
+            let mut child = Command::new(env::current_exe().unwrap());
+            child
+                .args(["--exact", "service::tests::kept_backup_state_requires_an_absolute_override"])
+                .current_dir(scratch.path())
+                .env(CHILD, "1")
+                .env(EXPECTED, expected)
+                .env("XDG_STATE_HOME", &state)
+                .env_remove("OLO_DISKBACKUP_DIR");
+            if let Some(path) = override_dir {
+                child.env("OLO_DISKBACKUP_DIR", path);
+            }
+            let output = child.output().unwrap();
+            assert!(output.status.success(), "OLO_DISKBACKUP_DIR={override_dir:?}\n{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+    }
 
     #[test]
     fn only_on_ethernet_waits_for_a_wire() {

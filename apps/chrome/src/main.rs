@@ -162,6 +162,9 @@ impl View for Installer {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
+            // Cancel pressed before the install finished wins: Chrome
+            // isn't started, and the window offers again.
+            Msg::Progress(Progress::Done(_)) if self.cancel.load(Ordering::Relaxed) => self.state = State::Offer,
             Msg::Progress(Progress::Done(chrome)) => match start_chrome(&chrome, &self.args, true) {
                 Ok(()) => olo_kit::quit(),
                 Err(e) => self.state = State::Failed(e.to_string()),
@@ -528,6 +531,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_install_does_not_start_chrome_after_cancel() {
+        let scratch = test_dir::new("chrome-cancelled-");
+        let args = vec![format!("--user-data-dir={}", scratch.path().join("profile").display())];
+        let launcher = scratch.path().join("absent/google-chrome");
+        let mut lint = olo_kit::lint::Lint::new();
+        let nodes = lint.tree_after(
+            &WindowOptions::new("Google Chrome", 460.0, 220.0),
+            move |_| Installer { args: args.clone(), on_computer: None, state: State::Working(Progress::Looking), cancel: Arc::new(AtomicBool::new(false)), focus: FocusHandle::new() },
+            move |installer, cx| {
+                installer.stop();
+                installer.message(Msg::Progress(Progress::Done(launcher)), cx);
+            },
+        );
+        let buttons: Vec<_> = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()).collect();
+        assert_eq!(buttons, olo_kit_base::words::tr_together(["Cancel", "Download"]).1);
+    }
 
     #[test]
     fn a_screens_chrome_disables_the_search_engine_choice_once() {

@@ -103,6 +103,13 @@ pub struct PictureStamp {
     linked_images: Option<[u8; 32]>,
 }
 
+impl PictureStamp {
+    /// The file the picture was read from, as it was then.
+    pub fn file(&self) -> fs::Identity {
+        self.file
+    }
+}
+
 pub enum Update {
     Body(Body),
     Picture(FilePicture),

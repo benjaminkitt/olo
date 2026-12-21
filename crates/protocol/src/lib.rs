@@ -42,6 +42,7 @@ pub mod power_button;
 pub mod power_mode;
 pub mod recording;
 pub mod rescue;
+mod runtime;
 pub mod screen_fill;
 pub mod services;
 pub mod sharing;
@@ -50,7 +51,9 @@ pub mod sound;
 pub mod touchpad;
 pub mod updates;
 pub mod voice;
+pub mod wlproxy;
 pub use notifications::{AppNotifications, CardSize, HistoryView, NoteApp, NoteLook, NoteStyle, NotificationSettings, NotificationState};
+pub use runtime::dir as runtime_dir;
 pub use sharing::SharingState;
 pub use shortcuts::{
     AppPin, AppWorkspace, AutoTiling, Chord, CommandKey, Dir, KeyboardProfile, Keys, LAYOUT_PRESETS, LayoutChoice, MAX_MAINS, MainCountChoice, MainPlaceChoice, ModeChoice, NewWindowPlace, NewWindows,
@@ -5058,7 +5061,16 @@ fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
 
 impl UnixDeadlineStream {
     pub fn connect_until(path: &Path, deadline: Instant) -> io::Result<Self> {
-        Ok(Self { socket: open_until(path, deadline)?, deadline: Some(deadline) })
+        Ok(Self::from_stream_until(open_until(path, deadline)?, deadline))
+    }
+
+    /// Read and write an already connected blocking socket within one deadline.
+    pub fn from_stream_until(socket: UnixStream, deadline: Instant) -> Self {
+        Self { socket, deadline: Some(deadline) }
+    }
+
+    pub fn into_stream(self) -> UnixStream {
+        self.socket
     }
 
     /// Check the deadline after consuming a reply, including buffered bytes.
@@ -5112,15 +5124,13 @@ pub fn launch_activation_token(timeout: std::time::Duration) -> Option<String> {
 /// ([`Request::ActivationToken`]), whatever is in our environment (a
 /// token there may be our opener's own, long spent): None if app_server
 /// doesn't answer within `timeout`.
-pub fn issue_activation_token(timeout: std::time::Duration) -> Option<String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let token = Client::connect().and_then(|mut c| c.request(&Request::ActivationToken));
-        if let Ok(Reply::ActivationToken { token }) = token {
-            let _ = tx.send(token);
-        }
-    });
-    rx.recv_timeout(timeout).ok()
+pub fn issue_activation_token(timeout: Duration) -> Option<String> {
+    let deadline = Instant::now().checked_add(timeout)?;
+    let mut client = Client::connect_until(deadline).ok()?;
+    match client.request(&Request::ActivationToken).ok()? {
+        Reply::ActivationToken { token } => Some(token),
+        _ => None,
+    }
 }
 
 impl Client {
@@ -5137,7 +5147,24 @@ impl Client {
     /// until [`Self::clear_deadline`] is called.
     pub fn connect_until(deadline: Instant) -> Result<Self, ClientError> {
         let path = socket_path().ok_or(ClientError::NoSocket)?;
-        Ok(Self { reader: BufReader::new(UnixDeadlineStream::connect_until(&path, deadline)?) })
+        Self::connect_to_until(&path, deadline)
+    }
+
+    /// Use the same deadline to connect to an explicit socket and exchange requests.
+    pub fn connect_to_until(path: &Path, deadline: Instant) -> Result<Self, ClientError> {
+        Ok(Self { reader: BufReader::new(UnixDeadlineStream::connect_until(path, deadline)?) })
+    }
+
+    /// Continue a bounded request on a socket connected and verified by the caller.
+    pub fn from_connected_until(socket: UnixStream, deadline: Instant) -> io::Result<Self> {
+        time_left(deadline)?;
+        socket.set_nonblocking(false)?;
+        Ok(Self::from_stream(socket, Some(deadline)))
+    }
+
+    /// Start a new request budget on an existing connection.
+    pub fn set_deadline(&mut self, deadline: Instant) {
+        self.reader.get_mut().deadline = Some(deadline);
     }
 
     fn from_stream(socket: UnixStream, deadline: Option<Instant>) -> Self {
@@ -5317,6 +5344,48 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn activation_token_timeout_closes_the_connection() {
+        use std::{
+            os::{fd::AsRawFd, unix::net::UnixListener},
+            process::Command,
+        };
+
+        const TEST_CWD: &str = "OLO_TEST_ACTIVATION_CWD";
+        const IPC: &str = "ipc";
+        if let Some(cwd) = std::env::var_os(TEST_CWD) {
+            assert_eq!(std::env::current_dir().unwrap(), Path::new(&cwd));
+            assert_eq!(socket_path().as_deref(), Some(Path::new(IPC)));
+            let listener = UnixListener::bind(IPC).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut poll = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: the poll descriptor names the live listener.
+                assert_eq!(unsafe { libc::poll(&mut poll, 1, 5_000) }, 1, "waiting for the activation request connection");
+                let (peer, _) = listener.accept().unwrap();
+                peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut peer = BufReader::new(peer);
+                let mut line = String::new();
+                peer.read_line(&mut line).unwrap();
+                assert!(matches!(serde_json::from_str(&line), Ok(Request::ActivationToken)));
+                peer.read(&mut [0])
+            });
+            let token = issue_activation_token(Duration::from_millis(500));
+            assert!(token.is_none());
+            assert_eq!(server.join().unwrap().expect("the timed-out request should close its connection"), 0);
+            return;
+        }
+
+        let scratch = crate::test_dir::new("act-");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::activation_token_timeout_closes_the_connection"])
+            .current_dir(scratch.path())
+            .env(TEST_CWD, scratch.path())
+            .env(SOCKET_ENV, IPC)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    }
 
     #[test]
     fn a_handshake_write_times_out_if_the_server_stops_reading() {

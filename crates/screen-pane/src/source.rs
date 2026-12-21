@@ -413,16 +413,36 @@ pub enum LiveStatus {
 
 /// Events emitted from a live screen stream worker to [`crate::ScreenPane`].
 pub enum LiveEvent {
-    /// Zero-copy GPU dmabuf frame (local screens when compositor supports it).
-    Dmabuf(ExternalBuffer),
-    /// Decoded RGBA frame (local fallback or remote tile stream).
+    /// A local capture result scoped to the visible interval that produced it.
+    Capture { generation: CaptureGeneration, event: CaptureEvent },
+    /// Decoded RGBA frame from a stream.
     Rgba(Arc<Shot>),
     /// Connection state or host status line change.
     Status(LiveStatus),
     /// Asynchronous control state update from the host (e.g. control refused
     /// because another viewer holds it, or released on stream disconnect).
     Control { held: bool, reason: Option<String> },
-    /// Stream failure message.
+    /// Failure that applies to the whole watch.
+    Failed(String),
+}
+
+/// Each visible interval has a fresh generation that is cancelled on pause.
+#[derive(Clone, Default)]
+pub struct CaptureGeneration(pub(crate) Arc<AtomicBool>);
+
+impl CaptureGeneration {
+    pub(crate) fn is_current(&self) -> bool {
+        !self.0.load(AtomicOrdering::Acquire)
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, AtomicOrdering::Release);
+    }
+}
+
+pub enum CaptureEvent {
+    Dmabuf(ExternalBuffer),
+    Rgba(Arc<Shot>),
     Failed(String),
 }
 
@@ -433,6 +453,10 @@ pub trait LiveHandle: Send {
     /// Pause or resume live frame capture/delivery without closing the stream
     /// (e.g. while another tab is shown or the window is hidden).
     fn set_paused(&mut self, _paused: bool) {}
+    /// Whether a failed start can be tried again when Live becomes visible.
+    fn reopen_on_resume(&self) -> bool {
+        false
+    }
 }
 
 /// Events emitted from a history follower worker to the History tab.
@@ -575,6 +599,11 @@ pub trait ScreenSource: Send + Sync {
         false
     }
 
+    /// The local backend whose filesystem work the pane runs on a worker.
+    fn local_control_source(&self) -> Option<&crate::LocalScreenSource> {
+        None
+    }
+
     /// Inform the screen's host whether the person currently holds Take Control
     /// (agents pause their own actions while `true`).
     fn set_controlled(&self, on: bool) -> Result<(), String>;
@@ -594,6 +623,11 @@ pub trait ScreenSource: Send + Sync {
     /// worker has dropped its `.control` lease.
     fn release_control_and_wait(&self, final_events: Vec<SyntheticEvent>) -> Result<(), String> {
         self.release_control(final_events)
+    }
+
+    /// Release control for the local launch captured before a Stop confirmation.
+    fn release_control_for_launch(&self, _launch: crate::screens::LaunchIdentity, _final_events: Vec<SyntheticEvent>) -> Result<(), String> {
+        Err("this screen backend doesn't support guarded local control release".into())
     }
 
     /// Enqueue synthetic pointer/keyboard/scroll events for delivery in order.
@@ -662,6 +696,10 @@ pub trait ScreenSource: Send + Sync {
         self.info().started_ms.map(|ms| ms / 1000)
     }
 
+    fn launch_identity(&self) -> Option<crate::screens::LaunchIdentity> {
+        None
+    }
+
     /// Start this screen if stopped, returning its updated [`ScreenInfo`].
     fn start(&self) -> Result<ScreenInfo, String>;
 
@@ -693,6 +731,11 @@ pub trait ScreenSource: Send + Sync {
             return Err("this screen backend doesn't support guarded stop with last-used check".into());
         }
         self.stop_if_generation(expected_started)
+    }
+
+    /// Stop the exact local launch captured before confirmation.
+    fn stop_if_launch(&self, _launch: crate::screens::LaunchIdentity, _expected_last_used: Option<u64>) -> Result<(), String> {
+        Err("this screen backend doesn't support guarded local stop".into())
     }
 
     /// Clear this screen's recorded actions and frames.
@@ -733,9 +776,9 @@ pub trait ScreenSource: Send + Sync {
     }
 
     /// Move all movable windows to the person's display and return the move and
-    /// placement report. `expected_started` identifies the session chosen by the
+    /// placement report. `expected_launch` identifies the session chosen by the
     /// caller. `to` names the workspace and output, or is `None` for the active workspace.
-    fn give_windows(&self, _expected_started: Option<u64>, _to: Option<(u32, String)>) -> Result<crate::moving::Outcome, String> {
+    fn give_windows(&self, _expected_launch: Option<crate::screens::LaunchIdentity>, _to: Option<(u32, String)>) -> Result<crate::moving::Outcome, String> {
         Err("moving windows isn't supported for this screen".into())
     }
 

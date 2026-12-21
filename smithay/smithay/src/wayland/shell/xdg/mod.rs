@@ -1579,6 +1579,15 @@ impl ToplevelSurface {
         })
     }
 
+    /// (Olo) Whether the client has an xdg-decoration object for this
+    /// toplevel now. One it destroyed is gone (the client draws its own
+    /// decorations after that), and a null buffer doesn't take it away.
+    pub fn has_decoration(&self) -> bool {
+        self.shell_surface
+            .data::<XdgShellSurfaceUserData>()
+            .is_some_and(|data| data.decoration.lock().unwrap().is_some())
+    }
+
     /// Handles the role specific commit error checking
     ///
     /// This should be called when the underlying WlSurface

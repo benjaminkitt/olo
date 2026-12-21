@@ -465,6 +465,27 @@ impl Chosen {
     }
 }
 
+/// Whether `entry` starts its application through Olo's Chrome launcher.
+fn runs_olo_chrome(entry: &DesktopEntry) -> bool {
+    entry.exec_words().first().and_then(|program| std::path::Path::new(program).file_name()).is_some_and(|name| name == "olo-chrome")
+}
+
+/// The program `entry` runs, when its command is that program alone.
+/// The codes for files and addresses, the ones no longer used and `%i`
+/// without an icon add no word when it starts with nothing to open.
+/// Anything else after the program is an argument: `%c`, `%k`, `%i` with
+/// an icon, and `%%`, which is a percent sign.
+fn lone_program(entry: &DesktopEntry) -> Option<PathBuf> {
+    let mut words = entry.exec_words().into_iter();
+    let program = words.next()?.replace("%%", "%");
+    let adds_nothing = |word: &str| matches!(word, "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m") || (word == "%i" && entry.icon.is_none());
+    if !words.all(|word| adds_nothing(&word)) {
+        return None;
+    }
+    let path = std::path::Path::new(&program);
+    if path.is_absolute() { path.is_file().then(|| path.to_owned()) } else { olo_xdg::find_program(&program) }
+}
+
 /// Before an application chosen from the menu with no window on the
 /// person's displays starts: whether its program is on an agent screen,
 /// taken there whole, where every window it opens opens, whoever asks.
@@ -477,9 +498,7 @@ fn launch_unless_on_a_screen(what: Chosen) {
     // activation token, even if the running browser is on a screen.
     let routed = match &what {
         Chosen::Ours { bin, .. } => *bin == "olo-chrome",
-        Chosen::Entry(entry) => {
-            entry.command().and_then(|command| command.split_whitespace().next().and_then(|path| std::path::Path::new(path).file_name()).map(|name| name == "olo-chrome")) == Some(true)
-        }
+        Chosen::Entry(entry) => runs_olo_chrome(entry),
     };
     if routed {
         what.another("google-chrome");
@@ -1041,13 +1060,7 @@ impl Deskbar {
     fn program(&mut self, key: &str) -> Option<PathBuf> {
         match self.handler(key)? {
             Handler::Ours(bin) => olo_xdg::find_program(bin),
-            Handler::Entry(e) => {
-                let command = e.command()?;
-                let mut words = command.split_whitespace();
-                let (program, None) = (words.next()?, words.next()) else { return None };
-                let path = std::path::Path::new(program);
-                if path.is_absolute() { path.is_file().then(|| path.to_owned()) } else { olo_xdg::find_program(program) }
-            }
+            Handler::Entry(e) => lone_program(&e),
         }
     }
 
@@ -6948,6 +6961,61 @@ mod tests {
 
     fn entry(id: &str, name: &str, exec: &str) -> DesktopEntry {
         DesktopEntry { id: id.into(), name: name.into(), exec: Some(exec.into()), categories: vec!["System".into()], ..Default::default() }
+    }
+
+    #[test]
+    fn a_quoted_exec_still_names_olo_chrome() {
+        assert!(runs_olo_chrome(&entry("google-chrome", "Google Chrome", "\"/opt/Olo Tools/olo-chrome\" %U")));
+        assert!(runs_olo_chrome(&entry("google-chrome", "Google Chrome", "/opt/olo/olo-chrome %U")));
+        assert!(!runs_olo_chrome(&entry("other", "Other", "\"/opt/Olo Tools/other\" /opt/olo/olo-chrome")));
+    }
+
+    /// A scratch folder for programs, named through a descriptor held on
+    /// it. That name has no space, percent sign or byte outside ASCII,
+    /// wherever `TMPDIR` is.
+    fn programs() -> (tempfile::TempDir, std::fs::File, PathBuf) {
+        let dir = test_dir::new("deskbar-programs");
+        let held = std::fs::File::open(dir.path()).unwrap();
+        let base = PathBuf::from(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&held)));
+        (dir, held, base)
+    }
+
+    /// An empty file `leaf` under `base`, and its path as an `Exec` line
+    /// writes it in quotes.
+    fn program_at(base: &std::path::Path, leaf: &str) -> (PathBuf, String) {
+        let program = base.join(leaf);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, b"").unwrap();
+        let quoted = format!("\"{}\"", program.to_str().unwrap().replace('%', "%%"));
+        (program, quoted)
+    }
+
+    #[test]
+    fn a_quoted_program_is_the_one_dragged_out_of_its_team() {
+        let (_dir, _held, base) = programs();
+        let (program, quoted) = program_at(&base, "quoted program/olo-chrome");
+        assert_eq!(lone_program(&entry("google-chrome", "Google Chrome", &format!("{quoted} %U"))), Some(program));
+        assert_eq!(lone_program(&entry("google-chrome", "Google Chrome", &format!("{quoted} --incognito"))), None);
+    }
+
+    #[test]
+    fn a_doubled_percent_is_a_percent_sign_not_a_field_code() {
+        let (_dir, _held, base) = programs();
+        let (program, quoted) = program_at(&base, "100%-tool");
+        for exec in [quoted.trim_matches('"').to_owned(), quoted] {
+            assert_eq!(lone_program(&entry("tool", "Tool", &format!("{exec} %F"))), Some(program.clone()), "{exec}");
+            assert_eq!(lone_program(&entry("tool", "Tool", &format!("{exec} %%"))), None, "{exec}");
+        }
+    }
+
+    #[test]
+    fn a_code_that_becomes_an_argument_is_not_a_lone_program() {
+        let (_dir, _held, base) = programs();
+        let (program, quoted) = program_at(&base, "with space/tool");
+        let tool = |code: &str, icon: Option<&str>| DesktopEntry { icon: icon.map(Into::into), ..entry("tool", "Tool", &format!("{quoted} {code}")) };
+        let kept: Vec<_> = [("%k", None), ("%c", None), ("%i", Some("tool"))].into_iter().filter(|(code, icon)| lone_program(&tool(code, *icon)).is_some()).collect();
+        assert!(kept.is_empty(), "taken as a program alone: {kept:?}");
+        assert_eq!(lone_program(&tool("%i", None)), Some(program));
     }
 
     fn installed(entries: Vec<DesktopEntry>) -> Installed {

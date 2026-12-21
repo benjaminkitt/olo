@@ -17,7 +17,7 @@
 //! - [`Entry::put_in_place`], the document's own file as it was read
 //!   (Markdown, plain text, code): the move, with no check, as before.
 //!
-//! What StyledEdit may do to a name: it removes only names it made for
+//! What a save may do to a name: it removes only names it made for
 //! itself (its draft and its spare name: hidden, and chosen at random,
 //! so no other program picks the same one, though any can find it in
 //! the folder once it is there), and never removes, empties or writes
@@ -36,17 +36,20 @@
 //! it would, or lets another program act before a step.
 
 use std::{
-    ffi::{CString, OsStr, OsString},
+    ffi::{CStr, CString, OsStr, OsString},
     fs::File,
     io,
     os::{
         fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd},
-        unix::ffi::{OsStrExt as _, OsStringExt as _},
+        unix::{
+            ffi::{OsStrExt as _, OsStringExt as _},
+            fs::MetadataExt as _,
+        },
     },
     path::{Path, PathBuf},
 };
 
-use olo_kit::files::{self, Identity};
+use crate::files::{self, Identity};
 
 /// How a move treats the name it moves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,17 +86,55 @@ pub trait Calls {
     /// A second name, `to`, for the file named `from`: never replaces.
     fn link(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr) -> io::Result<()>;
     fn unlink(&self, dir: BorrowedFd, name: &OsStr) -> io::Result<()>;
-    /// The folder synced, once, so the names a save made last.
+    /// The folder synced, once, so the names a save made last; or a
+    /// draft whose mode changed after it was sealed, so its mode does.
     fn fsync(&self, dir: BorrowedFd) -> io::Result<()> {
         // SAFETY: an open folder.
         done(unsafe { libc::fsync(dir.as_raw_fd()) })
     }
     /// Before `step` of a road.
     fn before(&self, _step: Step) {}
+    /// A draft given `mode`, the permissions of the file it replaces.
+    fn chmod(&self, file: &File, mode: u32) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(mode))
+    }
 }
 
 /// The system's calls.
 pub struct System;
+
+/// How many times a road follows a mode that changed while it synced the
+/// last one it gave its draft, before it refuses the put.
+const MODE_SYNCS: usize = 3;
+
+/// A folder opened by its path: to be read (`O_RDONLY`), so a save can
+/// sync it, or, where reading it is refused (EACCES: a folder that can be
+/// written and searched but not listed), only to find names in
+/// (`O_PATH`), which can't be synced. `O_PATH` asked for is given as it
+/// is. Says whether the folder can be synced.
+fn open_folder(path: &CStr, access: libc::c_int) -> io::Result<(OwnedFd, bool)> {
+    let open = |access: libc::c_int| {
+        // SAFETY: a C string, alive for the call.
+        let fd = unsafe { libc::open(path.as_ptr(), access | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor just opened, owned from here.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    };
+    match open(access) {
+        Ok(dir) => Ok((dir, access != libc::O_PATH)),
+        Err(e) if access == libc::O_RDONLY && e.raw_os_error() == Some(libc::EACCES) => Ok((open(libc::O_PATH)?, false)),
+        Err(e) => Err(e),
+    }
+}
+
+/// A plain file's identity, from what `fstatat` said of it.
+#[allow(clippy::unnecessary_cast)]
+fn identity_of(st: &libc::stat) -> Identity {
+    Identity { dev: st.st_dev as u64, ino: st.st_ino as u64, size: st.st_size as u64, written: (st.st_mtime as i64, st.st_mtime_nsec as i64) }
+}
 
 fn c_name(name: &OsStr) -> io::Result<CString> {
     CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
@@ -132,6 +173,11 @@ impl Calls for System {
 /// the way the design gives for it, and the call did nothing.
 fn unsupported(e: &io::Error) -> bool {
     matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
+}
+
+/// The folder `path` is in: `.` for a bare name.
+fn parent_of(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 
 /// Whether a hard link failed because the file system makes none.
@@ -215,7 +261,23 @@ impl From<io::Error> for Refused {
 pub struct Entry {
     dir: OwnedFd,
     folder: PathBuf,
+    /// What the entry was asked for, looked at again as a file is put.
+    asked: Asked,
     name: OsString,
+    /// Whether the folder was opened so it can be synced: not when it
+    /// was opened only to find names in (`O_PATH`).
+    syncable: bool,
+}
+
+/// What an entry was asked for, as the caller spelled it.
+enum Asked {
+    /// A folder, for a new name in it (`leaf`): its path still names the
+    /// folder open.
+    Folder(PathBuf),
+    /// A path (`open`), with the folder its own folder's path named then
+    /// (device, inode): that path still names that folder, and the path
+    /// still leads to the entry's name in the folder open.
+    Path(PathBuf, (u64, u64)),
 }
 
 /// A hidden name, chosen at random (128 bits in it): no other program
@@ -241,20 +303,14 @@ impl Entry {
     /// there late leads.
     pub fn leaf(folder: &Path, name: &OsStr) -> io::Result<Entry> {
         let real = std::fs::canonicalize(folder)?;
-        let c = c_name(real.as_os_str())?;
-        // SAFETY: a C string, alive for the call.
-        let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: a descriptor just opened, owned from here.
-        let dir = unsafe { OwnedFd::from_raw_fd(fd) };
-        Ok(Entry { dir, folder: real, name: name.to_os_string() })
+        let (dir, syncable) = open_folder(&c_name(real.as_os_str())?, libc::O_RDONLY)?;
+        Ok(Entry { dir, folder: real, asked: Asked::Folder(folder.to_path_buf()), name: name.to_os_string(), syncable })
     }
 
     /// `open`, for a read: the folder opened only to find names in
     /// (`O_PATH`), so one that can be searched but not listed serves. An
-    /// entry opened so is never saved through: a save syncs its folder.
+    /// entry opened so can't sync its folder, so it is never saved
+    /// through.
     pub fn open_to_read(path: &Path) -> io::Result<Option<Entry>> {
         Self::open_with(path, libc::O_PATH)
     }
@@ -265,15 +321,10 @@ impl Entry {
             files::Entry::Dangling => return Ok(None),
         };
         let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else { return Err(io::ErrorKind::InvalidInput.into()) };
-        let c = c_name(folder.as_os_str())?;
-        // SAFETY: a C string, alive for the call.
-        let fd = unsafe { libc::open(c.as_ptr(), access | libc::O_DIRECTORY | libc::O_CLOEXEC) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: a descriptor just opened, owned from here.
-        let dir = unsafe { OwnedFd::from_raw_fd(fd) };
-        Ok(Some(Entry { dir, folder: folder.to_path_buf(), name: name.to_os_string() }))
+        let (dir, syncable) = open_folder(&c_name(folder.as_os_str())?, access)?;
+        let spelled = std::fs::metadata(parent_of(path))?;
+        let asked = Asked::Path(path.to_path_buf(), (spelled.dev(), spelled.ino()));
+        Ok(Some(Entry { dir, folder: folder.to_path_buf(), asked, name: name.to_os_string(), syncable }))
     }
 
     /// The real folder.
@@ -294,22 +345,69 @@ impl Entry {
         self.dir.as_fd()
     }
 
-    /// What `name`, in this folder, holds.
-    pub fn look_at(&self, name: &OsStr) -> io::Result<Held> {
+    /// Whether what the entry was asked for still leads here, as a file is
+    /// about to be put in the folder. A folder moved away since the entry
+    /// was opened (and perhaps another made under its path, or a link in
+    /// the path pointed elsewhere) is refused as not found: a file put
+    /// there would be where no one looks for it. A path whose name now
+    /// leads to another file (a link at it pointed elsewhere or removed,
+    /// or another file put there) is refused as changed: the name would no
+    /// longer open the file saved. (A change in the instant between this
+    /// look and the put can't be told.)
+    pub fn in_its_folder(&self) -> Result<(), Refused> {
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open folder and room for the answer.
+        if unsafe { libc::fstat(self.dir.as_raw_fd(), st.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        // SAFETY: fstat answered.
+        let st = unsafe { st.assume_init() };
+        #[allow(clippy::unnecessary_cast)]
+        let open = (st.st_dev as u64, st.st_ino as u64);
+        let named = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino()));
+        let gone = || Refused::failed(io::ErrorKind::NotFound.into());
+        match &self.asked {
+            Asked::Folder(folder) => {
+                if named(folder)? != open {
+                    return Err(gone());
+                }
+            }
+            Asked::Path(path, folder) => {
+                if named(parent_of(path))? != *folder {
+                    return Err(gone());
+                }
+                let changed = || Refused::Changed { kept: None };
+                let files::Entry::At(real) = files::entry(path)? else { return Err(changed()) };
+                let (Some(parent), Some(name)) = (real.parent(), real.file_name()) else { return Err(changed()) };
+                if named(parent)? != open || name != self.name {
+                    return Err(changed());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What `fstatat` says of `name` in this folder, a link there
+    /// followed or not (`flags`); None when nothing is there.
+    fn stat_at(&self, name: &OsStr, flags: libc::c_int) -> io::Result<Option<libc::stat>> {
         let c = c_name(name)?;
         let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: an open folder, a C string and room for the answer.
-        if unsafe { libc::fstatat(self.dir.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        if unsafe { libc::fstatat(self.dir.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), flags) } != 0 {
             let e = io::Error::last_os_error();
-            return if e.kind() == io::ErrorKind::NotFound { Ok(Held::Nothing) } else { Err(e) };
+            return if e.kind() == io::ErrorKind::NotFound { Ok(None) } else { Err(e) };
         }
         // SAFETY: filled by the call that succeeded.
-        let st = unsafe { st.assume_init() };
-        if st.st_mode & libc::S_IFMT != libc::S_IFREG {
-            return Ok(Held::Other);
-        }
-        #[allow(clippy::unnecessary_cast)]
-        Ok(Held::File(Identity { dev: st.st_dev as u64, ino: st.st_ino as u64, size: st.st_size as u64, written: (st.st_mtime as i64, st.st_mtime_nsec as i64) }))
+        Ok(Some(unsafe { st.assume_init() }))
+    }
+
+    /// What `name`, in this folder, holds.
+    pub fn look_at(&self, name: &OsStr) -> io::Result<Held> {
+        Ok(match self.stat_at(name, libc::AT_SYMLINK_NOFOLLOW)? {
+            None => Held::Nothing,
+            Some(st) if st.st_mode & libc::S_IFMT != libc::S_IFREG => Held::Other,
+            Some(st) => Held::File(identity_of(&st)),
+        })
     }
 
     /// What the name holds.
@@ -317,18 +415,21 @@ impl Entry {
         self.look_at(&self.name)
     }
 
-    /// The permissions of the plain file at the name, for the file that
-    /// replaces it.
-    pub fn mode(&self) -> Option<u32> {
-        let c = c_name(&self.name).ok()?;
-        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: an open folder, a C string and room for the answer.
-        if unsafe { libc::fstatat(self.dir.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
-            return None;
-        }
-        // SAFETY: filled by the call that succeeded.
-        let st = unsafe { st.assume_init() };
-        (st.st_mode & libc::S_IFMT == libc::S_IFREG).then_some(st.st_mode & 0o7777)
+    /// The permissions of the plain file at the name, or of the one a link
+    /// there leads to, for the file that replaces it: a file kept from
+    /// others stays so when a save replaces the link itself. (Only read
+    /// through the link: nothing is written through it.) None when
+    /// nothing is there, or it isn't a plain file; an error when it can't
+    /// be looked at, so a save that would lose them fails instead.
+    pub fn mode(&self) -> io::Result<Option<u32>> {
+        Ok(self.stat_at(&self.name, 0)?.filter(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG).map(|st| st.st_mode & 0o7777))
+    }
+
+    /// The permissions of the plain file at the name while it is still
+    /// `read`, the file a save read (no link followed): None when
+    /// nothing is there, or anything else is.
+    fn mode_of(&self, read: &Identity) -> io::Result<Option<u32>> {
+        Ok(self.stat_at(&self.name, libc::AT_SYMLINK_NOFOLLOW)?.filter(|st| st.st_mode & libc::S_IFMT == libc::S_IFREG && identity_of(st) == *read).map(|st| st.st_mode & 0o7777))
     }
 
     /// The plain file at the name, opened to read: no link at the name
@@ -364,6 +465,44 @@ impl Entry {
     /// Whether `name` holds `draft`'s own file, as it was sealed.
     fn holds_draft(&self, name: &OsStr, draft: &Draft<'_>) -> bool {
         matches!(self.look_at(name), Ok(Held::File(id)) if draft.is(&id))
+    }
+
+    /// The draft given the permissions the file at the name has now,
+    /// where its own differ, just before a road puts it over that file:
+    /// the file put there keeps the mode it has at the put, though it was
+    /// made private while the save ran, whatever the draft was sealed
+    /// with. With `read`, only the file the save read gives its mode, so
+    /// another program's file put there meanwhile gives none; without,
+    /// the plain file at the name does, or the one a link there leads
+    /// to. Nothing at the name, or something other than a plain file,
+    /// changes nothing. A mode given is synced, as the seal syncs its
+    /// own, and as that sync can take a while, the folder, the draft and
+    /// the mode are looked at again after it: a mode changed again is
+    /// followed in turn, up to [`MODE_SYNCS`] times, and one that changes
+    /// after every sync refuses the put (EAGAIN). A mode that can't be
+    /// read, set or synced refuses it too. (A change in the instant
+    /// between the last look and the put can't be told.)
+    fn follow_mode(&self, draft: &mut Draft<'_>, read: Option<&Identity>, calls: &dyn Calls) -> Result<(), Refused> {
+        let mut synced = 0;
+        loop {
+            let now = match read {
+                Some(read) => self.mode_of(read),
+                None => self.mode(),
+            };
+            let Some(now) = now.map_err(Refused::failed)? else { return Ok(()) };
+            let own = draft.file.metadata().map_err(Refused::failed)?.mode() & 0o7777;
+            if own == now {
+                return Ok(());
+            }
+            if synced == MODE_SYNCS {
+                return Err(Refused::failed(io::Error::from_raw_os_error(libc::EAGAIN)));
+            }
+            synced += 1;
+            calls.chmod(&draft.file, now).map_err(Refused::failed)?;
+            calls.fsync(draft.file.as_fd()).map_err(Refused::failed)?;
+            self.in_its_folder()?;
+            self.unchanged(draft)?;
+        }
     }
 
     /// The draft still under its hidden name as it was sealed, looked at
@@ -436,6 +575,12 @@ impl Entry {
     /// Linux). A file put under its name whose folder then can't be synced
     /// isn't saved for sure: that save fails, and says why.
     fn sync(&self, calls: &dyn Calls) -> io::Result<()> {
+        // (A folder that can be written and searched but not listed, held
+        // `O_PATH`: no descriptor that can sync it opens without reading
+        // it.)
+        if !self.syncable {
+            return Ok(());
+        }
         loop {
             match calls.fsync(self.fd()) {
                 Ok(()) => return Ok(()),
@@ -460,6 +605,7 @@ impl Entry {
     /// either, refused, and nothing is made under the name.
     pub fn put_new(&self, mut draft: Draft<'_>, calls: &dyn Calls) -> Result<Saved, Refused> {
         calls.before(Step::Put);
+        self.in_its_folder()?;
         self.unchanged(&mut draft)?;
         match calls.rename(self.fd(), &draft.name, &self.name, How::NoReplace) {
             Ok(()) => {
@@ -487,6 +633,52 @@ impl Entry {
         }
     }
 
+    /// Road a over several names in this entry's folder: the draft under
+    /// the first of `names` that is free now, kept between tries, so what
+    /// it holds is written once. The name it went under, or
+    /// [`Refused::Taken`] when every name tried was taken (at most
+    /// [`NAMES_TRIED`]).
+    pub fn put_new_first(&self, mut draft: Draft<'_>, names: impl IntoIterator<Item = OsString>, calls: &dyn Calls) -> Result<OsString, Refused> {
+        // (A file system with no move that refuses a taken name says so
+        // once: the rest go by hard link.)
+        let mut moves = true;
+        for name in names.into_iter().take(NAMES_TRIED) {
+            calls.before(Step::Put);
+            self.in_its_folder()?;
+            self.unchanged(&mut draft)?;
+            if moves {
+                match calls.rename(self.fd(), &draft.name, &name, How::NoReplace) {
+                    Ok(()) => {
+                        draft.settled = true;
+                        self.synced_at(&name, &draft, calls)?;
+                        return Ok(name);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) if unsupported(&e) => moves = false,
+                    Err(e) => return Err(e.into()),
+                }
+                self.unchanged(&mut draft)?;
+            }
+            match calls.link(self.fd(), &draft.name, &name) {
+                Ok(()) => {
+                    draft.remove_extra_name();
+                    self.synced_at(&name, &draft, calls)?;
+                    return Ok(name);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) if no_links(&e) => return Err(Refused::NoSafeNew),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(Refused::Taken)
+    }
+
+    /// The folder synced once `draft` is under `name` of it: a sync that
+    /// fails says which file is there.
+    fn synced_at(&self, name: &OsStr, draft: &Draft<'_>, calls: &dyn Calls) -> Result<(), Refused> {
+        self.sync(calls).map_err(|error| Refused::Failed { error, kept: None, put: draft.sealed.map(|id| (self.folder.join(name), id)) })
+    }
+
     /// Road b: the draft under the name of `asked`, the file the person
     /// was asked about. The two names are exchanged, what came out is
     /// checked to be `asked` and what went in the draft as it was sealed;
@@ -495,12 +687,17 @@ impl Entry {
     /// nothing can tell: that window is the file system's).
     pub fn replace(&self, mut draft: Draft<'_>, asked: &Identity, calls: &dyn Calls) -> Result<Saved, Refused> {
         calls.before(Step::Put);
+        self.in_its_folder()?;
         self.unchanged(&mut draft)?;
+        self.follow_mode(&mut draft, Some(asked), calls)?;
         match calls.rename(self.fd(), &draft.name, &self.name, How::Exchange) {
             Ok(()) => {}
             // (Nothing is under the name now: asked again, as a new name.)
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Refused::Changed { kept: None }),
             Err(e) if unsupported(&e) => {
+                // (The mode first, as its sync can take a while: nothing
+                // that waits comes between the last look and the move.)
+                self.follow_mode(&mut draft, Some(asked), calls)?;
                 self.unchanged(&mut draft)?;
                 if !self.holds(&self.name, asked) {
                     return Err(Refused::Changed { kept: None });
@@ -583,23 +780,26 @@ impl Entry {
         // program has replaced it there too, the original goes under the
         // next free second name a person can see, which is said.
         calls.before(Step::SecondName);
-        match calls.link(self.fd(), &pin.spare, second) {
+        match self.in_its_folder().and_then(|()| calls.link(self.fd(), &pin.spare, second).map_err(Refused::failed)) {
             Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            Err(Refused::Failed { error, .. }) if error.kind() == io::ErrorKind::AlreadyExists => {
                 let (home, kept) = pin.let_go(next, calls);
                 let _ = self.sync(calls);
                 return Err(if home { Refused::SecondTaken } else { Refused::Changed { kept } });
             }
-            Err(e) => {
+            Err(refused) => {
                 let (_, kept) = pin.let_go(next, calls);
                 let _ = self.sync(calls);
-                return Err(Refused::Failed { error: e, kept, put: None });
+                return Err(match refused {
+                    Refused::Failed { error, .. } => Refused::Failed { error, kept, put: None },
+                    _ => Refused::Changed { kept },
+                });
             }
         }
         // 6. The draft and the name exchanged, and what came out and what
         // went in checked.
         calls.before(Step::Put);
-        let refusal = match self.unchanged(&mut draft) {
+        let refusal = match self.in_its_folder().and_then(|()| self.unchanged(&mut draft)).and_then(|()| self.follow_mode(&mut draft, Some(read), calls)) {
             Err(refused) => Some(refused),
             Ok(()) => match calls.rename(self.fd(), &draft.name, &self.name, How::Exchange) {
                 Ok(()) if self.holds(&draft.name, read) && self.holds_draft(&self.name, &draft) => {
@@ -684,7 +884,9 @@ impl Entry {
     /// there, as a Markdown, plain text or code file is saved in place.
     pub fn put_in_place(&self, mut draft: Draft<'_>, calls: &dyn Calls) -> Result<Saved, Refused> {
         calls.before(Step::Put);
+        self.in_its_folder()?;
         self.unchanged(&mut draft)?;
+        self.follow_mode(&mut draft, None, calls)?;
         calls.rename(self.fd(), &draft.name, &self.name, How::Replace)?;
         draft.settled = true;
         self.synced(&draft, calls)?;
@@ -793,13 +995,18 @@ impl Draft<'_> {
     }
 
     /// Done: given `mode` (a replaced file's), once its attributes are
-    /// set, and synced. Which file it is now.
+    /// set, and synced. Which file it is now. A mode that can't be set
+    /// fails it, as the file put in place would not be to others what
+    /// the one it replaces was. (A draft that will be given a mode is
+    /// made `0600`, so it is never more open than that file meanwhile.)
     pub fn seal(&mut self, mode: Option<u32>) -> io::Result<Identity> {
-        use std::os::unix::fs::PermissionsExt as _;
-        if let Some(mode) = mode
-            && let Err(error) = self.file.set_permissions(std::fs::Permissions::from_mode(mode))
-        {
-            tracing::warn!(%error, "StyledEdit could not copy the original file's permissions");
+        self.seal_with(mode, &System)
+    }
+
+    /// [`Draft::seal`], its mode set by `calls`.
+    pub fn seal_with(&mut self, mode: Option<u32>, calls: &dyn Calls) -> io::Result<Identity> {
+        if let Some(mode) = mode {
+            calls.chmod(&self.file, mode)?;
         }
         self.file.sync_all()?;
         let identity = Identity::of(&self.file.metadata()?);
@@ -839,7 +1046,7 @@ pub fn second_names(name: &OsStr) -> impl Iterator<Item = OsString> + use<> {
     };
     (1..).map(move |n: u32| {
         let lossy = stem.to_string_lossy();
-        let words = if n == 1 { olo_kit::tr!("{} (original)", lossy) } else { olo_kit::tr!("{} (original {})", lossy, n) };
+        let words = if n == 1 { crate::tr!("{} (original)", lossy) } else { crate::tr!("{} (original {})", lossy, n) };
         // (The stem's own bytes kept, whatever they are: only the words
         // are new.)
         let mut out = original_bytes(&lossy, &words, &stem);
@@ -909,6 +1116,9 @@ mod tests {
         /// What the folder's syncs answer, in turn (errno), before they
         /// work.
         syncs: RefCell<Vec<i32>>,
+        /// Another program's acts, each while the next sync of a file (a
+        /// draft, not the folder) runs.
+        during_sync: RefCell<Vec<Box<dyn FnOnce()>>>,
     }
 
     type Act = (Step, Box<dyn FnOnce()>);
@@ -940,6 +1150,17 @@ mod tests {
         }
 
         fn fsync(&self, dir: BorrowedFd) -> io::Result<()> {
+            // SAFETY: zeroes are a valid `stat`, filled in by the call.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            // SAFETY: an open descriptor and a `stat` to fill.
+            let file = unsafe { libc::fstat(dir.as_raw_fd(), &mut st) } == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG;
+            let act = {
+                let mut acts = self.during_sync.borrow_mut();
+                (file && !acts.is_empty()).then(|| acts.remove(0))
+            };
+            if let Some(act) = act {
+                act();
+            }
             let mut syncs = self.syncs.borrow_mut();
             match syncs.is_empty() {
                 true => System.fsync(dir),
@@ -989,6 +1210,11 @@ mod tests {
         fn syncs(self, errors: &[i32]) -> Test {
             Test { syncs: RefCell::new(errors.to_vec()), ..self }
         }
+
+        fn during_sync(mut self, f: impl FnOnce() + 'static) -> Test {
+            self.during_sync.get_mut().push(Box::new(f));
+            self
+        }
     }
 
     /// What the folder holds, by name, the save's hidden names among them.
@@ -1032,6 +1258,359 @@ mod tests {
     fn append(at: &Path) {
         use std::io::Write as _;
         std::fs::OpenOptions::new().append(true).open(at).unwrap().write_all(b" and theirs").unwrap();
+    }
+
+    /// A folder moved away while a save ran, and another made under its
+    /// path, gets nothing on any road: each refuses as not found before
+    /// it puts the draft, and the draft goes. Neither folder keeps a name
+    /// of the save's but road c's second name, made before the move, which
+    /// it says it kept. Before, the file went into the folder moved away,
+    /// where no one looks for it.
+    #[test]
+    fn a_folder_moved_away_during_a_save_gets_nothing() {
+        type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
+        let roads: [(&str, bool, Step, Road, &[&str]); 6] = [
+            ("road a", true, Step::Put, |e, d, _, t| e.put_new(d, t), &[]),
+            ("road a, several names", true, Step::Put, |e, d, _, t| e.put_new_first(d, [OsString::from("New 2.txt")], t).map(|_| Saved::Done), &[]),
+            ("road b", false, Step::Put, |e, d, was, t| e.replace(d, was, t), &[]),
+            ("in place", false, Step::Put, |e, d, _, t| e.put_in_place(d, t), &[]),
+            ("road c", false, Step::SecondName, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &[]),
+            ("road c", false, Step::Put, |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &["Notes (original).txt"]),
+        ];
+        for (road, new, step, go, kept) in roads {
+            let scratch = tempfile::tempdir().unwrap();
+            let (out, moved) = (scratch.path().join("out"), scratch.path().join("moved"));
+            std::fs::create_dir(&out).unwrap();
+            std::fs::write(out.join("Notes.txt"), "as read").unwrap();
+            let was = identity(&out.join("Notes.txt"));
+            let entry = if new { Entry::leaf(&out, OsStr::new("New.txt")).unwrap() } else { Entry::open(&out.join("Notes.txt")).unwrap().unwrap() };
+            let mut draft = entry.draft(0o644).unwrap();
+            draft.write(b"mine").unwrap();
+            draft.seal(None).unwrap();
+            let (o, m) = (out.clone(), moved.clone());
+            let test = Test::default().before(step, move || {
+                std::fs::rename(&o, &m).unwrap();
+                std::fs::create_dir(&o).unwrap();
+            });
+            let saved = go(&entry, draft, &was, &test);
+            assert!(matches!(&saved, Err(Refused::Failed { error, .. }) if error.kind() == io::ErrorKind::NotFound), "{road}, before {step:?}: {saved:?}");
+            let mut left: Vec<String> = kept.iter().map(|n| n.to_string()).chain(["Notes.txt".into()]).collect();
+            left.sort();
+            assert_eq!(listed(&moved), left, "{road}, before {step:?}: the save left a name in the folder moved away");
+            assert_eq!(read(&moved.join("Notes.txt")), "as read", "{road}");
+            assert_eq!(listed(&out), Vec::<String>::new(), "{road}, before {step:?}: the folder made under the old path got a name");
+        }
+    }
+
+    /// A path whose link was pointed elsewhere while a save ran gets
+    /// nothing: a link in its folder's path that now names another folder
+    /// is refused as not found, and a link at its name that now leads to
+    /// another file as changed. Both files stay as they were, and no draft
+    /// is left. Before, the save went into the file the path led to when
+    /// it was opened, though the path now opens another.
+    #[test]
+    fn an_opened_entry_refuses_a_path_that_leads_elsewhere_now() {
+        type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
+        let roads: [(&str, Road); 2] = [("in place", |e, d, _, t| e.put_in_place(d, t)), ("road b", |e, d, was, t| e.replace(d, was, t))];
+        for (road, go) in roads {
+            for folder_link in [true, false] {
+                let scratch = tempfile::tempdir().unwrap();
+                let (a, b) = (scratch.path().join("A"), scratch.path().join("B"));
+                for (folder, words) in [(&a, "in A"), (&b, "in B")] {
+                    std::fs::create_dir(folder).unwrap();
+                    std::fs::write(folder.join("Notes.txt"), words).unwrap();
+                }
+                std::fs::write(a.join("Other.txt"), "other").unwrap();
+                // (“album”, a link to A, and the document album/Notes.txt
+                // pointed at B; or “Link.txt”, a link to A/Notes.txt,
+                // pointed at A/Other.txt.)
+                let (link, first, then, path) = if folder_link {
+                    let album = scratch.path().join("album");
+                    (album.clone(), a.clone(), b.clone(), album.join("Notes.txt"))
+                } else {
+                    let link = scratch.path().join("Link.txt");
+                    (link.clone(), a.join("Notes.txt"), a.join("Other.txt"), link)
+                };
+                std::os::unix::fs::symlink(&first, &link).unwrap();
+                let was = identity(&a.join("Notes.txt"));
+                let entry = Entry::open(&path).unwrap().unwrap();
+                let mut draft = entry.draft(0o644).unwrap();
+                draft.write(b"mine").unwrap();
+                draft.seal(None).unwrap();
+                let test = Test::default().before(Step::Put, move || {
+                    std::fs::remove_file(&link).unwrap();
+                    std::os::unix::fs::symlink(&then, &link).unwrap();
+                });
+                let saved = go(&entry, draft, &was, &test);
+                let case = if folder_link { "a folder link pointed elsewhere" } else { "a link at the name pointed elsewhere" };
+                if folder_link {
+                    assert!(matches!(&saved, Err(Refused::Failed { error, .. }) if error.kind() == io::ErrorKind::NotFound), "{road}, {case}: {saved:?}");
+                } else {
+                    assert!(matches!(&saved, Err(Refused::Changed { kept: None })), "{road}, {case}: {saved:?}");
+                }
+                assert_eq!((read(&a.join("Notes.txt")).as_str(), read(&b.join("Notes.txt")).as_str()), ("in A", "in B"), "{road}, {case}: a file was replaced");
+                assert_eq!(listed(&a), ["Notes.txt", "Other.txt"], "{road}, {case}: the draft was left");
+            }
+        }
+    }
+
+    /// A file whose permissions were tightened while a save ran keeps
+    /// them: the file put under its name has the mode it has at the put,
+    /// on every road that puts over a file, and on road b where the file
+    /// system can't exchange names, tightened after the exchange was
+    /// refused. A draft whose mode changed that then can't be synced is
+    /// not put, as its mode might not outlast a crash. Before, the save
+    /// put back the mode it read first, and a file made private was open
+    /// to others again.
+    #[test]
+    fn a_mode_tightened_before_the_put_is_kept() {
+        use std::os::unix::fs::PermissionsExt as _;
+        type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
+        type Setup = fn(PathBuf) -> Test;
+        fn tighten(at: &Path) {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let at_put: Setup = |at| Test::default().before(Step::Put, move || tighten(&at));
+        let roads: [(&str, Road, Setup); 4] = [
+            ("in place", |e, d, _, t| e.put_in_place(d, t), at_put),
+            ("road b", |e, d, was, t| e.replace(d, was, t), at_put),
+            ("road c", |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), at_put),
+            ("road b, no exchange", |e, d, was, t| e.replace(d, was, t), |at| Test { no: vec![How::Exchange], ..Test::default() }.after_move(move || tighten(&at))),
+        ];
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        // (Notes.txt at 0644, and a draft of “mine” sealed with that.)
+        let made = |dir: &Path| {
+            let path = dir.join("Notes.txt");
+            std::fs::write(&path, "as read").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            path
+        };
+        for (road, go, test) in roads {
+            let scratch = tempfile::tempdir().unwrap();
+            let path = made(scratch.path());
+            let was = identity(&path);
+            let entry = Entry::open(&path).unwrap().unwrap();
+            let first = entry.mode().unwrap();
+            assert_eq!(first, Some(0o644), "{road}");
+            let mut draft = entry.draft(0o600).unwrap();
+            draft.write(b"mine").unwrap();
+            draft.seal(first).unwrap();
+            let saved = go(&entry, draft, &was, &test(path.clone()));
+            assert!(saved.is_ok(), "{road}: {saved:?}");
+            assert_eq!(read(&path), "mine", "{road}");
+            assert_eq!(mode(&path), 0o600, "{road}: the save put back the mode it read first");
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let path = made(scratch.path());
+        let entry = Entry::open(&path).unwrap().unwrap();
+        let mut draft = entry.draft(0o600).unwrap();
+        draft.write(b"mine").unwrap();
+        draft.seal(Some(0o644)).unwrap();
+        let unsynced = at_put(path.clone()).syncs(&[libc::EIO]);
+        let saved = entry.put_in_place(draft, &unsynced);
+        assert!(matches!(&saved, Err(Refused::Failed { error, put: None, .. }) if error.raw_os_error() == Some(libc::EIO)), "a draft whose new mode couldn't be synced: {saved:?}");
+        assert_eq!((read(&path).as_str(), mode(&path)), ("as read", 0o600), "a draft whose new mode couldn't be synced was put");
+        assert_eq!(listed(scratch.path()), ["Notes.txt"], "the draft was left");
+    }
+
+    /// A save over a file another program replaced as it ran takes no
+    /// mode from that program's file: where the exchange can't be undone
+    /// and the draft stays under the name, it is as private as the file
+    /// the save read. Before, it took the other file's mode, and was open
+    /// to others.
+    #[test]
+    fn a_late_mode_comes_only_from_the_file_read() {
+        use std::os::unix::fs::PermissionsExt as _;
+        type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
+        // (Road c's look at what the folder can do takes one exchange.)
+        let roads: [(&str, Road, usize); 2] =
+            [("road b", |e, d, was, t| e.replace(d, was, t), 1), ("road c", |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), 2)];
+        for (road, go, exchanges) in roads {
+            let scratch = tempfile::tempdir().unwrap();
+            let path = scratch.path().join("Notes.txt");
+            std::fs::write(&path, "as read").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let was = identity(&path);
+            let entry = Entry::open(&path).unwrap().unwrap();
+            let mut draft = entry.draft(0o600).unwrap();
+            draft.write(b"mine").unwrap();
+            draft.seal(entry.mode().unwrap()).unwrap();
+            let at = path.clone();
+            let stuck = Test { exchanges: Some(Cell::new(exchanges)), ..Test::default() }.before(Step::Put, move || {
+                theirs(&at, "theirs");
+                std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o644)).unwrap();
+            });
+            let saved = go(&entry, draft, &was, &stuck);
+            assert!(matches!(saved, Err(Refused::Unfinished { .. })), "{road}: {saved:?}");
+            assert_eq!(read(&path), "mine", "{road}");
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777, 0o600, "{road}: the draft took the mode of another program's file");
+        }
+    }
+
+    /// A save that gives its draft a late mode syncs it, which can take a
+    /// while, and looks again after that sync: a folder moved aside
+    /// meanwhile gets nothing on any road (road c keeps the original
+    /// under its second name too, as after any refusal once that name is
+    /// made), and on road b where names can't be exchanged, another
+    /// program's file put at the name meanwhile is not replaced. Before,
+    /// the save put the draft into the folder moved and said it was saved
+    /// at the old path, or replaced the other program's file.
+    #[test]
+    fn a_folder_moved_during_a_late_sync_gets_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
+        let tighten = |at: &Path| std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let roads: [(&str, Road, &[&str]); 3] = [
+            ("in place", |e, d, _, t| e.put_in_place(d, t), &["Notes.txt"]),
+            ("road b", |e, d, was, t| e.replace(d, was, t), &["Notes.txt"]),
+            ("road c", |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t), &["Notes (original).txt", "Notes.txt"]),
+        ];
+        // (Notes.txt at 0644, in a folder of its own, and a draft of “mine”
+        // sealed with that.)
+        let made = |scratch: &Path| {
+            let (folder, aside) = (scratch.join("Notes"), scratch.join("Aside"));
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join("Notes.txt");
+            std::fs::write(&path, "as read").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            (folder, aside, path)
+        };
+        for (road, go, left) in roads {
+            let scratch = tempfile::tempdir().unwrap();
+            let (folder, aside, path) = made(scratch.path());
+            let was = identity(&path);
+            let entry = Entry::open(&path).unwrap().unwrap();
+            let mut draft = entry.draft(0o600).unwrap();
+            draft.write(b"mine").unwrap();
+            draft.seal(Some(0o644)).unwrap();
+            let (at, from, to) = (path.clone(), folder.clone(), aside.clone());
+            let moved = Test::default().before(Step::Put, move || tighten(&at)).during_sync(move || std::fs::rename(&from, &to).unwrap());
+            let saved = go(&entry, draft, &was, &moved);
+            assert!(saved.is_err(), "{road}: the save went into the folder moved aside: {saved:?}");
+            assert_eq!(listed(&aside), left, "{road}: the draft was left");
+            for name in left {
+                assert_eq!(read(&aside.join(name)), "as read", "{road}: {name}");
+            }
+            assert!(!folder.exists(), "{road}");
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let (_, _, path) = made(scratch.path());
+        let was = identity(&path);
+        let entry = Entry::open(&path).unwrap().unwrap();
+        let mut draft = entry.draft(0o600).unwrap();
+        draft.write(b"mine").unwrap();
+        draft.seal(Some(0o644)).unwrap();
+        let (at, at_too) = (path.clone(), path.clone());
+        let replaced = Test { no: vec![How::Exchange], ..Test::default() }.after_move(move || tighten(&at)).during_sync(move || theirs(&at_too, "theirs"));
+        let saved = entry.replace(draft, &was, &replaced);
+        assert!(matches!(saved, Err(Refused::Changed { kept: None })), "road b, no exchange: {saved:?}");
+        assert_eq!(read(&path), "theirs", "road b, no exchange: another program's file was replaced");
+        assert_eq!(listed(path.parent().unwrap()), ["Notes.txt"], "road b, no exchange: the draft was left");
+    }
+
+    /// A mode tightened again while the save syncs the mode it gave its
+    /// draft is followed too, on every road: the file put under the name
+    /// has the mode it has at the put. A mode that changes again after
+    /// every sync refuses the put, and the name is left as it was. Before,
+    /// the draft kept the mode read before that sync, and a file its owner
+    /// had just made private went in open to its group.
+    #[test]
+    fn a_mode_tightened_again_during_its_sync_is_kept() {
+        use std::os::unix::fs::PermissionsExt as _;
+        type Road = fn(&Entry, Draft<'_>, &Identity, &Test) -> Result<Saved, Refused>;
+        fn set(at: &Path, mode: u32) {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        // (Notes.txt at 0644, and a draft of “mine” sealed with that.)
+        fn sealed(entry: &Entry) -> Draft<'_> {
+            let mut draft = entry.draft(0o600).unwrap();
+            draft.write(b"mine").unwrap();
+            draft.seal(Some(0o644)).unwrap();
+            draft
+        }
+        let made = |dir: &Path| {
+            let path = dir.join("Notes.txt");
+            std::fs::write(&path, "as read").unwrap();
+            set(&path, 0o644);
+            path
+        };
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let roads: [(&str, Road); 3] = [
+            ("in place", |e, d, _, t| e.put_in_place(d, t)),
+            ("road b", |e, d, was, t| e.replace(d, was, t)),
+            ("road c", |e, d, was, t| e.replace_keeping(d, was, OsStr::new("Notes (original).txt"), &mut std::iter::empty(), t)),
+        ];
+        for (road, go) in roads {
+            let scratch = tempfile::tempdir().unwrap();
+            let path = made(scratch.path());
+            let was = identity(&path);
+            let entry = Entry::open(&path).unwrap().unwrap();
+            let (at, again) = (path.clone(), path.clone());
+            let twice = Test::default().before(Step::Put, move || set(&at, 0o640)).during_sync(move || set(&again, 0o600));
+            let saved = go(&entry, sealed(&entry), &was, &twice);
+            assert!(saved.is_ok(), "{road}: {saved:?}");
+            assert_eq!(read(&path), "mine", "{road}");
+            assert_eq!(mode(&path), 0o600, "{road}: the draft kept the mode read before its sync");
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let path = made(scratch.path());
+        let entry = Entry::open(&path).unwrap().unwrap();
+        let mut moving = Test::default().before(Step::Put, {
+            let at = path.clone();
+            move || set(&at, 0o640)
+        });
+        for to in [0o600, 0o640, 0o600] {
+            let at = path.clone();
+            moving = moving.during_sync(move || set(&at, to));
+        }
+        let saved = entry.put_in_place(sealed(&entry), &moving);
+        assert!(matches!(&saved, Err(Refused::Failed { error, put: None, .. }) if error.raw_os_error() == Some(libc::EAGAIN)), "a mode that changed after every sync: {saved:?}");
+        assert_eq!(read(&path), "as read");
+        assert_eq!(listed(scratch.path()), ["Notes.txt"], "the draft was left");
+    }
+
+    /// A folder its owner can write and search but not list (0300) takes
+    /// a save, of a new file and over a file there. (Its names can't be
+    /// synced: no descriptor that can sync a folder opens without reading
+    /// it.) Before, the folder couldn't be opened, and nothing could be
+    /// saved there.
+    #[test]
+    fn a_folder_that_can_be_written_but_not_listed_takes_a_save() {
+        use std::os::unix::fs::PermissionsExt as _;
+        /// The folder opened again, however the test ends.
+        struct Shut<'a>(&'a Path);
+        impl Drop for Shut<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        // SAFETY: no arguments, and it can't fail.
+        if unsafe { libc::geteuid() } == 0 {
+            eprintln!("not run: root can list any folder");
+            return;
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let shut = scratch.path().join("Shut");
+        std::fs::create_dir(&shut).unwrap();
+        let path = shut.join("Notes.txt");
+        std::fs::write(&path, "as read").unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let _open_after = Shut(&shut);
+        let entry = Entry::leaf(&shut, OsStr::new("New.txt")).expect("a folder that can't be listed couldn't take a new file");
+        let mut draft = entry.draft(0o666).unwrap();
+        draft.write(b"new").unwrap();
+        draft.seal(None).unwrap();
+        let saved = entry.put_new(draft, &System);
+        assert!(saved.is_ok(), "a new file: {saved:?}");
+        assert_eq!(read(&shut.join("New.txt")), "new");
+        let was = identity(&path);
+        let entry = Entry::open(&path).expect("a folder that can't be listed couldn't take a save").unwrap();
+        let mut draft = entry.draft(0o600).unwrap();
+        draft.write(b"mine").unwrap();
+        draft.seal(entry.mode().unwrap()).unwrap();
+        let saved = entry.replace(draft, &was, &System);
+        assert!(saved.is_ok(), "over a file: {saved:?}");
+        assert_eq!(read(&path), "mine");
     }
 
     /// Road a never writes over a file: one made at the name meanwhile

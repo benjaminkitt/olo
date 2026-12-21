@@ -8477,6 +8477,9 @@ No se salió de Mail: no se envió una respuesta (su tarjeta dice por qué).
 Mail didn’t quit: the service couldn’t be told ({}).
 No se salió de Mail: no se pudo avisar al servicio ({}).
 
+Mail quits once the message being sent has gone.
+Se saldrá de Mail cuando se haya enviado el mensaje en curso.
+
 Main display only
 Solo la principal
 
@@ -18416,6 +18419,9 @@ No se pudo guardar la imagen para adjuntarla ({}).
 
 The pin stays as it is, and {} can set a command again.
 El pin se queda como está, y {} puede volver a poner un comando.
+
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+El pin se quitó mientras se guardaba «{}». Para detener el guardado, elige Visualización ▸ Acciones ▸ Dejar de guardar en Pines de agentes.
 
 The place search answered {}.
 La búsqueda de lugares respondió {}.
@@ -35979,6 +35985,18 @@ No se encuentra la carpeta «{}».
 New files can’t be saved in “{}” without the risk of replacing another file.
 No se pueden guardar archivos nuevos en «{}» sin el riesgo de reemplazar otro archivo.
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+«{}» cambió mientras se guardaba, y Viewer no pudo devolver el archivo a ese nombre. Lo que había ahí ahora se llama «{}» y está en la misma carpeta.
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+«{}» cambió mientras se guardaba, y Viewer no pudo devolver el archivo a ese nombre. Lo que había ahí ahora se llama «{}» y está en «{}».
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+«{}» cambió mientras se guardaba, así que tus cambios no se guardaron. Lo que había ahí vuelve a tener ese nombre. Un archivo que quedó del guardado, que puede contener cambios de otro programa, ahora se llama «{}» y está en la misma carpeta.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+«{}» cambió mientras se guardaba, así que tus cambios no se guardaron. Lo que había ahí vuelve a tener ese nombre. Un archivo que quedó del guardado, que puede contener cambios de otro programa, ahora se llama «{}» y está en «{}».
+
 It couldn’t be written ({}).
 No se pudo escribir ({}).
 
@@ -36197,3 +36215,17 @@ other: No se pueden leer {n} imágenes de este documento.
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit no puede saber si «{}» cambió fuera de esta ventana. Guárdalo con otro nombre o reemplázalo.
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer no puede escribir en formato {}, así que esa imagen se guarda junto al original como el PNG mostrado.
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+one: Viewer no puede escribir {n} imagen en su formato original, así que se guarda junto al original como el PNG mostrado.
+other: Viewer no puede escribir {n} imágenes en su formato original, así que se guardan junto a los originales como los PNG mostrados.
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+one: El vídeo editado se exporta junto al original como el MP4 mostrado.
+other: Los {n} vídeos editados se exportan junto a los originales como los MP4 mostrados.
+
+It closes once it’s sent.
+Se cerrará cuando se haya enviado el mensaje.

@@ -562,7 +562,11 @@ enum Msg {
     // kilobyte, and every message would be as large.)
     HostPush(String, u64, Box<ServerPush>),
     Preloaded(String, u64, String, Option<Box<FullSnapshot>>),
-    HostLost(String, u64),
+    /// A host's live connection is gone: the host, the connection, and why, for the log.
+    HostLost(String, u64, String),
+    /// A host's probe after a network change is back: the host, the connection, and
+    /// whether it answered.
+    HostProbed(String, u64, Result<(), String>),
     Connected(String, u64, Result<Box<ConnectedPayload>, String>),
     /// A snapshot read on a connection: applied only while it is still the app's (one read
     /// on the host before, answered after a switch, was laid over the new host's).
@@ -734,6 +738,9 @@ struct FullSnapshot {
     screens: Vec<RemoteScreenInfo>,
     presence: Vec<PresenceEntry>,
     pins: Vec<olo_armada_proto::PinInfo>,
+    /// The host failed to list the project's pins: `pins` is empty, and says nothing of
+    /// which pins there are.
+    pins_failed: bool,
     active_tree: Option<String>,
     /// The daemon's status as of this snapshot (how many agents are live on the host,
     /// its version): none where it didn't say.
@@ -2695,6 +2702,7 @@ impl ArmadaApp {
         self.other_live.clear();
         self.board = snap.board;
         self.jobs = snap.jobs;
+        self.jobs_listed();
         if host_too {
             self.slots = snap.slots;
             self.locks = snap.locks;
@@ -2723,7 +2731,13 @@ impl ArmadaApp {
             self.people.told(self.presence.clone());
             self.people_changed();
         }
-        self.pins_came(snap.pins, cx);
+        // (A listing whose pins the host failed to read shows none, as before, and removes
+        // none: a save's pin may be there still.)
+        if snap.pins_failed {
+            self.pins_replaced(snap.pins, cx);
+        } else {
+            self.pins_came(snap.pins, cx);
+        }
 
         // (The agent shown stays, while it is there; its row is lit where the tree is next
         // drawn, in the order drawn then: `keep_agent_row`. On initial load with Show Stopped
@@ -5650,6 +5664,9 @@ impl View for ArmadaApp {
         }
         self.jobs_pane.output_drawn = false;
         let active_page = if self.is_disconnected() {
+            // (The notice stands in the page's place: Activity's preview, drawn before the
+            // host went, is not on screen.)
+            self.activity.preview.drawn = false;
             self.build_disconnected_alert(cx, rest_w - self.page_insets(), tab_h)
         } else {
             match self.tab {
@@ -6833,6 +6850,7 @@ impl ArmadaApp {
                 self.say(said, false, cx);
                 self.clear_vault_filter(cx);
                 self.selected_vault_items = vec![item.item_id.clone()];
+                self.keep_vault_question();
                 self.vault.items.retain(|i| i.item_id != item.item_id);
                 self.vault.items.push(item);
                 self.vault_changed();
@@ -7116,7 +7134,7 @@ impl ArmadaApp {
                 if self.still_connected_by(&which) {
                     if let Some(id) = self.connected_host_id.clone() {
                         if let Some(n) = self.connections.generation(&id) {
-                            self.lost(&id, n, cx);
+                            self.lost(&id, n, "a test ended its push stream", cx);
                             return;
                         }
                         self.file_managers_reconnecting(&id, cx);
@@ -7124,7 +7142,8 @@ impl ArmadaApp {
                     self.connection_gone(1, None, cx);
                 }
             }
-            Msg::HostLost(id, n) => self.lost(&id, n, cx),
+            Msg::HostLost(id, n, cause) => self.lost(&id, n, &cause, cx),
+            Msg::HostProbed(id, n, answered) => self.probed(&id, n, answered, cx),
             Msg::AutoReconnect(id, n) => self.retry_host(&id, n, cx),
             Msg::NetworkChanged(online) => self.network_changed(online, cx),
             // (Of the connection now: a reply slower than a switch to another host put that
@@ -7808,6 +7827,7 @@ impl ArmadaApp {
                 if self.active_tree.as_deref() == Some(tree_id.as_str()) {
                     if let Some(jobs) = jobs {
                         self.jobs = jobs;
+                        self.jobs_listed();
                     }
                     if let Some(slots) = slots {
                         self.slots = slots;
@@ -7862,11 +7882,24 @@ impl ArmadaApp {
                         }
                     }
                     ConfirmAction::RemoveVaultItems { tree_id, item_ids } => {
+                        // (Asked about the items selected then: with others selected since,
+                        // it removes nothing.)
+                        if !self.vault_selection_is(&item_ids) {
+                            cx.invalidate();
+                            return;
+                        }
                         let said = olo_kit::words::tr("Removed the selected Vault items.");
                         self.run_daemon_action(Request::VaultRemoveMany { tree_id, item_ids }, said, cx);
                     }
                     ConfirmAction::DeleteScreens { targets } => self.screens_delete(targets, cx),
                     ConfirmAction::CancelJobs { jobs } => {
+                        // (Those of them still running or waiting, over the selection asked
+                        // about.)
+                        let jobs = self.jobs_to_cancel(jobs);
+                        if jobs.is_empty() {
+                            cx.invalidate();
+                            return;
+                        }
                         let said = match jobs.as_slice() {
                             [(_, name)] => olo_kit::tr!("Cancelled the job {}.", name),
                             many => olo_kit::words::count(many.len() as u64, "Cancelled 1 job.", "Cancelled {n} jobs."),
@@ -9703,7 +9736,7 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
         .filter(|id| projects::is_shown(&trees, id, makes_projects))
         .or_else(|| projects::shown(&trees, makes_projects).next().map(|t| t.tree_id.clone()));
 
-    let FullSnapshot { agents, board, jobs, vault, pins, .. } = match active_tree.clone() {
+    let FullSnapshot { agents, board, jobs, vault, pins, pins_failed, .. } = match active_tree.clone() {
         Some(tree) => fetch_project_until(conn, tree, asked, deadline, dial)?,
         None => {
             let vault = match call(Request::VaultList { tree_id: String::new(), agent_handle: None, from_shell: false }) {
@@ -9760,7 +9793,27 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
     // Optional requests may be refused by an older host. A deadline reached
     // during one of them still means the listing did not finish.
     transport::remaining(deadline)?;
-    Ok(FullSnapshot { trees, agents, board, jobs, slots, locks, pool, providers, agy_auth, vault, screens, presence, pins, active_tree, status, asked, asked_for: requested_tree, project_only: false })
+    Ok(FullSnapshot {
+        trees,
+        agents,
+        board,
+        jobs,
+        slots,
+        locks,
+        pool,
+        providers,
+        agy_auth,
+        vault,
+        screens,
+        presence,
+        pins,
+        pins_failed,
+        active_tree,
+        status,
+        asked,
+        asked_for: requested_tree,
+        project_only: false,
+    })
 }
 
 /// Project `tree` read from the host, its own parts alone ([`ArmadaApp::refresh_project`]):
@@ -9794,8 +9847,11 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
     let board = match next() { Some(ResponseData::Board(b)) => b, _ => Vec::new() };
     let jobs = match next() { Some(ResponseData::Jobs(j)) => j, _ => Vec::new() };
     let vault = match next() { Some(ResponseData::VaultSnapshot(v)) => v, _ => VaultSnapshot::default() };
-    let pins = match next() { Some(ResponseData::Pins(p)) => p, _ => Vec::new() };
-    Ok(FullSnapshot { agents, board, jobs, vault, pins, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
+    let (pins, pins_failed) = match next() {
+        Some(ResponseData::Pins(p)) => (p, false),
+        _ => (Vec::new(), true),
+    };
+    Ok(FullSnapshot { agents, board, jobs, vault, pins, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
 }
 
 fn agent_priority(state: &AgentState) -> u8 {
@@ -10874,14 +10930,21 @@ mod tree_rows {
     /// The app on a stand-in host whose project `t` is in front, and what the host is asked
     /// from then on: every request answered, none acted on.
     fn app_on_a_host(width: f32, height: f32) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
+        app_on_a_host_with_jobs(width, height, Vec::new())
+    }
+
+    /// As [`app_on_a_host`], with `jobs` the project's: in the window, and listed by the host
+    /// whenever it is asked.
+    fn app_on_a_host_with_jobs(width: f32, height: f32, jobs: Vec<JobRecord>) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
         let dir = crate::test_dir::TestDir::new("questions-test");
         let sock = dir.join("d.sock");
-        let asked = crate::projects::test_host::serve(&sock, |request| {
+        let listed = jobs.clone();
+        let asked = crate::projects::test_host::serve(&sock, move |request| {
             Ok(match request {
                 Request::DaemonStatus => ResponseData::DaemonStatus(ordered_status()),
                 Request::TreeList => ResponseData::Trees(vec![crate::projects::test_host::project("t", "t", 0)]),
                 Request::AgentList { .. } => ResponseData::Agents(Vec::new()),
-                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                Request::JobList { .. } => ResponseData::Jobs(listed.clone()),
                 _ => ResponseData::Ok,
             })
         });
@@ -10894,6 +10957,7 @@ mod tree_rows {
             app.conn = Some(conn);
             app.status = Some(ordered_status());
             app.active_tree = Some("t".into());
+            app.jobs = jobs;
             cx.invalidate();
         });
         (window, asked, dir)
@@ -11113,7 +11177,11 @@ mod tree_rows {
     fn a_question_that_removes_keeps_at_return_and_at_escape() {
         use crate::projects::test_host::{alert_buttons, alert_says, drained, press_key};
         let _lint = olo_kit::lint::Lint::new();
-        let (window, asked, _dir) = app_on_a_host(1060.0, 680.0);
+        // (The job Cancel Job asks about runs on the host: a question about a job that has
+        // ended is put away.)
+        let build: JobRecord =
+            serde_json::from_value(serde_json::json!({ "job_id": "j1", "tree_id": "t", "name": "build", "command": ["make"], "cwd": "/var/tmp", "status": "running", "created_at": 1 })).unwrap();
+        let (window, asked, _dir) = app_on_a_host_with_jobs(1060.0, 680.0, vec![build]);
         let removes = |asked: &mpsc::Receiver<Request>| drained(asked).into_iter().filter(|r| matches!(r, Request::VaultRemove { .. } | Request::DeliveryRemove { .. } | Request::JobCancel { .. } | Request::BoardRemove { .. })).count();
         // (Each question as its page asks it: the tab, the question put, its title, and its
         // buttons as they stand, left to right.)
@@ -17281,6 +17349,122 @@ mod heard_while_listed {
         assert!(comes_saying(&window, "a", "as listed", || ()));
         window.close();
         assert_eq!(rx.recv_timeout(WAIT), Ok(0));
+    }
+
+    /// A network switch is several changes within a few seconds. Each one probed the host
+    /// again while the last probe was still out, so a slow link carried a pile of them.
+    #[test]
+    fn a_burst_of_network_changes_probes_a_host_twice_at_most() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-burst");
+        let sock = dir.join("d.sock");
+        let push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        // Three changes before the first probe is back.
+        let out = ask(&window, |app, cx| {
+            for _ in 0..3 {
+                app.probe_host("box", cx);
+            }
+            app.connections.probes
+        });
+        assert_eq!(out, 1, "a probe was sent while another was out");
+        let hang_guard = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| app.connections.probing("box")) {
+            assert!(std::time::Instant::now() < hang_guard, "the probes never came back");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(ask(&window, |app, _| app.connections.probes), 2, "the changes that came while the first probe was out were not asked about once");
+        assert!(comes_saying(&window, "a", "still here", || push(ServerPush::AgentUpdated(working("a", "still here", 3)))));
+        window.close();
+    }
+
+    /// A probe sent with the network away finds no route. The one that waited behind
+    /// another was sent all the same, failed, and dropped a connection that would have
+    /// gone on once the route was back.
+    #[test]
+    fn a_probe_is_not_sent_while_the_network_is_away() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-away");
+        let sock = dir.join("d.sock");
+        let _push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        let probes = || ask(&window, |app, _| app.connections.probes);
+        let answered = || {
+            let hang_guard = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.connections.probing("box")) {
+                assert!(std::time::Instant::now() < hang_guard, "the probe never came back");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // One probe out, one waiting for it, and the network goes.
+        ask(&window, |app, cx| {
+            app.probe_host("box", cx);
+            app.probe_host("box", cx);
+            app.network_changed(false, cx);
+        });
+        answered();
+        assert_eq!(probes(), 1, "the probe that waited was sent with the network away");
+        ask(&window, |app, cx| app.probe_host("box", cx));
+        assert_eq!(probes(), 1, "a probe was sent with the network away");
+        // Back, the host is asked again.
+        ask(&window, |app, cx| {
+            app.network_changed(true, cx);
+            app.probe_host("box", cx);
+        });
+        assert_eq!(probes(), 2, "the host was not asked once the network was back");
+        answered();
+        window.close();
+    }
+
+    /// A probe out when the network goes fails for want of a route, which says nothing of
+    /// the host: its connection was dropped, though it would have gone on with the route back.
+    #[test]
+    fn a_probe_that_fails_with_the_network_away_keeps_the_host() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-failed-away");
+        let sock = dir.join("d.sock");
+        let _push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        let failed = |online: bool| {
+            ask(&window, move |app, cx| {
+                app.network_changed(online, cx);
+                let generation = app.connections.generation("box").unwrap();
+                app.probed("box", generation, Err("no route".into()), cx);
+                app.connections.unreachable("box")
+            })
+        };
+        assert!(!failed(false), "a probe that failed with the network away lost the host");
+        assert!(failed(true), "a probe that failed with the network there kept the host");
+        window.close();
+    }
+
+    /// A probe out when the network goes can come back failed once the network is back.
+    /// It counted as a failure on the new route: the host was dropped, and the probe that
+    /// waited to ask on that route was never sent.
+    #[test]
+    fn a_probe_from_before_the_network_went_away_says_nothing_of_the_host() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-stale");
+        let sock = dir.join("d.sock");
+        let _push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        let (lost, probes) = ask(&window, |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.probe_host("box", cx);
+            app.network_changed(false, cx);
+            app.network_changed(true, cx);
+            // (What the network's return asks of a far host. It waits behind the probe out.)
+            app.probe_host("box", cx);
+            app.probed("box", generation, Err("no route".into()), cx);
+            (app.connections.unreachable("box"), app.connections.probes)
+        });
+        assert!(!lost, "a probe from before the network went away lost the host");
+        assert_eq!(probes, 2, "the host was not asked on the network that is back");
+        window.close();
     }
 
     /// The network hook is absent in these windows. Six dials fail while the daemon

@@ -3,13 +3,18 @@
 //! compression.
 
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Read},
-    path::Path,
+    os::unix::ffi::OsStrExt,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::{Codec, Control, Entry, EntryKind, Error, Result, safe_path, sink::Sink, stopped_or};
+use crate::{
+    Codec, Control, Entry, EntryKind, Error, Result, safe_path,
+    sink::{LINK_LIMIT, Sink},
+    stopped_or,
+};
 
 pub fn is_cpio(h: &[u8]) -> bool {
     h.starts_with(b"070701") || h.starts_with(b"070702") || h.starts_with(b"070707")
@@ -81,8 +86,8 @@ fn kind_of(mode: u32) -> Option<EntryKind> {
     }
 }
 
-pub fn list(path: &Path, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>> {
-    let mut r = codec.reader(File::open(path)?)?;
+pub fn list(file: File, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>> {
+    let mut r = codec.reader(file)?;
     let mut out = Vec::new();
     while let Some(h) = next(&mut r).map_err(|e| Error::Bad(e.to_string()))? {
         if cancel.load(Ordering::Relaxed) {
@@ -107,9 +112,9 @@ pub fn list(path: &Path, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>
     Ok(out)
 }
 
-pub fn extract(path: &Path, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
-    ctl.total(std::fs::metadata(path)?.len());
-    let mut r = codec.reader(ctl.counted(File::open(path)?))?;
+pub fn extract(file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
+    ctl.total(file.metadata()?.len());
+    let mut r = codec.reader(ctl.counted(file))?;
     while let Some(h) = next(&mut r).map_err(|e| stopped_or(e, ctl))? {
         let name = h.name.trim_start_matches("./").to_owned();
         let rel = safe_path(&name).and_then(|r| sink.map(r));
@@ -126,11 +131,12 @@ pub fn extract(path: &Path, codec: Codec, sink: &mut Sink, ctl: &Control) -> Res
                 sink.file(&rel, &mut data, mode, mtime).map_err(|e| stopped_or(e, ctl))?;
                 skip(&mut r, h.pad)?;
             }
-            (Some(EntryKind::Symlink(_)), Some(rel)) => {
-                let mut t = vec![0u8; h.size.min(4096) as usize];
+            // (A target longer than a link can hold is left out, never cut.)
+            (Some(EntryKind::Symlink(_)), Some(rel)) if h.size <= LINK_LIMIT as u64 => {
+                let mut t = vec![0u8; h.size as usize];
                 r.read_exact(&mut t)?;
-                skip(&mut r, h.size - t.len() as u64 + h.pad)?;
-                sink.symlink(&rel, &String::from_utf8_lossy(&t));
+                skip(&mut r, h.pad)?;
+                sink.symlink(&rel, OsStr::from_bytes(&t));
             }
             _ => skip(&mut r, h.size + h.pad)?,
         }

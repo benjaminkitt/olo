@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use olo_capture::live::Live;
+use olo_capture::live::{FrameError, Live, Waker};
 use olo_kit::{ExternalBuffer, ExternalPlane};
 use olo_protocol::{Client, Event, EventKind, ImageFormat, Reply, Request, SyntheticEvent};
 use olo_screen_codec::{Frame, FrameIndex, OwnedPlayer, olof::SegmentCache};
@@ -37,7 +37,7 @@ use crate::{
     picture::Shot,
     record, replay,
     screens::{self, ControlLock, Screen},
-    source::{HistoryEvent, HistoryHandle, LiveEvent, LiveHandle, PaneCapabilities, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
+    source::{CaptureEvent, CaptureGeneration, HistoryEvent, HistoryHandle, LiveEvent, LiveHandle, PaneCapabilities, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
 };
 
 /// Pictures a second, at most, where frames can't be shown live.
@@ -54,16 +54,11 @@ const FRAMES_EVERY: Duration = Duration::from_secs(1);
 /// screen compositor before timing out cleanly.
 const INPUT_IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const SHOT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
+const LIVE_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bounded wait on `release_control` so final key/button releases land on the
 /// screen before `.control` is unlinked without ever wedging teardown.
 const RELEASE_WAIT: Duration = Duration::from_millis(500);
-/// Per-process sequence giving every local fallback watch its own capture file.
-static CAPTURE_SEQ: AtomicU64 = AtomicU64::new(1);
-
-fn next_capture_path(views: &Path) -> PathBuf {
-    let seq = CAPTURE_SEQ.fetch_add(1, Ordering::Relaxed);
-    views.join(format!("view-{}-{seq}.rgba", std::process::id()))
-}
+static CONTROL_ATTEMPT: AtomicU64 = AtomicU64::new(1);
 
 /// Moves one after another: only the last counts.
 pub(crate) fn run_together(events: &mut Vec<SyntheticEvent>) {
@@ -164,11 +159,11 @@ impl PinnedSession {
     /// Connect to `olo_socket` and verify via `SO_PEERCRED` and `pidfd` that
     /// the peer belongs to this exact pinned session (same UID and in the
     /// pinned session's process tree/group, never a replacement session).
-    fn connect_verified(&self, timeout: Duration) -> Option<Client> {
+    fn connect_verified(&self, deadline: Instant) -> Option<Client> {
         if !self.is_alive() {
             return None;
         }
-        let client = Client::connect_to(&self.olo_socket).ok()?.answers_within(timeout);
+        let client = Client::connect_to_until(&self.olo_socket, deadline).ok()?;
         let sock = client.closer().ok()?;
         let cred = peer_cred(&sock)?;
         if cred.uid != self.uid || !peer_belongs_to_session(cred.pid, self.pid) || !self.is_alive() {
@@ -231,6 +226,7 @@ fn is_retry_safe(events: &[SyntheticEvent]) -> bool {
 }
 
 struct ControlSession {
+    attempt: Option<u64>,
     lock: Option<ControlLock>,
     wayland_display: String,
     input_tx: Sender<LocalInputCmd>,
@@ -241,52 +237,54 @@ struct ControlSession {
 /// `SO_PEERCRED` on every connection so a replacement session can never receive
 /// late events), with bounded socket timeouts, serializing final release events
 /// strictly before dropping `ControlLock`.
-fn spawn_bound_input_worker(name: String, pinned: PinnedSession, timeout: Duration) -> (Sender<LocalInputCmd>, JoinHandle<()>) {
+fn spawn_bound_input_worker(name: String, pinned: PinnedSession, timeout: Duration) -> std::io::Result<(Sender<LocalInputCmd>, JoinHandle<()>)> {
     let (tx, rx) = channel::<LocalInputCmd>();
-    let join = std::thread::Builder::new()
-        .name("screen-input".into())
-        .spawn(move || {
-            let mut client: Option<Client> = None;
-            let mut pending: Option<LocalInputCmd> = None;
-            loop {
-                let cmd = match pending.take() {
-                    Some(c) => c,
-                    None => match rx.recv() {
-                        Ok(c) => c,
-                        Err(_) => break,
-                    },
-                };
-                match cmd {
-                    LocalInputCmd::Events(mut events) => {
-                        while let Ok(next) = rx.try_recv() {
-                            match next {
-                                LocalInputCmd::Events(more) => events.extend(more),
-                                release @ LocalInputCmd::Release { .. } => {
-                                    pending = Some(release);
-                                    break;
-                                }
+    let worker = move || {
+        let mut client: Option<Client> = None;
+        let mut pending: Option<LocalInputCmd> = None;
+        loop {
+            let cmd = match pending.take() {
+                Some(c) => c,
+                None => match rx.recv() {
+                    Ok(c) => c,
+                    Err(_) => break,
+                },
+            };
+            match cmd {
+                LocalInputCmd::Events(mut events) => {
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            LocalInputCmd::Events(more) => events.extend(more),
+                            release @ LocalInputCmd::Release { .. } => {
+                                pending = Some(release);
+                                break;
                             }
                         }
-                        send_input_batch_to(&mut client, &pinned, &name, events, timeout);
                     }
-                    LocalInputCmd::Release { final_events, mut lock, done } => {
-                        if !final_events.is_empty() {
-                            send_input_batch_to(&mut client, &pinned, &name, final_events, timeout);
-                        }
-                        // Drop the exclusive flock only AFTER final release events
-                        // have been delivered to the bound screen session.
-                        if let Some(mut l) = lock.take() {
-                            l.release();
-                        }
-                        *done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                        done.1.notify_all();
-                        break;
+                    send_input_batch_to(&mut client, &pinned, &name, events, timeout);
+                }
+                LocalInputCmd::Release { final_events, mut lock, done } => {
+                    if !final_events.is_empty() {
+                        send_input_batch_to(&mut client, &pinned, &name, final_events, timeout);
                     }
+                    // Drop the exclusive flock only AFTER final release events
+                    // have been delivered to the bound screen session.
+                    if let Some(mut l) = lock.take() {
+                        l.release();
+                    }
+                    *done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    done.1.notify_all();
+                    break;
                 }
             }
-        })
-        .expect("spawn screen-input");
-    (tx, join)
+        }
+    };
+    let builder = std::thread::Builder::new().name("screen-input".into());
+    #[cfg(not(test))]
+    let spawned = builder.spawn(worker);
+    #[cfg(test)]
+    let spawned = tests::spawn_input_for_test(builder, worker);
+    Ok((tx, spawned?))
 }
 
 fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name: &str, mut events: Vec<SyntheticEvent>, timeout: Duration) -> bool {
@@ -295,13 +293,14 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
         return true;
     }
     let max_attempts = if is_retry_safe(&events) { 2 } else { 1 };
+    let deadline = Instant::now() + timeout;
     for _ in 0..max_attempts {
-        if !pinned.is_alive() {
+        if Instant::now() >= deadline || !pinned.is_alive() {
             *client = None;
             return false;
         }
         if client.is_none() {
-            *client = pinned.connect_verified(timeout);
+            *client = pinned.connect_verified(deadline);
             // What this connection presses is its own: the screen's
             // compositor lets go of whatever is still down when the
             // connection ends, however it ends (`Request::OwnInput`: a
@@ -319,9 +318,10 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
             }
         }
         let Some(c) = client.as_mut() else { return false };
+        c.set_deadline(deadline);
         match c.request(&Request::Synthetic { events: events.clone() }) {
             Ok(Reply::Ok) => return true,
-            Ok(Reply::Error { message }) => {
+            Err(olo_protocol::ClientError::Server(message)) => {
                 // Explicit server refusal: never retry.
                 tracing::warn!("input to screen {name} refused: {message}");
                 return false;
@@ -343,22 +343,44 @@ type ReleaseGate = Arc<(Mutex<bool>, Condvar)>;
 /// with zero race window (Neon #3).
 #[derive(Default)]
 struct ControlSlot {
+    acquiring: Option<(u64, SessionBinding)>,
     active: Option<ControlSession>,
     pending_release: Option<ReleaseGate>,
+}
+
+impl ControlSlot {
+    fn can_install(&self, attempt: Option<u64>) -> bool {
+        self.active.is_none() && self.acquiring.map(|(ticket, _)| ticket) == attempt
+    }
 }
 
 /// Local desktop implementation of [`ScreenSource`].
 pub struct LocalScreenSource {
     id: ScreenId,
     info: Mutex<ScreenInfo>,
-    /// Running session's `started` timestamp (seconds since epoch) kept separate
-    /// from `info.started_ms` (which stays `None` on local screens so the header
-    /// derives "up …" from history's start action) so Stop confirms generation.
-    expected_started: Mutex<Option<u64>>,
+    session: Arc<Mutex<SessionBinding>>,
     control: Mutex<ControlSlot>,
+    control_worker: Mutex<()>,
     player: Arc<Mutex<OwnedPlayer>>,
     seg_cache: Arc<Mutex<SegmentCache>>,
     history_following: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SessionBinding {
+    revision: u64,
+    started: Option<u64>,
+    launch: Option<screens::LaunchIdentity>,
+}
+
+impl SessionBinding {
+    fn has_expectation(self) -> bool {
+        self.launch.is_some() || self.started.is_some()
+    }
+
+    fn matches(self, screen: &Screen) -> bool {
+        self.launch.map_or_else(|| self.started.is_none_or(|started| started == screen.started), |launch| screen.launch_identity() == launch)
+    }
 }
 
 impl LocalScreenSource {
@@ -368,8 +390,9 @@ impl LocalScreenSource {
         LocalScreenSource {
             id: info.id.clone(),
             info: Mutex::new(info),
-            expected_started: Mutex::new(None),
+            session: Arc::default(),
             control: Mutex::new(ControlSlot::default()),
+            control_worker: Mutex::new(()),
             player: Arc::new(Mutex::new(OwnedPlayer::new(Vec::new()))),
             seg_cache: Arc::new(Mutex::new(SegmentCache::new())),
             history_following: Arc::new(AtomicBool::new(false)),
@@ -379,7 +402,7 @@ impl LocalScreenSource {
     /// Create a source for a running local screen.
     pub fn from_running(screen: &Screen, title: Option<String>, last_used_ms: Option<u64>) -> LocalScreenSource {
         let src = Self::new(screen_info_for(&screen.name, Some(screen), title, false, last_used_ms));
-        *src.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = Some(screen.started);
+        src.set_launch_identity(Some(screen.launch_identity()));
         src
     }
 
@@ -391,7 +414,18 @@ impl LocalScreenSource {
 
     /// Update the expected running session's `started` generation (seconds).
     pub fn set_session_started(&self, started: Option<u64>) {
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = started;
+        let mut binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if binding.started != started {
+            *binding = SessionBinding { revision: binding.revision.wrapping_add(1), started, launch: None };
+        }
+    }
+
+    pub fn set_launch_identity(&self, launch: Option<screens::LaunchIdentity>) {
+        let started = launch.map(|running| running.started);
+        let mut binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if (binding.started, binding.launch) != (started, launch) {
+            *binding = SessionBinding { revision: binding.revision.wrapping_add(1), started, launch };
+        }
     }
 
     /// Replace the cached metadata snapshot (called by the host when its
@@ -400,12 +434,16 @@ impl LocalScreenSource {
         *self.info.lock().unwrap_or_else(|e| e.into_inner()) = info;
     }
 
-    fn begin_control_session(&self, pinned: PinnedSession, wayland_display: String, lock: ControlLock, timeout: Duration) {
-        let (input_tx, input_join) = spawn_bound_input_worker(self.id.name.clone(), pinned, timeout);
+    fn begin_control_session(&self, pinned: PinnedSession, wayland_display: String, lock: ControlLock, timeout: Duration, attempt: Option<u64>) -> Result<(), String> {
+        let (input_tx, input_join) = spawn_bound_input_worker(self.id.name.clone(), pinned, timeout).map_err(|e| format!("couldn’t start screen input: {e}"))?;
         let mut slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
-        slot.active = Some(ControlSession { lock: Some(lock), wayland_display, input_tx, _input_join: input_join });
-        drop(slot);
+        if !slot.can_install(attempt) {
+            return Err("Take Control was cancelled.".into());
+        }
+        slot.acquiring = None;
+        slot.active = Some(ControlSession { attempt, lock: Some(lock), wayland_display, input_tx, _input_join: input_join });
         self.info.lock().unwrap_or_else(|e| e.into_inner()).controlled = true;
+        Ok(())
     }
 
     /// Wait up to `timeout` on an in-flight release gate, clearing it from
@@ -438,8 +476,27 @@ impl LocalScreenSource {
     /// complete. When `wait == true` (worker-thread Stop / tests), waits up to
     /// `timeout` for the worker to finish unlocking and returns an error on timeout.
     fn finish_control_session_with_timeout(&self, final_events: Vec<SyntheticEvent>, wait: bool, timeout: Duration) -> Result<(), String> {
+        self.finish_control_attempt(final_events, wait, timeout, None, None)
+    }
+
+    fn finish_control_attempt(&self, final_events: Vec<SyntheticEvent>, wait: bool, timeout: Duration, attempt: Option<u64>, launch: Option<screens::LaunchIdentity>) -> Result<(), String> {
         let (session, in_flight) = {
+            let binding = launch.map(|_| self.session.lock().unwrap_or_else(|e| e.into_inner()));
+            if launch.is_some() && binding.as_ref().and_then(|binding| binding.launch) != launch {
+                return Err(replaced_message(&self.id.name));
+            }
             let mut slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(attempt) = attempt {
+                if slot.acquiring.is_some_and(|(ticket, _)| ticket == attempt) {
+                    slot.acquiring = None;
+                }
+                if slot.active.as_ref().is_none_or(|session| session.attempt != Some(attempt)) {
+                    return Ok(());
+                }
+            } else {
+                slot.acquiring = None;
+            }
+            self.info.lock().unwrap_or_else(|e| e.into_inner()).controlled = false;
             if let Some(session) = slot.active.take() {
                 let done = Arc::new((Mutex::new(false), Condvar::new()));
                 slot.pending_release = Some(done.clone());
@@ -450,17 +507,15 @@ impl LocalScreenSource {
                 (None, None)
             }
         };
-        self.info.lock().unwrap_or_else(|e| e.into_inner()).controlled = false;
         let done = if let Some((mut session, done)) = session {
             let lock = session.lock.take();
-            if session.input_tx.send(LocalInputCmd::Release { final_events, lock, done: done.clone() }).is_err() {
-                *done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
-                done.1.notify_all();
-                let mut slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
-                if slot.pending_release.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &done)) {
-                    slot.pending_release = None;
-                }
-                return Ok(());
+            if let Err(error) = session.input_tx.send(LocalInputCmd::Release { final_events, lock, done: done.clone() }) {
+                let finished = done.clone();
+                std::thread::spawn(move || {
+                    drop(error);
+                    *finished.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    finished.1.notify_all();
+                });
             }
             done
         } else if let Some(in_flight) = in_flight {
@@ -486,27 +541,68 @@ impl Drop for LocalScreenSource {
 /// frames shown live, or a picture taken each time it draws something
 /// new, at most [`FPS`] a second.
 struct LocalLiveHandle {
-    stop: Arc<AtomicBool>,
-    /// True while the Live tab is hidden: dmabuf capture stops and picture
-    /// fallback sleeps without capturing until resumed.
-    paused: Arc<AtomicBool>,
-    /// What wakes the live view's worker to end.
-    live: Arc<Mutex<Option<olo_capture::live::Waker>>>,
-    /// The connection the screen's events come on (shut to stop).
-    events: Arc<Mutex<Option<UnixStream>>>,
-    /// Closer for an in-flight fallback `Request::Screenshot` IPC socket.
-    shot_closer: Arc<Mutex<Option<UnixStream>>>,
-    /// Something new to take a picture of.
-    dirty: Arc<(Mutex<bool>, Condvar)>,
+    watch: Arc<LiveWatch>,
+    reopen_on_resume: bool,
 }
 
-impl LocalLiveHandle {
-    fn shutdown(&mut self) {
+#[derive(Default)]
+struct LiveWatch {
+    stop: AtomicBool,
+    /// Publish fallback frames and terminal failures in order.
+    delivery: Mutex<()>,
+    /// True while hidden or stopped.
+    paused: AtomicBool,
+    /// What wakes the live view's worker to end.
+    live: Mutex<Option<olo_capture::live::Waker>>,
+    /// The connection the screen's events come on (shut to stop).
+    events: Mutex<Option<UnixStream>>,
+    /// Closer for an in-flight fallback `Request::Screenshot` IPC socket.
+    shot_closer: Mutex<Option<UnixStream>>,
+    /// Something new to take a picture of.
+    dirty: (Mutex<CaptureWake>, Condvar),
+}
+
+#[derive(Default)]
+struct CaptureWake {
+    dirty: bool,
+    generation: CaptureGeneration,
+}
+
+impl LiveWatch {
+    fn connect(&self, screen: &Screen, generation: &CaptureGeneration) -> Result<Client, String> {
+        let deadline = Instant::now() + SHOT_IPC_TIMEOUT;
+        #[cfg(test)]
+        if let Some(error) = tests::pending_connection(&screen.olo_socket, &generation.0) {
+            return Err(error.to_string());
+        }
+        crate::rex_sock::connect_compositor_cancellable(&screen.olo_socket, deadline, &generation.0)
+            .and_then(|socket| Client::from_connected_until(socket, deadline))
+            .map_err(|e| format!("can't reach screen {}: {e}", screen.name))
+    }
+
+    fn generation(&self) -> CaptureGeneration {
+        self.dirty.0.lock().unwrap_or_else(|e| e.into_inner()).generation.clone()
+    }
+
+    fn install_closer(&self, client: &Client, slot: &Mutex<Option<UnixStream>>, generation: &CaptureGeneration) -> std::io::Result<()> {
+        let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if !generation.is_current() {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "capture paused or stopped"));
+        }
+        *slot = Some(client.closer()?);
+        Ok(())
+    }
+
+    fn shutdown(&self) -> bool {
         // Update `stop` and notify under `dirty.0` so the worker can never miss
         // a wakeup between checking the predicate and entering `wait`.
         {
-            let _g = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-            self.stop.store(true, Ordering::Release);
+            let dirty = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+            if self.stop.swap(true, Ordering::AcqRel) {
+                return false;
+            }
+            self.paused.store(true, Ordering::Release);
+            dirty.generation.cancel();
             self.dirty.1.notify_all();
         }
         if let Some(w) = self.live.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -518,102 +614,294 @@ impl LocalLiveHandle {
         if let Some(s) = self.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
+        true
+    }
+
+    fn fail_closed(&self, message: String, on_event: &(dyn Fn(LiveEvent) + Send + Sync)) {
+        let _delivery = self.delivery.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shutdown() {
+            on_event(LiveEvent::Failed(message));
+        }
+    }
+
+    fn retire(&self, name: &str, on_event: &(dyn Fn(LiveEvent) + Send + Sync)) {
+        self.fail_closed(replaced_message(name), on_event);
+    }
+
+    fn publish(&self, event: CaptureEvent, on_event: &(dyn Fn(LiveEvent) + Send + Sync), generation: &CaptureGeneration) -> bool {
+        let _delivery = self.delivery.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stop.load(Ordering::Acquire) || !generation.is_current() {
+            if let CaptureEvent::Dmabuf(buffer) = event {
+                (buffer.released)(buffer.id);
+            }
+            return false;
+        }
+        on_event(LiveEvent::Capture { generation: generation.clone(), event });
+        true
+    }
+
+    fn report_failure(&self, message: String, on_event: &(dyn Fn(LiveEvent) + Send + Sync), generation: &CaptureGeneration, reported: &mut Option<CaptureGeneration>) {
+        if !reported.as_ref().is_some_and(CaptureGeneration::is_current) && self.publish(CaptureEvent::Failed(message), on_event, generation) {
+            *reported = Some(generation.clone());
+        }
+    }
+
+    fn wait_for_events(&self, delay: Duration, previous: Option<&CaptureGeneration>) -> bool {
+        let dirty = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut dirty, _) = self
+            .dirty
+            .1
+            .wait_timeout_while(dirty, delay, |_| !self.paused.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire) && previous.is_none_or(CaptureGeneration::is_current))
+            .unwrap_or_else(|e| e.into_inner());
+        while self.paused.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire) {
+            dirty = self.dirty.1.wait(dirty).unwrap_or_else(|e| e.into_inner());
+        }
+        !self.stop.load(Ordering::Acquire)
+    }
+
+    fn wait_for_capture(&self, retry: bool) -> Option<CaptureGeneration> {
+        let mut dirty = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                return None;
+            }
+            if self.paused.load(Ordering::Acquire) || (!retry && !dirty.dirty) {
+                dirty = self.dirty.1.wait(dirty).unwrap_or_else(|e| e.into_inner());
+            } else if dirty.dirty {
+                dirty.dirty = false;
+                return Some(dirty.generation.clone());
+            } else {
+                let (next, timeout) = self.dirty.1.wait_timeout(dirty, LIVE_RETRY).unwrap_or_else(|e| e.into_inner());
+                dirty = next;
+                if timeout.timed_out() && !self.paused.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire) {
+                    dirty.dirty = false;
+                    return Some(dirty.generation.clone());
+                }
+            }
+        }
     }
 }
 
 impl LiveHandle for LocalLiveHandle {
     fn stop(&mut self) {
-        self.shutdown();
+        self.watch.shutdown();
+    }
+
+    fn reopen_on_resume(&self) -> bool {
+        self.reopen_on_resume
     }
 
     fn set_paused(&mut self, paused: bool) {
-        let was = self.paused.swap(paused, Ordering::AcqRel);
-        if was == paused {
-            return;
+        let watch = &self.watch;
+        {
+            let mut dirty = watch.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+            if watch.stop.load(Ordering::Acquire) || watch.paused.swap(paused, Ordering::AcqRel) == paused {
+                return;
+            }
+            if paused {
+                dirty.generation.cancel();
+            } else {
+                dirty.generation = CaptureGeneration::default();
+                dirty.dirty = true;
+            }
+            watch.dirty.1.notify_all();
         }
         if paused {
             // Drop any active GPU dmabuf screencopy session while hidden so
             // the compositor does zero capture work until Live is shown again.
-            if let Some(w) = self.live.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if let Some(w) = watch.live.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 w.stop();
             }
-            let _g = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-            self.dirty.1.notify_all();
-        } else {
-            // Capture a fresh frame immediately on resume.
-            mark(&self.dirty);
+            if let Some(events) = watch.events.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = events.shutdown(std::net::Shutdown::Both);
+            }
+            if let Some(shot) = watch.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = shot.shutdown(std::net::Shutdown::Both);
+            }
         }
     }
 }
 
 impl Drop for LocalLiveHandle {
     fn drop(&mut self) {
-        self.shutdown();
+        self.watch.shutdown();
     }
 }
 
-fn mark(dirty: &(Mutex<bool>, Condvar)) {
-    *dirty.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+fn spawn_live_worker(name: &str, worker: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
+    #[cfg(test)]
+    if tests::refuse_live_worker(name) {
+        return Err(std::io::Error::other("fixture refused the live worker"));
+    }
+    std::thread::Builder::new().name(name.into()).spawn(worker)
+}
+
+fn mark(dirty: &(Mutex<CaptureWake>, Condvar)) {
+    dirty.0.lock().unwrap_or_else(|e| e.into_inner()).dirty = true;
     dirty.1.notify_all();
+}
+
+#[derive(Clone)]
+struct WatchedScreen {
+    name: String,
+    session: Arc<Mutex<SessionBinding>>,
+    expected: SessionBinding,
+}
+
+#[derive(Debug)]
+enum WatchError {
+    Unavailable(String),
+    Replaced,
+}
+
+fn replaced_message(name: &str) -> String {
+    format!("screen {name} was replaced by a newer session")
+}
+
+fn unverified_message(name: &str) -> String {
+    format!("the session for screen {name} could not be verified")
+}
+
+impl WatchedScreen {
+    fn new(name: String, session: Arc<Mutex<SessionBinding>>) -> Self {
+        let expected = *session.lock().unwrap_or_else(|e| e.into_inner());
+        Self { name, session, expected }
+    }
+
+    fn resolve(&self) -> Result<Screen, WatchError> {
+        let screen = screens::get(&self.name).map_err(WatchError::Unavailable)?;
+        let mut binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if binding.revision != self.expected.revision || !self.expected.matches(&screen) || !binding.matches(&screen) {
+            return Err(WatchError::Replaced);
+        }
+        if binding.launch.is_none() {
+            binding.started = Some(screen.started);
+            binding.launch = Some(screen.launch_identity());
+        }
+        Ok(screen)
+    }
+
+    fn while_current<T>(&self, capture: impl FnOnce(&Screen) -> Result<T, String>) -> Result<T, WatchError> {
+        let screen = self.resolve()?;
+        let result = capture(&screen).map_err(WatchError::Unavailable)?;
+        self.resolve()?;
+        Ok(result)
+    }
+}
+
+fn connect_wayland(screen: &Screen, deadline: Instant, generation: &CaptureGeneration) -> std::io::Result<UnixStream> {
+    let display = Path::new(&screen.wayland_display);
+    let connect = |path: &Path| crate::rex_sock::connect_compositor_cancellable(path, deadline, &generation.0);
+    if display.is_absolute() {
+        return connect(display);
+    }
+    let runtime = screens::runtime_dir();
+    if !screen.wayland_display.contains('/') {
+        let direct = olo_xdg::legacy::runtime_file(&runtime, &format!("olo-{}-direct", screen.wayland_display));
+        if let Ok(socket) = connect(&direct) {
+            return Ok(socket);
+        }
+    }
+    connect(&runtime.join(display))
+}
+
+#[cfg(not(test))]
+type CaptureAttempt = Live;
+#[cfg(test)]
+use tests::CaptureAttempt;
+
+fn start_live(screen: &WatchedScreen, modifiers: &[u64], watch: &LiveWatch, generation: &CaptureGeneration) -> Result<CaptureAttempt, WatchError> {
+    let deadline = Instant::now() + LIVE_SETUP_TIMEOUT;
+    let waker = Waker::new().map_err(WatchError::Unavailable)?;
+    {
+        let mut slot = watch.live.lock().unwrap_or_else(|e| e.into_inner());
+        if !generation.is_current() {
+            return Err(WatchError::Unavailable("capture paused or stopped".into()));
+        }
+        *slot = Some(waker.clone());
+    }
+    let result = screen.while_current(|screen| {
+        #[cfg(test)]
+        if tests::REFUSE_FIRST_BUFFER.load(Ordering::Acquire) {
+            return Ok(CaptureAttempt::RefusedBuffer(waker));
+        }
+        let socket = connect_wayland(screen, deadline, generation).map_err(|error| format!("can't reach app_server: {error}"))?;
+        let live = Live::start_output(socket, true, modifiers, deadline, waker)?;
+        #[cfg(test)]
+        let live = CaptureAttempt::Real(Box::new(live));
+        Ok(live)
+    });
+    if result.is_err() {
+        *watch.live.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    result
+}
+
+fn fallback_after_frame_error(error: &FrameError, streamed: bool, generation: &CaptureGeneration) -> bool {
+    matches!(error, FrameError::Allocation(_)) && !streamed && generation.is_current()
 }
 
 /// Show screen `name`'s frames live until the watch stops (true), or
 /// false at once if they can't come that way (pictures are taken then).
 /// A view that ends (the screen's app_server restarting) starts again.
-fn stream_live(
-    name: &str,
-    on_event: &(dyn Fn(LiveEvent) + Send + Sync),
-    modifiers: &[u64],
-    stop: &AtomicBool,
-    paused: &AtomicBool,
-    dirty: &(Mutex<bool>, Condvar),
-    slot: &Mutex<Option<olo_capture::live::Waker>>,
-) -> bool {
+fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sync), modifiers: &[u64], watch: &LiveWatch) -> bool {
+    let name = &screen.name;
+    let (stop, slot) = (&watch.stop, &watch.live);
+    #[cfg(not(test))]
     let mut streamed = false;
+    #[cfg(test)]
+    let mut streamed = tests::LIVE_PREVIOUSLY_STREAMED.swap(false, Ordering::AcqRel);
+    let mut reported = None;
     loop {
         if stop.load(Ordering::Acquire) {
             return true;
         }
-        if paused.load(Ordering::Acquire) {
-            let mut d = dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-            while paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
-                d = dirty.1.wait(d).unwrap_or_else(|e| e.into_inner());
-            }
-            if stop.load(Ordering::Acquire) {
+        let generation = watch.generation();
+        if !generation.is_current() {
+            if !watch.wait_for_events(Duration::ZERO, Some(&generation)) {
                 return true;
             }
+            continue;
         }
-        let started = screens::get(name).and_then(|s| Live::start(Some(&s.wayland_display), &olo_capture::Source::Output(None), true, modifiers));
-        let mut live = match started {
+        let mut live = match start_live(screen, modifiers, watch, &generation) {
             Ok(live) => live,
-            Err(e) if !streamed => {
+            Err(WatchError::Replaced) => {
+                watch.retire(name, on_event);
+                return true;
+            }
+            Err(WatchError::Unavailable(_)) if !generation.is_current() => continue,
+            Err(WatchError::Unavailable(e)) if !streamed => {
                 tracing::info!("screen {name}: no live view ({e}); taking pictures");
                 return false;
             }
-            Err(_) => {
-                std::thread::sleep(LIVE_RETRY);
+            Err(WatchError::Unavailable(message)) => {
+                watch.report_failure(message, on_event, &generation, &mut reported);
+                if !watch.wait_for_events(LIVE_RETRY, Some(&generation)) {
+                    return true;
+                }
                 continue;
             }
         };
         let waker = live.waker();
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker.clone());
-        // (Stopped or paused as it started: the watch found no waker to wake.)
         if stop.load(Ordering::Acquire) {
             return true;
         }
-        if paused.load(Ordering::Acquire) {
+        if !generation.is_current() {
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
             continue;
         }
         let released: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |id| waker.released(id));
         let mut retry_sleep = false;
         loop {
-            match live.next() {
+            match live.next_frame() {
                 Ok(Some(f)) => {
-                    streamed = true;
                     let planes = f.planes.into_iter().map(|(fd, offset, stride)| ExternalPlane { fd, offset, stride }).collect();
                     let buffer = ExternalBuffer { id: f.id, width: f.width, height: f.height, fourcc: f.fourcc, modifier: f.modifier, planes, released: released.clone() };
-                    on_event(LiveEvent::Dmabuf(buffer));
+                    if !watch.publish(CaptureEvent::Dmabuf(buffer), on_event, &generation) {
+                        break;
+                    }
+                    streamed = true;
+                    reported = None;
                 }
                 Ok(None) => {
                     // Treat a Waker stop as termination ONLY when `stop` is set:
@@ -625,15 +913,21 @@ fn stream_live(
                     break;
                 }
                 Err(e) => {
+                    if fallback_after_frame_error(&e, streamed, &generation) {
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        tracing::info!("screen {name}: no live buffer ({e}); taking pictures");
+                        return false;
+                    }
                     tracing::info!("screen {name}: the live view ended ({e}); starting it again");
+                    watch.report_failure(e.to_string(), on_event, &generation, &mut reported);
                     retry_sleep = true;
                     break;
                 }
             }
         }
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if retry_sleep && !paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
-            std::thread::sleep(LIVE_RETRY);
+        if retry_sleep && !watch.wait_for_events(LIVE_RETRY, Some(&generation)) {
+            return true;
         }
     }
 }
@@ -641,45 +935,50 @@ fn stream_live(
 /// Mark `dirty` each time screen `name` draws something new, until
 /// `stop` (sleeping silently while `paused` even on older compositors without
 /// `EventKind::Painted`).
-fn follow_paints(name: &str, stop: Arc<AtomicBool>, paused: Arc<AtomicBool>, events: Arc<Mutex<Option<UnixStream>>>, dirty: Arc<(Mutex<bool>, Condvar)>, period: Duration) {
-    let name = name.to_owned();
-    let _ = std::thread::Builder::new().name("screen-events".into()).spawn(move || {
-        let client = screens::get(&name).and_then(|s| Client::connect_to(&s.olo_socket).map_err(|e| e.to_string()));
-        let Ok(mut client) = client else { return };
-        *events.lock().unwrap_or_else(|e| e.into_inner()) = client.closer().ok();
-        if stop.load(Ordering::Relaxed) {
-            return;
-        }
-        match client.request(&Request::SubscribeTo { events: vec![EventKind::Painted] }) {
-            Ok(Reply::Ok) => {
-                while let Ok(reply) = client.read() {
-                    if stop.load(Ordering::Relaxed) {
-                        return;
-                    }
-                    if let Reply::Event { event: Event::Painted { .. } } = reply {
-                        mark(&dirty);
-                    }
-                }
+fn follow_paints(screen: WatchedScreen, watch: Arc<LiveWatch>, on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>, period: Duration) -> std::io::Result<JoinHandle<()>> {
+    spawn_live_worker("screen-events", move || {
+        let mut previous = None;
+        while watch.wait_for_events(previous.as_ref().map_or(Duration::ZERO, |_| LIVE_RETRY), previous.as_ref()) {
+            if previous.as_ref().is_some_and(CaptureGeneration::is_current) {
+                // Keep pictures current between subscription attempts.
+                mark(&watch.dirty);
             }
-            // An app_server from before it said when it drew: a picture
-            // each frame's time, sleeping with zero wakeups whenever hidden.
-            _ => {
-                while !stop.load(Ordering::Acquire) {
-                    if paused.load(Ordering::Acquire) {
-                        let mut g = dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-                        while paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
-                            g = dirty.1.wait(g).unwrap_or_else(|e| e.into_inner());
+            let generation = watch.generation();
+            previous = Some(generation.clone());
+            let mut client = match screen.while_current(|s| watch.connect(s, &generation)) {
+                Ok(client) => client,
+                Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
+                Err(WatchError::Unavailable(_)) => continue,
+            };
+            if watch.install_closer(&client, &watch.events, &generation).is_err() {
+                continue;
+            }
+            match client.request(&Request::SubscribeTo { events: vec![EventKind::Painted] }) {
+                Ok(Reply::Ok) if generation.is_current() && client.clear_deadline().is_ok() => {
+                    // A frame may have changed while we had no subscription.
+                    mark(&watch.dirty);
+                    while let Ok(reply) = client.read() {
+                        if !generation.is_current() {
+                            break;
                         }
-                        if stop.load(Ordering::Acquire) {
-                            return;
+                        if let Reply::Event { event: Event::Painted { .. } } = reply {
+                            mark(&watch.dirty);
                         }
                     }
-                    mark(&dirty);
-                    std::thread::sleep(period);
                 }
+                Err(olo_protocol::ClientError::Server(_)) if generation.is_current() => {
+                    watch.events.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    drop(client);
+                    // Older compositors explicitly reject the subscription.
+                    while watch.wait_for_events(period, Some(&generation)) && generation.is_current() {
+                        mark(&watch.dirty);
+                    }
+                }
+                _ => {}
             }
+            watch.events.lock().unwrap_or_else(|e| e.into_inner()).take();
         }
-    });
+    })
 }
 
 struct LocalHistoryHandle {
@@ -702,15 +1001,26 @@ impl Drop for LocalHistoryHandle {
     }
 }
 
-fn take_picture_bounded(screen: &Screen, path: &Path, closer: &Mutex<Option<UnixStream>>) -> Result<Shot, String> {
-    let mut client = Client::connect_to(&screen.olo_socket).map_err(|e| format!("can't reach screen {}: {e}", screen.name))?.answers_within(SHOT_IPC_TIMEOUT);
-    *closer.lock().unwrap_or_else(|e| e.into_inner()) = client.closer().ok();
+fn capture_folder(views: &Path) -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt as _;
+    tempfile::Builder::new().prefix("view-").permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(views)
+}
+
+fn take_picture_bounded(screen: &Screen, views: &Path, watch: &LiveWatch, generation: &CaptureGeneration) -> Result<Shot, String> {
+    let mut client = watch.connect(screen, generation)?;
+    // The compositor can finish saving after its socket is closed. Each
+    // request owns the folder for both its picture and its .part file.
+    let folder = capture_folder(views).map_err(|e| e.to_string())?;
+    // Keep a relative runtime path relative when TempDir returns an absolute path.
+    let name = folder.path().file_name().ok_or("the screenshot directory has no name")?;
+    let path = views.join(name).join("picture.rgba");
+    watch.install_closer(&client, &watch.shot_closer, generation).map_err(|e| e.to_string())?;
     let res = client.request(&Request::Screenshot { path: path.display().to_string(), output: None, window: None, border: true, pointer: true, format: ImageFormat::Rgba, as_shown: false });
-    *closer.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    watch.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take();
     match res {
         Ok(Reply::Ok) => {
             // Validate 8-byte header & exact file size before allocating/reading pixels.
-            let frame = record::read_rgba_frame_bounded(path)?;
+            let frame = record::read_rgba_frame_bounded(&path)?;
             Ok(Shot { size: [frame.width, frame.height], rgba: frame.rgba })
         }
         Ok(Reply::Error { message }) => Err(message),
@@ -746,35 +1056,88 @@ fn rename_in(state_root: &Path, runtime_dir: &Path, name: &str, title: Option<&s
 impl LocalScreenSource {
     pub(crate) fn set_controlled_in(&self, rt_dir: &Path, on: bool) -> Result<(), String> {
         if on {
-            let pending = {
-                let slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
-                if slot.active.is_some() {
-                    return Ok(());
-                }
-                slot.pending_release.clone()
-            };
-            // Neon #3: await any in-flight asynchronous release before re-acquiring
-            // so we never contend with our own `screen-input` worker's `ControlLock`.
-            if let Some(gate) = pending {
-                self.wait_release_gate(&gate, RELEASE_WAIT)?;
-            }
-            let screen = screens::get_in(rt_dir, &self.id.name)?;
-            // Final pass B.2 (#5/#24): verify the session we are about to
-            // control still matches the start token this source was created for
-            // so a replacement session under the same name is never controlled.
-            if let Some(expected) = *self.expected_started.lock().unwrap_or_else(|e| e.into_inner())
-                && screen.started != expected
-            {
-                return Err(format!("screen {} was replaced by a newer session; refusing to take control", self.id.name));
-            }
-            let lock = screens::try_acquire_control_in(rt_dir, &self.id.name)?;
-            let pinned = PinnedSession::pin(screen.pid, screen.olo_socket);
-            self.begin_control_session(pinned, screen.wayland_display, lock, INPUT_IPC_TIMEOUT);
-            Ok(())
+            self.acquire_control_in(rt_dir, None).map(|_| ())
         } else {
             let _ = self.finish_control_session(Vec::new(), false);
             Ok(())
         }
+    }
+
+    pub(crate) fn reserve_control(&self) -> Result<(u64, u64), String> {
+        let binding = *self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if !binding.has_expectation() {
+            return Err(unverified_message(&self.id.name));
+        }
+        let mut slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
+        if !slot.can_install(None) {
+            return Err("Someone else is controlling or acting on this screen.".into());
+        }
+        let attempt = CONTROL_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+        slot.acquiring = Some((attempt, binding));
+        Ok((attempt, binding.revision))
+    }
+
+    pub(crate) fn acquire_reserved_control(&self, attempt: u64) -> Result<screens::LaunchIdentity, String> {
+        let result = self.acquire_control_in(&screens::dir(), Some(attempt));
+        if result.is_err() {
+            self.cancel_control_attempt(attempt);
+        }
+        result
+    }
+
+    pub(crate) fn cancel_control_attempt(&self, attempt: u64) {
+        let _ = self.finish_control_attempt(Vec::new(), false, RELEASE_WAIT, Some(attempt), None);
+    }
+
+    fn has_control_attempt(&self, attempt: u64) -> bool {
+        self.control.lock().unwrap_or_else(|e| e.into_inner()).active.as_ref().is_some_and(|session| session.attempt == Some(attempt))
+    }
+
+    pub(crate) fn accepts_control_result(&self, attempt: u64, revision: u64, launch: Option<screens::LaunchIdentity>) -> bool {
+        let binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        binding.revision == revision && launch.is_none_or(|launch| binding.launch == Some(launch) && self.has_control_attempt(attempt))
+    }
+
+    fn acquire_control_in(&self, rt_dir: &Path, attempt: Option<u64>) -> Result<screens::LaunchIdentity, String> {
+        // A cancelled worker can still be holding the filesystem lease as it exits.
+        let _worker = self.control_worker.lock().unwrap_or_else(|e| e.into_inner());
+        let name = &self.id.name;
+        let unverified = || unverified_message(name);
+        let binding = *self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let (pending, expected) = {
+            let slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.active.is_some() && attempt.is_none() {
+                return binding.launch.ok_or_else(unverified);
+            }
+            if !slot.can_install(attempt) {
+                return Err("Take Control was cancelled.".into());
+            }
+            (slot.pending_release.clone(), slot.acquiring.map_or(binding, |(_, expected)| expected))
+        };
+        if !expected.has_expectation() {
+            return Err(unverified());
+        }
+        if let Some(gate) = pending {
+            self.wait_release_gate(&gate, RELEASE_WAIT)?;
+        }
+        if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
+            return Err("Take Control was cancelled.".into());
+        }
+        // Use Stop's lock order to keep the descriptor and control lease on the same launch.
+        let _life = screens::try_lock_lifecycle_in(rt_dir, name)?;
+        if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
+            return Err("Take Control was cancelled.".into());
+        }
+        let screen = screens::get_in(rt_dir, name)?;
+        let binding = *self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if binding.revision != expected.revision || !expected.matches(&screen) || !binding.matches(&screen) {
+            return Err(format!("{}; refusing to take control", replaced_message(name)));
+        }
+        let launch = binding.launch.ok_or_else(unverified)?;
+        let lock = screens::try_acquire_control_in(rt_dir, name)?;
+        let pinned = PinnedSession::pin(screen.pid, screen.olo_socket);
+        self.begin_control_session(pinned, screen.wayland_display, lock, INPUT_IPC_TIMEOUT, attempt)?;
+        Ok(launch)
     }
 }
 
@@ -793,57 +1156,81 @@ impl ScreenSource for LocalScreenSource {
     /// app_server before those, every frame's time), the other takes the
     /// picture then.
     fn watch_live(&self, modifiers: Vec<u64>, on_event: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
-        let handle = LocalLiveHandle {
-            stop: Arc::default(),
-            paused: Arc::default(),
-            live: Arc::default(),
-            events: Arc::default(),
-            shot_closer: Arc::default(),
-            dirty: Arc::new((Mutex::new(true), Condvar::new())),
-        };
+        let watch = Arc::new(LiveWatch { dirty: (Mutex::new(CaptureWake { dirty: true, ..CaptureWake::default() }), Condvar::new()), ..LiveWatch::default() });
+        let mut handle = LocalLiveHandle { watch: watch.clone(), reopen_on_resume: false };
         let period = Duration::from_secs_f64(1.0 / FPS);
-        let (name, stop, paused, live, events, shot_closer, dirty) =
-            (self.id.name.clone(), handle.stop.clone(), handle.paused.clone(), handle.live.clone(), handle.events.clone(), handle.shot_closer.clone(), handle.dirty.clone());
-        let _ = std::thread::Builder::new().name("screen-picture".into()).spawn(move || {
-            if !modifiers.is_empty() && stream_live(&name, on_event.as_ref(), &modifiers, &stop, &paused, &dirty, &live) {
+        let screen = WatchedScreen::new(self.id.name.clone(), self.session.clone());
+        let on_event: Arc<dyn Fn(LiveEvent) + Send + Sync> = on_event.into();
+        let report_failure = on_event.clone();
+        let name = screen.name.clone();
+        let spawned = spawn_live_worker("screen-picture", move || {
+            let mut reported = None;
+            loop {
+                let Some(generation) = watch.wait_for_capture(true) else { return };
+                match screen.resolve() {
+                    Ok(_) => break,
+                    Err(WatchError::Unavailable(message)) => watch.report_failure(message, on_event.as_ref(), &generation, &mut reported),
+                    Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
+                }
+            }
+            if !modifiers.is_empty() && stream_live(&screen, on_event.as_ref(), &modifiers, &watch) {
                 return;
             }
-            follow_paints(&name, stop.clone(), paused.clone(), events, dirty.clone(), period);
-            // In a folder of their own: the screens' folder is followed for
-            // screens coming and going, not for frames. Each watch uses its
-            // own file so concurrent panes or overlapping teardowns never clash.
+            let mut events_error = follow_paints(screen.clone(), watch.clone(), on_event.clone(), period).err().map(|e| format!("couldn't follow screen {}: {e}", screen.name));
+            let poll_for_pictures = events_error.is_some();
+            // Keep capture activity out of the directory watched by screen inventory.
             let views = screens::dir().join("views");
-            let path = next_capture_path(&views);
-            let _capture = screens::Removed(path.clone());
             let _ = std::fs::create_dir_all(&views);
-            loop {
-                {
-                    let mut d = dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-                    while (!*d || paused.load(Ordering::Acquire)) && !stop.load(Ordering::Acquire) {
-                        d = dirty.1.wait(d).unwrap_or_else(|e| e.into_inner());
-                    }
-                    if stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    *d = false;
-                }
+            mark(&watch.dirty);
+            let mut retry = false;
+            while let Some(generation) = watch.wait_for_capture(retry || poll_for_pictures) {
                 let began = Instant::now();
-                let shot = screens::get(&name).and_then(|s| take_picture_bounded(&s, &path, &shot_closer));
-                if stop.load(Ordering::Acquire) {
+                if let Some(message) = &events_error {
+                    watch.report_failure(message.clone(), on_event.as_ref(), &generation, &mut reported);
+                }
+                let shot = screen.while_current(|s| take_picture_bounded(s, &views, &watch, &generation));
+                if watch.stop.load(Ordering::Acquire) {
                     break;
                 }
+                if !generation.is_current() {
+                    continue;
+                }
                 match shot {
-                    Ok(shot) => on_event(LiveEvent::Rgba(Arc::new(shot))),
-                    Err(message) => on_event(LiveEvent::Failed(message)),
+                    Ok(shot) => {
+                        retry = false;
+                        #[cfg(test)]
+                        tests::pause_fallback_delivery(|| {
+                            if matches!(screen.resolve(), Err(WatchError::Replaced)) {
+                                watch.retire(&screen.name, on_event.as_ref());
+                            }
+                        });
+                        if watch.publish(CaptureEvent::Rgba(Arc::new(shot)), on_event.as_ref(), &generation) {
+                            events_error = None;
+                            reported = None;
+                        }
+                    }
+                    Err(WatchError::Unavailable(message)) => {
+                        retry = true;
+                        watch.report_failure(message, on_event.as_ref(), &generation, &mut reported);
+                    }
+                    Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
                 }
                 std::thread::sleep(period.saturating_sub(began.elapsed()));
             }
         });
+        if let Err(e) = spawned {
+            handle.reopen_on_resume = true;
+            handle.watch.fail_closed(format!("couldn't watch screen {name}: {e}"), report_failure.as_ref());
+        }
         Box::new(handle)
     }
 
     fn set_controlled(&self, on: bool) -> Result<(), String> {
         self.set_controlled_in(&screens::dir(), on)
+    }
+
+    fn local_control_source(&self) -> Option<&LocalScreenSource> {
+        Some(self)
     }
 
     fn release_control(&self, final_events: Vec<SyntheticEvent>) -> Result<(), String> {
@@ -984,13 +1371,17 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn session_started(&self) -> Option<u64> {
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner())
+        self.session.lock().unwrap_or_else(|e| e.into_inner()).started
+    }
+
+    fn launch_identity(&self) -> Option<screens::LaunchIdentity> {
+        self.session.lock().unwrap_or_else(|e| e.into_inner()).launch
     }
 
     fn start(&self) -> Result<ScreenInfo, String> {
         let opts = screens::kept(&self.id.name).unwrap_or_default();
         let screen = screens::start(&self.id.name, &opts)?;
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = Some(screen.started);
+        self.set_launch_identity(Some(screen.launch_identity()));
         let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
         info.state = ScreenState::Running;
         info.size = Some((screen.width, screen.height));
@@ -1000,7 +1391,7 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn stop(&self) -> Result<(), String> {
-        let expected_started = *self.expected_started.lock().unwrap_or_else(|e| e.into_inner());
+        let expected_started = self.session_started();
         self.stop_if_expected(expected_started, None)
     }
 
@@ -1009,15 +1400,29 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn stop_if_expected(&self, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-        // Ensure any in-flight local release completes before stopping (propagating
-        // timeout errors instead of stopping while keys or ControlLock are held — Astra #3).
-        self.finish_control_session(Vec::new(), true)?;
-        screens::stop_if_expected(&self.id.name, expected_started, expected_last_used)?;
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
-        info.state = ScreenState::Stopped;
-        info.controlled = false;
+        screens::require_valid_name(&self.id.name)?;
+        let launch = self.launch_identity().ok_or_else(|| unverified_message(&self.id.name))?;
+        if expected_started.is_some_and(|started| started != launch.started) {
+            return Err(replaced_message(&self.id.name));
+        }
+        self.stop_if_launch(launch, expected_last_used)
+    }
+
+    fn stop_if_launch(&self, launch: screens::LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
+        self.release_control_for_launch(launch, Vec::new())?;
+        screens::stop_if_launch_expected(&self.id.name, launch, expected_last_used)?;
+        let mut binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if binding.launch == Some(launch) {
+            *binding = SessionBinding { revision: binding.revision.wrapping_add(1), ..SessionBinding::default() };
+            let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
+            info.state = ScreenState::Stopped;
+            info.controlled = false;
+        }
         Ok(())
+    }
+
+    fn release_control_for_launch(&self, launch: screens::LaunchIdentity, final_events: Vec<SyntheticEvent>) -> Result<(), String> {
+        self.finish_control_attempt(final_events, true, RELEASE_WAIT, None, Some(launch))
     }
 
     fn clear_history(&self) -> Result<(), String> {
@@ -1054,10 +1459,10 @@ impl ScreenSource for LocalScreenSource {
         screens::delete_if_stopped_expected(&self.id.name, expected_started, expected_last_used)
     }
 
-    fn give_windows(&self, expected_started: Option<u64>, to: Option<(u32, String)>) -> Result<moving::Outcome, String> {
-        let expected_started = expected_started.ok_or_else(|| format!("the session for screen {} could not be verified", self.id.name))?;
+    fn give_windows(&self, expected_launch: Option<screens::LaunchIdentity>, to: Option<(u32, String)>) -> Result<moving::Outcome, String> {
+        let expected_launch = expected_launch.ok_or_else(|| format!("the session for screen {} could not be verified", self.id.name))?;
         let screen = screens::get(&self.id.name)?;
-        if screen.started != expected_started {
+        if screen.launch_identity() != expected_launch {
             return Err(format!("screen {} was replaced by a newer session; refusing to move its windows", self.id.name));
         }
         let (index, output) = to.map_or((None, None), |(i, o)| (Some(i), Some(o)));
@@ -1072,8 +1477,10 @@ impl ScreenSource for LocalScreenSource {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::{BufRead as _, BufReader, Write as _},
+        io::{BufRead as _, BufReader, Read as _, Write as _},
         os::unix::net::UnixListener,
+        os::unix::process::CommandExt as _,
+        process::{Child, Command},
     };
 
     use super::*;
@@ -1082,6 +1489,1144 @@ mod tests {
     /// what it is about: a deadline so that it can't hang, far past what a busy
     /// machine takes.
     const LONG_ENOUGH: Duration = Duration::from_secs(30);
+
+    struct HeldFrame {
+        verified: Sender<()>,
+        replaced: std::sync::mpsc::Receiver<()>,
+    }
+
+    static HOLD_FRAME: Mutex<Option<HeldFrame>> = Mutex::new(None);
+
+    pub(super) fn pause_fallback_delivery(check_replacement: impl FnOnce() + Send) {
+        let hold = HOLD_FRAME.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.verified.send(()).unwrap();
+            hold.replaced.recv_timeout(LONG_ENOUGH).unwrap();
+            std::thread::scope(|scope| scope.spawn(check_replacement).join().unwrap());
+        }
+    }
+
+    thread_local! {
+        static REFUSE_INPUT_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    static REFUSE_LIVE_WORKER: Mutex<Option<&'static str>> = Mutex::new(None);
+    pub(super) static LIVE_PREVIOUSLY_STREAMED: AtomicBool = AtomicBool::new(false);
+    pub(super) static REFUSE_FIRST_BUFFER: AtomicBool = AtomicBool::new(false);
+
+    pub(super) enum CaptureAttempt {
+        Real(Box<Live>),
+        RefusedBuffer(Waker),
+    }
+
+    impl CaptureAttempt {
+        pub(super) fn waker(&self) -> Waker {
+            match self {
+                Self::Real(live) => live.waker(),
+                Self::RefusedBuffer(waker) => waker.clone(),
+            }
+        }
+
+        pub(super) fn next_frame(&mut self) -> Result<Option<olo_capture::live::LiveFrame>, FrameError> {
+            match self {
+                Self::Real(live) => live.next_frame(),
+                Self::RefusedBuffer(_) => Err(FrameError::allocation("fixture failed to import the first buffer")),
+            }
+        }
+    }
+    type PendingConnection = dyn Fn(&Path, &AtomicBool) -> Option<std::io::Error> + Send + Sync;
+    static PENDING_CONNECTION: Mutex<Option<Arc<PendingConnection>>> = Mutex::new(None);
+
+    pub(super) fn pending_connection(path: &Path, cancelled: &AtomicBool) -> Option<std::io::Error> {
+        let fixture = PENDING_CONNECTION.lock().unwrap().clone()?;
+        fixture(path, cancelled)
+    }
+
+    pub(super) fn refuse_live_worker(name: &str) -> bool {
+        let mut refuse = REFUSE_LIVE_WORKER.lock().unwrap();
+        if refuse.as_ref().is_some_and(|wanted| *wanted == name) {
+            refuse.take();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn spawn_input_for_test(builder: std::thread::Builder, worker: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
+        if REFUSE_INPUT_SPAWN.with(|next| next.replace(false)) {
+            return Err(std::io::Error::other("fixture refused the input worker"));
+        }
+        builder.spawn(worker)
+    }
+
+    struct WatchFixture {
+        session: Child,
+        screen: Screen,
+    }
+
+    fn fixture_in_private_cwd(test: &str) -> bool {
+        let (_, test) = test.split_once("::").unwrap();
+        let folder = crate::test_dir::new("screen-fixture-");
+        if olo_kit::lint::own_program_with(test, |cmd| {
+            cmd.current_dir(folder.path())
+                .env("TMPDIR", folder.path())
+                .env("XDG_RUNTIME_DIR", ".")
+                .env("XDG_CONFIG_HOME", folder.path())
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("WAYLAND_SOCKET")
+                .env_remove("OLO_SOCKET")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS");
+        })
+        .is_some()
+        {
+            return true;
+        }
+        screens::keep_in_test_folders("screens".into());
+        false
+    }
+
+    impl WatchFixture {
+        fn new(name: &str, socket: &str) -> Self {
+            let session = Command::new("/usr/bin/sleep").arg0("olo-session").arg("75").env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", screens::runtime_dir()).spawn().unwrap();
+            let screen = Screen {
+                name: name.into(),
+                wayland_display: format!("{socket}.wayland"),
+                olo_socket: format!("{socket}.sock").into(),
+                pid: session.id() as i32,
+                width: 800,
+                height: 600,
+                scale: 1.0,
+                sound: false,
+                started: 1000,
+                launch_token: Some([1; 16]),
+                bus: None,
+                a11y: None,
+            };
+            Self { session, screen }
+        }
+
+        fn descriptor(&self) -> PathBuf {
+            screens::dir().join(format!("{}.json", self.screen.name))
+        }
+
+        fn publish(&self) {
+            let dir = screens::dir();
+            std::fs::create_dir_all(&dir).unwrap();
+            let until = Instant::now() + Duration::from_secs(3);
+            while !screens::is_screen_session_alive_in(&dir, self.screen.pid, &self.screen.name, None) {
+                assert!(Instant::now() < until, "the fixture session did not become visible in procfs");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            olo_protocol::updates::write_atomic(&self.descriptor(), &serde_json::to_vec(&self.screen).unwrap()).unwrap();
+            assert_eq!(screens::get(&self.screen.name).unwrap().launch_identity(), self.screen.launch_identity());
+        }
+    }
+
+    impl Drop for WatchFixture {
+        fn drop(&mut self) {
+            let _ = self.session.kill();
+            let _ = self.session.wait();
+            let _ = std::fs::remove_file(self.descriptor());
+        }
+    }
+
+    #[test]
+    fn deadlines_local_input_connect_refuses_an_expired_budget() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_input_connect_refuses_an_expired_budget")) {
+            return;
+        }
+        let listener = UnixListener::bind("input.sock").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let pinned = PinnedSession::pin(std::process::id() as i32, "input.sock".into());
+        assert!(pinned.connect_verified(Instant::now()).is_none(), "input connected after its deadline");
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn deadlines_local_input_request_keeps_the_connect_budget() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_input_request_keeps_the_connect_budget")) {
+            return;
+        }
+        let listener = UnixListener::bind("reply.sock").unwrap();
+        let pinned = PinnedSession::pin(std::process::id() as i32, "reply.sock".into());
+        let budget = Duration::from_millis(200);
+        let mut client = pinned.connect_verified(Instant::now() + budget).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        writeln!(peer, "{{\"type\":\"ok\"}}").unwrap();
+        std::thread::sleep(budget);
+        assert!(matches!(client.request(&Request::OwnInput), Err(olo_protocol::ClientError::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut), "input request got a new deadline after connect");
+    }
+
+    #[test]
+    fn deadlines_local_reports_picture_worker_spawn_failure() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_reports_picture_worker_spawn_failure")) {
+            return;
+        }
+        let fixture = WatchFixture::new("picture-worker", "unused");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        *REFUSE_LIVE_WORKER.lock().unwrap() = Some("screen-picture");
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(LiveEvent::Failed(_))), "no failure followed a refused picture worker");
+    }
+
+    #[test]
+    fn capture_fix1_first_buffer_failure_requests_a_fallback_picture() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::capture_fix1_first_buffer_failure_requests_a_fallback_picture")) {
+            return;
+        }
+        let fixture = WatchFixture::new("first-buffer", "buffer");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        REFUSE_FIRST_BUFFER.store(true, Ordering::Release);
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (_watch, events) = watch_events(&source, vec![0]);
+        assert!(answer_view_picture(&listener), "a first-buffer import failure did not request a picture");
+        assert!(matches!(events.recv_timeout(LONG_ENOUGH), Ok(LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. })));
+    }
+
+    #[test]
+    fn capture_cluster_only_current_first_buffer_errors_fall_back() {
+        let generation = CaptureGeneration::default();
+        let allocation = FrameError::Allocation("no buffer".to_owned());
+        let read = FrameError::Capture("compositor disconnected".to_owned());
+        assert!(fallback_after_frame_error(&allocation, false, &generation));
+        assert!(!fallback_after_frame_error(&allocation, true, &generation));
+        assert!(!fallback_after_frame_error(&read, false, &generation));
+        generation.cancel();
+        assert!(!fallback_after_frame_error(&allocation, false, &generation));
+    }
+
+    #[test]
+    fn capture_cluster_pause_and_stop_cancel_the_wayland_handshake() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::capture_cluster_pause_and_stop_cancel_the_wayland_handshake")) {
+            return;
+        }
+        let fixture = WatchFixture::new("capture-setup", "setup");
+        let listener = UnixListener::bind(&fixture.screen.wayland_display).unwrap();
+        std::fs::hard_link(&fixture.screen.wayland_display, screens::runtime_dir().join(&fixture.screen.wayland_display)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (mut watch, _events) = watch_events(&source, vec![0]);
+        let ready = || {
+            let until = Instant::now() + Duration::from_secs(3);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_read_timeout(Some(Duration::from_millis(800))).unwrap();
+                        stream.read_exact(&mut [0]).unwrap();
+                        return stream;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+                    Err(e) => panic!("capture setup did not reach its registry: {e}"),
+                }
+            }
+        };
+        let mut first = ready();
+        watch.set_paused(true);
+        let paused = first.read_to_end(&mut Vec::new());
+        drop(first);
+        assert!(paused.is_ok(), "pausing did not end the first setup: {paused:?}");
+        watch.set_paused(false);
+        let mut second = ready();
+        watch.stop();
+        let stopped = second.read_to_end(&mut Vec::new());
+        assert!(stopped.is_ok(), "stopping did not end the resumed setup: {stopped:?}");
+    }
+
+    #[test]
+    fn capture_cluster_resume_retries_a_picture_worker_spawn() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::capture_cluster_resume_retries_a_picture_worker_spawn")) {
+            return;
+        }
+        use crate::pane::{ScreenPane, Tab};
+        let fixture = WatchFixture::new("resume-picture", "resume");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let _lint = olo_kit::lint::Lint::new();
+        let source = Arc::new(LocalScreenSource::from_running(&fixture.screen, None, None));
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Resume capture", 800.0, 600.0), move |cx| {
+            let mut pane = ScreenPane::new(Tab::Live, cx);
+            *REFUSE_LIVE_WORKER.lock().unwrap() = Some("screen-picture");
+            pane.set_source(Some(source), cx);
+            pane
+        });
+        let (send, selected) = channel();
+        window.with(move |cx| {
+            cx.update_main_view(|pane: &mut ScreenPane, cx| {
+                pane.set_tab(Tab::History, cx);
+                pane.set_tab(Tab::Live, cx);
+            })
+            .unwrap();
+            send.send(()).unwrap();
+        });
+        selected.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(answer_view_picture(&listener), "returning to Live did not reopen the picture worker");
+        window.close();
+    }
+
+    #[test]
+    fn deadlines_local_reports_subscription_worker_failure_and_keeps_pictures() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_reports_subscription_worker_failure_and_keeps_pictures")) {
+            return;
+        }
+        let fixture = WatchFixture::new("events-worker", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        *REFUSE_LIVE_WORKER.lock().unwrap() = Some("screen-events");
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(LiveEvent::Capture { event: CaptureEvent::Failed(_), .. })), "no failure followed a refused subscription worker");
+        for _ in 0..2 {
+            assert!(answer_view_picture(&listener));
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH), Ok(LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. })));
+        }
+    }
+
+    #[test]
+    fn deadlines_local_reports_an_outage_when_live_cannot_reopen() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_reports_an_outage_when_live_cannot_reopen")) {
+            return;
+        }
+        let fixture = WatchFixture::new("live-reopen", "absent");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        LIVE_PREVIOUSLY_STREAMED.store(true, Ordering::Release);
+        let (_watch, rx) = watch_events(&source, vec![0]);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(LiveEvent::Capture { event: CaptureEvent::Failed(_), .. })), "lost live capture never reported its outage");
+    }
+
+    #[test]
+    fn deadlines_local_stop_refuses_a_same_second_replacement() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_stop_refuses_a_same_second_replacement")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("stop-launch", "unused");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let first = fixture.screen.launch_identity();
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        assert!(source.stop().is_err(), "Stop accepted the replacement launch");
+        assert!(fixture.session.try_wait().unwrap().is_none());
+        assert_eq!(screens::get(&fixture.screen.name).unwrap().launch_identity(), fixture.screen.launch_identity());
+        source.set_launch_identity(Some(fixture.screen.launch_identity()));
+        source.set_controlled(true).unwrap();
+        assert!(source.release_control_for_launch(first, Vec::new()).is_err());
+        assert!(screens::dir().join("stop-launch.control").exists(), "a stale Stop released the replacement launch");
+        source.stop_if_launch(fixture.screen.launch_identity(), None).unwrap();
+        assert!(fixture.session.try_wait().unwrap().is_some(), "a confirmed Stop did not end the current launch");
+    }
+
+    #[test]
+    fn deadlines_local_discards_a_picture_from_before_resume() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_discards_a_picture_from_before_resume")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-pause-generation", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (verified, shot_verified) = channel();
+        let (resume, resumed) = channel();
+        *HOLD_FRAME.lock().unwrap() = Some(HeldFrame { verified, replaced: resumed });
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        assert!(answer_view_picture(&listener));
+        shot_verified.recv_timeout(LONG_ENOUGH).unwrap();
+        watch.set_paused(true);
+        watch.set_paused(false);
+        resume.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Some((mut peer, request)) = next_view_request(&listener, deadline) {
+            if let Request::Screenshot { path, .. } = request {
+                let rgba = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [90, 30, 40, 255]].concat();
+                std::fs::write(path, rgba).unwrap();
+                writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+                let LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } = rx.recv_timeout(LONG_ENOUGH).unwrap() else { panic!("the resumed watch did not deliver a picture") };
+                assert_eq!(shot.rgba[0], 90, "the watch delivered a picture captured before resuming");
+                return;
+            }
+        }
+        panic!("the resumed watch did not request a picture");
+    }
+
+    fn take_fixture_screenshot(listener: &UnixListener) -> (BufReader<UnixStream>, PathBuf) {
+        let deadline = Instant::now() + LONG_ENOUGH;
+        while let Some((mut peer, request)) = next_view_request(listener, deadline) {
+            match request {
+                Request::Screenshot { path, .. } => return (peer, path.into()),
+                Request::SubscribeTo { .. } => acknowledge_fixture_subscription(peer.get_mut()),
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+        }
+        panic!("the watch did not request a screenshot");
+    }
+
+    fn publish_fixture_screenshot(path: &Path, pixel: u8) -> std::io::Result<()> {
+        let mut part = path.as_os_str().to_owned();
+        part.push(".part");
+        let rgba = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [pixel, 30, 40, 255]].concat();
+        std::fs::write(&part, rgba)?;
+        std::fs::rename(&part, path)
+    }
+
+    #[test]
+    fn deadlines_fix1_late_screenshot_cannot_replace_the_resumed_picture() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_fix1_late_screenshot_cannot_replace_the_resumed_picture")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-screenshot-path", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        let (mut earlier, earlier_path) = take_fixture_screenshot(&listener);
+        watch.set_paused(true);
+        watch.set_paused(false);
+        let (mut current, current_path) = take_fixture_screenshot(&listener);
+        publish_fixture_screenshot(&current_path, 90).unwrap();
+        let late_save = publish_fixture_screenshot(&earlier_path, 20);
+        let _ = writeln!(earlier.get_mut(), "{{\"type\":\"ok\"}}");
+        writeln!(current.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } = rx.recv_timeout(LONG_ENOUGH).unwrap() else { panic!("no resumed picture arrived") };
+        assert_eq!(shot.rgba[0], 90, "the late save replaced the resumed picture");
+        assert_eq!(late_save.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert!(!earlier_path.parent().unwrap().exists() && !current_path.parent().unwrap().exists(), "a screenshot left its request directory behind");
+    }
+
+    #[test]
+    fn deadlines_fix1_pending_connects_are_cancelled_across_resume() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_fix1_pending_connects_are_cancelled_across_resume")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("watch-pending-connect", "original");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let old_path = fixture.screen.olo_socket.clone();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_gate = gate.clone();
+        let (entered, entering) = channel();
+        let (cancelled, outcomes) = channel();
+        *PENDING_CONNECTION.lock().unwrap() = Some(Arc::new(move |path, flag| {
+            if path != old_path {
+                return None;
+            }
+            entered.send(()).unwrap();
+            let hold = worker_gate.0.lock().unwrap();
+            let (_hold, wait) = worker_gate.1.wait_timeout_while(hold, LONG_ENOUGH, |ready| !*ready).unwrap();
+            assert!(!wait.timed_out(), "the fixture did not resume the pending connect");
+            let was_cancelled = flag.load(Ordering::Acquire);
+            cancelled.send(was_cancelled).unwrap();
+            Some(if was_cancelled { std::io::ErrorKind::Interrupted } else { std::io::ErrorKind::TimedOut }.into())
+        }));
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        entering.recv_timeout(LONG_ENOUGH).unwrap();
+        entering.recv_timeout(LONG_ENOUGH).unwrap();
+        watch.set_paused(true);
+        fixture.screen.olo_socket = "resumed.sock".into();
+        let resumed = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        watch.set_paused(false);
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        let result = [outcomes.recv_timeout(LONG_ENOUGH).unwrap(), outcomes.recv_timeout(LONG_ENOUGH).unwrap()];
+        assert_eq!(result, [true, true], "a pending connection lost its cancellation after resume");
+        let deadline = Instant::now() + LONG_ENOUGH;
+        let (mut saw_picture, mut saw_subscription) = (false, false);
+        while !(saw_picture && saw_subscription) {
+            let (mut peer, request) = next_view_request(&resumed, deadline).expect("both workers should reconnect");
+            match request {
+                Request::SubscribeTo { events } => {
+                    assert_eq!(events, [EventKind::Painted]);
+                    saw_subscription = true;
+                }
+                Request::Screenshot { path, .. } => {
+                    fixture_pixels(Path::new(&path));
+                    saw_picture = true;
+                }
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+            writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        }
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+    }
+
+    fn watch_events(source: &LocalScreenSource, modifiers: Vec<u64>) -> (Box<dyn LiveHandle>, std::sync::mpsc::Receiver<LiveEvent>) {
+        let (tx, rx) = channel();
+        let callback = move |event| {
+            let _ = tx.send(event);
+        };
+        (source.watch_live(modifiers, Box::new(callback)), rx)
+    }
+
+    fn next_view_request(listener: &UnixListener, deadline: Instant) -> Option<(BufReader<UnixStream>, Request)> {
+        listener.set_nonblocking(true).unwrap();
+        loop {
+            match listener.accept() {
+                Ok((peer, _)) => {
+                    peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                    let mut peer = BufReader::new(peer);
+                    let mut line = String::new();
+                    match peer.read_line(&mut line) {
+                        Ok(0) => {}
+                        Ok(_) => return Some((peer, serde_json::from_str(&line).unwrap())),
+                        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+                        Err(error) => panic!("fixture read: {error}"),
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("fixture accept: {error}"),
+            }
+        }
+    }
+
+    fn answer_view_picture(listener: &UnixListener) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while let Some((mut peer, request)) = next_view_request(listener, deadline) {
+            match request {
+                Request::Screenshot { path, .. } => {
+                    fixture_pixels(Path::new(&path));
+                    writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+                    return true;
+                }
+                Request::SubscribeTo { .. } => acknowledge_fixture_subscription(peer.get_mut()),
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+        }
+        false
+    }
+
+    fn fixture_pixels(path: &Path) {
+        let parent = path.parent().unwrap().canonicalize().unwrap();
+        assert!(parent.starts_with(screens::dir().join("views").canonicalize().unwrap()));
+        let pixels = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [20, 30, 40, 255]].concat();
+        std::fs::write(path, pixels).unwrap();
+    }
+
+    fn acknowledge_fixture_subscription(peer: &mut UnixStream) {
+        if let Err(e) = writeln!(peer, "{{\"type\":\"ok\"}}") {
+            assert!(matches!(e.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset), "{e}");
+        }
+    }
+
+    fn recovered_subscription(listener: &UnixListener, absent: &str) -> BufReader<UnixStream> {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while let Some((mut peer, request)) = next_view_request(listener, deadline) {
+            match request {
+                Request::Screenshot { path, .. } => {
+                    fixture_pixels(Path::new(&path));
+                    writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+                }
+                Request::SubscribeTo { events } => {
+                    assert_eq!(events, [EventKind::Painted]);
+                    return peer;
+                }
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+        }
+        panic!("{absent}");
+    }
+
+    fn draw_through_subscription(listener: &UnixListener, painted: &mut BufReader<UnixStream>, rx: &std::sync::mpsc::Receiver<LiveEvent>) {
+        // Finish captures already requested during reconnect before sending the paint.
+        let quiet = Duration::from_secs_f64(2.0 / FPS);
+        while let Some((mut peer, request)) = next_view_request(listener, Instant::now() + quiet) {
+            let Request::Screenshot { path, .. } = request else { panic!("unexpected fixture request: {request:?}") };
+            fixture_pixels(Path::new(&path));
+            writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+        }
+        writeln!(painted.get_mut(), "{}", serde_json::to_string(&Reply::Event { event: Event::Painted { output: "fixture".into() } }).unwrap()).unwrap();
+        assert!(answer_view_picture(listener), "a paint on the recovered subscription did not request a picture");
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+    }
+
+    #[test]
+    fn local_painted_recovers_after_an_initial_socket_failure() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_painted_recovers_after_an_initial_socket_failure")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-socket-recovery", "screen");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Failed(_), .. }));
+        std::thread::sleep(2 * LIVE_RETRY);
+
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        let mut painted = recovered_subscription(&listener, "the event worker never connected once the socket appeared");
+        writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        assert!(answer_view_picture(&listener));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+        draw_through_subscription(&listener, &mut painted, &rx);
+    }
+
+    #[test]
+    fn local_painted_reconnects_after_subscription_eof() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_painted_reconnects_after_subscription_eof")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-painted-eof", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        let mut painted = recovered_subscription(&listener, "the first subscription never opened");
+        writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        drop(painted);
+
+        let mut painted = recovered_subscription(&listener, "the event worker never reconnected after EOF");
+        writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        assert!(answer_view_picture(&listener));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+        draw_through_subscription(&listener, &mut painted, &rx);
+        watch.set_paused(true);
+        assert_eq!(painted.read(&mut [0; 1]).unwrap(), 0);
+        assert!(next_view_request(&listener, Instant::now() + 2 * LIVE_RETRY).is_none());
+        watch.set_paused(false);
+        let _painted = recovered_subscription(&listener, "the event worker never reconnected on resume");
+    }
+
+    #[test]
+    fn local_painted_handshake_eof_keeps_pictures_current() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_painted_handshake_eof_keeps_pictures_current")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-painted-handshake-eof", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut subscriptions = 0;
+        let mut pixels = Vec::new();
+        while subscriptions < 3 || pixels.len() < 3 {
+            let Some((mut peer, request)) = next_view_request(&listener, deadline) else { break };
+            match request {
+                Request::SubscribeTo { events } => {
+                    assert_eq!(events, [EventKind::Painted]);
+                    subscriptions += 1;
+                }
+                Request::Screenshot { path, .. } => {
+                    let px = pixels.len() as u8 + 1;
+                    let rgba = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [px, 30, 40, 255]].concat();
+                    std::fs::write(path, rgba).unwrap();
+                    writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+                    let LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } = rx.recv_timeout(LONG_ENOUGH).unwrap() else { panic!("the watch did not deliver the picture") };
+                    pixels.push(shot.rgba[0]);
+                }
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+        }
+        assert!(subscriptions >= 3, "the fixture did not see repeated subscriptions");
+        assert!(pixels.starts_with(&[1, 2, 3]), "handshake EOF left Live without fresh pictures: {pixels:?}");
+
+        let mut painted = recovered_subscription(&listener, "the next subscription never opened");
+        watch.set_paused(true);
+        assert_eq!(painted.read(&mut [0; 1]).unwrap(), 0);
+        let deadline = Instant::now() + 2 * LIVE_RETRY;
+        // The last visible retry may already have started a picture.
+        if let Some((peer, request)) = next_view_request(&listener, deadline) {
+            assert!(matches!(request, Request::Screenshot { .. }), "the paused watch retried its subscription");
+            drop(peer);
+            assert!(next_view_request(&listener, deadline).is_none(), "the paused watch kept requesting pictures");
+        }
+        watch.set_paused(false);
+        let _painted = recovered_subscription(&listener, "the event worker never retried on resume");
+    }
+
+    #[test]
+    fn local_watch_never_delivers_a_verified_frame_after_retirement() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_watch_never_delivers_a_verified_frame_after_retirement")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("watch-frame-retired", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (verified, shot_verified) = channel();
+        let (replacement, replaced) = channel();
+        *HOLD_FRAME.lock().unwrap() = Some(HeldFrame { verified, replaced });
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(answer_view_picture(&listener));
+        shot_verified.recv_timeout(LONG_ENOUGH).unwrap();
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        replacement.send(()).unwrap();
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Failed(message) if message.contains("replaced")));
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "an old frame followed the terminal replacement event");
+    }
+
+    #[test]
+    fn local_control_cannot_adopt_an_unidentified_launch_during_an_attempt() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_control_cannot_adopt_an_unidentified_launch_during_an_attempt")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("watch-control-unidentified", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::new(screen_info_for(&fixture.screen.name, Some(&fixture.screen), None, false, None));
+        let reserved = source.reserve_control();
+        fixture.screen.started += 1;
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(answer_view_picture(&listener));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+        assert!(reserved.and_then(|(ticket, _)| source.acquire_reserved_control(ticket)).is_err(), "an unidentified take acquired the replacement launch");
+        assert!(!screens::dir().join("watch-control-unidentified.control").exists());
+    }
+
+    #[test]
+    fn local_watch_recovers_when_its_original_descriptor_returns() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_watch_recovers_when_its_original_descriptor_returns")) {
+            return;
+        }
+        let recovered = [false, true].map(|pause| {
+            let fixture = WatchFixture::new("watch-restore", if pause { "paused" } else { "visible" });
+            let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+            let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+            let (mut watch, rx) = watch_events(&source, Vec::new());
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Failed(_), .. }));
+            if pause {
+                watch.set_paused(true);
+            }
+            fixture.publish();
+            if pause {
+                assert!(next_view_request(&listener, Instant::now() + LIVE_RETRY + Duration::from_millis(50)).is_none());
+                watch.set_paused(false);
+            }
+            answer_view_picture(&listener) && matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. })
+        });
+        assert_eq!(recovered, [true, true], "the original launch did not recover on its existing watch");
+    }
+
+    #[test]
+    fn local_legacy_watch_and_take_control_use_the_same_launch() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_legacy_watch_and_take_control_use_the_same_launch")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("watch-control-pin", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::new(screen_info_for(&fixture.screen.name, Some(&fixture.screen), None, false, None));
+        source.set_session_started(Some(fixture.screen.started));
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(answer_view_picture(&listener));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        let attempt = source.reserve_control().unwrap().0;
+        assert!(source.acquire_reserved_control(attempt).is_err(), "Take Control accepted a replacement that the watch had not pinned");
+        assert!(!screens::dir().join("watch-control-pin.control").exists());
+    }
+
+    #[test]
+    fn local_control_allows_legacy_watch_pin_during_attempt() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_control_allows_legacy_watch_pin_during_attempt")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-control-upgrade", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::new(screen_info_for(&fixture.screen.name, Some(&fixture.screen), None, false, None));
+        source.set_session_started(Some(fixture.screen.started));
+        let (attempt, revision) = source.reserve_control().unwrap();
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(answer_view_picture(&listener));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+        let launch = source.acquire_reserved_control(attempt).unwrap();
+        assert_eq!(launch, fixture.screen.launch_identity());
+        assert!(source.accepts_control_result(attempt, revision, Some(launch)));
+        source.release_control_and_wait(Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn local_replacement_stops_the_fallback_event_transport() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_replacement_stops_the_fallback_event_transport")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("watch-retired", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (watch, rx) = watch_events(&source, Vec::new());
+        let (mut paint, mut shot) = (None, None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while paint.is_none() || shot.is_none() {
+            let (mut peer, request) = next_view_request(&listener, deadline).expect("both fallback requests");
+            match request {
+                Request::SubscribeTo { .. } => {
+                    writeln!(peer.get_mut(), "{{\"type\":\"error\",\"message\":\"unsupported\"}}").unwrap();
+                    paint = Some(peer);
+                }
+                Request::Screenshot { path, .. } => {
+                    fixture_pixels(Path::new(&path));
+                    shot = Some(peer);
+                }
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+        }
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        writeln!(shot.unwrap().get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Failed(message) if message.contains("replaced")));
+        let mut paint = paint.unwrap();
+        assert_eq!(paint.read(&mut [0; 1]).ok(), Some(0), "the Painted transport survived replacement of its launch");
+        drop(watch);
+    }
+
+    #[test]
+    fn local_input_spawn_failure_returns_the_attempt_and_lease() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_input_spawn_failure_returns_the_attempt_and_lease")) {
+            return;
+        }
+        let fixture = WatchFixture::new("input-refusal", "unused");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let attempt = source.reserve_control().unwrap().0;
+        REFUSE_INPUT_SPAWN.with(|next| next.set(true));
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| source.acquire_reserved_control(attempt)));
+        assert!(matches!(failure, Ok(Err(reason)) if reason.contains("fixture refused the input worker")), "input-worker launch failure did not complete the attempt");
+        assert!(!screens::dir().join("input-refusal.control").exists());
+        let attempt = source.reserve_control().unwrap().0;
+        source.acquire_reserved_control(attempt).unwrap();
+        source.release_control_and_wait(Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn local_socket_fixtures_handle_long_non_utf8_tmpdir() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let folder = crate::test_dir::new("fixture-path-");
+        let long = folder.path().join("a".repeat(82));
+        let non_utf8 = folder.path().join(std::ffi::OsString::from_vec(b"scratch-\xff".to_vec()));
+        for root in [&long, &non_utf8] {
+            std::fs::create_dir(root).unwrap();
+            for child in ["local_retake_resumes_after_the_looper_returns", "local_watch_never_opens_a_replacement_launch", "local_watch_recovers_when_its_original_descriptor_returns"] {
+                let mut command = Command::new(std::env::current_exe().unwrap());
+                command.args(["--exact", &format!("local::tests::{child}"), "--nocapture"]).env("TMPDIR", root).env_remove("OLO_LINT_OWN_PROGRAM");
+                let result = crate::test_wait::guarded(move || command.output().unwrap());
+                assert!(result.status.success(), "the socket fixture failed under a long or non-UTF-8 TMPDIR: {} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            }
+        }
+    }
+
+    #[test]
+    fn local_watch_never_opens_a_replacement_launch() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_watch_never_opens_a_replacement_launch")) {
+            return;
+        }
+        let crossed = [false, true].map(|live| {
+            let mut fixture = WatchFixture::new("watch-replacement", "screen");
+            let listener = if live { UnixListener::bind(&fixture.screen.wayland_display) } else { UnixListener::bind(&fixture.screen.olo_socket) }.unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let old = LocalScreenSource::from_running(&fixture.screen, None, None);
+            fixture.screen.launch_token = Some([2; 16]);
+            fixture.publish();
+            let modifiers = if live { vec![0] } else { Vec::new() };
+            let (mut watch, rx) = watch_events(&old, modifiers);
+            let deadline = Instant::now() + LONG_ENOUGH;
+            let result = loop {
+                if listener.accept().is_ok() {
+                    break true;
+                }
+                match rx.recv_timeout(Duration::from_millis(5)) {
+                    Ok(LiveEvent::Failed(message)) => {
+                        assert!(message.contains("replaced"), "unexpected watch error: {message}");
+                        break false;
+                    }
+                    Ok(_) => panic!("watch forwarded an event from the replacement"),
+                    Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+                    _ => panic!("watch did not reject or open the replacement"),
+                }
+            };
+            watch.stop();
+            result
+        });
+        assert_eq!(crossed, [false, false], "a stale local watch opened its replacement's transport");
+    }
+
+    #[test]
+    fn local_watch_rechecks_launch_before_forwarding_a_picture() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_watch_rechecks_launch_before_forwarding_a_picture")) {
+            return;
+        }
+        crate::test_wait::guarded(|| {
+            let mut fixture = WatchFixture::new("watch-reply", "screen");
+            let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+            fixture.publish();
+            let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+            let (watch, rx) = watch_events(&source, Vec::new());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let (mut subscription, mut screenshot) = (None, None);
+            while subscription.is_none() || screenshot.is_none() {
+                let (mut peer, request) = next_view_request(&listener, deadline).expect("both fallback requests");
+                match request {
+                    Request::SubscribeTo { .. } => {
+                        writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+                        subscription = Some(peer);
+                    }
+                    Request::Screenshot { path, .. } => {
+                        fixture_pixels(Path::new(&path));
+                        screenshot = Some(peer);
+                    }
+                    other => panic!("unexpected fixture request: {other:?}"),
+                }
+            }
+            fixture.screen.launch_token = Some([2; 16]);
+            fixture.publish();
+            writeln!(screenshot.unwrap().get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Failed(message) if message.contains("replaced")), "the watch forwarded a picture after its launch was replaced");
+            drop(watch);
+            drop(subscription);
+
+            let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+            let (watch, rx) = watch_events(&source, Vec::new());
+            assert!(answer_view_picture(&listener));
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } if shot.rgba == [20, 30, 40, 255]));
+            drop(watch);
+        });
+    }
+
+    #[test]
+    fn local_watch_pins_the_launch_after_a_legacy_timestamp_match() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_watch_pins_the_launch_after_a_legacy_timestamp_match")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("watch-legacy", "old");
+        fixture.screen.launch_token = None;
+        fixture.publish();
+        let binding = SessionBinding { started: Some(fixture.screen.started), ..SessionBinding::default() };
+        let watch = WatchedScreen::new(fixture.screen.name.clone(), Arc::new(Mutex::new(binding)));
+        watch.resolve().unwrap();
+
+        fixture.screen.olo_socket = "new.sock".into();
+        fixture.publish();
+        assert_eq!(watch.resolve().unwrap().olo_socket, fixture.screen.olo_socket);
+
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        assert!(matches!(watch.resolve(), Err(WatchError::Replaced)));
+    }
+
+    #[test]
+    fn local_retake_resumes_after_the_looper_returns() {
+        use crate::pane::{ScreenPane, Tab};
+
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_retake_resumes_after_the_looper_returns")) {
+            return;
+        }
+        let fixture = WatchFixture::new("retake-pending", "unused");
+        let _listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = Arc::new(LocalScreenSource::from_running(&fixture.screen, None, None));
+        let pane_source = source.clone();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        source.control.lock().unwrap().pending_release = Some(gate.clone());
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Retake test", 800.0, 600.0), move |cx| {
+            let mut pane = ScreenPane::new(Tab::History, cx);
+            pane.set_source(Some(pane_source), cx);
+            pane
+        });
+        olo_kit::lint::drawn(&window, move |cx| {
+            cx.update_main_view(|pane: &mut ScreenPane, cx| {
+                pane.take_control(cx);
+                pane.stop_controlling(cx);
+                pane.take_control(cx);
+                assert_eq!(pane.shown_tab(), Tab::History);
+                assert!(!pane.controlling());
+            })
+            .unwrap();
+            *gate.0.lock().unwrap() = true;
+            gate.1.notify_all();
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let controlling = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.controlling()).unwrap());
+            if controlling {
+                break;
+            }
+            assert!(Instant::now() < deadline, "retake did not resume after the looper processed the pending release");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.set_tab(Tab::History, cx)).unwrap());
+        source.release_control_and_wait(Vec::new()).unwrap();
+        let held = screens::try_acquire_control_in(&screens::dir(), &fixture.screen.name).unwrap();
+        window.update(|pane, cx| pane.take_control(cx));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let alert = olo_kit::tr!("Agent Screens");
+        loop {
+            let refused = olo_kit::ask_windows(Duration::from_secs(2), move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                if tree.title == alert && tree.nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("Someone else is controlling"))) {
+                    cx.close_window();
+                    Some(())
+                } else {
+                    None
+                }
+            });
+            if !refused.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the pane did not report the control lock refusal");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.shown_tab()).unwrap()), Tab::History);
+        drop(held);
+    }
+
+    #[test]
+    fn local_retake_waits_for_a_fresh_picture_after_failure() {
+        use crate::pane::{ScreenPane, Tab};
+
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_retake_waits_for_a_fresh_picture_after_failure")) {
+            return;
+        }
+        let fixture = WatchFixture::new("retake-failed-view", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = Arc::new(LocalScreenSource::from_running(&fixture.screen, None, None));
+        let pane_source = source.clone();
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Retake test", 800.0, 600.0), move |cx| {
+            let mut pane = ScreenPane::new(Tab::History, cx);
+            pane.set_source(Some(pane_source), cx);
+            pane
+        });
+        let controlling = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.controlling()).unwrap());
+        let wait_for_control = |expected| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while controlling() != expected {
+                assert!(Instant::now() < deadline, "control did not become {expected}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.take_control(cx)).unwrap());
+        wait_for_control(true);
+
+        let recovered = Arc::new(AtomicBool::new(false));
+        let serve_picture = recovered.clone();
+        let (keep_serving, fixture_stop) = channel::<()>();
+        let compositor = std::thread::spawn(move || {
+            let mut subscriptions = Vec::new();
+            while matches!(fixture_stop.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+                let Some((mut peer, request)) = next_view_request(&listener, Instant::now() + Duration::from_millis(50)) else { continue };
+                match request {
+                    Request::SubscribeTo { .. } => {
+                        if writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").is_ok() {
+                            subscriptions.push(peer);
+                        }
+                    }
+                    Request::Screenshot { path, .. } => {
+                        let reply = if serve_picture.load(Ordering::Acquire) {
+                            fixture_pixels(Path::new(&path));
+                            "{\"type\":\"ok\"}"
+                        } else {
+                            "{\"type\":\"error\",\"message\":\"fixture screenshot unavailable\"}"
+                        };
+                        let _ = writeln!(peer.get_mut(), "{reply}");
+                    }
+                    other => panic!("unexpected fixture request: {other:?}"),
+                }
+            }
+        });
+        wait_for_control(false);
+        source.release_control_and_wait(Vec::new()).unwrap();
+
+        let title = olo_kit::tr!("Agent Screens");
+        let refusals = [Tab::Live, Tab::History, Tab::Live].map(|tab| {
+            olo_kit::lint::drawn(&window, move |cx| {
+                cx.update_main_view(|pane: &mut ScreenPane, cx| {
+                    pane.set_tab(tab, cx);
+                    pane.take_control(cx);
+                })
+                .unwrap()
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let refused = loop {
+                if controlling() {
+                    break false;
+                }
+                let refused = olo_kit::ask_windows(Duration::from_secs(2), move |cx| {
+                    let tree = olo_kit::agent::tree(cx);
+                    if tree.title == title && tree.nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("fixture screenshot unavailable"))) {
+                        cx.close_window();
+                        Some(())
+                    } else {
+                        None
+                    }
+                });
+                if !refused.is_empty() {
+                    break true;
+                }
+                assert!(Instant::now() < deadline, "retake neither succeeded nor reported the picture failure");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            if refused {
+                assert!(!source.info().controlled);
+                assert!(!screens::dir().join("retake-failed-view.control").exists());
+            }
+            olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.stop_controlling(cx)).unwrap());
+            source.release_control_and_wait(Vec::new()).unwrap();
+            refused
+        });
+        recovered.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.live_has_shot(cx)).unwrap()) {
+            assert!(Instant::now() < deadline, "the pane did not show the recovered picture");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.take_control(cx)).unwrap());
+        wait_for_control(true);
+        olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.stop_controlling(cx)).unwrap());
+        source.release_control_and_wait(Vec::new()).unwrap();
+        window.close();
+        drop(keep_serving);
+        compositor.join().unwrap();
+        assert_eq!(refusals, [true, true, true], "a retake held control while Screenshot kept failing");
+    }
+
+    #[test]
+    fn local_control_attempts_release_only_their_own_lease() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::local_control_attempts_release_only_their_own_lease")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("retake-attempt", "unused");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let marker = screens::dir().join("retake-attempt.control");
+        let (first, _) = source.reserve_control().unwrap();
+        source.acquire_reserved_control(first).unwrap();
+        source.cancel_control_attempt(first);
+        source.release_control_and_wait(Vec::new()).unwrap();
+
+        let (second, _) = source.reserve_control().unwrap();
+        source.acquire_reserved_control(second).unwrap();
+        source.cancel_control_attempt(first);
+        assert!(source.has_control_attempt(second) && marker.exists(), "stale cancellation released the newer lease");
+        source.cancel_control_attempt(second);
+        source.release_control_and_wait(Vec::new()).unwrap();
+
+        let (third, _) = source.reserve_control().unwrap();
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        assert!(source.acquire_reserved_control(third).unwrap_err().contains("replaced"));
+        assert!(!marker.exists(), "a pending request acquired the replacement's lease");
+
+        let replacement = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let held = screens::try_acquire_control_in(&screens::dir(), &fixture.screen.name).unwrap();
+        let (attempt, _) = replacement.reserve_control().unwrap();
+        assert!(replacement.acquire_reserved_control(attempt).unwrap_err().contains("Someone else is controlling"));
+        drop(held);
+    }
 
     #[test]
     fn moves_run_together() {
@@ -1146,7 +2691,7 @@ mod tests {
         assert!(ctrl_path.starts_with(dir));
         assert!(ctrl_path.is_file());
         let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
-        src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2));
+        src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2), None).unwrap();
         // (A wait of the test's own, long enough for any machine: this is about the
         // order, the last input before the lock is let go, not about how soon. Under
         // the pane's own half second ([`RELEASE_WAIT`]) it failed a release's suite on
@@ -1163,10 +2708,10 @@ mod tests {
     fn astra_f11_fallback_capture_paths_are_unique() {
         let folder = crate::test_dir::new("olo-local-f11-");
         let dir = folder.path();
-        let a = next_capture_path(dir);
-        let b = next_capture_path(dir);
-        assert!(a.starts_with(dir) && b.starts_with(dir));
-        assert_ne!(a, b, "each fallback watch must use its own capture file");
+        let a = capture_folder(dir).unwrap();
+        let b = capture_folder(dir).unwrap();
+        assert!(a.path().starts_with(dir) && b.path().starts_with(dir));
+        assert_ne!(a.path(), b.path(), "each fallback request must use its own directory");
     }
 
     #[test]
@@ -1217,7 +2762,7 @@ mod tests {
         let child_pid = child.id() as i32;
         let pinned_dead = PinnedSession::pin(child_pid, sock_path.clone());
         let _ = child.wait();
-        assert!(pinned_dead.connect_verified(Duration::from_millis(200)).is_none(), "exited pinned session must never connect to replacement socket");
+        assert!(pinned_dead.connect_verified(Instant::now() + Duration::from_millis(200)).is_none(), "exited pinned session must never connect to replacement socket");
 
         // 2. Explicit `Reply::Error` and lost reply on a click press must NOT retry
         //    (each sends exactly 1 request).
@@ -1281,7 +2826,7 @@ mod tests {
             let src = LocalScreenSource::from_stopped("qa", None, false, None);
             let lock = screens::try_acquire_control_in(&rt, "qa").unwrap();
             let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
-            src.begin_control_session(pinned, "wayland-test".into(), lock, crate::test_wait::HANG_GUARD);
+            src.begin_control_session(pinned, "wayland-test".into(), lock, crate::test_wait::HANG_GUARD, None).unwrap();
 
             // The compositor only answers after the UI call has returned.
             let key_up = vec![SyntheticEvent::Key { key: 30, pressed: false }];
@@ -1379,6 +2924,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 2000,
+            launch_token: Some([2; 16]),
             bus: None,
             a11y: None,
         };
@@ -1394,8 +2940,12 @@ mod tests {
         assert!(err.contains("replaced"), "expected replacement refusal, got: {err}");
         assert!(!rt.join("qa.control").exists(), "refused control must not create .control lock");
 
-        // Matching generation 2000 acquires and releases cleanly.
-        src.set_session_started(Some(2000));
+        src.set_launch_identity(Some(screens::LaunchIdentity { token: Some([1; 16]), ..scr.launch_identity() }));
+        let err = src.set_controlled_in(&rt, true).unwrap_err();
+        assert!(err.contains("replaced"), "expected same-second replacement refusal, got: {err}");
+        assert!(!rt.join("qa.control").exists(), "refused control must not create .control lock");
+
+        src.set_launch_identity(Some(scr.launch_identity()));
         src.set_controlled_in(&rt, true).expect("matching session must take control");
         assert!(rt.join("qa.control").exists());
         src.release_control_and_wait(Vec::new()).expect("release control");
@@ -1450,7 +3000,7 @@ mod tests {
         let src = LocalScreenSource::from_stopped("qa", None, false, None);
         let lock = screens::try_acquire_control_in(&rt, "qa").unwrap();
         let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
-        src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2));
+        src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2), None).unwrap();
 
         // 1. Short timeout MUST return Err AND keep `pending_release` set in `ControlSlot`.
         let err = src.finish_control_session_with_timeout(vec![SyntheticEvent::Key { key: 30, pressed: false }], true, Duration::from_millis(45)).unwrap_err();

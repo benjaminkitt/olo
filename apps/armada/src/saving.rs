@@ -4,7 +4,7 @@
 //! (never over a file there, never runnable); opened with the desktop's opener (never a
 //! program), or shown in its folder.
 
-use std::io::{BufRead as _, BufReader, Read, Write as _};
+use std::io::{BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -129,6 +129,11 @@ pub(crate) fn write_checked(name: &str, size: u64, sha256: &str, bytes: &mut dyn
         }
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
+        // (Stop set during the last read, the check or the sync: nothing is put in the
+        // folder, as where it is set between reads.)
+        if stop.load(Ordering::Relaxed) {
+            return Err(String::new());
+        }
         olo_xdg::trash::move_into_free(folder, &name, &part, |from, to| olo_xdg::file::rename_new(from, to).map_err(olo_xdg::trash::Moved::Nowhere)).map_err(|e| e.to_string())
     })();
     if kept.is_err() {
@@ -164,13 +169,16 @@ pub fn save_items(conn: &ArmadaConn, items: &[Delivery], folder: &Path, stop: &A
             Ok(stream) => stream,
             Err(e) => return failed(e),
         };
-        let _ = stream.set_read_timeout(Some(crate::transfers::HOST_SILENT));
+        // (The host's answer waited for a quarter second at a time, Stop looked at between:
+        // in one read of all the silence a host is allowed, Stop waited that long too.)
+        let _ = stream.set_read_timeout(Some(crate::transfers::STOP_HEARD));
         let mut from = BufReader::new(stream);
-        let mut line = String::new();
-        if let Err(e) = from.by_ref().take(f::MAX_FILES_HEADER as u64).read_line(&mut line) {
-            return failed(e.to_string());
-        }
-        let answer: FileAnswer = match serde_json::from_str(&line) {
+        let line = match crate::transfers::read_line(&mut from, stop, f::MAX_FILES_HEADER) {
+            Ok(Some(line)) => line,
+            Ok(None) => return None,
+            Err(e) => return failed(e),
+        };
+        let answer: FileAnswer = match serde_json::from_slice(&line) {
             Ok(answer) => answer,
             Err(_) => return failed(olo_kit::tr!("the host ended it").to_owned()),
         };
@@ -181,7 +189,6 @@ pub fn save_items(conn: &ArmadaConn, items: &[Delivery], folder: &Path, stop: &A
             }
         };
         tell(0);
-        let _ = from.get_ref().set_read_timeout(Some(crate::transfers::STOP_HEARD));
         match receive(item, &answer, &mut from, folder, stop, &mut tell) {
             Ok(path) => saved(item, path),
             Err(_) if stop.load(Ordering::Relaxed) => return None,
@@ -225,6 +232,19 @@ pub(crate) mod test_open {
     };
 
     static WATCHES: LazyLock<Mutex<HashMap<PathBuf, mpsc::Sender<bool>>>> = LazyLock::new(Mutex::default);
+    static THREADS: LazyLock<Mutex<HashMap<PathBuf, mpsc::Sender<std::thread::ThreadId>>>> = LazyLock::new(Mutex::default);
+
+    /// Which thread opens or shows `path`, each time, until [`unwatch`].
+    pub(crate) fn watch_thread(path: PathBuf) -> mpsc::Receiver<std::thread::ThreadId> {
+        let (sent, received) = mpsc::channel();
+        assert!(THREADS.lock().unwrap().insert(path, sent).is_none());
+        received
+    }
+
+    pub(crate) fn unwatch(path: &Path) {
+        THREADS.lock().unwrap().remove(path);
+        WATCHES.lock().unwrap().remove(path);
+    }
 
     pub(crate) fn watch(path: PathBuf) -> mpsc::Receiver<bool> {
         let (sent, received) = mpsc::channel();
@@ -233,6 +253,9 @@ pub(crate) mod test_open {
     }
 
     pub(super) fn record(path: &Path, reveal: bool) -> bool {
+        if let Some(by) = THREADS.lock().unwrap().get(path) {
+            let _ = by.send(std::thread::current().id());
+        }
         let Some(watch) = WATCHES.lock().unwrap().remove(path) else { return false };
         let _ = watch.send(reveal);
         true
@@ -290,5 +313,70 @@ mod tests {
         let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["report 2.sh", "report.sh"], "something was left of what was refused");
+    }
+
+    /// Stop set as the last bytes come is still heard: nothing is put in the folder, and
+    /// nothing is left of what came. (Fault: Stop was looked at before each read alone, so
+    /// one pressed during the last read, the check or the sync still published the file.)
+    #[test]
+    fn stop_after_the_last_bytes_publishes_nothing() {
+        struct StopsAtItsEnd<'a>(&'a [u8], &'a AtomicBool);
+        impl Read for StopsAtItsEnd<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.0.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.0[..n]);
+                self.0 = &self.0[n..];
+                if self.0.is_empty() {
+                    self.1.store(true, Ordering::Relaxed);
+                }
+                Ok(n)
+            }
+        }
+        let dir = crate::test_dir::TestDir::new("saving-stop-test");
+        let sent = b"the week's report\n".to_vec();
+        let it = item(&sent);
+        let stop = AtomicBool::new(false);
+        let kept = write_checked(&it.name, it.size, &it.sha256, &mut StopsAtItsEnd(&sent, &stop), &dir, &stop, &mut |_| {});
+        let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!((kept.ok(), left), (None, Vec::new()), "a stopped save was published, or left something");
+    }
+
+    /// Stop is heard while the host has taken a Get and not answered it: the save ends
+    /// with nothing saved, the host still silent. (Fault: the answer was waited for in one
+    /// read of up to 90 seconds, and Stop was looked at only after it.)
+    #[test]
+    fn stop_is_heard_while_the_host_has_not_answered_a_get() {
+        use crate::projects::test_host::WAIT;
+        use std::io::BufRead as _;
+        use std::sync::{Arc, mpsc};
+        let dir = crate::test_dir::TestDir::new("saving-silent-host");
+        let sock = dir.join("d.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (asked, got) = mpsc::channel();
+        let (done, until) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let Ok((stream, _)) = listener.accept() else { return };
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let _ = asked.send(line);
+            // (The Get taken and nothing said, until the test is over.)
+            let _ = until.recv();
+        });
+        let user = olo_armada_proto::UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT };
+        let stop = Arc::new(AtomicBool::new(false));
+        let folder = dir.join("saved");
+        let (ended, end) = mpsc::channel();
+        let (stopping, into) = (stop.clone(), folder.clone());
+        std::thread::spawn(move || {
+            let mut saved = 0;
+            let failed = save_items(&conn, &[item(b"report")], &into, &stopping, &mut |_, _| saved += 1, &mut |_| {});
+            let _ = ended.send((failed, saved));
+        });
+        assert!(got.recv_timeout(WAIT).expect("the host is asked for the file").contains("i1"));
+        stop.store(true, Ordering::Relaxed);
+        let end = end.recv_timeout(WAIT).expect("Stop is heard while the host has not answered");
+        drop(done);
+        assert_eq!((end, folder.exists()), ((None, 0), false), "a stopped save failed, saved something, or made its folder");
     }
 }

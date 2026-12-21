@@ -24,8 +24,8 @@ use std::{
 
 use olo_app::Messenger;
 use olo_interface::{
-    Cx, Element, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, ScrollHandle, SharedString, Styled as _, View, WindowHandle, agent, canvas, div,
-    point, px,
+    Cx, Element, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, ScrollHandle, SharedString, Styled as _, View, WindowHandle, agent, canvas,
+    div, point, px,
 };
 use olo_kit_base::{files::format_size, metrics as m, places};
 
@@ -196,11 +196,10 @@ pub enum Reason {
 /// says [`Report::left`].
 pub struct Report {
     id: u64,
-    /// The file its row says it goes to (none for one that isn't a
-    /// file): what a failure's words name.
-    goes: PathBuf,
+    /// What a failure's words name.
+    words: FailureWords,
     to: Messenger<SaveAllMessage>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<StopFlag>,
     ended: bool,
 }
 
@@ -215,12 +214,31 @@ impl Report {
     /// its name, and never after that has begun: stopped there, it
     /// removes what it wrote and answers [`Report::left`].
     pub fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
+        self.stop.is_set()
+    }
+
+    /// What [`Report::stopped`] says, for a writer that runs on a worker
+    /// of its own while the report stays with the document's window.
+    pub fn stop_check(&self) -> StopCheck {
+        StopCheck(self.stop.clone())
     }
 
     /// `bytes` of this document's file are written so far.
     pub fn wrote(&self, bytes: u64) {
         self.to.send(SaveAllMessage::Wrote(self.id, bytes));
+    }
+
+    /// How far this document's save is, from 0 to 1, where its size isn't
+    /// known beforehand (a video being exported): the bar counts it as
+    /// that much of a row.
+    pub fn progress(&self, done: f32) {
+        self.to.send(SaveAllMessage::Progress(self.id, done.clamp(0.0, 1.0)));
+    }
+
+    /// How its failure is worded, for a writer that words it on a worker
+    /// of its own ([`FailureWords::io`]).
+    pub fn words(&self) -> FailureWords {
+        self.words.clone()
     }
 
     /// Saved, at `at`: a new file's name as it came to be.
@@ -253,17 +271,13 @@ impl Report {
     /// which takes the outcome first and then ends it with
     /// [`Report::failed_as`]. Reads the disk as `failed` does.
     pub fn reason(&self, at: &Path, error: &io::Error) -> String {
-        Fault::of(at, error).said(&self.goes, at)
+        self.words.io(at, error)
     }
 
     /// The line [`Report::failed_because`] would put under the row,
     /// without ending the report ([`Report::reason`]).
     pub fn reason_because(&self, reason: Reason) -> String {
-        let fault = match reason {
-            Reason::ChangedOutside => Fault::Changed,
-            Reason::NoSafeNewFile => Fault::NoSafeNewFile,
-        };
-        fault.said(&self.goes, &self.goes)
+        self.words.because(reason)
     }
 
     /// Not saved, for a reason only the app has: `reason` is the whole
@@ -287,6 +301,98 @@ impl Report {
     fn end(mut self, said: SaveAllMessage) {
         self.ended = true;
         self.to.send(said);
+    }
+}
+
+/// Whether Stop was pressed ([`Report::stop_check`]): a writer's own copy.
+#[derive(Debug, Clone)]
+pub struct StopCheck(Arc<StopFlag>);
+
+impl StopCheck {
+    pub fn stopped(&self) -> bool {
+        self.0.is_set()
+    }
+
+    /// `cancel` set when Stop is pressed, or now if it has been: for work
+    /// that watches a flag of its own (a video's export), so Stop reaches
+    /// it at once wherever it is.
+    pub fn also_cancels(&self, cancel: Arc<AtomicBool>) {
+        let mut also = self.0.also.lock().unwrap_or_else(|e| e.into_inner());
+        if self.0.is_set() {
+            cancel.store(true, Ordering::Release);
+        } else {
+            also.push(cancel);
+        }
+    }
+}
+
+/// The question's Stop: pressed or not, and the flags it sets as well
+/// ([`StopCheck::also_cancels`]).
+#[derive(Debug, Default)]
+struct StopFlag {
+    stopped: AtomicBool,
+    also: std::sync::Mutex<Vec<Arc<AtomicBool>>>,
+}
+
+impl StopFlag {
+    fn is_set(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    fn set(&self) {
+        let also = self.also.lock().unwrap_or_else(|e| e.into_inner());
+        self.stopped.store(true, Ordering::Release);
+        for cancel in also.iter() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// How a row's failure is worded ([`Report::words`]), the same on any
+/// thread.
+#[derive(Debug, Clone)]
+pub struct FailureWords {
+    /// The file its row says it goes to. None for one that isn't a file
+    /// (Mail's draft).
+    goes: Option<PathBuf>,
+    /// The row's name: what the words of one that isn't a file name.
+    name: SharedString,
+}
+
+impl FailureWords {
+    /// The line under the row when the system said `error` of `at` (the
+    /// file itself, or the folder a new file couldn't be made in). Reads
+    /// the usual folders' names and the system's table of mounts: call it
+    /// from a worker.
+    pub fn io(&self, at: &Path, error: &io::Error) -> String {
+        match &self.goes {
+            Some(goes) => Fault::of(at, error).said(goes, at),
+            None => self.of_message(error),
+        }
+    }
+
+    /// The line under the row for one of the reasons no `io::Error` says.
+    pub fn because(&self, reason: Reason) -> String {
+        let fault = match reason {
+            Reason::ChangedOutside => Fault::Changed,
+            Reason::NoSafeNewFile => Fault::NoSafeNewFile,
+        };
+        match &self.goes {
+            Some(goes) => fault.said(goes, goes),
+            None if fault == Fault::Changed => crate::tr!("“{}” changed outside this window.", self.name),
+            None => self.of_message(&io::ErrorKind::Unsupported.into()),
+        }
+    }
+
+    /// A row that isn't a file names itself where a file's name would
+    /// go, and never the app's own files that hold it.
+    fn of_message(&self, error: &io::Error) -> String {
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => crate::tr!("There isn’t enough room on the disk for “{}”.", self.name),
+            io::ErrorKind::PermissionDenied => crate::tr!("You don’t have permission to change “{}”.", self.name),
+            io::ErrorKind::ReadOnlyFilesystem => crate::tr!("“{}” is on a read-only disk.", self.name),
+            _ => crate::tr!("It couldn’t be written ({}).", error),
+        }
     }
 }
 
@@ -368,7 +474,7 @@ fn gone_away(error: &io::Error) -> bool {
 /// system's table of mounts.
 fn network_disk(at: &Path) -> Option<String> {
     let mounts = olo_files::mounts::Mounts::read(Path::new(olo_files::mounts::MOUNTINFO)).ok()?;
-    mounts.points().iter().filter(|point| at.starts_with(point) && point.parent().is_some()).max_by_key(|point| point.components().count()).map(|point| places::label(point))
+    mounts.points().iter().filter(|point| at.starts_with(point) && point.parent().is_some()).max_by_key(|point| point.components().count()).map(|point| label(point))
 }
 
 /// What the question's window is told.
@@ -378,10 +484,16 @@ pub enum SaveAllMessage {
     /// The saves have taken [`SAVING_SHOWS_AFTER`]: say they are under way.
     ShowSaving,
     Wrote(u64, u64),
+    /// How far a save of unknown size is, from 0 to 1.
+    Progress(u64, f32),
     Saved(u64, PathBuf),
     /// Not saved, and why, worded on the writer's thread.
     FailedAs(u64, String),
     Left(u64),
+    /// The act can't go on (work it waited for failed): the question
+    /// ends as its Cancel ends it, a run as Stop ends it, and a failure
+    /// report stays to be read.
+    Halt,
 }
 
 /// A button of the question's.
@@ -411,6 +523,8 @@ struct Row {
     doc: UnsavedDoc,
     fate: Fate,
     wrote: u64,
+    /// How far its save is, where its size isn't known.
+    done: f32,
 }
 
 impl Row {
@@ -451,7 +565,7 @@ pub struct SaveAllQuestion {
     stage: Stage,
     /// The row being saved.
     current: usize,
-    stop: Arc<AtomicBool>,
+    stop: Arc<StopFlag>,
     timer: Option<olo_app::TimerId>,
     /// Answered: later clicks and keys do nothing.
     done: bool,
@@ -481,6 +595,13 @@ pub fn ask_to_save_all(ask: SaveAll, app: Messenger<SaveAllEvent>) -> WindowHand
     Asked::new(ask).open(app)
 }
 
+/// Ends `question` as the act can't go on: cancelled while it asks,
+/// stopped after the save under way while it saves
+/// ([`SaveAllMessage::Halt`]). Its answer comes as usual.
+pub fn halt_save_all(question: &WindowHandle<SaveAllQuestion>) {
+    question.update(|q, cx| q.message(SaveAllMessage::Halt, cx));
+}
+
 /// A question worded and measured, ready for its window.
 #[derive(Clone)]
 pub(crate) struct Asked {
@@ -496,8 +617,15 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// Words and measures it. Reads the usual folders' names.
-    pub(crate) fn new(ask: SaveAll) -> Asked {
+    /// Words and measures it. Reads the usual folders' names. Each name
+    /// is drawn on one line ([`style::one_line`]); the paths the app
+    /// writes stay as they are.
+    pub(crate) fn new(mut ask: SaveAll) -> Asked {
+        for doc in &mut ask.docs {
+            if let std::borrow::Cow::Owned(name) = style::one_line(&doc.name) {
+                doc.name = name.into();
+            }
+        }
         let buttons = [tr("Cancel"), tr("Don’t Save"), tr("Save All")];
         let each = alert_button_width(&buttons);
         let width = row_width(buttons.iter().map(|_| each)).max(WIDTH);
@@ -508,8 +636,8 @@ impl Asked {
             .iter()
             .map(|doc| match &doc.goes {
                 Goes::InPlace(path) => usual.name(path.parent().unwrap_or(path)),
-                Goes::NewFile(path) | Goes::Beside(path) => fill(ARROW, &[&places::label(path)]),
-                Goes::To(words) => words.to_string(),
+                Goes::NewFile(path) | Goes::Beside(path) => fill(ARROW, &[&label(path)]),
+                Goes::To(words) => style::one_line(words).into_owned(),
             })
             .collect();
         Asked { app: ask.app, leaving: ask.leaving, kind: ask.kind, words, goes, docs: ask.docs, width, shows_after: SAVING_SHOWS_AFTER }
@@ -544,12 +672,12 @@ impl Asked {
             kind: self.kind,
             asked: self.words,
             goes: self.goes,
-            rows: self.docs.into_iter().map(|doc| Row { doc, fate: Fate::Waiting, wrote: 0 }).collect(),
+            rows: self.docs.into_iter().map(|doc| Row { doc, fate: Fate::Waiting, wrote: 0, done: 0.0 }).collect(),
             tells,
             shows_after: self.shows_after,
             stage: Stage::Asking,
             current: 0,
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: Arc::new(StopFlag::default()),
             timer: None,
             done: false,
             focus,
@@ -698,7 +826,7 @@ impl SaveAllQuestion {
             }
             // (The save under way answers, and the run ends there.)
             (Stage::Saving(_), Choice::Stop) => {
-                self.stop.store(true, Ordering::Release);
+                self.stop.set();
                 cx.invalidate();
             }
             (Stage::Failed, Choice::Ok) => cx.close_window(),
@@ -710,8 +838,8 @@ impl SaveAllQuestion {
     fn save_current(&mut self, cx: &mut Cx<Self>) {
         let row = &mut self.rows[self.current];
         row.fate = Fate::Saving;
-        let goes = row.doc.goes.path().map(Path::to_owned).unwrap_or_default();
-        let report = Report { id: row.doc.id, goes, to: cx.messenger(), stop: self.stop.clone(), ended: false };
+        let words = FailureWords { goes: row.doc.goes.path().map(Path::to_owned), name: row.doc.name.clone() };
+        let report = Report { id: row.doc.id, words, to: cx.messenger(), stop: self.stop.clone(), ended: false };
         cx.invalidate();
         self.tell(SaveAllEvent::Save(report));
     }
@@ -729,7 +857,7 @@ impl SaveAllQuestion {
 
     /// The current row is answered: the next one, or the end of the run.
     fn next(&mut self, cx: &mut Cx<Self>) {
-        let stopped = self.stop.load(Ordering::Acquire);
+        let stopped = self.stop.is_set();
         if !stopped && self.current + 1 < self.rows.len() {
             self.current += 1;
             return self.save_current(cx);
@@ -786,7 +914,7 @@ impl SaveAllQuestion {
         let failure = style::c(olo_theme::readable(p.failure, p.list_background, 4.5));
         match (self.stage, &row.fate) {
             (Stage::Asking | Stage::Saving(false), _) => match &row.doc.goes {
-                Goes::NewFile(path) | Goes::Beside(path) => two(with_name(ARROW, &places::label(path), dim), goes.to_owned()),
+                Goes::NewFile(path) | Goes::Beside(path) => two(with_name(ARROW, &label(path), dim), goes.to_owned()),
                 Goes::InPlace(_) | Goes::To(_) => two(quiet(goes.to_owned()), goes.to_owned()),
             },
             (Stage::Saving(true), Fate::Waiting | Fate::Left) => two(quiet(String::new()), String::new()),
@@ -803,7 +931,7 @@ impl SaveAllQuestion {
                 two(StringView::new(said).height(m::LIST_ROW).cut(true).color(failure).unlabelled().into_element(), said.to_owned())
             }
             (Stage::Failed, Fate::Saved(at)) if row.doc.goes.makes_a_file() => {
-                let file = places::label(at);
+                let file = label(at);
                 two(with_name(tr("Saved as {}"), &file, dim), crate::tr!("Saved as {}", file))
             }
             (Stage::Failed, Fate::Saved(_)) => two(quiet(tr("Saved").to_owned()), tr("Saved").to_owned()),
@@ -865,10 +993,21 @@ impl SaveAllQuestion {
                 let written: u64 = self.rows.iter().zip(&sizes).map(|(r, &size)| if r.ended() { size } else { r.wrote.min(size) }).sum();
                 StatusBar::new(written as f32 / all as f32).label(label).trailing(crate::tr!("{} of {}", format_size(written), format_size(all)))
             }
-            None => StatusBar::new(self.rows.iter().filter(|r| r.ended()).count() as f32 / n as f32).label(label),
+            // (A save of unknown size counts as far as it has said.)
+            None => {
+                let ended = self.rows.iter().filter(|r| r.ended()).count() as f32;
+                let under_way = self.rows.iter().find(|r| r.fate == Fate::Saving).map_or(0.0, |r| r.done);
+                StatusBar::new((ended + under_way) / n as f32).label(label)
+            }
         };
         bar.color(style::neutral_bar(&theme::palette())).bar_height(8.0).into_element()
     }
+}
+
+/// A file's or a folder's name as the question draws it: on one line
+/// ([`style::one_line`]), a line break in it one space.
+fn label(path: &Path) -> String {
+    style::one_line(&places::label(path)).into_owned()
 }
 
 /// `pattern` ("→ {}", "Saved as {}") with `name` in its place, in `ink`:
@@ -919,6 +1058,11 @@ impl View for SaveAllQuestion {
     fn message(&mut self, message: SaveAllMessage, cx: &mut Cx<Self>) {
         match message {
             SaveAllMessage::Choose(choice) => self.choose(choice, cx),
+            SaveAllMessage::Halt => match self.stage {
+                Stage::Asking => self.choose(Choice::Cancel, cx),
+                Stage::Saving(_) => self.choose(Choice::Stop, cx),
+                Stage::Failed => {}
+            },
             SaveAllMessage::ShowSaving => {
                 if self.stage == Stage::Saving(false) {
                     self.stage = Stage::Saving(true);
@@ -929,6 +1073,15 @@ impl View for SaveAllQuestion {
                 let shown = self.stage == Stage::Saving(true);
                 if let Some(row) = self.saving(id) {
                     row.wrote = bytes;
+                    if shown {
+                        cx.invalidate();
+                    }
+                }
+            }
+            SaveAllMessage::Progress(id, done) => {
+                let shown = self.stage == Stage::Saving(true);
+                if let Some(row) = self.saving(id) {
+                    row.done = done;
                     if shown {
                         cx.invalidate();
                     }
@@ -976,11 +1129,13 @@ impl View for SaveAllQuestion {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
-        let stopping = self.stop.load(Ordering::Acquire);
+        let stopping = self.stop.is_set();
         // (Each as wide as the widest of the three it asks with, whatever
         // it shows now: the window keeps its width as its buttons change.)
         let each = alert_button_width(&[tr("Cancel"), tr("Don’t Save"), tr("Save All")]);
-        let button = |label: &'static str, choice: Choice, default: bool, enabled: bool| Button::new(label).min_width(each).default(default).enabled(enabled).on_click(cx.msg(SaveAllMessage::Choose(choice))).into_element();
+        let button = |label: &'static str, choice: Choice, default: bool, enabled: bool| {
+            Button::new(label).min_width(each).default(default).enabled(enabled).on_click(cx.msg(SaveAllMessage::Choose(choice))).into_element()
+        };
         let buttons = match self.stage {
             Stage::Asking => vec![button("Cancel", Choice::Cancel, false, true), button("Don’t Save", Choice::DontSave, false, true), button("Save All", Choice::SaveAll, true, true)],
             // (Pressed, and not yet a moment gone: the same three, at rest.)
@@ -1062,6 +1217,19 @@ mod tests {
     /// A wait before the window says it is saving that no test reaches:
     /// for what it shows while a save is held and hasn't said so yet.
     const NEVER_SHOWN: Duration = Duration::from_secs(3600);
+
+    /// Whether `test` goes on in this program, its words English: the
+    /// words it reads are. Under another `$OLO_LANGUAGE` it runs again as a
+    /// program of its own in English, and this one checks that it passed.
+    fn in_english(test: &str) -> bool {
+        let named = std::env::var_os("OLO_LANGUAGE").unwrap_or_default();
+        named.is_empty()
+            || named == "en"
+            || lint::own_program_with(&format!("widgets::alert::save_all::tests::{test}"), |child| {
+                child.env("OLO_LANGUAGE", "en");
+            })
+            .is_none()
+    }
 
     fn in_place(id: u64, path: &str) -> UnsavedDoc {
         let path = PathBuf::from(path);
@@ -1193,6 +1361,9 @@ mod tests {
     /// it came to be, for the app's notification.
     #[test]
     fn save_all_saves_each_document_in_turn_and_says_so_when_it_takes_time() {
+        if !in_english("save_all_saves_each_document_in_turn_and_says_so_when_it_takes_time") {
+            return;
+        }
         let _lint = Lint::new();
         let (window, events) = ask_after(three(), NEVER_SHOWN);
         let asking = shown(&window);
@@ -1245,6 +1416,9 @@ mod tests {
     /// that was made says the name it was made under.
     #[test]
     fn a_failed_save_does_not_stop_the_rest_and_is_never_answered_as_saved() {
+        if !in_english("a_failed_save_does_not_stop_the_rest_and_is_never_answered_as_saved") {
+            return;
+        }
         let _lint = Lint::new();
         let mut ask_four = three();
         ask_four.docs.push(new_file(4, "Untitled 2", "/home/ada/Documents/Untitled 2.md"));
@@ -1274,6 +1448,52 @@ mod tests {
         window.close();
     }
 
+    /// Names and folders with line breaks in them (a file can be called
+    /// so) are drawn on one line, each break a space, asking and in the
+    /// report, and agents read them as drawn. Before, a line break reached
+    /// a one-line label and stopped the window as it drew.
+    #[test]
+    fn names_with_line_breaks_are_drawn_on_one_line() {
+        if !in_english("names_with_line_breaks_are_drawn_on_one_line") {
+            return;
+        }
+        let _lint = Lint::new();
+        let copy = "/home/ada/Holiday\nPhotos/First\nSecond copy.png";
+        let ask_three = SaveAll {
+            app: "Viewer",
+            leaving: Leaving::Quitting,
+            kind: Kind::Files,
+            docs: vec![
+                in_place(1, "/home/ada/Holiday\nPhotos/First\nSecond.png"),
+                UnsavedDoc { id: 2, name: "Carriage\rReturn.png".into(), goes: Goes::Beside(copy.into()), bytes: Some(4096) },
+                new_file(3, "Untitled", "/home/ada/Line\r\nBreak/Untitled.png"),
+            ],
+            folder: Some(SaveFolder { dir: "/home/ada/Line\r\nBreak".into(), missing: None }),
+            note: None,
+        };
+        let (window, events) = ask(ask_three);
+        let asked = shown(&window);
+        assert_eq!(
+            rows(&asked),
+            [("First Second.png".into(), "Holiday Photos".into()), ("Carriage Return.png".into(), "→ First Second copy.png".into()), ("Untitled".into(), "→ Untitled.png".into())]
+        );
+        press(&window, "Save All");
+        save(&events).failed(Path::new("/home/ada/Holiday\nPhotos/First\nSecond.png"), &io::Error::from(io::ErrorKind::StorageFull));
+        save(&events).saved(copy.into());
+        save(&events).saved("/home/ada/Line\r\nBreak/Untitled.png".into());
+        assert!(matches!(done(&events), SaveAllAnswer::Failed { .. }));
+        let report = shown(&window);
+        assert_eq!(
+            rows(&report),
+            [
+                ("First Second.png".into(), "Not saved: There isn’t enough room on the disk for “First Second.png”.".into()),
+                ("Carriage Return.png".into(), "Saved as First Second copy.png".into()),
+                ("Untitled".into(), "Saved as Untitled.png".into()),
+            ]
+        );
+        window.close();
+    }
+
     /// Stop tells the writer through its report and starts no other save.
     /// The save under way still answers for itself, and the run ends
     /// there. With nothing failed the question ends as Stopped, on which
@@ -1281,6 +1501,9 @@ mod tests {
     /// is shown, and it speaks only for the rows that were tried.
     #[test]
     fn stop_starts_no_other_save_and_still_reports_what_failed() {
+        if !in_english("stop_starts_no_other_save_and_still_reports_what_failed") {
+            return;
+        }
         let _lint = Lint::new();
         let (window, events) = ask(three());
         press(&window, "Save All");
@@ -1320,6 +1543,9 @@ mod tests {
     /// out of sight.
     #[test]
     fn the_failure_report_opens_at_its_top_where_the_failures_are() {
+        if !in_english("the_failure_report_opens_at_its_top_where_the_failures_are") {
+            return;
+        }
         let _lint = Lint::new();
         let docs = (1..=20).map(|id| new_file(id, &format!("Untitled {id}"), &format!("/home/ada/Documents/Untitled {id}.md"))).collect();
         let (window, events) = ask(SaveAll { docs, ..three() });
@@ -1350,6 +1576,9 @@ mod tests {
     /// Cancel would discard every document.
     #[test]
     fn cancel_escape_and_dont_save_answer_as_they_are_named() {
+        if !in_english("cancel_escape_and_dont_save_answer_as_they_are_named") {
+            return;
+        }
         let _lint = Lint::new();
         for (button, answer) in [("Cancel", SaveAllAnswer::Cancelled), ("Don’t Save", SaveAllAnswer::DontSave)] {
             let (window, events) = ask(three());
@@ -1434,7 +1663,12 @@ mod tests {
         let save_all = SaveAllMessage::Choose(Choice::SaveAll);
         state(&mut lint, "saving", three(), vec![save_all.clone(), SaveAllMessage::ShowSaving, SaveAllMessage::Saved(1, NOTES.into()), SaveAllMessage::Wrote(2, 1024)]);
         let not_allowed = Fault::NotAllowed.said(Path::new("/home/ada/Documents/Untitled.md"), Path::new("/home/ada/Documents"));
-        state(&mut lint, "one of three failed", three(), vec![save_all.clone(), SaveAllMessage::Saved(1, NOTES.into()), SaveAllMessage::FailedAs(2, not_allowed), SaveAllMessage::Saved(3, LETTER.into())]);
+        state(
+            &mut lint,
+            "one of three failed",
+            three(),
+            vec![save_all.clone(), SaveAllMessage::Saved(1, NOTES.into()), SaveAllMessage::FailedAs(2, not_allowed), SaveAllMessage::Saved(3, LETTER.into())],
+        );
         let two = SaveAll { docs: vec![in_place(1, NOTES), in_place(3, LETTER)], ..three() };
         let (no_room, changed) = (Fault::NoRoom.said(Path::new(NOTES), Path::new(NOTES)), Fault::Changed.said(Path::new(LETTER), Path::new(LETTER)));
         state(&mut lint, "every one failed", two, vec![save_all, SaveAllMessage::FailedAs(1, no_room), SaveAllMessage::FailedAs(3, changed)]);

@@ -77,10 +77,10 @@ pub fn dir() -> PathBuf {
     // (A test's plays, to a receiver of its own, are said in a folder of
     // its own: the runtime folder is the person's too, and their Deskbar
     // would show them.)
-    if let Some(own) = std::env::var_os("OLO_AIRPLAY_DIR") {
-        return PathBuf::from(own);
+    if let Some(own) = crate::runtime::absolute_dir("OLO_AIRPLAY_DIR") {
+        return own;
     }
-    olo_xdg::state_runtime_dir().join("airplay")
+    crate::runtime::state_dir().join("airplay")
 }
 
 pub fn path_of(pid: u32) -> PathBuf {

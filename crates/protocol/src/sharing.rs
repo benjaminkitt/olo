@@ -36,7 +36,7 @@ pub struct Share {
 
 impl SharingState {
     pub fn path() -> std::path::PathBuf {
-        olo_xdg::state_runtime_dir().join(format!("sharing-{}.json", olo_xdg::display_name()))
+        crate::runtime::state_dir().join(format!("sharing-{}.json", olo_xdg::display_name()))
     }
 
     /// What is shared now (nothing, if the portal that wrote it is gone).

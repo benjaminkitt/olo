@@ -308,7 +308,10 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
             (text.clone().into_bytes(), d.page.as_ref(), Some(text))
         }
     };
-    let mode = entry.mode();
+    let mode = match entry.mode() {
+        Ok(mode) => mode,
+        Err(e) => return Outcome::Failed(e),
+    };
     let mut draft = match entry.draft(if mode.is_some() { 0o600 } else { 0o666 }) {
         Ok(draft) => draft,
         Err(e) => return Outcome::Failed(e),
@@ -477,7 +480,7 @@ fn pictures_unread(unread: &[String]) -> String {
 /// The draft written and sealed, unless Stop was pressed meanwhile; or
 /// the row's outcome without it.
 fn drafted<'e>(entry: &'e Entry, body: &Body<'_>, at: &Path, stopped: &dyn Fn() -> bool) -> Result<(entry::Draft<'e>, doc::PageKept, Identity), Box<RowOutcome>> {
-    let mode = entry.mode();
+    let mode = entry.mode().map_err(|e| Box::new(failed(RowWhy::Io(at.to_path_buf(), e))))?;
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 }).map_err(|e| Box::new(failed(RowWhy::Io(entry.folder().to_path_buf(), e))))?;
     match doc::write_draft_unless(&mut draft, body.bytes, body.wrap, body.page, mode, stopped) {
         Ok(Some((kept, identity))) if !stopped() => Ok((draft, kept, identity)),

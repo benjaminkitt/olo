@@ -46,6 +46,23 @@ enum Out {
     Flush(mpsc::Sender<()>),
 }
 
+#[cfg(test)]
+pub(crate) struct TestInput(mpsc::Receiver<Out>);
+
+#[cfg(test)]
+impl TestInput {
+    pub(crate) fn drain(&self) -> Vec<u8> {
+        self.0
+            .try_iter()
+            .filter_map(|out| match out {
+                Out::Frame(f) if f.kind == wire::INPUT => Some(f.data),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+}
+
 struct Inner {
     shells: Mutex<HashMap<u64, Entry>>,
     out: Mutex<mpsc::Sender<Out>>,
@@ -159,6 +176,32 @@ pub fn connect() -> io::Result<(Link, Vec<wire::ShellInfo>)> {
 }
 
 impl Link {
+    #[cfg(test)]
+    pub(crate) fn test_offline() -> Self {
+        Self::test_recording().0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_recording() -> (Self, TestInput) {
+        let (out, input) = mpsc::channel();
+        let link = Self(Arc::new(Inner {
+            shells: Mutex::default(),
+            out: Mutex::new(out),
+            stream: Mutex::default(),
+            reconnected: Condvar::new(),
+            leaving: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            starting_over: AtomicBool::new(false),
+            next: AtomicU64::new(1),
+        }));
+        (link, TestInput(input))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_output(&self, id: u64, text: &str) {
+        self.0.shells.lock().unwrap()[&id].tx.send(Chunk::Output(text.as_bytes().to_vec())).unwrap();
+    }
+
     fn send(&self, f: Frame) {
         let _ = self.0.out.lock().unwrap().send(Out::Frame(f));
     }

@@ -2,21 +2,10 @@
 
 use std::sync::Arc;
 
-pub type Clip = Vec<(String, Arc<[u8]>)>;
-
-pub const FILES: [&str; 2] = ["x-special/gnome-copied-files", "text/uri-list"];
+pub use crate::clipboard_files::{Clip, FILES, copied_files, copied_uris, files};
 
 pub fn text(text: &str) -> Clip {
     vec![("text/plain;charset=utf-8".into(), Arc::from(text.as_bytes()))]
-}
-
-pub fn files(paths: &[std::path::PathBuf], _cut: bool) -> Clip {
-    let list = paths.iter().map(|p| format!("file://{}", p.display())).collect::<Vec<_>>().join("\r\n");
-    vec![("text/uri-list".into(), Arc::from(list.as_bytes()))]
-}
-
-pub fn copied_files(_mime: &str, _data: &[u8]) -> Option<(Vec<std::path::PathBuf>, bool)> {
-    None
 }
 
 pub fn hold(clip: Clip) -> Result<(), String> {

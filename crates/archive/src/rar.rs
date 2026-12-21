@@ -1,14 +1,36 @@
 //! RAR (read: RARLAB's own unpacker, built from its source, which reads
 //! every RAR there is and makes none), a password asked for when one is
 //! needed. Its entries go where `Sink` says, through the same checks.
+//! The unpacker writes plain files only, each to a name the sink gave
+//! it. It is told to pass over every link, hard link and copy of
+//! another file, which it would resolve by its own rules, and the sink
+//! makes those by the rules every other format has.
+//!
+//! The unpacker is reached through its C interface (`unrar_sys`), with
+//! its two structures declared here as its `dll.hpp` packs them. The
+//! `unrar` crate is kept for its error numbers and their wording.
 
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::{CString, c_char, c_int, c_uint},
+    fs::{self, File},
+    io,
+    mem::offset_of,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    ptr,
+};
 
-use unrar::{Archive, CursorBeforeHeader, List, OpenArchive, VolumeInfo, error::Code};
+use unrar::error::{Code, UnrarError, When};
+use unrar_sys as sys;
 
-use crate::{Control, Entry, EntryKind, Error, Result, safe_path, sink::Sink};
+use crate::{
+    Control, Entry, EntryKind, Error, Result, safe_path,
+    sink::{self, LINK_LIMIT, Sink},
+    stopped_or,
+};
 
-fn rar_error(e: unrar::error::UnrarError) -> Error {
+fn rar_error(e: UnrarError) -> Error {
     match e.code {
         Code::MissingPassword => Error::Password(false),
         Code::BadPassword => Error::Password(true),
@@ -27,68 +49,365 @@ fn dos(t: u32) -> Option<i64> {
     Some(crate::zipfmt::days_from_civil(y, m, d) * 86_400 + ((time >> 11) * 3600 + ((time >> 5) & 0x3f) * 60 + (time & 0x1f) * 2) as i64)
 }
 
-fn open<'a>(path: &'a Path, pw: Option<&'a str>) -> Archive<'a> {
-    match pw {
-        Some(p) => Archive::with_password(path, p),
-        None => Archive::new(path),
+/// unrar's names for what an entry stands for (`FILE_SYSTEM_REDIRECT`
+/// in its `headers.hpp`), and for the system that wrote it.
+const SYMLINK: c_uint = 1;
+const WINDOWS_SYMLINK: c_uint = 2;
+const HARD_LINK: c_uint = 4;
+const FILE_COPY: c_uint = 5;
+const HOST_UNIX: c_uint = 3;
+
+/// One of unrar's error numbers as ours.
+fn failed(code: c_int, when: When) -> Error {
+    rar_error(UnrarError::from(Code::from(code).unwrap_or(Code::Unknown), when))
+}
+
+/// A wide string of unrar's, up to its NUL.
+fn text(wide: &[sys::WCHAR]) -> String {
+    wide.iter().take_while(|c| **c != 0).map(|c| char::from_u32(*c as u32).unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
+}
+
+/// `RARHeaderDataEx` as unrar's `dll.hpp` lays it out, packed to one
+/// byte. `unrar_sys` declares its `HeaderDataEx` unpacked, which puts
+/// every field after `file_attr` four bytes from where the unpacker
+/// reads and writes it, so that one can't carry a redirection's name.
+/// The fields nothing here reads are the bytes they take.
+#[repr(C, packed)]
+struct HeaderData {
+    /// `ArcName`, `ArcNameW` and `FileName`.
+    _names: [u8; 1024 + 4 * 1024 + 1024],
+    filename_w: [sys::WCHAR; 1024],
+    flags: c_uint,
+    _pack_size: [c_uint; 2],
+    unp_size: c_uint,
+    unp_size_high: c_uint,
+    host_os: c_uint,
+    _file_crc: c_uint,
+    file_time: c_uint,
+    _unp_ver_and_method: [c_uint; 2],
+    file_attr: c_uint,
+    /// `CmtBuf`, a null pointer, and the three sizes after it.
+    _comment: [u8; 8 + 3 * 4],
+    /// `DictSize`, `HashType` and `Hash`.
+    _hash: [u8; 4 + 4 + 32],
+    redir_type: c_uint,
+    redir_name: *mut sys::WCHAR,
+    redir_name_size: c_uint,
+    /// `DirTarget`, the three times, `ArcNameEx` and `FileNameEx` (null
+    /// pointers) with their sizes, and `Reserved`.
+    _rest: [u8; 4 + 6 * 4 + 2 * (8 + 4) + 982 * 4],
+}
+
+const _: () = assert!(size_of::<HeaderData>() == 14_340 && offset_of!(HeaderData, redir_name) == 10_348);
+
+/// `RAROpenArchiveDataEx`, packed the same way. `unrar_sys` pads its
+/// `OpenArchiveDataEx` before `comment_buffer_w`, where the unpacker
+/// has the first half of that pointer: bytes Rust never set, which the
+/// unpacker would write an archive's comment through when they aren't
+/// zero.
+#[repr(C, packed)]
+struct OpenData {
+    archive_name: *const c_char,
+    archive_name_w: *const sys::WCHAR,
+    open_mode: c_uint,
+    open_result: c_uint,
+    /// `CmtBuf`, a null pointer, and the three sizes after it.
+    _comment: [u8; 8 + 3 * 4],
+    flags: c_uint,
+    /// `Callback` and `UserData`: no callback.
+    _callback: [u8; 8 + 8],
+    _op_flags: c_uint,
+    comment_buffer_w: *mut sys::WCHAR,
+    _reserved: [c_uint; 25],
+}
+
+const _: () = assert!(size_of::<OpenData>() == 176 && offset_of!(OpenData, flags) == 44 && offset_of!(OpenData, comment_buffer_w) == 68);
+
+unsafe extern "C" {
+    /// unrar's own two, declared again for the structures above. Both
+    /// write into what they are given.
+    fn RAROpenArchiveEx(data: *mut OpenData) -> *const sys::Handle;
+    fn RARReadHeaderEx(handle: *const sys::Handle, header: *mut HeaderData) -> c_int;
+}
+
+/// What an entry's header says of it.
+struct Header {
+    name: String,
+    dir: bool,
+    encrypted: bool,
+    size: u64,
+    mtime: Option<i64>,
+    /// Its Unix permissions and type, when a Unix wrote it.
+    mode: Option<u32>,
+    /// What it stands for: 0 for an entry of its own.
+    redirect: c_uint,
+    /// The name it stands for, when the header has one that fits.
+    target: Option<String>,
+}
+
+impl Header {
+    /// A file of its own, with its bytes in the archive: no folder, and
+    /// nothing that stands for another name. (A Unix link counts as one
+    /// of those whatever else its header says: RAR 4 keeps a link's
+    /// target in its data, where only the unpacker would read it.)
+    fn plain(&self) -> bool {
+        self.redirect == 0 && !self.dir && !self.link()
+    }
+
+    fn link(&self) -> bool {
+        self.mode.is_some_and(|mode| mode & libc::S_IFMT == libc::S_IFLNK)
     }
 }
 
-pub fn list(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
-    entries(open(path, pw).open_for_listing().map_err(rar_error)?)
-}
+/// An archive open through unrar's C interface. Closed when dropped.
+struct Raw(*const sys::Handle);
 
-pub fn list_single_volume(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
-    let a = open(path, pw).open_for_listing().map_err(rar_error)?;
-    if a.volume_info() != VolumeInfo::None {
-        return Err(Error::Unsupported("This RAR archive has more than one volume.".into()));
+impl Drop for Raw {
+    fn drop(&mut self) {
+        // SAFETY: the handle is the one `RAROpenArchiveEx` gave, never
+        // null, and it is closed here and nowhere else.
+        unsafe { sys::RARCloseArchive(self.0) };
     }
-    entries(a)
 }
 
-fn entries(mut a: OpenArchive<List, CursorBeforeHeader>) -> Result<Vec<Entry>> {
+impl Raw {
+    /// The archive at `path`, to list (`RAR_OM_LIST`, where passing
+    /// over an entry reads none of it) or to extract from. No callback
+    /// is set: a missing password or a missing volume comes back as an
+    /// error number, and none of our code runs inside the unpacker.
+    fn open(path: &Path, pw: Option<&str>, mode: c_uint) -> Result<Raw> {
+        let name = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::from)?;
+        // (No RAR password holds a NUL.)
+        let pw = pw.map(CString::new).transpose().map_err(|_| Error::Password(true))?;
+        // (Every byte but the name and the mode zero, as the interface asks.)
+        let mut data = OpenData {
+            archive_name: name.as_ptr(),
+            archive_name_w: ptr::null(),
+            open_mode: mode,
+            open_result: 0,
+            _comment: [0; 20],
+            flags: 0,
+            _callback: [0; 16],
+            _op_flags: 0,
+            comment_buffer_w: ptr::null_mut(),
+            _reserved: [0; 25],
+        };
+        // SAFETY: `data` has the unpacker's own layout (checked above)
+        // and lives through the call, as does the NUL-ended name it
+        // points to. The unpacker writes its answer into `data`.
+        let handle = unsafe { RAROpenArchiveEx(&raw mut data) };
+        // (Held before anything can return, so it is closed whatever follows.)
+        let raw = (!handle.is_null()).then(|| Raw(handle));
+        let (result, flags) = (data.open_result as c_int, data.flags);
+        if result != sys::ERAR_SUCCESS {
+            return Err(failed(result, When::Open));
+        }
+        let Some(raw) = raw else { return Err(failed(sys::ERAR_EOPEN, When::Open)) };
+        if flags & sys::ROADF_VOLUME != 0 {
+            return Err(Error::Unsupported("This RAR archive has more than one volume.".into()));
+        }
+        if let Some(pw) = &pw {
+            // SAFETY: the handle is open, and the unpacker copies the
+            // NUL-ended password before the call returns.
+            unsafe { sys::RARSetPassword(raw.0, pw.as_ptr()) };
+        }
+        Ok(raw)
+    }
+
+    /// The next entry's header, or None at the archive's end.
+    fn header(&mut self) -> Result<Option<Header>> {
+        // Room for the longest name a link can hold, one character more
+        // to tell a longer one by, and the NUL.
+        let mut target = [0 as sys::WCHAR; LINK_LIMIT + 2];
+        // (All zero but the buffer, the reserved fields too, as the interface asks.)
+        let mut h = HeaderData {
+            _names: [0; 6144],
+            filename_w: [0; 1024],
+            flags: 0,
+            _pack_size: [0; 2],
+            unp_size: 0,
+            unp_size_high: 0,
+            host_os: 0,
+            _file_crc: 0,
+            file_time: 0,
+            _unp_ver_and_method: [0; 2],
+            file_attr: 0,
+            _comment: [0; 20],
+            _hash: [0; 40],
+            redir_type: 0,
+            redir_name: target.as_mut_ptr(),
+            redir_name_size: target.len() as c_uint,
+            _rest: [0; 3980],
+        };
+        // SAFETY: the handle is open. `h` has the unpacker's own layout
+        // (checked above) and lives through the call, and the buffer it
+        // points to is `target`, of the length given. The unpacker
+        // writes into both, and `target` isn't reached through `h` after.
+        match unsafe { RARReadHeaderEx(self.0, &raw mut h) } {
+            sys::ERAR_SUCCESS => {}
+            sys::ERAR_END_ARCHIVE => return Ok(None),
+            code => return Err(failed(code, When::Read)),
+        }
+        // (Copied out: nothing may point into a packed structure.)
+        let (name, named) = (h.filename_w, text(&target));
+        Ok(Some(Header {
+            name: text(&name),
+            dir: h.flags & sys::RHDF_DIRECTORY != 0,
+            encrypted: h.flags & sys::RHDF_ENCRYPTED != 0,
+            size: u64::from(h.unp_size_high) << 32 | u64::from(h.unp_size),
+            mtime: dos(h.file_time),
+            mode: (h.host_os == HOST_UNIX).then_some(h.file_attr),
+            redirect: h.redir_type,
+            // (A name that fills the buffer was cut to fit: it is no name to use.)
+            target: (h.redir_type != 0 && (1..=LINK_LIMIT).contains(&named.chars().count())).then_some(named),
+        }))
+    }
+
+    /// The entry whose header was read last: written to `to`, or passed
+    /// over. One of the two follows every header.
+    fn process(&mut self, to: Option<&Path>) -> Result<()> {
+        let to = to.map(|to| CString::new(to.as_os_str().as_bytes())).transpose().map_err(io::Error::from)?;
+        let (how, name) = match &to {
+            Some(to) => (sys::RAR_EXTRACT, to.as_ptr()),
+            None => (sys::RAR_SKIP, ptr::null()),
+        };
+        // SAFETY: the handle is open, and `name` is null or a NUL-ended
+        // string that lives through the call.
+        match unsafe { sys::RARProcessFile(self.0, how, ptr::null(), name) } {
+            sys::ERAR_SUCCESS => Ok(()),
+            code => Err(failed(code, When::Process)),
+        }
+    }
+
+    /// The entry whose header was read last, a plain file, written to
+    /// `to` by the unpacker and checked: a regular file with one name,
+    /// given the permissions that are kept.
+    fn write(&mut self, h: &Header, to: &Path) -> Result<()> {
+        self.process(Some(to))?;
+        if !sink::seal(to)? {
+            return Err(Error::Bad(format!("{} did not come out as a file of its own", h.name)));
+        }
+        if let Some(t) = h.mtime {
+            sink::set_mtime(to, t);
+        }
+        Ok(())
+    }
+}
+
+pub fn list(file: &File, pw: Option<&str>) -> Result<Vec<Entry>> {
+    let path = crate::regular_file_path(file)?;
+    let mut a = Raw::open(&path, pw, sys::RAR_OM_LIST)?;
     let mut out = Vec::new();
-    while let Some(h) = a.read_header().map_err(rar_error)? {
-        let e = h.entry();
-        let name = e.filename.to_string_lossy().into_owned();
-        out.push(Entry {
-            path: safe_path(&name),
-            kind: if e.is_directory() { EntryKind::Dir } else { EntryKind::File },
-            size: e.unpacked_size,
-            mode: None,
-            mtime: dos(e.file_time),
-            encrypted: e.is_encrypted(),
-            name,
-        });
-        a = h.skip().map_err(rar_error)?;
+    while let Some(h) = a.header()? {
+        a.process(None)?;
+        out.push(Entry { path: safe_path(&h.name), kind: if h.dir { EntryKind::Dir } else { EntryKind::File }, size: h.size, mode: None, mtime: h.mtime, encrypted: h.encrypted, name: h.name });
     }
     Ok(out)
 }
 
-pub fn extract(path: &Path, sink: &mut Sink, pw: Option<&str>, ctl: &Control) -> Result<()> {
-    let entries = list(path, pw)?;
-    ctl.total(entries.iter().map(|e| e.size).sum());
-    let mut a = open(path, pw).open_for_processing().map_err(rar_error)?;
-    while let Some(h) = a.read_header().map_err(rar_error)? {
-        let e = h.entry();
-        let name = e.filename.to_string_lossy().into_owned();
-        let (dir, size, mtime) = (e.is_directory(), e.unpacked_size, dos(e.file_time));
-        match safe_path(&name).and_then(|r| sink.map(r)) {
-            None => a = h.skip().map_err(rar_error)?,
-            Some(rel) => {
-                ctl.item(&name)?;
-                if dir {
-                    sink.dir(&rel, None, mtime)?;
-                    a = h.skip().map_err(rar_error)?;
-                } else {
-                    let to = sink.file_path(&rel)?;
-                    a = h.extract_to(&to).map_err(rar_error)?;
-                    if let Some(t) = mtime {
-                        crate::sink::set_mtime(&to, t);
+/// What an extraction will need, read from the headers before anything
+/// is written: the files that wanted copies and hard links stand for
+/// and aren't wanted themselves, and how many bytes will be written.
+fn needs(path: &Path, pw: Option<&str>, sink: &Sink) -> Result<(HashSet<PathBuf>, u64)> {
+    let mut a = Raw::open(path, pw, sys::RAR_OM_LIST)?;
+    let (mut sizes, mut stood_for, mut total) = (HashMap::new(), Vec::new(), 0);
+    while let Some(h) = a.header()? {
+        a.process(None)?;
+        let Some(name) = safe_path(&h.name) else { continue };
+        let wanted = sink.map(name.clone()).is_some();
+        if h.plain() {
+            total += if wanted { h.size } else { 0 };
+            sizes.entry(name).or_insert(h.size);
+        } else if let (true, HARD_LINK | FILE_COPY, Some(target)) = (wanted, h.redirect, h.target.as_deref().and_then(safe_path)) {
+            stood_for.push((target, h.redirect));
+        }
+    }
+    let mut aside = HashSet::new();
+    for (target, redirect) in stood_for {
+        let size = sizes.get(&target).copied().unwrap_or(0);
+        let private = sink.map(target.clone()).is_none();
+        // Its bytes are written once to keep aside, and once for each
+        // entry that is a copy of it. (A hard link to a file that comes
+        // out takes none.)
+        if private && aside.insert(target) {
+            total += size;
+        }
+        if private || redirect == FILE_COPY {
+            total += size;
+        }
+    }
+    Ok((aside, total))
+}
+
+/// Where the unpacker wrote a plain file of the archive: under the name
+/// the sink gave it, or in the stage's private folder.
+enum Written {
+    Out(PathBuf),
+    Aside(PathBuf),
+}
+
+pub fn extract(file: &File, sink: &mut Sink, aside: &Path, pw: Option<&str>, ctl: &Control) -> Result<()> {
+    let path = crate::regular_file_path(file)?;
+    let (needed, total) = needs(&path, pw, sink)?;
+    ctl.total(total);
+    let mut a = Raw::open(&path, pw, sys::RAR_OM_EXTRACT)?;
+    // The plain files written, by their path in the archive: the only
+    // files a hard link or a copy can stand for. Those kept aside are
+    // each under a number: no name from the archive is made there.
+    let mut plain: HashMap<PathBuf, Written> = HashMap::new();
+    let mut aside_files = 0;
+    while let Some(h) = a.header()? {
+        let name = safe_path(&h.name);
+        let Some(rel) = name.clone().and_then(|r| sink.map(r)) else {
+            match name.filter(|name| h.plain() && needed.contains(name) && !plain.contains_key(name)) {
+                // Not wanted, and what something wanted is a copy of.
+                Some(name) => {
+                    ctl.check()?;
+                    if aside_files == 0 {
+                        fs::create_dir(aside)?;
                     }
-                    ctl.advance(size)?;
+                    let to = aside.join(aside_files.to_string());
+                    aside_files += 1;
+                    a.write(&h, &to)?;
+                    ctl.advance(h.size)?;
+                    plain.insert(name, Written::Aside(to));
+                }
+                None => a.process(None)?,
+            }
+            continue;
+        };
+        ctl.item(&h.name)?;
+        if h.plain() {
+            let to = sink.file_path(&rel)?;
+            a.write(&h, &to)?;
+            ctl.advance(h.size)?;
+            plain.extend(name.map(|name| (name, Written::Out(rel))));
+            continue;
+        }
+        // Everything else is passed over in the unpacker and made here.
+        a.process(None)?;
+        match (h.redirect, h.target.as_deref()) {
+            (0, _) if h.dir && !h.link() => sink.dir(&rel, None, h.mtime)?,
+            (SYMLINK, Some(target)) => sink.symlink(&rel, target),
+            (WINDOWS_SYMLINK, Some(target)) => sink.symlink(&rel, target.replace('\\', "/")),
+            // A hard link to, or a copy of, a plain file read before it
+            // (where RAR puts it): one that came out, or one kept aside.
+            // Never a copy or a link the sink made.
+            (HARD_LINK | FILE_COPY, target) => {
+                let from = match target.and_then(safe_path).and_then(|target| plain.get(&target)) {
+                    Some(Written::Out(came_out)) => sink.written(came_out)?.map(|file| (file, Some(came_out))),
+                    Some(Written::Aside(path)) => sink::open_plain(path)?.map(|file| (file, None)),
+                    None => None,
+                };
+                match from {
+                    Some((_, Some(came_out))) if h.redirect == HARD_LINK => sink.hardlink(&rel, came_out.clone()),
+                    // (Counted like any other file, so it can be stopped.)
+                    Some((file, _)) => sink.file(&rel, &mut ctl.counted(file), h.mode, h.mtime).map_err(|e| stopped_or(e, ctl))?,
+                    None => return Err(Error::Bad(format!("{} refers to {}, which isn't a file in it", h.name, target.unwrap_or("…")))),
                 }
             }
+            // (A junction, or a link with no target the header shows.)
+            _ => {}
         }
     }
     Ok(())

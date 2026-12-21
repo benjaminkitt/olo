@@ -6,7 +6,7 @@
 //! ([`ArmadaApp::terminal_files`]), for the terminal's lock to turn (ARMADA-HOST-4 B: a
 //! locked agent's terminal gives them to the message bar's attachments instead).
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -528,33 +528,52 @@ fn write_pieces(to: &mut std::os::unix::net::UnixStream, mut bytes: &[u8], stop:
 }
 
 pub(crate) fn read_frame<T: serde::de::DeserializeOwned>(from: &mut BufReader<std::os::unix::net::UnixStream>, stop: &AtomicBool, limit: usize) -> Result<Option<T>, String> {
-    let mut line = Vec::new();
-    let mut heard = Instant::now();
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        let (before, room) = (line.len(), (limit as u64).saturating_sub(line.len() as u64));
-        // (What a read that timed out part way through the line took is in `line` already:
-        // the next goes on from there.)
-        match from.by_ref().take(room).read_until(b'\n', &mut line) {
-            Ok(_) => break,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {
-                if line.len() > before {
-                    heard = Instant::now();
-                }
-                if heard.elapsed() >= HOST_SILENT {
-                    return Err(olo_kit::tr!("the host said nothing for {} seconds", HOST_SILENT.as_secs()));
-                }
-            }
-            Err(e) => return Err(e.to_string()),
-        }
-    }
+    let Some(line) = read_line(from, stop, limit)? else { return Ok(None) };
     let line = String::from_utf8_lossy(&line);
     if line.trim().is_empty() {
         return Err(olo_kit::tr!("the host ended the upload").into());
     }
     serde_json::from_str(&line).map(Some).map_err(|e| olo_kit::tr!("the host’s answer wasn’t understood ({})", e))
+}
+
+/// The host's next line on a file's stream, at most `limit` bytes of it; none where `stop`
+/// was set as it waited. One read a turn, with `stop` and the host's silence looked at
+/// before each, so a line that comes a little at a time is stopped between its pieces. A
+/// read waits a quarter second at most (the stream's read timeout, [`STOP_HEARD`]);
+/// [`HOST_SILENT`] of nothing is a failure. What follows the newline, or the limit, stays
+/// in `from` for the next reader.
+pub(crate) fn read_line<R: Read>(from: &mut BufReader<R>, stop: &AtomicBool, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    let mut line = Vec::new();
+    let mut heard = Instant::now();
+    while line.len() < limit {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        if heard.elapsed() >= HOST_SILENT {
+            return Err(olo_kit::tr!("the host said nothing for {} seconds", HOST_SILENT.as_secs()));
+        }
+        let came = match from.fill_buf() {
+            Ok(came) => came,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        // (The stream's end: the line is what came.)
+        if came.is_empty() {
+            break;
+        }
+        let room = came.len().min(limit - line.len());
+        let (taken, ended) = match came[..room].iter().position(|byte| *byte == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (room, false),
+        };
+        line.extend_from_slice(&came[..taken]);
+        from.consume(taken);
+        heard = Instant::now();
+        if ended {
+            break;
+        }
+    }
+    Ok(Some(line))
 }
 
 /// The paths as typed: each read back by a shell as one word, a space after the last.
@@ -919,6 +938,47 @@ mod tests {
     use std::collections::VecDeque;
 
     type ClipboardOffer = Vec<(String, clipboard::Transfer)>;
+
+    /// Stop is heard between the pieces of a line a host sends a little at a time, with no
+    /// further read made; and a line is ended at its newline or at the limit, what follows
+    /// left for the next reader. (Fault: pieces that kept coming were read to the limit,
+    /// 16 KiB of a file's header, before Stop was looked at again.)
+    #[test]
+    fn stop_is_heard_between_the_pieces_of_a_line() {
+        use std::cell::Cell;
+        struct Pieces<'a> {
+            stop: &'a AtomicBool,
+            reads: usize,
+            after_stop: &'a Cell<usize>,
+        }
+        impl Read for Pieces<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.stop.load(Ordering::Relaxed) {
+                    self.after_stop.set(self.after_stop.get() + 1);
+                }
+                self.reads += 1;
+                if self.reads == 3 {
+                    self.stop.store(true, Ordering::Relaxed);
+                }
+                buf[..4].copy_from_slice(b"abcd");
+                Ok(4)
+            }
+        }
+        let (stop, after_stop) = (AtomicBool::new(false), Cell::new(0));
+        let stopped = read_line(&mut BufReader::new(Pieces { stop: &stop, reads: 0, after_stop: &after_stop }), &stop, 64);
+        assert_eq!((stopped, after_stop.get()), (Ok(None), 0), "a line read on after Stop, and the reads made after it");
+
+        let rest = |sent: &'static [u8], limit| {
+            let mut from = BufReader::new(sent);
+            let line = read_line(&mut from, &AtomicBool::new(false), limit);
+            let mut left = Vec::new();
+            from.read_to_end(&mut left).unwrap();
+            (line, left)
+        };
+        assert_eq!(rest(b"head\npayload", 16), (Ok(Some(b"head\n".to_vec())), b"payload".to_vec()), "what follows a line's newline");
+        assert_eq!(rest(b"abcdefghij", 4), (Ok(Some(b"abcd".to_vec())), b"efghij".to_vec()), "a line longer than the limit");
+        assert_eq!(rest(b"abcd\nefgh", 5), (Ok(Some(b"abcd\n".to_vec())), b"efgh".to_vec()), "a line that ends at the limit");
+    }
 
     struct TestClipboard {
         offers: VecDeque<ClipboardOffer>,

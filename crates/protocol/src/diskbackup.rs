@@ -7,10 +7,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// The runtime directory, or `OLO_DISKBACKUP_DIR` (tests: a service kept
-/// apart from the person's).
+/// Read an absolute `OLO_DISKBACKUP_DIR` override for an isolated service.
+pub fn directory_override() -> Option<PathBuf> {
+    crate::runtime::absolute_dir("OLO_DISKBACKUP_DIR")
+}
+
 fn runtime_dir() -> PathBuf {
-    std::env::var_os("OLO_DISKBACKUP_DIR").or_else(|| std::env::var_os("XDG_RUNTIME_DIR")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    directory_override().unwrap_or_else(crate::runtime::dir)
 }
 
 /// Where backups go.
@@ -125,8 +128,8 @@ impl Default for Settings {
 
 impl Settings {
     pub fn path() -> PathBuf {
-        match std::env::var_os("OLO_DISKBACKUP_DIR") {
-            Some(d) => PathBuf::from(d).join("diskbackup-settings.json"),
+        match directory_override() {
+            Some(d) => d.join("diskbackup-settings.json"),
             None => olo_xdg::config_dir().join("diskbackup.json"),
         }
     }

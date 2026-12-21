@@ -50,7 +50,7 @@ pub struct Laid {
 /// The links written out in `text` (the web, mail addresses), where a
 /// block has none of its own there.
 fn found_links(text: &str) -> Vec<(Range<usize>, String)> {
-    olo_kit::links::find(text).into_iter().filter(|l| l.target.starts_with("http") || l.target.starts_with("mailto:")).map(|l| (l.range, l.target)).collect()
+    olo_kit::links::find_with_policy(text, olo_kit::links::Policy::WebAndMail).into_iter().map(|l| (l.range, l.target)).collect()
 }
 
 /// A link's colour in the message: the look's link blue, and in dark a
@@ -114,9 +114,10 @@ pub fn lay(blocks: &[Block], width: f32, p: &olo_theme::Palette) -> Laid {
             if r.italic {
                 font.style = olo_kit::FontStyle::Italic;
             }
-            let c = if r.link.is_some() { link } else { color };
+            let target = r.link.as_ref().filter(|url| olo_kit::links::Policy::WebAndMail.allows(url));
+            let c = if target.is_some() { link } else { color };
             runs.push(TextRun { len: r.text.len(), font, color: c, background_color: None, underline: None, strikethrough: None, size: None });
-            if let Some(url) = &r.link {
+            if let Some(url) = target {
                 links.push((at..at + r.text.len(), url.clone()));
             }
         }
@@ -247,6 +248,22 @@ pub fn word_at(text: &str, at: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_only_offers_web_and_mail_links() {
+        let written = "HTTPS://news.example/story file:///fixture/report.txt webcal://example.test/feed mailto:desk@example.test";
+        let links: Vec<_> = found_links(written).into_iter().map(|(_, target)| target).collect();
+        assert_eq!(links, ["HTTPS://news.example/story", "mailto:desk@example.test"]);
+    }
+
+    #[test]
+    fn html_mail_links_can_put_the_recipient_in_the_query() {
+        let blocks = olo_mail::rich::from_html(r#"<p><a href="mailto:?to=desk@example.org">Write</a> and <a href="file:///fixture/report.txt">Read</a></p>"#);
+        let palette = olo_theme::looks::palette(olo_theme::looks::THEMES[0].id, olo_theme::ThemeMode::Light);
+        let laid = lay(&blocks, 440.0, &palette);
+        assert_eq!(laid.text, "Write and Read");
+        assert_eq!(laid.blocks[0].links, [(0..5, "mailto:?to=desk@example.org".into())]);
+    }
 
     #[test]
     fn words_and_runs() {

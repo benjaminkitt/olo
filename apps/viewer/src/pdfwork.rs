@@ -19,7 +19,8 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 use lopdf::Document;
-use olo_kit::RenderImage;
+use olo_kit::{RenderImage, files::Identity};
+use olo_preview::edit::{Put, SaveWhy, Stop};
 
 use crate::{
     pdfdoc::{self, Model, PageGeom},
@@ -45,10 +46,11 @@ pub enum Request {
     /// Render page `page` at `scale` pixels per point (or as near as the
     /// size cap lets: `Event::Page` says which).
     Render { page: usize, scale: f32 },
-    /// Write the document with `model` to `to`. `flatten` burns everything
-    /// in; otherwise, when `to` becomes the window's file (`adopt`), the
-    /// worker reopens from what it wrote.
-    Save { id: u64, model: Model, to: PathBuf, flatten: bool, adopt: bool },
+    /// Write the document with `model` to `to`, put under its name as
+    /// `put` says, and stopped before that if `stop` says so. `flatten`
+    /// burns everything in; otherwise, when `to` becomes the window's file
+    /// (`adopt`), the worker reopens from what it wrote.
+    Save { id: u64, model: Model, to: PathBuf, flatten: bool, adopt: bool, put: Put, stop: Option<Stop> },
     /// Every page's text, those not read yet a page at a time.
     AllText,
 }
@@ -58,6 +60,9 @@ pub enum Event {
         geoms: Vec<PageGeom>,
         model: Model,
         editable: bool,
+        /// The file as it was read, from the descriptor it was read
+        /// through.
+        source: Option<Identity>,
     },
     /// Page `page` rendered at `scale` pixels a point: `size` pixels, in
     /// tiles.
@@ -72,10 +77,15 @@ pub enum Event {
         to: PathBuf,
         /// The written snapshot in the editor's own mark identities.
         adopted: Option<Model>,
+        /// The file written.
+        identity: Option<Identity>,
     },
     SaveFailed {
         id: u64,
         reason: String,
+        /// Why, as the system or the check said it, where it is one of
+        /// theirs.
+        why: Option<SaveWhy>,
     },
     Failed(String),
     /// Page `page`'s text (once a page).
@@ -145,6 +155,17 @@ pub fn write_atomic(to: &Path, data: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// The file at `path`, and what it was as it was read, through the one
+/// descriptor.
+fn read(path: &Path) -> std::io::Result<(Vec<u8>, Identity)> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let identity = Identity::of(&file.metadata()?);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, identity))
+}
+
 /// Start the worker for `path`; events go to `send` until the returned
 /// sender is dropped.
 pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Sender<Request> {
@@ -152,8 +173,8 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
     std::thread::Builder::new()
         .name("viewer-pdf".into())
         .spawn(move || {
-            let bytes = match std::fs::read(&path) {
-                Ok(b) => b,
+            let (bytes, mut read_id) = match read(&path) {
+                Ok(read) => read,
                 Err(e) => return send(Event::Failed(e.to_string())),
             };
             let mut d = match open(bytes) {
@@ -161,7 +182,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                 Err(e) => return send(Event::Failed(e)),
             };
             let mut mark_ids: HashMap<_, _> = d.model.marks.iter().filter_map(|mark| Some((mark.key()?, mark.id?))).collect();
-            send(Event::Opened { geoms: geoms(&d.pdf), model: d.model.clone(), editable: d.doc.is_some() });
+            send(Event::Opened { geoms: geoms(&d.pdf), model: d.model.clone(), editable: d.doc.is_some(), source: Some(read_id) });
             let mut cache = RenderCache::new();
             let mut text_cache = InterpreterCache::new();
             let settings = InterpreterSettings::default();
@@ -224,9 +245,10 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                             want_text.push_front(page);
                         }
                     }
-                    Request::Save { id, model, to, flatten, adopt } => {
+                    Request::Save { id, model, to, flatten, adopt, put, stop } => {
                         let Some(doc) = &d.doc else {
-                            send(Event::SaveFailed { id, reason: olo_kit::words::tr("This PDF can't be edited.").into() });
+                            let reason: String = olo_kit::words::tr("This PDF can't be edited.").into();
+                            send(Event::SaveFailed { id, why: Some(SaveWhy::Unmade(reason.clone())), reason });
                             continue;
                         };
                         // The UI keeps its mark identities across saves and Undo.
@@ -240,32 +262,40 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                         let (out, written_ids) = match out {
                             Ok(o) => o,
                             Err(e) => {
-                                send(Event::SaveFailed { id, reason: e });
+                                send(Event::SaveFailed { id, why: Some(SaveWhy::Unmade(e.clone())), reason: e });
                                 continue;
                             }
                         };
-                        if let Err(e) = write_atomic(&to, &out) {
-                            send(Event::SaveFailed { id, reason: e.to_string() });
-                            continue;
-                        }
+                        let put = match put {
+                            Put::OverRead => Put::OverOnly(read_id),
+                            put => put,
+                        };
+                        let (to, identity) = match olo_preview::edit::publish_bytes(&out, &to, &put, stop.as_deref()) {
+                            Ok(written) => written,
+                            Err(why) => {
+                                send(Event::SaveFailed { id, reason: why.to_string(), why: Some(why) });
+                                continue;
+                            }
+                        };
                         let adopted = if adopt && !flatten {
                             match open(out) {
                                 Ok(nd) => {
                                     d = nd;
+                                    read_id = identity;
                                     cache = RenderCache::new();
                                     text_cache = InterpreterCache::new();
                                     mark_ids = model.marks.iter().zip(written_ids).filter_map(|(mark, id)| Some((mark.key()?, id?))).collect();
                                     Some(model)
                                 }
                                 Err(e) => {
-                                    send(Event::SaveFailed { id, reason: olo_kit::tr!("Saved, but it can't be reopened: {}", e) });
+                                    send(Event::SaveFailed { id, reason: olo_kit::tr!("Saved, but it can't be reopened: {}", e), why: None });
                                     continue;
                                 }
                             }
                         } else {
                             None
                         };
-                        send(Event::Saved { id, to, adopted });
+                        send(Event::Saved { id, to, adopted, identity: Some(identity) });
                     }
                 }
             }

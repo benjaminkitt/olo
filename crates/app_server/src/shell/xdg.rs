@@ -6,6 +6,7 @@ use smithay::{
     input::{
         Seat,
         pointer::{Focus, GrabStartData as PointerGrabStartData, MotionEvent, PointerHandle},
+        touch::GrabStartData as TouchGrabStartData,
     },
     output::Output,
     reexports::{
@@ -205,12 +206,29 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         };
         window.meta().fullscreen.set(false);
         self.clear_fullscreen_surface(surface.wl_surface(), None);
+        // Its alerts and dialogs, going after it, are remembered as over
+        // it (`Placement::parent`).
+        for child in self.all_windows() {
+            if child.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(surface.wl_surface()) {
+                child.meta().parent_went.set(window.id());
+            }
+        }
         self.remember_placement(&window, surface.wl_surface().client().is_none());
         // (Its frame for a display's turn back goes with it: sensors.rs.)
         self.forget_kept_frame(&window);
+        // A round of sizes waits no more for it to draw, put away or not
+        // (`round_gone`).
+        self.round_gone(&window);
         if self.space.element_location(&window).is_none() {
             return; // parked: not on screen, nothing to refocus
         }
+        // A move or resize of it in hand is over, as when it's put away
+        // (`park`): its tiled neighbours are let go now, not at the next
+        // motion of the press or finger. The grab holds no window
+        // (`begin_pointer_move`), so it holds the press or finger till it's
+        // let go.
+        window.meta().parkings.set(window.meta().parkings.get() + 1);
+        self.put_down(&window);
         let had_focus = self.keyboard_on(&window) || self.seat.get_keyboard().is_some_and(|k| k.current_focus().is_none());
         self.space.unmap_elem(&window);
         // The pointer, if it was on it, is on what was behind it.
@@ -273,11 +291,19 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 }
             });
 
-            let window = self.space.elements().find(|element| element.wl_surface().as_deref() == Some(&surface));
+            // (A window put away too, so it comes back with the frame
+            // settled while it was away.)
+            let ours = |element: &&WindowElement| element.wl_surface().as_deref() == Some(&surface);
+            let window = self.space.elements().find(ours).cloned().or_else(|| self.parked.0.borrow().iter().find(ours).cloned());
             if let Some(window) = window {
                 use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-                let is_ssd = configure.state.decoration_mode.map(|mode| mode == Mode::ServerSide).unwrap_or(false) || crate::state::kde_server_side(&surface);
-                window.set_ssd(is_ssd);
+                // (Olo frames a window over xdg-decoration only while its
+                // app keeps the decoration object. One destroyed after the
+                // mode was queued, while the window was off the screen say,
+                // leaves the app drawing its own frame. KDE's mode is
+                // separate.)
+                let xdg_ssd = configure.state.decoration_mode == Some(Mode::ServerSide) && window.0.toplevel().is_some_and(|t| t.has_decoration());
+                window.set_ssd(xdg_ssd || crate::state::kde_server_side(&surface));
             }
         }
     }
@@ -344,12 +370,33 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                     self.space.raise_element_above(&window, &prev, false);
                 }
             }
+            // On its way somewhere, its glide ends now (into a zoom, it is
+            // zoomed, as the glide's last step would have done), so no step
+            // asks it another size in full screen. Out of full screen it goes
+            // back where the glide was going, not to a frame partway there.
+            // Into a zoom, it goes back where the zoom put it, at the size the
+            // zoom asked, since the room for the zoom may have changed on the
+            // way.
+            let glide = self.glide_goal(&window);
+            match glide {
+                Some((_, true)) => self.glide_finish(&window),
+                Some(_) => {
+                    self.glide_stop(&window);
+                    self.unfollow(&window);
+                }
+                None => {}
+            }
             // (Its place and size kept the first time, not again from full
             // screen.)
             if !window.meta().fullscreen.get()
                 && let Some(at) = self.space.element_location(&window).or_else(|| self.parked.0.borrow().contains(&window).then(|| window.meta().saved_location.get()))
             {
-                window.meta().before_fullscreen.set(Some(smithay::utils::Rectangle::new(at, window.0.geometry().size)));
+                let before = match glide {
+                    Some((to, false)) => Rectangle::new(to.loc, window.inner_size(to.size)),
+                    Some((_, true)) => Rectangle::new(at, surface.with_pending_state(|state| state.size).unwrap_or_else(|| window.0.geometry().size)),
+                    None => Rectangle::new(at, window.0.geometry().size),
+                };
+                window.meta().before_fullscreen.set(Some(before));
             }
             window.meta().fullscreen.set(true);
 
@@ -888,9 +935,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     pub fn resize_request_xdg(&mut self, surface: &ToplevelSurface, seat: &Seat<Self>, serial: Serial, edges: ResizeEdge) {
-        // (On its way somewhere: there, before its edge is taken in hand.)
-        if let Some(window) = self.window_for_surface(surface.wl_surface()) {
-            self.glide_finish(&window);
+        // A press or touch whose move or resize is over begins no other
+        // (`spent_serial`), nor does one asked for by a window its app took
+        // from the screen (`taken_off`).
+        if self.spent_serial(serial) || self.taken_off(surface) {
+            return;
         }
         if let Some(touch) = seat.get_touch()
             && touch.has_grab(serial)
@@ -910,10 +959,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 tracing::info!("different surface");
                 return;
             }
-            // (One device at a time: `WindowMeta::resize_in_hand`.)
-            if window.meta().resize_in_hand.get() {
+            // (One resize at a time, of a window not being moved:
+            // `may_resize`.)
+            if !self.may_resize(&window) {
                 return;
             }
+            // On its way somewhere: there, before its edge is taken in
+            // hand (not before: a resize refused leaves it gliding).
+            self.glide_finish(&window);
             let geometry = window.0.geometry();
             let loc = self.space.element_location(&window).unwrap();
             let (initial_window_location, initial_window_size) = (loc, geometry.size);
@@ -932,6 +985,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             window.meta().moved_on_purpose.set(true);
             window.meta().resize_in_hand.set(true);
             let parkings = window.meta().parkings.get();
+            // (Held by no window, as a pointer's resize is:
+            // `begin_pointer_resize`.)
+            let start_data = TouchGrabStartData { focus: None, ..start_data };
             let grab = TouchResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
             touch.set_grab(self, grab, serial);
@@ -964,11 +1020,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     pub(super) fn begin_pointer_resize(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, edges: ResizeEdge) {
         let Some(surface) = window.0.toplevel() else { return };
-        // A finger, or another press, resizing it already: one device at a
-        // time (`WindowMeta::resize_in_hand`).
-        if window.meta().resize_in_hand.get() {
+        // A finger, or another press, resizing it or another window
+        // already, or moving it: one resize at a time (`may_resize`).
+        if !self.may_resize(&window) {
             return;
         }
+        // On its way somewhere: there, before its edge is taken in hand
+        // (not before: a resize refused leaves it gliding).
+        self.glide_finish(&window);
         let geometry = window.0.geometry();
         let loc = self.space.element_location(&window).unwrap();
         let (initial_window_location, initial_window_size) = (loc, geometry.size);
@@ -990,6 +1049,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         window.meta().moved_on_purpose.set(true);
         window.meta().resize_in_hand.set(true);
         let parkings = window.meta().parkings.get();
+        // (Held by no window: Smithay drops a grab whose window has gone,
+        // and the release would reach whatever is under the pointer. Its
+        // app closing it puts it down, `toplevel_destroyed`, and the grab
+        // holds the press till it's let go.)
+        let start_data = PointerGrabStartData { focus: None, ..start_data };
         let grab = PointerResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
@@ -1014,7 +1078,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         changed
     }
 
+    /// Whether `surface`'s window was taken from the screen by its app (a
+    /// null buffer, once it had drawn) and hasn't drawn since. Nothing of
+    /// it is on screen to move or resize, so a press or touch from before
+    /// moves or resizes nothing. (A window not drawn yet isn't taken off,
+    /// and its move waits for it to show, `pending_move`.)
+    fn taken_off(&self, surface: &ToplevelSurface) -> bool {
+        self.window_for_surface(surface.wl_surface()).is_some_and(|w| w.meta().taken_off.get())
+    }
+
     pub fn move_request_xdg(&mut self, surface: &ToplevelSurface, seat: &Seat<Self>, serial: Serial) {
+        // A press or touch whose move or resize is over begins no other
+        // (`spent_serial`), nor does one asked for by a window its app took
+        // from the screen (`taken_off`).
+        if self.spent_serial(serial) || self.taken_off(surface) {
+            return;
+        }
         if let Some(touch) = seat.get_touch()
             && touch.has_grab(serial)
         {
@@ -1030,6 +1109,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             if start_data.focus.is_none() || !start_data.focus.as_ref().unwrap().0.same_client_as(&surface.wl_surface().id()) {
                 return;
             }
+            // (One move at a time, of a window not being resized:
+            // `may_move`.)
+            if !self.may_move(&window) {
+                return;
+            }
 
             // (Zoomed, it unzooms once the finger has moved it: a tap
             // leaves it as it is, `TouchMoveSurfaceGrab::started`.)
@@ -1040,9 +1124,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             window.meta().moved_on_purpose.set(true);
             let last_location = start_data.location;
             let parkings = window.meta().parkings.get();
-            let grab = TouchMoveSurfaceGrab { start_data, window, initial_window_location, last_location, started: false, cancelled: false, abandoned: false, parkings };
+            // (Held by no window, as a pointer's move is:
+            // `begin_pointer_move`.)
+            let start_data = TouchGrabStartData { focus: None, ..start_data };
+            let grab =
+                TouchMoveSurfaceGrab { start_data, window: window.clone(), initial_window_location, last_location, started: false, cancelled: false, unzoomed: false, back_to: None, abandoned: false, parkings };
 
             touch.set_grab(self, grab, serial);
+            // (Marked once in hand, past any grab the new one ends.)
+            window.meta().move_in_hand.set(true);
             return;
         }
 
@@ -1093,6 +1183,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // The grab unzooms once the pointer moves past the drag threshold.
         // Pressing and releasing a zoomed window leaves it zoomed.
         let Some(initial_window_location) = self.space.element_location(&window) else { return };
+        // A finger moving it or another window, or resizing it: one move
+        // at a time (`may_move`).
+        if !self.may_move(&window) {
+            return;
+        }
         // Taken in hand: no longer on its way to a tile it was asked into.
         if bundle_tab.is_none() {
             self.unfollow(&window);
@@ -1100,6 +1195,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         let last_location = start_data.location;
         let parkings = window.meta().parkings.get();
+        // (Held by no window: Smithay drops a grab whose window has gone,
+        // and the release would reach whatever is under the pointer. Its
+        // app closing it puts it down, `toplevel_destroyed`, and the grab
+        // holds the press till it's let go.)
+        let start_data = PointerGrabStartData { focus: None, ..start_data };
+        let marked = window.clone();
         let grab = PointerMoveSurfaceGrab {
             bundle_tab,
             start_data,
@@ -1116,6 +1217,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
+        // (Marked once in hand, past any grab the new one ends.)
+        marked.meta().move_in_hand.set(true);
     }
 
     /// `at`, where a window moved from inside goes, with its top no
@@ -1593,6 +1696,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if a.glow_new_windows && a.glow_seconds > 0 {
             window.meta().glow.set(Some((std::time::Instant::now(), std::time::Duration::from_secs(a.glow_seconds.min(60) as u64))));
         }
+        self.give_when_drawn(window);
+        self.new_alert_shown(window);
         self.move_asked_before(window);
     }
 

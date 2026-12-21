@@ -60,7 +60,10 @@ impl Webm {
     }
 
     pub fn open(path: &std::path::Path) -> Result<Webm, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        use std::io::Read as _;
+        let file = crate::regular_file::open(path).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(MOST_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         Webm::read(&bytes)
     }
 

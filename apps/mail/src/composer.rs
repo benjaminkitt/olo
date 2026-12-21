@@ -23,14 +23,19 @@
 //! its attachments sent along.
 
 use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use olo_kit::{
-    ClickEvent, Cx, Element, InteractiveElement as _, IntoElement as _, KeyDownEvent, Messenger, ParentElement as _, ScrollHandle, SharedString, Styled as _, View, WindowHandle, WindowOptions, div,
-    metrics as m, px, style, theme,
-    widgets::{Button, DEFAULT_RING, GlyphButton, MenuField, ScrollView, StringView, TextControl, TextField, TextFieldEvent, Unsaved, button_width, text_field},
+    ClickEvent, Cx, Element, InteractiveElement as _, IntoElement as _, KeyDownEvent, LocalWindow, Messenger, ParentElement as _, ScrollHandle, SharedString, Styled as _, View, WindowHandle,
+    WindowOptions, div, metrics as m, px,
+    save_all::{Count, OneWord, ToWindow, Turn},
+    style, theme,
+    widgets::{Alert, Button, DEFAULT_RING, GlyphButton, Leaving, MenuField, Report, ScrollView, StringView, TextControl, TextField, TextFieldEvent, Unsaved, button_width, text_field},
 };
 use olo_mail::{
     Account,
@@ -41,13 +46,45 @@ use olo_mail::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::Msg;
+use crate::{
+    Msg,
+    save_all::{Carried, Row, ToComposer, Word},
+};
 
 /// How many messages are being sent now (a composer's, an approved
 /// reply's), and drafts being saved: an upgrade in place and Quit wait
 /// for them (`main`'s `upgrade_waits_while`, `quit`).
 pub static SENDING: AtomicUsize = AtomicUsize::new(0);
 pub static SAVING: AtomicUsize = AtomicUsize::new(0);
+
+/// What a test runs as the next send or draft save starts on its worker
+/// (holding it there while it does something meanwhile), once.
+#[cfg(test)]
+static WORK_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_work_hook(hook: impl FnOnce() + Send + 'static) {
+    *WORK_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(hook));
+}
+
+impl Composer {
+    /// Types `text` at the end of the message, as a person typing there.
+    #[cfg(test)]
+    pub(crate) fn type_in_message(&mut self, text: &str, cx: &mut Cx<Self>) {
+        self.text.update(cx, |field, cx| {
+            field.caret_to_end(cx);
+            field.insert(text, cx);
+        });
+    }
+}
+
+/// A test's hook for this worker, if one is set.
+fn work_starts() {
+    #[cfg(test)]
+    if let Some(hook) = WORK_HOOK.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        hook();
+    }
+}
 
 /// One of [`SENDING`] or [`SAVING`] counted while this is held, and let
 /// go of as it's dropped, however the work it's held by ends: counted down
@@ -234,19 +271,29 @@ pub enum Said {
     /// Sent (and what filing it still needs, and why), or not (why).
     Sent(Result<Option<(Filing, String)>, String>),
     /// Saved, at the revision it was (the window's count, the draft's
-    /// own): Err, not even here (why); Ok, kept here, and on the server
-    /// (its copy there, and the old copies elsewhere still to let go of)
-    /// or not (why).
-    Saved(u64, u64, Result<Result<Uploaded, String>, String>),
+    /// own): Err, not even here (what the system said); Ok, kept here,
+    /// and on the server (its copy there, and the old copies elsewhere
+    /// still to let go of) or not (why).
+    Saved(u64, u64, Result<Result<Uploaded, String>, Arc<std::io::Error>>),
     /// The answer to "save changes?".
     Closing(Option<Unsaved>),
-    Quit(Close),
+    /// What Save All's act asks.
+    Act(Carried<ToComposer>),
+    /// The answer to Save All's question about this one composer, asked
+    /// at this revision.
+    ActAnswer(Turn, Option<Unsaved>, u64),
+    /// Save All's act is over: a close it asked for is given up.
+    ActOver,
 }
 
-#[derive(Clone, Copy)]
-pub enum Close {
-    Window,
-    Quit(crate::resident::Quit),
+/// What Save All asked of a composer and isn't done.
+enum Here {
+    /// Its question for the act is up, or its Save is under way.
+    Asking(Turn),
+    /// Its row being saved.
+    Saving(Report),
+    /// Asked to close once what it is sending or saving is done.
+    CloseAfter(Turn),
 }
 
 /// What a composer is doing (one thing at a time: a save and a send at
@@ -297,9 +344,18 @@ pub struct Composer {
     kept: u64,
     /// To close once it's saved, or sent.
     close_after: bool,
-    /// Closing because Mail's quitting: Mail's told when it's closed, or
-    /// the person said Cancel.
-    closing_for: Option<Close>,
+    /// Its number among Mail's composers (what Save All's act calls it).
+    serial: u64,
+    /// Its "save changes?", while it's up.
+    question: Option<LocalWindow<Alert>>,
+    /// What Save All asked of it and isn't done.
+    act: Option<Here>,
+    /// Save All's act counted it sending or saving and waits for that:
+    /// told how it went ([`Word::Finished`]).
+    waited: bool,
+    /// Its note says it closes once it's sent, as the act waits for the
+    /// send: cleared when the act ends.
+    waits_note: bool,
 }
 
 /// The labels' column, their words at its right edge, and the room
@@ -308,7 +364,7 @@ const DIVIDER: f32 = 64.0;
 const LABEL_GAP: f32 = 8.0;
 
 impl Composer {
-    pub fn open(o: Opening, store: Store, main: Messenger<Msg>) -> WindowHandle<Composer> {
+    pub fn open(o: Opening, serial: u64, store: Store, main: Messenger<Msg>) -> WindowHandle<Composer> {
         let title = if o.subject.is_empty() { "New Message".to_owned() } else { o.subject.clone() };
         // (Over Mail's window, at its own size: a tab beside Mail's, it
         // took Mail's whole frame.)
@@ -385,7 +441,11 @@ impl Composer {
                 revision: u64::from(unsaved.is_some()),
                 kept: 0,
                 close_after: false,
-                closing_for: None,
+                serial,
+                question: None,
+                act: None,
+                waited: false,
+                waits_note: false,
             }
         })
     }
@@ -524,6 +584,7 @@ impl Composer {
         cx.work(
             move || -> Result<Option<(Filing, String)>, String> {
                 let _held = held;
+                work_starts();
                 // (Still set up for mail: one let go of since this opened
                 // sends nothing, its sign-in kept for another use or not.)
                 if !crate::accounts().contains(&account) {
@@ -569,12 +630,13 @@ impl Composer {
         let account = self.account().cloned();
         let store = self.store.clone();
         cx.work(
-            move || -> Result<Result<Uploaded, String>, String> {
+            move || -> Result<Result<Uploaded, String>, Arc<std::io::Error>> {
                 let _held = held;
+                work_starts();
                 // Here first: without it, nothing's kept (the window stays
                 // open, its changes unsaved: it closed on the copy that
                 // wasn't made).
-                store.save_draft(&d).map_err(|e| e.to_string())?;
+                store.save_draft(&d).map_err(Arc::new)?;
                 Ok(upload(&d, account.as_ref(), &store))
             },
             move |r| Said::Saved(revision, rev, r),
@@ -615,10 +677,13 @@ impl Composer {
             return;
         }
         if self.changed() {
-            let name = { self.subject.read(cx).text().trim().to_owned() };
-            let name = if name.is_empty() { olo_kit::words::tr("New Message").to_owned() } else { name };
-            let send = cx.messenger();
-            olo_kit::widgets::ask_to_save(cx, "Mail", &name, olo_kit::widgets::Leaving::Closing, move |answer, _| {
+            // (Asked once: a second Close brings the question forward.)
+            if let Some(question) = self.question {
+                question.with(cx, |cx| cx.activate_window());
+                return;
+            }
+            let (name, send) = (self.name(cx), cx.messenger());
+            self.question = olo_kit::widgets::ask_to_save(cx, "Mail", &name, Leaving::Closing, move |answer, _| {
                 send.send(Said::Closing(*answer));
             });
             return;
@@ -626,19 +691,145 @@ impl Composer {
         self.closed(cx);
     }
 
-    fn cancel_close(&mut self) {
-        if let Some(request) = self.closing_for.take() {
-            self.main.send(Msg::QuitCancelled(match request {
-                Close::Window => None,
-                Close::Quit(quit) => Some(quit),
-            }));
-        }
+    /// What it is called: its subject, or “New Message”.
+    fn name(&self, cx: &Cx<Self>) -> String {
+        let name = self.subject.read(cx).text().trim().to_owned();
+        if name.is_empty() { olo_kit::words::tr("New Message").to_owned() } else { name }
     }
 
     /// Gone: Mail told (it's quitting, or keeping count of what's open).
     fn closed(&mut self, cx: &mut Cx<Self>) {
-        self.main.send(Msg::ComposerClosed(self.id.clone()));
+        self.main.send(Msg::ComposerClosed(self.id.clone(), self.serial));
         cx.close_window();
+    }
+
+    /// Tells Mail's window about the act.
+    fn tell(&self, word: Word) {
+        self.main.send(Msg::SaveAll(Carried::new(word)));
+    }
+
+    /// The act's word for its question about this one composer.
+    fn act_one(&mut self, turn: Turn, word: OneWord) {
+        if matches!(self.act, Some(Here::Asking(t)) if t == turn) {
+            self.act = None;
+        }
+        self.tell(Word::One(turn, self.serial, word));
+    }
+
+    /// What Save All's act asks of it.
+    fn act_message(&mut self, word: ToComposer, cx: &mut Cx<Self>) {
+        match word {
+            // (A message being sent or a draft being saved is never
+            // listed: the act waits for it as it closes the rest.)
+            ToWindow::Count(turn) => {
+                self.waited |= self.busy.is_some();
+                let count = Count { token: self.revision, unsaved: self.changed(), asking: self.question.is_some(), finishing: self.busy.is_some(), row: Row { name: self.name(cx) } };
+                self.tell(Word::Counted(turn, self.serial, count));
+            }
+            ToWindow::AskOne(turn, leaving) => self.ask_for_act(turn, leaving, cx),
+            ToWindow::PutAway => {
+                if matches!(self.act, Some(Here::Asking(_))) {
+                    self.act = None;
+                }
+                if let Some(question) = self.question.take() {
+                    question.close(cx);
+                }
+            }
+            ToWindow::Forward => {
+                cx.activate_window();
+                if let Some(question) = self.question {
+                    question.with(cx, |cx| cx.activate_window());
+                }
+            }
+            // (Saved as Save Draft saves it; left when there's nothing to
+            // save, or it's busy.)
+            ToWindow::Save(_, report, ()) => {
+                if self.busy.is_some() || !self.changed() || self.act.is_some() {
+                    return report.left();
+                }
+                self.act = Some(Here::Saving(report));
+                self.save_draft(cx);
+            }
+            // (The act holds its closing round for this one's send: said
+            // under the message until it closes or the act ends. A draft
+            // being saved says nothing.)
+            ToWindow::Waits(_) => {
+                if self.busy == Some(Busy::Sending) {
+                    self.note = Some(olo_kit::words::tr("It closes once it’s sent.").into());
+                    self.waits_note = true;
+                }
+            }
+            ToWindow::CloseIf { turn, token, discard } => {
+                if token != self.revision {
+                    return self.tell(Word::Kept(turn, self.serial, false));
+                }
+                // (Sending or saving: closed once that's done, what's
+                // typed meanwhile saved without a question.)
+                if let Some(busy) = self.busy {
+                    self.close_after = true;
+                    if busy == Busy::Sending {
+                        self.note = Some(olo_kit::words::tr("It closes once it’s sent.").into());
+                    }
+                    self.act = Some(Here::CloseAfter(turn));
+                    return;
+                }
+                if self.changed() && !discard {
+                    return self.tell(Word::Kept(turn, self.serial, false));
+                }
+                if let Some(question) = self.question.take() {
+                    question.close(cx);
+                }
+                self.kept = self.revision;
+                self.closed(cx);
+            }
+        }
+    }
+
+    /// The act's one composer with changes: its own "save changes?", in
+    /// the act's words, its window brought forward.
+    fn ask_for_act(&mut self, turn: Turn, leaving: Leaving, cx: &mut Cx<Self>) {
+        if let Some(question) = self.question.take() {
+            question.close(cx);
+        }
+        self.act = None;
+        if self.busy.is_some() || !self.changed() {
+            return self.act_one(turn, OneWord::Saved);
+        }
+        cx.activate_window();
+        self.act = Some(Here::Asking(turn));
+        let (name, send, asked) = (self.name(cx), cx.messenger(), self.revision);
+        self.question = olo_kit::widgets::ask_to_save(cx, "Mail", &name, leaving, move |answer, _| {
+            send.send(Said::ActAnswer(turn, *answer, asked));
+        });
+        if self.question.is_none() {
+            self.act_one(turn, OneWord::Ended);
+        }
+    }
+
+    /// What it was sending or saving when the act counted it has ended:
+    /// the act hears, if it waits for it.
+    fn finished(&mut self, ok: bool) {
+        if std::mem::take(&mut self.waited) {
+            self.tell(Word::Finished(self.serial, ok));
+        }
+    }
+
+    /// What Save Draft came to, for the act: a row's report ended, the
+    /// act's question answered, or a close it waited for given up.
+    fn act_saved(&mut self, saved: Result<(), &Arc<std::io::Error>>) {
+        match (self.act.take(), saved) {
+            (Some(Here::Saving(report)), Ok(())) => report.saved(PathBuf::new()),
+            // (Its words name the composer, never Mail's own files.)
+            (Some(Here::Saving(report)), Err(error)) => report.failed(Path::new(""), error),
+            (Some(Here::Asking(turn)), Ok(())) => self.act_one(turn, OneWord::Saved),
+            (Some(Here::Asking(turn)), Err(_)) => self.act_one(turn, OneWord::Ended),
+            // (Saved and closed, or changed again and saving: still Mail's
+            // to close.)
+            (Some(Here::CloseAfter(turn)), Ok(())) => self.act = Some(Here::CloseAfter(turn)),
+            // (It stays open, saying why; the act ends.)
+            (Some(Here::CloseAfter(turn)), Err(_)) => self.tell(Word::Kept(turn, self.serial, true)),
+            (None, _) => {}
+        }
     }
 }
 
@@ -872,8 +1063,13 @@ impl View for Composer {
                         // that one's seen as the same.)
                         self.wrong = Some(if e.starts_with(olo_mail::smtp::MAYBE_SENT) { olo_kit::tr!("It {}.", e.trim_start_matches("it ")) } else { olo_kit::tr!("It wasn’t sent: {}", e) });
                         self.note = None;
+                        self.waits_note = false;
                         self.close_after = false;
-                        self.cancel_close();
+                        // (A close the act waited for is given up: it ends.)
+                        if let Some(Here::CloseAfter(turn)) = self.act.take() {
+                            self.tell(Word::Kept(turn, self.serial, true));
+                        }
+                        self.finished(false);
                     }
                 }
             }
@@ -904,6 +1100,7 @@ impl View for Composer {
                             Err(e) => Some(olo_kit::tr!("Saved on this computer only ({}): it’s put in Drafts on the server when it’s saved again and can be.", e)),
                         };
                         self.main.send(Msg::Drafted);
+                        self.act_saved(Ok(()));
                         if self.close_after {
                             // (Changes typed while it was saved: saved too,
                             // then it closes.)
@@ -913,32 +1110,66 @@ impl View for Composer {
                                 self.closed(cx);
                                 return;
                             }
+                        } else if self.waited {
+                            // (The act waits for it: what was typed
+                            // meanwhile is saved too, without a question.)
+                            if self.changed() {
+                                self.save_draft(cx);
+                            } else {
+                                self.finished(true);
+                            }
                         }
                     }
                     Err(e) => {
                         self.wrong = Some(olo_kit::tr!("It couldn’t be saved: {}", e));
                         self.close_after = false;
-                        self.cancel_close();
+                        self.act_saved(Err(&e));
+                        self.finished(false);
                     }
                 }
             }
-            Said::Closing(answer) => match answer {
-                Some(Unsaved::Save) => {
-                    self.close_after = true;
-                    self.save_draft(cx);
+            Said::Closing(answer) => {
+                self.question = None;
+                match answer {
+                    Some(Unsaved::Save) => {
+                        self.close_after = true;
+                        self.save_draft(cx);
+                    }
+                    Some(Unsaved::DontSave) => {
+                        self.kept = self.revision;
+                        self.closed(cx);
+                        return;
+                    }
+                    None => {}
                 }
-                Some(Unsaved::DontSave) => {
-                    self.kept = self.revision;
-                    self.closed(cx);
-                    return;
+            }
+            Said::Act(word) => {
+                if let Some(word) = word.take() {
+                    self.act_message(word, cx);
                 }
-                None => {
-                    self.cancel_close();
+            }
+            Said::ActOver => {
+                self.waited = false;
+                if std::mem::take(&mut self.waits_note) {
+                    self.note = None;
                 }
-            },
-            Said::Quit(request) => {
-                self.closing_for = Some(request);
-                self.close(cx);
+                if matches!(self.act, Some(Here::CloseAfter(_))) {
+                    self.act = None;
+                    self.close_after = false;
+                    self.note = None;
+                }
+            }
+            Said::ActAnswer(turn, answer, asked) => {
+                self.question = None;
+                match answer {
+                    // (Saved as Save Draft saves it; the act counts again
+                    // once it's done, or ends if it couldn't be.)
+                    Some(Unsaved::Save) if self.busy.is_some() => self.act_one(turn, OneWord::Saved),
+                    Some(Unsaved::Save) => self.save_draft(cx),
+                    Some(Unsaved::DontSave) if asked == self.revision => self.act_one(turn, OneWord::DontSave),
+                    Some(Unsaved::DontSave) => self.act_one(turn, OneWord::Changed),
+                    None => self.act_one(turn, OneWord::Ended),
+                }
             }
         }
         cx.invalidate();
@@ -965,7 +1196,7 @@ impl View for Composer {
             self.close(cx);
             return false;
         }
-        self.main.send(Msg::ComposerClosed(self.id.clone()));
+        self.main.send(Msg::ComposerClosed(self.id.clone(), self.serial));
         true
     }
 

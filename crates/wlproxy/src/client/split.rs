@@ -1651,21 +1651,30 @@ impl Client {
     /// `here`. (Programs like Chrome open more than one Wayland connection
     /// under the same pid; `control` moves the connection that owns it.)
     pub fn has_window(&self, surface: u32, here: &dyn Fn(&Option<PathBuf>) -> bool) -> bool {
+        self.window_binding(surface, here).is_some()
+    }
+
+    /// The connection, upstream generation and surface that a move refers to.
+    pub fn window_binding(&self, surface: u32, here: &dyn Fn(&Option<PathBuf>) -> bool) -> Option<(u64, i32, u64)> {
         for s in &self.sides {
-            let theirs = s.xlate.as_ref().and_then(|x| x.down(surface)).is_some_and(|id| s.objs.get(&id).is_some_and(|o| o.iface.name == "wl_surface"));
-            if here(&s.away) && theirs {
-                return true;
+            let theirs = s.xlate.as_ref().and_then(|x| x.down(surface)).and_then(|id| s.objs.get(&id)).filter(|o| o.iface.name == "wl_surface");
+            if let Some(surface) = theirs
+                && here(&s.away)
+            {
+                return Some((s.control_id, s.server, surface.seq));
             }
         }
         if !here(&self.away) {
-            return false;
+            return None;
         }
-        match self.objs.get(&surface) {
-            Some(o) if o.live() => match &o.x {
-                Extra::Surface(s) => s.xdg.and_then(|x| self.role(x)).is_some_and(|r| self.objs[&r].iface.name == "xdg_toplevel"),
-                _ => false,
-            },
-            _ => false,
+        let object = self.objs.get(&surface)?;
+        if let Extra::Surface(s) = &object.x
+            && object.live()
+            && s.xdg.and_then(|x| self.role(x)).is_some_and(|r| self.objs[&r].iface.name == "xdg_toplevel")
+        {
+            Some((self.control_id, self.server, object.seq))
+        } else {
+            None
         }
     }
 

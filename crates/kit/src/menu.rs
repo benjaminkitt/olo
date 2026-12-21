@@ -238,6 +238,9 @@ pub struct Action {
     /// check reads (`app_menu`), a command's name being the code's.
     pub english: SharedString,
     pub command: SharedString,
+    /// What an open popup sends when this item is chosen. Shortcuts and command
+    /// listings use `command`.
+    pub popup_command: Option<SharedString>,
     /// The profile entry to use when two commands share a shortcut.
     pub keyed_as: Option<&'static str>,
     pub enabled: bool,
@@ -278,6 +281,12 @@ pub struct Action {
     /// as any that can (lighter, it was a third grey beside a note's and
     /// a dimmed item's: Opus's look, 2026-11-28).
     pub minimized: bool,
+}
+
+impl Action {
+    fn popup_command(&self) -> &SharedString {
+        self.popup_command.as_ref().unwrap_or(&self.command)
+    }
 }
 
 impl Menu {
@@ -1275,28 +1284,32 @@ pub fn shown(cx: &mut WindowCx) -> Option<Menu> {
 /// can be chosen now.
 pub fn choose_shown(cx: &mut WindowCx, command: &str) -> bool {
     let Some(handle) = cx.window_state::<Popped>().menu.as_ref().map(|(handle, _)| *handle) else { return false };
-    let can_choose = |popup: &MenuPopup, needs_kept: bool| {
-        popup.menu.items.iter().enumerate().any(|(i, item)| matches!(item, MenuItem::Action(a) if a.command == command && (!needs_kept || a.stays)) && popup.selectable(i))
+    let dispatch = |popup: &MenuPopup, needs_kept: bool| {
+        popup.menu.items.iter().enumerate().find_map(|(i, item)| match item {
+            MenuItem::Action(a) if a.command == command && (!needs_kept || a.stays) && popup.selectable(i) => Some(a.popup_command().clone()),
+            _ => None,
+        })
     };
     // (One that stays, in a menu that stays open for it: handed over with
     // the menu, which stays. `MenuPopup::take`.)
     let stays = handle.update(cx, |popup, _| {
         let kept = popup.kept.clone()?;
-        can_choose(popup, true).then(|| (kept, popup.menu.clone()))
+        let dispatch = dispatch(popup, true)?;
+        Some((kept, popup.menu.clone(), dispatch))
     });
-    if let Some(Some((kept, mut menu))) = stays {
-        kept(command, &mut menu, cx);
+    if let Some(Some((kept, mut menu, dispatch))) = stays {
+        kept(&dispatch, &mut menu, cx);
         handle.update(cx, |popup, cx| {
             popup.keep(menu, cx);
             cx.invalidate();
         });
         return true;
     }
-    let chosen = handle.update(cx, |popup, _| can_choose(popup, false).then(|| popup.on_choose.clone()));
-    let Some(Some(on_choose)) = chosen else { return false };
+    let chosen = handle.update(cx, |popup, _| dispatch(popup, false).map(|command| (popup.on_choose.clone(), command)));
+    let Some(Some((on_choose, dispatch))) = chosen else { return false };
     // (Handed here, in the window it opened over: `MenuPopup::take` reaches this window
     // from the menu's own, which it can't from inside it.)
-    on_choose(command, cx);
+    on_choose(&dispatch, cx);
     handle.update(cx, |popup, cx| popup.close_all(cx));
     true
 }
@@ -1699,14 +1712,14 @@ impl MenuPopup {
                 let Some(kept) = self.kept.clone() else { return };
                 let origin = self.origin;
                 let mut menu = self.menu.clone();
-                olo_interface::with_window_on(cx.looper(), origin, |cx| kept(&a.command, &mut menu, cx));
+                olo_interface::with_window_on(cx.looper(), origin, |cx| kept(a.popup_command(), &mut menu, cx));
                 self.keep(menu, cx);
                 cx.invalidate();
             }
             MenuItem::Action(a) => {
                 let on_choose = self.on_choose.clone();
                 let origin = self.origin;
-                olo_interface::with_window_on(cx.looper(), origin, |cx| on_choose(&a.command, cx));
+                olo_interface::with_window_on(cx.looper(), origin, |cx| on_choose(a.popup_command(), cx));
                 self.close_all(cx);
             }
             MenuItem::Submenu(_) => self.open_sub(i, cx),

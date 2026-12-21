@@ -1372,7 +1372,7 @@ fn open_host_in_rex(client: RexSockClient, host_key: String, host_label: String,
 }
 
 enum BoundSource {
-    Local { source: Arc<LocalScreenSource>, started: Option<u64> },
+    Local { source: Arc<LocalScreenSource>, launch: Option<screens::LaunchIdentity> },
     Remote { source: Arc<StreamScreenSource>, started: Option<u64>, rex_epoch: u64, host_epoch: u64 },
 }
 
@@ -2029,20 +2029,19 @@ impl Viewer {
         };
         match &id.location {
             ScreenLocation::Local => {
-                let running_started = self.screens.iter().find(|s| s.name == id.name).map(|s| s.started);
+                let running_launch = self.screens.iter().find(|s| s.name == id.name).map(screens::Screen::launch_identity);
                 let info = self.local_info_for(&id.name);
-                if let Some(BoundSource::Local { source, started }) = &self.source
+                if let Some(BoundSource::Local { source, launch }) = &self.source
                     && source.id() == &id
-                    && *started == running_started
+                    && *launch == running_launch
                 {
                     source.set_info(info.clone());
-                    source.set_session_started(running_started);
                     self.pane.update(cx, |p, cx| p.update_info(info, cx));
                 } else {
                     let src = Arc::new(LocalScreenSource::new(info));
-                    src.set_session_started(running_started);
+                    src.set_launch_identity(running_launch);
                     let dyn_src: Arc<dyn ScreenSource> = src.clone();
-                    self.source = Some(BoundSource::Local { source: src, started: running_started });
+                    self.source = Some(BoundSource::Local { source: src, launch: running_launch });
                     self.pane.update(cx, |p, cx| p.set_source(Some(dyn_src), cx));
                 }
             }
@@ -2239,7 +2238,15 @@ impl Viewer {
     /// verifies bound session generation before releasing Take Control
     /// (Final pass B.2 / B.3 / Astra #2–#5, #7, #24).
     fn ask_stop(&mut self, cx: &mut Cx<Self>) {
-        type StopTarget = (ScreenId, Option<u64>, Option<u64>, String, Option<bool>);
+        #[derive(Clone)]
+        struct StopTarget {
+            id: ScreenId,
+            started: Option<u64>,
+            last_used: Option<u64>,
+            shown: String,
+            supported: Option<bool>,
+            launch: Option<screens::LaunchIdentity>,
+        }
         let pane_latest = self.pane.read(cx).latest_used(cx);
         let mut missing_gen = Vec::new();
         let targets: Vec<StopTarget> = self
@@ -2253,7 +2260,7 @@ impl Viewer {
                         let row = self.rows.iter().find(|r| r.name == id.name);
                         let shown = row.map_or(id.name.as_str(), Row::shown).to_owned();
                         let (exp_s, exp_lu) = capture_stop_expectations(true, Some(s.started), replay_lu, row.and_then(|r| r.last_used), None).ok()?;
-                        Some((id, exp_s, exp_lu, shown, None))
+                        Some(StopTarget { id, started: exp_s, last_used: exp_lu, shown, supported: None, launch: Some(s.launch_identity()) })
                     }),
                     ScreenLocation::Host { host_id, .. } => self.find_remote(host_id, &id.name).filter(|(_, s)| s.is_running()).and_then(|(h, s)| {
                         let shown = s.display_name().to_owned();
@@ -2262,7 +2269,7 @@ impl Viewer {
                             return None;
                         };
                         let has_stop_expected = if h.capabilities.is_empty() { None } else { Some(h.capabilities.iter().any(|c| c == "stop-expected" || c == "stop_expected")) };
-                        Some((id, exp_s, exp_lu, shown, has_stop_expected))
+                        Some(StopTarget { id, started: exp_s, last_used: exp_lu, shown, supported: has_stop_expected, launch: None })
                     }),
                 }
             })
@@ -2274,8 +2281,8 @@ impl Viewer {
         let skipped_note = format_stop_missing_gen_note(&missing_gen);
         let (message, button) = match targets.as_slice() {
             [] => return,
-            [(id, _, _, shown, _)] => {
-                let target = self.single_screen_target_label(id, shown);
+            [only] => {
+                let target = self.single_screen_target_label(&only.id, &only.shown);
                 (
                     format!(
                         "Stop the screen {target}? The agent’s programs on it are closed, and anything it hasn’t saved is lost. The screen is kept, with its history: Start Screen starts it again.{skipped_note}"
@@ -2298,15 +2305,18 @@ impl Viewer {
             }
             let targets = targets.clone();
             me.update(cx, move |v, cx| {
-                // B.2 (#5/#24): only release Take Control if the currently bound
-                // source still matches BOTH screen ID AND captured `expected_started`
-                // (never drop control on a replacement session under the same name!).
-                let bound_started = match &v.source {
-                    Some(BoundSource::Local { started, .. }) | Some(BoundSource::Remote { started, .. }) => *started,
-                    None => None,
-                };
-                let matches_bound = v.selected_screen().is_some_and(|sel| targets.iter().any(|(id, exp_s, _, _, _)| id == sel && *exp_s == bound_started));
-                let controlled_src = if matches_bound {
+                // Only release control for the session the dialog confirmed.
+                let bound = v.selected_screen().and_then(|sel| {
+                    targets.iter().position(|target| {
+                        target.id == *sel
+                            && match &v.source {
+                                Some(BoundSource::Local { launch, .. }) => target.launch.is_some() && target.launch == *launch,
+                                Some(BoundSource::Remote { started, .. }) => target.launch.is_none() && target.started == *started,
+                                None => false,
+                            }
+                    })
+                });
+                let controlled_src = if bound.is_some() {
                     v.pane.update(cx, |p, cx| p.stop_controlling(cx));
                     v.source.as_ref().map(BoundSource::as_dyn)
                 } else {
@@ -2315,24 +2325,33 @@ impl Viewer {
                 let client = v.rex_client();
                 let (proxy, targets) = (v.proxy.clone(), targets.clone());
                 std::thread::spawn(move || {
-                    if let Some(src) = controlled_src {
-                        let _ = src.release_control_and_wait(Vec::new());
-                    }
+                    let release_failed = controlled_src.zip(bound).and_then(|(src, i)| {
+                        let release = match targets[i].launch {
+                            Some(launch) => src.release_control_for_launch(launch, Vec::new()),
+                            None => src.release_control_and_wait(Vec::new()),
+                        };
+                        release.err().map(|err| (i, err))
+                    });
                     let mut failed = Vec::new();
-                    for (id, expected_started, expected_last_used, _, has_stop_expected) in &targets {
-                        let res = match &id.location {
-                            ScreenLocation::Local => screens::stop_if_expected(&id.name, *expected_started, *expected_last_used),
-                            ScreenLocation::Host { host_id, host_label } => {
+                    for (i, target) in targets.iter().enumerate() {
+                        if let Some((_, err)) = release_failed.as_ref().filter(|(released, _)| *released == i) {
+                            failed.push(err.clone());
+                            continue;
+                        }
+                        let res = match (&target.id.location, target.launch) {
+                            (ScreenLocation::Local, Some(launch)) => screens::stop_if_launch_expected(&target.id.name, launch, target.last_used),
+                            (ScreenLocation::Local, None) => Err("The screen or its connection changed. Try again.".into()),
+                            (ScreenLocation::Host { host_id, host_label }, _) => {
                                 // B.3 (#2–#4): guarded Stop requires `"stop-expected"` (not
                                 // `"stop-expected-started"` alone).
-                                let supported = match has_stop_expected {
-                                    Some(v) => *v,
+                                let supported = match target.supported {
+                                    Some(v) => v,
                                     None => client.protocol(host_id).is_ok_and(|(_, _, caps)| caps.iter().any(|c| c == "stop-expected" || c == "stop_expected")),
                                 };
                                 if !supported {
                                     Err(format!("Update Olo on “{host_label}” to stop a screen from here."))
                                 } else {
-                                    client.stop_screen(host_id, &id.name, *expected_started, *expected_last_used)
+                                    client.stop_screen(host_id, &target.id.name, target.started, target.last_used)
                                 }
                             }
                         };
@@ -2546,7 +2565,8 @@ impl Viewer {
     }
 
     fn menus(&self, cx: &WindowCx) -> Vec<Menu> {
-        let st = self.pane.read(cx).menu_state(cx);
+        let pane = self.pane.read(cx);
+        let st = pane.menu_state(cx);
         let running = st.running;
         let chosen = self.selected_screen().is_some();
         let tab = st.shown_tab;
@@ -2624,11 +2644,15 @@ impl Viewer {
                 .item(if running { "Go Live" } else { "Go to Latest" }, "latest")
                 .enabled(history),
             {
-                let control = Menu::new("Control").item(if st.controlling { "Stop Controlling" } else { "Take Control" }, "control").key("k").enabled(st.can_control);
+                let mut control = Menu::new("Control").item(if st.controlling { "Stop Controlling" } else { "Take Control" }, "control").key("k").enabled(st.can_control);
                 // Design B.12 (Opus 13): `Move Windows To…` can never move local
                 // Wayland windows to a remote host, so it is hidden on remote
                 // screens and shown only where `st.can_move_windows` is true.
-                if olo_kit::moving::menus_offer() && st.can_move_windows { control.separator().submenu(self.pane.read(cx).give_menu()) } else { control }
+                if olo_kit::moving::menus_offer() && st.can_move_windows {
+                    control = control.separator().submenu(pane.give_menu());
+                }
+                pane.bind_control_menu(&mut control);
+                control
             },
         ]
     }
@@ -3959,7 +3983,219 @@ fn accept_list_seq(applied: &mut u64, seq: u64, advance: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use olo_protocol::SyntheticEvent;
+    use olo_screen_pane::moving;
     use olo_screen_pane::rex_sock::RexScreensState;
+    use olo_screen_pane::source::{HistoryEvent, HistoryHandle, LiveEvent, LiveHandle, NoopHandle};
+    use std::sync::mpsc;
+
+    #[derive(Clone, Copy)]
+    enum ControlMenuCase {
+        Take,
+        Stop,
+        Move,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum ControlMenuCall {
+        Control(bool),
+        Move(Option<(u32, String)>),
+    }
+
+    struct MenuScreen {
+        info: ScreenInfo,
+        launch: screens::LaunchIdentity,
+        calls: mpsc::Sender<ControlMenuCall>,
+    }
+
+    impl ScreenSource for MenuScreen {
+        fn id(&self) -> &ScreenId {
+            &self.info.id
+        }
+        fn info(&self) -> ScreenInfo {
+            self.info.clone()
+        }
+        fn launch_identity(&self) -> Option<screens::LaunchIdentity> {
+            Some(self.launch)
+        }
+        fn watch_live(&self, _: Vec<u64>, _: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
+            Box::new(NoopHandle)
+        }
+        fn set_controlled(&self, on: bool) -> Result<(), String> {
+            let _ = self.calls.send(ControlMenuCall::Control(on));
+            Ok(())
+        }
+        fn send_input(&self, _: Vec<SyntheticEvent>) {}
+        fn join_clipboard(&self) -> Option<Box<dyn Send>> {
+            None
+        }
+        fn follow_history(&self, _: Box<dyn Fn(HistoryEvent) + Send + Sync>) -> Box<dyn HistoryHandle> {
+            Box::new(NoopHandle)
+        }
+        fn frame_at(&self, _: u64) -> Result<Option<(u64, olo_screen_pane::Frame)>, String> {
+            Ok(None)
+        }
+        fn export_video(&self, _: Option<&[usize]>, _: usize, _: &Path, _: &mut dyn FnMut(f32) -> bool) -> Result<olo_screen_pane::export::Made, String> {
+            unreachable!()
+        }
+        fn start(&self) -> Result<ScreenInfo, String> {
+            unreachable!()
+        }
+        fn stop(&self) -> Result<(), String> {
+            unreachable!()
+        }
+        fn clear_history(&self) -> Result<(), String> {
+            unreachable!()
+        }
+        fn rename(&self, _: Option<&str>) -> Result<(), String> {
+            unreachable!()
+        }
+        fn give_windows(&self, launch: Option<screens::LaunchIdentity>, target: Option<(u32, String)>) -> Result<moving::Outcome, String> {
+            assert_eq!(launch, Some(self.launch));
+            let _ = self.calls.send(ControlMenuCall::Move(target));
+            Ok(moving::Outcome::default())
+        }
+    }
+
+    fn refresh_menu_screen(viewer: &mut Viewer, cx: &mut Cx<Viewer>, token: u8, calls: mpsc::Sender<ControlMenuCall>) {
+        let name = "control-menu-test".to_owned();
+        let screen = Screen {
+            name: name.clone(),
+            wayland_display: name.clone(),
+            olo_socket: olo_xdg::runtime_dir().join("control-menu-test.sock"),
+            pid: i32::MAX,
+            width: 600,
+            height: 400,
+            scale: 1.0,
+            sound: false,
+            started: 1000,
+            launch_token: Some([token; 16]),
+            bus: None,
+            a11y: None,
+        };
+        let launch = screen.launch_identity();
+        let row = Row { name, last_used: None, title: None, archived: false };
+        viewer.told(Box::new(Msg::Refreshed(100 + u64::from(token), vec![screen], vec![row])), cx);
+        let Some(BoundSource::Local { source, launch: Some(bound) }) = &viewer.source else { panic!("refresh did not bind the local screen") };
+        assert_eq!(*bound, launch);
+        let fixture = Arc::new(MenuScreen { info: source.info(), launch, calls });
+        viewer.pane.update(cx, |pane, cx| pane.set_source(Some(fixture), cx));
+    }
+
+    fn control_menu_case(test: &str, case: ControlMenuCase) {
+        let settings = tempfile::tempdir().unwrap();
+        if olo_kit::lint::own_program_with(test, |cmd| {
+            cmd.env_remove("OLO_SCREEN")
+                .env_remove("OLO_SOCKET")
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .env_remove("AT_SPI_BUS_ADDRESS")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_REX_SCREENS_SOCKET", settings.path().join("rex.sock"))
+                .env("XDG_RUNTIME_DIR", settings.path())
+                .env("XDG_STATE_HOME", settings.path())
+                .env("XDG_DATA_HOME", settings.path())
+                .env("XDG_CACHE_HOME", settings.path())
+                .env("XDG_CONFIG_HOME", settings.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let wait = Duration::from_secs(5);
+        let (first, first_calls) = mpsc::channel();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Control menu test", 1000.0, 680.0), move |cx| {
+            let mut viewer = Viewer::new(None, cx);
+            refresh_menu_screen(&mut viewer, cx, 1, first);
+            viewer
+        });
+        let pane_state = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Viewer, cx| v.pane.read(cx).menu_state(cx)).unwrap());
+        assert!(pane_state().can_control);
+        if matches!(case, ControlMenuCase::Stop) {
+            window.update(|viewer, cx| viewer.pane.update(cx, |p, cx| p.take_control(cx)));
+            assert_eq!(first_calls.recv_timeout(wait).unwrap(), ControlMenuCall::Control(true));
+        }
+
+        let open = || assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::open_menu_by_key(cx, "Control")));
+        let press = |title: &'static str, key: &'static str| {
+            let mut events = olo_kit::ask_windows_with(wait, move |cx, reply| {
+                if olo_kit::agent::tree(cx).title == title {
+                    cx.flush_then(move |cx| {
+                        let _ = reply.send(cx.headless_key(key));
+                    });
+                }
+            });
+            assert_eq!(events.len(), 1, "could not send {key} to {title}");
+            events.pop().unwrap().recv_timeout(wait).unwrap();
+        };
+        let open_move = || {
+            press("Control", "down");
+            press("Control", "right");
+        };
+        let choose = || press(if matches!(case, ControlMenuCase::Move) { "Move Windows To" } else { "Control" }, "enter");
+
+        open();
+        if matches!(case, ControlMenuCase::Move) {
+            open_move();
+        }
+        let (replacement, calls) = mpsc::channel();
+        window.update(move |viewer, cx| {
+            refresh_menu_screen(viewer, cx, 2, replacement);
+            if matches!(case, ControlMenuCase::Stop) {
+                viewer.pane.update(cx, |p, cx| p.take_control(cx));
+            }
+        });
+        if matches!(case, ControlMenuCase::Stop) {
+            assert_eq!(calls.recv_timeout(wait).unwrap(), ControlMenuCall::Control(true));
+        }
+        assert!(pane_state().running);
+        choose();
+        let state = pane_state();
+        let stale_call = calls.try_recv().ok();
+        match case {
+            ControlMenuCase::Take => assert!(!state.controlling && stale_call.is_none(), "stale Take Control acted on the replacement"),
+            ControlMenuCase::Stop => assert!(state.controlling && stale_call.is_none(), "stale Stop Controlling acted on the replacement"),
+            ControlMenuCase::Move => assert!(!state.giving && stale_call.is_none(), "stale Move Windows To acted on the replacement"),
+        }
+
+        open();
+        if matches!(case, ControlMenuCase::Move) {
+            open_move();
+        }
+        choose();
+        let expected = match case {
+            ControlMenuCase::Take => ControlMenuCall::Control(true),
+            ControlMenuCase::Stop => ControlMenuCall::Control(false),
+            ControlMenuCase::Move => ControlMenuCall::Move(None),
+        };
+        assert_eq!(calls.recv_timeout(wait).unwrap(), expected);
+        if matches!(case, ControlMenuCase::Stop) {
+            olo_kit::lint::drawn(&window, |cx| cx.headless_key("ctrl-k")).recv_timeout(wait).unwrap();
+            assert_eq!(calls.recv_timeout(wait).unwrap(), ControlMenuCall::Control(true));
+            open();
+            window.update(|viewer, cx| viewer.pane.update(cx, |p, cx| p.stop_controlling(cx)));
+            assert_eq!(calls.recv_timeout(wait).unwrap(), ControlMenuCall::Control(false));
+            choose();
+            assert!(!pane_state().controlling && calls.try_recv().is_err(), "Stop Controlling took control of the same launch again");
+        }
+        window.close();
+    }
+
+    #[test]
+    fn control_menu_stale_take_leaves_the_replacement_uncontrolled() {
+        control_menu_case("viewer::tests::control_menu_stale_take_leaves_the_replacement_uncontrolled", ControlMenuCase::Take);
+    }
+
+    #[test]
+    fn control_menu_stale_stop_leaves_the_replacement_controlled() {
+        control_menu_case("viewer::tests::control_menu_stale_stop_leaves_the_replacement_controlled", ControlMenuCase::Stop);
+    }
+
+    #[test]
+    fn control_menu_stale_move_leaves_the_replacement_windows_in_place() {
+        control_menu_case("viewer::tests::control_menu_stale_move_leaves_the_replacement_windows_in_place", ControlMenuCase::Move);
+    }
 
     fn sample_host(key: &str, label: &str, state: RexHostConn, default_on_host: bool) -> RexHost {
         RexHost {
@@ -4118,6 +4354,7 @@ mod tests {
             sound: false,
             pid: Some(10),
             started: Some(1000),
+            launch_token: None,
             last_used: Some(10_000),
             actions: Some(1),
             controlled: false,
@@ -4210,6 +4447,7 @@ mod tests {
             sound: false,
             pid: None,
             started: None,
+            launch_token: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -4531,6 +4769,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1_000,
+            launch_token: None,
             bus: None,
             a11y: None,
         }];

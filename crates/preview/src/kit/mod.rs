@@ -713,6 +713,13 @@ impl PreviewView {
         }
     }
 
+    /// The file the picture shown was read from, as it was then: what an
+    /// editor of it edits ([`crate::edit::Editor::of_shown`]). None for
+    /// anything else, or a picture not read from one file.
+    pub fn shown_file(&self) -> Option<olo_kit_base::files::Identity> {
+        self.picture_source.map(|source| source.file())
+    }
+
     /// What is shown, once loaded.
     pub fn body(&self) -> Option<&Body> {
         self.body.as_ref()
@@ -1313,12 +1320,16 @@ fn card(g: &mut Painter, r: Bounds<Pixels>, item: &Item, error: Option<&str>, sp
     }
     let room = r.size.width - px(2.0 * m::WINDOW_INSET);
     let mut y = style::snap_coord(g, px(top + CARD_ICON + m::SPACING + m::LABEL_ROW / 2.0));
-    let name = style::label_fit(g, r.center().x, y, Align::Center, item.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), style::c(p.panel_text), room);
-    agent::record(g, agent::Node::label(item.name.clone(), name));
+    // (A name with a line break in it, and an error that names it, on one
+    // line each, as drawn and as agents read them.)
+    let shown = style::one_line(&item.name).into_owned();
+    let name = style::label_fit(g, r.center().x, y, Align::Center, shown.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), style::c(p.panel_text), room);
+    agent::record(g, agent::Node::label(shown, name));
     if let Some(e) = error {
         y += px(m::LABEL_ROW + NAME_GAP);
-        let at = style::label_fit(g, r.center().x, style::snap_coord(g, y), Align::Center, e.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.failure), room);
-        agent::record(g, agent::Node::label(e.to_owned(), at));
+        let e = style::one_line(e).into_owned();
+        let at = style::label_fit(g, r.center().x, style::snap_coord(g, y), Align::Center, e.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.failure), room);
+        agent::record(g, agent::Node::label(e, at));
     }
     y += px(m::LABEL_ROW);
     let facts = if item.is_dir { files::format_time(item.modified) } else { format!("{} — {}", files::format_size(item.size), files::format_time(item.modified)) };
@@ -2669,8 +2680,11 @@ impl PreviewView {
             }
             y += px(m::SPACING + m::LABEL_ROW / 2.0);
             let w = r.size.width - px(2.0 * m::WINDOW_INSET);
-            let at = style::label_fit(g, r.left() + px(m::WINDOW_INSET), y, Align::Left, md.title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), ink, w);
-            agent::record(g, agent::Node::label(md.title.clone(), at));
+            // (A title with a line break in it, from the file's name or
+            // its tags, on one line.)
+            let title = style::one_line(&md.title).into_owned();
+            let at = style::label_fit(g, r.left() + px(m::WINDOW_INSET), y, Align::Left, title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), ink, w);
+            agent::record(g, agent::Node::label(title, at));
             y += px(m::LABEL_ROW);
             let facts = md.rows.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>().join("  ·  ");
             let at = style::label_fit(g, r.left() + px(m::WINDOW_INSET), y, Align::Left, facts.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim, w);
@@ -2704,12 +2718,14 @@ impl PreviewView {
         let block = 22.0 + if md.subtitle.is_empty() { 0.0 } else { m::LABEL_ROW } + facts.len() as f32 * m::LABEL_ROW + if self.player.is_some() { m::SPACING * 2.0 + 22.0 } else { 0.0 };
         let mut y = ar.center().y - px(block / 2.0 - 11.0);
         let w = right - x;
-        let at = style::label_fit(g, x, y, Align::Left, md.title.clone(), 16.0, style::ui_font(FontWeight::BOLD), ink, w);
-        agent::record(g, agent::Node::label(md.title.clone(), at));
+        let title = style::one_line(&md.title).into_owned();
+        let at = style::label_fit(g, x, y, Align::Left, title.clone(), 16.0, style::ui_font(FontWeight::BOLD), ink, w);
+        agent::record(g, agent::Node::label(title, at));
         y += px(22.0);
         if !md.subtitle.is_empty() {
-            let at = style::label_fit(g, x, y, Align::Left, md.subtitle.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, w);
-            agent::record(g, agent::Node::label(md.subtitle.clone(), at));
+            let subtitle = style::one_line(&md.subtitle).into_owned();
+            let at = style::label_fit(g, x, y, Align::Left, subtitle.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, w);
+            agent::record(g, agent::Node::label(subtitle, at));
             y += px(m::LABEL_ROW);
         }
         for (k, val) in facts {

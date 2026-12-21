@@ -11,6 +11,9 @@ pub(super) struct Connections {
     hosts: HashMap<String, Host>,
     next: u64,
     dialing: usize,
+    /// How many probes were started.
+    #[cfg(test)]
+    pub(super) probes: usize,
 }
 
 struct Host {
@@ -37,6 +40,12 @@ enum State {
 
 struct Live {
     payload: ConnectedPayload,
+    /// A probe of this connection is out, and whether the network changed again since it
+    /// was sent: then one more follows it, however many changes came meanwhile.
+    probing: bool,
+    probe_again: bool,
+    /// The network went away while the probe was out. Its failure says nothing of the host.
+    probe_stale: bool,
     helm: Option<helm::Watch>,
     out: Option<transport::PresenceOut>,
     present: Option<u64>,
@@ -177,6 +186,12 @@ impl Connections {
     #[cfg(test)]
     pub(super) fn generation(&self, id: &str) -> Option<u64> {
         self.hosts.get(id).map(|h| h.generation)
+    }
+
+    /// Whether a probe of host `id`'s live connection is out.
+    #[cfg(test)]
+    pub(super) fn probing(&self, id: &str) -> bool {
+        matches!(self.hosts.get(id), Some(Host { state: State::Live(live), .. }) if live.probing)
     }
 
     pub(super) fn unreachable(&self, id: &str) -> bool {
@@ -582,13 +597,15 @@ impl ArmadaApp {
                         to.send(Msg::HostPush(source.clone(), generation, Box::new(push)));
                     },
                     move || {
-                        end.send(Msg::HostLost(lost, generation));
+                        end.send(Msg::HostLost(lost, generation, "the host's stream of news ended".into()));
                     },
                 );
                 if let Some(line) = &payload.navigation_line {
                     let end = cx.messenger();
                     let lost = id.clone();
-                    line.lost(move || { end.send(Msg::HostLost(lost, generation)); });
+                    line.lost(move |why| {
+                        end.send(Msg::HostLost(lost, generation, format!("a navigation line failed: {why}")));
+                    });
                 }
                 let out = payload.hearing.take_out();
                 let helm = helm::Watch::start(id.clone(), generation, payload.conn.clone(), payload.status.helm, cx.messenger());
@@ -602,10 +619,28 @@ impl ArmadaApp {
                 let mut pool = PoolPane::default();
                 pool.probe_host(&payload.host, &payload.conn, crate::providers::Asked::WithListing, cx);
                 let mut live = Box::new(Live {
-                    loading: HashMap::new(), terminals: HashMap::new(),
+                    loading: HashMap::new(),
+                    terminals: HashMap::new(),
                     #[cfg(test)]
                     watch_counts: (0, 0),
-                    pictures: None, recent: Vec::new(), helm, screens, pool, payload: *payload, out, present: None, ready: None, ports: None, dirty: false, unread: false, projects: HashMap::new(), recolouring: HashMap::new() });
+                    pictures: None,
+                    recent: Vec::new(),
+                    helm,
+                    screens,
+                    pool,
+                    payload: *payload,
+                    probing: false,
+                    probe_again: false,
+                    probe_stale: false,
+                    out,
+                    present: None,
+                    ready: None,
+                    ports: None,
+                    dirty: false,
+                    unread: false,
+                    projects: HashMap::new(),
+                    recolouring: HashMap::new(),
+                });
                 let listing = &live.payload.snapshot;
                 let others: Vec<_> = projects::shown(&listing.trees, live.payload.status.projects)
                     .filter(|tree| Some(&tree.tree_id) != listing.active_tree.as_ref())
@@ -948,10 +983,14 @@ impl ArmadaApp {
         }
     }
 
-    pub(super) fn lost(&mut self, id: &str, generation: u64, cx: &mut Cx<Self>) {
+    /// Host `id`'s live connection `generation` is gone, for `cause`, which the log keeps:
+    /// the window says only that it connects again, and a connection dropped again and
+    /// again left no word of what dropped it.
+    pub(super) fn lost(&mut self, id: &str, generation: u64, cause: &str, cx: &mut Cx<Self>) {
         if !self.connections.hosts.get(id).is_some_and(|s| s.generation == generation && matches!(s.state, State::Live(_))) {
             return;
         }
+        tracing::info!("{id}: the live connection is dropped ({cause}); connecting again");
         self.host_failed(id, String::new(), cx);
         self.signing.remove_host(id, cx);
         self.helm.prune(&self.connections);
@@ -1035,21 +1074,67 @@ impl ArmadaApp {
         }
     }
 
-    fn probe_host(&self, id: &str, cx: &mut Cx<Self>) {
-        let host = &self.connections.hosts[id];
-        let State::Live(live) = &host.state else { return };
+    /// Asks host `id`, on a worker, whether it still answers over its live connection. One
+    /// probe of a connection is out at a time. A network switch is several changes in a
+    /// few seconds, and each asked again while the last was still out. None is sent with
+    /// the network away: it finds no route, and the host is asked when the network is back.
+    pub(super) fn probe_host(&mut self, id: &str, cx: &mut Cx<Self>) {
+        if !self.online {
+            return;
+        }
+        let Some(host) = self.connections.hosts.get_mut(id) else { return };
+        let State::Live(live) = &mut host.state else { return };
+        if live.probing {
+            live.probe_again = true;
+            return;
+        }
+        live.probing = true;
+        live.probe_stale = false;
+        #[cfg(test)]
+        {
+            self.connections.probes += 1;
+        }
         let (conn, id, generation, to) = (live.payload.conn.clone(), id.to_owned(), host.generation, cx.messenger());
         olo_kit::app_kit::pool::run(move || {
-            if !conn.probe() {
-                to.send(Msg::HostLost(id, generation));
-            }
+            let answered = conn.probe();
+            to.send(Msg::HostProbed(id, generation, answered));
         })
         .detach();
+    }
+
+    /// Host `id`'s probe is back: the host is lost if it didn't answer, and asked once more
+    /// if the network changed while the probe was out. A probe that fails with the network
+    /// away, or that was out when it went, failed for want of a route and says nothing of
+    /// the host, whose connection can go on when the route is back. The host is asked again
+    /// then: by the probe that waited, if the network is back already.
+    pub(super) fn probed(&mut self, id: &str, generation: u64, answered: Result<(), String>, cx: &mut Cx<Self>) {
+        let Some(host) = self.connections.hosts.get_mut(id).filter(|h| h.generation == generation) else { return };
+        let State::Live(live) = &mut host.state else { return };
+        live.probing = false;
+        let again = std::mem::take(&mut live.probe_again);
+        let stale = std::mem::take(&mut live.probe_stale);
+        match answered {
+            Err(why) if stale || !self.online => {
+                tracing::info!("{id}: a probe failed with the network away ({why}); the connection is kept");
+                if again {
+                    self.probe_host(id, cx);
+                }
+            }
+            Err(why) => self.lost(id, generation, &format!("it didn't answer after a network change: {why}"), cx),
+            Ok(()) if again => self.probe_host(id, cx),
+            Ok(()) => {}
+        }
     }
 
     pub(super) fn network_changed(&mut self, online: bool, cx: &mut Cx<Self>) {
         self.online = online;
         for host in self.connections.hosts.values_mut() {
+            // (With the network away, the probe waiting behind one that is out is not sent,
+            // and the one that is out has no route to fail on but the one that went.)
+            if let (false, State::Live(live)) = (online, &mut host.state) {
+                live.probe_again = false;
+                live.probe_stale = live.probing;
+            }
             if host.entry.is_local() {
                 continue;
             }
@@ -1067,10 +1152,9 @@ impl ArmadaApp {
             }
         }
         if online {
-            for host in &self.config.hosts {
-                if !host.is_local() && self.connections.hosts.contains_key(&host.id) {
-                    self.probe_host(&host.id, cx);
-                }
+            let far: Vec<String> = self.config.hosts.iter().filter(|host| !host.is_local()).map(|host| host.id.clone()).collect();
+            for id in far {
+                self.probe_host(&id, cx);
             }
             self.pump(cx);
         }

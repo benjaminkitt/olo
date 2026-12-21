@@ -3649,3 +3649,617 @@ fn an_acts_window_launched_to_another_display_waits_for_its_act_for_the_keyboard
         assert_eq!((tracker.entered(&mut rig), focused(&rig)), (vec![folder], Some(folder_id)), "the act didn't give its window the keyboard once");
     });
 }
+
+/// The place of an alert over a window, which the person had left for
+/// another program's as its program went: the alert's program is back
+/// (the same process on a new connection, as after it re-executed for an
+/// upgrade, or after app_server restarted), its window brought forward,
+/// then an alert over it.
+struct Returned {
+    /// The returning alert's place on the screen, and whether it was put
+    /// back there.
+    at: Option<(i32, i32)>,
+    put_back: bool,
+    alert: u64,
+    /// The program's other window, when it came back too.
+    other: Option<u64>,
+    app: Program,
+}
+
+/// How the program with the alert came back.
+#[derive(Clone, Copy, PartialEq)]
+enum Back {
+    /// To the same app_server.
+    Alone,
+    /// After app_server restarted: its places saved to a file and read
+    /// back, where window ids start again.
+    Restarted,
+    /// After app_server restarted while the program was back once
+    /// already, its window claimed but not drawn yet (so not shown) as
+    /// app_server saved its places.
+    RestartedWhileHeld,
+}
+
+/// Which window had the keyboard as the program with the alert went.
+#[derive(Clone, Copy, PartialEq)]
+enum Had {
+    /// Another program's.
+    Another,
+    /// The window the alert was over.
+    Its,
+    /// The program's other window, which comes back too.
+    Other,
+}
+
+/// An alert gone with its program: the program's window (surface 0),
+/// another window, and an alert, surface `old` (1, titled as the alert
+/// that comes back is, or 2), over `over` of those windows or none,
+/// moved to `KEPT`, with the keyboard in the window `had` names (`o`,
+/// another program's, for [`Had::Another`]); and app_server, as `back`
+/// says, ready for the program to come back. Not `modal`, it is a
+/// dialog that isn't an alert (a Find panel).
+fn alert_went(rig: &mut Rig, o: u64, old: usize, over: Option<usize>, back: Back, had: Had, modal: bool) {
+    rig.state.layout.clear();
+    let mut before = Program::connect(rig, "olo.test.app", false);
+    let (doc, _, _) = (before.surface(), before.surface(), before.surface());
+    let doc_id = before.make(rig, doc);
+    let other_id = before.make(rig, 3 - old);
+    if modal {
+        before.begin_alert(rig, old, over);
+    } else {
+        before.begin_child(rig, old, over);
+    }
+    let alert_id = before.drawn(rig, old);
+    rig.state.space.map_element(window(rig, alert_id), KEPT, false);
+    let had_id = match had {
+        Had::Another => o,
+        Had::Its => doc_id,
+        Had::Other => other_id,
+    };
+    rig.request_ok(Request::Activate { id: had_id });
+    assert_eq!(focused(rig), Some(had_id), "the window to have the keyboard as the program went didn't take it");
+    if back == Back::Restarted {
+        rig.state.save_layout();
+    }
+    before.quit(rig);
+    if back == Back::RestartedWhileHeld {
+        let mut again = Program::connect(rig, "olo.test.app", false);
+        again.heard.hold = true;
+        let doc = again.surface();
+        again.begin(rig, doc);
+        rig.state.save_layout();
+        again.quit(rig);
+    }
+    if back != Back::Alone {
+        rig.state.layout = crate::layout::load();
+        assert!(rig.state.layout.iter().all(|p| p.id == 0), "the places read back kept this app_server's ids");
+    }
+}
+
+/// The program's window (surface 0) and windows of its over it,
+/// surfaces 1 and on, in that order: each an alert where `kids` says so,
+/// else a dialog that isn't one (a Find panel); the keyboard in the
+/// program's window, or in `had` (another program's); then the program
+/// gone, and (`Back::Restarted`) its places saved and read back, as
+/// after a restart, or (`Back::Alone`) kept in memory.
+fn went_over(rig: &mut Rig, kids: &[bool], back: Back, had: Option<u64>) {
+    rig.state.layout.clear();
+    let mut before = Program::connect(rig, "olo.test.app", false);
+    let doc = before.surface();
+    let doc_id = before.make(rig, doc);
+    let mut ids = Vec::new();
+    for &modal in kids {
+        let n = before.surface();
+        if modal {
+            before.begin_alert(rig, n, Some(doc));
+        } else {
+            before.begin_child(rig, n, Some(doc));
+        }
+        ids.push(before.drawn(rig, n));
+    }
+    let had = had.unwrap_or(doc_id);
+    rig.request_ok(Request::Activate { id: had });
+    assert_eq!(focused(rig), Some(had), "the window to have the keyboard as the program went didn't take it");
+    assert!(ids.windows(2).all(|w| depth(rig, w[0]) < depth(rig, w[1])), "the windows over the program's window weren't stacked in the order they opened");
+    if back == Back::Restarted {
+        rig.state.save_layout();
+    }
+    before.quit(rig);
+    if back == Back::Restarted {
+        rig.state.layout = crate::layout::load();
+    }
+}
+
+/// Window `id`'s place in the stacking, bottom first.
+fn depth(rig: &Rig, id: u64) -> Option<usize> {
+    rig.state.space.elements().position(|w| w.id() == id)
+}
+
+/// An alert gone with its program as [`alert_went`] says, then the
+/// program back as [`Returned`] says: its window, its other window too
+/// if that had the keyboard (else its window brought forward), and the
+/// alert over its window.
+fn alert_back(rig: &mut Rig, o: u64, old: usize, over: Option<usize>, back: Back, had: Had) -> Returned {
+    alert_went(rig, o, old, over, back, had, true);
+    let mut app = Program::connect(rig, "olo.test.app", false);
+    let (doc, alert, other) = (app.surface(), app.surface(), app.surface());
+    let doc_id = app.make(rig, doc);
+    let other = if had == Had::Other {
+        Some(app.make(rig, other))
+    } else {
+        rig.request_ok(Request::Activate { id: doc_id });
+        assert_eq!(focused(rig), Some(doc_id), "the window back wasn't brought forward");
+        None
+    };
+    app.begin_alert(rig, alert, Some(doc));
+    let alert = app.drawn(rig, alert);
+    let at = rig.state.space.element_location(&window(rig, alert)).map(|p| (p.x, p.y));
+    Returned { at, put_back: window(rig, alert).meta().put_back.get(), alert, other, app }
+}
+
+/// Where the alert that went was moved to, away from where an alert
+/// opens over its window.
+const KEPT: (i32, i32) = (137, 151);
+
+/// An alert over a window, opened as its program came back, takes only
+/// the place of an alert of its title that was over that window. One
+/// that was over no window, or over another, or of another title, was
+/// another alert: this one opens over its window as a new alert does,
+/// with the keyboard. (StyledEdit's alert over its document took the
+/// place of the report about the whole run, over no window, and gave the
+/// keyboard back to the document behind it, as the report hadn't had it;
+/// kept from that, it took the place of the Header & Footer dialog that
+/// had been over the document.)
+#[test]
+fn an_alert_over_a_window_coming_back_takes_no_other_alerts_place() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_alert_over_a_window_coming_back_takes_no_other_alerts_place", || {
+        let mut rig = Rig::start();
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        let o = other.open(&mut rig);
+        for (case, old, over) in [("over no window", 1, None), ("over another window", 1, Some(2)), ("over the same window, titled otherwise", 2, Some(0))] {
+            let back = alert_back(&mut rig, o, old, over, Back::Alone, Had::Another);
+            assert!(!back.put_back && back.at != Some(KEPT), "{case}: the alert was put back in the other alert's place, at {:?}", back.at);
+            assert_eq!(focused(&rig), Some(back.alert), "{case}: the alert came up without the keyboard");
+            back.app.quit(&mut rig);
+        }
+    });
+}
+
+/// An alert over a window, back with its program, is put back where it
+/// was over that window, and keeps the keyboard it took as it came up
+/// from that window, though it hadn't had it as it went: given back, the
+/// keyboard went to the window behind its alert. So too after app_server
+/// restarted, the window it was over found by its place in the file.
+/// That holds when that window had the keyboard as app_server went (it
+/// comes back with it, and gave it to the window behind the alert, at
+/// once and again as another of the program's windows came back after
+/// the alert), and when the program had come back once already, its
+/// window not drawn yet as app_server saved its places (the alert's
+/// place was saved as over a window gone). Another of the program's
+/// windows that had the keyboard as app_server went keeps it as the
+/// alert comes back.
+#[test]
+fn an_alert_back_over_its_window_keeps_its_place_and_the_keyboard() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::an_alert_back_over_its_window_keeps_its_place_and_the_keyboard",
+        &[("WAYLAND_DISPLAY", "wayland-alert-back")],
+        || {
+            let mut rig = Rig::start();
+            let mut other = Program::connect(&mut rig, "olo.test.other", false);
+            let o = other.open(&mut rig);
+            for (case, back, had) in [
+                ("back on its own", Back::Alone, Had::Another),
+                ("after a restart", Back::Restarted, Had::Another),
+                ("after a restart, its window had the keyboard", Back::Restarted, Had::Its),
+                ("after a restart, its window not drawn yet as the places were saved", Back::RestartedWhileHeld, Had::Another),
+                ("after a restart, the program's other window had the keyboard", Back::Restarted, Had::Other),
+            ] {
+                let mut back = alert_back(&mut rig, o, 1, Some(0), back, had);
+                assert!(back.put_back && back.at == Some(KEPT), "{case}: the alert wasn't put back where it was over its window, at {:?}", back.at);
+                if had == Had::Other {
+                    assert!(back.other.is_some() && focused(&rig) == back.other, "{case}: the window that had the keyboard didn't keep it, the alert or its window took it");
+                } else {
+                    assert_eq!(focused(&rig), Some(back.alert), "{case}: the alert gave the keyboard back to the window behind it");
+                }
+                if had == Had::Its {
+                    // (The program's other window back after the alert.)
+                    back.app.make(&mut rig, 2);
+                    assert_eq!(focused(&rig), Some(back.alert), "{case}: the window back after the alert gave its keyboard to the window behind it");
+                }
+                back.app.quit(&mut rig);
+            }
+        },
+    );
+}
+
+/// After app_server restarted, an alert over the window that had the
+/// keyboard has the keyboard, in whatever order its program's windows
+/// come back: an alert put back over its window but drawn before that
+/// window, a new alert opened over that window, and another window drawn
+/// before that window or begun before it and drawn after. Given back,
+/// the keyboard went to the window behind the alert. A dialog that isn't
+/// an alert leaves the keyboard in that window, as before.
+#[test]
+fn after_a_restart_an_alert_over_the_window_with_the_keyboard_keeps_it() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::after_a_restart_an_alert_over_the_window_with_the_keyboard_keeps_it",
+        &[("WAYLAND_DISPLAY", "wayland-alert-kept")],
+        || {
+            let mut rig = Rig::start();
+            let mut other = Program::connect(&mut rig, "olo.test.other", false);
+            let o = other.open(&mut rig);
+
+            let case = "the alert drawn before its window";
+            alert_went(&mut rig, o, 1, Some(0), Back::Restarted, Had::Its, true);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert, later) = (app.surface(), app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, Some(doc));
+            app.draw(&mut rig, alert);
+            let alert = app.drawn(&mut rig, alert);
+            app.draw(&mut rig, doc);
+            app.drawn(&mut rig, doc);
+            let at = rig.state.space.element_location(&window(&rig, alert)).map(|p| (p.x, p.y));
+            assert!(window(&rig, alert).meta().put_back.get() && at == Some(KEPT), "{case}: the alert wasn't put back where it was over its window, at {at:?}");
+            assert_eq!(focused(&rig), Some(alert), "{case}: the window drawn after its alert took the keyboard from it");
+            app.heard.hold = false;
+            app.make(&mut rig, later);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the window back after the alert gave its keyboard to the window behind it");
+            app.quit(&mut rig);
+
+            let case = "a new alert over that window";
+            alert_went(&mut rig, o, 1, Some(0), Back::Restarted, Had::Its, true);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, _, later, new) = (app.surface(), app.surface(), app.surface(), app.surface());
+            let doc_id = app.make(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(doc_id), "{case}: the window that had the keyboard came back without it");
+            app.begin_alert(&mut rig, new, Some(doc));
+            let alert = app.drawn(&mut rig, new);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the new alert came up without the keyboard");
+            app.make(&mut rig, later);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the window back after the new alert gave its keyboard to the window behind it");
+            app.quit(&mut rig);
+
+            for (case, had) in [("a window drawn between the alert and its window", Had::Its), ("a window drawn between the alert and its window, the keyboard in another program's", Had::Another)] {
+                alert_went(&mut rig, o, 1, Some(0), Back::Restarted, had, true);
+                let mut app = Program::connect(&mut rig, "olo.test.app", false);
+                let (doc, alert, later) = (app.surface(), app.surface(), app.surface());
+                app.heard.hold = true;
+                app.begin(&mut rig, doc);
+                app.begin_alert(&mut rig, alert, Some(doc));
+                app.draw(&mut rig, alert);
+                let alert = app.drawn(&mut rig, alert);
+                app.begin(&mut rig, later);
+                app.draw(&mut rig, later);
+                app.drawn(&mut rig, later);
+                app.draw(&mut rig, doc);
+                app.drawn(&mut rig, doc);
+                assert_eq!(focused(&rig), Some(alert), "{case}: its window took the keyboard from its alert");
+                app.quit(&mut rig);
+            }
+
+            let case = "a window begun before its window draws, drawn after";
+            alert_went(&mut rig, o, 1, Some(0), Back::Restarted, Had::Its, true);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert, later) = (app.surface(), app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, Some(doc));
+            app.draw(&mut rig, alert);
+            let alert = app.drawn(&mut rig, alert);
+            app.begin(&mut rig, later);
+            app.draw(&mut rig, doc);
+            app.drawn(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the window that had the keyboard took it from its alert");
+            app.draw(&mut rig, later);
+            app.drawn(&mut rig, later);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the window drawn after gave its keyboard to the window behind the alert");
+            app.quit(&mut rig);
+
+            // A dialog that isn't an alert (a Find panel) leaves the
+            // keyboard in the window it is over, as it had been.
+            for (case, back) in [("a dialog that isn't an alert, after a restart", Back::Restarted), ("a dialog that isn't an alert, back on its own", Back::Alone)] {
+                alert_went(&mut rig, o, 1, Some(0), back, Had::Its, false);
+                let mut app = Program::connect(&mut rig, "olo.test.app", false);
+                let (doc, dialog, later) = (app.surface(), app.surface(), app.surface());
+                let doc_id = app.make(&mut rig, doc);
+                assert_eq!(focused(&rig), Some(doc_id), "{case}: the window that had the keyboard came back without it");
+                app.begin_child(&mut rig, dialog, Some(doc));
+                let dialog = app.drawn(&mut rig, dialog);
+                assert!(window(&rig, dialog).meta().put_back.get(), "{case}: the dialog wasn't put back where it was");
+                assert_eq!(focused(&rig), Some(doc_id), "{case}: the dialog took the keyboard from the window it is over");
+                app.make(&mut rig, later);
+                assert_eq!(focused(&rig), Some(doc_id), "{case}: the window back after the dialog didn't give the keyboard back to the window that had it");
+                app.quit(&mut rig);
+            }
+        },
+    );
+}
+
+/// After app_server restarted, the keyboard given to the window that had
+/// it goes to the front-most alert shown over that window once the
+/// windows are stacked again, and never to an alert not drawn yet: two
+/// alerts back over it in another order than they were stacked, and an
+/// alert, or a second alert, begun over it but not drawn as another
+/// window comes back, or begun over it and drawn after it. A second
+/// alert drawn in front later takes the keyboard, over that window or
+/// over the alert over it. Given to the alert behind, or to one not
+/// shown, Return went to a window the person couldn't see answer.
+#[test]
+fn after_a_restart_the_front_alert_shown_over_the_window_takes_its_keyboard() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::after_a_restart_the_front_alert_shown_over_the_window_takes_its_keyboard",
+        &[("WAYLAND_DISPLAY", "wayland-alert-front")],
+        || {
+            let mut rig = Rig::start();
+            let mut other = Program::connect(&mut rig, "olo.test.other", false);
+            let o = other.open(&mut rig);
+
+            let case = "two alerts back in another order";
+            went_over(&mut rig, &[true, true], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, a, b) = (app.surface(), app.surface(), app.surface());
+            app.make(&mut rig, doc);
+            app.begin_alert(&mut rig, b, Some(doc));
+            let b = app.drawn(&mut rig, b);
+            app.begin_alert(&mut rig, a, Some(doc));
+            let a = app.drawn(&mut rig, a);
+            assert!(depth(&rig, b) > depth(&rig, a), "{case}: the alert stacked over the other came back under it");
+            assert_eq!(focused(&rig), Some(b), "{case}: the alert behind the other had the keyboard");
+            app.quit(&mut rig);
+
+            let case = "an alert not drawn yet";
+            alert_went(&mut rig, o, 1, Some(0), Back::Restarted, Had::Its, true);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert, later) = (app.surface(), app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.draw(&mut rig, doc);
+            let doc_id = app.drawn(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, Some(doc));
+            app.begin(&mut rig, later);
+            app.draw(&mut rig, later);
+            app.drawn(&mut rig, later);
+            assert_eq!(focused(&rig), Some(doc_id), "{case}: the window back gave the keyboard to an alert not shown");
+            app.draw(&mut rig, alert);
+            let alert = app.drawn(&mut rig, alert);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the alert drawn over the window with the keyboard didn't take it");
+            app.quit(&mut rig);
+
+            let case = "a second alert not drawn yet";
+            alert_went(&mut rig, o, 1, Some(0), Back::Restarted, Had::Its, true);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert, later, second) = (app.surface(), app.surface(), app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.draw(&mut rig, doc);
+            app.drawn(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, Some(doc));
+            app.draw(&mut rig, alert);
+            let alert = app.drawn(&mut rig, alert);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the alert back over the window with the keyboard didn't take it");
+            app.begin_alert(&mut rig, second, Some(doc));
+            app.begin(&mut rig, later);
+            app.draw(&mut rig, later);
+            app.drawn(&mut rig, later);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the window back gave the keyboard to an alert not shown");
+            app.draw(&mut rig, second);
+            let second = app.drawn(&mut rig, second);
+            assert!(depth(&rig, second) > depth(&rig, alert), "{case}: the second alert drawn came up behind the first");
+            assert_eq!(focused(&rig), Some(second), "{case}: the second alert, drawn in front, left the keyboard to the alert behind it");
+            app.quit(&mut rig);
+
+            let case = "a new alert over an alert over its window";
+            alert_went(&mut rig, o, 1, Some(0), Back::Restarted, Had::Its, true);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert, later, second) = (app.surface(), app.surface(), app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.draw(&mut rig, doc);
+            app.drawn(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, Some(doc));
+            app.draw(&mut rig, alert);
+            let alert_id = app.drawn(&mut rig, alert);
+            assert_eq!(focused(&rig), Some(alert_id), "{case}: the alert back over the window with the keyboard didn't take it");
+            app.begin_alert(&mut rig, second, Some(alert));
+            app.begin(&mut rig, later);
+            app.draw(&mut rig, later);
+            app.drawn(&mut rig, later);
+            assert_eq!(focused(&rig), Some(alert_id), "{case}: the window back gave the keyboard to an alert not shown");
+            app.draw(&mut rig, second);
+            let second = app.drawn(&mut rig, second);
+            assert!(depth(&rig, second) > depth(&rig, alert_id), "{case}: the new alert came up behind the alert it is over");
+            assert_eq!(focused(&rig), Some(second), "{case}: the new alert, drawn in front, left the keyboard to the alert behind it");
+            app.quit(&mut rig);
+
+            let case = "an alert drawn after its window";
+            alert_went(&mut rig, o, 1, Some(0), Back::Restarted, Had::Its, true);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert) = (app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, Some(doc));
+            app.draw(&mut rig, doc);
+            let doc_id = app.drawn(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(doc_id), "{case}: its window gave the keyboard to its alert not drawn yet");
+            app.draw(&mut rig, alert);
+            let alert = app.drawn(&mut rig, alert);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the alert drawn over the window with the keyboard didn't take it");
+            app.quit(&mut rig);
+        },
+    );
+}
+
+/// After app_server restarted, a dialog that isn't an alert (a Find
+/// panel) coming back before its window gives that window, or an alert
+/// over it, the keyboard as the window comes back: it took the keyboard
+/// only because it opened. A dialog its app opens as it starts, before
+/// its window has shown, keeps it, as since 2026-11-25 (a dialog with a
+/// grey tab looks dead); drawn after its window, it takes the keyboard
+/// back from that window as it draws, as a parentless alert of its app
+/// does, but not from another program the person went to meanwhile, nor
+/// when it is put away out of sight with another window it moved to.
+#[test]
+fn after_a_restart_a_dialog_back_before_its_window_gives_it_the_keyboard() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::after_a_restart_a_dialog_back_before_its_window_gives_it_the_keyboard",
+        &[("WAYLAND_DISPLAY", "wayland-dialog-back")],
+        || {
+            let mut rig = Rig::start();
+            let mut other = Program::connect(&mut rig, "olo.test.other", false);
+            let o = other.open(&mut rig);
+
+            let case = "a dialog drawn between an alert and its window";
+            went_over(&mut rig, &[true, false], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert, find) = (app.surface(), app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, Some(doc));
+            app.begin_child(&mut rig, find, Some(doc));
+            app.draw(&mut rig, alert);
+            let alert = app.drawn(&mut rig, alert);
+            app.draw(&mut rig, find);
+            app.drawn(&mut rig, find);
+            app.draw(&mut rig, doc);
+            app.drawn(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the dialog kept the keyboard from the alert over its window");
+            app.quit(&mut rig);
+
+            let case = "a dialog drawn before its window";
+            went_over(&mut rig, &[false], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, find) = (app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_child(&mut rig, find, Some(doc));
+            app.draw(&mut rig, find);
+            app.drawn(&mut rig, find);
+            app.draw(&mut rig, doc);
+            let doc = app.drawn(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(doc), "{case}: the dialog kept the keyboard from its window");
+            app.quit(&mut rig);
+
+            let case = "a dialog opened as its app starts";
+            went_over(&mut rig, &[], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, dialog) = (app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_child(&mut rig, dialog, Some(doc));
+            app.draw(&mut rig, dialog);
+            app.draw(&mut rig, doc);
+            app.drawn(&mut rig, doc);
+            let dialog = app.drawn(&mut rig, dialog);
+            assert!(!window(&rig, dialog).meta().put_back.get(), "{case}: the dialog was put back, so it isn't new");
+            assert_eq!(focused(&rig), Some(dialog), "{case}: its window took the keyboard from the dialog");
+            app.quit(&mut rig);
+
+            let case = "a parentless alert opened as its app starts, drawn after its window";
+            went_over(&mut rig, &[], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, alert) = (app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_alert(&mut rig, alert, None);
+            app.draw(&mut rig, doc);
+            let doc_id = app.drawn(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(doc_id), "{case}: its window gave the keyboard to the alert not drawn yet");
+            app.draw(&mut rig, alert);
+            let alert = app.drawn(&mut rig, alert);
+            assert_eq!(focused(&rig), Some(alert), "{case}: the alert didn't take the keyboard back as it drew");
+            app.quit(&mut rig);
+
+            let case = "a dialog opened as its app starts, drawn after its window";
+            went_over(&mut rig, &[], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, dialog) = (app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_child(&mut rig, dialog, Some(doc));
+            app.draw(&mut rig, doc);
+            let doc_id = app.drawn(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(doc_id), "{case}: its window gave the keyboard to the dialog not drawn yet");
+            app.draw(&mut rig, dialog);
+            let dialog = app.drawn(&mut rig, dialog);
+            assert_eq!(focused(&rig), Some(dialog), "{case}: the dialog didn't take the keyboard back as it drew");
+            app.quit(&mut rig);
+
+            let case = "a dialog opened as its app starts, drawn after another program took the keyboard";
+            went_over(&mut rig, &[], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, dialog) = (app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin_child(&mut rig, dialog, Some(doc));
+            app.draw(&mut rig, doc);
+            app.drawn(&mut rig, doc);
+            rig.request_ok(Request::Activate { id: o });
+            app.draw(&mut rig, dialog);
+            app.drawn(&mut rig, dialog);
+            assert_eq!(focused(&rig), Some(o), "{case}: the dialog took the keyboard from the program the person went to");
+            app.quit(&mut rig);
+
+            let case = "a dialog opened as its app starts, put away with another window before it draws";
+            went_over(&mut rig, &[], Back::Restarted, None);
+            let mut app = Program::connect(&mut rig, "olo.test.app", false);
+            let (doc, away, dialog) = (app.surface(), app.surface(), app.surface());
+            app.heard.hold = true;
+            app.begin(&mut rig, doc);
+            app.begin(&mut rig, away);
+            app.draw(&mut rig, away);
+            let away_id = app.drawn(&mut rig, away);
+            rig.request_ok(Request::MoveToWorkspace { id: away_id, index: 1, output: None });
+            let dialog_id = app.begin_child(&mut rig, dialog, Some(doc));
+            app.draw(&mut rig, doc);
+            let doc_id = app.drawn(&mut rig, doc);
+            assert_eq!(focused(&rig), Some(doc_id), "{case}: its window gave the keyboard to the dialog not drawn yet");
+            app.entered(&mut rig);
+            app.reparent(&mut rig, dialog, Some(away));
+            app.draw(&mut rig, dialog);
+            assert!(rig.state.space.element_location(&window(&rig, dialog_id)).is_none(), "{case}: the dialog wasn't put away with the window it is over");
+            assert_eq!(focused(&rig), Some(doc_id), "{case}: the dialog put away with its window took the keyboard");
+            assert!(!app.entered(&mut rig).contains(&dialog), "{case}: the dialog put away with its window was given the keyboard");
+            app.quit(&mut rig);
+        },
+    );
+}
+
+/// An app's two alerts over its window, back on their own (the same
+/// process on a new connection), the front one stacked over the other
+/// again: it has the keyboard where the window had it, and the program
+/// that had the keyboard keeps it. Handed back to the alert behind,
+/// Return answered an alert the person couldn't see.
+#[test]
+fn two_alerts_back_on_their_own_give_the_keyboard_to_the_front_one() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::two_alerts_back_on_their_own_give_the_keyboard_to_the_front_one",
+        &[("WAYLAND_DISPLAY", "wayland-alerts-alone")],
+        || {
+            let mut rig = Rig::start();
+            let mut other = Program::connect(&mut rig, "olo.test.other", false);
+            let o = other.open(&mut rig);
+            for (case, bring) in [("two alerts back on their own, the keyboard in another program's", false), ("two alerts back on their own", true)] {
+                went_over(&mut rig, &[true, true], Back::Alone, Some(o));
+                let mut app = Program::connect(&mut rig, "olo.test.app", false);
+                let (doc, a, b) = (app.surface(), app.surface(), app.surface());
+                let doc_id = app.make(&mut rig, doc);
+                if bring {
+                    rig.request_ok(Request::Activate { id: doc_id });
+                }
+                app.begin_alert(&mut rig, a, Some(doc));
+                let a = app.drawn(&mut rig, a);
+                app.begin_alert(&mut rig, b, Some(doc));
+                let b = app.drawn(&mut rig, b);
+                assert!(depth(&rig, b) > depth(&rig, a), "{case}: the alert stacked over the other came back under it");
+                if bring {
+                    assert_eq!(focused(&rig), Some(b), "{case}: the alert behind the other had the keyboard");
+                } else {
+                    assert_eq!(focused(&rig), Some(o), "{case}: the alerts took the keyboard from the program that had it");
+                }
+                app.quit(&mut rig);
+            }
+        },
+    );
+}

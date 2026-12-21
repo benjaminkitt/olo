@@ -49,12 +49,12 @@ fn adopt_env() {
 }
 
 /// `$XDG_CONFIG_HOME`, `$XDG_CACHE_HOME`, `$XDG_STATE_HOME` and
-/// `$XDG_DATA_HOME` (or their defaults), which hold our folders.
+/// `$XDG_DATA_HOME` (or their defaults), which hold our folders: each one
+/// that is absolute, or in an absolute home folder, on its own.
 fn bases() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
     [("XDG_CONFIG_HOME", ".config"), ("XDG_CACHE_HOME", ".cache"), ("XDG_STATE_HOME", ".local/state"), ("XDG_DATA_HOME", ".local/share")]
         .iter()
-        .map(|(var, default)| std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(default)))
+        .filter_map(|(var, default)| crate::user_home_from(|key| std::env::var_os(key), var, default))
         .collect()
 }
 
@@ -133,6 +133,25 @@ mod tests {
         // Again: nothing to do.
         move_dir(base).unwrap();
         assert!(base.join("olo/sub/x.json").is_file());
+    }
+
+    /// An absolute XDG folder's Tabula folder moves though there's no
+    /// absolute home folder.
+    #[test]
+    fn a_tabula_folder_moves_without_a_home() {
+        crate::in_environment(
+            &["no home", "relative home"],
+            |case, root| {
+                let home = if case == "no home" { "" } else { "home" };
+                vec![("HOME", home.into()), ("XDG_CONFIG_HOME", root.join("config").into())]
+            },
+            |case, root| {
+                std::fs::create_dir_all(root.join("config/tabula")).unwrap();
+                std::fs::write(root.join("config/tabula/x.json"), "{}").unwrap();
+                adopt();
+                assert!(root.join("config/olo/x.json").is_file(), "{case}");
+            },
+        );
     }
 
     #[test]

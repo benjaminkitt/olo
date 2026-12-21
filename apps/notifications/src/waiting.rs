@@ -378,7 +378,8 @@ mod tests {
         // its app says again; not for more than there was.
         assert!(w.update(&[badge("olo-slack", 3, true)], 1500, name, &mut id));
         assert_eq!(w.apps.len(), 1);
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // (What was saved, written before it's read back.)
+        olo_kit::store::flush();
         let mut again = WaitingApps::load(Some(path.clone()));
         assert!(again.apps.is_empty(), "nothing waits until the apps say so");
         assert!(again.update(&[badge("olo-slack", 3, true)], 2000, name, &mut id));

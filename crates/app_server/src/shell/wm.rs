@@ -285,7 +285,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.begin_pointer_move(&pointer, window, start_data, serial, None, true);
         } else {
             let edges = nearest_edges(geometry, location);
-            self.glide_finish(&window);
             self.begin_pointer_resize(&pointer, window, start_data, serial, edges);
         }
     }
@@ -299,12 +298,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let seat = seat.clone();
                 let toplevel = w.clone();
                 let (window, parkings) = (window.clone(), window.meta().parkings.get());
+                self.ssd_drag_pending = Some(serial);
                 self.handle.insert_idle(move |data| {
+                    data.ssd_drag_begun(serial);
                     if window.meta().parkings.get() == parkings {
                         data.move_request_xdg(&toplevel, &seat, serial);
                     }
                 });
             }
+        }
+    }
+
+    /// The deferred move, resize, tab drag or tab slide of the press
+    /// `serial` has begun, or come to nothing (`ssd_drag_pending`).
+    pub(super) fn ssd_drag_begun(&mut self, serial: Serial) {
+        if self.ssd_drag_pending == Some(serial) {
+            self.ssd_drag_pending = None;
         }
     }
 
@@ -314,7 +323,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let seat = seat.clone();
                 let toplevel = w.clone();
                 let (window, parkings) = (window.clone(), window.meta().parkings.get());
+                self.ssd_drag_pending = Some(serial);
                 self.handle.insert_idle(move |data| {
+                    data.ssd_drag_begun(serial);
                     if window.meta().parkings.get() == parkings {
                         data.resize_request_xdg(&toplevel, &seat, serial, edges);
                     }
@@ -326,7 +337,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn start_tab_slide(&mut self, window: &WindowElement, serial: Serial) {
         // Deferred like moves: we are inside the pointer's button handler.
         let window = window.clone();
+        self.ssd_drag_pending = Some(serial);
         self.handle.insert_idle(move |data| {
+            data.ssd_drag_begun(serial);
             let Some(start_data) = data.pointer.grab_start_data() else {
                 return;
             };
@@ -708,10 +721,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 frame
             };
             let Some(next) = frame_clear_of_deskbar(check, bar, usable, spot) else { continue };
+            let glided = self.gliding(&w);
             self.glide_stop(&w);
             if w.rolled() || next.size == frame.size {
                 self.unfollow(&w);
                 self.space.relocate_element(&w, next.loc);
+                if glided {
+                    self.glide_stopped_in_place(&w);
+                }
             } else {
                 self.set_frame(&w, next, false);
             }
@@ -749,7 +766,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Zoom (maximize) a window into the tiling area, frame included.
     pub fn zoom_window(&mut self, window: &WindowElement) {
-        let Some(area) = self.zoom_area(window) else {
+        self.zoom_window_into(window, None);
+    }
+
+    /// `zoom_window`, into `area` when it's given (the tiling area of the
+    /// display a glide was taking it to, `zoom_there`), else into the
+    /// zoom's area on the display it's on.
+    pub(super) fn zoom_window_into(&mut self, window: &WindowElement, area: Option<Rectangle<i32, Logical>>) {
+        let Some(area) = area.or_else(|| self.zoom_area(window)) else {
             return;
         };
         // (On its way somewhere: here instead.)

@@ -7465,6 +7465,7 @@ dependencies = [
  "tar",
  "tempfile",
  "unrar",
+ "unrar_sys",
  "zip",
  "zstd 0.14.3",
 ]
@@ -8430,12 +8431,14 @@ dependencies = [
  "heifer",
  "image",
  "jxl-oxide",
+ "libc",
  "matroska-demuxer",
  "moxcms",
  "olo-color",
  "olo-crash",
  "rav1d",
  "rust_h265",
+ "tempfile",
  "velato",
  "vello_cpu 0.3.0",
 ]
@@ -8582,6 +8585,7 @@ dependencies = [
  "chrono",
  "emojis",
  "fast_image_resize",
+ "getrandom 0.4.3",
  "image",
  "libc",
  "lru",
@@ -8605,12 +8609,14 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
 ]
 
 [[package]]
 name = "olo-kit-base"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "icu_collator",
  "icu_locale_core",
  "libc",
@@ -9145,6 +9151,7 @@ dependencies = [
  "olo-archive",
  "olo-color",
  "olo-crash",
+ "olo-files",
  "olo-images",
  "olo-kit",
  "olo-kit-base",
@@ -9502,6 +9509,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "fontdb",
+ "getrandom 0.3.4",
  "libc",
  "olo-capture",
  "olo-keychain",
@@ -9836,6 +9844,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "image",
+ "libc",
  "olo-crash",
  "olo-emoji",
  "olo-images",
@@ -10079,6 +10088,7 @@ dependencies = [
  "png 0.18.1",
  "rusty-opus",
  "symphonia",
+ "tempfile",
 ]
 
 [[package]]
@@ -10090,6 +10100,7 @@ dependencies = [
  "libc",
  "lopdf",
  "olo-crash",
+ "olo-files",
  "olo-kit",
  "olo-preview",
  "olo-protocol",
@@ -10186,8 +10197,10 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "olo-crash",
+ "olo-protocol",
  "olo-system",
  "olo-xdg",
+ "rustix 1.1.5",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols 0.32.13",

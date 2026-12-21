@@ -26,3 +26,6 @@ serde_json.workspace = true
 tracing.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+libc = "0.2"

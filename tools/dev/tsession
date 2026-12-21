@@ -478,15 +478,18 @@ def start(name, args):
 def display_pids(display, exe=None):
     """The processes on `display` (and only those named `exe`)."""
     pids = []
+    want_display = os.fsencode(display)
+    want_runtime = os.fsencode(RUNTIME)
     for proc in glob.glob("/proc/[0-9]*"):
         try:
             # (" (deleted)": a binary rebuilt since it started.)
             if exe and os.path.basename(os.readlink(os.path.join(proc, "exe"))).removesuffix(" (deleted)") != exe:
                 continue
-            env = dict(v.split("=", 1) for v in open(os.path.join(proc, "environ")).read().split("\0") if "=" in v)
+            with open(os.path.join(proc, "environ"), "rb") as f:
+                env = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if b"=" in v)
         except OSError:
             continue
-        if env.get("WAYLAND_DISPLAY") == display and env.get("XDG_RUNTIME_DIR", RUNTIME) == RUNTIME:
+        if env.get(b"WAYLAND_DISPLAY") == want_display and env.get(b"XDG_RUNTIME_DIR", want_runtime) == want_runtime:
             pids.append(int(os.path.basename(proc)))
     return pids
 
@@ -777,8 +780,10 @@ def running_for(e):
     (its folder was left: the computer restarted, it was killed)."""
     try:
         pid = int(e["pid"])
-        stat = open(f"/proc/{pid}/stat").read()
-        environ = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read()
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            environ = f.read().split(b"\0")
     except (OSError, ValueError, KeyError, TypeError):
         return "ended"
     if desktop_id := e.get(DESKTOP_ID):
@@ -788,7 +793,7 @@ def running_for(e):
         # Old records can only tell us whether the display is still there.
         if not os.path.exists(os.path.join(RUNTIME, str(e.get("WAYLAND_DISPLAY", "")))):
             return "ended"
-    started = int(stat[stat.rfind(")") + 2:].split()[19]) / os.sysconf("SC_CLK_TCK")
+    started = int(stat[stat.rfind(b")") + 2:].split()[19]) / os.sysconf("SC_CLK_TCK")
     up = float(open("/proc/uptime").read().split()[0]) - started
     return f"running {int(up // 3600)}h{int(up % 3600 // 60):02d}m" if up >= 3600 else f"running {int(up // 60)}m{int(up % 60):02d}s"
 

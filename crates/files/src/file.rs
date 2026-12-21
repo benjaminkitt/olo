@@ -1,16 +1,40 @@
-//! A rename that never goes over anything: the file that is there stays;
-//! and the one way into a folder of the person's own that its mode keeps
-//! them out of ([`OwnFolder`]).
+//! Bounded regular-file reads, renames that leave existing entries in place,
+//! and access to folders their owner's permissions would otherwise keep closed.
 
 use std::{
     fs::{self, File},
-    io,
+    io::{self, Read, Seek},
     os::{
         fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
-        unix::ffi::OsStrExt as _,
+        unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _},
     },
     path::Path,
 };
+
+/// Open a regular file for reading, following symlinks. Pin its inode with
+/// `O_PATH` so checking its type cannot open a device or wait for a FIFO.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let pinned = File::options().read(true).custom_flags(libc::O_PATH).open(path)?;
+    if !pinned.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a regular file"));
+    }
+    File::options().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+}
+
+/// Read a regular file from its start, refusing it if it exceeds `limit`
+/// bytes, including if the file grows while being read.
+pub fn read_bounded(mut file: File, limit: u64) -> io::Result<Vec<u8>> {
+    if file.metadata()?.len() > limit {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(bytes)
+}
 
 /// A folder of the person's own, held by a descriptor that needs no
 /// permission on it: what removes, empties or moves a folder whose mode
@@ -184,6 +208,20 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
+/// The names after `path` by Tracker's rule ([`crate::trash::unique`]):
+/// “NAME 2.png”, “NAME 3.png” and on, its ending kept, by the name's
+/// bytes. Looks at nothing: what makes a file under one must refuse it
+/// taken and try the next.
+pub fn numbered(path: &Path) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+    use std::os::unix::ffi::OsStringExt as _;
+    let name = path.file_name().map(|n| n.as_bytes()).unwrap_or_default();
+    let (stem, ending) = match name.iter().rposition(|&b| b == b'.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, &[][..]),
+    };
+    (2u64..).map(move |n| path.with_file_name(std::ffi::OsString::from_vec([stem, format!(" {n}").as_bytes(), ending].concat())))
+}
+
 /// [`rename_new`] from `name` in `dir` (a directory's descriptor) to `to`: what a
 /// staged copy is published by, so a rename of the directory's own name can't
 /// redirect it. Where the file system can't rename without replacing, the same
@@ -263,7 +301,19 @@ fn cannot_leave_alone(e: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{os::unix::fs::OpenOptionsExt as _, path::PathBuf};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_bounded_read_includes_the_bytes_already_probed() {
+        let scratch = crate::test_dir::new("file-bounded-");
+        let path = scratch.path().join("data");
+        fs::write(&path, b"abcdef").unwrap();
+        let mut file = open_regular(&path).unwrap();
+        let mut prefix = [0; 3];
+        file.read_exact(&mut prefix).unwrap();
+        assert_eq!(&prefix, b"abc");
+        assert_eq!(read_bounded(file, 6).unwrap(), b"abcdef");
+    }
 
     /// A folder another volume is mounted on is told from one that is only
     /// a folder (what is under a mount is never removed by walking into it:

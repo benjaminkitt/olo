@@ -8477,6 +8477,9 @@ Mail is niet gestopt: een antwoord is niet verstuurd (de kaart zegt waarom).
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail is niet gestopt: de service kon niet worden verwittigd ({}).
 
+Mail quits once the message being sent has gone.
+Mail stopt zodra het bericht dat wordt verzonden weg is.
+
 Main display only
 Alleen hoofdscherm
 
@@ -18416,6 +18419,9 @@ De afbeelding kon niet worden bewaard om bij te voegen ({}).
 
 The pin stays as it is, and {} can set a command again.
 De pin blijft zoals hij is, en {} kan opnieuw een opdracht instellen.
+
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+De pin is verwijderd terwijl ‘{}’ werd opgeslagen. Kies in Agentpins Weergave ▸ Acties ▸ Bewaren stoppen om het opslaan te stoppen.
 
 The place search answered {}.
 De locatiezoekopdracht gaf {} terug.
@@ -35974,6 +35980,18 @@ De map ‘{}’ is niet gevonden.
 New files can’t be saved in “{}” without the risk of replacing another file.
 Nieuwe bestanden kunnen niet in ‘{}’ worden opgeslagen zonder het risico een ander bestand te vervangen.
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, en Viewer kon het bestand die naam niet teruggeven. Wat er stond, heet nu ‘{}’, in dezelfde map.
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, en Viewer kon het bestand die naam niet teruggeven. Wat er stond, heet nu ‘{}’, in ‘{}’.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, dus uw wijzigingen zijn niet opgeslagen. Wat er stond, heeft die naam weer. Een bestand dat van het opslaan over is, met mogelijk wijzigingen van een ander programma, heet nu ‘{}’, in dezelfde map.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, dus uw wijzigingen zijn niet opgeslagen. Wat er stond, heeft die naam weer. Een bestand dat van het opslaan over is, met mogelijk wijzigingen van een ander programma, heet nu ‘{}’, in ‘{}’.
+
 It couldn’t be written ({}).
 Kon niet worden geschreven ({}).
 
@@ -36192,3 +36210,17 @@ other: {n} afbeeldingen in dit document kunnen niet worden gelezen.
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit kan niet zien of ‘{}’ buiten dit venster is gewijzigd. Sla het onder een andere naam op of vervang het.
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer kan geen {} schrijven, dus die afbeelding wordt naast het origineel opgeslagen als de getoonde PNG.
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+one: Viewer kan {n} afbeelding niet in de oorspronkelijke indeling schrijven, dus die wordt naast het origineel opgeslagen als de getoonde PNG.
+other: Viewer kan {n} afbeeldingen niet in de oorspronkelijke indeling schrijven, dus ze worden naast de originelen opgeslagen als de getoonde PNG’s.
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+one: De bewerkte video wordt naast het origineel geëxporteerd als de getoonde MP4.
+other: De {n} bewerkte video’s worden naast de originelen geëxporteerd als de getoonde MP4’s.
+
+It closes once it’s sent.
+Het sluit zodra het bericht is verzonden.
