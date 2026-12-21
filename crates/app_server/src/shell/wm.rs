@@ -298,12 +298,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let seat = seat.clone();
                 let toplevel = w.clone();
                 let (window, parkings) = (window.clone(), window.meta().parkings.get());
+                self.ssd_drag_pending = Some(serial);
                 self.handle.insert_idle(move |data| {
+                    data.ssd_drag_begun(serial);
                     if window.meta().parkings.get() == parkings {
                         data.move_request_xdg(&toplevel, &seat, serial);
                     }
                 });
             }
+        }
+    }
+
+    /// The deferred move, resize, tab drag or tab slide of the press
+    /// `serial` has begun, or come to nothing (`ssd_drag_pending`).
+    pub(super) fn ssd_drag_begun(&mut self, serial: Serial) {
+        if self.ssd_drag_pending == Some(serial) {
+            self.ssd_drag_pending = None;
         }
     }
 
@@ -313,7 +323,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let seat = seat.clone();
                 let toplevel = w.clone();
                 let (window, parkings) = (window.clone(), window.meta().parkings.get());
+                self.ssd_drag_pending = Some(serial);
                 self.handle.insert_idle(move |data| {
+                    data.ssd_drag_begun(serial);
                     if window.meta().parkings.get() == parkings {
                         data.resize_request_xdg(&toplevel, &seat, serial, edges);
                     }
@@ -325,7 +337,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn start_tab_slide(&mut self, window: &WindowElement, serial: Serial) {
         // Deferred like moves: we are inside the pointer's button handler.
         let window = window.clone();
+        self.ssd_drag_pending = Some(serial);
         self.handle.insert_idle(move |data| {
+            data.ssd_drag_begun(serial);
             let Some(start_data) = data.pointer.grab_start_data() else {
                 return;
             };

@@ -1021,6 +1021,10 @@ impl<B: Backend + 'static> AnvilState<B> {
         let Some(o) = self.overview.as_mut().filter(|o| !o.leaving()) else { return };
         // Leaving first, so what the choice sets off doesn't leave again.
         o.closing = Some((now, o.progress(now)));
+        // A window held down on is let go of where it was, so its release
+        // during the fade drops it nowhere. (Escape, then letting go over
+        // another workspace, moved it there.)
+        o.drag = None;
         // If the last matching window closes during a swipe, its next
         // motion would open the full Overview. Ignore it until lift.
         self.swipe_gives_way();
@@ -1081,6 +1085,11 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// button, so the pointer has no grab): a swipe leaves it alone.
     pub fn overview_held(&self) -> bool {
         self.overview.as_ref().is_some_and(|o| o.drag.is_some())
+    }
+
+    /// Whether a window of it is held down on by `device`'s press.
+    pub(crate) fn overview_held_by(&self, device: &str) -> bool {
+        self.overview.as_ref().and_then(|o| o.drag.as_ref()).is_some_and(|d| d.device == device)
     }
 
     /// Something else chose a window or a workspace (Deskbar, an agent,

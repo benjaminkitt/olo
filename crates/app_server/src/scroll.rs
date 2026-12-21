@@ -66,8 +66,11 @@ pub fn toolkit(pid: i32) -> Toolkit {
     })
 }
 
+/// The runtime folder: `XDG_RUNTIME_DIR`, unless it is unset, empty or
+/// relative (which the XDG base directory rules say to ignore), and
+/// then the standard one.
 fn runtime_dir() -> std::path::PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() }).into(), Into::into)
+    std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).filter(|d| d.is_absolute()).unwrap_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() }).into())
 }
 
 /// Chromium's builds keep these beside the program (Chrome, Chromium,
@@ -132,5 +135,21 @@ mod tests {
         assert!((got.axis.1 * unit - 48.0).abs() < 1e-6);
         // (Its notches it doesn't read; they stay.)
         assert_eq!(got.v120, Some((0, 120)));
+    }
+
+    /// A runtime folder given as a relative path is no runtime folder
+    /// (the XDG base directory rules), so a kit app's socket is never
+    /// looked for under app_server's working folder.
+    #[test]
+    fn a_relative_runtime_folder_is_not_looked_in() {
+        crate::test_panels::isolated(std::thread::current().name().unwrap(), || {
+            let pid = std::process::id() as i32;
+            std::env::set_current_dir(std::env::temp_dir()).unwrap();
+            std::fs::create_dir("relative").unwrap();
+            std::fs::write(format!("relative/olo-menus-{pid}.sock"), "").unwrap();
+            // SAFETY: the isolated test's own process, no other thread reading the environment.
+            unsafe { std::env::set_var("XDG_RUNTIME_DIR", "relative") };
+            assert_ne!(toolkit(pid), Toolkit::Olo, "a socket under the working folder was taken for a kit app's");
+        });
     }
 }

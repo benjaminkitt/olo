@@ -231,7 +231,7 @@ fn load(path: &Path, (w, h): (u32, u32)) -> Result<RgbaImage, String> {
 /// and `load` crops to cover what it's asked, so a strip kept only its
 /// middle (CDE's SkyLight, a gradient, came out one flat colour).
 fn load_tile(path: &Path, side: u32, (w, h): (u32, u32)) -> Result<RgbaImage, String> {
-    let (pw, ph) = image::image_dimensions(path).map_err(|e| e.to_string())?;
+    let (pw, ph) = reader(path)?.into_dimensions().map_err(|e| e.to_string())?;
     let wide = side.max(1);
     let tall = (wide as f64 * ph as f64 / pw.max(1) as f64).round().max(1.0) as u32;
     let tile = load(path, (wide, tall))?;
@@ -258,7 +258,7 @@ fn load_picture(key: &Key) -> Result<Picture, String> {
     }
     let img = load(&key.path, key.size)?;
     let Some(gain) = &key.gain else { return Ok(Picture::Sdr(img)) };
-    let source = image::image_dimensions(&key.path).map_err(|e| e.to_string())?;
+    let source = reader(&key.path)?.into_dimensions().map_err(|e| e.to_string())?;
     match load_gain(gain, source, key.size) {
         Ok(map) => Ok(Picture::Hdr { w: img.width() as usize, h: img.height() as usize, pixels: olo_images::gain::apply(img.as_raw(), map.as_raw()) }),
         Err(e) => {
@@ -268,10 +268,20 @@ fn load_picture(key: &Key) -> Result<Picture, String> {
     }
 }
 
+/// `path` to read as `image::ImageReader::open` reads it (its format by
+/// its extension), only if it is a regular file, since a FIFO named as a
+/// pattern or a gain map held the worker for good.
+fn reader(path: &Path) -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
+    let file = olo_images::open_regular(path).map_err(|e| e.to_string())?;
+    let mut reader = image::ImageReader::new(std::io::BufReader::new(file));
+    reader.set_format(image::ImageFormat::from_path(path).map_err(|e| e.to_string())?);
+    Ok(reader)
+}
+
 /// Gain map `path` for a picture `source` pixels big, scaled and cropped
 /// to `size` as `load` does the picture.
 fn load_gain(path: &Path, (sw, sh): (u32, u32), (w, h): (u32, u32)) -> Result<image::GrayImage, String> {
-    let map = image::open(path).map_err(|e| e.to_string())?.into_luma8();
+    let map = reader(path)?.decode().map_err(|e| e.to_string())?.into_luma8();
     let (gw, gh) = (map.width().max(1), map.height().max(1));
     let (sw, sh) = (sw.max(1), sh.max(1));
     let scale = (w as f64 / sw as f64).max(h as f64 / sh as f64);
@@ -495,6 +505,42 @@ mod tests {
         for (y, white) in [(2, true), (12, false), (18, true), (28, false), (34, true)] {
             assert_eq!(out.get_pixel(5, y)[0] > 128, white, "row {y}");
         }
+    }
+
+    /// A FIFO holds the worker up no more. Named as a tile it is no
+    /// picture, and named as a picture's gain map it leaves the picture
+    /// in SDR.
+    #[test]
+    fn a_fifo_for_a_tile_or_a_gain_map_holds_nothing_up() {
+        use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+        let dir = test_dir::new("wallpaper-fifo-");
+        let fifo = dir.path().join("pattern.png");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let path = dir.path().join("picture.png");
+        RgbaImage::from_pixel(8, 8, image::Rgba([213, 33, 97, 255])).save(&path).unwrap();
+        let (done, loaded) = mpsc::channel();
+        let keys = [Key { path: fifo.clone(), size: (8, 8), gain: None, tile: Some(2) }, Key { path, size: (8, 8), gain: Some(fifo.clone()), tile: None }];
+        std::thread::spawn(move || {
+            for key in keys {
+                let _ = done.send(load_picture(&key).map(|p| matches!(p, Picture::Sdr(_))));
+            }
+        });
+        // (Only a broken read waits this long.)
+        const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        let mut results = Vec::new();
+        for _ in 0..2 {
+            match loaded.recv_timeout(HANG_GUARD) {
+                Ok(result) => results.push(result),
+                Err(_) => {
+                    // (A writer, so the read waiting on the FIFO ends.)
+                    drop(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&fifo));
+                    panic!("hit the hang guard reading a FIFO named as a wallpaper ({} read)", results.len());
+                }
+            }
+        }
+        assert!(results[0].is_err(), "a FIFO named as a tile made a picture");
+        assert_eq!(results[1], Ok(true), "a picture whose gain map is a FIFO didn't show in SDR");
     }
 
     /// What an HDR wallpaper costs against SDR, at the ThinkPad's

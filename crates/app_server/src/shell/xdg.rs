@@ -286,7 +286,10 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 }
             });
 
-            let window = self.space.elements().find(|element| element.wl_surface().as_deref() == Some(&surface));
+            // (A window put away too, so it comes back with the frame
+            // settled while it was away.)
+            let ours = |element: &&WindowElement| element.wl_surface().as_deref() == Some(&surface);
+            let window = self.space.elements().find(ours).cloned().or_else(|| self.parked.0.borrow().iter().find(ours).cloned());
             if let Some(window) = window {
                 use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
                 // (Olo frames a window over xdg-decoration only while its
@@ -928,8 +931,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     pub fn resize_request_xdg(&mut self, surface: &ToplevelSurface, seat: &Seat<Self>, serial: Serial, edges: ResizeEdge) {
         // A press or touch whose move or resize is over begins no other
-        // (`spent_serial`).
-        if self.spent_serial(serial) {
+        // (`spent_serial`), nor does one asked for by a window its app took
+        // from the screen (`taken_off`).
+        if self.spent_serial(serial) || self.taken_off(surface) {
             return;
         }
         if let Some(touch) = seat.get_touch()
@@ -1069,10 +1073,20 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         changed
     }
 
+    /// Whether `surface`'s window was taken from the screen by its app (a
+    /// null buffer, once it had drawn) and hasn't drawn since. Nothing of
+    /// it is on screen to move or resize, so a press or touch from before
+    /// moves or resizes nothing. (A window not drawn yet isn't taken off,
+    /// and its move waits for it to show, `pending_move`.)
+    fn taken_off(&self, surface: &ToplevelSurface) -> bool {
+        self.window_for_surface(surface.wl_surface()).is_some_and(|w| w.meta().taken_off.get())
+    }
+
     pub fn move_request_xdg(&mut self, surface: &ToplevelSurface, seat: &Seat<Self>, serial: Serial) {
         // A press or touch whose move or resize is over begins no other
-        // (`spent_serial`).
-        if self.spent_serial(serial) {
+        // (`spent_serial`), nor does one asked for by a window its app took
+        // from the screen (`taken_off`).
+        if self.spent_serial(serial) || self.taken_off(surface) {
             return;
         }
         if let Some(touch) = seat.get_touch()
@@ -1109,9 +1123,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // `begin_pointer_move`.)
             let start_data = TouchGrabStartData { focus: None, ..start_data };
             let grab =
-                TouchMoveSurfaceGrab { start_data, window, initial_window_location, last_location, started: false, cancelled: false, unzoomed: false, back_to: None, abandoned: false, parkings };
+                TouchMoveSurfaceGrab { start_data, window: window.clone(), initial_window_location, last_location, started: false, cancelled: false, unzoomed: false, back_to: None, abandoned: false, parkings };
 
             touch.set_grab(self, grab, serial);
+            // (Marked once in hand, past any grab the new one ends.)
+            window.meta().move_in_hand.set(true);
             return;
         }
 
@@ -1179,6 +1195,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // app closing it puts it down, `toplevel_destroyed`, and the grab
         // holds the press till it's let go.)
         let start_data = PointerGrabStartData { focus: None, ..start_data };
+        let marked = window.clone();
         let grab = PointerMoveSurfaceGrab {
             bundle_tab,
             start_data,
@@ -1195,6 +1212,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
+        // (Marked once in hand, past any grab the new one ends.)
+        marked.meta().move_in_hand.set(true);
     }
 
     /// `at`, where a window moved from inside goes, with its top no

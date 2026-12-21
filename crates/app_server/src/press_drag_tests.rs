@@ -2441,3 +2441,293 @@ fn a_tile_let_go_of_partway_through_a_glide_ends_resized_no_longer() {
         assert!(!app.resizing(&mut rig), "let go of, back in its tile, it's still told it's being resized");
     });
 }
+
+/// Escape puts the Overview away while a window in it is held down on
+/// and dragged over another display's New Workspace. Let go of as the
+/// Overview fades, the window stays on its own workspace and display.
+#[test]
+fn escape_in_the_overview_leaves_a_dragged_window_where_it_was() {
+    isolated("input_handler::press_drag_tests::escape_in_the_overview_leaves_a_dragged_window_where_it_was", || {
+        let mut rig = Rig::start();
+        let (_app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+        rig.state.open_overview();
+        let info = rig.state.overview_info();
+        let from = info.windows.iter().find(|w| w.id == window.id()).expect("the window isn't in the Overview").frame;
+        let new = info.panes.iter().find(|p| p.new && p.output == rig.panels[1].name()).expect("no New Workspace pane").frame;
+        to(&mut rig, f64::from(from.x + from.width / 2), f64::from(from.y + from.height / 2));
+        button(&mut rig, BTN_LEFT, true);
+        to(&mut rig, f64::from(new.x + new.width / 2), f64::from(new.y + new.height / 2));
+        assert!(rig.state.overview_held(), "the window isn't held down on");
+        input(&mut rig, Input::Key { key: ESC, pressed: true });
+        input(&mut rig, Input::Key { key: ESC, pressed: false });
+        assert!(rig.state.overview.as_ref().is_some_and(|o| o.leaving()), "the Overview isn't fading away");
+        button(&mut rig, BTN_LEFT, false);
+        assert_eq!(rig.state.workspace_of(&window), 0, "let go of after Escape, the window went to another workspace");
+        assert_eq!(rig.state.display_of(&window).as_ref(), Some(&rig.panels[0]), "let go of after Escape, the window went to another display");
+    });
+}
+
+/// A finger working the pointer holds a window down in the Overview, or
+/// moves one by its tab. A second finger, down and up, does nothing, and
+/// the first goes on and lets go of it where it lifts. On an app's
+/// content (choosing text, say), a second finger still makes the two a
+/// scroll, and the first finger's press is let go.
+#[test]
+fn a_second_finger_leaves_what_the_first_holds() {
+    isolated("input_handler::press_drag_tests::a_second_finger_leaves_what_the_first_holds", || {
+        use wayland_client::protocol::wl_pointer::ButtonState::{Pressed, Released};
+        let mid = |f: Frame| (f64::from(f.x + f.width / 2), f64::from(f.y + f.height / 2));
+        let mut wrong = Vec::new();
+
+        // In the Overview, onto this display's New Workspace.
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let (_app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+        rig.state.open_overview();
+        let info = rig.state.overview_info();
+        let from = mid(info.windows.iter().find(|w| w.id == window.id()).expect("the window isn't in the Overview").frame);
+        let new = info.panes.iter().find(|p| p.new && p.output == rig.panels[0].name()).expect("no New Workspace pane").clone();
+        finger_down(&mut rig, &screen, from);
+        finger_to(&mut rig, &screen, (from.0 + 20.0, from.1));
+        assert!(rig.state.overview_held(), "the finger isn't holding the window");
+        tap_second(&mut rig, &screen, (from.0 - 60.0, from.1 + 40.0));
+        if !rig.state.overview_held() {
+            wrong.push("a second finger let go of the window held in the Overview".to_owned());
+        }
+        finger_to(&mut rig, &screen, mid(new.frame));
+        rig.up(&screen, Some(0));
+        if rig.state.workspace_of(&window) != new.workspace {
+            wrong.push(format!("lifted over New Workspace {}, the window is on workspace {}", new.workspace, rig.state.workspace_of(&window)));
+        }
+
+        // A window moved by its tab, the second finger tapping before the
+        // move has begun (it begins at the step after its press) and once
+        // it has.
+        for early in [true, false] {
+            let when = if early { "before its move began" } else { "once its move began" };
+            let mut rig = Rig::start();
+            let screen = test_touch_device(1, "left", "DSI-1");
+            rig.add(&screen);
+            let (mut app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+            let at = frame(&rig, &window);
+            let tab = window.decoration().tab_layout(&window.window_label(), window.content_size());
+            let on_tab = (f64::from(at.loc.x + tab.x + tab.width / 2), f64::from(at.loc.y + 8));
+            let tap = (on_tab.0 + 200.0, on_tab.1 + 150.0);
+            finger_down(&mut rig, &screen, on_tab);
+            finger_to(&mut rig, &screen, (on_tab.0 + 10.0, on_tab.1 + 5.0));
+            if early {
+                tap_second(&mut rig, &screen, tap);
+            }
+            rig.step();
+            finger_to(&mut rig, &screen, (on_tab.0 + 30.0, on_tab.1 + 20.0));
+            if rig.state.moving_in_hand().as_ref() != Some(&window) {
+                wrong.push(format!("a second finger tapped {when}, and the first isn't moving the window by its tab"));
+                rig.up(&screen, Some(0));
+                continue;
+            }
+            if !early {
+                tap_second(&mut rig, &screen, tap);
+            }
+            finger_to(&mut rig, &screen, (on_tab.0 + 60.0, on_tab.1 + 40.0));
+            rig.up(&screen, Some(0));
+            settle(&mut rig, &mut app, &window);
+            let went = top(&rig, &window) - at.loc;
+            if went != (60, 40).into() {
+                wrong.push(format!("a second finger tapped {when}, and moved by its tab, the window went {went:?} with the finger's (60, 40)"));
+            }
+        }
+
+        // On the app's content, the two make a scroll and the press is
+        // let go.
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+        app.take_buttons(&mut rig);
+        let from = middle(&rig, &window);
+        finger_down(&mut rig, &screen, from);
+        finger_to(&mut rig, &screen, (from.0 + 30.0, from.1));
+        let (fx, fy) = on_screen(from.0, from.1 + 40.0);
+        rig.down(&screen, Some(1), fx, fy);
+        let heard = app.take_buttons(&mut rig);
+        if heard != [Pressed, Released] {
+            wrong.push(format!("a second finger on the app's content didn't let the press go: it heard {heard:?}"));
+        }
+        rig.up(&screen, Some(1));
+        rig.up(&screen, Some(0));
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}
+
+/// A tile following its neighbour's resize isn't moved meanwhile, nor
+/// once the resize is let go till it has drawn its last size, so a press
+/// on it with the drag key takes nothing. Then it moves.
+#[test]
+fn a_tile_following_a_resize_is_moved_once_it_has_drawn() {
+    isolated("input_handler::press_drag_tests::a_tile_following_a_resize_is_moved_once_it_has_drawn", || {
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let ((mut left, a), (mut right, b)) = tiled_pair(&mut rig);
+        let taken = |rig: &mut Rig, window: &WindowElement| {
+            let from = middle(rig, window);
+            press_with_alt(rig, from);
+            to(rig, from.0 + 60.0, from.1 + 50.0);
+            let moving = rig.state.moving_in_hand();
+            let_go(rig);
+            moving.as_ref() == Some(window)
+        };
+
+        finger_resizes_left_tile(&mut rig, &screen, &mut left, &a, &mut right);
+        assert!(!taken(&mut rig, &b), "the pointer moved a tile following its neighbour's resize");
+        rig.up(&screen, Some(0));
+        assert!(!taken(&mut rig, &b), "the pointer moved a tile before it drew the last size its neighbour's resize asked");
+        assert!(!either_resizing(&mut rig, &mut left, &mut right), "an app is still told it's being resized");
+        assert!(taken(&mut rig, &b), "the tile isn't moved once it has drawn its last size");
+
+        // Again with another window's round on its way all the while (its
+        // app slow to draw, on the other display): the drag's rounds wait,
+        // and its neighbour is first asked for its size as it is let go.
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        rounds_wait(&mut rig);
+        let ((mut left, a), (mut right, b)) = tiled_pair(&mut rig);
+        let third = Window::framed(&mut rig, 1);
+        let (mut third, c) = placed(&mut rig, third, 1, Frame { x: 700, y: 60, width: 300, height: 200 });
+        c.0.toplevel().expect("a toplevel").with_pending_state(|s| s.size = Some((340, 240).into()));
+        rig.state.round_send(std::slice::from_ref(&c));
+        assert!(rig.state.in_round(), "the third window's round isn't on its way");
+        let from = middle(&rig, &a);
+        finger_down(&mut rig, &screen, from);
+        left.ask_resize(&mut rig, ResizeEdge::Right);
+        finger_to(&mut rig, &screen, (from.0 + 30.0, from.1));
+        rig.up(&screen, Some(0));
+        assert!(!taken(&mut rig, &b), "the pointer moved a tile asked to follow its neighbour's resize as the resize was let go, before it drew");
+        third.sync(&mut rig);
+        third.sync(&mut rig);
+        assert!(!either_resizing(&mut rig, &mut left, &mut right), "an app is still told it's being resized");
+        assert!(taken(&mut rig, &b), "the tile isn't moved once it has drawn its last size, after the other window's round");
+    });
+}
+
+/// A tile the pointer has taken to move isn't pulled along by a finger
+/// resizing its neighbour. Nothing follows the resize, and the tile
+/// keeps its frame.
+#[test]
+fn a_tile_being_moved_does_not_follow_its_neighbours_resize() {
+    isolated("input_handler::press_drag_tests::a_tile_being_moved_does_not_follow_its_neighbours_resize", || {
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let ((mut left, a), (mut right, b)) = tiled_pair(&mut rig);
+        let theirs = frame(&rig, &b);
+        let on = middle(&rig, &b);
+        press_with_alt(&mut rig, on);
+        assert_eq!(rig.state.moving_in_hand().as_ref(), Some(&b), "the pointer hasn't taken the tile to move");
+
+        let from = middle(&rig, &a);
+        finger_down(&mut rig, &screen, from);
+        left.ask_resize(&mut rig, ResizeEdge::Right);
+        finger_to(&mut rig, &screen, (from.0 + 30.0, from.1));
+        let followed = rig.state.drag_in_rounds() || right.resizing(&mut rig);
+        rig.up(&screen, Some(0));
+        drawn(&mut rig, &mut left, &a);
+        drawn(&mut rig, &mut right, &b);
+        let_go(&mut rig);
+        assert!(!followed, "the tile being moved follows its neighbour's resize");
+        assert_eq!(frame(&rig, &b), theirs, "the tile being moved was resized with its neighbour");
+    });
+}
+
+/// One drag-and-drop at a time. While a finger's goes on, one the
+/// pointer begins is cancelled, and Escape then ends the finger's.
+#[test]
+fn one_drag_and_drop_at_a_time() {
+    isolated("input_handler::press_drag_tests::one_drag_and_drop_at_a_time", || {
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let app = Window::framed_touch(&mut rig, 0);
+        let (mut app, a) = placed(&mut rig, app, 0, Frame { x: 20, y: 60, width: 260, height: 180 });
+        let other = Window::framed(&mut rig, 2);
+        let (mut other, b) = placed(&mut rig, other, 2, Frame { x: 340, y: 60, width: 260, height: 180 });
+
+        let from = middle(&rig, &a);
+        finger_down(&mut rig, &screen, from);
+        app.begin_touch_drag(&mut rig);
+        assert!(rig.state.dragging, "the finger's drag-and-drop didn't begin");
+        finger_to(&mut rig, &screen, (from.0 + 20.0, from.1));
+        let there = middle(&rig, &b);
+        to(&mut rig, there.0, there.1);
+        button(&mut rig, BTN_LEFT, true);
+        other.begin_pointer_drag(&mut rig);
+        assert_eq!(other.drag_ends(&mut rig), (1, 0), "the pointer's drag-and-drop wasn't cancelled while the finger's went on");
+
+        input(&mut rig, Input::Key { key: ESC, pressed: true });
+        input(&mut rig, Input::Key { key: ESC, pressed: false });
+        assert_eq!(app.drag_ends(&mut rig), (1, 0), "Escape didn't cancel the finger's drag-and-drop");
+        assert!(!rig.state.dragging, "a drag-and-drop outlived Escape");
+        button(&mut rig, BTN_LEFT, false);
+        rig.up(&screen, Some(0));
+        assert_eq!((app.drag_ends(&mut rig), other.drag_ends(&mut rig)), ((1, 0), (1, 0)), "a lift or a release ended a drag-and-drop again");
+    });
+}
+
+/// A press on a Twitcher cell whose release never comes. The mouse's
+/// next click reaches the window under the pointer whole, and leaves
+/// the pointer free.
+#[test]
+fn a_click_after_a_lost_release_reaches_its_window_whole() {
+    isolated("input_handler::press_drag_tests::a_click_after_a_lost_release_reaches_its_window_whole", || {
+        let mut rig = Rig::start();
+        let (_app, _window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+        let other = Window::framed(&mut rig, 1);
+        let (mut other, b) = placed(&mut rig, other, 1, Frame { x: 700, y: 120, width: 240, height: 200 });
+        let mouse = mouse(21, "mouse");
+        twitcher_with_the_pointer_on_a_cell(&mut rig);
+        click_with(&mut rig, &mouse, BTN_LEFT, true);
+        input(&mut rig, Input::Key { key: COMMAND, pressed: false });
+        assert!(rig.state.twitch.is_none(), "Twitcher is still up");
+
+        let there = middle(&rig, &b);
+        to(&mut rig, there.0, there.1);
+        other.take_buttons(&mut rig);
+        click_with(&mut rig, &mouse, BTN_LEFT, true);
+        click_with(&mut rig, &mouse, BTN_LEFT, false);
+        assert_eq!(other.take_buttons(&mut rig).len(), 2, "the click after a lost release didn't reach the window whole");
+        assert!(!rig.state.pointer.is_grabbed(), "the click after a lost release kept the pointer");
+    });
+}
+
+/// A window its app took from the screen (a null buffer) is moved and
+/// resized by nothing while it is off the screen. A move or a resize it
+/// asks for then, with the touch of a finger put down before, begins
+/// nothing.
+#[test]
+fn a_window_taken_from_the_screen_is_not_moved_or_resized_by_an_old_touch() {
+    isolated("input_handler::press_drag_tests::a_window_taken_from_the_screen_is_not_moved_or_resized_by_an_old_touch", || {
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        for (n, what) in [(0, "move"), (2, "resize")] {
+            let app = Window::framed_touch(&mut rig, n);
+            let (mut app, window) = placed(&mut rig, app, n, Frame { x: 20, y: 60, width: 260, height: 180 });
+            let from = middle(&rig, &window);
+            finger_down(&mut rig, &screen, from);
+            // (For good: an app that draws again on the configure the null
+            // buffer brings is back on screen, and may be moved.)
+            app.unmap_for_good(&mut rig);
+            if what == "move" {
+                app.ask_move(&mut rig);
+            } else {
+                app.ask_resize(&mut rig, ResizeEdge::Right);
+            }
+            let began = rig.state.touch_in_hand();
+            finger_to(&mut rig, &screen, (from.0 + 40.0, from.1 + 30.0));
+            rig.up(&screen, Some(0));
+            assert!(!began, "a {what} began on a window taken from the screen");
+        }
+    });
+}

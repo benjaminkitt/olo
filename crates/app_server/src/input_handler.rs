@@ -1308,7 +1308,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // device's input was lost (`buttons_gone`), or came before
         // app_server did.
         if state == wl_pointer::ButtonState::Pressed {
-            if !self.corner_buttons.iter().any(|(by, held)| by == device && *held == button) {
+            if self.corner_buttons.iter().any(|(by, held)| by == device && *held == button) {
+                // Pressed again with no release between, so the release
+                // of the press before never came. What an overlay took of
+                // that press goes (`overlay_presses_gone`), or it would
+                // take this one's release from the window it reaches.
+                self.overlay_presses_gone(&|by, b| by == device && b == button);
+            } else {
                 self.corner_buttons.push((device.to_owned(), button));
             }
         } else {
@@ -1969,6 +1975,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // worked by the pointer. Never begun, its motion and lift go
         // nowhere too, while the fingers already down keep theirs.
         if self.touch_in_hand() {
+            return;
+        }
+        // The same is true of a second finger on the panel of the finger
+        // working the pointer, while that finger's press holds what
+        // letting go would drop (`pointer_holds_a_drop`). The first finger
+        // lets go where it lifts. Over anything else (an app's text being
+        // chosen) the two scroll or pinch, below, and the press is let go.
+        if self.touch_pointer.is_some_and(|tp| tp.source == source && tp.pressed) && self.pointer_holds_a_drop(TOUCH_POINTER_DEVICE) {
             return;
         }
         // (As a press does: `pointer_button`.)

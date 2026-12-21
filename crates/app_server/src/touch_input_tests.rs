@@ -173,6 +173,8 @@ struct Client {
     /// The serial of its last touch down, for a move or resize it asks
     /// for by touch (`ask_move`, `ask_resize`).
     touch_serial: Option<u32>,
+    /// The serial of its last button press (`begin_pointer_drag`).
+    pointer_serial: Option<u32>,
     /// Its last configure said it is being resized (`resizing`).
     resizing: bool,
     /// The size the last configure that settled it floating gave it
@@ -183,6 +185,10 @@ struct Client {
     /// Destroys its decoration object as it answers its next configure,
     /// before it draws (`unmap_then_drop_decoration_at_ack`).
     drop_decoration_at_ack: bool,
+    /// Makes a decoration object for this toplevel as it answers its next
+    /// configure, asking for Olo's frame, and destroys it before it draws
+    /// (`drop_decoration_then_answer_making_another`).
+    churn_decoration_at_ack: Option<xdg_toplevel::XdgToplevel>,
     /// Its last configure said it fills its display (`told`).
     fullscreen: bool,
     /// The frame its last decoration configure said it has
@@ -300,7 +306,10 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
 
 impl Dispatch<wl_pointer::WlPointer, ()> for Client {
     fn event(c: &mut Self, _: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_pointer::Event::Button { state: wayland_client::WEnum::Value(state), .. } = event {
+        if let wl_pointer::Event::Button { serial, state: wayland_client::WEnum::Value(state), .. } = event {
+            if state == wl_pointer::ButtonState::Pressed {
+                c.pointer_serial = Some(serial);
+            }
             c.buttons.push(state);
         }
     }
@@ -352,6 +361,11 @@ impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for Client {
             if std::mem::take(&mut c.drop_decoration_at_ack)
                 && let Some(decoration) = c.decoration.take()
             {
+                decoration.destroy();
+            }
+            if let Some(toplevel) = c.churn_decoration_at_ack.take() {
+                let decoration = c.manager.as_ref().unwrap().get_toplevel_decoration(&toplevel, qh, ());
+                decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
                 decoration.destroy();
             }
             let (w, h) = c.asked.filter(|&(w, h)| c.follows && w > 0 && h > 0).unwrap_or((WIDTH, HEIGHT));
@@ -631,6 +645,14 @@ impl Window {
         self.sync(rig);
     }
 
+    /// Its app asks to leave full screen and commits what it drew there
+    /// before it reads the answer.
+    pub(super) fn leave_fullscreen_drawing_first(&mut self, rig: &mut Rig) {
+        self._toplevel.unset_fullscreen();
+        self._surface.commit();
+        self.sync(rig);
+    }
+
     pub(super) fn leave_fullscreen(&mut self, rig: &mut Rig) {
         self._toplevel.unset_fullscreen();
         self.sync(rig);
@@ -652,13 +674,25 @@ impl Window {
     /// Begins a drag-and-drop of some text by its last touch down.
     pub(super) fn begin_touch_drag(&mut self, rig: &mut Rig) {
         self.sync(rig);
+        let serial = self.client.touch_serial.expect("a touch down");
+        self.begin_drag(rig, serial);
+    }
+
+    /// Begins a drag-and-drop of some text by its last button press.
+    pub(super) fn begin_pointer_drag(&mut self, rig: &mut Rig) {
+        self.sync(rig);
+        let serial = self.client.pointer_serial.expect("a button press");
+        self.begin_drag(rig, serial);
+    }
+
+    fn begin_drag(&mut self, rig: &mut Rig, serial: u32) {
         let qh = self.queue.handle();
         let manager = self.client.data.as_ref().expect("the server's data device manager");
         let source = manager.create_data_source(&qh, ());
         source.offer("text/plain".into());
         source.set_actions(wl_data_device_manager::DndAction::Copy);
         let device = manager.get_data_device(self.client.seat.as_ref().unwrap(), &qh, ());
-        device.start_drag(Some(&source), &self._surface, None, self.client.touch_serial.expect("a touch down"));
+        device.start_drag(Some(&source), &self._surface, None, serial);
         self.client.dragged = Some((source, device));
         self.sync(rig);
     }
@@ -760,6 +794,37 @@ impl Window {
     pub(super) fn drop_decoration(&mut self, rig: &mut Rig) {
         self.client.decoration.take().unwrap().destroy();
         self._surface.commit();
+        self.sync(rig);
+    }
+
+    /// Its app destroys its decoration object, then reads a configure
+    /// already sent to it, answering it and drawing with no commit
+    /// between.
+    pub(super) fn drop_decoration_then_answer(&mut self, rig: &mut Rig) {
+        self.client.decoration.take().unwrap().destroy();
+        self.sync(rig);
+        self.sync(rig);
+    }
+
+    /// As `drop_decoration_then_answer`, the app making a decoration
+    /// object again as it answers, and destroying that too before it
+    /// draws.
+    pub(super) fn drop_decoration_then_answer_making_another(&mut self, rig: &mut Rig) {
+        self.client.churn_decoration_at_ack = Some(self._toplevel.clone());
+        self.drop_decoration_then_answer(rig);
+    }
+
+    /// Its app makes a decoration object again, after destroying its
+    /// last, and asks for Olo's frame. (What the last one was told is
+    /// forgotten: `decoration_mode` is the new one's.)
+    pub(super) fn add_decoration(&mut self, rig: &mut Rig) {
+        self.client.decoration_mode = None;
+        let qh = self.queue.handle();
+        let decoration = self.client.manager.as_ref().unwrap().get_toplevel_decoration(&self._toplevel, &qh, ());
+        decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        self.client.decoration = Some(decoration);
+        // (The configure answered, then what it drew taken in.)
+        self.sync(rig);
         self.sync(rig);
     }
 
@@ -1540,5 +1605,191 @@ fn a_window_shown_again_without_its_decoration_object_has_no_frame() {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}
+
+/// A window put away (minimized) whose app makes a decoration object
+/// again meanwhile, and asks for Olo's frame, comes back framed, since
+/// the configure it answered while away settled it.
+#[test]
+fn a_window_whose_app_asks_for_a_frame_while_away_comes_back_framed() {
+    isolated("input_handler::touch_input_tests::a_window_whose_app_asks_for_a_frame_while_away_comes_back_framed", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let window = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
+        // (Its decoration object destroyed and a configure answered
+        // after: no frame, `ack_configure`.)
+        app.drop_decoration(&mut rig);
+        rig.request_ok(Request::Place { id: window.id(), frame: olo_protocol::Frame { x: 40, y: 40, width: 300, height: 200 } });
+        rig.state.glide_finish(&window);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        assert!(!window.has_ssd(), "framed with no decoration object, after a configure");
+
+        rig.state.minimize_window(&window);
+        app.add_decoration(&mut rig);
+        assert_eq!(app.decoration_mode(&mut rig), Some(zxdg_toplevel_decoration_v1::Mode::ServerSide), "its new decoration object wasn't told Olo frames it");
+        rig.state.restore(&window);
+        app.sync(&mut rig);
+        assert!(window.has_ssd(), "its app asked for Olo's frame while it was away, and it came back with none");
+    });
+}
+
+/// A window zoomed along one axis keeps its span as its app destroys
+/// its decoration object and makes one again: its app is asked for the
+/// span's whole height unframed, and for that height less the frame once
+/// framed again. That holds too when the frame comes in full screen and
+/// the app commits once more before it answers the leave.
+#[test]
+fn a_window_zoomed_along_one_axis_keeps_its_span_as_its_frame_goes_and_comes() {
+    isolated("input_handler::touch_input_tests::a_window_zoomed_along_one_axis_keeps_its_span_as_its_frame_goes_and_comes", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        app.follow_sizes(&mut rig);
+        let window = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
+        // (Asked again, it draws the size it was fitted to as it showed,
+        // which it drew before it followed sizes.)
+        window.0.toplevel().expect("a toplevel").send_configure();
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        rig.state.toggle_zoom_along(&window, crate::shell::tiling::Axis::Vertical);
+        rig.state.glide_finish(&window);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        let span = rig.state.space.element_geometry(&window).expect("the window is on screen");
+        assert!(window.has_ssd() && rig.state.held_size(&window) == (false, true), "it isn't framed and zoomed top to bottom to begin with");
+        let spans = |rig: &mut Rig| rig.state.space.element_geometry(&window).map(|g| (g.loc.y, g.size.h));
+
+        app.drop_decoration(&mut rig);
+        assert!(!window.has_ssd(), "it kept its frame after its app destroyed its decoration object");
+        rig.state.glide_finish(&window);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        assert_eq!(app.told(&mut rig).0.map(|(_, h)| h), Some(span.size.h), "its app wasn't asked for the span's whole height once unframed");
+        assert_eq!(spans(&mut rig), Some((span.loc.y, span.size.h)), "it doesn't span its display's height once unframed");
+
+        app.add_decoration(&mut rig);
+        assert!(window.has_ssd(), "it isn't framed after its app asked for the frame again");
+        rig.state.glide_finish(&window);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        assert_eq!(app.told(&mut rig).0.map(|(_, h)| h), Some(window.inner_size(span.size).h), "its app wasn't asked for the span's height less the frame once framed again");
+        assert_eq!(spans(&mut rig), Some((span.loc.y, span.size.h)), "it doesn't span its display's height once framed again");
+
+        // Unframed again, then framed in full screen; its app asks to
+        // leave and commits before it answers the leave.
+        app.drop_decoration(&mut rig);
+        rig.state.glide_finish(&window);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        assert_eq!(spans(&mut rig), Some((span.loc.y, span.size.h)), "it doesn't span its display's height unframed again");
+        app.go_fullscreen(&mut rig);
+        app.sync(&mut rig);
+        app.add_decoration(&mut rig);
+        assert!(window.has_ssd() && window.meta().fullscreen.get(), "it isn't framed in full screen");
+        app.leave_fullscreen_drawing_first(&mut rig);
+        rig.state.glide_finish(&window);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        assert_eq!(app.told(&mut rig).0.map(|(_, h)| h), Some(window.inner_size(span.size).h), "its app wasn't asked for the span's height less the frame after it left full screen framed");
+        assert_eq!(spans(&mut rig), Some((span.loc.y, span.size.h)), "it doesn't span its display's height after it left full screen framed");
+    });
+}
+
+/// A tile whose app destroys its decoration object while it is full
+/// screen fills its tile unframed once it leaves full screen, and one
+/// whose app makes a decoration object again while full screen fits its
+/// tile framed once it leaves.
+#[test]
+fn a_tile_whose_frame_goes_and_comes_in_full_screen_fits_its_tile_after() {
+    isolated("input_handler::touch_input_tests::a_tile_whose_frame_goes_and_comes_in_full_screen_fits_its_tile_after", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        app.follow_sizes(&mut rig);
+        let window = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
+        rig.state.tile_window(&window, olo_protocol::Tile::Left);
+        rig.state.glide_finish(&window);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        let tile = rig.state.space.element_geometry(&window).expect("the tile is on screen");
+        assert!(window.has_ssd(), "it isn't framed to begin with");
+
+        for (framed, change) in [(false, "destroyed its decoration object"), (true, "made a decoration object again")] {
+            app.go_fullscreen(&mut rig);
+            app.sync(&mut rig);
+            assert!(window.meta().fullscreen.get(), "it didn't go full screen");
+            if framed {
+                app.add_decoration(&mut rig);
+            } else {
+                app.drop_decoration(&mut rig);
+            }
+            assert_eq!(window.has_ssd(), framed, "its frame didn't follow as its app {change} in full screen");
+            app.leave_fullscreen(&mut rig);
+            rig.state.glide_finish(&window);
+            app.sync(&mut rig);
+            app.sync(&mut rig);
+            let asked = window.inner_size(tile.size);
+            assert_eq!(app.told(&mut rig).0, Some((asked.w, asked.h)), "its app wasn't asked for its tile as it is framed now, after it {change} in full screen");
+            assert_eq!(rig.state.space.element_geometry(&window), Some(tile), "it doesn't fit its tile after its app {change} in full screen");
+        }
+    });
+}
+
+/// A tile whose app destroys its decoration object while it shows loses
+/// its frame as its app next draws (as the protocol says, no frame from
+/// the next commit), and its app is asked for its whole tile. That holds
+/// too when the app answers a configure sent before the object went,
+/// whose ack takes the frame off before the commit, and when it makes a
+/// decoration object again and destroys that before the commit. A tile
+/// whose app asks for Olo's frame again while it shows is fitted again,
+/// its app asked for the tile less the frame.
+#[test]
+fn a_tile_whose_app_destroys_its_decoration_object_fills_its_tile_unframed() {
+    isolated("input_handler::touch_input_tests::a_tile_whose_app_destroys_its_decoration_object_fills_its_tile_unframed", || {
+        for (side, order) in [
+            (olo_protocol::Tile::Left, "drew"),
+            (olo_protocol::Tile::Right, "acked a configure, then drew"),
+            (olo_protocol::Tile::Left, "acked a configure, made a decoration object again and destroyed it, then drew"),
+        ] {
+            let mut rig = Rig::start();
+            let mut app = Window::framed(&mut rig, 0);
+            app.follow_sizes(&mut rig);
+            let window = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
+            rig.state.tile_window(&window, side);
+            rig.state.glide_finish(&window);
+            app.sync(&mut rig);
+            app.sync(&mut rig);
+            let tile = rig.state.space.element_geometry(&window).expect("the tile is on screen");
+            assert!(window.has_ssd(), "it isn't framed to begin with");
+
+            if order == "drew" {
+                app.drop_decoration(&mut rig);
+            } else {
+                window.0.toplevel().expect("a toplevel").send_configure();
+                if order.contains("again") {
+                    app.drop_decoration_then_answer_making_another(&mut rig);
+                } else {
+                    app.drop_decoration_then_answer(&mut rig);
+                }
+            }
+            assert!(!window.has_ssd(), "it kept its frame after its app destroyed its decoration object and {order}");
+            rig.state.glide_finish(&window);
+            app.sync(&mut rig);
+            app.sync(&mut rig);
+            assert_eq!(app.told(&mut rig).0, Some((tile.size.w, tile.size.h)), "its app wasn't asked for its whole tile after it {order}");
+            assert_eq!(rig.state.space.element_geometry(&window), Some(tile), "it doesn't fill its tile after it {order}");
+
+            if order == "drew" {
+                // Its app asks for Olo's frame again while it shows.
+                app.add_decoration(&mut rig);
+                assert!(window.has_ssd(), "it isn't framed after its app asked for the frame again");
+                rig.state.glide_finish(&window);
+                app.sync(&mut rig);
+                app.sync(&mut rig);
+                let inner = window.inner_size(tile.size);
+                assert_eq!(app.told(&mut rig).0, Some((inner.w, inner.h)), "its app wasn't asked for its tile less the frame once framed again");
+                assert_eq!(rig.state.space.element_geometry(&window), Some(tile), "it doesn't fit its tile once framed again");
+            }
+        }
     });
 }

@@ -105,6 +105,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             crate::window_drop::tell(window, None, false);
         }
         window.meta().resize_in_hand.set(false);
+        window.meta().move_in_hand.set(false);
         let Some(surface) = window.wl_surface() else { return };
         // (A resize let go a moment ago waits to place the app's late
         // drawing by its edge: anchored to nothing now, too.)
@@ -139,12 +140,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
     /// Whether a move of `window` may begin. Only one window is moved at
     /// a time on the whole desktop, since there is one guide and one set
-    /// of its letters, and a window being resized isn't moved. A move
-    /// asked for meanwhile, by either device, is refused, and the press
-    /// or the finger does what it would have done with no move asked
-    /// for.
+    /// of its letters, and a window being resized isn't moved, nor a tile
+    /// following another's resize till it has drawn the last size asked
+    /// of it (`follows_a_drag`). A move asked for meanwhile, by either
+    /// device, is refused, and the press or the finger does what it would
+    /// have done with no move asked for.
     pub(crate) fn may_move(&self, window: &WindowElement) -> bool {
-        self.moving_in_hand().is_none() && !window.meta().resize_in_hand.get()
+        self.moving_in_hand().is_none() && !window.meta().resize_in_hand.get() && !self.follows_a_drag(window)
     }
 
     /// Whether a resize of `window` may begin. Only one window is resized
@@ -209,6 +211,30 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         self.seat
             .get_touch()
             .and_then(|touch| touch.with_grab(|_, g| g.is::<HeldTouch<BackendData>>() || g.is::<TouchMoveSurfaceGrab<BackendData>>() || g.is::<TouchResizeSurfaceGrab<BackendData>>()))
+            .unwrap_or(false)
+    }
+
+    /// Whether letting go of `device`'s press would drop what the
+    /// pointer holds: a window held down on in the Overview, a
+    /// drag-and-drop, a window moved or resized, a tab dragged or slid
+    /// along its strip, or a bundle's row or tab pressed or dragged, and
+    /// a press on a window's tab or frame whose move, resize or tab drag
+    /// is still to begin (`ssd_drag_pending`). (A finger working the
+    /// pointer gives no other finger its press then, `touch_down`.)
+    pub(crate) fn pointer_holds_a_drop(&self, device: &str) -> bool {
+        if self.overview_held_by(device) || (self.dragging && !self.drag_by_touch) || self.bundles.tab_held() {
+            return true;
+        }
+        if self.ssd_drag_pending.is_some_and(|serial| self.pointer.has_grab(serial)) {
+            return true;
+        }
+        self.pointer
+            .with_grab(|_, g| {
+                g.is::<PointerMoveSurfaceGrab<BackendData>>()
+                    || g.is::<PointerResizeSurfaceGrab<BackendData>>()
+                    || g.is::<super::tabdrag::TabDragGrab<BackendData>>()
+                    || g.is::<super::wm::TabSlideGrab<BackendData>>()
+            })
             .unwrap_or(false)
     }
 
@@ -607,6 +633,13 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
     }
 
     fn unset(&mut self, data: &mut AnvilState<BackendData>) {
+        // However it ends, the move is over and its mark goes
+        // (`WindowMeta::move_in_hand`). Put away since it began, the
+        // window lost the mark then (`put_down`), and another move may
+        // hold it now.
+        if !parked(&self.window, self.parkings) {
+            self.window.meta().move_in_hand.set(false);
+        }
         // A click: nothing moved.
         if !self.started {
             data.move_cancelled = false;
@@ -798,6 +831,10 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
     }
 
     fn unset(&mut self, data: &mut AnvilState<BackendData>) {
+        // (Its mark goes as a pointer's move's does.)
+        if !parked(&self.window, self.parkings) {
+            self.window.meta().move_in_hand.set(false);
+        }
         // (Escape, as the pointer's is: `escape_drag`.)
         let cancelled = std::mem::take(&mut data.move_cancelled) || self.cancelled;
         // A tap: nothing moved.

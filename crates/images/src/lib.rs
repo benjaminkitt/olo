@@ -1010,6 +1010,12 @@ fn decode_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, Strin
     decode_from(probe_format(&head[..n], name), reader, name)
 }
 
+/// Open `path` for reading only if it leads to a regular file. A FIFO or
+/// a device is never opened, since opening one can wait for good.
+pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    regular_file::open(path)
+}
+
 /// Decode `path`, returning the picture (in sRGB: one with a colour
 /// profile converted from it, [`to_srgb`]) and its format's name ("PNG").
 pub fn open(path: &Path) -> Result<(DynamicImage, String), String> {

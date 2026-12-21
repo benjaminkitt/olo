@@ -138,3 +138,14 @@ What Olo changed, so far (see "Every frame on time" in
   decoration mode settled with that object, but the object stays.
   app_server sets the mode again for a window shown again only while
   the object lives (HACKING, "Window chrome").
+- The decoration handler hears when a client destroys a toplevel's
+  xdg-decoration object (`XdgDecorationHandler::decoration_destroyed`,
+  which does nothing unless a compositor implements it). Upstream
+  drops the object without a word, so a toplevel the compositor framed
+  kept its frame. app_server takes the frame away at the toplevel's
+  next commit, as the protocol says (HACKING, "Window chrome").
+- Each xdg-decoration object a client makes hears its mode at the next
+  configure. Upstream keeps whether the mode was sent for the toplevel,
+  so a second object, made after the first was destroyed, never heard
+  it while the mode stayed the same. `get_toplevel_decoration` clears
+  the toplevel's flag (`initial_decoration_configure_sent`).

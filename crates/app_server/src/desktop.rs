@@ -253,6 +253,11 @@ pub struct WindowMeta {
     /// (`tile_drag`), so no other resize begins, of it or of any window,
     /// till this one's grab ends, however it ends (`may_resize`).
     pub resize_in_hand: Cell<bool>,
+    /// A move of it is in hand (`grabs.rs`), by the pointer or a finger,
+    /// begun or not. Set and cleared as `resize_in_hand` is, it says so
+    /// where neither grab can be asked (inside one of them): a resize
+    /// links no window being moved to follow it (`tile_drag_begin`).
+    pub move_in_hand: Cell<bool>,
     /// How many times it was put away (`park`), or taken from the screen
     /// by its app (a null buffer, once drawn). A move or resize in hand
     /// that finds one more than when it began is over, even with the
@@ -441,6 +446,7 @@ impl WindowElement {
             glow_pieces: Default::default(),
             moved_on_purpose: Cell::new(false),
             resize_in_hand: Cell::new(false),
+            move_in_hand: Cell::new(false),
             parkings: Cell::new(0),
             moves_by_hand: Cell::new(0),
             away: RefCell::new(None),

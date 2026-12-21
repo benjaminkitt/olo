@@ -137,7 +137,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub(super) fn start_tab_drag(&mut self, window: &WindowElement, serial: Serial) {
         self.keymap.command_used();
         let window = window.clone();
+        self.ssd_drag_pending = Some(serial);
         self.handle.insert_idle(move |data| {
+            data.ssd_drag_begun(serial);
             let Some(start_data) = data.pointer.grab_start_data() else { return };
             if !window.alive() || data.space.element_location(&window).is_none() {
                 return;

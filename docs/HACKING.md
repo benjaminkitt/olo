@@ -2546,7 +2546,11 @@ every button is let go (`hold_press`), so its release reaches no window,
 and a finger moving a window is held till it lifts (`hold_touch`). A
 finger's drag-and-drop ends the same way, its finger held till it lifts,
 and what the pointer holds meanwhile (the edge of another window) is
-left as it is (`drag_by_touch`). As in BeOS (the Be
+left as it is (`drag_by_touch`). Only one drag-and-drop goes at a
+time. One begun by the pointer while a finger's goes on, or the other
+way round, is cancelled at once and its source told so
+(`dnd_requested`), and the first goes on with its icon and its Escape.
+As in BeOS (the Be
 Book's `DragAndDrop.md`), a drag carries the same data in several types
 and offers actions; where it is dropped picks the type and the action.
 
@@ -12171,7 +12175,10 @@ lint at a time).
   lights above SDR's white on the signal) (one picture at a time, only
   the latest asked for each output), kept in the output's user
   data and drawn under every surface; the workspace colour shows until
-  it is ready or if the file can't be read. The worker cuts it into
+  it is ready or if the file can't be read. A picture, a tile and a gain
+  map are read only from a regular file (`olo_images::open_regular`),
+  since a FIFO named as one held the worker for good. The worker cuts
+  it into
   strips of about 4 MB, each a texture of its own, and a new picture is
   uploaded a strip a frame while the old one stays up, then swapped in
   whole: a screen's whole picture (30 MB at 3456×2234) uploaded in one
@@ -13253,7 +13260,10 @@ step aside (`Overview::moving`). Agents read the pane as
 
 A click on a window, its letter or Return makes it the active window on
 its workspace (`close_overview(Some)` calls `restore_visible_tab`). Esc, its
-shortcut again or a click on nothing leaves everything as it was. Keys go to it before
+shortcut again or a click on nothing leaves everything as it was. A
+window held down on as it starts to leave is let go of where it was
+(`close_overview` drops `Overview::drag`), so its release during the
+fade moves it nowhere. Keys go to it before
 the keymap (`overview_key`, swallowing their releases too), except
 either overview's shortcut and modifiers; clicks on Deskbar and other layers over it
 go through, and anything else that chooses a window or a workspace
@@ -15448,7 +15458,11 @@ early and reaches no window, and a guide's letter ends only its own
 move. A move or resize its app asks for again with that press or touch
 begins nothing (`spent_serial`), though the other device may begin
 one, and a window gliding somewhere finishes its glide only once a
-resize of it has begun. The grab holds the press
+resize of it has begun. Nor does a move or resize begin that its app
+asks for while it has the window off the screen, after a null buffer
+and before it draws again (`taken_off`, in `move_request_xdg` and
+`resize_request_xdg`). A window that hasn't drawn yet keeps a move it
+asks for till it shows (`pending_move`). The grab holds the press
 itself (`grabs.rs`, `put_away`), because `park` can run inside the
 pointer's own dispatch, where the pointer can't be asked which grab it
 holds. For the same reason the move and resize grabs hold no window as
@@ -15471,6 +15485,21 @@ press with the drag key held reaches the app. The resize mark is
 cleared in the grab's `unset`, however the resize ends, or by `park`. A
 grab from before the window was last put away leaves it alone, since
 another resize may hold it by then.
+
+A tile following another's resize isn't moved either, from the
+resize's start till it has drawn the last size the resize asked of it
+(`follows_a_drag`, `Follower::drag_asked`), since the resize's sizes
+would place it again as it went. The last size asked as the resize is
+let go counts too, also when another window's round held the resize's
+own rounds back, so the tile was asked nothing before. The tile is
+held at most `FOLLOW_LIMIT` after the resize last asked, for an app
+that never draws it, and a glide's or a layout's ask after that
+neither holds it nor holds it longer. A window gliding into its tile,
+or laid out, may still be taken. A resize begun while a tile is being
+moved leaves that tile out of the neighbours that follow it
+(`tile_drag_begin`), read from a mark on the window
+(`WindowMeta::move_in_hand`), since the resize's grab can't ask the
+pointer which grab it holds. The tile goes where the move takes it.
 
 
 For a resize from the top or left, `place_resized_window` holds the
@@ -15583,7 +15612,11 @@ other does. Twitcher, the Overview and accents each take the release
 only of a press they took, from the same device, and forget that press
 when its device's input is lost or a held press takes its release
 (`overlay_presses_gone`). A window held down on in the Overview then
-goes back to its place.
+goes back to its place. A press of a button its device already holds
+means the release of the press before never came. The overlays forget
+what they took of that press first (`pointer_button`), or the
+switcher, say, would take the new press's release from the window it
+reached, and that window's click would hold the pointer.
 
 After a letter or Escape, a finger still down is held as a press is,
 till it lifts (`hold_touch`, `HeldTouch`): its motion reaches no
@@ -15593,7 +15626,19 @@ finger moves or resizes a window, or is held, a new finger reaches no
 window, one that takes touch or one worked by the pointer
 (`touch_in_hand`), and a finger already on another window lifts for
 that window as usual. Neither hold is tied to the window it came from,
-so it lasts if that window closes.
+so it lasts if that window closes. The same is true of a second finger
+on the panel of a finger working the pointer, while that finger's
+press holds what letting go would drop: a window held down on in the
+Overview, a drag-and-drop, a window moved or resized, a tab dragged or
+slid along its strip, or a bundle's row or tab pressed or dragged
+(`pointer_holds_a_drop`). A press on a window's tab or frame whose
+move, resize or tab drag begins once the press has been handled holds
+it from the press (`ssd_drag_pending`), so a second finger that comes
+in the same batch of input finds it held. The first finger
+lets go where it lifts, and a cancelled touch or a panel taken away
+still puts the window back. On anything else (an app's text being
+chosen, say) the two fingers scroll or pinch, and the first finger's
+press is let go.
 
 **Showing it from the keyboard** (issue #127). The shortcut "Show the
 places the window can go" (`Shortcut::ShowPlaces`, id `show-places`) is
@@ -30976,7 +31021,21 @@ Programs not built on the kit take Olo's look as far as their toolkit
 allows. `toolkits.rs` publishes the palette where GTK 3, GTK 4,
 libadwaita and Chrome read it (GSettings through dconf, the Olo and
 Olo-dark GTK themes, GTK 4's user stylesheet, BeOS's close-left,
-zoom-right title buttons); see its module comment. The GSettings keys
+zoom-right title buttons); see its module comment. It reads back only
+regular files, a megabyte at most, and writes through a file of a new
+name (`olo_xdg::replace_file`), so a FIFO where a theme file goes holds
+nothing up. The person's own stylesheet is left alone when it is
+anything but a regular file, and written where their link to it leads,
+so the link stays. It keeps its permissions (written into a file
+readable by the person alone till it has them), and it is left as it
+is if it, their link or its folder changed between Olo's read and its
+write (`UsersCss`). The folder is held open from the read, so a link
+to a profile pointed at another, or a folder moved away, is noticed,
+and the write and its clearing up go into the folder read. A folder
+is made only where none was at the read. The stylesheet is held by an
+`O_PATH` fd as its stamp is taken and read through that fd
+(`read_pinned`), so a FIFO put at its name meanwhile is never opened.
+The GSettings keys
 are `olo_theme::toolkit::desktop_settings`, which olo-portal's Settings
 serves too (sandboxed programs, and those asking the portal), so the
 two say the same.
@@ -31116,9 +31175,29 @@ KDE's mode separate at each:
 - `server_side_again` queues the mode only with it.
 - `will_be_decorated` leaves room for the frame in a size asked only
   with it.
-- `ack_configure` switches the frame on only if it is still there.
+- `ack_configure` switches the frame on only if it is still there,
+  for a window put away too, so a window comes back with the frame its
+  app settled while it was away.
 - `shown_transition` takes the frame off a window shown again whose
-  object went after that ack.
+  object went after that ack. It also takes it off any window whose
+  app destroyed the object since its last commit
+  (`decoration_destroyed` in Olo's Smithay, `decoration_gone`), since
+  the protocol says the app draws its own frame from its next commit.
+- A tile or a zoom, along one axis too, whose frame went or came
+  since its last commit that showed it is fitted again
+  (`shown_transition`'s `reframed`, against `LastFramed`), its app
+  asked for the whole of it or for it less the frame. That holds
+  whatever changed the frame: that commit, the ack of a configure
+  before it, decoration objects made and destroyed between, a KDE
+  decoration's mode, or a decoration object made again while it
+  shows. Full screen, nothing is fitted, so the frame it had before
+  is compared at its first commit drawn out of full screen and not
+  asked into it. (A commit made after its app asked to leave, before
+  it answered, is still drawn for full screen.)
+- `request_mode` and `unset_mode` answer with a configure, the mode
+  unchanged too, as the protocol asks. A decoration object an app
+  makes again, after destroying its last, hears its mode at that
+  configure (Olo's Smithay keeps that each object hears one).
 
 Test with a throwaway GTK script in a headless session (`tsession run
 NAME GDK_BACKEND=wayland python3 test.py`, the private bus as

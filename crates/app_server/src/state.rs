@@ -330,6 +330,11 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// and the move grab, ending, puts its window back (`MoveCancelled`).
     pub escaped: bool,
     pub move_cancelled: bool,
+    /// The press, on a window's tab or frame, of a move, resize, tab drag
+    /// or tab slide that begins once the press has been handled (`wm.rs`,
+    /// `tabdrag.rs`), until it does. Meanwhile the press holds what its
+    /// release would drop (`pointer_holds_a_drop`).
+    pub ssd_drag_pending: Option<Serial>,
 
     // input-related fields
     pub suppressed_keys: Vec<Keysym>,
@@ -591,6 +596,14 @@ impl<BackendData: Backend> DataDeviceHandler for AnvilState<BackendData> {
 
 impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
     fn dnd_requested<S: Source>(&mut self, source: S, icon: Option<WlSurface>, seat: Seat<Self>, serial: Serial, type_: GrabType) {
+        // One drag-and-drop at a time, by the pointer or a finger, since
+        // Olo keeps one icon and one Escape for it. One begun while
+        // another goes on is cancelled, and the first goes on as it was.
+        if self.dragging {
+            info!(?type_, "a second drag-and-drop, cancelled");
+            source.cancel();
+            return;
+        }
         // The icon was committed (with its hotspot as a buffer offset)
         // before the drag began, while it wasn't known to be the icon:
         // take that offset now, or the pointer holds it by its corner.
@@ -1411,8 +1424,10 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
             state.decoration_mode = Some(Mode::ServerSide);
         });
 
+        // (Answered with a configure, as the protocol asks, the mode
+        // unchanged too: a decoration object made again hears its mode.)
         if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
+            toplevel.send_configure();
         }
     }
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
@@ -1421,9 +1436,15 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
             state.decoration_mode = Some(Mode::ServerSide);
         });
 
+        // (Answered as `request_mode` is.)
         if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
+            toplevel.send_configure();
         }
+    }
+    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
+        // Its frame goes as its app next draws, as the protocol says
+        // (`shell::shown_transition`).
+        crate::shell::decoration_gone(toplevel.wl_surface());
     }
 }
 
@@ -1961,6 +1982,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             spring_token: 0,
             escaped: false,
             move_cancelled: false,
+            ssd_drag_pending: None,
             suppressed_keys: Vec::new(),
             keymap: Default::default(),
             tab_tip: Default::default(),
