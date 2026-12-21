@@ -1406,8 +1406,10 @@ address went are cut (`shutdown`, never `close`: whoever waits on one is
 told at once, and makes another); those whose way out changed but whose
 address is still there are watched closely (keepalive and
 `TCP_USER_TIMEOUT`: the kernel ends one whose peer stops answering for
-15 s, and leaves it be while it answers); then waiters are woken and the
-`on_change` hooks run. Loopback connections, listeners and other
+15 s, and leaves it be while it answers), and so are those whose address
+was taken away and given back within the same burst (a lease renewed, a
+link set up again: `went`), which were cut although they would have
+gone on; then waiters are woken and the `on_change` hooks run. Loopback connections, listeners and other
 processes' sockets are never touched. So in a program that talks over the
 network:
 
@@ -54741,6 +54743,48 @@ in it is a fixture, a demo or a painted stand-in):
   `olo_net`. It needs no desktop service. If it can't follow changes,
   the push stream ending still starts the retries. The client sends a
   QUIC keepalive every 10 s.
+
+  The check (`ArmadaConn::probe`) is an SSH ping, then a
+  `DaemonStatus`, five seconds each. The daemon is asked on a QUIC
+  stream or an SSH command of its own, never on the terminal's
+  navigation line: behind an attach still loading, the question
+  waited its five seconds out and a working connection was dropped
+  and made again (issue #207). SSH gone loses the host. A ping left
+  unanswered loses it over QUIC, where SSH carries only keepalives.
+  A ping that could not be sent yet (a key exchange under way), and
+  on the SSH bridge a ping left unanswered, leave it to the daemon's
+  answer. On the SSH bridge the probe has a command of its own
+  (`ssh_probe`). A host that refuses the channel for it (sshd at
+  `MaxSessions`) answered over the session, so the host is kept. The
+  reply is the bridge's first whole line, and the probe closes its
+  channel itself without waiting for the command to end: a bridge
+  slow to end lost the host, and a channel dropped unclosed held one
+  of the host's sessions. The close waits for nothing either (the
+  channel's stream is dropped, and russh then sends the close by the
+  session's priority queue when the ordinary one is full): behind
+  another channel's data a close that waited for room was given up
+  at the probe's deadline. A bridge that answers `daemon_unreachable`
+  spoke for a daemon that didn't, on either road, and loses the
+  host. Any other reply is the daemon's own, a refusal too. One
+  probe of a connection is out at a time (`probe_host`): the changes
+  that come while it is out get one more probe after it, however
+  many they were. No probe is sent with the network away, where it
+  finds no route. One that fails then, or that was out when the
+  network went (`probe_stale`), says nothing of the host, which is
+  asked again when the network is back: a failure from before
+  dropped a host whose connection worked on the route that returned. When a live
+  connection is dropped, the log says which of the three did it: the
+  probe and its step, a navigation line and its reason, or the
+  host's stream of news ending.
+
+  A host QUIC failed to reach is connected to over the SSH bridge for
+  ten minutes without trying QUIC again (`quic_failed`), for hosts
+  whose firewall drops UDP. That failure is kept only for the network
+  it happened on (`olo_net::generation`), not when the network
+  changed while the handshake was out, and not for a host QUIC has
+  reached since the app started. One handshake missed while the
+  computer joined a network kept every connection on the slower
+  bridge until the app was quit.
 
   When the connection drops, the window says which host it lost. It
   tries again after 300 ms, then after 1, 2, 4 and 8 s, then every

@@ -562,7 +562,11 @@ enum Msg {
     // kilobyte, and every message would be as large.)
     HostPush(String, u64, Box<ServerPush>),
     Preloaded(String, u64, String, Option<Box<FullSnapshot>>),
-    HostLost(String, u64),
+    /// A host's live connection is gone: the host, the connection, and why, for the log.
+    HostLost(String, u64, String),
+    /// A host's probe after a network change is back: the host, the connection, and
+    /// whether it answered.
+    HostProbed(String, u64, Result<(), String>),
     Connected(String, u64, Result<Box<ConnectedPayload>, String>),
     /// A snapshot read on a connection: applied only while it is still the app's (one read
     /// on the host before, answered after a switch, was laid over the new host's).
@@ -7130,7 +7134,7 @@ impl ArmadaApp {
                 if self.still_connected_by(&which) {
                     if let Some(id) = self.connected_host_id.clone() {
                         if let Some(n) = self.connections.generation(&id) {
-                            self.lost(&id, n, cx);
+                            self.lost(&id, n, "a test ended its push stream", cx);
                             return;
                         }
                         self.file_managers_reconnecting(&id, cx);
@@ -7138,7 +7142,8 @@ impl ArmadaApp {
                     self.connection_gone(1, None, cx);
                 }
             }
-            Msg::HostLost(id, n) => self.lost(&id, n, cx),
+            Msg::HostLost(id, n, cause) => self.lost(&id, n, &cause, cx),
+            Msg::HostProbed(id, n, answered) => self.probed(&id, n, answered, cx),
             Msg::AutoReconnect(id, n) => self.retry_host(&id, n, cx),
             Msg::NetworkChanged(online) => self.network_changed(online, cx),
             // (Of the connection now: a reply slower than a switch to another host put that
@@ -17344,6 +17349,122 @@ mod heard_while_listed {
         assert!(comes_saying(&window, "a", "as listed", || ()));
         window.close();
         assert_eq!(rx.recv_timeout(WAIT), Ok(0));
+    }
+
+    /// A network switch is several changes within a few seconds. Each one probed the host
+    /// again while the last probe was still out, so a slow link carried a pile of them.
+    #[test]
+    fn a_burst_of_network_changes_probes_a_host_twice_at_most() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-burst");
+        let sock = dir.join("d.sock");
+        let push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        // Three changes before the first probe is back.
+        let out = ask(&window, |app, cx| {
+            for _ in 0..3 {
+                app.probe_host("box", cx);
+            }
+            app.connections.probes
+        });
+        assert_eq!(out, 1, "a probe was sent while another was out");
+        let hang_guard = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| app.connections.probing("box")) {
+            assert!(std::time::Instant::now() < hang_guard, "the probes never came back");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(ask(&window, |app, _| app.connections.probes), 2, "the changes that came while the first probe was out were not asked about once");
+        assert!(comes_saying(&window, "a", "still here", || push(ServerPush::AgentUpdated(working("a", "still here", 3)))));
+        window.close();
+    }
+
+    /// A probe sent with the network away finds no route. The one that waited behind
+    /// another was sent all the same, failed, and dropped a connection that would have
+    /// gone on once the route was back.
+    #[test]
+    fn a_probe_is_not_sent_while_the_network_is_away() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-away");
+        let sock = dir.join("d.sock");
+        let _push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        let probes = || ask(&window, |app, _| app.connections.probes);
+        let answered = || {
+            let hang_guard = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.connections.probing("box")) {
+                assert!(std::time::Instant::now() < hang_guard, "the probe never came back");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // One probe out, one waiting for it, and the network goes.
+        ask(&window, |app, cx| {
+            app.probe_host("box", cx);
+            app.probe_host("box", cx);
+            app.network_changed(false, cx);
+        });
+        answered();
+        assert_eq!(probes(), 1, "the probe that waited was sent with the network away");
+        ask(&window, |app, cx| app.probe_host("box", cx));
+        assert_eq!(probes(), 1, "a probe was sent with the network away");
+        // Back, the host is asked again.
+        ask(&window, |app, cx| {
+            app.network_changed(true, cx);
+            app.probe_host("box", cx);
+        });
+        assert_eq!(probes(), 2, "the host was not asked once the network was back");
+        answered();
+        window.close();
+    }
+
+    /// A probe out when the network goes fails for want of a route, which says nothing of
+    /// the host: its connection was dropped, though it would have gone on with the route back.
+    #[test]
+    fn a_probe_that_fails_with_the_network_away_keeps_the_host() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-failed-away");
+        let sock = dir.join("d.sock");
+        let _push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        let failed = |online: bool| {
+            ask(&window, move |app, cx| {
+                app.network_changed(online, cx);
+                let generation = app.connections.generation("box").unwrap();
+                app.probed("box", generation, Err("no route".into()), cx);
+                app.connections.unreachable("box")
+            })
+        };
+        assert!(!failed(false), "a probe that failed with the network away lost the host");
+        assert!(failed(true), "a probe that failed with the network there kept the host");
+        window.close();
+    }
+
+    /// A probe out when the network goes can come back failed once the network is back.
+    /// It counted as a failure on the new route: the host was dropped, and the probe that
+    /// waited to ask on that route was never sent.
+    #[test]
+    fn a_probe_from_before_the_network_went_away_says_nothing_of_the_host() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("probe-stale");
+        let sock = dir.join("d.sock");
+        let _push = host(&sock, true, vec![], vec![], vec![]);
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        let (lost, probes) = ask(&window, |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.probe_host("box", cx);
+            app.network_changed(false, cx);
+            app.network_changed(true, cx);
+            // (What the network's return asks of a far host. It waits behind the probe out.)
+            app.probe_host("box", cx);
+            app.probed("box", generation, Err("no route".into()), cx);
+            (app.connections.unreachable("box"), app.connections.probes)
+        });
+        assert!(!lost, "a probe from before the network went away lost the host");
+        assert_eq!(probes, 2, "the host was not asked on the network that is back");
+        window.close();
     }
 
     /// The network hook is absent in these windows. Six dials fail while the daemon

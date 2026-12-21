@@ -8705,7 +8705,7 @@ PROBE"#);
             assert_eq!(alice_app.transport_label(), "CNSA 2.0 QUIC", "the app didn't reach the VM by QUIC: {:?}", crate::transport::why_quic_failed(&place));
         }
         // (The others by SSH: QUIC isn't tried again a while after it didn't pass.)
-        crate::transport::quic_failed(&place, "the test's");
+        crate::transport::quic_barred(&place, "the test's");
         let (bob_app, carol_app) = (Arc::new(connect()), connect());
         assert_eq!(bob_app.transport_label(), "SSH Tunnel");
         // (And a line to the daemon over SSH, as each refresh makes one, lets its channel
@@ -9305,7 +9305,7 @@ esac
         let connect = |host: &TestHost, entry: &HostEntry, by_ssh: bool| {
             let place = format!("127.0.0.1:{}", host.port);
             if by_ssh {
-                crate::transport::quic_failed(&place, "the test's");
+                crate::transport::quic_barred(&place, "the test's");
             }
             let conn = Arc::new(ArmadaConn::connect(entry, &person).unwrap_or_else(|e| panic!("no connection to the host: {e}")).0);
             let road = if by_ssh { "SSH Tunnel" } else { "CNSA 2.0 QUIC" };
@@ -10319,7 +10319,7 @@ printf 'made-up words' > /home/{who}/greeting && chown {who}: /home/{who}/greeti
                 }
                 left("QUIC's bridge", &mut failed);
             }
-            crate::transport::quic_failed(&place, "the test takes SSH's road");
+            crate::transport::quic_barred(&place, "the test takes SSH's road");
             let conn = match ArmadaConn::connect(&entry, &req.user) {
                 Ok((conn, ResponseData::Hello { status, .. })) if conn.transport_label() == "SSH Tunnel" && !status.version.is_empty() => Arc::new(conn),
                 Ok((conn, hello)) => {

@@ -54,6 +54,8 @@ const SSH_ANSWER_WAIT: Duration = Duration::from_secs(35);
 
 /// The dial, Hello, presence and initial listing share this deadline.
 pub(crate) const CONNECT_WAIT: Duration = Duration::from_secs(75);
+/// How long each step of a probe waits ([`ArmadaConn::probe`]): SSH's ping, then the daemon.
+const PROBE_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) fn remaining(deadline: Instant) -> Result<Duration, String> {
     deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| olo_kit::en!("the host didn't answer").to_owned())
@@ -376,13 +378,24 @@ impl ArmadaConn {
                 // on a remote host, fall back transparently to SSH-multiplexed `stdio-bridge`.
                 // (A host QUIC didn't reach a little while ago isn't tried again each time:
                 // four seconds of every connection, and of each try at connecting again, went
-                // on waiting for UDP that a firewall drops.)
+                // on waiting for UDP that a firewall drops. A try the network changed under
+                // says nothing of the host's firewall, and neither does one at a host QUIC
+                // has reached: `quic_failed`.)
                 let place = format!("{ssh_host}:{ssh_port}");
-                let tried = if quic_lately_failed(&place) { Err("it didn’t pass a little while ago".to_owned()) } else { try_bootstrap_quic(ssh.clone(), peer, local_user, &key_info, &older).await };
+                let network = network_generation();
+                let tried = if quic_lately_failed(&place, network) {
+                    Err("it didn’t pass a little while ago".to_owned())
+                } else {
+                    let tried = try_bootstrap_quic(ssh.clone(), peer, local_user, &key_info, &older).await;
+                    match &tried {
+                        Ok(_) => quic_reached(&place),
+                        Err(why) => quic_failed(&place, why, network, network_generation()),
+                    }
+                    tried
+                };
                 match tried {
                     Ok((conn, token, user)) => Ok::<Connected, String>(Connected::Quic { conn, ssh, token, user }),
                     Err(quic_err) => {
-                        quic_failed(&place, &quic_err);
                         tracing::info!("QUIC bootstrap unavailable ({quic_err}); falling back to the SSH bridge");
                         let auth_level = AuthLevel::VerifiedKey { fingerprint: key_info.fingerprint.clone() };
                         let user = UserIdentity { handle: local_user.handle.clone(), email: local_user.email.clone(), display_name: local_user.display_name.clone(), auth_level };
@@ -406,18 +419,59 @@ impl ArmadaConn {
         })
     }
 
-    /// A route change can leave QUIC working while SSH, which keeps the bridge
-    /// open and carries shell commands, still uses the old address.
-    pub(crate) fn probe(self: &Arc<Self>) -> bool {
-        const WAIT: Duration = Duration::from_secs(5);
+    /// Whether the host still answers over this connection, asked when the network
+    /// changed: `Err` says which step didn't, for the log. A route change can leave QUIC
+    /// working while SSH, which keeps the bridge open and carries shell commands, still
+    /// uses the old address.
+    pub(crate) fn probe(self: &Arc<Self>) -> Result<(), String> {
         let (rt, ssh) = match &**self {
             Self::RemoteQuic { rt, ssh, .. } | Self::RemoteSshStdio { rt, ssh, .. } => (rt, ssh),
             #[cfg(unix)]
-            Self::LocalUnix { .. } => return true,
+            Self::LocalUnix { .. } => return Ok(()),
         };
         // Even sending the ping can stall on the old route. Reconnect this
         // window without closing the handle under a transfer still using it.
-        matches!(rt.block_on(ssh.probe_alive(WAIT)), russh::client::PingProbe::Alive) && self.ordered().call_reply(Request::DaemonStatus, WAIT).is_ok()
+        let ping = rt.block_on(ssh.probe_alive(PROBE_WAIT));
+        self.probed(ping)
+    }
+
+    /// A probe's verdict once SSH's ping came out as `ping`. SSH gone is the host lost.
+    /// Over QUIC, where SSH carries only keepalives, so is a ping left unanswered. A ping
+    /// that wasn't sent yet (a key exchange under way) says nothing of the host, and on
+    /// SSH's own road an answer can wait behind what the connection is loading. There the
+    /// daemon decides, which answers over the same session. It is asked on a stream or a
+    /// command of its own, never on the terminal's line: behind an attach still loading,
+    /// the question waited its five seconds out and a working connection was dropped.
+    ///
+    /// A host that refuses the channel to ask on ([`ssh_probe`]) answered over the session,
+    /// which so lives: the host is kept. A bridge that says its daemon is unreachable
+    /// answered for a daemon that didn't: the host is lost. Any other reply is the daemon's
+    /// own, a refusal too.
+    fn probed(self: &Arc<Self>, ping: russh::client::PingProbe) -> Result<(), String> {
+        use russh::client::PingProbe;
+        let over_quic = matches!(**self, Self::RemoteQuic { .. });
+        match ping {
+            PingProbe::Alive | PingProbe::NotTransmitted => {}
+            PingProbe::TimedOut if !over_quic => {}
+            PingProbe::TimedOut | PingProbe::Disconnected => return Err(format!("SSH ping {ping:?}")),
+        }
+        let deadline = Instant::now() + PROBE_WAIT;
+        let asked = match &**self {
+            Self::RemoteSshStdio { rt, ssh, user, key_fp, next_id, older, .. } => {
+                let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
+                let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request: Request::DaemonStatus };
+                env.line().map_err(|e| e.to_string()).and_then(|body| rt.block_on(ssh_probe(ssh, user, key_fp.as_deref(), older, &body, deadline)))
+            }
+            _ => self.call_reply_until(Request::DaemonStatus, Some(deadline), None).map(Some),
+        };
+        match asked {
+            Ok(None) => Ok(()),
+            Ok(Some(reply)) if !reply.ok && reply.error_code.as_deref() == Some("daemon_unreachable") => {
+                Err(format!("the host's daemon didn't answer its bridge after SSH ping {ping:?}: {}", reply.error.unwrap_or_default()))
+            }
+            Ok(Some(_)) => Ok(()),
+            Err(why) => Err(format!("no daemon status after SSH ping {ping:?}: {why}")),
+        }
     }
 
     /// How commands are run as the host's account: here for this computer's own, over
@@ -542,17 +596,7 @@ impl ArmadaConn {
                     }
                     break out;
                 };
-                let line = out.stdout.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-                if line.is_empty() {
-                    let detail = out.stderr.trim();
-                    return Err(if detail.is_empty() {
-                        olo_kit::en!("the host’s bridge returned no reply (is olo-armadad installed and running on this host?)").into()
-                    } else {
-                        olo_kit::en!("the host’s bridge: {}", detail)
-                    });
-                }
-                let reply: RpcReply = serde_json::from_str(line).map_err(|e| format!("decode reply `{line}`: {e}"))?;
-                Ok(reply)
+                bridge_reply(&out)
             }
         }
     }
@@ -1334,35 +1378,77 @@ fn say_places(mut stream: std::os::unix::net::UnixStream, rx: &std::sync::mpsc::
 /// How long a host that QUIC didn't reach is connected to without trying it again.
 const QUIC_RETRY_AFTER: Duration = Duration::from_secs(600);
 
-/// When QUIC last failed to reach each place (`host:port`), and why, while the app runs.
-type QuicFailures = std::collections::HashMap<String, (std::time::Instant, String)>;
-
-fn quic_failures() -> &'static std::sync::Mutex<QuicFailures> {
-    static FAILED: std::sync::OnceLock<std::sync::Mutex<QuicFailures>> = std::sync::OnceLock::new();
-    FAILED.get_or_init(Default::default)
+/// Where QUIC went and where it didn't, while the app runs.
+#[derive(Default)]
+struct QuicRoads {
+    /// When QUIC last failed to reach each place (`host:port`), why, and on which network
+    /// ([`network_generation`]; none for a test that bars the road on every network).
+    failed: std::collections::HashMap<String, (std::time::Instant, String, Option<u64>)>,
+    /// The places QUIC has reached.
+    reached: std::collections::HashSet<String>,
 }
 
-fn quic_lately_failed(place: &str) -> bool {
-    quic_failures().lock().unwrap_or_else(|e| e.into_inner()).get(place).is_some_and(|(at, _)| at.elapsed() < QUIC_RETRY_AFTER)
+fn quic_roads() -> std::sync::MutexGuard<'static, QuicRoads> {
+    static ROADS: std::sync::OnceLock<std::sync::Mutex<QuicRoads>> = std::sync::OnceLock::new();
+    ROADS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// (Not counted again where it was skipped: the time is of the last real try.)
-pub(crate) fn quic_failed(place: &str, why: &str) {
-    let mut failures = quic_failures().lock().unwrap_or_else(|e| e.into_inner());
-    failures.retain(|_, (at, _)| at.elapsed() < QUIC_RETRY_AFTER);
-    failures.entry(place.to_owned()).or_insert_with(|| (std::time::Instant::now(), why.to_owned()));
+/// The network the computer is on, as `olo_net` numbers it: another number after each
+/// change of address or route.
+fn network_generation() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        olo_net::generation()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
+}
+
+/// Whether QUIC failed to reach `place` a little while ago, on the `network` there is now.
+/// A failure on another network is forgotten: its firewall may have been that network's.
+fn quic_lately_failed(place: &str, network: u64) -> bool {
+    quic_roads().failed.get(place).is_some_and(|(at, _, on)| at.elapsed() < QUIC_RETRY_AFTER && on.is_none_or(|on| on == network))
+}
+
+/// QUIC didn't reach `place`, tried on the network `dialed_on`, with `network` there when
+/// the try ended. Kept only where it tells of the host's firewall. A try the network
+/// changed under is not kept, nor one at a place QUIC has reached while the app runs: one
+/// handshake missed as the computer joined a network kept every connection for the next ten
+/// minutes on SSH's slower bridge, which only quitting the app put right.
+fn quic_failed(place: &str, why: &str, dialed_on: u64, network: u64) {
+    let mut roads = quic_roads();
+    roads.failed.retain(|_, (at, ..)| at.elapsed() < QUIC_RETRY_AFTER);
+    if dialed_on == network && !roads.reached.contains(place) {
+        roads.failed.insert(place.to_owned(), (std::time::Instant::now(), why.to_owned(), Some(network)));
+    }
+}
+
+/// QUIC reached `place`.
+fn quic_reached(place: &str) {
+    let mut roads = quic_roads();
+    roads.failed.remove(place);
+    roads.reached.insert(place.to_owned());
 }
 
 /// QUIC tried again at `place` on the next connection, as after [`QUIC_RETRY_AFTER`].
 #[cfg(test)]
 pub(crate) fn quic_forgotten(place: &str) {
-    quic_failures().lock().unwrap_or_else(|e| e.into_inner()).remove(place);
+    quic_roads().failed.remove(place);
+}
+
+/// QUIC not tried at `place` from now, whatever the network and wherever it has reached:
+/// for a test that takes SSH's road.
+#[cfg(test)]
+pub(crate) fn quic_barred(place: &str, why: &str) {
+    quic_roads().failed.insert(place.to_owned(), (std::time::Instant::now(), why.to_owned(), None));
 }
 
 /// Why QUIC last didn't reach `place`, while that is remembered.
 #[cfg(test)]
 pub(crate) fn why_quic_failed(place: &str) -> Option<String> {
-    quic_failures().lock().unwrap_or_else(|e| e.into_inner()).get(place).map(|(_, why)| why.clone())
+    quic_roads().failed.get(place).map(|(_, why, _)| why.clone())
 }
 
 /// A stream to the daemon's socket that says `first` before anything else.
@@ -1583,6 +1669,7 @@ impl OrderedLink {
     /// As [`ArmadaConn::call_reply`], enforcing `wait` on all three transports and keeping
     /// one persistent stream open over both SSH and QUIC. An answer that doesn't come within
     /// `wait` is an error, and the stream is given up so the next request opens another.
+    #[cfg(test)]
     pub fn call_reply(&mut self, request: Request, wait: Duration) -> Result<RpcReply, String> {
         self.ask(request, wait, None)
     }
@@ -2329,6 +2416,77 @@ pub async fn ssh_exec(handle: &russh::client::Handle<SshClientHandler>, what: &s
     Ok(ExecOutput { exit_code: exit_code.unwrap_or(0), stdout, stderr })
 }
 
+/// The daemon's reply in what a bridge started for one request said: its first line.
+fn bridge_reply(out: &ExecOutput) -> Result<RpcReply, String> {
+    let line = out.stdout.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    if line.is_empty() {
+        let detail = out.stderr.trim();
+        return Err(if detail.is_empty() {
+            olo_kit::en!("the host’s bridge returned no reply (is olo-armadad installed and running on this host?)").into()
+        } else {
+            olo_kit::en!("the host’s bridge: {}", detail)
+        });
+    }
+    serde_json::from_str(line).map_err(|e| format!("decode reply `{line}`: {e}"))
+}
+
+/// Asks the daemon a probe's one question over a bridge of its own on SSH's road, and
+/// gives its reply: `None` where the host refused the channel to ask on. A host at its
+/// limit of sessions (sshd's `MaxSessions`) refuses one more, and that refusal came over
+/// this session after the network changed. The reply is the bridge's first whole line: a
+/// command can be slow to end, and a probe that waited for its end threw away an answer it
+/// held. The channel is closed here on every path, since one that is only dropped stays
+/// open on the host and holds one of its sessions. The close waits for nothing: with the
+/// session's queue full behind another channel's data it goes by the session's priority
+/// queue. `deadline` covers all of it, the second try for a daemon older than `bridge` too.
+async fn ssh_probe(ssh: &russh::client::Handle<SshClientHandler>, user: &UserIdentity, key_fp: Option<&str>, older: &AtomicBool, body: &str, deadline: Instant) -> Result<Option<RpcReply>, String> {
+    loop {
+        let flags = older.load(Ordering::Relaxed);
+        let (cmd, mut input) = bridge_start("rpc", user, key_fp, None, flags);
+        input.extend_from_slice(format!("{body}\n").as_bytes());
+        let mut channel = match until(Some(deadline), async { Ok(ssh.channel_open_session().await) }).await? {
+            Ok(channel) => channel,
+            Err(russh::Error::ChannelOpenFailure(_)) => return Ok(None),
+            Err(e) => return Err(format!("SSH open channel: {e}")),
+        };
+        let said = until(Some(deadline), ssh_probe_reply(&mut channel, &cmd, &input)).await;
+        // (Closed as its stream is dropped, which sends the close without waiting for room.
+        // `Channel::close` waits for room, and a close given up at the deadline was lost.)
+        drop(channel.into_stream());
+        match said? {
+            Ok(reply) => return Ok(Some(reply)),
+            Err(out) if !flags && olo_armada_proto::bridge::refused_by_older(Some(out.exit_code), &out.stdout, &out.stderr) => older.store(true, Ordering::Relaxed),
+            Err(out) => return bridge_reply(&out).map(Some),
+        }
+    }
+}
+
+/// [`ssh_probe`]'s question on its `channel`: the reply, or all the command said where it
+/// ended without one.
+async fn ssh_probe_reply(channel: &mut russh::Channel<russh::client::Msg>, cmd: &str, input: &[u8]) -> Result<Result<RpcReply, ExecOutput>, String> {
+    exec_line(channel, "Asking the host's daemon", cmd, LinePath::Account).await?;
+    channel.data(input).await.map_err(|e| format!("SSH stdin write: {e}"))?;
+    channel.eof().await.map_err(|e| format!("SSH stdin eof: {e}"))?;
+    let (mut stdout, mut stderr, mut exit_code) = (ReplyLines::default(), ReplyLines::default(), None);
+    while let Some(said) = channel.wait().await {
+        match said {
+            russh::ChannelMsg::Data { data } => {
+                let mut first = None;
+                stdout.report(&data, &mut |line: &str| {
+                    first.get_or_insert_with(|| line.to_owned());
+                });
+                if let Some(line) = first {
+                    return serde_json::from_str(&line).map(Ok).map_err(|e| format!("decode reply `{line}`: {e}"));
+                }
+            }
+            russh::ChannelMsg::ExtendedData { data, .. } => stderr.report(&data, &mut |_: &str| {}),
+            russh::ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
+            _ => {}
+        }
+    }
+    Ok(Err(ExecOutput { exit_code: exit_code.unwrap_or(0), stdout: stdout.finish(&mut |_: &str| {}), stderr: stderr.finish(&mut |_: &str| {}) }))
+}
+
 async fn try_bootstrap_quic(
     handle: Arc<russh::client::Handle<SshClientHandler>>,
     peer: IpAddr,
@@ -2792,6 +2950,110 @@ pub fn unanswered(said: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A probe counted every ping but an answered one as the host lost: one not sent yet,
+    /// during a key exchange, and one whose answer waited behind what SSH's road was
+    /// loading. Each dropped a connection that worked.
+    #[test]
+    fn a_probe_loses_the_host_only_when_ssh_or_the_daemon_is_gone() {
+        use russh::client::PingProbe::{Alive, Disconnected, NotTransmitted, TimedOut};
+        use std::sync::atomic::Ordering::SeqCst;
+        for road in ["quic", "ssh"] {
+            let host = test_rpc::MockRpcController::new();
+            let conn = if road == "quic" { test_rpc::quic_conn(host.clone()) } else { test_rpc::ssh_conn(host.clone()) };
+            let asked = || host.envelopes.load(SeqCst);
+            assert_eq!(conn.probed(Alive), Ok(()), "{road}");
+            assert_eq!(conn.probed(NotTransmitted), Ok(()), "{road}: a ping not sent yet lost the host");
+            assert_eq!(asked(), 2, "{road}: the daemon was not asked");
+            // Over QUIC nothing else travels by SSH, so its silence is the host's. On SSH's
+            // road the daemon's answer comes over the same session and settles it.
+            assert_eq!(conn.probed(TimedOut).is_ok(), road == "ssh", "{road}: a ping unanswered");
+            assert_eq!(asked(), if road == "ssh" { 3 } else { 2 }, "{road}");
+            assert!(conn.probed(Disconnected).is_err(), "{road}: SSH gone kept the host");
+            assert_eq!(asked(), if road == "ssh" { 3 } else { 2 }, "{road}: the daemon was asked over a session that is gone");
+            // A bridge that can't reach its daemon says so itself. That is no answer of the
+            // daemon's, whatever the ping said.
+            host.set_refusal(Some("daemon_unreachable"));
+            assert!(conn.probed(Alive).is_err(), "{road}: a bridge with no daemon behind it kept the host");
+            assert!(conn.probed(NotTransmitted).is_err(), "{road}: a bridge with no daemon behind it kept the host");
+            assert!(road == "quic" || conn.probed(TimedOut).is_err(), "{road}: a bridge with no daemon behind it kept the host");
+            // A daemon that refuses is one that answers.
+            host.set_refusal(Some("not_found"));
+            assert_eq!(conn.probed(Alive), Ok(()), "{road}: a daemon's own refusal lost the host");
+        }
+    }
+
+    /// A bridge that had answered and was slow to end lost the host: the probe waited for
+    /// the command's end and threw away the answer it held.
+    #[test]
+    fn a_probe_takes_the_reply_and_does_not_wait_for_the_command_to_end() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        host.set_keep_commands_open(true);
+        assert_eq!(conn.probed(russh::client::PingProbe::Alive), Ok(()));
+        // The app closes the channel itself: a command still running holds none of the
+        // host's sessions for it.
+        host.wait_until("the probe's channel to close", ANSWER_WAIT, |h| h.channels_closed.load(SeqCst) == 1);
+    }
+
+    /// A probe that had its reply waited for room in the session's queue to close its
+    /// channel, and gave up at its deadline. Behind another channel's data the room did
+    /// not come, and the bridge went on holding one of the host's sessions.
+    #[test]
+    fn a_probe_closes_its_channel_though_the_session_has_no_room() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        // Another channel on the session, for data the host gives no window to.
+        let other = rt.block_on(ssh.channel_open_session()).unwrap();
+        let opened = host.sessions.lock().unwrap().len();
+        host.set_hold_replies(true);
+        host.set_keep_commands_open(true);
+        let probe = std::thread::spawn({
+            let conn = conn.clone();
+            move || conn.probed(russh::client::PingProbe::Alive)
+        });
+        host.wait_until("the probe's question", ANSWER_WAIT, |h| h.channel_eofs.load(SeqCst) == 1);
+        // More than the host gives window for: the session keeps the rest, and while it
+        // does it takes nothing from its queue, which ten more messages fill.
+        host.set_starve_windows(true);
+        rt.block_on(async {
+            ssh.data(other.id(), vec![0u8; 4 << 20]).await.unwrap();
+            for _ in 0..10 {
+                ssh.data(other.id(), vec![0u8]).await.unwrap();
+            }
+        });
+        host.set_hold_replies(false);
+        assert_eq!(probe.join().unwrap(), Ok(()));
+        // The host ends the other channel and the queue drains. One more question to the
+        // daemon is answered after everything the app sent before it.
+        host.set_keep_commands_open(false);
+        host.close_session(opened - 1);
+        conn.call_reply_until(Request::DaemonStatus, Some(Instant::now() + ANSWER_WAIT), None).unwrap();
+        assert!(host.sessions.lock().unwrap()[opened].closed, "the probe's channel stayed open on the host");
+    }
+
+    /// One QUIC handshake missed while the computer joined a network kept every connection
+    /// to that host on SSH's bridge for ten minutes, until the app was quit.
+    #[test]
+    fn a_quic_failure_is_held_against_a_host_only_on_the_network_it_happened_on() {
+        // A firewall that drops UDP: skipped on this network, tried again on the next.
+        quic_failed("firewalled.test:22", "timed out", 7, 7);
+        assert!(quic_lately_failed("firewalled.test:22", 7));
+        assert!(!quic_lately_failed("firewalled.test:22", 8), "a failure on the last network was held against the host on this one");
+        // The network changed while the handshake was out: it says nothing of the host.
+        quic_failed("moving.test:22", "timed out", 7, 8);
+        assert!(!quic_lately_failed("moving.test:22", 8), "a try the network changed under was remembered");
+        // A host QUIC has reached while the app runs has no such firewall.
+        quic_reached("reached.test:22");
+        quic_failed("reached.test:22", "timed out", 7, 7);
+        assert!(!quic_lately_failed("reached.test:22", 7), "one missed handshake kept a host QUIC had reached on SSH");
+        // QUIC through again clears what was held.
+        quic_reached("firewalled.test:22");
+        assert!(!quic_lately_failed("firewalled.test:22", 7));
+    }
 
     #[tokio::test]
     async fn revoked_or_unreadable_host_keys_need_no_trust_decision() {
@@ -3413,6 +3675,14 @@ pub(crate) mod test_rpc {
         pub(crate) bytes: Vec<u8>,
     }
 
+    /// A session channel the app opened on the SSH host, in the order they were opened.
+    pub(crate) struct MockSession {
+        handle: russh::server::Handle,
+        id: russh::ChannelId,
+        /// Whether the host has seen it closed.
+        pub(crate) closed: bool,
+    }
+
     #[derive(Default)]
     pub(crate) struct MockRpcController {
         pub(crate) streams_opened: AtomicUsize,
@@ -3425,6 +3695,13 @@ pub(crate) mod test_rpc {
         hold_replies: AtomicBool,
         break_after_answers: AtomicUsize,
         blackhole_after_answers: AtomicUsize,
+        refuse_sessions: std::sync::Mutex<Option<russh::ChannelOpenFailure>>,
+        keep_commands_open: AtomicBool,
+        pub(crate) channels_closed: AtomicUsize,
+        pub(crate) channel_eofs: AtomicUsize,
+        starve_windows: AtomicBool,
+        pub(crate) sessions: std::sync::Mutex<Vec<MockSession>>,
+        refusal: std::sync::Mutex<Option<&'static str>>,
         changed_mu: std::sync::Mutex<()>,
         changed_cv: std::sync::Condvar,
         release_notify: tokio::sync::Notify,
@@ -3452,6 +3729,37 @@ pub(crate) mod test_rpc {
             self.blackhole_after_answers.store(k, Ordering::SeqCst);
         }
 
+        /// The SSH host refuses each new session with `reason`, as one at its limit of
+        /// sessions does.
+        pub(crate) fn set_refuse_sessions(&self, reason: Option<russh::ChannelOpenFailure>) {
+            *self.refuse_sessions.lock().unwrap() = reason;
+        }
+
+        /// A command on the SSH host stays open after its reply, as a bridge slow to end does.
+        pub(crate) fn set_keep_commands_open(&self, keep: bool) {
+            self.keep_commands_open.store(keep, Ordering::SeqCst);
+        }
+
+        /// The SSH host gives a channel window once more and then never again, as one
+        /// that has stopped reading does.
+        pub(crate) fn set_starve_windows(&self, starve: bool) {
+            self.starve_windows.store(starve, Ordering::SeqCst);
+        }
+
+        /// The SSH host closes, from its side, the `n`th session channel the app opened.
+        pub(crate) fn close_session(&self, n: usize) {
+            let (handle, id) = {
+                let sessions = self.sessions.lock().unwrap();
+                (sessions[n].handle.clone(), sessions[n].id)
+            };
+            tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(handle.close(id)).unwrap();
+        }
+
+        /// Every request is refused with `code`.
+        pub(crate) fn set_refusal(&self, code: Option<&'static str>) {
+            *self.refusal.lock().unwrap() = code;
+        }
+
         pub(crate) fn record_envelope(&self, stream_no: usize, env: RpcEnvelope) -> RpcReply {
             self.routes.lock().unwrap().push(stream_no);
             {
@@ -3469,7 +3777,10 @@ pub(crate) mod test_rpc {
                 let _g = self.changed_mu.lock().unwrap_or_else(|e| e.into_inner());
                 self.changed_cv.notify_all();
             }
-            RpcReply::ok(env.id, ResponseData::Ok)
+            match *self.refusal.lock().unwrap() {
+                Some(code) => RpcReply::err(env.id, code, "refused by the test host"),
+                None => RpcReply::ok(env.id, ResponseData::Ok),
+            }
         }
 
         pub(crate) fn wait_until(&self, what: &str, timeout: Duration, pred: impl Fn(&Self) -> bool) {
@@ -3627,12 +3938,23 @@ pub(crate) mod test_rpc {
 
             async fn channel_open_session(
                 &mut self,
-                _channel: russh::Channel<russh::server::Msg>,
+                channel: russh::Channel<russh::server::Msg>,
                 reply: russh::server::ChannelOpenHandle,
-                _session: &mut russh::server::Session,
+                session: &mut russh::server::Session,
             ) -> Result<(), Self::Error> {
-                reply.accept().await;
+                let refused = self.ctrl.refuse_sessions.lock().unwrap().clone();
+                match refused {
+                    Some(reason) => reply.reject(reason).await,
+                    None => {
+                        self.ctrl.sessions.lock().unwrap().push(MockSession { handle: session.handle(), id: channel.id(), closed: false });
+                        reply.accept().await
+                    }
+                }
                 Ok(())
+            }
+
+            fn adjust_window(&mut self, _channel: russh::ChannelId, current: u32) -> u32 {
+                if self.ctrl.starve_windows.load(Ordering::SeqCst) { 1 } else { current }
             }
 
             async fn exec_request(&mut self, channel: russh::ChannelId, _data: &[u8], session: &mut russh::server::Session) -> Result<(), Self::Error> {
@@ -3659,7 +3981,7 @@ pub(crate) mod test_rpc {
                         if stream_no == 1 && brk > 0 && sent >= brk {
                             let _ = handle.eof(channel).await;
                             let _ = handle.close(channel).await;
-                            break;
+                            return;
                         }
                         let bh = ctrl.blackhole_after_answers.load(Ordering::SeqCst);
                         if stream_no == 1 && bh > 0 && sent >= bh {
@@ -3667,11 +3989,26 @@ pub(crate) mod test_rpc {
                         }
                         let line = serde_json::to_string(&reply).unwrap();
                         if handle.data(channel, format!("{line}\n").into_bytes()).await.is_err() {
-                            break;
+                            return;
                         }
                         sent += 1;
                     }
+                    // (Its input ended, a command given its one request: answered, it ends
+                    // as a bridge on a host does.)
+                    if ctrl.keep_commands_open.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let _ = handle.eof(channel).await;
+                    let _ = handle.close(channel).await;
                 });
+                Ok(())
+            }
+
+            async fn channel_eof(&mut self, channel: russh::ChannelId, _session: &mut russh::server::Session) -> Result<(), Self::Error> {
+                self.channels.remove(&channel);
+                let _g = self.ctrl.changed_mu.lock().unwrap_or_else(|e| e.into_inner());
+                self.ctrl.channel_eofs.fetch_add(1, Ordering::SeqCst);
+                self.ctrl.changed_cv.notify_all();
                 Ok(())
             }
 
@@ -3701,6 +4038,12 @@ pub(crate) mod test_rpc {
 
             async fn channel_close(&mut self, channel: russh::ChannelId, _session: &mut russh::server::Session) -> Result<(), Self::Error> {
                 self.channels.remove(&channel);
+                let _g = self.ctrl.changed_mu.lock().unwrap_or_else(|e| e.into_inner());
+                self.ctrl.channels_closed.fetch_add(1, Ordering::SeqCst);
+                if let Some(session) = self.ctrl.sessions.lock().unwrap().iter_mut().find(|s| s.id == channel) {
+                    session.closed = true;
+                }
+                self.ctrl.changed_cv.notify_all();
                 Ok(())
             }
         }
