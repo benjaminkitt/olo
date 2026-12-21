@@ -184,6 +184,7 @@ pub fn note(number: u32, replaces: bool, app_id: &str, gtk_id: &str, n: &HashMap
         timeout: (!urgent).then_some(DEFAULT_TIMEOUT),
         resident: false,
         transient: false,
+        no_close: false,
         sound: (text("priority").as_deref() != Some("low")).then_some(Sound::Default),
         category: text("category"),
         reply: None,
@@ -192,6 +193,7 @@ pub fn note(number: u32, replaces: bool, app_id: &str, gtk_id: &str, n: &HashMap
         via: None,
         show: Vec::new(),
         runs: Vec::new(),
+        own: false,
     };
     (note, Origin { app_id: app_id.to_owned(), gtk_id: gtk_id.to_owned(), default, buttons })
 }

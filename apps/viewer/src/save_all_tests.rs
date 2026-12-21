@@ -348,6 +348,212 @@ fn dont_save_asks_again_when_a_window_changed_while_the_question_was_up() {
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
 }
 
+/// Log Out never ends Viewer while a picture is being saved. A Save
+/// pressed after a window was counted, while the act waits for another
+/// window's write, leaves that window not yet where the act can agree
+/// from: the act counts it again once its write has ended. And a Save
+/// pressed after Viewer agreed withdraws the agreement as the write
+/// starts. Before, both left the agreement standing with the write under
+/// way: its edits are the ones counted until the write ends.
+#[test]
+fn a_save_started_during_or_after_log_out_holds_or_withdraws_the_agreement() {
+    if !own_program("a_save_started_during_or_after_log_out_holds_or_withdraws_the_agreement") {
+        return;
+    }
+    use olo_kit::SessionEndAnswer::{Agreed, Asking, Withdrew};
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let answers = tests_seam::hear(&tests_seam::ANSWERED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (first, second) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&first);
+    picture_fixture(&second);
+    let (a, b) = (opened(&first), opened(&second));
+    let (a_events, a_deliver) = hold_picture_replies(&a);
+    let (b_events, b_deliver) = hold_picture_replies(&b);
+    // (Turned with their editors' replies held: nothing it says reaches
+    // the window but what the test passes on.)
+    let turn = |w: &WindowHandle<Doc>| w.update(|d, cx| d.run("rotate-right", cx));
+    turn(&a);
+    turn(&b);
+    let log_out = || to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    // Everything sent so far gone through: windows, hub, windows, hub.
+    let settled = |windows: &[&WindowHandle<Doc>]| {
+        for _ in 0..2 {
+            for w in windows {
+                after(w);
+            }
+            hub(|_| ());
+        }
+    };
+    let saved = |events: &mpsc::Receiver<EditEvent>, deliver: &dyn Fn(EditEvent)| {
+        let event = picture_save_reply(events);
+        assert!(matches!(event, EditEvent::Saved { .. }), "{event:?}");
+        deliver(event);
+    };
+
+    log_out();
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&question, "Save changes to 2 files before logging out?"), "{:?}", shown(&question));
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Asking));
+    // The second picture's Save under way as Don’t Save is pressed: its
+    // count waits for its write, while the first is counted at once.
+    b.update(|d, cx| d.run("save", cx));
+    press(&question, "Don’t Save");
+    settled(&[&a, &b]);
+    a.update(|d, cx| d.run("save", cx));
+    saved(&b_events, &b_deliver);
+    settled(&[&a, &b]);
+    assert!(answers.try_recv().is_err(), "Viewer agreed to log out while a picture was being saved");
+    saved(&a_events, &a_deliver);
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed), "Viewer never agreed once its saves had ended");
+
+    // Edited again: the agreement withdrawn, and asked again.
+    turn(&a);
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Withdrew));
+    log_out();
+    answer("Save changes to “Harbour.png” before logging out?", "Don’t Save");
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Asking));
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed));
+    // Saved after agreeing: withdrawn as the write starts.
+    a.update(|d, cx| d.run("save", cx));
+    settled(&[&a]);
+    assert_eq!(answers.try_recv(), Ok(Withdrew), "a Save started after Viewer agreed left the agreement standing");
+    saved(&a_events, &a_deliver);
+    for window in [&a, &b] {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// Log Out while a Quit's Save All is writing a picture's row: the
+/// window counts for Log Out once the write has ended, and Log Out goes
+/// on to ask about the picture not yet saved. Before, the row's end took
+/// the count the window owed with it, and Log Out waited for good.
+#[test]
+fn a_log_out_during_a_quits_save_all_counts_once_the_row_is_written() {
+    if !own_program("a_log_out_during_a_quits_save_all_counts_once_the_row_is_written") {
+        return;
+    }
+    use olo_kit::SessionEndAnswer::{Agreed, Asking};
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let answers = tests_seam::hear(&tests_seam::ANSWERED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (first, second) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&first);
+    picture_fixture(&second);
+    let (a, b) = (opened(&first), opened(&second));
+    let (a_events, a_deliver) = hold_picture_replies(&a);
+    for w in [&a, &b] {
+        w.update(|d, cx| d.run("rotate-right", cx));
+    }
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&question, "Save changes to 2 files before quitting?"), "{:?}", shown(&question));
+    press(&question, "Save All");
+    // (The first row written, its reply held: the row is still being
+    // saved as Log Out asks.)
+    let saved = picture_save_reply(&a_events);
+    assert!(matches!(saved, EditEvent::Saved { .. }), "{saved:?}");
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    for _ in 0..2 {
+        hub(|_| ());
+        after(&a);
+        after(&b);
+    }
+    a_deliver(saved);
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Asking), "Log Out was never answered once the row was written");
+    answer("Save changes to “Lighthouse.png” before logging out?", "Don’t Save");
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed));
+    for window in [&a, &b] {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// Log Out while a Quit's Save All is writing a picture's row, and the
+/// write fails: the Quit's question says why, and Log Out is answered
+/// once the write has ended. Before, the row's report was dropped as Log
+/// Out counted the window, so the failure (with the name of a kept copy,
+/// where there is one) was never shown.
+#[test]
+fn a_row_that_fails_as_log_out_takes_over_from_a_quit_says_why() {
+    if !own_program("a_row_that_fails_as_log_out_takes_over_from_a_quit_says_why") {
+        return;
+    }
+    use olo_kit::SessionEndAnswer::{Agreed, Asking};
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let answers = tests_seam::hear(&tests_seam::ANSWERED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (first, second) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&first);
+    picture_fixture(&second);
+    let (a, b) = (opened(&first), opened(&second));
+    let (a_events, a_deliver) = hold_picture_replies(&a);
+    for w in [&a, &b] {
+        w.update(|d, cx| d.run("rotate-right", cx));
+    }
+    to_hub(ToHub::Quit);
+    let quit = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&quit, "Save changes to 2 files before quitting?"), "{:?}", shown(&quit));
+    press(&quit, "Save All");
+    // (The first row written, its reply held: it fails once Log Out has
+    // counted the window.)
+    let EditEvent::Saved { id, to, .. } = picture_save_reply(&a_events) else { panic!("the first row wasn't written") };
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    for _ in 0..2 {
+        hub(|_| ());
+        after(&a);
+        after(&b);
+    }
+    a_deliver(EditEvent::SaveFailed { id, from: first.clone(), to, reason: "changed".into(), why: SaveWhy::Changed });
+    until_shown(&quit, "“Harbour.png” changed outside this window.");
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Asking), "Log Out was never answered once the row had failed");
+    let logging_out = questions.recv_timeout(HANG_GUARD).expect("Log Out asked no question");
+    assert!(shows(&logging_out, "Save changes to 2 files before logging out?"), "{:?}", shown(&logging_out));
+    press(&quit, "OK");
+    press(&logging_out, "Don’t Save");
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed));
+    for window in [&a, &b] {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// An export of a video with no edits, started after Viewer agreed to
+/// log out, withdraws the agreement as it starts: the session would end
+/// with the export half written. Before, the agreement stood, the
+/// export not being counted as work under way.
+#[test]
+fn a_video_export_started_after_agreeing_to_log_out_withdraws_the_agreement() {
+    if !own_program("a_video_export_started_after_agreeing_to_log_out_withdraws_the_agreement") {
+        return;
+    }
+    use olo_kit::SessionEndAnswer::{Agreed, Withdrew};
+    let answers = tests_seam::hear(&tests_seam::ANSWERED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let clip = dir.join("Clip.mp4");
+    video_fixture(&clip);
+    let video = opened(&clip);
+    olo_kit::lint::until_drawn(&video, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
+    edit_video(&video);
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed), "Viewer didn't agree with nothing to save");
+    let go = export_held(&video);
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Withdrew), "an export started after Viewer agreed left the agreement standing");
+    go.send(()).unwrap();
+    olo_kit::lint::until_drawn(&video, "the export done", |d, _| d.video_edit.as_ref().is_some_and(|e| e.exporting.is_none()));
+    video.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
 /// A video with edits is a row: exported beside the name it was opened
 /// by (“Trip.mp4”, a link to the video in another folder) as the next
 /// free “Trip (edited N).mp4”, through a hidden draft of its own, and

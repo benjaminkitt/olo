@@ -714,15 +714,24 @@ impl Drop for Tells {
 }
 
 /// The question about `n` of `kind`, before `leaving`. (One act closes
-/// several: Quit, or Deskbar's Close All. Reverting and moving on are one
-/// document's, and ask as closing does.)
+/// several: Quit, Deskbar's Close All, or the session's end. Reverting
+/// and moving on are one document's, and ask as closing does.)
 fn question(kind: Kind, leaving: Leaving, n: u64) -> String {
     match (kind, leaving) {
         (Kind::Documents, Leaving::Quitting) => count(n, "Save changes to 1 document before quitting?", "Save changes to {n} documents before quitting?"),
+        (Kind::Documents, Leaving::LoggingOut) => count(n, "Save changes to 1 document before logging out?", "Save changes to {n} documents before logging out?"),
+        (Kind::Documents, Leaving::Restarting) => count(n, "Save changes to 1 document before restarting?", "Save changes to {n} documents before restarting?"),
+        (Kind::Documents, Leaving::ShuttingDown) => count(n, "Save changes to 1 document before shutting down?", "Save changes to {n} documents before shutting down?"),
         (Kind::Documents, _) => count(n, "Save changes to 1 document before closing?", "Save changes to {n} documents before closing?"),
         (Kind::Files, Leaving::Quitting) => count(n, "Save changes to 1 file before quitting?", "Save changes to {n} files before quitting?"),
+        (Kind::Files, Leaving::LoggingOut) => count(n, "Save changes to 1 file before logging out?", "Save changes to {n} files before logging out?"),
+        (Kind::Files, Leaving::Restarting) => count(n, "Save changes to 1 file before restarting?", "Save changes to {n} files before restarting?"),
+        (Kind::Files, Leaving::ShuttingDown) => count(n, "Save changes to 1 file before shutting down?", "Save changes to {n} files before shutting down?"),
         (Kind::Files, _) => count(n, "Save changes to 1 file before closing?", "Save changes to {n} files before closing?"),
         (Kind::Messages, Leaving::Quitting) => count(n, "Save 1 message as a draft before quitting?", "Save {n} messages as drafts before quitting?"),
+        (Kind::Messages, Leaving::LoggingOut) => count(n, "Save 1 message as a draft before logging out?", "Save {n} messages as drafts before logging out?"),
+        (Kind::Messages, Leaving::Restarting) => count(n, "Save 1 message as a draft before restarting?", "Save {n} messages as drafts before restarting?"),
+        (Kind::Messages, Leaving::ShuttingDown) => count(n, "Save 1 message as a draft before shutting down?", "Save {n} messages as drafts before shutting down?"),
         (Kind::Messages, _) => count(n, "Save 1 message as a draft before closing?", "Save {n} messages as drafts before closing?"),
     }
 }
@@ -787,8 +796,13 @@ fn others_words(kind: Kind, n: u64) -> String {
 }
 
 /// The failure report's first sentence: what is still as it was.
-fn still_open(_leaving: Leaving, app: &str) -> String {
-    crate::tr!("{} is still open, and nothing was closed.", app)
+fn still_open(leaving: Leaving, app: &str) -> String {
+    match leaving {
+        Leaving::LoggingOut => crate::words::tr("You’re still logged in, and nothing was closed.").to_owned(),
+        Leaving::Restarting => crate::words::tr("The computer didn’t restart, and nothing was closed.").to_owned(),
+        Leaving::ShuttingDown => crate::words::tr("The computer didn’t shut down, and nothing was closed.").to_owned(),
+        Leaving::Closing | Leaving::Quitting | Leaving::Reverting | Leaving::MovingOn => crate::tr!("{} is still open, and nothing was closed.", app),
+    }
 }
 
 impl SaveAllQuestion {

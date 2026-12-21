@@ -285,6 +285,8 @@ struct Doc {
     /// Save All's act counted it exporting with this editor, and waits to
     /// hear that export has ended (`act_export_done`) or the editor gone.
     act_waits: Option<u64>,
+    /// Where the window was when Viewer agreed to end the session.
+    act_watch: Option<save_all::At>,
     saved_revision: u64,
     /// The screen is kept awake (a video is playing).
     awake: bool,
@@ -326,6 +328,10 @@ struct Doc {
     speed: f64,
     /// What Save All asked of it and isn't done.
     act: Option<save_all::ActHere>,
+    /// The act's count, asked while a write or a copy was under way:
+    /// answered once the window is idle (`Doc::act_idle`). Kept apart from
+    /// `act`, so a row being written keeps its report.
+    count_owed: Option<olo_kit::save_all::Turn>,
     /// The file as its edits were read from it or it was last written
     /// here, from the descriptors that did it: a Save All row writes only
     /// over that file.
@@ -572,6 +578,7 @@ impl Hub {
         let window = olo_kit::open_window(options, move |cx| Doc::new(id, shared, opened, edit, speed.unwrap_or(1.0), shown, cx));
         self.docs.push(Open { id, path, window });
         self.follow_files();
+        self.act_opened(id);
     }
 
     /// Follow the open files and their folders (as they are now).
@@ -713,6 +720,7 @@ impl Doc {
             next_save_question: 0,
             act_panel: None,
             act_waits: None,
+            act_watch: None,
             saved_revision: 0,
             awake: false,
             fullscreen: false,
@@ -732,6 +740,7 @@ impl Doc {
             focus: FocusHandle::new(),
             crop_press: None,
             act: None,
+            count_owed: None,
             read_as: None,
         };
         doc.load(path, cx);
@@ -1123,6 +1132,7 @@ impl Doc {
             match id {
                 Ok(id) => {
                     self.writing = Some(PendingSave { id, target });
+                    self.check_watch(cx);
                     cx.invalidate();
                 }
                 Err(reason) => {
@@ -1908,6 +1918,7 @@ impl Doc {
                         let item = result.map(|r| r.map(|png| olo_kit::ClipboardItem::new_data("image/png", png)));
                         to_hub(ToHub::Copied(window, id, item));
                     }));
+                    self.check_watch(cx);
                     to_hub(ToHub::CopyChanged);
                     cx.invalidate();
                 }
@@ -2702,6 +2713,7 @@ impl View for Doc {
         // The document has the keyboard (else the window's frame takes
         // it, and the arrows and Space never reach it).
         self.focus.focus_if_none(cx);
+        self.check_watch(cx);
         self.fullscreen = cx.is_fullscreen();
         // A PDF full screen or in Presentation is a page at a time.
         let show = self.fullscreen || self.presenting;

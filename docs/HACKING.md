@@ -2082,6 +2082,126 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   so Close All still closes during an upgrade. Agents send
   `{"type":"close_all","ids":[…]}` over app_server's socket as Deskbar
   does.
+* **Log Out, Restart and Shut Down ask every program first** (#162;
+  `olo_interface::on_session_ending`, Olo's Wayland protocol
+  `olo-session-end-v1` in `crates/interface/protocols`, app_server's
+  `session_end.rs`). Deskbar sends `Request::EndSession { why, dry_run }`
+  (`why`: `log_out`, `restart`, `shut_down`), and app_server asks the
+  programs one at a time: Olo's programs with no window first (they
+  agree at once), then Olo's programs with windows, the front one
+  first, then other programs with windows, the front one first. An Olo
+  program gets `ending(serial, why)` on its manager and answers
+  `asking` (it shows the person a question), `agreed` or `refused`. A
+  program from outside Olo gets `xdg_toplevel.close` for each window and
+  agrees when its last window has gone; one that opens a window again
+  on the same connection is asked again at the line's end, as is an
+  Olo program that binds a new manager after letting go of its last one
+  while it waits in line. A program that binds its first manager while
+  it waits in line is asked on it when its turn comes, as Olo's
+  programs are, and its windows stay open. After its
+  third turn in one act app_server no longer closes its windows: it
+  waits for it, as for a program that doesn't answer, and the notice
+  offers Quit once the wait is over. The kit's handler runs on the
+  app's looper; without one, the program agrees at once. An `ending`
+  that comes before the app listens (a program started during the
+  act, its turn come as it connected) is kept and given to it once it
+  does. Agreeing closes nothing: Save All saves and leaves every window
+  open, and a Don’t Save is remembered at the revision it was said at,
+  for that revision alone: a window that starts a send or a save after
+  it is asked about again. Before an app agrees, each of its windows
+  confirms it is still where its count found it, with no work under
+  way (`save_all::ToWindow::Watch`, `Act::watching`); one that isn't is
+  counted again. A window opened while the app is asked joins the act
+  (`Act::opened`), and one opened after it agreed withdraws the
+  agreement, as does a save, copy or export started after it, a video's
+  export too (each window looks as its work starts or it changes, drawn
+  or not), and a Save All row of a Quit or Close All. When the session's
+  act takes over from a Quit or Close All while a row is being written,
+  Viewer counts that window once the write ends. Mail holds its agreement while a reply or a message is still
+  being sent or filed, counts again if a composer opens meanwhile,
+  withdraws an agreement it gave when a reply is approved after it
+  (`Act::withdraw`), and refuses if a reply fails, also while it is
+  still asking, and when a reply fails after Mail withdrew its
+  agreement (for a reply or a composer) and before it is asked again.
+  A program
+  that starts during the act joins the line and is asked before the
+  session ends. When the line is done, each program that agreed gets
+  the same `ending` again, and agrees at once if nothing changed since.
+  A program that agreed and then changed sends `withdrew`, forgets its
+  Don’t Save answers and is asked again right after the program being
+  asked; the session never ends while one has withdrawn. A save that fails refuses at once, and
+  the app's failure report stays up until it is read. A `refused`, the
+  notice's Cancel (`Request::CancelEndSession`) or a program that stops
+  while it is being asked (a crash, a reload, or destroying the manager
+  it was asked on, whatever other manager it holds) sends `cancelled` to every
+  program, and nothing closes. Cancel names its act
+  (`Request::CancelEndSession { serial }`), so a late Cancel or a late
+  answer from logind never stops a later act. Once every program agrees, a log out sends
+  `ended` to each (the kit then quits with its compositor rather than
+  start again to reconnect: `olo_interface::session_ended`) and
+  app_server exits; for a restart or a shut down app_server tells
+  Deskbar (`SessionEndState::Agreed`), which asks logind once for the
+  act, however often it hears Agreed, and cancels the act if logind
+  refuses. Deskbar remembers an act logind answered until app_server
+  tells it anything else of it, so an `Agreed` heard again meanwhile
+  asks nothing and sends the cancel again, in case the first was lost. With no Deskbar following the act (no connection of
+  Olo's Deskbar subscribed to `EventKind::SessionEnding`), app_server
+  asks logind itself on the computer's own session, as the power
+  button did before the act, and cancels the act if logind refuses; a
+  Deskbar that subscribes meanwhile is not told `Agreed`, which would
+  have it ask logind a second time. In a dry run or
+  off the seat it cancels a Restart or Shut Down rather than stay agreed
+  with nobody to ask logind. Deskbar follows the act
+  (`EventKind::SessionEnding`, sent only to clients that ask for it by
+  name; a subscriber that asks while an act is under way is told where
+  it is) and shows one notice from the moment a program asks the
+  person something: “Waiting for your answer in StyledEdit. Mail is
+  next.” with Cancel Log Out (or Cancel Restart, Cancel Shut Down). It
+  has no close box (`x-olo-no-close`, below), and shows ahead of every
+  other banner, however many notes with no close box are up. A
+  program that has not
+  answered 10 seconds after its `ending` is named as not answering, and
+  the notice gains Quit, one above the other with its Cancel
+  (`x-olo-answers`, below). Cancel stands by the edge the banners keep,
+  so it stays where it was as Quit comes and goes. Quit asks for
+  `Request::EndUnanswering { serial, turn }`, which app_server takes
+  only for that act and that turn (each turn has a number of its own,
+  `Waiting::turn`), once the turn has run out, so a Quit pressed late
+  never ends another program of the same app. It ends that process
+  through a pidfd it opened when the turn began (the same user's
+  process, so a reused PID is never signalled): SIGTERM, then SIGKILL
+  3 seconds later, then the next program. A program app_server started
+  itself on a private socket (the lock screen, the screen saver) is
+  never offered Quit (`Waiting::quit` false), and app_server never
+  signals itself. The session's notice shows whatever Do Not Disturb,
+  banners off or a quiet screen share say, with no sound, and is never
+  kept in the history; the notifications service grants that only to a
+  note shaped as the notice whose sender the bus says is the Deskbar
+  installed beside it (its user, and its process held by a pidfd),
+  never to a hint any program can set. The service keeps the answer
+  while the sender stays on the bus. When the bus can't answer, or this
+  computer can't read the sender's process for a moment (no file could
+  be opened), it asks again at that sender's next such note, and a
+  banner that becomes Deskbar's notice in place moves ahead of the
+  others, as a new one does. A test ends the wait with
+  `Request::EndSessionWaitOver`, never with a clock.
+  An app_server from before `EndSession` refuses it as a bad request,
+  and Deskbar then does what it did before (`Request::Quit`, or asks
+  logind itself). The power button's Log Out, Restart and Shut Down
+  (asking first and not asking) take the same road; Immediately and
+  Ctrl+Alt+Backspace end at once.
+* **Restart, Shut Down and Sleep only on the computer's own session.**
+  Deskbar asks logind to restart, shut down or sleep only where
+  `PowerStatus::seat` is set (app_server's `Backend::IS_SESSION`: the
+  udev backend) and it is not on an agent's screen, whatever asked for
+  it: its menu, the power button or an agent. On a test desktop or an
+  agent's screen its menu has no Restart, Shut Down or Sleep (Log Out stays),
+  and app_server refuses `EndSession` for them unless `dry_run` is set.
+  For pictures and tests of Restart and Shut Down, start Deskbar with
+  `OLO_DESKBAR_POWER_DRY_RUN=1`: its menu offers all three, every program is
+  asked as usual (`dry_run: true`), and once every program agrees
+  Deskbar logs what it would do, asks logind for nothing and cancels the
+  act.
 * **Windows raised as one act** (`olo_kit::RaiseGroup`, from
   `olo_interface`; Olo's own Wayland protocol `olo-raise-group-v1`, in
   `crates/interface/protocols`): Tracker, asked to show files in several
@@ -5411,7 +5531,11 @@ it.
   its `ColumnHeader`s and a `Row` each, by name. A button in a cell is
   held to it with `Button::max_width(w)`: a label longer than its room
   is cut with "…" and said whole in its tip and to agents (an app's own
-  words are sized to fit instead). Words beside a row of buttons are
+  words are sized to fit instead). With `.cut_before_last_word()` the
+  cut keeps the label's last word after the "…" (“Activity Mon…
+  beenden”), where it has a space and that word takes at most half the
+  room (`style::fit_last_word_with`), for a label whose last word says
+  what it does. Words beside a row of buttons are
   dropped to their labels' line by `Button::words_drop(text_system,
   scale, size, font)`: the label's baseline below a button's top
   (`Button::label_line(scale)`, centred as it is drawn) less the
@@ -13534,10 +13658,12 @@ which goes nowhere). Down, a calloop timer runs for the first hold and
 is set again for each next (`due`), so a hold is done as it's reached,
 still held (3 s asks, and held on, 10 s shuts down); up before the
 first, the press's action; a hold reached makes the let go no press.
-Nothing polls: no timer while it's up. Restart and Shut Down are
-logind's, as Deskbar's menu (every program asked to end, services
-stopped in order); asking first is Deskbar's own Restart or Shut Down
-alert (`Event::PowerButton { action, done }`, sent only to clients that
+Nothing polls: no timer while it's up. Log Out, Restart and Shut Down
+ask every program first, as Deskbar's menu does ("Log Out, Restart and
+Shut Down ask every program first"), also on a locked screen, where a
+program's question waits behind the lock; then Restart and Shut Down
+are logind's (services stopped in order); asking first is Deskbar's own
+Restart or Shut Down alert (`Event::PowerButton { action, done }`, sent only to clients that
 ask for `EventKind::PowerButton` by name, so older ones never meet it;
 not while the screen is locked, nothing there to answer it);
 immediately is Olo's helper, `olo-power-now@reboot|poweroff.service`
@@ -19852,7 +19978,22 @@ Screens' Export Video uses too).
   that very file there (its own entry, not a link: its receipt then, and
   its actions); else it carries no receipt and is shown only
   (`x-olo-shown-only`: no actions, its picture not dragged out as a
-  file, nor dragged as one in its place). What a note says (its size, its picture, a GIF or not
+  file, nor dragged as one in its place). A note sent with
+  `x-olo-no-close` and `transient` (`Note::no_close`: the session's
+  notice while Log Out waits) has no close box, no Pin or Snooze, and
+  Clear All, an agent's `Dismiss`, `PutAway` and a click on its words leave it;
+  its sender takes it down, and it goes when its sender leaves the bus,
+  also while it waits out its app's `PutAway` hold, and when its
+  sender left the bus before the note was read (`Service::notify_from`
+  asks the bus about a sender at each of its notes until the bus says
+  it is there, and tells the UI of a note under the same lock as of its
+  sender's leaving). A note whose sender the bus can't say is there
+  (the bus didn't answer, or the connection the service asks on broke,
+  which it then opens again at the next asking) gets a close box, but
+  for Deskbar's notice, whose sender the bus has named. The service
+  takes its bus name only once it follows its senders' leaving
+  (`follow_senders`). If it can't follow them, it isn't served, and its
+  start tries again every 30 s. So nothing can leave one up for good. Without `transient` the hint is ignored. What a note says (its size, its picture, a GIF or not
   by its bytes) is read from the file opened once, without waiting and
   never through a link (`saved::prepare`): a pipe given its name holds
   nothing up, and a probe that fails sends the plain note. Not on an
@@ -29731,7 +29872,9 @@ id)`: the file's receipt as its sender wrote it, `dev-ino-born`; the
 service takes the file, and the picture as that file, only if what's
 there now is a file of its own, never a link, and that one), `x-olo-shown-only`
 (`.shown_only()`: its picture shown, never dragged out or offered as a
-file: one whose sender can't vouch for its file), `x-olo-apart`, `x-olo-length`
+file: one whose sender can't vouch for its file), `x-olo-apart`,
+`x-olo-answers` (`.answers()`: its actions are its answer, each a
+button), `x-olo-length`
 (`u`), `x-olo-style`, `x-olo-size`,
 `x-olo-source` for where in the app it came from, `x-olo-type`), so any
 program can send them (`notify-send -h string:x-olo-accent:#e5534b …`)
@@ -30132,7 +30275,18 @@ or fitted whole), kept, and the windows drawn again as each comes.
   the rest at its end, as a BAlert's leftmost with `B_OFFSET_SPACING`,
   but only with at least the first of the rest beside it: alone it
   would sit where the one a person reaches for goes, so then it's in
-  the menu alone. In every menu of a note it comes last, a separator
+  the menu alone. A note whose actions are its answer (`x-olo-answers`:
+  the session's notice as it ends) keeps them all at the ordinary size.
+  Where they don't fit side by side, up to three stand one above
+  another, each the card's width, a tight gap between them, and the
+  row's last goes by the edge the banners keep: the bottom, or the top
+  while Deskbar stands in the screen's lower right. Its Cancel then
+  stays where it was as a Quit before it comes and goes, and a label
+  too long for the card is cut short and said whole in its tip,
+  keeping its last word where that takes at most half the room
+  (“Activity Mon… beenden”: `Button::cut_before_last_word`). A line
+  break in an action's label is read as a space. In
+  every menu of a note it comes last, a separator
   before it, as Tracker's Move to Trash (Open, its actions | Pin,
   Snooze | Delete); a note whose app has gone keeps Open in its menu
   when it says what shows it. (Before, a label wider than its share

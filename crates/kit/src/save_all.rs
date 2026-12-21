@@ -23,13 +23,27 @@
 //! that fails ends the act with nothing more closed, the question
 //! cancelled or its run stopped, and that window, saying why itself,
 //! brought forward.
+//!
+//! Log Out, Restart and Shut Down ask the app as one more act
+//! ([`Act::start_session`]), which closes nothing: Save All saves and
+//! leaves every window open, and Don’t Save is remembered at the revision
+//! it was given for and discards nothing yet. Before it agrees, each
+//! window is asked to watch from where its count found it, and says
+//! whether it is still there ([`ToWindow::Watch`], [`Act::watching`]):
+//! one changed since its count, or with work started since (a send, a
+//! save), is counted again. Then the app agrees ([`Do::Answer`]), and a
+//! window that changes withdraws the agreement ([`Act::changed`]), as a
+//! window opened after it does ([`Act::opened`]); one opened while the
+//! act is on joins it. Asked again before the session ends, the app
+//! agrees at once if every window is where it agreed, and asks again if
+//! one isn't.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
 };
 
-use olo_interface::{WindowHandle, WindowId};
+use olo_interface::{SessionEndAnswer, SessionEnding, WindowHandle, WindowId};
 
 use crate::widgets::{Leaving, Report, SaveAllAnswer, SaveAllEvent, SaveAllQuestion};
 
@@ -104,6 +118,13 @@ pub enum ToWindow<T, P> {
     /// ([`Count::finishing`]): it may say so where it shows that work.
     /// Nothing is answered.
     Waits(Turn),
+    /// The app is about to agree to end the session with the window at
+    /// this token: it answers whether it is still at it, with no work
+    /// under way ([`Act::watching`]), and if so watches from there. Once
+    /// it is at another (the person typed) or starts work that ends by
+    /// itself (a send, a save), it tells the act, once ([`Act::changed`]).
+    /// None: it no longer watches.
+    Watch(Option<(Turn, T)>),
 }
 
 /// What the app does for the act.
@@ -124,6 +145,8 @@ pub enum Do<T, R, P> {
     /// The run made these new files, by the paths they were written
     /// under: the app's notification names them.
     NewFiles(Vec<PathBuf>),
+    /// The app's answer to the session's end ([`Act::start_session`]).
+    Answer(SessionEnding, SessionEndAnswer),
 }
 
 /// The act an app runs one of at a time ([`Act::start`]). `T` is what a
@@ -132,6 +155,14 @@ pub enum Do<T, R, P> {
 pub struct Act<T, R, P> {
     on: Option<On<T, R, P>>,
     acts: u64,
+    /// The session's end the app agreed to, with where each window was.
+    agreed: Option<Agreed<T>>,
+}
+
+/// An agreement to end the session ([`Act::start_session`]).
+struct Agreed<T> {
+    ending: SessionEnding,
+    at: BTreeMap<u64, T>,
 }
 
 struct On<T, R, P> {
@@ -159,9 +190,41 @@ struct On<T, R, P> {
     /// up: the act ends once the question has, and the window comes
     /// forward.
     halted: Option<u64>,
+    /// The session's end that asks ([`Act::start_session`]): nothing
+    /// closes, and the act agrees or refuses.
+    session: Option<SessionEnding>,
+    /// For the session: the windows the person said Don’t Save for, at
+    /// the token each was then.
+    dropped: BTreeMap<u64, T>,
+    /// For the session: it said it asks the person.
+    said_asking: bool,
+    /// For the session: refused at a failed save. Its report stays up
+    /// when the session's end is cancelled, and the act ends once the
+    /// report is read.
+    refused: bool,
 }
 
 impl<T, R, P> On<T, R, P> {
+    fn new(serial: u64, leaving: Leaving, docs: Vec<u64>, others: Option<Vec<WindowId>>, session: Option<SessionEnding>) -> Self {
+        On {
+            serial,
+            round: 0,
+            leaving,
+            docs,
+            others,
+            stage: Stage::Settling,
+            shown: BTreeMap::new(),
+            discard: None,
+            stuck: false,
+            busy: BTreeSet::new(),
+            halted: None,
+            session,
+            dropped: BTreeMap::new(),
+            said_asking: false,
+            refused: false,
+        }
+    }
+
     fn turn(&self) -> Turn {
         Turn { act: self.serial, round: self.round }
     }
@@ -193,11 +256,17 @@ enum Stage<T, R, P> {
         waiting: BTreeSet<u64>,
         closed: bool,
     },
+    /// For the session: every window may end where `at` says, and each
+    /// in `waiting` is still to say it is there ([`Act::watching`]).
+    Confirming {
+        waiting: BTreeSet<u64>,
+        at: BTreeMap<u64, T>,
+    },
 }
 
 impl<T, R, P> Default for Act<T, R, P> {
     fn default() -> Self {
-        Act { on: None, acts: 0 }
+        Act { on: None, acts: 0, agreed: None }
     }
 }
 
@@ -211,9 +280,15 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
         self.on.is_some()
     }
 
+    /// Whether the act under way is the session's end, still counting or
+    /// asking (not yet agreed to).
+    pub fn is_session(&self) -> bool {
+        self.on.as_ref().is_some_and(|on| on.session.is_some())
+    }
+
     /// Whether the act under way is a Quit.
     pub fn quitting(&self) -> bool {
-        self.on.as_ref().is_some_and(|on| on.others.is_none())
+        self.on.as_ref().is_some_and(|on| on.others.is_none() && on.session.is_none())
     }
 
     /// An act over `docs` (the app's documents of it, in its order): Quit
@@ -233,8 +308,163 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
         }
         self.acts += 1;
         let leaving = if others.is_some() { Leaving::Closing } else { Leaving::Quitting };
-        self.on = Some(On { serial: self.acts, round: 0, leaving, docs, others, stage: Stage::Settling, shown: BTreeMap::new(), discard: None, stuck: false, busy: BTreeSet::new(), halted: None });
+        self.on = Some(On::new(self.acts, leaving, docs, others, None));
         self.count_again()
+    }
+
+    /// The session is about to end (`olo_kit::on_session_ending`): an act
+    /// over `docs` that closes nothing and answers the session. The app
+    /// agrees once no window has unsaved changes the person wants kept;
+    /// Cancel, or a save that fails, refuses. An act of the app's own
+    /// that is under way gives way to it, its question put away as
+    /// cancelled.
+    ///
+    /// Asked again by the same act after agreeing (the session's last
+    /// check, or after [`Act::changed`]), the app agrees at once if every
+    /// window is where it agreed, and asks again if one isn't.
+    pub fn start_session(&mut self, docs: Vec<u64>, ending: SessionEnding) -> Vec<Do<T, R, P>> {
+        let mut said = Vec::new();
+        if let Some(on) = &mut self.on {
+            if on.session == Some(ending) {
+                return said;
+            }
+            // (Its own end said as the act it is, not as the session's.)
+            on.session = None;
+            said.extend(self.cancel());
+        }
+        if self.agreed.as_ref().is_some_and(|a| a.ending.serial() != ending.serial()) {
+            said.extend(self.unwatch());
+        }
+        self.acts += 1;
+        self.on = Some(On::new(self.acts, ending.why().into(), docs, None, Some(ending)));
+        said.extend(self.count_again());
+        said
+    }
+
+    /// Window `id` is no longer where the app agreed to end the session
+    /// ([`ToWindow::Watch`]): the agreement is withdrawn, and what the
+    /// person said Don’t Save for is forgotten. The session asks again.
+    pub fn changed(&mut self, id: u64) -> Vec<Do<T, R, P>> {
+        // (Changed while the act waits for each window to say it is still
+        // where its count found it: counted again.)
+        if self.on.as_ref().is_some_and(|on| matches!(&on.stage, Stage::Confirming { at, .. } if at.contains_key(&id))) {
+            return self.count_after_confirming();
+        }
+        if !self.agreed.as_ref().is_some_and(|a| a.at.contains_key(&id)) {
+            return Vec::new();
+        }
+        let ending = self.agreed.as_ref().map(|a| a.ending);
+        let mut said = self.unwatch();
+        said.extend(ending.map(|e| Do::Answer(e, SessionEndAnswer::Withdrew)));
+        said
+    }
+
+    /// Window `id` opened. While the session's end asks, it joins the act
+    /// and is counted with the rest before the app agrees; after the app
+    /// agreed, the agreement is withdrawn (it was given without this
+    /// window), and the session asks again. Before, a window opened then
+    /// was never asked about, and the session ended with its changes.
+    pub fn opened(&mut self, id: u64) -> Vec<Do<T, R, P>> {
+        if let Some(on) = self.on.as_mut().filter(|on| on.session.is_some() && !on.docs.contains(&id)) {
+            on.docs.push(id);
+            let turn = on.turn();
+            return match &mut on.stage {
+                Stage::Counting { waiting, .. } => {
+                    waiting.insert(id);
+                    vec![Do::Tell(id, ToWindow::Count(turn))]
+                }
+                Stage::Confirming { .. } => self.count_after_confirming(),
+                // (Counted with the rest at the act's next count, after the
+                // question or the work it waits for.)
+                _ => Vec::new(),
+            };
+        }
+        self.withdraw()
+    }
+
+    /// The app started work after it agreed to end the session, work no
+    /// window of the act shows (Mail's approved reply, sent from its
+    /// main window): the agreement is withdrawn, and the session asks
+    /// again.
+    pub fn withdraw(&mut self) -> Vec<Do<T, R, P>> {
+        let Some(ending) = self.agreed.as_ref().map(|a| a.ending) else { return Vec::new() };
+        let mut said = self.unwatch();
+        said.push(Do::Answer(ending, SessionEndAnswer::Withdrew));
+        said
+    }
+
+    /// A window wasn't where its count found it as the act was about to
+    /// agree: the ones asked to watch stop, and the act counts again.
+    fn count_after_confirming(&mut self) -> Vec<Do<T, R, P>> {
+        let Some(on) = &mut self.on else { return Vec::new() };
+        let Stage::Confirming { at, .. } = std::mem::replace(&mut on.stage, Stage::Settling) else { return Vec::new() };
+        let mut said: Vec<Do<T, R, P>> = at.into_keys().map(|id| Do::Tell(id, ToWindow::Watch(None))).collect();
+        said.extend(self.count_again());
+        said
+    }
+
+    /// Window `id`'s answer to its watch of `turn`: `still` at the token
+    /// its count found, with no work under way. The app agrees once every
+    /// window of the act is; else it counts again.
+    pub fn watching(&mut self, turn: Turn, id: u64, still: bool) -> Vec<Do<T, R, P>> {
+        let Some(on) = self.current(turn) else { return Vec::new() };
+        let Stage::Confirming { waiting, .. } = &mut on.stage else { return Vec::new() };
+        if !still {
+            return self.count_after_confirming();
+        }
+        waiting.remove(&id);
+        if !waiting.is_empty() {
+            return Vec::new();
+        }
+        let Stage::Confirming { at, .. } = std::mem::replace(&mut on.stage, Stage::Settling) else { return Vec::new() };
+        self.agree(at)
+    }
+
+    /// Every window may end where `at` says: each is asked to watch from
+    /// there and to say whether it still is, before the app agrees.
+    fn confirm(&mut self, at: BTreeMap<u64, T>) -> Vec<Do<T, R, P>> {
+        if at.is_empty() {
+            return self.agree(at);
+        }
+        let Some(on) = &mut self.on else { return Vec::new() };
+        let turn = on.turn();
+        let said = at.iter().map(|(id, token)| Do::Tell(*id, ToWindow::Watch(Some((turn, token.clone()))))).collect();
+        on.stage = Stage::Confirming { waiting: at.keys().copied().collect(), at };
+        said
+    }
+
+    /// The session's act `serial` stopped (the person cancelled, another
+    /// program refused): nothing ends, and the act for it, if one is
+    /// under way, ends with its question put away as cancelled.
+    pub fn session_cancelled(&mut self, serial: u32) -> Vec<Do<T, R, P>> {
+        let mut said = Vec::new();
+        if self.agreed.as_ref().is_some_and(|a| a.ending.serial() == serial) {
+            said.extend(self.unwatch());
+        }
+        if let Some(on) = &mut self.on
+            && on.session.is_some_and(|e| e.serial() == serial)
+            && !on.refused
+        {
+            // (The session knows: nothing is answered.)
+            on.session = None;
+            said.extend(self.cancel());
+        }
+        said
+    }
+
+    /// The agreement forgotten, and its windows no longer watched.
+    fn unwatch(&mut self) -> Vec<Do<T, R, P>> {
+        let Some(agreed) = self.agreed.take() else { return Vec::new() };
+        agreed.at.into_keys().map(|id| Do::Tell(id, ToWindow::Watch(None))).collect()
+    }
+
+    /// The app agrees to end the session, with each window where `at`
+    /// says, each watching from there ([`Act::confirm`]).
+    fn agree(&mut self, at: BTreeMap<u64, T>) -> Vec<Do<T, R, P>> {
+        let Some(on) = self.on.take() else { return Vec::new() };
+        let Some(ending) = on.session else { return Vec::new() };
+        self.agreed = Some(Agreed { ending, at });
+        vec![Do::Ended, Do::Answer(ending, SessionEndAnswer::Agreed)]
     }
 
     /// The act, if `turn` is its own now.
@@ -272,6 +502,9 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
             return self.all_closed();
         }
         on.busy = on.docs.iter().filter(|id| counts[*id].finishing).copied().collect();
+        if on.session.is_some() {
+            return self.decide_session(counts);
+        }
         // Whether every window of the act is where the last count found
         // it: with `busy_aside`, a window whose own work was under way then
         // is left out, since it was never listed and what changes in it
@@ -317,6 +550,56 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
                 said
             }
         }
+    }
+
+    /// Every window has answered the count, for the session's end: the
+    /// app agrees when each window is as it may end (nothing unsaved and
+    /// nothing under way, its changes given up at the revision it is at,
+    /// or where the app agreed before), and else asks about the ones with
+    /// unsaved changes, once the work under way has gone through.
+    fn decide_session(&mut self, counts: BTreeMap<u64, Count<T, R>>) -> Vec<Do<T, R, P>> {
+        let agreed = self.agreed.as_ref().filter(|a| self.on.as_ref().and_then(|on| on.session) == Some(a.ending)).map(|a| &a.at);
+        let Some(on) = &mut self.on else { return Vec::new() };
+        // (Never one with work under way: Don’t Save given at the same
+        // revision before a Send was pressed doesn't cover the send.)
+        let ends = |id: &u64| {
+            let c = &counts[id];
+            !c.finishing && (!c.unsaved || on.dropped.get(id) == Some(&c.token) || agreed.and_then(|at| at.get(id)) == Some(&c.token))
+        };
+        if on.docs.iter().all(ends) {
+            let at = counts.into_iter().map(|(id, c)| (id, c.token)).collect();
+            return self.confirm(at);
+        }
+        // (Not where it agreed: what the person said Don’t Save for is
+        // asked again.)
+        let mut said = self.unwatch();
+        let Some(on) = &mut self.on else { return said };
+        let listed: Vec<u64> = on.docs.iter().filter(|id| counts[*id].unsaved && !counts[*id].finishing && on.dropped.get(*id) != Some(&counts[*id].token)).copied().collect();
+        on.shown = counts;
+        let (turn, leaving) = (on.turn(), on.leaving);
+        let ending = on.session;
+        let asking = !listed.is_empty() && !std::mem::replace(&mut on.said_asking, true);
+        match listed.as_slice() {
+            // (Only work under way: the act waits for it and counts
+            // again.)
+            [] => {
+                on.stage = Stage::Waiting { discard: BTreeSet::new() };
+                said.extend(on.busy.iter().map(|id| Do::Tell(*id, ToWindow::Waits(turn))));
+            }
+            [one] => {
+                on.stage = Stage::One { id: *one };
+                said.push(Do::Tell(*one, ToWindow::AskOne(turn, leaving)));
+            }
+            several => {
+                said.extend(several.iter().filter(|id| on.shown[*id].asking).map(|id| Do::Tell(*id, ToWindow::PutAway)));
+                let rows = several.iter().map(|id| (*id, on.shown[id].row.clone())).collect();
+                said.push(Do::Ask { turn, leaving, rows });
+            }
+        }
+        if let Some(ending) = ending.filter(|_| asking) {
+            said.push(Do::Answer(ending, SessionEndAnswer::Asking));
+        }
+        said
     }
 
     /// Asks each window of the act to close at the revision the last
@@ -397,6 +680,7 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
             return Vec::new();
         }
         match std::mem::replace(&mut on.stage, Stage::Settling) {
+            Stage::Waiting { .. } if on.session.is_some() => self.count_again(),
             Stage::Waiting { discard } => self.close_round(discard),
             stage => {
                 on.stage = stage;
@@ -479,6 +763,15 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
                 if waiting.is_empty() { self.closing_done() } else { Vec::new() }
             }
             Stage::One { id: one } if *one == id => self.count_again(),
+            Stage::Confirming { waiting, at } => {
+                waiting.remove(&id);
+                at.remove(&id);
+                if !waiting.is_empty() {
+                    return Vec::new();
+                }
+                let Stage::Confirming { at, .. } = std::mem::replace(&mut on.stage, Stage::Settling) else { return Vec::new() };
+                self.agree(at)
+            }
             // (Its row's report goes with it and says it was left; the
             // count after the question finds it gone.)
             Stage::One { .. } | Stage::Settling | Stage::Asked { .. } | Stage::Waiting { .. } => Vec::new(),
@@ -487,18 +780,29 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
 
     /// Every document of the act has closed.
     fn all_closed(&mut self) -> Vec<Do<T, R, P>> {
+        if self.on.as_ref().is_some_and(|on| on.session.is_some()) {
+            return self.agree(BTreeMap::new());
+        }
         match self.on.take() {
             Some(on) => vec![Do::Closed(on.others)],
             None => Vec::new(),
         }
     }
 
-    /// The act ends with what is open left open.
+    /// The act ends with what is open left open (for the session's end:
+    /// the app refuses).
     fn end(&mut self) -> Vec<Do<T, R, P>> {
+        // (Windows asked to watch as the app was about to agree stop.)
+        let mut said: Vec<Do<T, R, P>> = match self.on.as_ref().map(|on| &on.stage) {
+            Some(Stage::Confirming { at, .. }) => at.keys().map(|id| Do::Tell(*id, ToWindow::Watch(None))).collect(),
+            _ => Vec::new(),
+        };
         match self.on.take() {
-            Some(_) => vec![Do::Ended],
-            None => Vec::new(),
+            Some(On { session: Some(ending), refused: false, .. }) => said.extend([Do::Ended, Do::Answer(ending, SessionEndAnswer::Refused)]),
+            Some(_) => said.push(Do::Ended),
+            None => {}
         }
+        said
     }
 
     /// What the one document's own question came to.
@@ -510,7 +814,13 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
         match word {
             OneWord::Saved | OneWord::Changed => self.count_again(),
             OneWord::DontSave => {
-                on.discard = Some(BTreeSet::from([id]));
+                if on.session.is_some() {
+                    if let Some(c) = on.shown.get(&id) {
+                        on.dropped.insert(id, c.token.clone());
+                    }
+                } else {
+                    on.discard = Some(BTreeSet::from([id]));
+                }
                 self.count_again()
             }
             OneWord::Ended => self.end(),
@@ -565,11 +875,25 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
                 }
                 match answer {
                     SaveAllAnswer::Cancelled | SaveAllAnswer::Stopped { .. } => said.extend(self.end()),
-                    // (Its report is up: the act is its until it is read.)
-                    SaveAllAnswer::Failed { .. } => {}
+                    // (Its report is up: the act is its until it is read.
+                    // The session's end is refused at once: the report
+                    // says it is still on.)
+                    SaveAllAnswer::Failed { .. } => {
+                        if let Some(ending) = on.session
+                            && !on.refused
+                        {
+                            on.refused = true;
+                            said.push(Do::Answer(ending, SessionEndAnswer::Refused));
+                        }
+                    }
                     SaveAllAnswer::DontSave => {
                         if let Stage::Asked { plans, .. } = &on.stage {
-                            on.discard = Some(plans.keys().copied().collect());
+                            if on.session.is_some() {
+                                let dropped: Vec<(u64, T)> = plans.keys().filter_map(|id| Some((*id, on.shown.get(id)?.token.clone()))).collect();
+                                on.dropped.extend(dropped);
+                            } else {
+                                on.discard = Some(plans.keys().copied().collect());
+                            }
                         }
                         said.extend(self.count_again());
                     }

@@ -272,6 +272,18 @@ pub mod hint {
     /// sender can't vouch for (Screenshot told of one it didn't save
     /// itself), which no drag offers as itself.
     pub const SHOWN_ONLY: &str = "x-olo-shown-only";
+    /// It has no close box, and nobody can put it away (`b`): what is
+    /// under way and must be answered by its buttons (the session's
+    /// notice as it ends, whose Cancel is the way out). Taken only with
+    /// `transient`, and only while its sender is on the bus: it goes
+    /// with its sender, so nothing can leave one up for good.
+    pub const NO_CLOSE: &str = "x-olo-no-close";
+    /// Its actions are its answer (`b`): each shown as a button of the
+    /// ordinary size, one above another where they don't fit side by
+    /// side, and none left to its menu alone (the session's notice as
+    /// it ends, its Quit and its Cancel). Three at most stand one above
+    /// another; a note with more lays them out as any other.
+    pub const ANSWERS: &str = "x-olo-answers";
 }
 
 /// The action of a Browser download notice that shows the saved file in
@@ -454,6 +466,9 @@ pub struct NoteLook {
     /// ([`hint::SHOWN_ONLY`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shown_only: bool,
+    /// Its actions are its answer, each a button ([`hint::ANSWERS`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub answers: bool,
 }
 
 impl NoteLook {

@@ -505,6 +505,23 @@ pub fn on_close_all_requested(app: &mut AppCx, f: impl FnMut(&mut AppCx, Vec<Win
     app.looper.set_state(CloseAllHandler(std::rc::Rc::new(std::cell::RefCell::new(f))));
 }
 
+/// Who answers the session's end, on the app's looper.
+struct SessionEndHandler(std::rc::Rc<std::cell::RefCell<dyn FnMut(&mut AppCx, crate::SessionEndEvent)>>);
+
+/// Has `f` run on the app's looper when Log Out, Restart or Shut Down
+/// asks the program before the session ends, and when that act stops.
+/// `f` answers [`crate::SessionEndEvent::Ending`] with the act's
+/// [`crate::SessionEnding`]: `asking` while it shows the person a
+/// question, then `agree` or `refuse`. It keeps every window open either
+/// way: once every program agrees, the session ends them all.
+///
+/// Without `f`, the program agrees at once. A program that takes 10
+/// seconds to answer is named on the session's notice as not answering,
+/// with a button that ends it.
+pub fn on_session_ending(app: &mut AppCx, f: impl FnMut(&mut AppCx, crate::SessionEndEvent) + 'static) {
+    app.looper.set_state(SessionEndHandler(std::rc::Rc::new(std::cell::RefCell::new(f))));
+}
+
 /// Asks each of the program's windows in `ids` to close as its tab's
 /// close box does: its own view is asked first (`View::close_requested`),
 /// and one that says no stays open. Deskbar's Close All does this when the
@@ -817,6 +834,12 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
     let handle = looper.handle();
     display.set_events(Some(Messenger::new(handle, |_looper, event: DisplayEvent| match event {
         DisplayEvent::CompositorLost => {
+            // (Every program agreed to end the session, and app_server
+            // said so before it went: nothing to reconnect to.)
+            if crate::session_ended() {
+                tracing::info!("the session has ended: ending with it");
+                return quit();
+            }
             let lost = LOST.lock().unwrap_or_else(|e| e.into_inner()).clone();
             match lost {
                 Some(lost) => lost(),
@@ -848,6 +871,15 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
             match handler {
                 Some(handler) => (handler.borrow_mut())(&mut AppCx { looper: _looper }, ids),
                 None => request_close_windows(&ids),
+            }
+        }
+        DisplayEvent::SessionEnd(event) => {
+            let handler = _looper.state::<SessionEndHandler>().map(|h| h.0.clone());
+            match (handler, event) {
+                (Some(handler), event) => (handler.borrow_mut())(&mut AppCx { looper: _looper }, event),
+                // (A program with nothing of its own to ask agrees at once.)
+                (None, crate::SessionEndEvent::Ending { serial, why }) => crate::SessionEnding::new(serial, why).agree(),
+                (None, crate::SessionEndEvent::Cancelled { .. }) => {}
             }
         }
     })));

@@ -35900,6 +35900,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 आगे बढ़ने से पहले “{}” में किए बदलाव सहेजें?
 
+Save changes to “{}” before logging out?
+लॉगआउट करने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before restarting?
+रीस्टार्ट करने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before shutting down?
+शट डाउन करने से पहले “{}” में किए बदलाव सहेजें?
+
 Your changes will be lost if you don’t save them.
 यदि आप नहीं सहेजते हैं, तो आपके बदलाव खो जाएँगे।
 
@@ -35926,6 +35935,42 @@ other: बाहर निकलने से पहले {n} संदेश�
 Save {n} messages as drafts before closing?
 one: बंद करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
 other: बंद करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save changes to {n} documents before logging out?
+one: लॉगआउट करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: लॉगआउट करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} documents before restarting?
+one: रीस्टार्ट करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: रीस्टार्ट करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} documents before shutting down?
+one: शट डाउन करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: शट डाउन करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} files before logging out?
+one: लॉगआउट करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: लॉगआउट करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save changes to {n} files before restarting?
+one: रीस्टार्ट करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: रीस्टार्ट करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save changes to {n} files before shutting down?
+one: शट डाउन करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: शट डाउन करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save {n} messages as drafts before logging out?
+one: लॉगआउट करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: लॉगआउट करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save {n} messages as drafts before restarting?
+one: रीस्टार्ट करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: रीस्टार्ट करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save {n} messages as drafts before shutting down?
+one: शट डाउन करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: शट डाउन करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
 
 Messages you don’t save will be lost.
 जो संदेश आप नहीं सहेजेंगे, वे खो जाएँगे।
@@ -35976,6 +36021,15 @@ other: बाकी {n} संदेश ड्राफ़्ट के रू�
 
 {} is still open, and nothing was closed.
 {} अब भी खुला है और कुछ भी बंद नहीं किया गया।
+
+You’re still logged in, and nothing was closed.
+आप अब भी लॉग इन हैं और कुछ भी बंद नहीं किया गया।
+
+The computer didn’t restart, and nothing was closed.
+कंप्यूटर रीस्टार्ट नहीं हुआ और कुछ भी बंद नहीं किया गया।
+
+The computer didn’t shut down, and nothing was closed.
+कंप्यूटर शट डाउन नहीं हुआ और कुछ भी बंद नहीं किया गया।
 
 Saved
 सहेजा गया
@@ -36046,6 +36100,42 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 जब आप “सभी सहेजें” चुनते हैं, तो कभी न सहेजे गए दस्तावेज़ इस फ़ोल्डर में जाते हैं, और नए दस्तावेज़ों के लिए सहेजें पैनल यहीं खुलता है।
+
+Logging out…
+लॉगआउट हो रहा है…
+
+Shutting down…
+शट डाउन हो रहा है…
+
+Waiting for your answer in {}.
+{} में आपके जवाब की प्रतीक्षा है।
+
+Waiting for your answer in {0}. {1} is next.
+{0} में आपके जवाब की प्रतीक्षा है। इसके बाद {1}।
+
+Cancel Log Out
+लॉगआउट रद्द करें
+
+Cancel Restart
+रीस्टार्ट रद्द करें
+
+Cancel Shut Down
+शट डाउन रद्द करें
+
+{} isn’t answering.
+{} जवाब नहीं दे रहा है।
+
+Log out cancelled
+लॉगआउट रद्द हुआ
+
+Restart cancelled
+रीस्टार्ट रद्द हुआ
+
+Shut down cancelled
+शट डाउन रद्द हुआ
+
+{} stopped before it answered.
+{} जवाब देने से पहले बंद हो गया।
 
 Accent Colour
 प्रमुख रंग

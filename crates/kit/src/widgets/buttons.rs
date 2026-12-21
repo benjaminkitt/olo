@@ -82,6 +82,8 @@ pub struct Button {
     beside: Option<f32>,
     /// The widest it may be (`Button::max_width`).
     max_width: Option<f32>,
+    /// Cut, its last word kept (`Button::cut_before_last_word`).
+    keep_last_word: bool,
     on_click: Option<Handler>,
 }
 
@@ -134,6 +136,7 @@ impl Button {
             agent_value: None,
             beside: None,
             max_width: None,
+            keep_last_word: false,
             on_click: None,
         }
     }
@@ -144,6 +147,16 @@ impl Button {
     /// of an agent's pin), where a button as wide as its label would run out of it.
     pub fn max_width(mut self, w: f32) -> Self {
         self.max_width = Some(w);
+        self
+    }
+
+    /// Cut to its `max_width`, its label keeps its last word after the
+    /// "…" ("Activity Mon… beenden"), where it has a space and that word
+    /// takes at most half the room (`style::fit_last_word_with`); else it
+    /// is cut at its end. For a label whose last word is what it does,
+    /// such as a German or Russian "Quit APP".
+    pub fn cut_before_last_word(mut self) -> Self {
+        self.keep_last_word = true;
         self
     }
 
@@ -321,7 +334,7 @@ impl IntoElement for Button {
         let w = self.max_width.map_or(natural, |most| natural.min(((most / 2.0).floor() * 2.0).max(2.0 * pad + 12.0)));
         let cut = w < natural && !self.menu;
         let h = self.height.unwrap_or(if self.small { SMALL_BUTTON_HEIGHT } else { m::CONTROL_HEIGHT });
-        let (label, default, pushed, working, menu, beside) = (self.label.clone(), self.default, self.pushed.unwrap_or(false), self.working, self.menu, self.beside);
+        let (label, default, pushed, working, menu, beside, keep_last_word) = (self.label.clone(), self.default, self.pushed.unwrap_or(false), self.working, self.menu, self.beside, self.keep_last_word);
         let mark = self.mark.clone();
         let mut c = control(self.id.clone(), w, h, move |g, r, s| {
             // (The box moved by the difference between two baselines on the pixels: whole
@@ -342,7 +355,7 @@ impl IntoElement for Button {
                     // opened is open: `menu::menu_button_clicked`.)
                     let held = menu && g.node_state::<MenuHeld>().0.get();
                     // (Cut, its label is fitted to the room inside its insets.)
-                    let room = cut.then(|| r.size.width - px(2.0 * pad));
+                    let room = cut.then(|| Room { width: r.size.width - px(2.0 * pad), keep_last_word });
                     paint_button(g, r, ControlState { pressed: s.pressed || held, ..s }, &label, default, pushed, font_size, menu, room, mark.as_ref());
                 }
             }
@@ -1070,10 +1083,18 @@ pub(super) fn disabled_face(g: &mut Painter, r: Bounds<Pixels>, p: &olo_theme::P
     style::vline(g, inner.left(), inner.top(), inner.bottom(), lit);
 }
 
+/// The room a cut label is fitted to (`Button::max_width`), and whether
+/// it keeps its last word (`Button::cut_before_last_word`).
+#[derive(Clone, Copy)]
+struct Room {
+    width: Pixels,
+    keep_last_word: bool,
+}
+
 /// A button's face and its label (`room`: cut with "…" to that width, where it is held to
 /// less than its label needs, `Button::max_width`).
 #[allow(clippy::too_many_arguments)]
-fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str, default: bool, pushed: bool, font_size: f32, menu: bool, room: Option<Pixels>, mark: Option<&ButtonMark>) {
+fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str, default: bool, pushed: bool, font_size: f32, menu: bool, room: Option<Room>, mark: Option<&ButtonMark>) {
     let p = theme::palette();
     let bg = p.panel_background;
     // (Dimmed in a dark look: its face, groove and bevel as faded as a
@@ -1144,7 +1165,8 @@ fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str
     // on the pixels there, went a hair past it.)
     let lift = if font_size < style::PLAIN_SIZE { small_lift(g, c.y, font_size) } else { px(0.0) };
     let text = match room {
-        Some(room) if !menu => style::label_fit(g, label_x + off, c.y - lift + off, style::Align::Center, label.to_string(), font_size, style::ui_font(weight), color, room),
+        Some(Room { width, keep_last_word: true }) if !menu => style::label_fit_last_word(g, label_x + off, c.y - lift + off, style::Align::Center, label.to_string(), font_size, style::ui_font(weight), color, width),
+        Some(Room { width, .. }) if !menu => style::label_fit(g, label_x + off, c.y - lift + off, style::Align::Center, label.to_string(), font_size, style::ui_font(weight), color, width),
         _ => style::label(g, label_x + off, c.y - lift + off, style::Align::Center, label.to_string(), font_size, style::ui_font(weight), color),
     };
     if menu {

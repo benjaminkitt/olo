@@ -56,6 +56,40 @@ pub(crate) enum DisplayEvent {
     /// Deskbar's Close All asked to close these windows of the program's
     /// as one act (`on_close_all_requested`).
     CloseAll(Vec<WindowId>),
+    /// The session is about to end, or no longer is
+    /// (`on_session_ending`).
+    SessionEnd(crate::SessionEndEvent),
+}
+
+/// Who hears what happens to the program as a whole (`set_events`), and
+/// what of the session's end came before anyone did, kept for the first
+/// who does. Before, an `ending` that came as a program started (its
+/// turn come while it connected) was dropped, and the person waited out
+/// the program's whole wait for an answer it never gave.
+pub(crate) struct Events<T> {
+    to: Option<T>,
+    held: Vec<crate::SessionEndEvent>,
+}
+
+impl<T> Events<T> {
+    fn tell(&mut self, event: DisplayEvent, send: impl Fn(&T, DisplayEvent)) {
+        match (&self.to, event) {
+            (Some(to), event) => send(to, event),
+            (None, DisplayEvent::SessionEnd(event)) => self.held.push(event),
+            // (Nobody yet: what the program reads as it starts covers the
+            // rest.)
+            (None, _) => {}
+        }
+    }
+
+    fn set(&mut self, to: Option<T>, send: impl Fn(&T, DisplayEvent)) {
+        self.to = to;
+        if let Some(to) = &self.to {
+            for event in self.held.drain(..) {
+                send(to, DisplayEvent::SessionEnd(event));
+            }
+        }
+    }
 }
 
 pub(crate) enum Client {
@@ -304,7 +338,7 @@ pub(crate) struct Display {
     /// service with no display).
     pub(crate) headless: bool,
     next_window: AtomicU64,
-    events: Mutex<Option<Messenger<DisplayEvent>>>,
+    events: Mutex<Events<Messenger<DisplayEvent>>>,
     /// Every display's bounds, as last heard.
     displays: Mutex<Vec<(Option<String>, crate::Bounds<crate::Pixels>, u64)>>,
     gone: AtomicBool,
@@ -407,7 +441,7 @@ impl Display {
                     Client::Headless(c) => c.take_commands(receiver, run),
                 }
                 let text_system = Arc::new(TextSystem::new(client.with_common(|common| common.text_system.clone())));
-                client.with_common(|common| {
+                let early = client.with_common(|common| {
                     common.callbacks.displays_changed = Some(Box::new(|| {
                         // (Looked at once this turn is over: told of inside a Wayland roundtrip.)
                         display().post(|on| {
@@ -428,12 +462,18 @@ impl Display {
                     #[cfg(target_os = "linux")]
                     {
                         common.callbacks.close_group = Some(Box::new(|ids| display().tell(DisplayEvent::CloseAll(ids))));
+                        common.callbacks.session_end = Some(Box::new(|event| display().tell(DisplayEvent::SessionEnd(event))));
+                        // (What came while the client connected, for
+                        // whoever listens first.)
+                        std::mem::take(&mut common.callbacks.session_end_early)
                     }
+                    #[cfg(not(target_os = "linux"))]
+                    Vec::new()
                 });
                 // (The displays there are as it starts, with it: whoever asks
                 // first, a screen saver covering each, gets them all.)
                 let displays: Vec<(Option<String>, crate::Bounds<crate::Pixels>, u64)> = client.displays().iter().map(|d| (d.name(), d.bounds(), d.arrival())).collect();
-                let _ = ready_tx.send((commands, text_system, headless, displays));
+                let _ = ready_tx.send((commands, text_system, headless, displays, early));
                 let client = Rc::new(client);
                 ON_DISPLAY.with(|d| *d.borrow_mut() = Some(OnDisplay { client: client.clone(), stages: HashMap::new(), follows: HashMap::new(), owned_by: HashMap::new() }));
                 client.run();
@@ -454,8 +494,9 @@ impl Display {
                 }
             })
             .expect("no thread for the display");
-        let (commands, text_system, headless, displays) = ready_rx.recv().expect("the display thread ended as it began");
-        Display { commands, text_system, headless, next_window: AtomicU64::new(1), events: Mutex::new(None), displays: Mutex::new(displays), gone: AtomicBool::new(false) }
+        let (commands, text_system, headless, displays, held) = ready_rx.recv().expect("the display thread ended as it began");
+        let events = Mutex::new(Events { to: None, held });
+        Display { commands, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays), gone: AtomicBool::new(false) }
     }
 
     /// Waits for the display thread to end (asked to stop), `most` at
@@ -525,15 +566,18 @@ impl Display {
         WindowId(self.next_window.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Who hears what happens to the program as a whole.
+    /// Who hears what happens to the program as a whole: told at once
+    /// what of the session's end came before.
     pub(crate) fn set_events(&self, to: Option<Messenger<DisplayEvent>>) {
-        *self.events.lock().unwrap_or_else(|e| e.into_inner()) = to;
+        self.events.lock().unwrap_or_else(|e| e.into_inner()).set(to, |to, event| {
+            to.send(event);
+        });
     }
 
     fn tell(&self, event: DisplayEvent) {
-        if let Some(to) = self.events.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        self.events.lock().unwrap_or_else(|e| e.into_inner()).tell(event, |to, event| {
             to.send(event);
-        }
+        });
     }
 
     /// Asks app_server to lock the session; what happens to the lock is
@@ -566,5 +610,29 @@ impl Display {
     /// Sends a command whose caller needs to know if the display has gone.
     pub(crate) fn try_post(&self, f: impl FnOnce(&mut OnDisplay) + Send + 'static) -> bool {
         self.commands.send(Box::new(f)).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::{SessionEnd, SessionEndEvent};
+
+    /// Log Out's question, come before the program listened, reaches it
+    /// once it does, with the cancel after it, in order.
+    #[test]
+    fn the_session_ending_before_the_program_listens_is_kept_for_it() {
+        let mut events: Events<RefCell<Vec<DisplayEvent>>> = Events { to: None, held: Vec::new() };
+        let send = |to: &RefCell<Vec<DisplayEvent>>, event| to.borrow_mut().push(event);
+        events.tell(DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }), send);
+        events.tell(DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 }), send);
+        events.set(Some(RefCell::new(Vec::new())), send);
+        let told = events.to.as_ref().unwrap().borrow();
+        assert!(
+            matches!(told.as_slice(), [DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }), DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 })]),
+            "the program heard {told:?}"
+        );
     }
 }

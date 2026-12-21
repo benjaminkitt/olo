@@ -317,7 +317,21 @@ olo_kit::run("olo.myapp", |app| {            // the main thread: the app's loope
   app can ask one question about unsaved work and keep all of them when
   the person cancels. Without it, each window is asked as its close box
   asks it (`request_close_windows`). A close of one window never comes
-  there.
+  there. `on_session_ending(app, f)` hands `f` Log Out's, Restart's and
+  Shut Down's turn (`SessionEndEvent::Ending`): `f` answers with
+  `SessionEnding::asking` while it shows a question, then `agree` or
+  `refuse`, and closes nothing either way (the session ends every
+  program once all agree). `SessionEndEvent::Cancelled` says the act
+  stopped. Without `f` the program agrees at once. An app with
+  documents gives the turn to its `save_all::Act`
+  (`Act::start_session`), which asks as Quit does and watches each
+  window after agreeing (`ToWindow::Watch`; a change, or a save or an
+  export started, is `Act::changed`, which withdraws). Work the app
+  starts after agreeing that no window of the act shows (Mail's
+  approved reply) calls `Act::withdraw`, and `Act::is_session` says
+  whether the session's end is still being counted or asked about. A
+  save that fails refuses at once, and its report stays up until the
+  person closes it.
 - `open_window(options, build)` opens a window on **a looper of its
   own**: `build` runs there and makes its view. It returns a
   `WindowHandle<V>`, which any thread can use: `update(|v, cx| ..)`,

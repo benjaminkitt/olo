@@ -35897,6 +35897,15 @@ Wijzigingen in ‘{}’ opslaan voordat u terugkeert naar de opgeslagen versie?
 Save changes to “{}” before moving on?
 Wijzigingen in ‘{}’ opslaan voordat u verdergaat?
 
+Save changes to “{}” before logging out?
+Wijzigingen in ‘{}’ opslaan voordat u zich afmeldt?
+
+Save changes to “{}” before restarting?
+Wijzigingen in ‘{}’ opslaan voordat u herstart?
+
+Save changes to “{}” before shutting down?
+Wijzigingen in ‘{}’ opslaan voordat u uitschakelt?
+
 Your changes will be lost if you don’t save them.
 Uw wijzigingen gaan verloren als u ze niet opslaat.
 
@@ -35923,6 +35932,42 @@ other: {n} berichten als concept opslaan voordat u afsluit?
 Save {n} messages as drafts before closing?
 one: {n} bericht als concept opslaan voordat u sluit?
 other: {n} berichten als concept opslaan voordat u sluit?
+
+Save changes to {n} documents before logging out?
+one: Wijzigingen in {n} document opslaan voordat u zich afmeldt?
+other: Wijzigingen in {n} documenten opslaan voordat u zich afmeldt?
+
+Save changes to {n} documents before restarting?
+one: Wijzigingen in {n} document opslaan voordat u herstart?
+other: Wijzigingen in {n} documenten opslaan voordat u herstart?
+
+Save changes to {n} documents before shutting down?
+one: Wijzigingen in {n} document opslaan voordat u uitschakelt?
+other: Wijzigingen in {n} documenten opslaan voordat u uitschakelt?
+
+Save changes to {n} files before logging out?
+one: Wijzigingen in {n} bestand opslaan voordat u zich afmeldt?
+other: Wijzigingen in {n} bestanden opslaan voordat u zich afmeldt?
+
+Save changes to {n} files before restarting?
+one: Wijzigingen in {n} bestand opslaan voordat u herstart?
+other: Wijzigingen in {n} bestanden opslaan voordat u herstart?
+
+Save changes to {n} files before shutting down?
+one: Wijzigingen in {n} bestand opslaan voordat u uitschakelt?
+other: Wijzigingen in {n} bestanden opslaan voordat u uitschakelt?
+
+Save {n} messages as drafts before logging out?
+one: {n} bericht als concept opslaan voordat u zich afmeldt?
+other: {n} berichten als concept opslaan voordat u zich afmeldt?
+
+Save {n} messages as drafts before restarting?
+one: {n} bericht als concept opslaan voordat u herstart?
+other: {n} berichten als concept opslaan voordat u herstart?
+
+Save {n} messages as drafts before shutting down?
+one: {n} bericht als concept opslaan voordat u uitschakelt?
+other: {n} berichten als concept opslaan voordat u uitschakelt?
 
 Messages you don’t save will be lost.
 Berichten die u niet opslaat, gaan verloren.
@@ -35973,6 +36018,15 @@ other: De andere {n} berichten zijn als concept opgeslagen.
 
 {} is still open, and nothing was closed.
 {} is nog geopend en er is niets gesloten.
+
+You’re still logged in, and nothing was closed.
+U bent nog aangemeld en er is niets gesloten.
+
+The computer didn’t restart, and nothing was closed.
+De computer is niet herstart en er is niets gesloten.
+
+The computer didn’t shut down, and nothing was closed.
+De computer is niet uitgeschakeld en er is niets gesloten.
 
 Saved
 Opgeslagen
@@ -36043,6 +36097,42 @@ De map ‘{0}’ is niet gevonden. Nieuwe documenten gaan naar {1} totdat die ma
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Wanneer u ‘Alles opslaan’ kiest, gaan documenten die nog nooit zijn opgeslagen naar deze map en opent het venster Opslaan hier voor nieuwe documenten.
+
+Logging out…
+Afmelden…
+
+Shutting down…
+Uitschakelen…
+
+Waiting for your answer in {}.
+Wacht op uw antwoord in {}.
+
+Waiting for your answer in {0}. {1} is next.
+Wacht op uw antwoord in {0}. Daarna volgt {1}.
+
+Cancel Log Out
+Afmelden annuleren
+
+Cancel Restart
+Herstarten annuleren
+
+Cancel Shut Down
+Uitschakelen annuleren
+
+{} isn’t answering.
+{} reageert niet.
+
+Log out cancelled
+Afmelden geannuleerd
+
+Restart cancelled
+Herstarten geannuleerd
+
+Shut down cancelled
+Uitschakelen geannuleerd
+
+{} stopped before it answered.
+{} is gestopt voordat het antwoordde.
 
 Accent Colour
 Accentkleur

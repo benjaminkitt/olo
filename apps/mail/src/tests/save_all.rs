@@ -331,6 +331,40 @@ fn a_send_or_save_under_way_is_waited_for() {
     }
 }
 
+/// Send or Save Draft pressed in a composer after Log Out's Don’t Save
+/// withdraws Mail's agreement as it is pressed (`send`, `save-draft`):
+/// the composer's window is held until Mail answers, so it can't draw
+/// first. Before, the withdrawal waited for the composer's next draw,
+/// and a send that failed before then left the agreement standing.
+#[test]
+fn a_composer_sent_or_saved_after_dont_save_withdraws_at_once() {
+    use olo_kit::SessionEndAnswer::{Agreed, Asking, Withdrew};
+    let Some(case) = own_mail("a_composer_sent_or_saved_after_dont_save_withdraws_at_once", &["send", "save-draft"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let questions = crate::save_all::tests_seam::hear();
+    let answers = crate::save_all::tests_seam::hear_answers();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let w = &window;
+    two_composers(w);
+    let all = composers(w);
+    assert_eq!(all.len(), 2);
+    ask(w, |v, cx| v.session_event(olo_kit::SessionEndEvent::Ending { serial: 3, why: olo_kit::SessionEnd::LogOut }, cx));
+    let question = questions.recv_timeout(HANG_GUARD).expect("Mail asked no question");
+    assert!(shows(&question, "Save 2 messages as drafts before logging out?"), "{:?}", shown(&question));
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Asking));
+    press(&question, "Don’t Save");
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed), "Mail didn't agree after Don’t Save");
+    let command = if case == "send" { "send" } else { "save-draft" };
+    let (tx, rx) = mpsc::channel();
+    all[0].update(move |c, cx| {
+        assert!(olo_kit::View::command(c, command, cx), "the composer took no {command}");
+        let _ = tx.send(answers.recv_timeout(HANG_GUARD));
+    });
+    // (Sent within its hang guard, or the closure dropped unrun.)
+    let answer = rx.recv().expect("the composer stopped answering");
+    assert_eq!(answer, Ok(Withdrew), "{command} after Don’t Save left Mail's agreement standing until the composer drew");
+}
+
 /// Quit while Close All's question is up brings that question forward
 /// and does nothing more: Mail isn't left quitting once Close All is
 /// done. Before, Mail stayed marked as quitting with its window open,
@@ -442,4 +476,143 @@ fn a_failed_reply_gives_up_the_act_and_its_question() {
     let again = questions.recv_timeout(HANG_GUARD).expect("the next Quit asked nothing");
     assert!(shows(&again, "Save 2 messages as drafts before quitting?"), "{:?}", shown(&again));
     press(&again, "Cancel");
+}
+
+/// A conversation from an account set up here, and an assistant's reply
+/// to it waiting on its card (number 7).
+fn with_reply(window: &WindowHandle<Mail>) {
+    // (After Mail's first read of its store, which would put its own
+    // conversations in place of these.)
+    olo_kit::lint::until_drawn(window, "Mail's first read of its store", |v, _| !v.loading);
+    ask(window, |v, _| {
+        let account = Account { provider: Provider::Imap, address: "kim@example.invalid".into() };
+        let reach = "mail.example.invalid:993:Tls:kim:0000000000000001";
+        let folder = olo_mail::Folder { name: "INBOX".into(), validity: 1, role: Role::Inbox, ..Default::default() };
+        let letter = olo_mail::Summary { uid: 1, id: "garden@example.invalid".into(), subject: "Garden".into(), ..Default::default() };
+        let kept = olo_mail::store::Kept { account, folders: vec![(folder, vec![letter])], reach: Some(reach.into()) };
+        v.loading = false;
+        v.book = Arc::new(Book::new(vec![kept], &[], now()));
+        v.accounts = vec![v.book.accounts[0].account.clone()];
+        v.reaches.insert(v.accounts[0].id(), Some(reach.into()));
+        let r = assistant::Replying {
+            text: "Thursday suits me.".into(),
+            all: false,
+            letter: v.book.letters[0].key.clone(),
+            account: v.accounts[0].id(),
+            folder: "INBOX".into(),
+            validity: 1,
+            uid: 1,
+            to: Vec::new(),
+            cc: Vec::new(),
+            subject: "Re: Garden".into(),
+            from_named: "kim@example.invalid".into(),
+            reach: Some(reach.into()),
+        };
+        let card = assistant::Proposal {
+            id: 7,
+            thread: v.book.threads[0].key.clone(),
+            origin: assistant::origin(&v.book, 0),
+            kind: assistant::Kind::Reply(Box::new(r)),
+            state: assistant::State::Waiting,
+            about: String::new(),
+            said: String::new(),
+            retry: false,
+            undo: None,
+        };
+        v.turns.push(assistant::Turn { proposals: vec![card], ..Default::default() });
+    });
+}
+
+/// Log Out while an approved reply is being sent: Mail answers nothing
+/// until the reply has gone, and then agrees as it is told the reply went
+/// (`sent`); a reply that fails refuses (`failed`), also while a
+/// composer's question is up (`failed-asking`). A composer opened while
+/// Mail waits to agree is asked about (`composer-opened`), and a reply
+/// approved after Mail agreed withdraws the agreement, and its failure
+/// before Mail is asked again refuses (`approved-after-agreeing`), as
+/// it does when a composer withdrew it first (`composer-then-reply`).
+/// Before, Mail agreed at once and the session ended part way through
+/// the send; then the reply's end came before its worker let go and Mail
+/// never agreed; a failure with the question up was agreed past; the
+/// composer and the reply approved late were never asked about; and a
+/// reply that failed between Mail's turns was forgotten, Mail agreeing
+/// when asked again, and only a reply's own withdrawal was remembered.
+#[test]
+fn log_out_waits_for_a_reply_being_sent() {
+    use olo_kit::SessionEndAnswer::{Agreed, Asking, Refused, Withdrew};
+    let Some(case) = own_mail("log_out_waits_for_a_reply_being_sent", &["sent", "failed", "failed-asking", "composer-opened", "approved-after-agreeing", "composer-then-reply"]) else { return };
+    let answers = crate::save_all::tests_seam::hear_answers();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let w = &window;
+    with_reply(w);
+    let log_out = |w: &WindowHandle<Mail>| ask(w, |v, cx| v.session_event(olo_kit::SessionEndEvent::Ending { serial: 3, why: olo_kit::SessionEnd::LogOut }, cx));
+    let composer = |w: &WindowHandle<Mail>| {
+        ask(w, |v, cx| {
+            let mut opening = composer::Opening::new(&v.accounts, 0, "crew@example.org");
+            opening.subject = "Harbour plans".into();
+            opening.text = "Meet at the pier at nine.".into();
+            opening.unsaved = Some(String::new());
+            v.open_composer(opening, cx);
+        })
+    };
+    let reply = crate::save_all::tests_seam::hold_reply();
+    if case == "composer-then-reply" {
+        log_out(w);
+        assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed), "Mail didn't agree with nothing to wait for");
+        // A blank composer opened withdraws the agreement; the reply
+        // approved after it has nothing more to withdraw, and fails.
+        ask(w, |v, cx| v.open_composer(composer::Opening::new(&v.accounts, 0, ""), cx));
+        assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Withdrew), "a composer opened after Mail agreed left the agreement standing");
+        ask(w, |v, cx| v.approve(7, cx));
+        reply.started.recv_timeout(HANG_GUARD).expect("the reply was never sent");
+        reply.result.send(Err("the server said no".to_owned())).unwrap();
+        reply.told.recv_timeout(HANG_GUARD).expect("the reply's worker never told Mail");
+        ask(w, |_, _| ());
+        assert!(answers.try_recv().is_err(), "Mail answered an act that wasn't asking it");
+        log_out(w);
+        assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Refused), "Mail agreed to log out though a reply approved after it withdrew failed");
+        drop(reply.end);
+        return;
+    }
+    if case == "approved-after-agreeing" {
+        log_out(w);
+        assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed), "Mail didn't agree with nothing to wait for");
+        ask(w, |v, cx| v.approve(7, cx));
+        assert_eq!(answers.try_recv(), Ok(Withdrew), "a reply approved after Mail agreed left the agreement standing");
+        // It fails before Log Out asks Mail again: asked, Mail refuses.
+        reply.started.recv_timeout(HANG_GUARD).expect("the reply was never sent");
+        reply.result.send(Err("the server said no".to_owned())).unwrap();
+        reply.told.recv_timeout(HANG_GUARD).expect("the reply's worker never told Mail");
+        ask(w, |_, _| ());
+        assert!(answers.try_recv().is_err(), "Mail answered an act that wasn't asking it");
+        log_out(w);
+        assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Refused), "Mail agreed to log out though the reply it withdrew for failed");
+        drop(reply.end);
+        return;
+    }
+    ask(w, |v, cx| v.approve(7, cx));
+    reply.started.recv_timeout(HANG_GUARD).expect("the reply was never sent");
+    if case == "failed-asking" {
+        composer(w);
+    }
+    log_out(w);
+    if case == "failed-asking" {
+        assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Asking), "the composer's question never came");
+    }
+    // (Anything Mail answered by now came before the reply's end.)
+    ask(w, |_, _| ());
+    assert!(answers.try_recv().is_err(), "Mail answered while its reply was being sent");
+    if case == "composer-opened" {
+        composer(w);
+        assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Asking), "a composer opened while Mail waited to agree was never asked about");
+        return;
+    }
+    let (result, answer) = if case == "sent" { (Ok("Sent".to_owned()), Agreed) } else { (Err("the server said no".to_owned()), Refused) };
+    reply.result.send(result).unwrap();
+    // (Mail told, and the worker still there.)
+    reply.told.recv_timeout(HANG_GUARD).expect("the reply's worker never told Mail");
+    ask(w, |_, _| ());
+    assert_eq!(answers.try_recv(), Ok(answer), "Mail didn't answer as the reply's end was told");
+    // (Its worker may end now.)
+    drop(reply.end);
 }

@@ -42,6 +42,7 @@ mod test_language;
 
 mod approve;
 mod coming;
+mod ending;
 mod glances;
 mod home;
 mod pager;
@@ -201,6 +202,15 @@ impl Power {
         }
     }
 
+    /// What of the session it ends: app_server asks every program first.
+    fn ends(self) -> Option<olo_protocol::SessionEndWhy> {
+        match self {
+            Power::Sleep => None,
+            Power::Restart => Some(olo_protocol::SessionEndWhy::Restart),
+            Power::ShutDown => Some(olo_protocol::SessionEndWhy::ShutDown),
+        }
+    }
+
     fn failure(self, why: &str) -> String {
         match self {
             Power::Sleep => olo_kit::tr!("The computer couldn’t be put to sleep: {}", why),
@@ -296,8 +306,16 @@ enum Msg {
     /// The power button held for an "Asking First" (app_server's
     /// power_button.rs): its alert, as the menu's Restart and Shut Down.
     PowerButton(Power),
+    /// Asked of the system now (Sleep; or a restart or a shut down from
+    /// an app_server from before `EndSession`).
     RunPower(Power),
     PowerAnswer(Power, Option<String>),
+    /// Restart or Shut Down confirmed: every program asked first.
+    EndSession(Power),
+    /// How Log Out, Restart or Shut Down goes, from app_server.
+    SessionEnding(olo_protocol::SessionEnding),
+    /// A button on the session's notice (its key).
+    EndingNotice(String),
     /// Undo and Redo Window Arrangement's names (None: nothing to).
     Arrangement(Option<String>, Option<String>),
     Settings(Settings),
@@ -363,6 +381,9 @@ impl Msg {
             Msg::Power(_) => "power",
             Msg::PowerButton(_) => "power button",
             Msg::RunPower(_) => "power request",
+            Msg::EndSession(_) => "end session",
+            Msg::SessionEnding(_) => "session ending",
+            Msg::EndingNotice(_) => "ending notice",
             Msg::PowerAnswer(..) => "power answer",
             Msg::Arrangement(..) => "arrangement",
             Msg::Settings(_) => "settings",
@@ -740,6 +761,9 @@ struct Deskbar {
     showing: Vec<DisplayWorkspace>,
     status: status::Status,
     power_policy: olo_protocol::power_mode::State,
+    /// This desktop is the computer's own session (`PowerStatus::seat`):
+    /// only then does Deskbar restart, shut down or sleep the computer.
+    seat: bool,
     caffeinated: bool,
     /// A timed caffeinated stretch's end (seconds since the epoch).
     caffeinated_until: Option<u64>,
@@ -1025,6 +1049,12 @@ impl Deskbar {
 
     /// Whether `command` is one of the menu's applications or Preferences
     /// panels (`BarView::command`).
+    /// Whether Deskbar may ask the system to restart, shut down or sleep
+    /// the computer: on its own session alone.
+    fn may_power(&self) -> bool {
+        self.seat && !on_an_agents_screen()
+    }
+
     fn offers(&self, command: &str) -> bool {
         match command.split_once(':') {
             Some(("run", bin)) => self.installed.ours.iter().any(|b| *b == bin),
@@ -1340,16 +1370,13 @@ impl Deskbar {
             .item("Lock Screen", "lock")
             .icon("lock-screen")
             .item("Log Out", "logout")
-            .icon("log-out")
-            .item("Sleep", "sleep")
-            .icon("weather-clear-night")
-            .item("Restart", "restart")
-            .icon("restart")
-            .item("Shut Down", "shutdown")
-            .icon("shut-down")
-            .separator()
-            .submenu(apps)
-            .icon("application");
+            .icon("log-out");
+        // (Not on a test desktop or an agent's screen: nothing there puts
+        // the computer it runs on to sleep, restarts it or shuts it down.)
+        if self.may_power() || ending::dry_run() {
+            menu = menu.item("Sleep", "sleep").icon("weather-clear-night").item("Restart", "restart").icon("restart").item("Shut Down", "shutdown").icon("shut-down");
+        }
+        let mut menu = menu.separator().submenu(apps).icon("application");
         // Under Applications: what's in ~/AppImages, if there's the folder.
         if let Some(m) = self.appimages_menu() {
             menu = menu.submenu(m).icon("archive");
@@ -2088,7 +2115,9 @@ impl Deskbar {
                 "about" => spawn("olo-preferences about"),
                 "find" => spawn("olo-tracker --find"),
                 "lock" => request(Request::Lock),
-                "logout" => request(Request::Quit),
+                // (Every program asked first; an app_server from before
+                // that ends the session at once, as it did.)
+                "logout" => ending::ask(olo_protocol::SessionEndWhy::LogOut, || request(Request::Quit)),
                 "sleep" => tell(Msg::RunPower(Power::Sleep)),
                 "restart" => tell(Msg::Effect(Effect::ConfirmPower(Power::Restart))),
                 "shutdown" => tell(Msg::Effect(Effect::ConfirmPower(Power::ShutDown))),
@@ -2360,6 +2389,7 @@ impl Deskbar {
                 // (Nothing read for widgets nobody can see.)
                 self.live.pause(p.display_asleep || p.locked, &proxy);
                 self.power_policy = p.policy;
+                self.seat = p.seat;
                 self.caffeinated = p.caffeinated;
                 self.caffeinated_until = p.caffeinated_until;
                 self.caffeinated_lid = p.caffeinated_lid;
@@ -2467,7 +2497,18 @@ impl Deskbar {
                 self.badges = tray.badges;
             }
             // (The app's own: not the model's.)
-            Msg::RunPower(_) | Msg::PowerAnswer(..) | Msg::PowerButton(_) | Msg::Changed | Msg::Tick | Msg::Displays | Msg::BarClosing(_) | Msg::Effect(_) | Msg::Approve(_) => {}
+            Msg::RunPower(_)
+            | Msg::EndSession(_)
+            | Msg::SessionEnding(_)
+            | Msg::EndingNotice(_)
+            | Msg::PowerAnswer(..)
+            | Msg::PowerButton(_)
+            | Msg::Changed
+            | Msg::Tick
+            | Msg::Displays
+            | Msg::BarClosing(_)
+            | Msg::Effect(_)
+            | Msg::Approve(_) => {}
         }
         Taken::Changed
     }
@@ -3580,7 +3621,7 @@ impl BarView {
                 }
                 self.confirm = olo_kit::widgets::open_alert(cx, action.label(), "system", question, &["Cancel", action.label()], move |choice, _| {
                     if *choice == Some(1) {
-                        tell(Msg::RunPower(action));
+                        tell(Msg::EndSession(action));
                     }
                 });
             }
@@ -6087,13 +6128,18 @@ fn watch_connection(path: &std::path::Path, mut send: impl FnMut(Msg)) {
     // the current state so no change can fall between the two.
     let Ok(mut watch) = Client::connect_to(path) else { return };
     let explicit = [K::Windows, K::Workspace, K::Power, K::Settings, K::Outputs, K::ArrangementUndo, K::PowerButton];
-    // A server from before the roster refuses `Apps`; ask again with the
-    // explicit kinds it does know (never the generic Subscribe, which
-    // leaves out the opt-in PowerButton events). One from before
-    // `SubscribeTo` itself gets the generic Subscribe, as it always did.
-    let has_map = if !on_an_agents_screen()
-        && (watch.subscribe_to(&[explicit.as_slice(), &[K::Apps, K::WorkspaceMap]].concat()).is_ok() || watch.subscribe_to(&[explicit.as_slice(), &[K::WorkspaceMap]].concat()).is_ok())
-    {
+    // Everything is asked for first, with Log Out's, Restart's and Shut
+    // Down's acts: a server that has them knows every other kind here. A
+    // server from before them is asked as before. One from before the
+    // roster refuses `Apps`; ask again with the explicit kinds it does
+    // know (never the generic Subscribe, which leaves out the opt-in
+    // PowerButton events). One from before `SubscribeTo` itself gets the
+    // generic Subscribe, as it always did.
+    let maps = !on_an_agents_screen();
+    let newest: &[K] = if maps { &[K::Apps, K::WorkspaceMap, K::SessionEnding] } else { &[K::Apps, K::SessionEnding] };
+    let has_map = if watch.subscribe_to(&[explicit.as_slice(), newest].concat()).is_ok() {
+        maps
+    } else if maps && (watch.subscribe_to(&[explicit.as_slice(), &[K::Apps, K::WorkspaceMap]].concat()).is_ok() || watch.subscribe_to(&[explicit.as_slice(), &[K::WorkspaceMap]].concat()).is_ok()) {
         true
     } else if watch.subscribe_to(&[explicit.as_slice(), &[K::Apps]].concat()).is_ok() || watch.subscribe_to(&explicit).is_ok() || watch.subscribe().is_ok() {
         false
@@ -6143,6 +6189,7 @@ fn watch_connection(path: &std::path::Path, mut send: impl FnMut(Msg)) {
             Event::OutputsChanged { outputs } => send(Msg::Outputs(outputs)),
             Event::PowerButton { action: olo_protocol::power_button::PowerAction::RestartAsk, done: true } => send(Msg::PowerButton(Power::Restart)),
             Event::PowerButton { action: olo_protocol::power_button::PowerAction::ShutDownAsk, done: true } => send(Msg::PowerButton(Power::ShutDown)),
+            Event::SessionEnding { act } => send(Msg::SessionEnding(act)),
             _ => {}
         }
     }
@@ -6153,6 +6200,12 @@ fn watch_connection(path: &std::path::Path, mut send: impl FnMut(Msg)) {
 /// a bar's.
 struct Hub {
     power: PowerRequest,
+    /// The session's notice while Log Out, Restart or Shut Down waits for
+    /// a program.
+    ending: ending::Notice,
+    /// A restart or a shut down every program agreed to, asked of the
+    /// system now: its act ends with the answer.
+    power_act: ending::PowerAct,
     model: Model,
     /// One on each display: its display (None: opened before the
     /// displays were known) and its window.
@@ -6168,6 +6221,58 @@ struct Hub {
 }
 
 impl Hub {
+    /// Sleep, Restart or Shut Down asked of the system: only on the
+    /// computer's own session, never on a test desktop or an agent's
+    /// screen, whatever asked (the menu, the power button, an agent).
+    fn run_power(&mut self, action: Power) {
+        if ending::dry_run() {
+            tracing::warn!("power dry run: Deskbar would {} the computer now, and asks the system for nothing", action.label().to_lowercase());
+            return;
+        }
+        if !self.model.read().may_power() {
+            tracing::warn!("{}: refused: this desktop is not the computer's own session", action.label());
+            return;
+        }
+        self.power.start(action, tell);
+    }
+
+    /// How Log Out, Restart or Shut Down goes: the notice follows it, and
+    /// once every program agrees to a restart or a shut down, the system
+    /// is asked (or, refused or a dry run, the act ends).
+    fn session_ending(&mut self, act: olo_protocol::SessionEnding) {
+        self.power_act.told(&act);
+        {
+            let mut model = self.model.read();
+            self.ending.follow(&act, |app_id| model.app_name(app_id).0);
+        }
+        let olo_protocol::SessionEndState::Agreed { dry_run } = act.state else { return };
+        let action = match act.why {
+            olo_protocol::SessionEndWhy::Restart => Power::Restart,
+            olo_protocol::SessionEndWhy::ShutDown => Power::ShutDown,
+            olo_protocol::SessionEndWhy::LogOut => return,
+        };
+        let serial = act.serial;
+        let may = if dry_run || ending::dry_run() {
+            tracing::warn!(serial, "power dry run: every program agreed; Deskbar would {} the computer now, and asks the system for nothing", action.label().to_lowercase());
+            false
+        } else if !self.model.read().may_power() {
+            tracing::warn!(serial, "{}: refused: this desktop is not the computer's own session", action.label());
+            false
+        } else {
+            true
+        };
+        let power = &mut self.power;
+        let ask = may.then_some(move || {
+            if power.pending {
+                tracing::warn!(serial, "{}: refused: the system is being asked already", action.label());
+                return false;
+            }
+            power.start(action, tell);
+            true
+        });
+        self.power_act.agreed(serial, ask, ending::tell_server);
+    }
+
     fn tell_bars(&self, msg: impl Fn() -> BarMsg) {
         for (_, bar) in &self.bars {
             bar.messenger().send(msg());
@@ -6264,12 +6369,25 @@ impl Hub {
                     self.ask(Effect::ConfirmPower(action));
                 }
             }
-            Msg::RunPower(action) => self.power.start(action, tell),
+            Msg::RunPower(action) => self.run_power(action),
+            Msg::EndSession(action) => match action.ends() {
+                Some(why) if self.model.read().may_power() || ending::dry_run() => ending::ask(why, move || tell(Msg::RunPower(action))),
+                Some(_) => tracing::warn!("{}: refused: this desktop is not the computer's own session", action.label()),
+                None => self.run_power(action),
+            },
             Msg::PowerAnswer(action, reason) => {
+                // (Done or refused, the act ends: refused, every program
+                // carries on.)
+                self.power_act.answered(|req| {
+                    tracing::info!(?req, "{}: answered", action.label());
+                    ending::tell_server(req);
+                });
                 if let Some(effect) = self.power.finish(action, reason) {
                     self.ask(effect);
                 }
             }
+            Msg::SessionEnding(act) => self.session_ending(act),
+            Msg::EndingNotice(key) => self.ending.chosen(&key),
             Msg::Effect(effect) => self.ask(effect),
             Msg::Approve(minutes) => match self.approve.as_ref().filter(|a| a.is_open()) {
                 Some(open) => {
@@ -6407,6 +6525,7 @@ fn main() {
             showing: Vec::new(),
             status: status::Status::default(),
             power_policy: Default::default(),
+            seat: false,
             caffeinated: false,
             caffeinated_until: None,
             caffeinated_lid: false,
@@ -6459,7 +6578,7 @@ fn main() {
         } else {
             Vec::new()
         };
-        let mut hub = Hub { power: PowerRequest::default(), model: model.clone(), bars, approve: None, seconds, inbox_timer: None };
+        let mut hub = Hub { power: PowerRequest::default(), ending: ending::Notice::default(), power_act: ending::PowerAct::default(), model: model.clone(), bars, approve: None, seconds, inbox_timer: None };
         hub.sync_inbox_timer(app);
         // A display app_server listed before this app's connection knew it
         // (after a restart they come one by one, the external ones last):
@@ -6742,18 +6861,20 @@ mod tests {
         watched.join().unwrap();
     }
 
-    /// A mixed-version deskbar: a server from before the roster rejects
-    /// `Apps`, and Deskbar asks again for the explicit kinds it does know
-    /// (PowerButton among them, which the old generic Subscribe omits),
-    /// and clears its cached roster when `ListApps` is refused.
+    /// A mixed-version deskbar: a server from before Log Out's acts
+    /// rejects `SessionEnding`, and one from before the roster rejects
+    /// `Apps`. Deskbar asks again, once for each, for the explicit kinds
+    /// the server does know (PowerButton among them, which the old
+    /// generic Subscribe omits), and clears its cached roster when
+    /// `ListApps` is refused.
     #[test]
     fn pager_subscriptions_keep_power_button_on_intermediate_servers() {
-        for (apps, maps) in [(true, true), (false, true), (true, false), (false, false)] {
-            check_subscriptions(apps, maps);
+        for (apps, maps, ends) in [(true, true, true), (true, true, false), (false, true, false), (true, false, false), (false, false, false)] {
+            check_subscriptions(apps, maps, ends);
         }
     }
 
-    fn check_subscriptions(roster: bool, maps: bool) {
+    fn check_subscriptions(roster: bool, maps: bool, ends: bool) {
         use olo_protocol::EventKind as K;
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::UnixListener;
@@ -6777,13 +6898,17 @@ mod tests {
         events.set_read_timeout(Some(HANG_GUARD)).unwrap();
         let mut reader = BufReader::new(events.try_clone().unwrap());
         let mut line = String::new();
-        for (apps, map) in [(true, true), (false, true), (true, false), (false, false)] {
+        for (apps, map, ending) in [(true, true, true), (true, true, false), (false, true, false), (true, false, false), (false, false, false)] {
             line.clear();
             reader.read_line(&mut line).unwrap();
             let Request::SubscribeTo { events: kinds } = serde_json::from_str(&line).unwrap() else { panic!("expected SubscribeTo") };
             assert!(kinds.contains(&K::PowerButton), "{kinds:?}");
-            assert_eq!((kinds.contains(&K::Apps), kinds.contains(&K::WorkspaceMap)), (apps, map));
-            if (!apps || roster) && (!map || maps) {
+            assert_eq!(
+                (kinds.contains(&K::Apps), kinds.contains(&K::WorkspaceMap), kinds.contains(&K::SessionEnding)),
+                (apps, map, ending),
+                "a server that knows Apps {roster}, WorkspaceMap {maps}, SessionEnding {ends}"
+            );
+            if (!apps || roster) && (!map || maps) && (!ending || ends) {
                 answer(&mut events, &Reply::Ok);
                 break;
             }
@@ -6857,7 +6982,9 @@ mod tests {
         events.set_read_timeout(Some(HANG_GUARD)).unwrap();
         let mut reader = BufReader::new(events.try_clone().unwrap());
         let mut line = String::new();
-        for _ in 0..4 {
+        // (Everything with the session's acts first, then the four of
+        // before.)
+        for _ in 0..5 {
             line.clear();
             reader.read_line(&mut line).unwrap();
             assert!(matches!(serde_json::from_str::<Request>(&line).unwrap(), Request::SubscribeTo { .. }), "expected SubscribeTo first: {line}");

@@ -127,6 +127,13 @@ enum ToHub {
     Again(bool),
     /// Quit: every document of the app in one act (Save All).
     Quit,
+    /// Log Out, Restart or Shut Down asks, or its act stopped.
+    Session(olo_kit::SessionEndEvent),
+    /// Window `.0` changed after the app agreed to end the session.
+    Withdrew(u64),
+    /// Window `.2`'s answer to its watch of act `.0`, round `.1`: still
+    /// where its count found it.
+    Watching(u64, u64, u64, bool),
     /// Deskbar's Close All for these windows, as one act.
     CloseAll(Vec<olo_kit::WindowId>),
     /// A file operation's alert that should outlive this Quit.
@@ -212,6 +219,11 @@ enum DocMsg {
     PutAway,
     /// Its question for the act brought forward.
     Forward,
+    /// The app is about to agree to end the session with the window at
+    /// this revision, for act `.0`'s round `.1` (None: no longer): the
+    /// window says whether it still is, and a change after it withdraws
+    /// that.
+    Watch(Option<(u64, u64, save_all::Token)>),
     /// A row of the act's question to save now.
     SaveRow {
         act: u64,
@@ -453,6 +465,8 @@ struct DocView {
     known: Option<(olo_kit::files::Identity, PathBuf)>,
     /// An act's count, answered once the window is idle.
     pending_count: Option<(u64, u64)>,
+    /// Where the window was when the app agreed to end the session.
+    session_watch: Option<save_all::Token>,
     /// Its own question about its changes, while it is up.
     question: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
     /// Questions asked so far: an answer to one asked before the last,
@@ -1028,6 +1042,7 @@ impl DocView {
             untitled_words,
             known: None,
             pending_count: None,
+            session_watch: None,
             question: None,
             asked: 0,
             act_turn: None,
@@ -2156,6 +2171,7 @@ impl View for DocView {
         // The editor has the keyboard (else the window's frame does).
         self.editor.focus_handle().focus_if_none(cx);
         self.saving_said.store(self.saving(), Ordering::Relaxed);
+        self.check_watch();
         // A language change draws every window again: the first to draw
         // has the untitled numbers read again in the new language.
         if self.shared.folder_language_changed() {
@@ -3196,6 +3212,7 @@ impl Hub {
         let untitled = path.is_none().then_some(untitled);
         self.docs.push(Open { id, path, untitled, window });
         self.follow_files();
+        self.act_opened(id);
     }
 
     /// Follow the open documents' files (as they are now).
@@ -3444,6 +3461,9 @@ impl Hub {
             ToHub::OnDisk(paths) => self.tell_all(|| DocMsg::OnDisk(paths.clone())),
             ToHub::Again(respell) => self.tell_all(|| DocMsg::Again(respell)),
             ToHub::Quit => self.quit(),
+            ToHub::Session(event) => self.session_event(event),
+            ToHub::Withdrew(id) => self.withdrew(id),
+            ToHub::Watching(act, round, id, still) => self.watching(act, round, id, still),
             ToHub::CloseAll(ids) => self.close_all(ids),
             ToHub::KeepFileAlert(act, alert) => self.keep_file_alert(act, alert),
             ToHub::Counted(act, round, id, count) => self.counted(act, round, id, *count),
@@ -3823,6 +3843,7 @@ impl DocView {
             DocMsg::AskOne { act, round, leaving } => self.ask_one(act, round, leaving, cx),
             DocMsg::PutAway => self.put_away(cx),
             DocMsg::Forward => self.forward(cx),
+            DocMsg::Watch(at) => self.watch(at),
             DocMsg::SaveRow { act, round, report, plan } => self.save_row(act, round, report, *plan, cx),
             DocMsg::RowDone { act, round, generation, path, new, end, report } => {
                 self.row_done(act, round, generation, path, new, end, *report, cx);
@@ -3861,6 +3882,7 @@ impl DocView {
     fn read_as_itself(&mut self, path: PathBuf, read_at: Stamp, loaded: Box<doc::Loaded>, cx: &mut Cx<Self>) {
         self.stamps += 1;
         self.work = Work::Reading(path.clone());
+        self.check_watch();
         self.loaded(path, read_at, Ok(loaded), cx);
     }
 
@@ -3877,6 +3899,7 @@ impl DocView {
         self.change_waits = false;
         self.stamps += 1;
         self.work = Work::Reading(path.clone());
+        self.check_watch();
         // (Read whole, the file says how its styles are. An answer still
         // on its way about them is for the document this one replaces.)
         self.checking_styles = false;
@@ -4418,6 +4441,7 @@ impl DocView {
 
     fn start_writing(&mut self, to: PathBuf, generation: u64, after: After, cx: &mut Cx<Self>) {
         self.work = Work::Writing { to, generation, after };
+        self.check_watch();
         {
             // An export can hand off to this save. The upgrade check must see one writer or the other.
             let _writers = lock(&self.shared.saving);
@@ -5515,6 +5539,7 @@ impl DocView {
             }
         };
         self.work = Work::Exporting { to: to.clone(), follow: ExportFollow { after: After::Nothing, confirmed: None, save: None, close: None } };
+        self.check_watch();
         cx.invalidate();
 
         let window = olo_kit::expect_window();

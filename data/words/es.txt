@@ -35902,6 +35902,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 ¿Guardar los cambios de «{}» antes de continuar?
 
+Save changes to “{}” before logging out?
+¿Guardar los cambios de «{}» antes de cerrar sesión?
+
+Save changes to “{}” before restarting?
+¿Guardar los cambios de «{}» antes de reiniciar?
+
+Save changes to “{}” before shutting down?
+¿Guardar los cambios de «{}» antes de apagar?
+
 Your changes will be lost if you don’t save them.
 Si no los guardas, perderás tus cambios.
 
@@ -35928,6 +35937,42 @@ other: ¿Guardar {n} mensajes como borradores antes de salir?
 Save {n} messages as drafts before closing?
 one: ¿Guardar {n} mensaje como borrador antes de cerrar?
 other: ¿Guardar {n} mensajes como borradores antes de cerrar?
+
+Save changes to {n} documents before logging out?
+one: ¿Guardar los cambios de {n} documento antes de cerrar sesión?
+other: ¿Guardar los cambios de {n} documentos antes de cerrar sesión?
+
+Save changes to {n} documents before restarting?
+one: ¿Guardar los cambios de {n} documento antes de reiniciar?
+other: ¿Guardar los cambios de {n} documentos antes de reiniciar?
+
+Save changes to {n} documents before shutting down?
+one: ¿Guardar los cambios de {n} documento antes de apagar?
+other: ¿Guardar los cambios de {n} documentos antes de apagar?
+
+Save changes to {n} files before logging out?
+one: ¿Guardar los cambios de {n} archivo antes de cerrar sesión?
+other: ¿Guardar los cambios de {n} archivos antes de cerrar sesión?
+
+Save changes to {n} files before restarting?
+one: ¿Guardar los cambios de {n} archivo antes de reiniciar?
+other: ¿Guardar los cambios de {n} archivos antes de reiniciar?
+
+Save changes to {n} files before shutting down?
+one: ¿Guardar los cambios de {n} archivo antes de apagar?
+other: ¿Guardar los cambios de {n} archivos antes de apagar?
+
+Save {n} messages as drafts before logging out?
+one: ¿Guardar {n} mensaje como borrador antes de cerrar sesión?
+other: ¿Guardar {n} mensajes como borradores antes de cerrar sesión?
+
+Save {n} messages as drafts before restarting?
+one: ¿Guardar {n} mensaje como borrador antes de reiniciar?
+other: ¿Guardar {n} mensajes como borradores antes de reiniciar?
+
+Save {n} messages as drafts before shutting down?
+one: ¿Guardar {n} mensaje como borrador antes de apagar?
+other: ¿Guardar {n} mensajes como borradores antes de apagar?
 
 Messages you don’t save will be lost.
 Los mensajes que no guardes se perderán.
@@ -35978,6 +36023,15 @@ other: Los otros {n} mensajes se guardaron como borradores.
 
 {} is still open, and nothing was closed.
 {} sigue abierto y no se cerró nada.
+
+You’re still logged in, and nothing was closed.
+Tu sesión sigue abierta y no se cerró nada.
+
+The computer didn’t restart, and nothing was closed.
+El ordenador no se reinició y no se cerró nada.
+
+The computer didn’t shut down, and nothing was closed.
+El ordenador no se apagó y no se cerró nada.
 
 Saved
 Guardado
@@ -36048,6 +36102,42 @@ No se encuentra la carpeta «{0}». Los documentos nuevos irán a {1} hasta que 
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Al elegir «Guardar todo», los documentos que nunca se han guardado van a esta carpeta, y el panel Guardar se abre en ella para los documentos nuevos.
+
+Logging out…
+Cerrando sesión…
+
+Shutting down…
+Apagando…
+
+Waiting for your answer in {}.
+Esperando tu respuesta en {}.
+
+Waiting for your answer in {0}. {1} is next.
+Esperando tu respuesta en {0}. Después sigue {1}.
+
+Cancel Log Out
+Cancelar cierre de sesión
+
+Cancel Restart
+Cancelar reinicio
+
+Cancel Shut Down
+Cancelar apagado
+
+{} isn’t answering.
+{} no responde.
+
+Log out cancelled
+Cierre de sesión cancelado
+
+Restart cancelled
+Reinicio cancelado
+
+Shut down cancelled
+Apagado cancelado
+
+{} stopped before it answered.
+{} se detuvo antes de responder.
 
 Accent Colour
 Color de acento

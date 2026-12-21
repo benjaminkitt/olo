@@ -14,6 +14,12 @@
 //! would have done (`Event::PowerButton { done: false }`). Its "Asking
 //! First" is Deskbar's Restart or Shut Down alert, sent as that event;
 //! not while the screen is locked (nothing could be seen to answer).
+//!
+//! Log Out, Restart and Shut Down (and Deskbar's alert, once answered)
+//! ask every program first, as Deskbar's menu does
+//! (`AnvilState::end_session`), also on a locked screen: a program that
+//! asks about unsaved work waits behind the lock, and nothing ends until
+//! the person has answered. "Immediately" asks nothing.
 
 use std::{
     path::Path,
@@ -124,10 +130,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 self.lock_screen();
                 true
             }
-            PowerAction::LogOut => {
-                self.running.store(false, std::sync::atomic::Ordering::SeqCst);
-                true
-            }
+            PowerAction::LogOut => self.power_button_ends(olo_protocol::SessionEndWhy::LogOut, action),
             PowerAction::RestartAsk | PowerAction::ShutDownAsk => {
                 if self.lock.locked() {
                     info!("power button: the screen is locked, so nothing asked");
@@ -139,7 +142,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     true
                 }
             }
-            PowerAction::Restart | PowerAction::RestartNow | PowerAction::ShutDown | PowerAction::ShutDownNow => {
+            PowerAction::Restart => self.power_button_ends(olo_protocol::SessionEndWhy::Restart, action),
+            PowerAction::ShutDown => self.power_button_ends(olo_protocol::SessionEndWhy::ShutDown, action),
+            PowerAction::RestartNow | PowerAction::ShutDownNow => {
                 if !BackendData::IS_SESSION {
                     info!("power button: {} (not the session: not done)", action.label());
                     false
@@ -147,9 +152,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     // (logind, and polkit: not on the loop.)
                     std::thread::spawn(move || {
                         let r = match action {
-                            PowerAction::Restart => olo_system::power::reboot(),
                             PowerAction::RestartNow => olo_system::power::reboot_now(),
-                            PowerAction::ShutDown => olo_system::power::power_off(),
                             _ => olo_system::power::power_off_now(),
                         };
                         if let Err(e) = r {
@@ -161,6 +164,23 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             }
         };
         self.ipc.broadcast(Event::PowerButton { action, done });
+    }
+
+    /// Log Out, Restart or Shut Down from the button, once every program
+    /// agrees. A restart or a shut down is never done on a desktop that
+    /// is not the seat's own (a test desktop, an agent's screen).
+    fn power_button_ends(&mut self, why: olo_protocol::SessionEndWhy, action: PowerAction) -> bool {
+        if why != olo_protocol::SessionEndWhy::LogOut && !BackendData::IS_SESSION {
+            info!("power button: {} (not the session: not done)", action.label());
+            return false;
+        }
+        match self.end_session(why, false, true) {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("power button: {}: {e}", action.label());
+                false
+            }
+        }
     }
 }
 

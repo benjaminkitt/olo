@@ -13,6 +13,12 @@
 //! New files are named in a receipt the notification's Show in Tracker
 //! names (`--show-saved=RECEIPT`), which reveals only files StyledEdit
 //! wrote, still as it wrote them.
+//!
+//! Log Out, Restart and Shut Down ask through the same act
+//! (`Hub::session_event`), which closes nothing: once every window is
+//! saved or the person said Don’t Save for it at the revision it is at,
+//! StyledEdit agrees, and each window watches for a change after that,
+//! which withdraws the agreement (`DocMsg::Watch`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,7 +28,7 @@ use std::{
 };
 
 use olo_kit::{
-    Cx, LooperHandle, Messenger, WindowHandle, WindowId,
+    Cx, LooperHandle, Messenger, SessionEndEvent, SessionEnding, WindowHandle, WindowId,
     files::Identity,
     notify::{NoteEvent, NoteId, Notifier},
     save_folder::{self, SaveFolder, UntitledWords},
@@ -192,6 +198,18 @@ pub(crate) struct Act {
     written: Vec<(PathBuf, Identity)>,
     /// File operation alerts shown during this Quit stay open to be read.
     file_alerts: Vec<WindowId>,
+    /// For Log Out, Restart or Shut Down: nothing closes, and the
+    /// session is answered.
+    session: Option<SessionEnding>,
+    /// For the session: the windows the person said Don’t Save for, at
+    /// the revision they said it.
+    dropped: BTreeMap<u64, Token>,
+    /// For the session: it said it asks the person.
+    said_asking: bool,
+    /// For the session: refused at a failed save. Its report stays up
+    /// when the session's end is cancelled, and the act ends once the
+    /// report is read.
+    refused: bool,
 }
 
 enum Stage {
@@ -214,6 +232,12 @@ enum Stage {
     Closing {
         waiting: BTreeSet<u64>,
         closed: bool,
+    },
+    /// For the session: every window may end where `at` says, and each
+    /// in `waiting` is still to say it is there (`Hub::watching`).
+    Confirming {
+        waiting: BTreeSet<u64>,
+        at: BTreeMap<u64, Token>,
     },
 }
 
@@ -254,6 +278,9 @@ pub(crate) struct HubSaveAll {
     notes: Option<Notifier>,
     /// Notes shown with the receipts they reveal.
     noted: Vec<(NoteId, String)>,
+    /// The session's end StyledEdit agreed to, and where each window
+    /// was then.
+    agreed: Option<(SessionEnding, BTreeMap<u64, Token>)>,
 }
 
 impl Hub {
@@ -265,6 +292,7 @@ impl Hub {
         self.save_all.looper = Some(app.looper().handle());
         olo_kit::on_quit_requested(app, |_| to_hub(ToHub::Quit));
         olo_kit::on_close_all_requested(app, |_, ids| to_hub(ToHub::CloseAll(ids)));
+        olo_kit::on_session_ending(app, |_, event| to_hub(ToHub::Session(event)));
         // (A test reads no settings of the person's session.)
         #[cfg(not(test))]
         {
@@ -326,9 +354,252 @@ impl Hub {
         if others.is_none() {
             self.shared.quitting.store(serial, Ordering::Release);
         }
-        self.save_all.act =
-            Some(Act { serial, round: 0, leaving, docs, others, stage: Stage::Settling, shown: BTreeMap::new(), discard: None, stuck: false, written: Vec::new(), file_alerts: Vec::new() });
+        self.save_all.act = Some(Act {
+            serial,
+            round: 0,
+            leaving,
+            docs,
+            others,
+            stage: Stage::Settling,
+            shown: BTreeMap::new(),
+            discard: None,
+            stuck: false,
+            written: Vec::new(),
+            file_alerts: Vec::new(),
+            session: None,
+            dropped: BTreeMap::new(),
+            said_asking: false,
+            refused: false,
+        });
         self.count_again();
+    }
+
+    /// Log Out, Restart or Shut Down asks, or its act stopped.
+    pub(crate) fn session_event(&mut self, event: SessionEndEvent) {
+        match event {
+            SessionEndEvent::Ending { serial, why } => self.start_session(SessionEnding::new(serial, why)),
+            SessionEndEvent::Cancelled { serial } => self.session_cancelled(serial),
+        }
+    }
+
+    /// The session's turn: an act over every document that closes
+    /// nothing. An act of StyledEdit's own gives way to it, its question
+    /// put away as cancelled. Asked again after agreeing (the session's
+    /// last check), StyledEdit agrees at once if every window is where it
+    /// agreed, and asks again if one isn't.
+    fn start_session(&mut self, ending: SessionEnding) {
+        self.docs.retain(|d| d.window.is_open());
+        if let Some(act) = &mut self.save_all.act {
+            if act.session == Some(ending) {
+                return;
+            }
+            // (Its own end said as the act it is, not as the session's.)
+            act.session = None;
+            self.cancel_act();
+        }
+        if self.save_all.agreed.as_ref().is_some_and(|(e, _)| e.serial() != ending.serial()) {
+            self.unwatch();
+        }
+        self.save_all.acts += 1;
+        let serial = self.save_all.acts;
+        let docs = self.docs.iter().map(|d| d.id).collect();
+        self.save_all.act = Some(Act {
+            serial,
+            round: 0,
+            leaving: ending.why().into(),
+            docs,
+            others: None,
+            stage: Stage::Settling,
+            shown: BTreeMap::new(),
+            discard: None,
+            stuck: false,
+            written: Vec::new(),
+            file_alerts: Vec::new(),
+            session: Some(ending),
+            dropped: BTreeMap::new(),
+            said_asking: false,
+            refused: false,
+        });
+        self.count_again();
+    }
+
+    /// The session's act `serial` stopped (the person cancelled, another
+    /// program refused): nothing ends, and the act for it, if one is
+    /// under way, ends with its question put away as cancelled.
+    fn session_cancelled(&mut self, serial: u32) {
+        if self.save_all.agreed.as_ref().is_some_and(|(e, _)| e.serial() == serial) {
+            self.unwatch();
+        }
+        if let Some(a) = &mut self.save_all.act
+            && a.session.is_some_and(|e| e.serial() == serial)
+            && !a.refused
+        {
+            // (The session knows: nothing is answered.)
+            a.session = None;
+            self.cancel_act();
+        }
+    }
+
+    /// Window `id` changed after StyledEdit agreed to end the session:
+    /// the agreement is withdrawn, and what the person said Don’t Save
+    /// for is forgotten. The session asks again.
+    pub(crate) fn withdrew(&mut self, id: u64) {
+        // (Changed as StyledEdit was about to agree: counted again.)
+        if self.save_all.act.as_ref().is_some_and(|a| matches!(&a.stage, Stage::Confirming { at, .. } if at.contains_key(&id))) {
+            return self.count_after_confirming();
+        }
+        if !self.save_all.agreed.as_ref().is_some_and(|(_, at)| at.contains_key(&id)) {
+            return;
+        }
+        let ending = self.save_all.agreed.as_ref().map(|(e, _)| *e);
+        self.unwatch();
+        if let Some(ending) = ending {
+            ending.withdraw();
+            #[cfg(test)]
+            tests_seam::ended("withdrew");
+        }
+    }
+
+    /// Window `id` opened. While the session's end asks, it joins the act
+    /// and is counted with the rest before StyledEdit agrees; after
+    /// StyledEdit agreed, the agreement is withdrawn, and the session asks
+    /// again.
+    pub(crate) fn act_opened(&mut self, id: u64) {
+        if let Some(a) = self.save_all.act.as_mut().filter(|a| a.session.is_some() && !a.docs.contains(&id)) {
+            a.docs.push(id);
+            let (act, round) = (a.serial, a.round);
+            match &mut a.stage {
+                Stage::Counting { waiting, .. } => {
+                    waiting.insert(id);
+                    self.tell(id, DocMsg::Count { act, round });
+                }
+                Stage::Confirming { .. } => self.count_after_confirming(),
+                // (Counted with the rest at the act's next count.)
+                _ => {}
+            }
+            return;
+        }
+        let Some(ending) = self.save_all.agreed.as_ref().map(|(e, _)| *e) else { return };
+        self.unwatch();
+        ending.withdraw();
+        #[cfg(test)]
+        tests_seam::ended("withdrew");
+    }
+
+    /// A window wasn't where its count found it as StyledEdit was about
+    /// to agree: the ones asked to watch stop, and the act counts again.
+    fn count_after_confirming(&mut self) {
+        let Some(a) = &mut self.save_all.act else { return };
+        let Stage::Confirming { at, .. } = std::mem::replace(&mut a.stage, Stage::Settling) else { return };
+        for id in at.into_keys() {
+            self.tell(id, DocMsg::Watch(None));
+        }
+        self.count_again();
+    }
+
+    /// Window `id`'s answer to its watch of act `act`'s round `round`:
+    /// `still` where its count found it. StyledEdit agrees once every
+    /// window of the act is; else it counts again.
+    pub(crate) fn watching(&mut self, act: u64, round: u64, id: u64, still: bool) {
+        let Some(a) = self.current(act, round) else { return };
+        let Stage::Confirming { waiting, .. } = &mut a.stage else { return };
+        if !still {
+            return self.count_after_confirming();
+        }
+        waiting.remove(&id);
+        if !waiting.is_empty() {
+            return;
+        }
+        let Stage::Confirming { at, .. } = std::mem::replace(&mut a.stage, Stage::Settling) else { return };
+        self.agree(at);
+    }
+
+    /// Every window may end where `at` says: each is asked to watch from
+    /// there and to say whether it still is, before StyledEdit agrees.
+    fn confirm(&mut self, at: BTreeMap<u64, Token>) {
+        if at.is_empty() {
+            return self.agree(at);
+        }
+        let Some(a) = &mut self.save_all.act else { return };
+        let (act, round) = (a.serial, a.round);
+        a.stage = Stage::Confirming { waiting: at.keys().copied().collect(), at: at.clone() };
+        for (id, token) in at {
+            self.tell(id, DocMsg::Watch(Some((act, round, token))));
+        }
+    }
+
+    /// The agreement forgotten, and its windows no longer watched.
+    fn unwatch(&mut self) {
+        let Some((_, at)) = self.save_all.agreed.take() else { return };
+        for id in at.into_keys() {
+            self.tell(id, DocMsg::Watch(None));
+        }
+    }
+
+    /// StyledEdit agrees to end the session, with each window where `at`
+    /// says, each watching from there (`confirm`).
+    fn agree(&mut self, at: BTreeMap<u64, Token>) {
+        let Some(a) = self.take_act() else { return };
+        let Some(ending) = a.session else { return };
+        self.save_all.agreed = Some((ending, at));
+        ending.agree();
+        self.refresh_folder();
+        #[cfg(test)]
+        tests_seam::ended("agreed");
+    }
+
+    /// The act given up for the session's: a question up ends as its
+    /// Cancel or Stop ends it (a failure report stays to be read), a
+    /// window's own question is put away, and the act ends.
+    fn cancel_act(&mut self) {
+        let Some(a) = &self.save_all.act else { return };
+        match &a.stage {
+            Stage::Asked { question: Some(question), .. } => olo_kit::widgets::halt_save_all(question),
+            Stage::One { id } => self.tell(*id, DocMsg::PutAway),
+            _ => {}
+        }
+        self.end_act();
+    }
+
+    /// Every window has answered the count, for the session's end:
+    /// StyledEdit agrees when each window has nothing unsaved, or its
+    /// changes were given up at the revision it is at, or it is where
+    /// StyledEdit agreed before; and else asks about the ones with
+    /// unsaved changes.
+    fn decide_session(&mut self, counts: BTreeMap<u64, Count>) {
+        let session = self.save_all.act.as_ref().and_then(|a| a.session);
+        let agreed = self.save_all.agreed.as_ref().filter(|(e, _)| session == Some(*e)).map(|(_, at)| at.clone());
+        let Some(a) = &mut self.save_all.act else { return };
+        a.discard = None;
+        a.stuck = false;
+        let ends = |id: &u64| {
+            let c = &counts[id];
+            !c.token.unsaved || a.dropped.get(id) == Some(&c.token) || agreed.as_ref().and_then(|at| at.get(id)) == Some(&c.token)
+        };
+        if a.docs.iter().all(ends) {
+            let at = counts.into_iter().map(|(id, c)| (id, c.token)).collect();
+            return self.confirm(at);
+        }
+        // (Not where it agreed: what the person said Don’t Save for is
+        // asked again.)
+        self.unwatch();
+        let Some(a) = &mut self.save_all.act else { return };
+        let listed: Vec<u64> = a.docs.iter().filter(|id| counts[*id].token.unsaved && a.dropped.get(*id) != Some(&counts[*id].token)).copied().collect();
+        a.shown = counts;
+        let (serial, round, leaving) = (a.serial, a.round, a.leaving);
+        let asking = !listed.is_empty() && !std::mem::replace(&mut a.said_asking, true);
+        match listed.as_slice() {
+            [] => {}
+            [one] => {
+                let one = *one;
+                a.stage = Stage::One { id: one };
+                self.tell(one, DocMsg::AskOne { act: serial, round, leaving });
+            }
+            several => self.settle(several.to_vec()),
+        }
+        if let Some(ending) = session.filter(|_| asking) {
+            ending.asking();
+        }
     }
 
     fn take_act(&mut self) -> Option<Act> {
@@ -382,7 +653,9 @@ impl Hub {
         // so, the first in front (E5). The next Quit asks about the rest.
         let alerts: Vec<u64> = a.docs.iter().filter(|id| counts[*id].page_alert).copied().collect();
         if let Some(first) = alerts.first().copied() {
-            self.take_act();
+            if let Some(ending) = self.take_act().and_then(|a| a.session) {
+                ending.refuse();
+            }
             self.refresh_folder();
             for id in alerts.iter().rev() {
                 self.tell(*id, DocMsg::ActOver { front: *id == first });
@@ -390,6 +663,9 @@ impl Hub {
             #[cfg(test)]
             tests_seam::ended("alerts");
             return;
+        }
+        if a.session.is_some() {
+            return self.decide_session(counts);
         }
         let same = a.docs.iter().all(|id| counts.get(id).map(|c| &c.token) == a.shown.get(id).map(|c| &c.token)) && a.docs.len() == a.shown.len();
         // After Don't Save: the listed windows close without saving only
@@ -415,22 +691,28 @@ impl Hub {
                 a.stage = Stage::One { id: one };
                 self.tell(one, DocMsg::AskOne { act: serial, round, leaving });
             }
-            several => {
-                // An unsaved window's own question or Save panel is put
-                // away first, as cancelled, and the window is listed. A
-                // clean window's Save As panel goes only as the window
-                // closes, so Cancel leaves it as it was (E12).
-                for id in several.iter().filter(|id| a.shown[*id].busy) {
-                    if let Some(d) = self.docs.iter().find(|d| d.id == *id) {
-                        d.window.messenger().send(DocMsg::PutAway);
-                    }
-                }
-                let rows: Vec<RowIn> = several.iter().map(|id| RowIn { id: *id, count: a.shown[id].clone() }).collect();
-                let open: BTreeMap<u64, usize> = self.docs.iter().filter_map(|d| Some((d.id, d.untitled?))).collect();
-                let settle = Settle { act: serial, round, leaving, rows, open, chosen: self.save_all.chosen.clone(), looper: self.save_all.looper.clone() };
-                std::thread::spawn(move || settle.run());
+            several => self.settle(several.to_vec()),
+        }
+    }
+
+    /// The question about `several` unsaved windows: their names settled
+    /// on a worker, which opens it.
+    fn settle(&mut self, several: Vec<u64>) {
+        let Some(a) = &self.save_all.act else { return };
+        let (serial, round, leaving) = (a.serial, a.round, a.leaving);
+        // An unsaved window's own question or Save panel is put away
+        // first, as cancelled, and the window is listed. A clean window's
+        // Save As panel goes only as the window closes, so Cancel leaves
+        // it as it was (E12).
+        for id in several.iter().filter(|id| a.shown[*id].busy) {
+            if let Some(d) = self.docs.iter().find(|d| d.id == *id) {
+                d.window.messenger().send(DocMsg::PutAway);
             }
         }
+        let rows: Vec<RowIn> = several.iter().map(|id| RowIn { id: *id, count: a.shown[id].clone() }).collect();
+        let open: BTreeMap<u64, usize> = self.docs.iter().filter_map(|d| Some((d.id, d.untitled?))).collect();
+        let settle = Settle { act: serial, round, leaving, rows, open, chosen: self.save_all.chosen.clone(), looper: self.save_all.looper.clone() };
+        std::thread::spawn(move || settle.run());
     }
 
     fn tell(&self, id: u64, message: DocMsg) {
@@ -491,6 +773,15 @@ impl Hub {
                 }
             }
             Stage::One { id: one } if *one == id => self.count_again(),
+            Stage::Confirming { waiting, at } => {
+                waiting.remove(&id);
+                at.remove(&id);
+                if waiting.is_empty()
+                    && let Stage::Confirming { at, .. } = std::mem::replace(&mut a.stage, Stage::Settling)
+                {
+                    self.agree(at);
+                }
+            }
             // (Its row's report goes with it, and says it was left; the
             // count after the question finds it gone.)
             Stage::One { .. } | Stage::Settling | Stage::Asked { .. } => {}
@@ -499,6 +790,10 @@ impl Hub {
 
     /// Every document of the act has closed.
     fn act_closed(&mut self) {
+        // (For the session: none is left to ask about.)
+        if self.save_all.act.as_ref().is_some_and(|a| a.session.is_some()) {
+            return self.agree(BTreeMap::new());
+        }
         let Some(a) = self.take_act() else { return };
         match a.others {
             // (The notice's hold, if one is out, keeps the app until it
@@ -524,10 +819,22 @@ impl Hub {
         }
     }
 
-    /// The act ends with what is open left open. A header and footer a
-    /// failed or stopped run's row couldn't keep are said now (E5).
+    /// The act ends with what is open left open (for the session's end:
+    /// StyledEdit refuses). A header and footer a failed or stopped run's
+    /// row couldn't keep are said now (E5).
     fn end_act(&mut self) {
         let Some(a) = self.take_act() else { return };
+        // (Windows asked to watch as StyledEdit was about to agree stop.)
+        if let Stage::Confirming { at, .. } = &a.stage {
+            for id in at.keys() {
+                self.tell(*id, DocMsg::Watch(None));
+            }
+        }
+        if let Some(ending) = a.session
+            && !a.refused
+        {
+            ending.refuse();
+        }
         for id in &a.docs {
             self.tell(*id, DocMsg::ActOver { front: false });
         }
@@ -543,8 +850,14 @@ impl Hub {
         }
         match word {
             OneWord::Saved | OneWord::Changed => self.count_again(),
+            // (For the session: remembered at the revision it was said
+            // at, and nothing closes.)
             OneWord::DontSave => {
-                a.discard = Some(BTreeSet::from([id]));
+                if a.session.is_none() {
+                    a.discard = Some(BTreeSet::from([id]));
+                } else if let Some(c) = a.shown.get(&id) {
+                    a.dropped.insert(id, c.token.clone());
+                }
                 self.count_again();
             }
             OneWord::Ended => self.end_act(),
@@ -592,14 +905,27 @@ impl Hub {
                 let Some(a) = self.current(act, round) else { return };
                 match answer {
                     SaveAllAnswer::Cancelled | SaveAllAnswer::Stopped { .. } => self.end_act(),
-                    // (Its report is up: the act is its until it is read.)
+                    // (Its report is up: the act is its until it is read.
+                    // The session's end is refused at once: the report
+                    // says it is still on.)
                     SaveAllAnswer::Failed { .. } => {
+                        if let Some(ending) = a.session
+                            && !a.refused
+                        {
+                            a.refused = true;
+                            ending.refuse();
+                        }
                         #[cfg(test)]
                         tests_seam::ended("reported");
                     }
                     SaveAllAnswer::DontSave => {
                         let Stage::Asked { plans, .. } = &a.stage else { return };
-                        a.discard = Some(plans.keys().copied().collect());
+                        if a.session.is_none() {
+                            a.discard = Some(plans.keys().copied().collect());
+                        } else {
+                            let dropped: Vec<(u64, Token)> = plans.keys().filter_map(|id| Some((*id, a.shown.get(id)?.token.clone()))).collect();
+                            a.dropped.extend(dropped);
+                        }
                         self.count_again();
                     }
                     SaveAllAnswer::Saved { .. } => {
@@ -926,6 +1252,33 @@ impl DocView {
     /// What the window is at now.
     pub(crate) fn token(&self) -> Token {
         Token { documents: self.documents, generation: self.doc.generation, saves: self.saves, path: self.path.clone(), unsaved: self.doc.edited() }
+    }
+
+    /// StyledEdit is about to agree to end the session with the window at
+    /// `at`, for act `.0`'s round `.1` (None: no longer): it says whether
+    /// it is still there, idle, and watches from there if so.
+    pub(crate) fn watch(&mut self, at: Option<(u64, u64, Token)>) {
+        let Some((act, round, at)) = at else {
+            self.session_watch = None;
+            return;
+        };
+        let still = self.work == Work::Idle && self.token() == at;
+        self.session_watch = still.then_some(at);
+        to_hub(ToHub::Watching(act, round, self.id, still));
+    }
+
+    /// Changed with unsaved changes since StyledEdit agreed to end the
+    /// session, or work started (a read, a save, an export), as `watch`
+    /// would not have agreed with it under way: the hub withdraws the
+    /// agreement. (Looked at as the window is drawn, which a change makes
+    /// it be, and as the work starts, drawn or not.)
+    pub(crate) fn check_watch(&mut self) {
+        let Some(at) = &self.session_watch else { return };
+        let changed = self.documents != at.documents || self.doc.generation != at.generation || self.saves != at.saves || self.path != at.path;
+        if self.work != Work::Idle || (changed && self.doc.edited()) {
+            self.session_watch = None;
+            to_hub(ToHub::Withdrew(self.id));
+        }
     }
 
     /// Where Save All writes this document, from its fields alone. The

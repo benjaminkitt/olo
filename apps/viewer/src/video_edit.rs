@@ -909,6 +909,9 @@ impl Doc {
             }
             to.send(DocMsg::Exported(id, r.map(|(made, _)| made), edits));
         });
+        // (An agreement to end the session given since is withdrawn now,
+        // the window drawn or not.)
+        self.check_watch(cx);
         cx.invalidate();
     }
 
@@ -945,6 +948,8 @@ impl Doc {
             }
             to.send(DocMsg::RowExported(id, end, edits));
         });
+        // (As `export_video`.)
+        self.check_watch(cx);
         cx.invalidate();
     }
 

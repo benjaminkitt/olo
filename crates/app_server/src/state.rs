@@ -106,6 +106,11 @@ pub struct ClientState {
     pub gone: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The program an olo-wlproxy connection speaks for.
     pub pid: Option<i32>,
+    /// The program app_server started on a connection of its own
+    /// (`spawn_private`: the lock screen, the screen saver), by its file
+    /// name: its socket names app_server as the process at the other
+    /// end.
+    pub program: Option<String>,
     /// Through olo-wlproxy, which keeps it through our restart.
     pub proxied: bool,
     pub(crate) connected: Connected,
@@ -444,6 +449,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// several of their windows as one request (`olo_close_group_v1`,
     /// close_group.rs).
     pub close_groups: crate::close_group::CloseGroups,
+    /// Log Out, Restart and Shut Down asking every program first
+    /// (`olo_session_end_v1`, session_end.rs).
+    pub session_ends: crate::session_end::SessionEnds,
     /// The groups of windows Olo's own programs have waiting to be raised
     /// as one act (`olo_raise_group_v1`, raise_group.rs).
     pub raise_groups: crate::raise_group::RaiseGroups,
@@ -1874,6 +1882,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::surface_sight::init::<BackendData>(&dh);
         // Deskbar's Close All passed to Olo's own programs as one act.
         crate::close_group::init::<BackendData>(&dh);
+        // Log Out, Restart and Shut Down ask Olo's own programs first.
+        crate::session_end::init::<BackendData>(&dh);
         // Several windows of one of Olo's own programs raised as one act
         // (Tracker's reveal of files in several folders).
         crate::raise_group::init::<BackendData>(&dh);
@@ -2036,6 +2046,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             keyboard_moves: 0,
             sight_watches: Default::default(),
             close_groups: Default::default(),
+            session_ends: Default::default(),
             raise_groups: Default::default(),
             showing: HashMap::new(),
             zoom_timer: false,

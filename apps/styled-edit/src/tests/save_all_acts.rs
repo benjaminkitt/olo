@@ -2737,3 +2737,49 @@ fn a_restored_new_document_is_named_in_its_folder() {
     app.quit_done();
     assert_eq!(names_in(&app.dir), ["Unbenannt.md", "Untitled 2.md"]);
 }
+
+/// Log Out with one document changed: Don't Save, and StyledEdit agrees.
+/// A document opened after that withdraws the agreement, and the session
+/// asks again. Before, StyledEdit's act knew only the windows it had
+/// when the session asked, and a new document's text went with the
+/// session unasked about.
+#[test]
+fn a_document_opened_after_agreeing_to_log_out_withdraws_the_agreement() {
+    if !own_program("a_document_opened_after_agreeing_to_log_out_withdraws_the_agreement") {
+        return;
+    }
+    let app = App::start();
+    let _draft = new_document("A draft");
+    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
+    let asked = app.own.recv_timeout(HANG_GUARD).expect("the changed document wasn't asked about");
+    assert!(says(&olo_kit::tr!("Save changes to “{}” before logging out?", asked)), "{:?}", said());
+    press_in_own_question("Don’t Save");
+    assert_eq!(app.act_ended(), "agreed");
+    let _more = new_document("More");
+    assert_eq!(app.act_ended(), "withdrew", "a document opened after agreeing left the agreement standing");
+}
+
+/// Log Out with nothing changed: StyledEdit agrees. A PDF export started
+/// after that withdraws the agreement as it starts, the document still
+/// unchanged. Before, only a change to the text did, and the session
+/// could end part way through the export.
+#[test]
+fn a_pdf_export_started_after_agreeing_to_log_out_withdraws_the_agreement() {
+    if !own_program("a_pdf_export_started_after_agreeing_to_log_out_withdraws_the_agreement") {
+        return;
+    }
+    let app = App::start();
+    let window = new_document("");
+    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
+    assert_eq!(app.act_ended(), "agreed");
+    // (Its worker held before it writes: the export is under way.)
+    let (release, held) = mpsc::channel();
+    let to = app.dir.join("Plain.pdf");
+    on(&window, move |d, cx| {
+        d.held = Some(held);
+        let hold = d.shared.reserve_export();
+        d.export(to, Format::Pdf(None), hold, cx);
+    });
+    assert_eq!(app.act_ended(), "withdrew", "an export started after agreeing left the agreement standing");
+    drop(release);
+}

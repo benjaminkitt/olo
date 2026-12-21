@@ -989,6 +989,55 @@ for the later, forwarded launch. Its Rust wrapper guards each line the
 driver prints (75 s) rather than the whole run, so a slow host doesn't
 fail a run that works.
 
+### Restart, Shut Down and Sleep on a test desktop asked this computer (2026-12-20, #162)
+
+Until #162, Deskbar's Restart, Shut Down and Sleep asked logind on the
+system bus whatever desktop Deskbar ran in, so choosing one in a
+`tsession` desktop or on an Agent Screen restarted, shut down or put to
+sleep the computer itself (the desktop shares the system bus unless
+told otherwise). Deskbar now asks logind only where
+`PowerStatus::seat` is set and not on an agent's screen, and the menu
+leaves Restart and Shut Down out elsewhere. Pictures and tests of them
+start Deskbar with `OLO_DESKBAR_POWER_DRY_RUN=1`, which asks every
+program and then asks the system for nothing. A test desktop that
+needs no system bus still gets one that isn't there
+(`DBUS_SYSTEM_BUS_ADDRESS=unix:path=…/no-system-bus`, as
+`apps/deskbar/tests/main_display.rs` does), so nothing it does can
+reach this computer's logind.
+
+### A gone client's id in a Wayland `destroyed` handler (2026-12-21, #162)
+
+When a client disconnects, smithay calls `Dispatch::destroyed` for each
+of its objects with a `ClientId` that is already dead (its pointer null,
+`alive: false`), and that id matches no client app_server keeps. A
+program killed while it was being asked never cancelled the log out for
+this reason. Keep the client's id in the object's data at bind
+(`SessionEndManager { client }` in `crates/app_server/src/session_end.rs`)
+and use that one in `destroyed`.
+
+### Who sent a note, by its pidfd (2026-12-21, #162)
+
+The notifications service lets a note through Do Not Disturb only when
+the bus says Deskbar sent it (`Service::deskbar` in
+`apps/notifications/src/server.rs`). It asks
+`GetConnectionCredentials` on a second connection of its own, because
+`notify` is a sync interface method on the service's connection (see
+"Never call a blocking zbus method" above). It trusts only the
+`ProcessFD` in the answer: dbus-broker gives one, and so does Olo's own
+bus (zbus reads `SO_PEERPIDFD`). A bus that gives only `ProcessID` gets
+no exemption, since that number may name another process by the time
+it is read. The service reads the pid from the pidfd's
+`/proc/self/fdinfo` entry, checks the program at that pid, and then
+polls the pidfd: readable means the process ended during the check.
+
+### A stopped program's menus socket (2026-12-21, #162)
+
+A test or picture that stops a kit program (`SIGSTOP`, as a program
+that hangs) must not ask its menus socket (`olo-menus-PID.sock`) for
+its tree while it is stopped: the connect succeeds and the read waits
+until `SIGCONT`. `apps/deskbar/tests/log_out.py` reads only Deskbar's
+and the notifications' trees while StyledEdit is stopped.
+
 ### A headless app_server that locks starts a real `olo-lock` (2026-12-14)
 
 `lock_screen` starts the lock screen with `spawn_private("olo-lock")`,

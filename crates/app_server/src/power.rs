@@ -439,6 +439,7 @@ impl Power {
             rescue: false,
             auto_approve_until: None,
             auto_approve_rejected: false,
+            seat: false,
         }
     }
 
@@ -963,6 +964,7 @@ impl<B: Backend> AnvilState<B> {
             locked: self.lock.locked(),
             rescue: self.rescue.is_some(),
             auto_approve_until: self.auto_approve_until(),
+            seat: B::IS_SESSION,
             ..self.power.status()
         }
     }

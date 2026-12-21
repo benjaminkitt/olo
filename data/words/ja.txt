@@ -35596,6 +35596,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 次へ進む前に「{}」の変更を保存しますか？
 
+Save changes to “{}” before logging out?
+ログアウトする前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before restarting?
+再起動する前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before shutting down?
+システム終了する前に「{}」の変更を保存しますか？
+
 Your changes will be lost if you don’t save them.
 保存しないと変更内容は失われます。
 
@@ -35616,6 +35625,33 @@ other: 終了する前に {n} 件のメッセージを下書きとして保存�
 
 Save {n} messages as drafts before closing?
 other: 閉じる前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save changes to {n} documents before logging out?
+other: ログアウトする前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} documents before restarting?
+other: 再起動する前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} documents before shutting down?
+other: システム終了する前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} files before logging out?
+other: ログアウトする前に {n} 件のファイルの変更を保存しますか？
+
+Save changes to {n} files before restarting?
+other: 再起動する前に {n} 件のファイルの変更を保存しますか？
+
+Save changes to {n} files before shutting down?
+other: システム終了する前に {n} 件のファイルの変更を保存しますか？
+
+Save {n} messages as drafts before logging out?
+other: ログアウトする前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save {n} messages as drafts before restarting?
+other: 再起動する前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save {n} messages as drafts before shutting down?
+other: システム終了する前に {n} 件のメッセージを下書きとして保存しますか？
 
 Messages you don’t save will be lost.
 保存しないメッセージは失われます。
@@ -35655,6 +35691,15 @@ other: ほかの {n} 件のメッセージは下書きとして保存されま�
 
 {} is still open, and nothing was closed.
 {} は開いたままで、何も閉じられていません。
+
+You’re still logged in, and nothing was closed.
+ログインしたままで、何も閉じられていません。
+
+The computer didn’t restart, and nothing was closed.
+コンピューターは再起動されず、何も閉じられていません。
+
+The computer didn’t shut down, and nothing was closed.
+コンピューターはシステム終了されず、何も閉じられていません。
 
 Saved
 保存済み
@@ -35724,6 +35769,42 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 「すべて保存」を選ぶと一度も保存されていないドキュメントはこのフォルダーに保存され、新規ドキュメントの保存パネルもこのフォルダーで開きます。
+
+Logging out…
+ログアウト中…
+
+Shutting down…
+システム終了中…
+
+Waiting for your answer in {}.
+{}での応答を待っています。
+
+Waiting for your answer in {0}. {1} is next.
+{0}での応答を待っています。次は{1}です。
+
+Cancel Log Out
+ログアウトを中止
+
+Cancel Restart
+再起動を中止
+
+Cancel Shut Down
+システム終了を中止
+
+{} isn’t answering.
+{}が応答しません。
+
+Log out cancelled
+ログアウトをキャンセルしました
+
+Restart cancelled
+再起動をキャンセルしました
+
+Shut down cancelled
+システム終了をキャンセルしました
+
+{} stopped before it answered.
+{}は応答する前に終了しました。
 
 Accent Colour
 アクセントカラー

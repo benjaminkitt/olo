@@ -2100,7 +2100,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Keep `recent` up to date: the focused window first (but not the
     /// ones Twitcher passes over while switching).
-    fn note_recent(&mut self) {
+    pub(crate) fn note_recent(&mut self) {
         if self.twitch.is_some() {
             return;
         }

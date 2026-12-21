@@ -268,6 +268,7 @@ impl Entry {
             timeout,
             resident: false,
             transient: false,
+            no_close: false,
             sound: None,
             category: None,
             reply: None,
@@ -276,6 +277,7 @@ impl Entry {
             via: self.via.clone(),
             show: self.show.clone(),
             runs: self.runs.clone(),
+            own: false,
         }
     }
 }

@@ -424,6 +424,8 @@ pub enum Msg {
     SaveAll(save_all::Carried<save_all::Word>),
     /// Deskbar's Close All of these of Mail's windows.
     CloseAll(Vec<olo_kit::WindowId>),
+    /// Log Out, Restart or Shut Down asks, or its act stopped.
+    Session(olo_kit::SessionEndEvent),
     Quit,
     QuitCancelled(Option<resident::Quit>),
     /// Mail started again while its window waited for a send to close:
@@ -590,6 +592,14 @@ pub struct Mail {
     /// What's left of filing a message sent, out on the servers: counted as
     /// a message being sent while it is.
     holding: HashMap<u64, composer::Held>,
+    /// Log Out, Restart or Shut Down, agreed to by every composer while
+    /// a reply or a message is still being sent or filed: told once that
+    /// has gone (`released`), or refused if a reply fails.
+    session_agreed: Option<olo_kit::SessionEnding>,
+    /// The act whose agreement Mail withdrew (a composer opened or
+    /// changed, a reply approved), until Mail is asked again: true once a
+    /// reply failed meanwhile, and Mail refuses at that asking.
+    withdrawn: Option<(olo_kit::SessionEnding, bool)>,
     /// Edit ▸ Undo's steps, each with a number of its own (a card's Undo
     /// takes back its own step, never another of the same name: Astra's
     /// review), and the numbers of the steps as they stand, the last on
@@ -860,6 +870,8 @@ impl Mail {
             carried,
             replying: Default::default(),
             holding: HashMap::new(),
+            session_agreed: None,
+            withdrawn: None,
             history: Default::default(),
             undo_tokens: Vec::new(),
             redo_tokens: Vec::new(),
@@ -2243,6 +2255,7 @@ impl Mail {
         self.next_composer += 1;
         let handle = composer::Composer::open(opening, self.next_composer, self.store.clone(), cx.messenger());
         self.composers.push((self.next_composer, handle));
+        self.act_opened(self.next_composer, cx);
     }
 
     /// What draft `key`'s words are read from now (as [`reader::Reading`]'s
@@ -2374,13 +2387,24 @@ impl Mail {
     /// quit with an approved reply part way out, and a reply that failed
     /// quit before its card said so (Astra's and Neon's reviews).
     fn may_quit(&self) -> bool {
+        self.open_composers.is_empty() && self.at_rest()
+    }
+
+    /// Nothing being sent, filed or saved: what Mail's Quit and the
+    /// session's end wait for, with no composer to show it.
+    fn at_rest(&self) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
-        self.open_composers.is_empty() && self.replying.is_empty() && self.holding.is_empty() && composer::SENDING.load(SeqCst) == 0 && composer::SAVING.load(SeqCst) == 0
+        self.replying.is_empty() && self.holding.is_empty() && composer::SENDING.load(SeqCst) == 0 && composer::SAVING.load(SeqCst) == 0
     }
 
     /// Something Mail waited on to quit is done: it quits, if it's quitting
     /// and that was the last.
     fn released(&mut self, cx: &mut Cx<Self>) {
+        if self.at_rest()
+            && let Some(ending) = self.session_agreed.take()
+        {
+            save_all::answer_session(ending, olo_kit::SessionEndAnswer::Agreed);
+        }
         if self.leaving || !self.may_quit() {
             return;
         }
@@ -2557,15 +2581,28 @@ impl Mail {
                 // until its card has been told: killed part way, the card
                 // said nothing of how it went: Astra's review.)
                 self.replying.insert(id);
+                // (Sent after Mail agreed to end the session: that
+                // agreement is withdrawn, and the session asks again.)
+                self.act_withdraw(cx);
                 let held = composer::Held::new(&composer::SENDING);
                 let (store, send, r, now, h24) = (self.store.clone(), cx.messenger(), (**r).clone(), now(), self.h24);
                 std::thread::spawn(move || {
-                    let _held = held;
                     // (Told whatever happens: a card left "Sending…" for
                     // good kept Mail from quitting.)
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assistant::send_reply(&account, &store, &r, now, h24, |a| accounts().iter().any(|b| b.is(&a.id())))))
-                        .unwrap_or_else(|_| Err(olo_kit::words::tr("Mail went wrong while sending it: it may have been sent").into()));
+                    let sent = || {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| assistant::send_reply(&account, &store, &r, now, h24, |a| accounts().iter().any(|b| b.is(&a.id())))))
+                            .unwrap_or_else(|_| Err(olo_kit::words::tr("Mail went wrong while sending it: it may have been sent").into()))
+                    };
+                    #[cfg(test)]
+                    let result = save_all::tests_seam::reply(sent);
+                    #[cfg(not(test))]
+                    let result = sent();
+                    // (Let go of before Mail hears: what Mail waits on is
+                    // looked at as it hears, and nothing wakes it after.)
+                    drop(held);
                     send.send(Msg::Proposed(id, result));
+                    #[cfg(test)]
+                    save_all::tests_seam::told();
                 });
             }
             kind => {
@@ -3283,6 +3320,7 @@ impl View for Mail {
                 return;
             }
             Msg::CloseAll(ids) => return self.start_act(Some(ids), false, cx),
+            Msg::Session(event) => return self.session_event(event, cx),
             Msg::Quit => return self.quit(cx),
             Msg::DeskbarQuit(quit) => {
                 let mut watch = DESKBAR_QUIT.lock().unwrap_or_else(|e| e.into_inner());
@@ -3393,6 +3431,19 @@ impl View for Mail {
             Msg::Proposed(id, r) => {
                 self.replying.remove(&id);
                 let failed = r.is_err();
+                // (The session's end waited for it: refused, its card
+                // saying why, as a Quit is; and so while its act still
+                // counts the composers or asks about them.)
+                if failed && let Some(ending) = self.session_agreed.take() {
+                    save_all::answer_session(ending, olo_kit::SessionEndAnswer::Refused);
+                }
+                if failed && self.act_is_session() {
+                    self.act_cancel(cx);
+                }
+                // (Failed before Mail is asked again: refused then.)
+                if failed && let Some((_, failed)) = &mut self.withdrawn {
+                    *failed = true;
+                }
                 if self.proposal(id).is_some_and(|p| p.state == assistant::State::Doing) {
                     self.proposal_sent(id, r);
                 }
@@ -3857,6 +3908,18 @@ fn main() -> std::process::ExitCode {
             let target = all.borrow().as_ref().filter(|w| w.is_open()).cloned();
             if !target.is_some_and(|w| w.messenger().send(Msg::CloseAll(ids.clone()))) {
                 olo_kit::request_close_windows(&ids);
+            }
+        });
+        // Log Out, Restart and Shut Down: asked of Mail's window, which
+        // the composers report to. With none open, no composer is either:
+        // Mail agrees at once.
+        let ending = window.clone();
+        olo_kit::on_session_ending(app, move |_, event| {
+            let target = ending.borrow().as_ref().filter(|w| w.is_open()).cloned();
+            if !target.is_some_and(|w| w.messenger().send(Msg::Session(event)))
+                && let olo_kit::SessionEndEvent::Ending { serial, why } = event
+            {
+                olo_kit::SessionEnding::new(serial, why).agree();
             }
         });
         olo_kit::on_quit_requested(app, move |_| deskbar_quit(&window));

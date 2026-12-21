@@ -14963,7 +14963,7 @@ Restarting or stopping it leaves open sessions running.
 Neustarten oder Stoppen lässt offene Sitzungen weiterlaufen.
 
 Restarting…
-Wird neu gestartet …
+Wird neu gestartet …
 
 Restart…
 Neu starten …
@@ -35897,6 +35897,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 Änderungen an „{}“ sichern, bevor es weitergeht?
 
+Save changes to “{}” before logging out?
+Änderungen an „{}“ vor dem Abmelden sichern?
+
+Save changes to “{}” before restarting?
+Änderungen an „{}“ vor dem Neustart sichern?
+
+Save changes to “{}” before shutting down?
+Änderungen an „{}“ vor dem Ausschalten sichern?
+
 Your changes will be lost if you don’t save them.
 Ohne Sichern gehen Ihre Änderungen verloren.
 
@@ -35923,6 +35932,42 @@ other: {n} Nachrichten vor dem Beenden als Entwürfe sichern?
 Save {n} messages as drafts before closing?
 one: {n} Nachricht vor dem Schließen als Entwurf sichern?
 other: {n} Nachrichten vor dem Schließen als Entwürfe sichern?
+
+Save changes to {n} documents before logging out?
+one: Änderungen an {n} Dokument vor dem Abmelden sichern?
+other: Änderungen an {n} Dokumenten vor dem Abmelden sichern?
+
+Save changes to {n} documents before restarting?
+one: Änderungen an {n} Dokument vor dem Neustart sichern?
+other: Änderungen an {n} Dokumenten vor dem Neustart sichern?
+
+Save changes to {n} documents before shutting down?
+one: Änderungen an {n} Dokument vor dem Ausschalten sichern?
+other: Änderungen an {n} Dokumenten vor dem Ausschalten sichern?
+
+Save changes to {n} files before logging out?
+one: Änderungen an {n} Datei vor dem Abmelden sichern?
+other: Änderungen an {n} Dateien vor dem Abmelden sichern?
+
+Save changes to {n} files before restarting?
+one: Änderungen an {n} Datei vor dem Neustart sichern?
+other: Änderungen an {n} Dateien vor dem Neustart sichern?
+
+Save changes to {n} files before shutting down?
+one: Änderungen an {n} Datei vor dem Ausschalten sichern?
+other: Änderungen an {n} Dateien vor dem Ausschalten sichern?
+
+Save {n} messages as drafts before logging out?
+one: {n} Nachricht vor dem Abmelden als Entwurf sichern?
+other: {n} Nachrichten vor dem Abmelden als Entwürfe sichern?
+
+Save {n} messages as drafts before restarting?
+one: {n} Nachricht vor dem Neustart als Entwurf sichern?
+other: {n} Nachrichten vor dem Neustart als Entwürfe sichern?
+
+Save {n} messages as drafts before shutting down?
+one: {n} Nachricht vor dem Ausschalten als Entwurf sichern?
+other: {n} Nachrichten vor dem Ausschalten als Entwürfe sichern?
 
 Messages you don’t save will be lost.
 Nicht gesicherte Nachrichten gehen verloren.
@@ -35973,6 +36018,15 @@ other: Die anderen {n} Nachrichten wurden als Entwürfe gesichert.
 
 {} is still open, and nothing was closed.
 {} ist noch geöffnet, und nichts wurde geschlossen.
+
+You’re still logged in, and nothing was closed.
+Sie sind noch angemeldet, und nichts wurde geschlossen.
+
+The computer didn’t restart, and nothing was closed.
+Der Computer wurde nicht neu gestartet, und nichts wurde geschlossen.
+
+The computer didn’t shut down, and nothing was closed.
+Der Computer wurde nicht ausgeschaltet, und nichts wurde geschlossen.
 
 Saved
 Gesichert
@@ -36043,6 +36097,42 @@ Der Ordner „{0}“ wurde nicht gefunden. Solange er fehlt, werden neue Dokumen
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 „Alle sichern“ legt noch nie gesicherte Dokumente in diesem Ordner ab, und für neue Dokumente öffnet sich dort der Sichern-Dialog.
+
+Logging out…
+Sie werden abgemeldet …
+
+Shutting down…
+Wird ausgeschaltet …
+
+Waiting for your answer in {}.
+Warten auf Ihre Antwort in {}.
+
+Waiting for your answer in {0}. {1} is next.
+Warten auf Ihre Antwort in {0}. Danach folgt {1}.
+
+Cancel Log Out
+Abmelden abbrechen
+
+Cancel Restart
+Neustart abbrechen
+
+Cancel Shut Down
+Ausschalten abbrechen
+
+{} isn’t answering.
+{} antwortet nicht.
+
+Log out cancelled
+Abmelden abgebrochen
+
+Restart cancelled
+Neustart abgebrochen
+
+Shut down cancelled
+Ausschalten abgebrochen
+
+{} stopped before it answered.
+{} hat sich beendet, bevor es geantwortet hat.
 
 Accent Colour
 Akzentfarbe
