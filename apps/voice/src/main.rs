@@ -125,7 +125,14 @@ struct RunningEngine {
     config: engine::Config,
     last_frames: (u64, u64),
     reset_volume: bool,
+    /// After a reset whose write failed: when it is next tried, and the
+    /// pause that led there.
+    reset_retry: Option<(Instant, Duration)>,
 }
+
+/// The pause before a reset whose write failed is tried again. It doubles
+/// at each failure, up to the longest.
+const RESET_RETRY: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(32));
 
 fn service() -> ExitCode {
     // Olo's audio tier, before any thread starts (they inherit it,
@@ -163,9 +170,16 @@ fn service() -> ExitCode {
     let mut retry_at: Option<Instant> = None;
     let mut state = State { pid: std::process::id(), ..State::default() };
     let mut followed: Option<Followed> = None;
+    // The output the microphone can hear, as the device list last had it.
+    // With the microphone and its label it is the route a running engine
+    // keeps while the list is away.
+    let mut speakers: Option<String> = None;
 
     loop {
-        let wait = retry_at.map(|t| t.saturating_duration_since(Instant::now())).or_else(|| state.active.then_some(Duration::from_secs(2)));
+        // Until the first of: an engine to start again, a reset to try
+        // again, and (while something records) the figures to say.
+        let reset_at = engine.as_ref().and_then(|e| e.reset_retry).map(|(at, _)| at);
+        let wait = [retry_at, reset_at].into_iter().flatten().map(|t| t.saturating_duration_since(Instant::now())).chain(state.active.then_some(Duration::from_secs(2))).min();
         let event = match wait {
             Some(wait) => match rx.recv_timeout(wait) {
                 Ok(event) => Some(event),
@@ -178,6 +192,11 @@ fn service() -> ExitCode {
             Some(Event::Devices(d)) => {
                 if devices.is_none() || d.is_none() {
                     retry_at = None;
+                    // (A list that is back says anew whether the sound
+                    // server takes a write.)
+                    if let Some(e) = &mut engine {
+                        e.reset_retry = None;
+                    }
                 }
                 devices = d;
             }
@@ -208,20 +227,24 @@ fn service() -> ExitCode {
             }
             state.microphone_label = microphone.as_ref().and_then(|m| d.inputs.iter().find(|i| &i.name == m)).map(|i| i.description.clone());
             state.microphone = microphone.clone();
-            state.boost_db = microphone.as_deref().map_or(0.0, |m| boosts.of(m));
+            speakers = d.default_device(Kind::Output).filter(|o| !o.private).map(|o| o.name.clone());
         }
+        state.boost_db = state.microphone.as_deref().map_or(0.0, |m| boosts.of(m));
 
         if !settings.enabled || (devices.is_some() && microphone.is_none()) {
             give_back(engine.take(), &default_in, &microphone);
             followed = None;
             retry_at = None;
             state.error = settings.enabled.then(|| "no microphone".into());
-        } else if let (Some(d), Some(microphone)) = (&devices, &microphone) {
-            let speakers = d.default_device(Kind::Output).filter(|o| !o.private).map(|o| o.name.clone());
+        } else if let Some(microphone) = microphone.as_ref().filter(|_| devices.is_some() || engine.is_some()) {
+            // (Without a device list an engine is not started, but one that
+            // runs takes a change of settings or boost on the route it has.
+            // It waited for the list, which the Pulse server's loss keeps
+            // away for seconds, or for good while PipeWire itself is well.)
             let want = engine::Config {
                 microphone: microphone.clone(),
                 label: state.microphone_label.clone().unwrap_or_default(),
-                speakers: speakers.filter(|_| settings.echo_cancellation),
+                speakers: speakers.clone().filter(|_| settings.echo_cancellation),
                 settings,
                 boost_db: state.boost_db,
             };
@@ -238,7 +261,7 @@ fn service() -> ExitCode {
                         };
                         let _ = tx.send(event);
                     });
-                    engine = Some(RunningEngine { id, engine: started, config: want, last_frames: (0, 0), reset_volume: false });
+                    engine = Some(RunningEngine { id, engine: started, config: want, last_frames: (0, 0), reset_volume: false, reset_retry: None });
                 }
                 Some(e) if e.config != want => {
                     e.engine.reconfigure(want.clone());
@@ -251,17 +274,18 @@ fn service() -> ExitCode {
             state.error = Some("no sound server".into());
         }
 
-        if let Some(RunningEngine { engine, config, last_frames, reset_volume: reset_pending, .. }) = &mut engine {
+        if let Some(RunningEngine { engine, config, last_frames, reset_volume: reset_pending, reset_retry, .. }) = &mut engine {
             use std::sync::atomic::Ordering::Relaxed;
             state.running = engine.stats.ready.load(Relaxed);
-            state.echo_cancelling = state.running && config.speakers.is_some();
+            // (Asked for, and while something records, the speakers' monitor
+            // linked too.)
+            state.echo_cancelling = state.running && config.speakers.is_some() && !engine.stats.echo_lost.load(Relaxed);
             state.error = None;
             let was = state.active;
             state.active = engine.stats.active.load(Relaxed);
             *reset_pending = !state.active && (was || *reset_pending);
-            if state.running
-                && let Some(d) = &devices
-            {
+            let listed = devices.as_ref().filter(|_| state.running);
+            if let Some(d) = listed {
                 // Ours, once it's there, is where recordings come from.
                 if d.inputs.iter().any(|i| i.name == NODE)
                     && default_in.as_deref() != Some(NODE)
@@ -269,13 +293,35 @@ fn service() -> ExitCode {
                 {
                     tracing::warn!("voice: can't make the processed microphone the default: {e}");
                 }
-                if let Some(m) = &microphone {
-                    follow(&mut followed, d, m);
+                // Just made: to 100%, by the reset below.
+                if let Some(m) = &microphone
+                    && follow(&mut followed, d, m)
+                {
+                    *reset_pending = true;
                 }
-                if *reset_pending && !engine.stats.active.load(Relaxed) {
-                    reset_volume(d);
-                    *reset_pending = false;
-                }
+            }
+            // The reset, kept until it is written. Not under a recording,
+            // asked of the engine now: the calls above each took a moment
+            // of the sound server, and an app that began to record
+            // meanwhile has set its gain (a recording seen at the next pass
+            // ends the reset, above). A source not in the list yet is tried
+            // when the list has it. A write that failed is tried again by
+            // itself after a pause: the list says nothing more of a source
+            // nothing changes, and the reset stayed until the next
+            // recording, which began at the last app's gain.
+            let due = *reset_pending && !engine.stats.active.load(Relaxed);
+            match listed.filter(|d| due && d.inputs.iter().any(|i| i.name == NODE)) {
+                Some(d) if reset_retry.is_none_or(|(at, _)| Instant::now() >= at) => match reset_volume(d, || engine.stats.active.load(Relaxed)) {
+                    Reset::Written => (*reset_pending, *reset_retry) = (false, None),
+                    // (The next pass sees the recording, which ends the reset.)
+                    Reset::Recording => *reset_retry = None,
+                    Reset::Failed => {
+                        let pause = reset_retry.map_or(RESET_RETRY.0, |(_, pause)| (pause * 2).min(RESET_RETRY.1));
+                        *reset_retry = Some((Instant::now() + pause, pause));
+                    }
+                },
+                Some(_) => {}
+                None => *reset_retry = None,
             }
             state.dropouts = engine.stats.dropouts.load(Relaxed);
             state.latency_ms = (engine.stats.latency_samples.load(Relaxed) as u64 * 1000 / 48_000) as u32;
@@ -348,12 +394,13 @@ fn wanted(followed: Option<&Followed>, microphone: &str, source: bool, mic: bool
 /// microphone down 6% every few seconds, 71% to 29%, its floor, as WebRTC
 /// does when it hears clipping, while the level stage made the loss up
 /// again digitally, noise and all.
-fn follow(followed: &mut Option<Followed>, d: &Devices, microphone: &str) {
-    let (Some(source), Some(mic)) = (d.inputs.iter().find(|i| i.name == NODE), d.inputs.iter().find(|i| i.name == microphone)) else { return };
-    // Just made: at 100% (PipeWire first says 0%).
-    if followed.is_none() {
-        reset_volume(d);
-    }
+///
+/// Whether the source is followed for the first time: just made, it is
+/// then put to 100% as after a recording, and so not under an app that
+/// records from it already, which has set its gain.
+fn follow(followed: &mut Option<Followed>, d: &Devices, microphone: &str) -> bool {
+    let (Some(source), Some(mic)) = (d.inputs.iter().find(|i| i.name == NODE), d.inputs.iter().find(|i| i.name == microphone)) else { return false };
+    let first = followed.is_none();
     let muted = wanted(followed.as_ref(), microphone, source.volume.muted, mic.volume.muted);
     for (device, name) in [(source, NODE), (mic, microphone)] {
         if device.volume.muted != muted
@@ -366,19 +413,44 @@ fn follow(followed: &mut Option<Followed>, d: &Devices, microphone: &str) {
         tracing::info!("voice: the source and {microphone}: {}", if muted { "muted" } else { "not muted" });
     }
     *followed = Some(Followed { microphone: microphone.to_owned(), muted });
+    first
 }
 
 /// The source's volume back to 100%, as it's made and once nothing records
 /// from it (PipeWire pauses it a few seconds after: its suspend timeout):
 /// what an app's gain control left it at isn't the next recording's.
-fn reset_volume(d: &Devices) {
-    let Some(source) = d.inputs.iter().find(|i| i.name == NODE) else { return };
-    if (source.volume.level - 1.0).abs() >= 0.005 {
-        tracing::info!("voice: the source back to 100% from {}%", (source.volume.level * 100.0).round());
-        if let Err(e) = audio::set_device_volume(Kind::Input, NODE, 1.0, source.channels) {
+///
+/// Written whatever level the list says. The list is read 30 ms after the
+/// sound server's news of a change, so at a recording's end it often still
+/// had 100% for a source its app had just turned down: compared with that,
+/// nothing was written, and the next recording began at that app's gain.
+///
+/// `recording` is asked once the sound server is reached, right before the
+/// write: reaching it takes a moment, and an app that began to record in
+/// it has set its gain.
+fn reset_volume(d: &Devices, recording: impl FnOnce() -> bool) -> Reset {
+    let Some(source) = d.inputs.iter().find(|i| i.name == NODE) else { return Reset::Failed };
+    match audio::set_device_volume_unless(Kind::Input, NODE, 1.0, source.channels, recording) {
+        Ok(true) => {
+            if (source.volume.level - 1.0).abs() >= 0.005 {
+                tracing::info!("voice: the source back to 100% from {}%", (source.volume.level * 100.0).round());
+            }
+            Reset::Written
+        }
+        Ok(false) => Reset::Recording,
+        Err(e) => {
             tracing::warn!("voice: the source's volume: {e}");
+            Reset::Failed
         }
     }
+}
+
+/// How a reset of the source's volume went ([`reset_volume`]).
+enum Reset {
+    Written,
+    /// Not written: something began to record from the source meanwhile.
+    Recording,
+    Failed,
 }
 
 /// Stop processing; if ours was the default, the microphone is again.

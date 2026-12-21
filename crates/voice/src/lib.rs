@@ -429,6 +429,30 @@ impl Voice {
         self.settings
     }
 
+    /// Take `settings` on as the chain runs, where the chain can: the same
+    /// ones, or noise suppression at another strength (the model's limit,
+    /// which it reads every frame). Nothing it holds is lost. False, and
+    /// nothing changed, for any other difference: that takes a new chain.
+    ///
+    /// For a caller that holds a lock the sound thread waits on: it only
+    /// compares and sets a number. (The limit is set as
+    /// `DfTract::set_atten_lim` works it out, not by it: that logs.)
+    pub fn retune(&mut self, settings: Settings) -> bool {
+        if settings == self.settings {
+            return true;
+        }
+        let strength_only = Settings { noise: self.settings.noise, ..settings } == self.settings;
+        if !strength_only || settings.noise == Noise::Off || self.settings.noise == Noise::Off {
+            return false;
+        }
+        if let Some(d) = &mut self.noise {
+            let db = settings.noise.limit_db();
+            d.atten_lim = (db < 100.0).then(|| 10f32.powf(-db / 20.0));
+        }
+        self.settings = settings;
+        true
+    }
+
     /// Count what each stage does from now (time, peak input and energy
     /// in and out): for trying settings out ([`trial`]); the live path doesn't.
     pub fn measure(&mut self) {
@@ -744,6 +768,42 @@ mod tests {
         // The noise alone: taken well down.
         assert!(e(&strong.out, 1.27, 1.48) < 0.25 * e(&input, 1.27, 1.48), "{} {}", e(&strong.out, 1.27, 1.48), e(&input, 1.27, 1.48));
         assert!(!accelerated_by().is_empty());
+    }
+
+    /// Noise suppression's strength changes on the chain as it runs (a
+    /// recording going on loses nothing to it): steady noise comes out
+    /// louder at Moderate than it did at Strong. A stage turned on or off
+    /// is not for the running chain.
+    #[test]
+    fn a_running_chain_takes_another_noise_strength() {
+        let strong = Settings { echo_cancellation: false, noise: Noise::Strong, normalize: false, ..Settings::default() };
+        let mut voice = Voice::new(strong).unwrap();
+        let mut seed = 12345u32;
+        // A second of noise through it, and the energy of its second half.
+        let mut second = |voice: &mut Voice| {
+            let mut after = 0.0;
+            for i in 0..100 {
+                let frame: [f32; FRAME] = std::array::from_fn(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    0.1 * ((seed >> 9) as f32 / (1u32 << 23) as f32 - 0.5)
+                });
+                let mut out = [0f32; FRAME];
+                voice.capture(&frame, &mut out);
+                if i >= 50 {
+                    after += energy(&out);
+                }
+            }
+            after
+        };
+        let at_strong = second(&mut voice);
+        for other in [Settings { noise: Noise::Off, ..strong }, Settings { echo_cancellation: true, ..strong }, Settings { normalize: true, noise: Noise::Moderate, ..strong }] {
+            assert!(!voice.retune(other), "{other:?}");
+            assert_eq!(voice.settings(), strong);
+        }
+        assert!(voice.retune(Settings { noise: Noise::Moderate, ..strong }));
+        assert_eq!(voice.settings().noise, Noise::Moderate);
+        let at_moderate = second(&mut voice);
+        assert!(at_moderate > 4.0 * at_strong, "Moderate lets 12 dB more of the noise through than Strong: {at_strong} then {at_moderate}");
     }
 
     /// Counts the heap's allocations, each thread its own (other tests

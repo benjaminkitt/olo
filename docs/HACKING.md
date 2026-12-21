@@ -26010,7 +26010,23 @@ one are always told apart:
   control: applied by PipeWire after the processing, as any source's
   is, and put back to 100% as the source is made and whenever nothing
   records from it any more (`reset_volume`), so what one app's gain
-  control left it at isn't the next recording's. The microphone's own
+  control left it at isn't the next recording's. The reset is a write
+  of 100% whatever the device list says: the list is read 30 ms after
+  the sound server's news, so at a recording's end it often still had
+  100% for a source its app had just turned down. The reset stays
+  pending until the write succeeds, and a new recording ends it. A
+  source missing from the list is tried when the list has it. A write
+  that failed is tried again after 2 seconds, then 4, up to 32
+  (`RESET_RETRY`): no device list comes for a source nothing changes,
+  so the service wakes itself for it. A source first listed gets the
+  same reset, which asks the engine whether anything records at the
+  moment it writes (`Stats::active`): after the service's other calls
+  to the sound server in that pass, and once more when its own call has
+  reached the server (`audio::set_device_volume_unless`), right before
+  the write. A source an app already records
+  from is so left at that app's level. The list's own figure is no
+  guide then: the Pulse server says 0% of a source it has only just
+  learned of, which PipeWire has at 100%. The microphone's own
   volume is the person's (Olo's controls), untouched by apps. It used to
   be the microphone's too, the engine making up what PipeWire took off:
   an app's gain control then never heard its change take effect, and
@@ -26036,15 +26052,45 @@ one are always told apart:
   microphone stayed open and the processing ran for good, 11.5% of a
   core (568-582 ms of CPU every 5 s in a pw-sandbox, 8 s after the
   recording ended; now 0, and the microphone suspended). A new
-  microphone or new settings rebuild only the captures, so a call keeps
-  its device. The captures and the source are one group (`node.group`:
+  microphone or new settings change only what is behind the source, so
+  a call keeps its device (`Message::Reconfigure`). A capture is opened
+  again only when its own route changed: another microphone, other
+  speakers, echo cancellation turned on or off, or the mode's quantum.
+  Both stay open for a boost or a noise setting. Of those, only a
+  boost, or noise suppression at another strength (between Moderate,
+  Strong and Voice Only), leaves no gap at all in the recording:
+  turning it on or off makes a new chain, as below. A capture that
+  goes is dropped before the processing
+  changes, so none of its frames get the new microphone's boost or
+  name. Another microphone gets a chain of its own and empty queues:
+  the old chain's filters still hold a frame or more of its sound.
+  On the same microphone the chain stays where it can: a boost is a
+  number, and noise suppression at another strength moves the running
+  model's limit (`Voice::retune`). Any other setting makes a new chain,
+  which takes over the sound already queued. When the mode and the
+  quantum stay the same, the source keeps what it holds back and does
+  not fill it again with a cycle of silence. With the mode changed (a
+  call's margin for a recording's) it holds back anew: silence before
+  the sound where it must hold more, the oldest let go where less.
+  Neither is a change without any gap: what the old chain held inside
+  (10 to 30 ms) is lost, and the new chain's filters start empty, so
+  its first frames come out quiet (the level setting changed in Calls
+  with echo cancellation on: one quiet cycle). A chain is made, and
+  the old one dropped, outside the lock the realtime callbacks wait on
+  (`reconfigure` in `engine.rs`). The captures and the source are one
+  group (`node.group`:
   one driver and clock) and the source a triggered stream, run from the
   microphone's process as its frames are done; calls force the graph to
   a frame a cycle while something records (`node.force-quantum` 480), so
   nothing is held back for the frames' fit, and with a quantum another
   program forces only its misfit is (`misfit`: `FRAME - gcd`, 448 samples
   for a power of two), exactly, from the start (silence before the
-  sound); recordings 2048 samples and four frames more. Triggered, the
+  sound); recordings 2048 samples and four frames more. When the
+  quantum changes while something records, the microphone's samples
+  not yet a frame are out of step with the new one, and the source
+  holds that much more (`hold`: 32 samples at 480 after a cycle at
+  512). Without it the source ran dry at every cycle from then on.
+  Triggered, the
   source gives each cycle's frames in that cycle, so an app recording
   through Pulse (Chrome's, every call app's: PipeWire schedules them in
   the cycle) gets the voice with nothing added but the processing's
@@ -26069,8 +26115,16 @@ one are always told apart:
   time to start streaming and acquire an active link. If either stays
   missing, it replaces that capture behind the same source. Repeated
   failures back off. The deadline clears when the capture recovers or the
-  last app stops recording. If a device disappears, the device watcher
-  selects an available microphone or drops the echo reference. A lost
+  last app stops recording. While the speakers' monitor stays unlinked
+  past that time, the state says echo is not being cancelled
+  (`Stats::echo_lost`, `echo_cancelling` false), and Preferences drops
+  ", echo cancelled" from its line. Idle, `echo_cancelling` is what the
+  settings and the output call for. If a device disappears, the device
+  watcher
+  selects an available microphone or drops the echo reference. While
+  the device list is away (the Pulse server gone, PipeWire well), a
+  running engine keeps the route the list last gave and still takes a
+  change of settings or boost. A lost
   PipeWire core ends the engine. The service clears its live status and
   publishes the processed source again when the sound server and a
   microphone are available.
