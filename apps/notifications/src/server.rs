@@ -1600,18 +1600,23 @@ mod tests {
     /// is kept: the next such note asks again. Before, it was kept as "not
     /// Deskbar" for as long as the sender stayed, and Deskbar's notice
     /// went unseen under Do Not Disturb at every act after. (In a process
-    /// of its own: the limit is the whole process's.)
+    /// of its own, the test program started again for this test alone:
+    /// the limit is the whole process's.)
     #[test]
     fn a_deskbar_check_that_cant_open_a_file_is_asked_again() {
         use std::os::fd::FromRawFd as _;
         const CHILD: &str = "OLO_TEST_DESKBAR_CHECK";
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "the check failed in its own process");
+        const ARGS: [&str; 4] = ["--exact", "server::tests::a_deskbar_check_that_cant_open_a_file_is_asked_again", "--nocapture", "--test-threads=1"];
+        const RAN: &str = "the Deskbar check ran in a process of its own";
+        // (The child only as this test starts it: a value it inherited,
+        // or this test run with others, never lowers the limit they share.)
+        let started_here = std::env::var(CHILD).is_ok_and(|v| v == std::os::unix::process::parent_id().to_string());
+        if !(started_here && std::env::args().skip(1).eq(ARGS)) {
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args(ARGS).env(CHILD, std::process::id().to_string()).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "the check failed in its own process: {said}{}", String::from_utf8_lossy(&out.stderr));
+            // (`--exact` that matches nothing passes too.)
+            assert!(said.contains(RAN) && said.contains(" 1 passed;"), "the check didn't run in its own process: {said}");
             return;
         }
         // SAFETY: pidfd_open of this process, with no flags.
@@ -1637,6 +1642,7 @@ mod tests {
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
         assert_eq!(starved, None, "a check that couldn't open a file was kept as an answer");
         assert_eq!(is_deskbar(&pidfd), Some(false), "the test program was taken for Deskbar");
+        println!("{RAN}");
     }
 
     /// A sender's note replaced, by its number or by its tag, after its

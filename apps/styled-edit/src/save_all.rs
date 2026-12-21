@@ -264,6 +264,15 @@ pub(crate) struct FolderRead {
     taken: BTreeSet<usize>,
 }
 
+/// A run whose act gave way to the session's while its question was up
+/// (`Hub::cancel_act`): the files it writes until its question ends, for
+/// the notice then.
+pub(crate) struct HaltedRun {
+    serial: u64,
+    round: u64,
+    written: Vec<(PathBuf, Identity)>,
+}
+
 /// The hub's part of Save All.
 #[derive(Default)]
 pub(crate) struct HubSaveAll {
@@ -281,6 +290,8 @@ pub(crate) struct HubSaveAll {
     /// The session's end StyledEdit agreed to, and where each window
     /// was then.
     agreed: Option<(SessionEnding, BTreeMap<u64, Token>)>,
+    /// Runs halted for the session's act, until each question ends.
+    halted: Vec<HaltedRun>,
 }
 
 impl Hub {
@@ -550,12 +561,21 @@ impl Hub {
 
     /// The act given up for the session's: a question up ends as its
     /// Cancel or Stop ends it (a failure report stays to be read), a
-    /// window's own question is put away, and the act ends.
+    /// window's own question is put away, and the act ends. What the
+    /// question's run has written and writes until it ends is kept for
+    /// its notice (`HaltedRun`), also while the hub hasn't its handle yet
+    /// (it may be saving rows already; `asked` halts it as it comes).
     fn cancel_act(&mut self) {
-        let Some(a) = &self.save_all.act else { return };
+        let Some(a) = &mut self.save_all.act else { return };
         match &a.stage {
-            Stage::Asked { question: Some(question), .. } => olo_kit::widgets::halt_save_all(question),
-            Stage::One { id } => self.tell(*id, DocMsg::PutAway),
+            Stage::Asked { question, .. } => {
+                if let Some(question) = question {
+                    olo_kit::widgets::halt_save_all(question);
+                }
+                let run = HaltedRun { serial: a.serial, round: a.round, written: std::mem::take(&mut a.written) };
+                self.save_all.halted.push(run);
+            }
+            &Stage::One { id } => self.tell(id, DocMsg::PutAway),
             _ => {}
         }
         self.end_act();
@@ -874,22 +894,46 @@ impl Hub {
     pub(crate) fn asked(&mut self, act: u64, round: u64, handle: WindowHandle<SaveAllQuestion>) {
         match self.current(act, round).map(|a| &mut a.stage) {
             Some(Stage::Asked { question, .. }) => *question = Some(handle),
-            // (Its act is over: the question goes, and its answer, for an
-            // act no longer current, changes nothing.)
-            _ => handle.close(),
+            // (Its act is over: the question is halted as its Cancel or
+            // Stop ends it, so a run it began meanwhile still ends through
+            // its answer (`halted_event`), which changes nothing else.)
+            _ => olo_kit::widgets::halt_save_all(&handle),
         }
     }
 
     pub(crate) fn row_file(&mut self, act: u64, round: u64, path: PathBuf, identity: Identity) {
         if let Some(a) = self.current(act, round) {
             a.written.push((path, identity));
+        } else if let Some(run) = self.save_all.halted.iter_mut().find(|r| (r.serial, r.round) == (act, round)) {
+            run.written.push((path, identity));
+        }
+    }
+
+    /// What the question of a halted run said (`HaltedRun`): the new
+    /// files it made are said once it ends, and nothing else of its act
+    /// is done.
+    fn halted_event(&mut self, act: u64, round: u64, event: SaveAllEvent) {
+        let halted = &mut self.save_all.halted;
+        let Some(at) = halted.iter().position(|r| (r.serial, r.round) == (act, round)) else { return };
+        match event {
+            // (Its report says it was left.)
+            SaveAllEvent::Save(_) => {}
+            SaveAllEvent::Done(answer) => {
+                let run = halted.remove(at);
+                if !answer.new_files().is_empty() {
+                    self.notify(answer.new_files().to_vec(), run.written);
+                }
+            }
+            // (Gone with no answer: nothing more comes of it.)
+            SaveAllEvent::Closed => drop(halted.remove(at)),
         }
     }
 
     pub(crate) fn save_all_event(&mut self, act: u64, round: u64, event: SaveAllEvent) {
         // (A report for an act or a round no longer current is dropped,
-        // and says it was left.)
-        let Some(a) = self.current(act, round) else { return };
+        // and says it was left; a halted run's question is heard for its
+        // new files.)
+        let Some(a) = self.current(act, round) else { return self.halted_event(act, round, event) };
         match event {
             SaveAllEvent::Save(report) => {
                 let Stage::Asked { plans, .. } = &a.stage else { return };

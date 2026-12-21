@@ -730,18 +730,13 @@ impl Notifications {
         for id in gone {
             self.take(id);
         }
-        // (Nor one waiting out its app's hold: it came up after the hold
-        // with nobody to take it down.)
-        self.held.retain(|n| !unfinished(n));
         // (On screen still: `Note::no_longer_open`.)
         for c in self.cards.iter_mut().filter(|c| ids.contains(&c.note.id)) {
             c.note.no_longer_open();
             c.replying = false;
         }
-        // (A held one comes up so after its hold.)
-        for note in self.held.iter_mut().filter(|n| ids.contains(&n.id)) {
-            note.no_longer_open();
-        }
+        // (And those waiting out their app's hold: `left_by_sender`.)
+        left_by_sender(&mut self.held, &ids);
         tracing::info!(sender, notes = ids.len(), "notifications: their sender left the bus: no longer open at their app");
         self.publish(kept);
         self.changed();
@@ -1987,6 +1982,18 @@ fn waits_out_recording(recording: bool, desktop_entry: Option<&str>) -> bool {
     recording && own_program(desktop_entry) == Some("olo-screenshot")
 }
 
+/// The notes waiting out their app's hold (`release`) whose sender has
+/// left the bus (`ids`: its notes). One that goes with its sender
+/// (`Note::unfinished`) goes now: it would come up after the hold with
+/// nobody to take it down. The rest come up no longer open at their app
+/// (`Note::no_longer_open`).
+fn left_by_sender(held: &mut Vec<Note>, ids: &[u32]) {
+    held.retain(|n| !(ids.contains(&n.id) && n.unfinished()));
+    for note in held.iter_mut().filter(|n| ids.contains(&n.id)) {
+        note.no_longer_open();
+    }
+}
+
 /// Holds after a put-away (`HOLD`) that are over at `now` let go of, and
 /// the banners `held` that no hold keeps now, taken out to be shown.
 fn release(holds: &mut HashMap<String, Instant>, held: &mut Vec<Note>, now: Instant) -> Vec<Note> {
@@ -2716,6 +2723,24 @@ mod tests {
         for e in &h.entries[1..] {
             assert!(e.runs.is_empty() && e.show.is_empty(), "note {} kept {:?} {:?}", e.id, e.runs, e.show);
         }
+    }
+
+    /// Banners waiting out their app's hold when their sender leaves the bus: one with no close box
+    /// never comes up (nobody could take it down), another comes up with no buttons left to reach it,
+    /// and another sender's comes up as it was.
+    #[test]
+    fn a_held_banner_goes_with_its_sender_or_comes_up_no_longer_open() {
+        let now = Instant::now();
+        let actions = || vec![("default".to_owned(), String::new()), ("later".to_owned(), "Later".to_owned())];
+        let note = |id| Note { actions: actions(), ..Entry { desktop_entry: Some("test-app".into()), ..unread(id, 1) }.to_note(None) };
+        let ids = |notes: &[Note]| notes.iter().map(|n| n.id).collect::<Vec<_>>();
+        let mut holds = HashMap::from([("test-app".to_owned(), now + HOLD)]);
+        let mut held = vec![Note { transient: true, no_close: true, ..note(1) }, note(2), note(3)];
+        left_by_sender(&mut held, &[1, 2]);
+        assert!(release(&mut holds, &mut held, now).is_empty(), "let go of before the hold was over");
+        let ready = release(&mut holds, &mut held, now + HOLD);
+        assert_eq!(ids(&ready), [2, 3], "one with no close box came up after its sender left");
+        assert_eq!((ready[0].actions.clone(), ready[1].actions.clone()), (Vec::new(), actions()), "buttons left to reach a sender that left");
     }
 
     /// After a put-away an app's new banners wait out its hold, then come up (another app's don't wait); a

@@ -525,6 +525,184 @@ fn a_row_that_fails_as_log_out_takes_over_from_a_quit_says_why() {
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
 }
 
+/// Log Out while a Quit's Save All is writing its second row, after the
+/// first saved an ICO's edits as a new PNG beside it: the Quit's run
+/// ends, and the new file is still said in a notice whose receipt holds
+/// it. Before, the run's last word came for an act no longer current and
+/// was dropped with its new files, so the copy was never said and had no
+/// Show in Tracker.
+#[test]
+fn a_copy_saved_before_log_out_takes_over_from_a_quit_is_still_noticed() {
+    if !own_program("a_copy_saved_before_log_out_takes_over_from_a_quit_is_still_noticed") {
+        return;
+    }
+    use olo_kit::SessionEndAnswer::Agreed;
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let answers = tests_seam::hear(&tests_seam::ANSWERED);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (ico, png) = (dir.join("Badge.ico"), dir.join("Harbour.png"));
+    ico_fixture(&ico);
+    picture_fixture(&png);
+    let badge = edited(&ico);
+    let harbour = opened(&png);
+    let (events, deliver) = hold_picture_replies(&harbour);
+    harbour.update(|d, cx| d.run("rotate-right", cx));
+    to_hub(ToHub::Quit);
+    let quit = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&quit, "Save changes to 2 files before quitting?"), "{:?}", shown(&quit));
+    press(&quit, "Save All");
+    // (The ICO's copy written, and the PNG's reply held: its row is still
+    // being saved as Log Out asks.)
+    let saved = picture_save_reply(&events);
+    assert!(matches!(saved, EditEvent::Saved { .. }), "{saved:?}");
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    for _ in 0..2 {
+        hub(|_| ());
+        after(&badge);
+        after(&harbour);
+    }
+    deliver(saved);
+    let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("the copy saved before Log Out took over was never said");
+    assert_eq!(still_there(receipt), [dir.join("Badge copy.png")]);
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed));
+    for window in [&badge, &harbour] {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// As above, with the question's handle reaching Viewer's act only after
+/// Log Out has ended the Quit: the question is stopped as it arrives, so
+/// the run ends after the row it saves and the copy is still said. Before,
+/// the late handle closed the question outright, and the run never said
+/// how it ended, its new file with it.
+#[test]
+fn a_copy_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed() {
+    if !own_program("a_copy_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed") {
+        return;
+    }
+    use olo_kit::SessionEndAnswer::Agreed;
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let told = tests_seam::hear(&tests_seam::ASKED_TOLD);
+    let answers = tests_seam::hear(&tests_seam::ANSWERED);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (ico, png) = (dir.join("Badge.ico"), dir.join("Harbour.png"));
+    ico_fixture(&ico);
+    picture_fixture(&png);
+    let badge = edited(&ico);
+    let harbour = opened(&png);
+    let (events, deliver) = hold_picture_replies(&harbour);
+    harbour.update(|d, cx| d.run("rotate-right", cx));
+    let late = tests_seam::hold_asked();
+    to_hub(ToHub::Quit);
+    let quit = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&quit, "Save changes to 2 files before quitting?"), "{:?}", shown(&quit));
+    press(&quit, "Save All");
+    // (The ICO's copy written, and the PNG's reply held, all before the
+    // act has the question's handle.)
+    let saved = picture_save_reply(&events);
+    assert!(matches!(saved, EditEvent::Saved { .. }), "{saved:?}");
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    for _ in 0..2 {
+        hub(|_| ());
+        after(&badge);
+        after(&harbour);
+    }
+    // (The handle reaches the act, which has ended, and the question has
+    // taken what the act did with it before the row's reply comes.)
+    late.send(()).unwrap();
+    told.recv_timeout(HANG_GUARD).expect("the question's handle wasn't sent on");
+    hub(|_| ());
+    olo_kit::lint::settle(&quit);
+    deliver(saved);
+    let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("the copy saved before Log Out took over was never said");
+    assert_eq!(still_there(receipt), [dir.join("Badge copy.png")]);
+    assert_eq!(answers.recv_timeout(HANG_GUARD), Ok(Agreed));
+    for window in [&badge, &harbour] {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// Two runs that wrote new files at the same name, each file moved away
+/// before the next was written there, the second run twice: each run's
+/// notice shows the last file its own run wrote there, and a question
+/// that closes without a notice leaves nothing of its run kept. Kept by
+/// name alone, the first notice showed the second run's file; kept with
+/// every write of a run, the second notice showed its first file, which
+/// has gone.
+#[test]
+fn each_runs_notice_shows_the_file_its_own_run_wrote() {
+    if !own_program("each_runs_notice_shows_the_file_its_own_run_wrote") {
+        return;
+    }
+    use olo_kit::widgets::{SaveAllAnswer::Stopped, SaveAllEvent};
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let turns = tests_seam::hear(&tests_seam::TURNS);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (a, b) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&a);
+    picture_fixture(&b);
+    let _windows = [edited(&a), edited(&b)];
+    // (Two Quits, each cancelled and its question gone, so its last word
+    // is in: the turns of two runs that are over. The question's words
+    // reach the hub through the app's looper and then `to_hub`, so two
+    // round trips after it closes see them heard.)
+    let mut over = Vec::new();
+    for _ in 0..2 {
+        to_hub(ToHub::Quit);
+        let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+        over.push(turns.recv_timeout(HANG_GUARD).expect("the question's turn wasn't told"));
+        press(&question, "Cancel");
+        let deadline = std::time::Instant::now() + HANG_GUARD;
+        while question.is_open() {
+            assert!(std::time::Instant::now() < deadline, "the cancelled question stayed open");
+            std::thread::yield_now();
+        }
+        hub(|_| ());
+        hub(|_| ());
+    }
+    let (first, second) = (over[0], over[1]);
+    // (The first run's file moved away, then the second run's first, and
+    // the second run's last written at that name.)
+    let copy = dir.join("Harbour copy.png");
+    let identity = |p: &Path| olo_kit::files::Identity::of(&std::fs::symlink_metadata(p).unwrap());
+    std::fs::write(&copy, b"the first run's").unwrap();
+    let first_wrote = identity(&copy);
+    std::fs::rename(&copy, dir.join("Moved.png")).unwrap();
+    std::fs::write(&copy, b"the second run's first").unwrap();
+    let second_moved = identity(&copy);
+    std::fs::rename(&copy, dir.join("Moved 2.png")).unwrap();
+    std::fs::write(&copy, b"the second run's last").unwrap();
+    let second_wrote = identity(&copy);
+    to_hub(ToHub::Act(save_all::ActWord::Wrote(first, copy.clone(), first_wrote)));
+    to_hub(ToHub::Act(save_all::ActWord::Wrote(second, copy.clone(), second_moved)));
+    to_hub(ToHub::Act(save_all::ActWord::Wrote(second, copy.clone(), second_wrote)));
+    // (The first run's file is no longer there: its notice shows the
+    // folder. The second's is.)
+    for (turn, shows) in [(first, vec![dir.clone()]), (second, vec![copy.clone()])] {
+        to_hub(ToHub::Act(save_all::ActWord::Question(turn, SaveAllEvent::Done(Stopped { new_files: vec![copy.clone()] }))));
+        let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("the run's new file wasn't said");
+        assert_eq!(still_there(receipt), shows, "a notice showed what another run wrote");
+    }
+    to_hub(ToHub::Act(save_all::ActWord::Wrote(first, copy.clone(), second_wrote)));
+    to_hub(ToHub::Act(save_all::ActWord::Question(first, SaveAllEvent::Closed)));
+    assert!(hub(|h| h.save_all.written.is_empty()), "a run whose question closed without a notice was kept");
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Don’t Save");
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit");
+}
+
 /// An export of a video with no edits, started after Viewer agreed to
 /// log out, withdraws the agreement as it starts: the session would end
 /// with the export half written. Before, the agreement stood, the

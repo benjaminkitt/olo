@@ -919,7 +919,7 @@ impl Doc {
     /// (`Choices::default`: MP4, as recorded, full size, high quality) to
     /// the name its row shows, on a worker, its progress the row's. Left
     /// when there is nothing to export or an export is under way already.
-    pub(crate) fn export_row(&mut self, report: Report, plan: Plan, cx: &mut Cx<Self>) {
+    pub(crate) fn export_row(&mut self, turn: olo_kit::save_all::Turn, report: Report, plan: Plan, cx: &mut Cx<Self>) {
         let Some(e) = self.video_edit.as_mut().filter(|e| e.exporting.is_none() && e.unsaved()) else { return report.left() };
         let opts = e.options(Choices::default());
         let cancel = Arc::new(AtomicBool::new(false));
@@ -930,7 +930,7 @@ impl Doc {
         // (Stop stops the export at once, not at its next word of progress.)
         stop.also_cancels(cancel.clone());
         let (dst, promised) = (plan.to.clone(), plan.promised.clone());
-        self.act = Some(ActHere::Saving { report, plan, export: Some(id) });
+        self.act = Some(ActHere::Saving { turn, report, plan, export: Some(id) });
         std::thread::spawn(move || {
             let last = std::cell::Cell::new(-1i32);
             let progress = |p: f32| {

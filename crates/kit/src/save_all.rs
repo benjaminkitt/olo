@@ -142,9 +142,11 @@ pub enum Do<T, R, P> {
     Closed(Option<Vec<WindowId>>),
     /// The act is over, with what is open left open.
     Ended,
-    /// The run made these new files, by the paths they were written
-    /// under: the app's notification names them.
-    NewFiles(Vec<PathBuf>),
+    /// The run of the question for this turn made these new files, by
+    /// the paths they were written under: the app's notification names
+    /// them. Said too for a run that ended after its act gave way to
+    /// another ([`Act::cancel`]).
+    NewFiles(Turn, Vec<PathBuf>),
     /// The app's answer to the session's end ([`Act::start_session`]).
     Answer(SessionEnding, SessionEndAnswer),
 }
@@ -837,20 +839,30 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
         }
     }
 
-    /// The question is open. For an act that is over, it is closed again,
-    /// and its answer changes nothing.
+    /// The question is open. For an act that is over, it is halted as
+    /// its Cancel or Stop ends it ([`crate::widgets::halt_save_all`]): it
+    /// may have saved rows before the act had it, and a run stopped that
+    /// way still says what it made ([`Do::NewFiles`]); its answer changes
+    /// nothing else.
     pub fn asked(&mut self, turn: Turn, question: WindowHandle<SaveAllQuestion>) {
         match self.current(turn).map(|on| &mut on.stage) {
             Some(Stage::Asked { question: kept, .. }) => *kept = Some(question),
-            _ => question.close(),
+            _ => crate::widgets::halt_save_all(&question),
         }
     }
 
     /// What the question for `turn` told the app.
     pub fn event(&mut self, turn: Turn, event: SaveAllEvent) -> Vec<Do<T, R, P>> {
         // (A report for an act or a round no longer current is dropped,
-        // and says it was left.)
-        let Some(on) = self.current(turn) else { return Vec::new() };
+        // and says it was left. A run that ended after its act gave way
+        // to another still made its new files: they are said, once, as
+        // the question ends only once, and its answer does nothing more.)
+        let Some(on) = self.current(turn) else {
+            return match event {
+                SaveAllEvent::Done(answer) if !answer.new_files().is_empty() => vec![Do::NewFiles(turn, answer.new_files().to_vec())],
+                _ => Vec::new(),
+            };
+        };
         match event {
             SaveAllEvent::Save(report) => {
                 let Stage::Asked { plans, .. } = &on.stage else { return Vec::new() };
@@ -863,7 +875,7 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
             SaveAllEvent::Done(answer) => {
                 let mut said = Vec::new();
                 if !answer.new_files().is_empty() {
-                    said.push(Do::NewFiles(answer.new_files().to_vec()));
+                    said.push(Do::NewFiles(turn, answer.new_files().to_vec()));
                 }
                 // (Halted: whatever the answer, nothing more closes. A
                 // failure report stays to be read first.)

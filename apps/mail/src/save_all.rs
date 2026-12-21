@@ -231,7 +231,7 @@ impl Mail {
                         olo_kit::View::message(self, Msg::QuitCancelled(quitting), cx);
                     }
                 }
-                Do::NewFiles(_) => {}
+                Do::NewFiles(..) => {}
                 // (No composer holds it up, but a reply or a message is still
                 // being sent or filed: Mail agrees once it has gone, as its
                 // Quit waits for it.)

@@ -353,8 +353,17 @@ try:
         until("the note with two lines closed", lambda: not shown("Two lines"))
 
         def put_away(app):
-            other.call_sync("org.freedesktop.Notifications", "/com/olodesktop/Notifications", "com.olodesktop.Notifications1", "PutAway",
-                            GLib.Variant("(s)", (app,)), None, Gio.DBusCallFlags.NONE, 10000, None)
+            # (Its answer waits up to a second for two frames without the
+            # banners, for Screenshot's sake. On a loaded test desktop drawn
+            # in software that can run out, and the service says so; the
+            # banners were put away before it answered either way, and
+            # which notes stay is what the steps below look at.)
+            try:
+                other.call_sync("org.freedesktop.Notifications", "/com/olodesktop/Notifications", "com.olodesktop.Notifications1", "PutAway",
+                                GLib.Variant("(s)", (app,)), None, Gio.DBusCallFlags.NONE, 10000, None)
+            except GLib.Error as e:
+                if "weren't seen off the screen" not in e.message:
+                    raise
 
         # One with no close box stays when its app's banners are put away
         # (any program can ask that): only its sender takes it down.
@@ -367,9 +376,12 @@ try:
         until("the note with no close box closed", lambda: not shown("No close box"))
 
         # An app's banners put away: its next note waits out the hold, and
-        # one with no close box goes with its sender while it waits.
-        other.call_sync("org.freedesktop.Notifications", "/com/olodesktop/Notifications", "com.olodesktop.Notifications1", "PutAway",
-                        GLib.Variant("(s)", ("test-app",)), None, Gio.DBusCallFlags.NONE, 10000, None)
+        # one with no close box goes with its sender while it waits. These
+        # steps see the screen once the notes are in, and a put-away that
+        # answered late can let the hold end before they come, so the held
+        # queue itself is checked by the service's own test
+        # (`a_held_banner_goes_with_its_sender_or_comes_up_no_longer_open`).
+        put_away("test-app")
         leaving = connect()
         notify(leaving, "Gone with its sender", ["k", "Answer"], desktop_entry="test-app", x_olo_no_close=True, transient=True)
         leaving.close_sync(None)

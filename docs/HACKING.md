@@ -21059,7 +21059,14 @@ offer).
   New files Save All made are said in one notice from `olo-viewer`
   whose Show in Tracker runs `--show-saved=RECEIPT` (the kit's
   `save_all::receipt`), showing only files Viewer wrote that are still
-  as written. Tests: `save_all::tests_seam`.
+  as written. A run that ends after Log Out took over from its Quit or
+  Close All still says the files it made (`save_all::Do::NewFiles`),
+  each with what it was as written, whatever act is on by then. A
+  question whose handle reaches the act only after that is stopped as it
+  arrives (`Act::asked`), so its run ends the same way. Each identity is
+  kept by the turn of the question that wrote it, and dropped as that
+  question closes without a notice. Tests:
+  `save_all::tests_seam`.
 - Everything but PDF is `olo_preview::kit::PreviewView` (olo-preview's
   `kit` feature): pictures in the kit's `ImageView` (zoom ⌘= ⌘- ⌘0 ⌘9,
   pan), formatted documents in `RichView`, sheets in `TableView`, and
@@ -22086,7 +22093,11 @@ window the person closes or saves while the report is up says its
 alert then, as above.
 
 A run that made new files sends a notice naming them
-(`save_folder::note`) with Show in Tracker. Its receipt, 64 hex digits
+(`save_folder::note`) with Show in Tracker, also when Log Out took
+over from its Quit or Close All before it ended (`HaltedRun`: what it
+wrote is kept until its question ends, also while the hub has no handle
+to it yet, and a late handle stops the question as it arrives). Its
+receipt, 64 hex digits
 naming a file in `$XDG_STATE_HOME/olo/styled-edit/saved` (the newest
 200 kept, the folder and each receipt the account's alone), lists each
 folder with each file in it and what it is (`files::Identity`). A click
