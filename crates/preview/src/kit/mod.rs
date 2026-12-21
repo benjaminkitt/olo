@@ -1744,8 +1744,8 @@ impl PreviewView {
         let (Some(lines), Some(sel)) = (&self.text, self.text_sel) else { return String::new() };
         let (a, b) = if sel.0 <= sel.1 { sel } else { (sel.1, sel.0) };
         let mut out = String::new();
-        for i in a.0..=b.0.min(lines.0.len().saturating_sub(1)) {
-            let line = &lines.0[i];
+        // (Only the lines there are: an empty file's first line was read.)
+        for (i, line) in lines.0.iter().enumerate().take(b.0.saturating_add(1)).skip(a.0) {
             let from = if i == a.0 { a.1.min(line.len()) } else { 0 };
             let to = if i == b.0 { b.1.min(line.len()) } else { line.len() };
             out.push_str(line.get(from..to.max(from)).unwrap_or(""));
@@ -1771,8 +1771,9 @@ impl PreviewView {
             _ => return,
         }
         let Some(lines) = &self.text else { return };
-        let last = lines.0.len().saturating_sub(1);
-        self.text_sel = Some(((0, 0), (last, lines.0.get(last).map_or(0, |l| l.len()))));
+        // (Nothing to select in a text of no lines.)
+        let Some(last) = lines.0.len().checked_sub(1) else { return };
+        self.text_sel = Some(((0, 0), (last, lines.0[last].len())));
         cx.invalidate();
     }
 
@@ -2097,7 +2098,8 @@ impl PreviewView {
 
     fn table_view(&mut self, cx: &mut Cx<Self>) -> Element {
         let Some(Body::Table { sheets, .. }) = &self.body else { return div().into_any_element() };
-        let names: Vec<String> = sheets.iter().map(|s| s.0.clone()).collect();
+        // (A sheet named across lines, on one line: a line is shaped whole.)
+        let names: Vec<String> = sheets.iter().map(|s| style::one_line(&s.0).into_owned()).collect();
         let rows = sheets.get(self.sheet).map(|s| s.1.clone());
         let (generation, sheet) = (self.generation, self.sheet);
         if let Some(rows) = rows {
@@ -3188,6 +3190,43 @@ mod tests {
         let shown = rows();
         window.close();
         assert!(shown.len() == 4 && shown[0].starts_with("north"), "beds.csv, every line a row: {shown:?}");
+    }
+
+    /// A sheet whose name has a line break in it (a workbook can name one
+    /// so) has its tab drawn on one line, a space for the break, and
+    /// agents read it so. The tabs panicked drawing it.
+    #[test]
+    fn a_sheet_named_across_lines_has_its_tab_on_one_line() {
+        let _lint = olo_kit::lint::Lint::new();
+        let sheet = |name: &str| (name.to_owned(), Arc::new(vec![vec!["a".to_owned()]]));
+        let book = Body::Table { sheets: vec![sheet("Q1\nsales"), sheet("Q2")], note: String::new() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(made_up("book.xlsx"), 1, false, cx);
+            v.show_body(1, book, cx);
+            v
+        });
+        let tabs = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect::<Vec<_>>();
+        window.close();
+        assert_eq!(tabs, ["Q1 sales", "Q2"]);
+    }
+
+    /// Select All in a text of no lines selects nothing, and what's
+    /// copied after it is nothing. It read an empty file's first line,
+    /// and Viewer's ⌘A then ⌘C on an empty text file crashed.
+    #[test]
+    fn select_all_in_an_empty_text_selects_nothing() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(made_up("empty.txt"), 1, false, cx);
+            v.show_body(1, text(std::iter::empty()), cx);
+            v
+        });
+        let (copied, selected) = ask(&window, |v, cx| {
+            v.select_all(cx);
+            (v.selected_text(cx), v.has_text_selection(cx))
+        });
+        window.close();
+        assert_eq!((copied.as_str(), selected), ("", false));
     }
 
     /// A text's window is as wide as its longest line needs (up to 110

@@ -63,7 +63,9 @@ pub(crate) fn load_from(path: &Path, reader: impl Read, cancel: &Arc<AtomicBool>
     let mut truncated = data.len() > MAX_BYTES;
     data.truncate(MAX_BYTES);
     let source = String::from_utf8_lossy(&data);
-    let mut lines = shown(&source);
+    // (One more than are shown, to know there are more: a line made for
+    // each of a 4 MiB file's two million was 80 MB.)
+    let mut lines = shown(&source, MAX_LINES + 1);
     if lines.len() > MAX_LINES {
         lines.truncate(MAX_LINES);
         truncated = true;
@@ -91,14 +93,14 @@ pub(crate) fn load_from(path: &Path, reader: impl Read, cancel: &Arc<AtomicBool>
 /// classes, in the language its fence names ("rust", "py", "sh": no
 /// classes where Olo colours no such language).
 pub fn fenced(lang: &str, code: &str) -> (Vec<String>, Vec<Spans>) {
-    let lines = shown(code);
+    let lines = shown(code, usize::MAX);
     let tokens = olo_syntax::by_name(lang).and_then(|l| colour(l, code, lines.len(), &AtomicBool::new(false))).unwrap_or_default();
     (lines, tokens)
 }
 
-/// `source`'s lines as they're shown: a tab is four spaces.
-fn shown(source: &str) -> Vec<String> {
-    source.lines().map(|l| l.replace('\t', "    ")).collect()
+/// `source`'s first `most` lines as they're shown: a tab is four spaces.
+fn shown(source: &str, most: usize) -> Vec<String> {
+    source.lines().take(most).map(|l| l.replace('\t', "    ")).collect()
 }
 
 /// The token classes of `source`'s first `lines` lines (`MAX_HIGHLIGHT`
@@ -152,6 +154,49 @@ mod tests {
             let lines = t.spans.iter().zip(&t.lines).map(|(s, l)| s.iter().map(|x| (x.2, l[x.0 as usize..x.1 as usize].to_owned())).collect()).collect();
             (t.note, lines)
         }
+    }
+
+    /// The heap's allocations on each thread (`only_the_lines_shown_are_made`),
+    /// as olo-voice counts its own.
+    struct Counting;
+    thread_local! {
+        static ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    fn counted() -> u64 {
+        ALLOCATIONS.with(|a| a.get())
+    }
+    unsafe impl std::alloc::GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|a| a.set(a.get() + 1));
+            unsafe { std::alloc::System.alloc(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+            unsafe { std::alloc::System.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
+            let _ = ALLOCATIONS.try_with(|a| a.set(a.get() + 1));
+            unsafe { std::alloc::System.realloc(p, l, n) }
+        }
+    }
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    /// A text with more lines than are shown makes a line only for each
+    /// one shown. A 4 MiB file of short lines made two million of them,
+    /// about 80 MB, to keep 100,000.
+    #[test]
+    fn only_the_lines_shown_are_made() {
+        let source = "a\n".repeat(MAX_BYTES / 2);
+        let mut shown = None;
+        let before = counted();
+        load_from(Path::new("short-lines.txt"), source.as_bytes(), &Arc::new(AtomicBool::new(false)), &mut |u| {
+            shown.get_or_insert(u);
+        });
+        let made = counted() - before;
+        let Some(Update::Body(Body::Text(t))) = shown else { panic!("the text wasn't shown") };
+        assert_eq!((t.lines.len(), t.note.as_str()), (MAX_LINES, "Plain text, 100000 lines (start shown)"));
+        // (Each line shown is made, and copied once as it's sent.)
+        assert!(made < 4 * MAX_LINES as u64, "{made} allocations for {} lines shown", t.lines.len());
     }
 
     #[test]

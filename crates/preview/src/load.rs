@@ -184,11 +184,13 @@ fn open_text(path: &Path) -> Result<Option<BufReader<File>>, String> {
     let Ok((file, _)) = open_regular_file(path) else { return Ok(None) };
     let mut reader = BufReader::with_capacity(TEXT_PROBE_BYTES, file);
     let prefix = reader.fill_buf().map_err(|e| io_failure(path, &e))?;
-    // A full buffer can end partway through a UTF-8 character.
+    // What was read can end partway through a UTF-8 character: a full
+    // buffer, a read cut short (a network file system's), or a file that
+    // ends in one (shown with U+FFFD, as any text is).
     let text = !prefix.contains(&0)
         && match std::str::from_utf8(prefix) {
             Ok(_) => true,
-            Err(e) => e.error_len().is_none() && prefix.len() == TEXT_PROBE_BYTES,
+            Err(e) => e.error_len().is_none(),
         };
     Ok(text.then_some(reader))
 }
@@ -210,14 +212,21 @@ pub(crate) fn open_regular_file(path: &Path) -> Result<(File, Metadata), String>
 }
 
 pub(crate) fn open_regular_file_io(path: &Path) -> io::Result<(File, Metadata)> {
-    // O_PATH resolves the name without invoking a device's open routine.
-    // Keep it alive until we have a readable handle to that same inode.
+    // Keep the entry alive until we have a readable handle to that same inode.
+    let (entry, metadata) = regular_entry(path)?;
+    Ok((reopen_regular_file(&entry)?, metadata))
+}
+
+/// The regular file at `path`, held but not opened for reading: O_PATH
+/// resolves the name without invoking a device's open routine.
+/// [`reopen_regular_file`] reads it.
+pub(crate) fn regular_entry(path: &Path) -> io::Result<(File, Metadata)> {
     let entry = File::options().read(true).custom_flags(libc::O_PATH).open(path)?;
     let metadata = entry.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(io::ErrorKind::Unsupported, olo_kit_base::words::tr("This isn’t a file that can be shown.")));
     }
-    Ok((reopen_regular_file(&entry)?, metadata))
+    Ok((entry, metadata))
 }
 
 /// Open a verified, still-held regular file with a fresh read position.
@@ -259,7 +268,7 @@ fn told_by_name(path: &Path) -> bool {
 /// What's said of a file that couldn't be read, by why, in plain words:
 /// gone, not the person's to read, or else unreadable (the error itself
 /// to the log).
-fn io_failure(path: &Path, e: &std::io::Error) -> String {
+pub(crate) fn io_failure(path: &Path, e: &std::io::Error) -> String {
     use olo_kit_base::words::tr;
     use std::io::ErrorKind;
     tracing::info!("preview {}: {e}", path.display());
@@ -639,14 +648,20 @@ mod tests {
         }
     }
 
+    /// An empty file, and one whose bytes end partway through a UTF-8
+    /// character (a read cut short, a file cut short), are text; bytes
+    /// with a NUL among them are not. The cut character went to the card
+    /// for a file it couldn't show.
     #[test]
-    fn a_preview_distinguishes_an_empty_text_file_from_binary_data() {
+    fn a_preview_tells_empty_and_cut_text_from_binary_data() {
         let dir = tempfile::tempdir().unwrap();
         let empty = dir.path().join("empty.txt");
         let link = dir.path().join("linked.txt");
+        let cut = dir.path().join("cut.txt");
         let binary = dir.path().join("binary.unknown");
         File::create(&empty).unwrap();
         std::os::unix::fs::symlink(&empty, &link).unwrap();
+        std::fs::write(&cut, b"caf\xc3").unwrap();
         std::fs::write(&binary, b"words\0more").unwrap();
         let preview = |path: &Path| {
             let mut updates = Vec::new();
@@ -657,6 +672,7 @@ mod tests {
         for path in [empty, link] {
             assert!(matches!(preview(&path).as_slice(), [Update::Body(Body::Text(t))] if t.lines.is_empty()));
         }
+        assert!(matches!(preview(&cut).as_slice(), [Update::Body(Body::Text(t))] if t.lines == ["caf\u{FFFD}"]), "the cut character wasn't shown as text");
         assert!(matches!(preview(&binary).as_slice(), [Update::Body(Body::Card { .. })]));
     }
 
