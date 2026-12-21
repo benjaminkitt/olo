@@ -546,6 +546,13 @@ impl Query {
         out
     }
 
+    /// Whether `text` has a word the query leaves out (`-word`, or a
+    /// left-out phrase): a continuation that comes once its line has gone
+    /// out is judged by those alone, its line having passed the rest.
+    pub fn leaves_out(&self, text: &str) -> bool {
+        self.words.terms.iter().any(|t| t.not && t.any.iter().any(|n| n.in_text(text)))
+    }
+
     /// Whether `l` is in the time the query looks at.
     pub fn in_time(&self, l: &Line, now: &Now) -> bool {
         match self.since {

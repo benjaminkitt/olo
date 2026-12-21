@@ -8575,6 +8575,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” isn’t a day I can read for when it starts: try Nov 20, 2026-11-20 or Friday.
 “{}” isn’t a day I can read for when it stops repeating: leave it empty to go on for good.
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
+“{}” isn’t a file Logs can read.
 “{}” isn’t a file: it wasn’t attached.
 “{}” isn’t a file: nothing was uploaded.
 “{}” isn’t a setting.

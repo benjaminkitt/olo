@@ -865,26 +865,6 @@ fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> s
     replace_in(&open_folder(dir)?, name, bytes, after_write, || Ok(()))
 }
 
-/// [`replace_file`], published only if `check` passes right before the
-/// new file is renamed into place, given the device and inode of the
-/// folder it is written in. A failed check leaves what was there as it
-/// was, and is the error.
-pub fn replace_file_checked(path: &Path, bytes: &[u8], check: impl FnOnce((u64, u64)) -> std::io::Result<()>) -> std::io::Result<()> {
-    let (dir, name) = leaf(path)?;
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        std::fs::create_dir_all(dir)?;
-        dir
-    };
-    let folder = open_folder(dir)?;
-    let in_folder = || {
-        let st = rustix::fs::fstat(&folder)?;
-        check((st.st_dev, st.st_ino))
-    };
-    replace_in(&folder, name, bytes, || (), in_folder)
-}
-
 /// The folder `path` is in and its name there, for a file to be replaced.
 /// A path whose last part is empty, `.` or `..` (one that ends in `/`,
 /// `/.` or `/..`) names a folder, whatever `Path` drops of it, and is
@@ -1055,38 +1035,52 @@ pub(crate) fn link_moved() -> std::io::Error {
 /// The list's own folder is made if it isn't there (`olo/`, the first
 /// time), opened, checked to be the one at its name, and written in
 /// through that handle. The place and the folder are checked again once
-/// the new text is written, right before it is published, so a folder
-/// moved meanwhile gets nothing. What comes back is where the list now
+/// the new text is written, right before it is published, and through a
+/// link that a regular file is still there, so a folder moved meanwhile,
+/// or a FIFO put in the file's place, gets nothing. What comes back is where the list now
 /// is, bound to that folder, so taking the save back later finds a
 /// folder put in that one's place.
 pub(crate) fn replace_listed_file(path: &Path, bytes: &[u8], place: &ListPlace) -> std::io::Result<ListPlace> {
-    replace_listed_file_with(path, bytes, place, || ())
+    replace_listed_file_with(path, bytes, place, || (), || Ok(()))
 }
 
-/// [`replace_listed_file`], with `after_write` run once the bytes are
-/// written (a test's way in).
-fn replace_listed_file_with(path: &Path, bytes: &[u8], place: &ListPlace, after_write: impl FnOnce()) -> std::io::Result<ListPlace> {
+/// [`replace_listed_file`], published only if `check` passes right
+/// before the list's place is checked the last time: if it fails, what
+/// was there stays, and that's the error.
+pub(crate) fn replace_listed_file_checked(path: &Path, bytes: &[u8], place: &ListPlace, check: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<ListPlace> {
+    replace_listed_file_with(path, bytes, place, || (), check)
+}
+
+/// [`replace_listed_file_checked`], with `after_write` run once the bytes
+/// are written (a test's way in).
+fn replace_listed_file_with(path: &Path, bytes: &[u8], place: &ListPlace, after_write: impl FnOnce(), check: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<ListPlace> {
     use std::io::ErrorKind;
     place.check(path)?;
     let linked = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    let no_file = || std::io::Error::new(ErrorKind::InvalidInput, "a list's link names no regular file");
     if linked && !std::fs::symlink_metadata(&place.path)?.is_file() {
-        return Err(std::io::Error::new(ErrorKind::InvalidInput, "a list's link names no regular file"));
+        return Err(no_file());
     }
     let (parent, name) = leaf(&place.path)?;
     std::fs::create_dir_all(parent)?;
     let folder = open_folder(parent)?;
     let opened = rustix::fs::fstat(&folder)?;
     let id = (opened.st_dev, opened.st_ino);
-    // Still where it was read, and the folder opened is the one there.
+    // Still where it was read, and the folder opened is the one there;
+    // through a link, still a regular file there, so what was put in its
+    // place meanwhile (a FIFO, a folder) isn't replaced.
     let still_there = || {
         place.check(path)?;
         if folder_id(parent).ok() != Some(id) {
             return Err(link_moved());
         }
+        if linked && !rustix::fs::statat(&folder, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|st| rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::RegularFile) {
+            return Err(no_file());
+        }
         Ok(())
     };
     still_there()?;
-    replace_in(&folder, name, bytes, after_write, still_there)?;
+    replace_in(&folder, name, bytes, after_write, || check().and_then(|()| still_there()))?;
     Ok(ListPlace { path: place.path.clone(), folder: parent.to_owned(), id })
 }
 
@@ -1737,10 +1731,16 @@ mod config_read_tests {
         let list = olo.join("default-apps.list");
         fs::write(&list, "old").unwrap();
         let place = list_place(&list).unwrap();
-        let written = replace_listed_file_with(&list, b"new", &place, || {
-            fs::rename(&olo, &old).unwrap();
-            fs::create_dir(&olo).unwrap();
-        });
+        let written = replace_listed_file_with(
+            &list,
+            b"new",
+            &place,
+            || {
+                fs::rename(&olo, &old).unwrap();
+                fs::create_dir(&olo).unwrap();
+            },
+            || Ok(()),
+        );
         let names = |dir: &Path| fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
         let (in_old, in_new) = (names(&old), names(&olo));
         let kept = fs::read_to_string(old.join("default-apps.list")).unwrap();

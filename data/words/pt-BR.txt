@@ -25975,6 +25975,9 @@ Fim da repetição “{}” inválido. Deixe em branco para repetir sem prazo.
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 Data “{}” não reconhecida. Tente 2026-11-21, tomorrow, Friday ou Nov 21.
 
+“{}” isn’t a file Logs can read.
+“{}” não é um arquivo que Logs possa ler.
+
 “{}” isn’t a file: it wasn’t attached.
 “{}” não é um arquivo: não foi anexado.
 

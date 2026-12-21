@@ -25975,6 +25975,9 @@ Le nom « {} » est déjà pris.
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 Date « {} » non reconnue. Essayez 2026-11-21, tomorrow, Friday ou Nov 21.
 
+“{}” isn’t a file Logs can read.
+« {} » n’est pas un fichier que Logs peut lire.
+
 “{}” isn’t a file: it wasn’t attached.
 « {} » n’est pas un fichier : il n’a pas été joint.
 

@@ -25975,6 +25975,9 @@ No se pudo poner «{}» en su sitio: {} Su copia está en «{}» y no se pudo qu
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 No se reconoce la fecha «{}». Prueba con 2026-11-21, tomorrow, Friday o Nov 21.
 
+“{}” isn’t a file Logs can read.
+«{}» no es un archivo que Logs pueda leer.
+
 “{}” isn’t a file: it wasn’t attached.
 «{}» no es un archivo: no se adjuntó.
 

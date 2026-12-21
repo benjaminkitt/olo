@@ -25732,6 +25732,9 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 「{}」を日付として読み取れません。2026-11-21、tomorrow、Friday、Nov 21 などと入力してください。
 
+“{}” isn’t a file Logs can read.
+「{}」はLogsで読めるファイルではありません。
+
 “{}” isn’t a file: it wasn’t attached.
 「{}」はファイルではありません。添付されませんでした。
 

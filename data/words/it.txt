@@ -25975,6 +25975,9 @@ Data di fine ripetizione “{}” non valida. Lascia vuoto per ripetere senza sc
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 Data «{}» non riconosciuta. Prova con 2026-11-21, tomorrow, Friday o Nov 21.
 
+“{}” isn’t a file Logs can read.
+«{}» non è un file che Logs può leggere.
+
 “{}” isn’t a file: it wasn’t attached.
 «{}» non è un file: non è stato allegato.
 

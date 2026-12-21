@@ -5108,36 +5108,94 @@ mod tests {
         setup.assert_pruned(&previous[1..], &current);
     }
 
+    /// A prune skips a FIFO put in the place of the undo file it is about
+    /// to open, rather than wait on it. (In a child of its own, in a
+    /// scratch folder of the parent's: the parent gives each step 75 s,
+    /// since with the disks busy their fsyncs made the whole test take
+    /// 49 s, and a child that stalls is stopped and reaped before the
+    /// scratch goes, so nothing writes to it then.)
     #[test]
     fn prune_skips_a_fifo_that_takes_an_undo_name() {
+        use std::io::BufRead as _;
         use std::os::unix::{ffi::OsStrExt as _, fs::FileTypeExt as _};
-        let (done, result) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let Some(setup) = Pruning::with_retention() else {
-                done.send(()).unwrap();
-                return;
-            };
-            let previous = setup.seed(KEEP + 1);
-            let path = previous[0].clone();
-            let replaced = setup.base.path().join("previous");
-            PRUNE_HOOK.with_borrow_mut(|hook| {
-                let path = path.clone();
-                *hook = Some(Box::new(move |step, candidate| {
-                    if step == PruneIo::Open && candidate == path {
-                        std::fs::rename(&path, &replaced).unwrap();
-                        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-                        // SAFETY: the name is NUL-terminated and belongs to this test.
-                        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        const NAME: &str = "backup::tests::prune_skips_a_fifo_that_takes_an_undo_name";
+        const CHILD: &str = "OLO_TEST_PRUNE_FIFO";
+        const STEP: &str = "prune test step: ";
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let vars = |scratch: &Path| -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> { [CHILD, "HOME", "TMPDIR"].into_iter().map(|k| (k.into(), scratch.into())).collect() };
+        let Some(scratch) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let dir = test_dir::new("olo-backup-prune-fifo-");
+            // (As the child finds its working folder: through any link.)
+            let scratch = dir.path().canonicalize().unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env_clear()
+                .envs(vars(&scratch))
+                .current_dir(&scratch)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let (said, heard) = std::sync::mpsc::channel();
+            let out = child.stdout.take().unwrap();
+            std::thread::spawn(move || {
+                for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                    if let Some(step) = line.strip_prefix(STEP)
+                        && said.send(step.to_owned()).is_err()
+                    {
+                        return;
                     }
-                }));
+                }
             });
-            let current = setup.import();
-            assert!(path.symlink_metadata().unwrap().file_type().is_fifo());
-            setup.assert_pruned(&previous[1..], &current);
-            setup.import();
-            done.send(()).unwrap();
+            let mut at = "the start".to_owned();
+            loop {
+                match heard.recv_timeout(HANG_GUARD) {
+                    Ok(step) => at = step,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        panic!("hang guard: the test stalled at {at}");
+                    }
+                }
+            }
+            let status = child.wait().unwrap();
+            assert!(status.success() && at == "done", "the test's child: {status}, last at {at}");
+            return;
+        };
+        // Only a child this test started goes on: a test runner that
+        // inherited the variable isn't one.
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        let started =
+            args == ["--exact", NAME, "--nocapture"] && std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() == vars(&scratch) && std::env::current_dir().is_ok_and(|cwd| cwd == scratch);
+        assert!(started, "{scratch:?}: not a child this test started");
+        let step = |name: &str| println!("{STEP}{name}");
+        step("the setup");
+        let Some(setup) = Pruning::with_retention() else {
+            step("done");
+            return;
+        };
+        step("the undo backups made");
+        let previous = setup.seed(KEEP + 1);
+        let path = previous[0].clone();
+        let replaced = setup.base.path().join("previous");
+        PRUNE_HOOK.with_borrow_mut(|hook| {
+            let path = path.clone();
+            *hook = Some(Box::new(move |step, candidate| {
+                if step == PruneIo::Open && candidate == path {
+                    std::fs::rename(&path, &replaced).unwrap();
+                    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+                    // SAFETY: the name is NUL-terminated and belongs to this test.
+                    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+                }
+            }));
         });
-        result.recv_timeout(Duration::from_secs(10)).expect("import did not finish after a FIFO took the undo name");
+        step("the import that meets the FIFO");
+        let current = setup.import();
+        assert!(path.symlink_metadata().unwrap().file_type().is_fifo());
+        setup.assert_pruned(&previous[1..], &current);
+        step("the import after it");
+        setup.import();
+        step("done");
     }
 
     #[test]

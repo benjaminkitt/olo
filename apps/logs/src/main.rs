@@ -1096,7 +1096,7 @@ fn print(args: &[String]) -> i32 {
     // (Nothing from before what is asked for is read: `--since 10m` of a
     // journal of gigabytes read all of it first, a minute before a line.)
     let from = q.since.from(&now);
-    let mut printer = Printer { out: std::io::stdout().lock(), query: q, now, json, follow, lines: Vec::new(), gone: 0, loaded: false };
+    let mut printer = Printer::new(std::io::stdout().lock(), q, now, json, follow);
     let mut status = 0;
     let mut on = |u: Update| match u {
         Update::Failed(why) => {
@@ -1120,7 +1120,9 @@ fn print(args: &[String]) -> i32 {
 /// until a look finds nothing more: what is there already isn't kept
 /// waiting for the whole journal to be read (a script that followed saw
 /// nothing for a minute, BUG-13), and what has gone out is let go of (a
-/// follower's memory doesn't grow with the journal).
+/// follower's memory doesn't grow with the journal). A continuation that
+/// comes once its line has gone out (a log file's last line, ended only
+/// when the file is replaced) is written still, as its own line.
 struct Printer<W: std::io::Write> {
     out: W,
     query: Query,
@@ -1131,9 +1133,15 @@ struct Printer<W: std::io::Write> {
     lines: Vec<Line>,
     gone: usize,
     loaded: bool,
+    /// The last line written, if the query let it through.
+    last: Option<Line>,
 }
 
 impl<W: std::io::Write> Printer<W> {
+    fn new(out: W, query: Query, now: Now, json: bool, follow: bool) -> Printer<W> {
+        Printer { out, query, now, json, follow, lines: Vec::new(), gone: 0, loaded: false, last: None }
+    }
+
     /// False once nothing reads what is written (or the journal failed).
     fn take(&mut self, update: Update) -> bool {
         match update {
@@ -1143,6 +1151,8 @@ impl<W: std::io::Write> Printer<W> {
                     if let Some(l) = i.checked_sub(self.gone).and_then(|i| self.lines.get_mut(i)) {
                         l.message.push('\n');
                         l.message.push_str(&text);
+                    } else if i + 1 == self.gone && !self.write_more(&text) {
+                        return false;
                     }
                 }
                 self.lines.extend(new);
@@ -1166,21 +1176,37 @@ impl<W: std::io::Write> Printer<W> {
     /// through) and lets go of them.
     fn write(&mut self, count: usize) -> bool {
         for l in self.lines.drain(..count) {
+            self.last = None;
             if !self.query.matches(&l, &self.now) {
                 continue;
             }
-            let text = if self.json {
-                serde_json::json!({ "time": iso_time(l.time), "program": &*l.program, "pid": l.pid, "level": l.level, "message": l.message }).to_string()
-            } else {
-                line_text(&l, model::format_time(l.time, self.now.midnight))
-            };
+            let text = if self.json { json_line(&l, &l.message) } else { line_text(&l, model::format_time(l.time, self.now.midnight)) };
             if writeln!(self.out, "{text}").is_err() {
                 return false;
             }
+            self.last = Some(l);
         }
         self.gone += count;
         self.out.flush().is_ok()
     }
+
+    /// Writes `text`, which continues the last line written, as it would
+    /// have gone out with it: on a line of its own, and in JSON as that
+    /// line's time, program, pid and level with `text` as the message.
+    /// Text with a word the query leaves out isn't written.
+    fn write_more(&mut self, text: &str) -> bool {
+        let Some(l) = &self.last else { return true };
+        if self.query.leaves_out(text) {
+            return true;
+        }
+        let text = if self.json { json_line(l, text) } else { text.to_owned() };
+        writeln!(self.out, "{text}").is_ok() && self.out.flush().is_ok()
+    }
+}
+
+/// `l` as a line of `--print --json`, with `message` as its message.
+fn json_line(l: &Line, message: &str) -> String {
+    serde_json::json!({ "time": iso_time(l.time), "program": &*l.program, "pid": l.pid, "level": l.level, "message": message }).to_string()
 }
 
 fn usage() -> i32 {
@@ -1255,7 +1281,8 @@ mod tests {
             let report = |json| {
                 let line = Line { time: 1_794_669_660_007_000, program: "olo-tracker".into(), pid: 7, level: Level::Warning, message: "Amber".into(), olo: true, boot: [0; 16] };
                 let now = Now { time: 1_794_710_000_000_000, midnight: 1_794_700_800_000_000, boot: None };
-                let mut printer = Printer { out: Vec::new(), query: Query::from_text("since:all"), now, json, follow: false, lines: vec![line], gone: 0, loaded: false };
+                let mut printer = Printer::new(Vec::new(), Query::from_text("since:all"), now, json, false);
+                printer.lines.push(line);
                 assert!(printer.write(1));
                 printer.out
             };
@@ -1296,7 +1323,7 @@ mod tests {
         use super::{Level, Line, Now, Printer, Query, Since, Update};
         let line = |time: u64, message: &str| Line { time, program: "olo-app-server".into(), pid: 7, level: Level::Warning, message: message.to_owned(), olo: true, boot: [0; 16] };
         let now = Now { time: 100_000_000, midnight: 0, boot: None };
-        let printer = |follow: bool| Printer { out: Vec::new(), query: Query::from_text("since:10s level:warning"), now, json: false, follow, lines: Vec::new(), gone: 0, loaded: false };
+        let printer = |follow: bool| Printer::new(Vec::new(), Query::from_text("since:10s level:warning"), now, false, follow);
         let written = |p: &Printer<Vec<u8>>| String::from_utf8(p.out.clone()).unwrap().lines().map(|l| l.rsplit("Warning: ").next().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(Since::parse("10s"), Some(Since::Seconds(10)));
 
@@ -1322,6 +1349,73 @@ mod tests {
         assert_eq!(written(&once), Vec::<String>::new(), "read once: nothing until all is read");
         assert!(once.take(Update::Loaded));
         assert_eq!(written(&once), ["a frame dropped", "    at render.rs:12", "a second"]);
+    }
+
+    /// `--print --follow`: a continuation that comes once its line has
+    /// gone out (a log file's last line, ended only as the file is
+    /// replaced) is written still, as its own line, as it would have gone
+    /// out with it, and in JSON with its line's time, program, pid and
+    /// level, unless it has a word the query leaves out (`-tail`). It was
+    /// dropped; then it was written whatever the query left out.
+    #[test]
+    fn a_continuation_that_comes_after_its_line_went_out_is_written_still() {
+        use super::{Level, Line, Now, Printer, Query, Update};
+        let now = Now { time: 100_000_000, midnight: 0, boot: None };
+        for json in [false, true] {
+            let mut p = Printer::new(Vec::new(), Query::from_text("since:all -tail"), now, json, true);
+            let line = Line { time: 95_000_000, program: "agent-olo-chrome".into(), pid: 7, level: Level::Warning, message: "one".into(), olo: true, boot: [0; 16] };
+            assert!(p.take(Update::Lines { new: vec![line], more: Vec::new() }));
+            assert!(p.take(Update::Loaded));
+            assert!(p.take(Update::Lines { new: Vec::new(), more: Vec::new() }));
+            assert!(p.take(Update::Lines { new: Vec::new(), more: vec![(0, "#1 tail".into())] }));
+            assert!(p.take(Update::Lines { new: Vec::new(), more: vec![(0, "#2 more".into())] }));
+            let out = String::from_utf8(p.out).unwrap();
+            let lines: Vec<&str> = out.lines().collect();
+            if json {
+                let v: Vec<serde_json::Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+                let same = |key: &str| v.len() == 2 && v[1][key] == v[0][key];
+                assert!(v.len() == 2 && v[0]["message"] == "one" && v[1]["message"] == "#2 more" && ["time", "program", "pid", "level"].map(same) == [true; 4], "{out}");
+            } else {
+                assert!(lines.len() == 2 && lines[0].ends_with(" Warning: one") && lines[1] == "#2 more", "{out}");
+            }
+        }
+    }
+
+    /// `olo-logs --print --follow --json --file LOG`, through the reader:
+    /// a log's last line, not yet ended, comes once the log is replaced
+    /// whole, after the line it continues went out at a quiet look, and
+    /// before the new file's line. It was dropped.
+    #[test]
+    fn a_followed_log_files_last_line_comes_when_it_is_replaced() {
+        use super::{Now, Printer, Query, reader};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent-olo-chrome.log");
+        std::fs::write(&path, "one\n#1 tail").unwrap();
+        let fresh = dir.path().join("fresh.log");
+        let messages =
+            |out: &[u8]| -> Vec<String> { String::from_utf8_lossy(out).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["message"].as_str().unwrap().to_owned()).collect() };
+        let (done, finished) = std::sync::mpsc::channel();
+        // (Past the hang guard, the reader ends at its next update.)
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = stop.clone();
+        std::thread::spawn(move || {
+            let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), true, true);
+            let mut replaced = false;
+            reader::run_file(&path, true, &mut |u| {
+                let more = p.take(u);
+                let said = messages(&p.out);
+                if !replaced && said == ["one"] {
+                    std::fs::write(&fresh, "fresh\n").unwrap();
+                    std::fs::rename(&fresh, &path).unwrap();
+                    replaced = true;
+                }
+                more && !said.iter().any(|m| m == "fresh") && !stopped.load(std::sync::atomic::Ordering::Relaxed)
+            });
+            let _ = done.send(messages(&p.out));
+        });
+        let said = finished.recv_timeout(std::time::Duration::from_secs(75)).ok();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(said, Some(["one", "#1 tail", "fresh"].map(String::from).to_vec()));
     }
 
     #[test]

@@ -25732,6 +25732,9 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 無法辨識日期「{}」。請試試 2026-11-21、tomorrow、Friday 或 Nov 21。
 
+“{}” isn’t a file Logs can read.
+「{}」不是 Logs 可以讀取的檔案。
+
 “{}” isn’t a file: it wasn’t attached.
 「{}」不是檔案：未附加。
 

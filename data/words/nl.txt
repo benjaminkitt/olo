@@ -25975,6 +25975,9 @@ Ongeldige begindatum ‘{}’. Probeer 20/11, 2026-11-20 of een Engelse dagnaam 
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 ‘{}’ is geen herkenbare datum. Probeer 2026-11-21, tomorrow, Friday of Nov 21.
 
+“{}” isn’t a file Logs can read.
+‘{}’ is geen bestand dat Logs kan lezen.
+
 “{}” isn’t a file: it wasn’t attached.
 ‘{}’ is geen bestand: het is niet bijgevoegd.
 

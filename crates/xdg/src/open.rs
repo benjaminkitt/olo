@@ -482,18 +482,19 @@ pub fn browser_offer(apps: &Path) -> Option<String> {
 pub fn offer_browser(apps: &Path) -> io::Result<bool> {
     // With no config folder, the person has no lists to keep clear of.
     let lists = if crate::user_config_home().is_some() { vec![choices_file(), mirror_file(), crate::mime::own_kinds_file()] } else { Vec::new() };
-    offer_browser_in(apps, &lists.iter().map(PathBuf::as_path).collect::<Vec<_>>())
+    offer_browser_in(&config_home(), apps, &lists.iter().map(PathBuf::as_path).collect::<Vec<_>>())
 }
 
 /// [`offer_browser`], keeping clear of the person's `lists` (their
-/// choices, the copy for others, their own kinds): the offer is left
+/// choices, the copy for others, their own kinds) in their config folder
+/// `config`, and of the lists other programs read: the offer is left
 /// alone, not written or taken away, when it is one file with one of
 /// them, or would be made while one is a link to nothing
-/// ([`files_apart`]).
-pub fn offer_browser_in(apps: &Path, lists: &[&Path]) -> io::Result<bool> {
+/// ([`files_apart`], [`offer_apart_from_others`]).
+pub fn offer_browser_in(config: &Path, apps: &Path, lists: &[&Path]) -> io::Result<bool> {
     let path = apps.join("olo-mimeapps.list");
     let apart = || {
-        let apart = lists.iter().try_for_each(|list| files_apart(&[list, &path], &[&path]));
+        let apart = lists.iter().try_for_each(|list| files_apart(&[list, &path], &[&path])).and_then(|()| offer_apart_from_others(config, apps, &path));
         if let Err(error) = &apart {
             tracing::warn!(path = %path.display(), %error, "Leaving the Chrome browser offer alone");
         }
@@ -576,9 +577,19 @@ fn is_web(mime: &str) -> bool {
 
 /// mimeapps.list files, most important first.
 fn mimeapps_files() -> Vec<PathBuf> {
+    search_path(&config_home(), None)
+}
+
+/// The lists a program reads for its defaults, most important first, as
+/// the spec's search path has them: in `config` (the person's) and each
+/// system config folder, then in `apps` (the person's applications
+/// folder, when given) and each data folder's `applications`. The
+/// current desktops' lists come first in each, and `defaults.list` last
+/// in the data folders'.
+fn search_path(config: &Path, apps: Option<&Path>) -> Vec<PathBuf> {
     let mut v = Vec::new();
     let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(str::to_lowercase).collect();
-    let mut config_dirs = vec![config_home()];
+    let mut config_dirs = vec![config.to_owned()];
     config_dirs.extend(crate::system_config_dirs());
     for dir in &config_dirs {
         for d in &desktops {
@@ -586,7 +597,13 @@ fn mimeapps_files() -> Vec<PathBuf> {
         }
         v.push(dir.join("mimeapps.list"));
     }
+    let mut app_dirs: Vec<PathBuf> = apps.map(Path::to_owned).into_iter().collect();
     for dir in desktop_entry::app_dirs() {
+        if !app_dirs.contains(&dir) {
+            app_dirs.push(dir);
+        }
+    }
+    for dir in &app_dirs {
         for d in &desktops {
             v.push(dir.join(format!("{d}-mimeapps.list")));
         }
@@ -1049,9 +1066,15 @@ fn both_as_read(choices: &Edited, mirror: &Edited, writing: (bool, bool)) -> io:
 
 /// Checks that none of the person's three lists (their choices, the copy
 /// for other programs and their own kinds) is one file with another
-/// ([`files_apart`]). Otherwise nothing may be written to any of them.
+/// ([`files_apart`]), nor is or leads to a list other programs read
+/// ([`apart_from_others`]). Otherwise nothing may be written to any of
+/// them. A person with no data folder has no applications folder to
+/// look in.
 pub(crate) fn lists_apart(writing: &[&Path]) -> io::Result<()> {
-    files_apart(&[&choices_file(), &mirror_file(), &crate::mime::own_kinds_file()], writing)
+    let ours: [&Path; 3] = [&choices_file(), &mirror_file(), &crate::mime::own_kinds_file()];
+    files_apart(&ours, writing)?;
+    let apps = crate::user_data_home().map(|data| data.join("applications"));
+    apart_from_others(&ours, &config_home(), apps.as_deref(), writing)
 }
 
 /// Checks that none of `lists` is one file with another (kept as a link
@@ -1062,11 +1085,195 @@ pub(crate) fn lists_apart(writing: &[&Path]) -> io::Result<()> {
 pub fn files_apart(lists: &[&Path], writing: &[&Path]) -> io::Result<()> {
     for (i, a) in lists.iter().enumerate() {
         for b in &lists[i + 1..] {
-            if crate::same_file(a, b)? || crate::entry_place(a)? == crate::entry_place(b)? {
+            if one_file(a, b)? {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "two of the person's lists are one file"));
             }
         }
     }
+    none_a_link_to_nothing(lists.iter().copied(), writing, "another of the person's lists")
+}
+
+/// Checks that none of the person's lists `ours` is, or leads to, a list
+/// other programs read for their defaults. Writing through such a link
+/// replaced that list for every desktop. Two checks:
+/// - no link among ours names, through any number of links, a file with
+///   the name of such a list ([`others_name`]), wherever that file is: in
+///   a folder that can't be listed, in a system folder, or in a dotfiles
+///   folder another computer links in;
+/// - none of ours is one file with a list on the search path
+///   ([`others_lists_in`]): kept as a link to it, a hard link, or one
+///   name in one real folder.
+///
+/// When a list in `writing` is to be made, none of those lists may be a
+/// link to nothing, which could name it. `config` is the person's config
+/// folder and `apps` their applications folder, when they have one.
+/// (Theirs may be one file with each other, as `mimeapps.list` kept in
+/// both places often is.)
+///
+/// Where `config` or `apps` can be searched but not listed, the lists
+/// other programs read there can't all be seen, so none of ours is
+/// written ([`others_lists_in`]).
+pub fn apart_from_others(ours: &[&Path], config: &Path, apps: Option<&Path>, writing: &[&Path]) -> io::Result<()> {
+    for list in ours {
+        leads_to_no_others_list(list)?;
+    }
+    let theirs = others_lists_in(config, apps, &[&config.join("olo-mimeapps.list")])?;
+    for list in ours {
+        apart_from_theirs(list, &theirs)?;
+    }
+    none_a_link_to_nothing(theirs.iter().map(|t| t.path.as_path()), writing, "a list other programs read")
+}
+
+/// Checks that Olo's browser offer `offer` in `apps` is not one file with
+/// a list other programs read, and, when it is to be made, that none of
+/// those is a link to nothing, which could name it ([`others_lists_in`];
+/// the offer and the copy for others in `config` are Olo's own). Its
+/// links are never written through: the offer replaces or removes the
+/// link itself.
+fn offer_apart_from_others(config: &Path, apps: &Path, offer: &Path) -> io::Result<()> {
+    let theirs = others_lists_in(config, Some(apps), &[&config.join("olo-mimeapps.list"), offer])?;
+    apart_from_theirs(offer, &theirs)?;
+    none_a_link_to_nothing(theirs.iter().map(|t| t.path.as_path()), &[offer], "a list other programs read")
+}
+
+/// Checks that `list` is not one file with any of `theirs`: by its file
+/// through links, or by its name in the real folder it is in.
+fn apart_from_theirs(list: &Path, theirs: &[Theirs]) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = match std::fs::metadata(list) {
+        Ok(m) => Some((m.dev(), m.ino())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let place = crate::entry_place(list)?;
+    if theirs.iter().any(|t| (id.is_some() && t.id == id) || t.place.as_ref() == Some(&place)) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "one of the person's lists is one file with a list other programs read"));
+    }
+    Ok(())
+}
+
+/// A list other programs read, as it was found: its file's device and
+/// inode, through links, and its name in the real folder it is in. Each
+/// is None where nothing can be there ([`found`]).
+struct Theirs {
+    path: PathBuf,
+    id: Option<(u64, u64)>,
+    place: Option<PathBuf>,
+}
+
+/// The lists other programs read for their defaults: those on the search
+/// path ([`search_path`]), each `*-mimeapps.list` in `config` but Olo's
+/// copy and in `apps` (another desktop's), and Olo's browser offer in
+/// `apps`. The search path's are named whether they're there or not, so
+/// a link to one not made yet counts, and so do they in a folder that
+/// can't be listed. A list at the name of one of `own` (Olo's own: the
+/// copy, which is the offer where `config` is `apps`) isn't theirs.
+///
+/// Err where `config` or `apps` can be searched but not listed (0300,
+/// 0100): a desktop's list there, unseen, could be one file with one of
+/// Olo's. A folder that can't be reached at all (0000, or under one)
+/// holds nothing anyone else running as the person can read, and counts
+/// as none.
+fn others_lists_in(config: &Path, apps: Option<&Path>, own: &[&Path]) -> io::Result<Vec<Theirs>> {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut paths = search_path(config, apps);
+    paths.extend(apps.map(|apps| apps.join("olo-mimeapps.list")));
+    for (folder, ours) in [(Some(config), Some("olo-mimeapps.list")), (apps, None)] {
+        let Some(folder) = folder else { continue };
+        let entries = match std::fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => match found(std::fs::symlink_metadata(folder.join("."))) {
+                Ok(Some(_)) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("{} can be searched but not listed, so a list other programs read there could be one file with Olo's", folder.display()),
+                    ));
+                }
+                Ok(None) => continue,
+                Err(e) => return Err(e),
+            },
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => continue,
+            Err(e) => return Err(e),
+        };
+        for entry in entries {
+            let name = entry?.file_name();
+            // (A desktop's name is plain ASCII.)
+            let Some(name) = name.to_str() else { continue };
+            if name.ends_with("-mimeapps.list") && Some(name) != ours {
+                paths.push(folder.join(name));
+            }
+        }
+    }
+    let mut own_places = Vec::with_capacity(own.len());
+    for list in own {
+        own_places.extend(found(crate::entry_place(list))?);
+    }
+    let mut theirs: Vec<Theirs> = Vec::with_capacity(paths.len());
+    for path in paths {
+        let place = found(crate::entry_place(&path))?;
+        if place.as_ref().is_some_and(|place| own_places.contains(place)) || theirs.iter().any(|t| t.path == path) {
+            continue;
+        }
+        let id = found(std::fs::metadata(&path))?.map(|m| (m.dev(), m.ino()));
+        theirs.push(Theirs { path, id, place });
+    }
+    Ok(theirs)
+}
+
+/// Whether `name` is the name of a list other programs read for their
+/// defaults: `mimeapps.list`, `defaults.list`, or a desktop's
+/// `*-mimeapps.list` but Olo's own.
+fn others_name(name: &str) -> bool {
+    name == "mimeapps.list" || name == "defaults.list" || (name.ends_with("-mimeapps.list") && name != "olo-mimeapps.list")
+}
+
+/// Checks that `list`, if it is a link, names no file with the name of a
+/// list other programs read ([`others_name`]), nor does any link it leads
+/// through. A link is read without listing its folder, so this holds in
+/// a folder that can't be listed.
+fn leads_to_no_others_list(list: &Path) -> io::Result<()> {
+    let mut at = list.to_owned();
+    // (As many links as the kernel follows in one path: a 41st is a loop.)
+    let mut links = 0;
+    loop {
+        match found(std::fs::symlink_metadata(&at))? {
+            Some(m) if m.file_type().is_symlink() => {}
+            _ => return Ok(()),
+        }
+        if links == 40 {
+            return Err(io::Error::from_raw_os_error(libc::ELOOP));
+        }
+        links += 1;
+        let target = std::fs::read_link(&at)?;
+        at = at.parent().unwrap_or(Path::new("/")).join(target);
+        if at.file_name().and_then(|name| name.to_str()).is_some_and(others_name) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "one of the person's lists is a link to a list other programs read"));
+        }
+    }
+}
+
+/// What a lookup found: None where nothing can be there (nothing by that
+/// name, a file where a folder would be, a folder the person can't look
+/// in). No write of theirs can reach such a name, and no program running
+/// as them can read it. Any other error is the lookup's.
+fn found<T>(looked: io::Result<T>) -> io::Result<Option<T>> {
+    match looked {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::PermissionDenied) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the lists `a` and `b` are one file ([`files_apart`]).
+fn one_file(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(crate::same_file(a, b)? || crate::entry_place(a)? == crate::entry_place(b)?)
+}
+
+/// Checks, when a list in `writing` is to be made (nothing is there yet),
+/// that none of `lists` is a link to nothing, which could name it and read
+/// it once it's made; `which` says what they are. A list where nothing
+/// can be ([`found`]) is none.
+fn none_a_link_to_nothing<'a>(lists: impl IntoIterator<Item = &'a Path>, writing: &[&Path], which: &str) -> io::Result<()> {
     let mut making = false;
     for path in writing {
         making |= match std::fs::symlink_metadata(path) {
@@ -1075,19 +1282,21 @@ pub fn files_apart(lists: &[&Path], writing: &[&Path]) -> io::Result<()> {
             Err(e) => return Err(e),
         };
     }
-    if making {
-        for list in lists {
-            let link = match std::fs::symlink_metadata(list) {
-                Ok(m) => m.file_type().is_symlink(),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-                Err(e) => return Err(e),
-            };
-            if link && let Err(e) = std::fs::metadata(list) {
-                if e.kind() == io::ErrorKind::NotFound {
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "a list would be made while another of the person's lists is a link to nothing"));
-                }
-                return Err(e);
+    if !making {
+        return Ok(());
+    }
+    for list in lists {
+        if !found(std::fs::symlink_metadata(list))?.is_some_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        // (A link into a folder the person can't look in, or through a
+        // file, names nothing they could make.)
+        match std::fs::metadata(list) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("a list would be made while {which} is a link to nothing")));
             }
+            Err(e) if !matches!(e.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::PermissionDenied) => return Err(e),
+            _ => {}
         }
     }
     Ok(())
@@ -1193,6 +1402,32 @@ impl ListsHeld {
     pub fn check(&self) -> io::Result<()> {
         self.place.check(&self.choices)
     }
+
+    /// Where `list`, another of the person's lists (their copy for other
+    /// programs), is while the lists are held ([`crate::list_place`]):
+    /// [`ListsHeld::write`] writes it there or not at all.
+    pub fn bind(&self, list: &Path) -> io::Result<BoundList> {
+        Ok(BoundList { path: list.to_owned(), place: crate::list_place(list)? })
+    }
+
+    /// Writes `bytes` as `list`, as Default Apps writes the person's lists
+    /// ([`crate::replace_listed_file`]): one kept as a link (in a dotfiles
+    /// folder) through it, to the regular file it names, so the link
+    /// stays. Right before it's published, `check` must pass, the choices
+    /// must be where they were held ([`ListsHeld::check`]) and `list`
+    /// where it was bound, in the folder it was in then (not another
+    /// profile's); else what was there stays, and that's the error. A link
+    /// to what isn't a regular file is an error too.
+    pub fn write(&self, list: &BoundList, bytes: &[u8], check: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        crate::replace_listed_file_checked(&list.path, bytes, &list.place, || check().and_then(|()| self.check())).map(|_| ())
+    }
+}
+
+/// One of the person's lists and where it was while their lists were
+/// held ([`ListsHeld::bind`]).
+pub struct BoundList {
+    path: PathBuf,
+    place: crate::ListPlace,
 }
 
 /// Holds the person's lists of choices, `choices` and their copy for
@@ -1221,8 +1456,8 @@ impl Saved {
     /// else only its own types' lines, so a choice another program made in
     /// between stays. A list it made, unchanged since, goes. The choices go
     /// first, then the mirror, made to fit against the choices as they are
-    /// then. If the choices can't be taken back, the mirror stays as saved,
-    /// so the two still agree. Both lists are checked before either is
+    /// then, read in the folder held. If the choices can't be taken back,
+    /// or read again, the mirror stays as it is, so the two still agree. Both lists are checked before either is
     /// written (`both_as_read`), before they're held and again once they
     /// are; a save that wrote neither has nothing to take back.
     pub fn undo(self) -> io::Result<()> {
@@ -1243,8 +1478,14 @@ impl Saved {
         // (Again: a list may have moved while the hold waited.)
         both_as_read(&self.choices, &self.mirror, self.wrote)?;
         let undone = if choices { self.choices.take_back(None) } else { Ok(()) }.and_then(|()| {
-            let choices_now = reference::read_text(&choices_file(), ASSOCIATION_LIMIT).unwrap_or_default();
-            if mirror { self.mirror.take_back(Some(&choices_now)) } else { Ok(()) }
+            if !mirror {
+                return Ok(());
+            }
+            // (Read where they're held: choices that can't be read leave
+            // the mirror as it is, since it would be fitted against none.)
+            let choices_now = read_list_for_edit(&self.choices.place.path)?;
+            self.choices.check_link()?;
+            self.mirror.take_back(Some(choices_now.as_deref().unwrap_or_default()))
         });
         forget_handlers();
         undone
@@ -2319,6 +2560,218 @@ mod tests {
                 }
             }
             assert!(wrong.is_empty(), "{case}: {wrong:?}");
+        });
+    }
+
+    /// An undo that has to fit the copy for others does so against the
+    /// person's choices as read: choices it can't read are its error, and
+    /// the copy stays as another program left it, the person's own lines
+    /// in it. (Fitted against no choices, it dropped them.)
+    #[test]
+    fn an_undo_fits_the_copy_only_against_choices_it_could_read() {
+        crate::in_private_config(&["unreadable choices"], |_, _| {
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let mine = "x-test/mine=mine.desktop;\n";
+            fs::write(&choices, format!("[Default Applications]\n{mine}")).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+            let _ = edit.save().unwrap();
+            // The copy names a longer app for x-test/a, before the
+            // person's line: the save writes only the copy.
+            let long = format!("x-test/a={}.desktop;\n", "l".repeat(200));
+            fs::write(mirror_file(), format!("[Default Applications]\n{long}{mine}")).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+            let saved = edit.save().unwrap();
+            assert_eq!(saved.wrote, (false, true));
+            // Another program fills the copy to just under the limit, so
+            // the undo's longer line makes it too long; the choices then
+            // can't be read.
+            let as_saved = fs::read_to_string(mirror_file()).unwrap();
+            let mut filled = "# ".to_owned();
+            filled.push_str(&"x".repeat(ASSOCIATION_LIMIT as usize - filled.len() - 1 - as_saved.len() - 8));
+            filled.push('\n');
+            filled.push_str(&as_saved);
+            fs::write(mirror_file(), &filled).unwrap();
+            fs::write(&choices, b"[Default Applications]\n\xff\n").unwrap();
+            let undone = saved.undo().map_err(|e| e.kind());
+            let mirror = fs::read_to_string(mirror_file()).unwrap();
+            assert!(undone == Err(io::ErrorKind::InvalidData) && mirror == filled, "undone {undone:?}; the person's line kept: {}", mirror.contains(mine));
+        });
+    }
+
+    /// A save never writes the copy for others through a link to the
+    /// person's own `mimeapps.list`: it is refused, and neither list
+    /// changes. It replaced that list (their browser and associations,
+    /// for every desktop).
+    #[test]
+    fn a_save_never_writes_through_a_link_to_another_list() {
+        crate::in_private_config(&["a link to mimeapps.list"], |_, root| {
+            let config = root.join("config");
+            fs::create_dir_all(&config).unwrap();
+            let theirs = config.join("mimeapps.list");
+            let text = "[Default Applications]\nx-scheme-handler/http=firefox.desktop;\n[Added Associations]\ntext/plain=gedit.desktop;\n";
+            fs::write(&theirs, text).unwrap();
+            std::os::unix::fs::symlink(&theirs, mirror_file()).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+            let saved = edit.save().map(|_| ()).map_err(|e| e.kind());
+            let left = fs::read_to_string(&theirs).unwrap() == text;
+            let made = choices_file().exists();
+            assert!(saved.is_err() && left && !made, "saved {saved:?}; theirs as it was {left}; choices made {made}");
+        });
+    }
+
+    /// A save needs no applications folder: with no home folder (only an
+    /// absolute `XDG_CONFIG_HOME`), a file where the data folder would
+    /// be, or an applications folder no one can look in (0000), the
+    /// choices are saved. Every save failed (ENOTDIR) looking for other
+    /// programs' lists there.
+    #[test]
+    fn a_save_needs_no_applications_folder() {
+        use std::os::unix::fs::PermissionsExt as _;
+        const NO_HOME: &str = "no home folder";
+        const SHUT: &str = "an applications folder that can't be reached";
+        crate::in_environment(
+            &[NO_HOME, "a file where the data folder would be", SHUT],
+            |case, root| {
+                let mut env = crate::private_env(root);
+                env.retain(|(key, _)| case != NO_HOME || *key != "HOME");
+                env
+            },
+            |case, root| {
+                // SAFETY: geteuid has no preconditions.
+                if case == SHUT && unsafe { libc::geteuid() } == 0 {
+                    eprintln!("{case}: run as root, who reaches any folder, so there is nothing to check");
+                    return;
+                }
+                let apps = root.join("home/.local/share/applications");
+                match case {
+                    NO_HOME => {}
+                    SHUT => {
+                        fs::create_dir_all(&apps).unwrap();
+                        fs::set_permissions(&apps, fs::Permissions::from_mode(0o000)).unwrap();
+                    }
+                    _ => {
+                        fs::create_dir_all(root.join("home")).unwrap();
+                        fs::write(root.join("home/.local"), "").unwrap();
+                    }
+                }
+                let mut edit = Choices::read().unwrap();
+                edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+                let saved = edit.save().map(|_| ()).map_err(|e| e.to_string());
+                if case == SHUT {
+                    fs::set_permissions(&apps, fs::Permissions::from_mode(0o700)).unwrap();
+                }
+                let text = fs::read_to_string(choices_file()).unwrap_or_default();
+                assert!(saved.is_ok() && text.contains("\nx-test/a=olo.viewer.desktop;\n"), "{case}: saved {saved:?}, the choices {text:?}");
+            },
+        );
+    }
+
+    /// Olo's browser offer, a plain file with the person's own choices
+    /// in it, is neither replaced nor taken away while a list other
+    /// programs read is a link to it: `mimeapps.list`, or a desktop's list
+    /// unseen in a config folder that can't be listed. With Chrome there,
+    /// the offer replaced that list; with Chrome gone, it took it away.
+    #[test]
+    fn a_browser_offer_never_replaces_another_programs_list() {
+        use std::os::unix::fs::PermissionsExt as _;
+        const CASES: [&str; 4] = ["Chrome there, mimeapps.list", "Chrome gone, mimeapps.list", "Chrome there, unseen", "Chrome gone, unseen"];
+        crate::in_environment(
+            &CASES,
+            |_, root| crate::private_env(root),
+            |case, root| {
+                let unseen = case.ends_with("unseen");
+                // SAFETY: geteuid has no preconditions.
+                if unseen && unsafe { libc::geteuid() } == 0 {
+                    eprintln!("{case}: run as root, who lists any folder, so there is nothing to check");
+                    return;
+                }
+                let (config, apps) = (root.join("config"), root.join("home/.local/share/applications"));
+                for folder in [&config, &apps] {
+                    fs::create_dir_all(folder).unwrap();
+                }
+                let text = "[Default Applications]\nx-scheme-handler/http=firefox.desktop;\n[Added Associations]\ntext/plain=gedit.desktop;\n";
+                fs::write(apps.join("olo-mimeapps.list"), text).unwrap();
+                let theirs = config.join(if unseen { "x-test-mimeapps.list" } else { "mimeapps.list" });
+                std::os::unix::fs::symlink(apps.join("olo-mimeapps.list"), &theirs).unwrap();
+                if case.starts_with("Chrome there") {
+                    fs::write(apps.join(CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\n").unwrap();
+                }
+                let mode = |mode| fs::set_permissions(&config, fs::Permissions::from_mode(mode)).unwrap();
+                if unseen {
+                    mode(0o300);
+                }
+                let changed = offer_browser(&apps).map_err(|e| e.to_string());
+                mode(0o700);
+                let theirs = fs::read_to_string(&theirs).ok();
+                assert!(changed == Ok(false) && theirs.as_deref() == Some(text), "{case}: changed {changed:?}, theirs {theirs:?}");
+            },
+        );
+    }
+
+    /// A copy for others kept through exactly 40 links, as many as the
+    /// kernel follows, is written through them. The save failed (ELOOP).
+    #[test]
+    fn a_copy_kept_through_forty_links_is_written() {
+        crate::in_private_config(&["forty links"], |case, root| {
+            let (config, dotfiles) = (root.join("config"), root.join("dotfiles"));
+            for folder in [&config, &dotfiles] {
+                fs::create_dir_all(folder).unwrap();
+            }
+            let kept = dotfiles.join("olo-mimeapps.list");
+            fs::write(&kept, "[Default Applications]\n").unwrap();
+            let mut named = kept.clone();
+            for n in 1..40 {
+                let link = dotfiles.join(format!("link-{n}.list"));
+                std::os::unix::fs::symlink(&named, &link).unwrap();
+                named = link;
+            }
+            std::os::unix::fs::symlink(&named, mirror_file()).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+            let saved = edit.save().map(|_| ()).map_err(|e| e.to_string());
+            let linked = fs::symlink_metadata(mirror_file()).is_ok_and(|m| m.file_type().is_symlink());
+            let text = fs::read_to_string(&kept).unwrap_or_default();
+            assert!(saved.is_ok() && linked && text.contains("\nx-test/a=olo.viewer.desktop;\n"), "{case}: saved {saved:?}, still a link {linked}, the file it names {text:?}");
+        });
+    }
+
+    /// Where the config folder can be searched but not listed, no save
+    /// is made: a desktop's list there, unseen, may be a link to the
+    /// person's choices, a plain file. It was replaced with them.
+    #[test]
+    fn a_save_is_refused_where_config_cant_be_listed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        struct Listable<'a>(&'a Path);
+        impl Drop for Listable<'_> {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+        crate::in_private_config(&["config 0300, an unseen link to the choices"], |case, root| {
+            // SAFETY: geteuid has no preconditions.
+            if unsafe { libc::geteuid() } == 0 {
+                eprintln!("{case}: run as root, who lists any folder, so there is nothing to check");
+                return;
+            }
+            let config = root.join("config");
+            let choices = choices_file();
+            fs::create_dir_all(choices.parent().unwrap()).unwrap();
+            let text = "[Default Applications]\nx-scheme-handler/http=firefox.desktop;\n[Added Associations]\ntext/plain=gedit.desktop;\n";
+            fs::write(&choices, text).unwrap();
+            std::os::unix::fs::symlink(&choices, config.join("x-test-mimeapps.list")).unwrap();
+            let listable = Listable(&config);
+            fs::set_permissions(&config, fs::Permissions::from_mode(0o300)).unwrap();
+            let saved = Choices::read().and_then(|mut edit| {
+                edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+                edit.save().map(|_| ())
+            });
+            drop(listable);
+            let theirs = fs::read_to_string(config.join("x-test-mimeapps.list")).unwrap();
+            assert!(saved.is_err() && theirs == text, "{case}: saved {saved:?}, theirs {theirs:?}");
         });
     }
 

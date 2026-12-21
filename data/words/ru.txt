@@ -26464,6 +26464,9 @@ StyledEdit не может прочитать изображение «{}».
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 Не удалось распознать дату «{}». Попробуйте 2026-11-21, tomorrow, Friday или Nov 21.
 
+“{}” isn’t a file Logs can read.
+«{}» — не файл, который Logs может прочитать.
+
 “{}” isn’t a file: it wasn’t attached.
 «{}» — не файл: он не прикреплён.
 

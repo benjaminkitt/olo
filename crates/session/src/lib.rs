@@ -268,21 +268,36 @@ pub fn run() {
 /// person's own (none with no home folder, rather than a `.config` in the
 /// working folder), read only as a regular file of at most 1 MiB, so a
 /// pipe in their place doesn't hold sign-in. Settings that are there but
-/// can't be read (larger, a pipe, not theirs to read) set no agent: they
-/// may turn Olo's off or choose another.
+/// can't be read (larger, a pipe, a link to nothing, in a folder that is
+/// one, not theirs to read, not JSON) set no agent: they may turn Olo's
+/// off or choose another.
 fn selected_ssh_agent() -> Option<PathBuf> {
     const LARGEST: u64 = 1 << 20;
     let path = std::env::var_os("OLO_APP_SERVER_SETTINGS").map(PathBuf::from).or_else(|| Some(olo_xdg::user_config_home()?.join("olo/app_server.json")));
-    let text = match path.as_deref().map(|path| olo_xdg::reference::try_read_text(path, LARGEST)) {
-        Some(Ok(text)) => Some(text),
+    let settings = match path.as_deref().map(|path| (path, olo_xdg::reference::try_read_text(path, LARGEST))) {
         None => None,
-        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Some(Err(e)) => {
-            log(format!("no SSH agent set: {} can't be read: {e}", path.unwrap_or_default().display()));
+        Some((path, Ok(text))) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(settings) => Some(settings),
+            Err(e) => {
+                log(format!("no SSH agent set: {} isn't JSON: {e}", path.display()));
+                return None;
+            }
+        },
+        // (Nothing there: the defaults. A link to nothing is there, and so
+        // are settings in a folder that is one: `olo/` kept as a link to a
+        // profile that is away.)
+        Some((path, Err(e))) if e.kind() == std::io::ErrorKind::NotFound => match graphical::unreachable(path) {
+            None => None,
+            Some((at, how, e)) => {
+                log(format!("no SSH agent set: {} {how}: {e}", at.display()));
+                return None;
+            }
+        },
+        Some((path, Err(e))) => {
+            log(format!("no SSH agent set: {} can't be read: {e}", path.display()));
             return None;
         }
     };
-    let settings = text.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
     let passwords = settings.as_ref().and_then(|s| s.pointer("/security/passwords"));
     if passwords.and_then(|p| p.get("ssh_agent")?.as_bool()) == Some(false) {
         return None;
@@ -1973,14 +1988,9 @@ impl Session {
             control.remove();
         }
         let proxy = self.proxy.as_ref().map_or(0, |p| p.2.pid);
-        let pids: Vec<i32> = self.shell.iter().map(|c| c.pid).chain([self.server.pid, proxy]).chain(self.retired.iter().copied()).filter(|&p| p > 0).collect();
-        for &p in &pids {
-            // SAFETY: signalling our own children.
-            unsafe { libc::kill(p, libc::SIGTERM) };
-        }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        for &p in &pids {
-            wait_status(p, deadline.saturating_duration_since(Instant::now()));
+        let pids: Vec<i32> = self.shell.iter().map(|c| c.pid).chain([self.server.pid, proxy]).chain(self.retired.iter().copied()).collect();
+        for pid in end_children(&pids, Duration::from_secs(3), KILLED_WAIT) {
+            log(format!("pid {pid} was killed but hasn't ended yet"));
         }
         if let Some(w) = &self.upgrades {
             w.forget();
@@ -2106,6 +2116,57 @@ fn spawn_child(argv: &[String], env: &[(&str, OsString)], compositor: bool, link
     }
 }
 
+/// How long the session waits for a child it killed (SIGKILL) to end,
+/// once [`end_children`]'s grace is up.
+const KILLED_WAIT: Duration = Duration::from_secs(2);
+
+/// Ends the session's children `pids` as the session ends: each asked to
+/// end (SIGTERM), waited for until `grace` is up, then killed (SIGKILL)
+/// if it's still running, and waited for again, up to `killed_wait`. A
+/// pid is signalled only while `waitpid` says it's a child of ours not
+/// yet reaped, so its id can't have been given to another process (a
+/// child's isn't until it's reaped): one reaped already, or 0 (no child),
+/// is passed over. Gives the children still running after that (stuck
+/// in the kernel).
+fn end_children(pids: &[i32], grace: Duration, killed_wait: Duration) -> Vec<i32> {
+    let asked: Vec<i32> = pids.iter().copied().filter(|&pid| unreaped(pid)).collect();
+    for &pid in &asked {
+        // SAFETY: a signal to our own child, not yet reaped.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let deadline = Instant::now() + grace;
+    let running: Vec<i32> = asked.into_iter().filter(|&pid| wait_status(pid, deadline.saturating_duration_since(Instant::now())).is_none()).collect();
+    let mut killed = Vec::new();
+    for pid in running {
+        // (Looked at again: one that ended in the grace is reaped now,
+        // never signalled.)
+        if unreaped(pid) {
+            // SAFETY: as above.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            killed.push(pid);
+        }
+    }
+    let deadline = Instant::now() + killed_wait;
+    killed.into_iter().filter(|&pid| wait_status(pid, deadline.saturating_duration_since(Instant::now())).is_none()).collect()
+}
+
+/// Whether `pid` is a child of ours still running (or stopped), not yet
+/// reaped; one that has ended is reaped now.
+fn unreaped(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    loop {
+        let mut status = 0;
+        // SAFETY: waitpid of one pid of ours, which writes only `status`.
+        match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
+            0 => return true,
+            r if r < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return false,
+        }
+    }
+}
+
 /// Wait up to `timeout` for `pid` to exit (reaping it).
 fn wait_status(pid: i32, timeout: Duration) -> Option<i32> {
     let deadline = Instant::now() + timeout;
@@ -2113,6 +2174,9 @@ fn wait_status(pid: i32, timeout: Duration) -> Option<i32> {
         let mut status = 0;
         // SAFETY: plain waitpid.
         let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if r < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
         if r == pid || r < 0 {
             return Some(if r == pid { status } else { -1 });
         }
@@ -2316,6 +2380,9 @@ fn now_secs() -> u64 {
 mod test_dir;
 
 #[cfg(test)]
+mod children_tests;
+
+#[cfg(test)]
 /// Starts `c`, a program just copied: another test forking while the
 /// copy was open for writing keeps it busy (ETXTBSY) for a moment.
 fn spawn_just_copied(c: &mut std::process::Command) -> std::process::Child {
@@ -2330,115 +2397,12 @@ fn spawn_just_copied(c: &mut std::process::Command) -> std::process::Child {
 
 #[cfg(test)]
 mod tmpdir_tests {
+    use crate::children_tests::in_children;
     use std::{
-        collections::BTreeMap,
         ffi::{OsStr, OsString},
         os::unix::ffi::{OsStrExt as _, OsStringExt as _},
         path::Path,
     };
-
-    /// How long a child's test may run before it counts as hung.
-    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
-    /// How the name of a child's working folder starts.
-    const SCRATCH: &str = "olo-session-child-";
-    /// The variable that names a child's case.
-    const CASE: &str = "OLO_TEST_SESSION_CASE";
-
-    /// A child's whole environment: its case, and what `env` gives it.
-    fn given(case: &str, root: &Path, env: &impl Fn(&str, &Path) -> Vec<(&'static str, OsString)>) -> BTreeMap<OsString, OsString> {
-        let mut vars: BTreeMap<OsString, OsString> = [(CASE.into(), case.into())].into_iter().collect();
-        vars.extend(env(case, root).into_iter().map(|(k, v)| (OsString::from(k), v)));
-        vars
-    }
-
-    /// Runs the calling test again in a child for each of `cases`, with
-    /// only the variables `env` gives it, in a working folder of its own,
-    /// and in such a child runs `run` for its case there. A child goes on
-    /// only when its arguments, its folder and its whole environment are
-    /// as its parent gave them: the case's variable inherited by a test
-    /// run elsewhere stops at an assertion, before anything is touched.
-    /// Every case runs, and the test fails naming each case that failed.
-    fn in_children(cases: &[&str], env: impl Fn(&str, &Path) -> Vec<(&'static str, OsString)>, run: impl FnOnce(&str, &Path)) {
-        let test = std::thread::current().name().unwrap().to_owned();
-        if let Some(case) = std::env::var_os(CASE) {
-            let root = std::env::current_dir().unwrap();
-            let case = case.to_str().and_then(|c| cases.iter().find(|k| **k == c)).copied();
-            let scratch = root.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(SCRATCH));
-            let invoked = std::env::args().skip(1).eq(["--exact", test.as_str(), "--nocapture"]);
-            let ours = case.is_some_and(|case| scratch && invoked && std::env::vars_os().collect::<BTreeMap<_, _>>() == given(case, &root, &env));
-            assert!(ours, "{case:?}: not a child this test started");
-            run(case.unwrap(), &root);
-            return;
-        }
-        let mut failed = Vec::new();
-        for case in cases {
-            let scratch = super::test_dir::new(SCRATCH);
-            let root = scratch.path().canonicalize().unwrap();
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", &test, "--nocapture"])
-                .current_dir(&root)
-                .env_clear()
-                .envs(given(case, &root, &env))
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            if let Err(why) = passed(child) {
-                failed.push(format!("{case}: {why}"));
-            }
-        }
-        assert!(failed.is_empty(), "{failed:#?}");
-    }
-
-    /// Waits for `child` to end, its output read meanwhile so a full pipe
-    /// can't hold it. Only `child.wait` reaps it (`waitid` with `WNOWAIT`
-    /// says when it ended), so ending it after the hang guard can't reach
-    /// another process given its id. Ok: it passed.
-    fn passed(mut child: std::process::Child) -> Result<(), String> {
-        fn drain(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-            std::thread::spawn(move || {
-                let mut out = Vec::new();
-                let _ = pipe.read_to_end(&mut out);
-                out
-            })
-        }
-        let (out, err) = (drain(child.stdout.take().unwrap()), drain(child.stderr.take().unwrap()));
-        let pid = child.id();
-        let (sent, ended) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let waited = loop {
-                // SAFETY: waitid writes only into `info`, this thread's own.
-                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-                // SAFETY: as above; WNOWAIT leaves the child to be reaped.
-                if unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
-                    break Ok(());
-                }
-                let error = std::io::Error::last_os_error();
-                if error.kind() != std::io::ErrorKind::Interrupted {
-                    break Err(error);
-                }
-            };
-            let _ = sent.send(waited);
-        });
-        let why = match ended.recv_timeout(HANG_GUARD) {
-            Ok(Ok(())) => None,
-            Ok(Err(e)) => Some(format!("waiting for it failed: {e}")),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Some("it hung past the hang guard".to_owned()),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Some("its waiter stopped".to_owned()),
-        };
-        // (Not reaped yet: its id is still its own.)
-        if why.is_some() {
-            let _ = child.kill();
-        }
-        let status = child.wait().map_err(|e| e.to_string())?;
-        let said = |pipe: std::thread::JoinHandle<Vec<u8>>| String::from_utf8_lossy(&pipe.join().unwrap_or_default()).into_owned();
-        let (out, err) = (said(out), said(err));
-        match why {
-            Some(why) => Err(why),
-            None if status.success() && out.contains("1 passed") => Ok(()),
-            None => Err(format!("{status}\n{out}{err}")),
-        }
-    }
 
     /// A pipe at `path`.
     fn pipe_at(path: &Path) {
@@ -2484,28 +2448,36 @@ mod tmpdir_tests {
 
     /// The SSH agent is chosen from the person's own settings only, and
     /// none is set when their settings are there but can't be read (a
-    /// pipe in their place, a file too large to read). With no home folder
-    /// the settings were read from `.config` in the working folder, a pipe
-    /// held sign-in, and a file too large gave Olo's agent though it might
-    /// turn it off.
+    /// pipe in their place, a file too large to read, a link to nothing,
+    /// a folder above them that is a link to nothing, text that isn't
+    /// JSON). With no home folder the settings were read
+    /// from `.config` in the working folder, a pipe held sign-in, and the
+    /// others gave Olo's agent though the settings might turn it off.
     #[test]
     fn the_ssh_agent_is_chosen_only_from_the_persons_settings() {
-        let cases = ["no home folder", "a pipe", "too large"];
+        let cases = ["no home folder", "a pipe", "too large", "a link to nothing", "a folder linked to nothing", "not JSON"];
         let env = |case: &str, root: &Path| {
             let mut vars: Vec<(&'static str, OsString)> = vec![("XDG_RUNTIME_DIR", root.into())];
             match case {
                 "no home folder" => {}
-                "a pipe" => vars.push(("OLO_APP_SERVER_SETTINGS", root.join("settings.json").into())),
+                "a pipe" | "a link to nothing" => vars.push(("OLO_APP_SERVER_SETTINGS", root.join("settings.json").into())),
                 _ => vars.push(("HOME", root.join("home").into())),
             }
             vars
         };
         in_children(&cases, env, |case, root| {
             let off = serde_json::json!({"security": {"passwords": {"manager": "olo", "ssh_agent": false}}}).to_string();
+            let settings = root.join("home/.config/olo/app_server.json");
             match case {
                 "no home folder" => write_at(&root.join(".config/olo/app_server.json"), &off),
                 "a pipe" => pipe_at(&root.join("settings.json")),
-                _ => write_at(&root.join("home/.config/olo/app_server.json"), &format!("{off}{}", " ".repeat(1 << 20))),
+                "a link to nothing" => std::os::unix::fs::symlink(root.join("dotfiles/app_server.json"), root.join("settings.json")).unwrap(),
+                "not JSON" => write_at(&settings, &off[..off.len() - 1]),
+                "a folder linked to nothing" => {
+                    std::fs::create_dir_all(root.join("home/.config")).unwrap();
+                    std::os::unix::fs::symlink(root.join("dotfiles/olo"), root.join("home/.config/olo")).unwrap();
+                }
+                _ => write_at(&settings, &format!("{off}{}", " ".repeat(1 << 20))),
             }
             let expected = (case == "no home folder").then(olo_xdg::ssh_agent_socket);
             assert_eq!(super::selected_ssh_agent(), expected, "{case}");
@@ -2615,6 +2587,46 @@ mod retire_tests {
 }
 
 #[cfg(test)]
+mod shutdown_tests {
+    /// A child that ignores being asked to end (SIGTERM) is killed once
+    /// the session's grace for it is up, and reaped, so it can't outlive
+    /// the session. (In a child of its own: no other test there reaps
+    /// what it starts.)
+    #[test]
+    fn a_child_that_ignores_sigterm_is_killed_as_the_session_ends() {
+        crate::children_tests::in_children(
+            &["ignores SIGTERM"],
+            |_, _| Vec::new(),
+            |_, _| {
+                use std::os::unix::process::CommandExt as _;
+                let mut command = std::process::Command::new("/bin/sh");
+                // (It reads a line that never comes: the pipe is held open.)
+                command.args(["-c", "read -r line"]).stdin(std::process::Stdio::piped());
+                // SAFETY: only signal(2) between fork and exec.
+                unsafe {
+                    command.pre_exec(|| {
+                        libc::signal(libc::SIGTERM, libc::SIG_IGN);
+                        Ok(())
+                    })
+                };
+                let mut child = command.spawn().unwrap();
+                let pid = child.id() as i32;
+                let left = super::end_children(&[pid], std::time::Duration::ZERO, crate::children_tests::HANG_GUARD);
+                let running = super::unreaped(pid);
+                if running {
+                    // (Not reaped yet: its id is still its own.)
+                    let _ = child.kill();
+                }
+                // (Where end_children reaped it, this finds it gone: no
+                // other child is started in this process.)
+                let _ = child.wait();
+                assert!(left.is_empty() && !running, "still running: {left:?}, {running}");
+            },
+        );
+    }
+}
+
+#[cfg(test)]
 mod service_restart_tests {
     use super::*;
 
@@ -2714,21 +2726,23 @@ mod service_restart_tests {
     fn passwords_can_start_once_after_the_old_session_gave_up_its_agent() {
         use std::os::unix::fs::PermissionsExt;
         const CASE: &str = "OLO_TEST_PASSWORDS_RETRY";
+        const SCRATCH: &str = "pw-";
+        let vars = |root: &Path| -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+            [CASE, "HOME", "TMPDIR", "XDG_RUNTIME_DIR"].into_iter().map(|k| (k.into(), if k == CASE { "1".into() } else { root.into() })).collect()
+        };
         if std::env::var_os(CASE).is_none() {
-            let dir = test_dir::with_limit("pw-", 80);
-            let session = dir.path().join("olo-session");
-            let app = dir.path().join("olo-passwords");
+            let dir = test_dir::with_limit(SCRATCH, 80);
+            let root = dir.path().canonicalize().unwrap();
+            let session = root.join("olo-session");
+            let app = root.join("olo-passwords");
             std::fs::copy(std::env::current_exe().unwrap(), &session).unwrap();
             std::fs::write(&app, format!("#!/bin/sh\necho \"$1\" >> launches\nif [ -p hold ]; then read -r line < hold; fi\nexit {}\n", olo_xdg::SERVICE_NOT_WANTED)).unwrap();
             std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o700)).unwrap();
             let output = crate::spawn_just_copied(
                 Command::new(session)
                     .env_clear()
-                    .env(CASE, "1")
-                    .env("HOME", dir.path())
-                    .env("TMPDIR", dir.path())
-                    .env("XDG_RUNTIME_DIR", dir.path())
-                    .current_dir(dir.path())
+                    .envs(vars(&root))
+                    .current_dir(&root)
                     .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::piped())
@@ -2739,6 +2753,9 @@ mod service_restart_tests {
             assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stderr));
             return;
         }
+        // (Only in the child this test started: it reaps every child of
+        // the process it runs in.)
+        assert!(crate::children_tests::started_here(SCRATCH, &vars(&std::env::current_dir().unwrap())), "not a child this test started");
         // SAFETY: the fixture drives reap itself, outside the signal loop.
         unsafe { libc::signal(libc::SIGIO, libc::SIG_IGN) };
         let argv = vec!["olo-passwords".into(), "--agent".into()];

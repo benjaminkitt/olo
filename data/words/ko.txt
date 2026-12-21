@@ -25732,6 +25732,9 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 입력한 날짜 ‘{}’: 알아볼 수 없는 형식입니다. 2026-11-21, tomorrow, Friday 또는 Nov 21처럼 입력하세요.
 
+“{}” isn’t a file Logs can read.
+‘{}’은(는) Logs에서 읽을 수 있는 파일이 아닙니다.
+
 “{}” isn’t a file: it wasn’t attached.
 ‘{}’은(는) 파일이 아닙니다. 첨부되지 않았습니다.
 

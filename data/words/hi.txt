@@ -25973,6 +25973,9 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 “{}” तारीख समझ में नहीं आई। 2026-11-21, tomorrow, Friday या Nov 21 आज़माएँ।
 
+“{}” isn’t a file Logs can read.
+“{}” ऐसी फ़ाइल नहीं है जिसे Logs पढ़ सके।
+
 “{}” isn’t a file: it wasn’t attached.
 “{}” फ़ाइल नहीं है: वह संलग्न नहीं हुई।
 
