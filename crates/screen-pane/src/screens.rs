@@ -4604,6 +4604,161 @@ mod tests {
     }
 
     #[test]
+    fn history_timestamp_progress_mixed_appends_invalidate_clear() {
+        let folder = crate::test_dir::new("history-mixed-queued-clear-");
+        let rt = folder.path().join("rt");
+        let state = folder.path().join("state");
+        let screen = state.join("qa");
+        std::fs::create_dir_all(&rt).unwrap();
+        std::fs::create_dir_all(&screen).unwrap();
+        let path = screen.join("actions.jsonl");
+        std::fs::write(
+            &path,
+            br#"{"at":100,"ms":50,"kind":"click","args":[]}
+"#,
+        )
+        .unwrap();
+        let observed = crate::history::last_used_fast_in(&state, "qa");
+        assert_eq!(observed, Some(150));
+        crate::history::record_in(&state, "qa", &crate::history::Action { at: 148, ms: 1, kind: "click".into(), ..Default::default() });
+        let after_direct = crate::history::last_used_fast_in(&state, "qa");
+        let row = r#"{"at":149,"ms":0,"kind":"passkey","args":[]}"#;
+        let receipt = olo_screen_codec::history_files::queue_action(state.clone(), "qa".into(), row.into()).unwrap();
+        receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+        let after_queue = crate::history::last_used_fast_in(&state, "qa");
+        let before = std::fs::read(&path).unwrap();
+        let refused = clear_history_if_stopped_expected_in(&rt, &state, "qa", Some(0), observed).is_err_and(|error| error.contains("newer activity"));
+        assert_eq!((after_direct, after_queue, refused, std::fs::read(&path).ok() == Some(before)), (Some(151), Some(152), true, true));
+    }
+
+    #[test]
+    fn history_timestamp_fix1_corrupt_tail_cannot_supply_a_clear_confirmation() {
+        let folder = crate::test_dir::new("history-corrupt-clear-token-");
+        let rt = folder.path().join("rt");
+        let state = folder.path().join("state");
+        std::fs::create_dir_all(&rt).unwrap();
+        let cases = [
+            ("array", br#"[150,0,"click"]"#.to_vec()),
+            ("long", format!(r#"{{"at":150,"ms":0,"kind":"click","args":["{}"],}}"#, "x".repeat(96 * 1024)).into_bytes()),
+            ("utf8", b"{\"at\":150,\"kind\":\"fill\",\"actor\":\"bad\xff\",\"outcome\":\"dispatched\"}".to_vec()),
+            ("nbsp", b"\xc2\xa0{\"at\":150,\"ms\":0,\"kind\":\"click\"}".to_vec()),
+            ("form-feed", b"\x0c{\"at\":150,\"ms\":0,\"kind\":\"click\"}".to_vec()),
+        ];
+        let mut results = Vec::new();
+        for (name, corrupt) in cases {
+            let screen = state.join(name);
+            std::fs::create_dir_all(&screen).unwrap();
+            let path = screen.join("actions.jsonl");
+            std::fs::write(&path, b"{\"at\":148,\"ms\":0,\"kind\":\"click\"}\n").unwrap();
+            let genuine = crate::history::last_used_fast_checked_in(&state, name).unwrap();
+            assert_eq!(genuine, Some(148));
+            {
+                use std::io::Write as _;
+                let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+                file.write_all(&corrupt).unwrap();
+                file.write_all(b"\n").unwrap();
+            }
+            let corrupt_observation = crate::history::last_used_fast_checked_in(&state, name);
+            let rejected_corrupt = corrupt_observation.is_err();
+            let confirmed = corrupt_observation.unwrap_or(genuine);
+            crate::history::record_in(&state, name, &crate::history::Action { at: 147, ms: 1, kind: "click".into(), ..Default::default() });
+            let receipt = olo_screen_codec::history_files::queue_action(state.clone(), name.into(), r#"{"at":149,"ms":0,"kind":"passkey"}"#.into()).unwrap();
+            receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+            assert_eq!(crate::history::last_used_fast_in(&state, name), Some(150));
+            let before = std::fs::read(&path).unwrap();
+            let refused = clear_history_if_stopped_expected_in(&rt, &state, name, Some(0), confirmed).is_err_and(|err| err.contains("newer activity"));
+            results.push((name, rejected_corrupt, refused, std::fs::read(&path).ok() == Some(before)));
+        }
+        assert_eq!(results, [("array", true, true, true), ("long", true, true, true), ("utf8", true, true, true), ("nbsp", true, true, true), ("form-feed", true, true, true),]);
+    }
+
+    #[test]
+    fn action_log_compaction_preserves_the_latest_activity() {
+        use std::io::Write as _;
+        let folder = crate::test_dir::new("history-compaction-token-");
+        let rt = folder.path().join("rt");
+        let state = folder.path().join("state");
+        std::fs::create_dir_all(&rt).unwrap();
+        let large = format!(r#"{{"at":100,"kind":"type","args":["{}"]}}"#, "x".repeat(8 * 1024 * 1024));
+        let legacy_fill = r#"{"at":148,"ms":2,"kind":"fill","actor":"dana","outcome":"dispatched","args":["field marker"],"result":true,"error":"error marker"}"#;
+        let placeholder = r#"{"at":0,"ms":0,"kind":"oversized","args":[],"actor":"dana","outcome":"dispatched"}"#;
+        let real = r#"{"at":100,"ms":50,"kind":"click"}"#;
+        let mut results = Vec::new();
+        for (name, latest) in [("array", real), ("fill", legacy_fill), ("placeholder", real), ("two-placeholders", real)] {
+            let screen = state.join(name);
+            std::fs::create_dir_all(&screen).unwrap();
+            let path = screen.join("actions.jsonl");
+            std::fs::write(&path, format!("{large}\n{latest}\n")).unwrap();
+            let observed = crate::history::last_used_fast_checked_in(&state, name).unwrap();
+            assert_eq!(observed, Some(150));
+            if name != "fill" {
+                let row = if name == "array" { r#"[148,0,"click"]"# } else { placeholder };
+                writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{row}").unwrap();
+                if name == "two-placeholders" {
+                    writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), r#"{{"at":0,"ms":0,"kind":"oversized","args":[]}}"#).unwrap();
+                }
+            }
+            let original = std::fs::read(&path).unwrap();
+            crate::history::record_in(&state, name, &crate::history::Action { at: 148, ms: 1, kind: "click".into(), ..Default::default() });
+            let direct_end = crate::history::last_used_fast_in(&state, name);
+            let compacted = std::fs::read_to_string(&path).unwrap();
+            let retained = match name {
+                "array" => compacted.as_bytes().starts_with(&original),
+                "fill" => {
+                    let row: serde_json::Value = serde_json::from_str(compacted.lines().next().unwrap()).unwrap();
+                    row == serde_json::json!({"at":148,"ms":2,"kind":"fill","actor":"dana","outcome":"dispatched"})
+                }
+                "two-placeholders" => {
+                    let rows: Vec<crate::history::Action> = compacted.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+                    rows.len() == 4 && rows[0].at.saturating_add(rows[0].ms) == 150 && rows[1..3].iter().all(crate::history::Action::is_oversized)
+                }
+                _ => {
+                    let row: serde_json::Value = serde_json::from_str(compacted.lines().nth(1).unwrap()).unwrap();
+                    row == serde_json::json!({"at":0,"ms":0,"kind":"oversized","args":[]})
+                }
+            };
+            let receipt = olo_screen_codec::history_files::queue_action(state.clone(), name.into(), r#"{"at":149,"kind":"passkey"}"#.into()).unwrap();
+            receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+            let queued_end = crate::history::last_used_fast_in(&state, name);
+            let before = std::fs::read(&path).unwrap();
+            let refused = clear_history_if_stopped_expected_in(&rt, &state, name, Some(0), observed).is_err_and(|err| err.contains("newer activity"));
+            results.push((name, direct_end, queued_end, retained, refused, std::fs::read(&path).ok() == Some(before)));
+        }
+        assert_eq!(
+            results,
+            [
+                ("array", Some(151), Some(152), true, true, true),
+                ("fill", Some(151), Some(152), true, true, true),
+                ("placeholder", Some(151), Some(152), true, true, true),
+                ("two-placeholders", Some(151), Some(152), true, true, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn action_log_malformed_oversized_rows_prevent_clear() {
+        use std::io::Write as _;
+        let folder = crate::test_dir::new("history-oversized-clear-");
+        let rt = folder.path().join("rt");
+        let state = folder.path().join("state");
+        std::fs::create_dir_all(&rt).unwrap();
+        let mut results = Vec::new();
+        for (name, at) in [("nonzero", 150), ("zero", 0)] {
+            std::fs::create_dir_all(state.join(name)).unwrap();
+            let path = state.join(name).join("actions.jsonl");
+            std::fs::write(&path, b"{\"at\":148,\"kind\":\"click\"}\n").unwrap();
+            let observed = crate::history::last_used_fast_checked_in(&state, name).unwrap();
+            assert_eq!(observed, Some(148));
+            writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), r#"{{"at":{at},"ms":0,"kind":"oversized","actor":false}}"#).unwrap();
+            let rejected = crate::history::last_used_fast_checked_in(&state, name).is_err();
+            let before = std::fs::read(&path).unwrap();
+            let refused = clear_history_if_stopped_expected_in(&rt, &state, name, Some(0), observed).is_err();
+            results.push((rejected, refused, std::fs::read(&path).ok() == Some(before)));
+        }
+        assert_eq!(results, [(true, true, true); 2]);
+    }
+
+    #[test]
     fn round3_f2_f3_f4_expected_guards_enforce_last_used_and_zero_empty_under_lock() {
         let folder = crate::test_dir::new("olo-screen-pane-r3-f234-");
         let dir = folder.path();

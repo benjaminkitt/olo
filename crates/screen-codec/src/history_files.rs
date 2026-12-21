@@ -2,7 +2,7 @@
 
 use rustix::fs::{self, AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::SerializeMap};
 use std::{
     collections::{HashSet, VecDeque},
     ffi::{OsStr, OsString},
@@ -25,6 +25,9 @@ use std::{
 };
 
 const ACTIONS: &str = "actions.jsonl";
+pub const MAX_ACTION_LOG_READ_BYTES: usize = 16 * 1024 * 1024;
+pub const CHECKED_ACTION_TAIL_LIMIT: u64 = 4 * 1024 * 1024;
+const DIRECT_ACTION_TAIL_LIMIT: u64 = 32 * 1024 * 1024;
 const GENERATION: &str = ".actions-generation";
 const STAGE_PREFIX: &str = ".clear-stage-";
 pub const STOP_TO_CLEAR: &str = "Stop the screen first, then clear its history.";
@@ -103,7 +106,7 @@ fn open_action_log(screen: BorrowedFd<'_>) -> io::Result<(File, u64)> {
     Ok((file, metadata.len()))
 }
 
-fn append_action_line(mut file: File, len: u64, line: &str) -> io::Result<()> {
+fn append_action_line(mut file: File, len: u64, line: &[u8]) -> io::Result<()> {
     let mut payload = Vec::with_capacity(line.len() + 2);
     if len > 0 {
         let mut last = [0u8; 1];
@@ -112,23 +115,44 @@ fn append_action_line(mut file: File, len: u64, line: &str) -> io::Result<()> {
             payload.push(b'\n');
         }
     }
-    payload.extend_from_slice(line.as_bytes());
+    payload.extend_from_slice(line);
     payload.push(b'\n');
     file.write_all(&payload)
 }
 
-/// Append one serialized JSON object. The caller holds the action lock.
+/// Append an action, advancing the latest action's end time. The caller
+/// holds the action lock.
 pub fn append_action_locked(screen: BorrowedFd<'_>, line: &str) -> io::Result<()> {
-    let (file, len) = open_action_log(screen)?;
-    append_action_line(file, len, line)
+    append_action_with_tail_limit(screen, line, DIRECT_ACTION_TAIL_LIMIT)
 }
 
-/// Recognize the action and timestamp fallback forms used by Pane's
-/// history reader, including its index-preserving oversized placeholders.
-fn action_timestamp_end(line: &[u8]) -> Option<u64> {
-    if line.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-        return None;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionTimestamp {
+    Empty,
+    Placeholder,
+    ActionEnd(u64),
+    HeaderEnd(u64),
+    Invalid,
+}
+
+/// Return the UTF-8 text of an object row, or None for JSON whitespace alone.
+/// The caller still needs to deserialize and validate the object.
+pub fn action_object_text(line: &[u8]) -> io::Result<Option<&str>> {
+    match line.iter().copied().find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r')) {
+        None => Ok(None),
+        Some(b'{') => std::str::from_utf8(line).map(Some).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Some(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "action must be a JSON object")),
     }
+}
+
+/// Recognize complete action objects and the timestamp fallback used by
+/// history readers. Reject malformed JSON before using its timestamp.
+pub fn action_timestamp_end(line: &[u8]) -> ActionTimestamp {
+    let line = match action_object_text(line) {
+        Ok(Some(line)) => line,
+        Ok(None) => return ActionTimestamp::Empty,
+        Err(_) => return ActionTimestamp::Invalid,
+    };
     #[derive(Deserialize)]
     struct Action {
         at: u64,
@@ -144,9 +168,9 @@ fn action_timestamp_end(line: &[u8]) -> Option<u64> {
         #[serde(rename = "outcome")]
         _outcome: Option<FillOutcome>,
     }
-    if let Ok(action) = serde_json::from_slice::<Action>(line) {
+    if let Ok(action) = serde_json::from_str::<Action>(line) {
         let placeholder = action.kind == "oversized" && action.at == 0 && action.ms == 0 && action.args.is_empty() && action.result.is_none() && action.error.is_none();
-        return (!placeholder).then_some(action.at.saturating_add(action.ms));
+        return if placeholder { ActionTimestamp::Placeholder } else { ActionTimestamp::ActionEnd(action.at.saturating_add(action.ms)) };
     }
     #[derive(Deserialize)]
     struct Head {
@@ -155,43 +179,146 @@ fn action_timestamp_end(line: &[u8]) -> Option<u64> {
         #[serde(default)]
         kind: String,
     }
-    let head: Head = serde_json::from_slice(line).ok()?;
-    (head.kind != "oversized").then_some(head.at.saturating_add(head.ms))
-}
-
-fn tail_action_end(file: &File, len: u64) -> io::Result<Option<u64>> {
-    const CHUNK: u64 = 64 * 1024;
-    const CAP: u64 = 4 * 1024 * 1024;
-    let mut bytes = CHUNK.min(len);
-    loop {
-        let start = len - bytes;
-        let mut tail = vec![0; bytes as usize];
-        file.read_exact_at(&mut tail, start)?;
-        let complete = if start == 0 { &tail[..] } else { tail.iter().position(|&b| b == b'\n').map_or(&[][..], |pos| &tail[pos + 1..]) };
-        if let Some(end) = complete.rsplit(|&b| b == b'\n').find_map(action_timestamp_end) {
-            return Ok(Some(end));
-        }
-        if start == 0 {
-            return Ok(None);
-        }
-        if bytes == CAP {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "couldn't verify the action log's latest timestamp"));
-        }
-        bytes = (bytes * 2).min(CAP).min(len);
+    match serde_json::from_str::<Head>(line) {
+        Ok(head) if head.kind == "oversized" => ActionTimestamp::Invalid,
+        Ok(head) => ActionTimestamp::HeaderEnd(head.at.saturating_add(head.ms)),
+        Err(_) => ActionTimestamp::Invalid,
     }
 }
 
-fn append_queued_action_locked(screen: BorrowedFd<'_>, line: &str) -> io::Result<()> {
+#[derive(Clone, Copy)]
+enum InvalidTail {
+    Refuse,
+    Skip,
+}
+
+fn timestamp_for_tail(line: &[u8], invalid: InvalidTail) -> io::Result<Option<u64>> {
+    match action_timestamp_end(line) {
+        ActionTimestamp::ActionEnd(end) | ActionTimestamp::HeaderEnd(end) => Ok(Some(end)),
+        ActionTimestamp::Invalid if matches!(invalid, InvalidTail::Refuse) => Err(io::Error::new(io::ErrorKind::InvalidData, "invalid action record")),
+        _ => Ok(None),
+    }
+}
+
+/// Find the latest activity in the snapshotted length of an action log.
+/// A checked lookup refuses corrupt records before the latest valid action.
+pub fn last_action_end_checked(file: &File, len: u64) -> io::Result<Option<u64>> {
+    checked_end(scan_action_tail(len, CHECKED_ACTION_TAIL_LIMIT, InvalidTail::Refuse, |buf, start| file.read_exact_at(buf, start))?)
+}
+
+fn tail_action_end(file: &File, len: u64, cap: u64) -> io::Result<Option<u64>> {
+    checked_end(scan_action_tail(len, cap, InvalidTail::Skip, |buf, start| file.read_exact_at(buf, start))?)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionTail {
+    End(u64),
+    Absent,
+    Limit,
+}
+
+fn checked_end(tail: ActionTail) -> io::Result<Option<u64>> {
+    match tail {
+        ActionTail::End(end) => Ok(Some(end)),
+        ActionTail::Absent => Ok(None),
+        ActionTail::Limit => Err(io::Error::new(io::ErrorKind::InvalidData, "couldn't verify the action log's latest timestamp")),
+    }
+}
+
+/// Check the log's latest action within the caller's remaining read budget.
+/// Charge every byte read, including reads before a failed or incomplete scan.
+pub fn last_action_end_checked_budgeted(file: &File, len: u64, budget: &mut u64, bytes_read: &mut u64) -> io::Result<ActionTail> {
+    let cap = (*budget).min(CHECKED_ACTION_TAIL_LIMIT);
+    scan_action_tail(len, cap, InvalidTail::Refuse, |mut buf, mut start| {
+        while !buf.is_empty() {
+            match file.read_at(buf, start) {
+                Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "action log changed while reading")),
+                Ok(n) => {
+                    *budget -= n as u64;
+                    *bytes_read = bytes_read.saturating_add(n as u64);
+                    start += n as u64;
+                    buf = &mut buf[n..];
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    })
+}
+
+fn scan_action_tail(len: u64, cap: u64, invalid: InvalidTail, mut read_at: impl FnMut(&mut [u8], u64) -> io::Result<()>) -> io::Result<ActionTail> {
+    const CHUNK: u64 = 64 * 1024;
+    let floor = len.saturating_sub(cap);
+    let mut end = len;
+    let mut chunk = vec![0; len.min(cap).min(CHUNK) as usize];
+    // Carry an incomplete line in reverse order across chunk boundaries.
+    // A complete line within one chunk can be parsed without copying.
+    let mut carry = Vec::new();
+    while end > floor {
+        let start = end.saturating_sub(CHUNK).max(floor);
+        let buf = &mut chunk[..(end - start) as usize];
+        read_at(buf, start)?;
+        let mut remaining = &buf[..];
+        while let Some(split) = remaining.iter().rposition(|&b| b == b'\n') {
+            let suffix = &remaining[split + 1..];
+            let line = if carry.is_empty() {
+                suffix
+            } else {
+                carry.extend(suffix.iter().rev().copied());
+                carry.reverse();
+                &carry[..]
+            };
+            if let Some(timestamp) = timestamp_for_tail(line, invalid)? {
+                return Ok(ActionTail::End(timestamp));
+            }
+            carry.clear();
+            remaining = &remaining[..split];
+        }
+        carry.extend(remaining.iter().rev().copied());
+        end = start;
+    }
+    if floor != 0 {
+        return Ok(ActionTail::Limit);
+    }
+    carry.reverse();
+    Ok(timestamp_for_tail(&carry, invalid)?.map_or(ActionTail::Absent, ActionTail::End))
+}
+
+fn append_action_with_tail_limit(screen: BorrowedFd<'_>, line: &str, cap: u64) -> io::Result<()> {
+    #[derive(Deserialize)]
+    struct Timestamp {
+        at: u64,
+        #[serde(default)]
+        ms: u64,
+    }
+    if !line.trim_start().starts_with('{') {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "action must be a JSON object"));
+    }
+    let timestamp: Timestamp = serde_json::from_str(line)?;
     let (file, len) = open_action_log(screen)?;
-    let mut row: serde_json::Value = serde_json::from_str(line)?;
-    let at = row.get("at").and_then(|v| v.as_u64()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing action timestamp"))?;
-    let end = tail_action_end(&file, len)?.unwrap_or(0);
-    if at <= end {
-        let next = end.checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "action log timestamp exhausted"))?;
-        row["at"] = next.into();
-        append_action_line(file, len, &serde_json::to_string(&row)?)
+    let previous_end = tail_action_end(&file, len, cap)?.unwrap_or(0);
+    if timestamp.at.saturating_add(timestamp.ms) <= previous_end {
+        let next_end = previous_end.checked_add(1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "action log timestamp exhausted"))?;
+        // A delayed action's duration fits before next_end, so its original
+        // duration can be preserved while advancing the latest activity.
+        let mut row: serde_json::Map<String, serde_json::Value> = serde_json::from_str(line)?;
+        row.insert("at".into(), (next_end - timestamp.ms).into());
+        let mut encoded = Vec::new();
+        let mut serializer = serde_json::Serializer::new(&mut encoded);
+        let mut object = serde::Serializer::serialize_map(&mut serializer, Some(row.len()))?;
+        for key in ["at", "ms", "kind", "actor", "outcome"] {
+            if let Some(value) = row.remove(key) {
+                object.serialize_entry(key, &value)?;
+            }
+        }
+        for (key, value) in row {
+            object.serialize_entry(&key, &value)?;
+        }
+        object.end()?;
+        append_action_line(file, len, &encoded)
     } else {
-        append_action_line(file, len, line)
+        append_action_line(file, len, line.as_bytes())
     }
 }
 
@@ -275,7 +402,7 @@ impl QueuedScreen {
         if Instant::now() >= deadline {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        append_queued_action_locked(self.dir.as_fd(), line)
+        append_action_with_tail_limit(self.dir.as_fd(), line, CHECKED_ACTION_TAIL_LIMIT)
     }
 }
 
@@ -727,6 +854,140 @@ mod tests {
     }
 
     #[test]
+    fn history_timestamp_fix1_tail_reads_disjoint_snapshot_spans() {
+        let long = format!(r#"{{"at":150,"ms":7,"kind":"type","args":["{}"]}}"#, "x".repeat(3 * 64 * 1024));
+        let mut data = format!("{}\n", long).into_bytes();
+        let snapshot = data.len() as u64;
+        data.extend_from_slice(b"later concurrent append");
+        let scan = |cap| {
+            let mut reads = Vec::new();
+            let result = scan_action_tail(snapshot, cap, InvalidTail::Skip, |buf, start| {
+                let end = start + buf.len() as u64;
+                assert!(end <= snapshot);
+                reads.push((start, end));
+                buf.copy_from_slice(&data[start as usize..end as usize]);
+                Ok(())
+            });
+            (result, reads)
+        };
+        let (result, reads) = scan(CHECKED_ACTION_TAIL_LIMIT);
+        assert_eq!(result.unwrap(), ActionTail::End(157));
+        assert_eq!(reads.first().unwrap().1, snapshot);
+        assert_eq!(reads.last().unwrap().0, 0);
+        assert!(reads.windows(2).all(|pair| pair[1].1 == pair[0].0), "repeated or skipped spans: {reads:?}");
+        assert_eq!(reads.iter().map(|(start, end)| end - start).sum::<u64>(), snapshot);
+
+        let cap = 128 * 1024;
+        let (result, reads) = scan(cap);
+        assert_eq!(result.unwrap(), ActionTail::Limit, "a line crossing the cap must be unverified");
+        assert_eq!(reads.iter().map(|(start, end)| end - start).sum::<u64>(), cap);
+        assert_eq!(reads.last().unwrap().0, snapshot - cap);
+        assert!(reads.windows(2).all(|pair| pair[1].1 == pair[0].0));
+    }
+
+    #[test]
+    fn history_timestamp_fix1_checked_tail_distinguishes_blank_placeholder_and_corrupt() {
+        let folder = crate::test_dir::new("history-checked-tail-");
+        let path = folder.path().join(ACTIONS);
+        let placeholder = r#"{"at":0,"ms":0,"kind":"oversized","args":[]}"#;
+        let valid = r#"{"at":100,"ms":50,"kind":"click"}"#;
+        for text in ["".to_owned(), " \t\r\n\n".to_owned(), format!("{placeholder}\n{placeholder}\n")] {
+            std::fs::write(&path, text).unwrap();
+            let file = File::open(&path).unwrap();
+            assert_eq!(last_action_end_checked(&file, file.metadata().unwrap().len()).unwrap(), None);
+        }
+        for text in [valid.to_owned(), format!("{valid}\n \r\n{placeholder}\n")] {
+            std::fs::write(&path, text).unwrap();
+            let file = File::open(&path).unwrap();
+            assert_eq!(last_action_end_checked(&file, file.metadata().unwrap().len()).unwrap(), Some(150));
+        }
+        std::fs::write(&path, format!("{valid}\n\x0c")).unwrap();
+        let file = File::open(&path).unwrap();
+        let len = file.metadata().unwrap().len();
+        assert!(last_action_end_checked(&file, len).is_err());
+        assert_eq!(tail_action_end(&file, len, CHECKED_ACTION_TAIL_LIMIT).unwrap(), Some(150));
+    }
+
+    #[test]
+    fn history_timestamp_fix1_rewritten_headers_precede_all_payload_keys() {
+        let folder = crate::test_dir::new("history-ordered-rewrite-");
+        let dir = File::open(folder.path()).unwrap();
+        let _lock = lock_actions(dir.as_fd(), true).unwrap();
+        append_action_locked(dir.as_fd(), r#"{"at":150,"ms":0,"kind":"click"}"#).unwrap();
+        let delayed =
+            format!(r#"{{"args":["{}"],"extra":true,"outcome":"focus_changed","actor":"dana","kind":"fill","ms":1,"result":{{"ok":false}},"error":"refused","at":100}}"#, "x".repeat(96 * 1024),);
+        append_action_locked(dir.as_fd(), &delayed).unwrap();
+        let contents = std::fs::read_to_string(folder.path().join(ACTIONS)).unwrap();
+        let row = contents.lines().last().unwrap();
+        assert!(row.starts_with(r#"{"at":150,"ms":1,"kind":"fill","actor":"dana","outcome":"focus_changed","#));
+        let mut expected: serde_json::Value = serde_json::from_str(&delayed).unwrap();
+        expected["at"] = 150.into();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(row).unwrap(), expected);
+    }
+
+    #[test]
+    fn history_timestamp_progress_direct_append_preserves_elapsed_time() {
+        let folder = crate::test_dir::new("history-timestamp-direct-");
+        let dir = File::open(folder.path()).unwrap();
+        let _lock = lock_actions(dir.as_fd(), true).unwrap();
+        let first = r#"{"at":100,"ms":50,"kind":"click","args":[]}"#;
+        let overlapping = r#"{"at":149,"ms":2,"kind":"click","args":[]}"#;
+        let delayed = r#"{"at":140,"ms":1,"kind":"click","args":[]}"#;
+        for row in [first, overlapping, delayed] {
+            append_action_locked(dir.as_fd(), row).unwrap();
+        }
+        let contents = std::fs::read_to_string(folder.path().join(ACTIONS)).unwrap();
+        let lines: Vec<_> = contents.lines().collect();
+        assert_eq!(&lines[..2], [first, overlapping], "an advancing end keeps its original bytes");
+        assert_eq!(lines.len(), 3);
+        let row: serde_json::Value = serde_json::from_str(lines[2]).unwrap();
+        assert_eq!(row, serde_json::json!({"at":151,"ms":1,"kind":"click","args":[]}));
+    }
+
+    #[test]
+    fn history_timestamp_progress_direct_and_queued_refuse_saturation() {
+        let folder = crate::test_dir::new("history-timestamp-saturated-");
+        let root = folder.path();
+        std::fs::create_dir(root.join("qa")).unwrap();
+        let dir = File::open(root.join("qa")).unwrap();
+        let lock = lock_actions(dir.as_fd(), true).unwrap();
+        let last = format!("{{\"at\":{},\"ms\":2,\"kind\":\"click\"}}", u64::MAX - 1);
+        append_action_locked(dir.as_fd(), &last).unwrap();
+        let delayed = r#"{"at":10,"ms":3,"kind":"click","args":[]}"#;
+        let direct = append_action_locked(dir.as_fd(), delayed);
+        drop(lock);
+        let queue = start_action_writer(1).unwrap();
+        let receipt = enqueue_action(&queue, root.to_owned(), "qa".into(), delayed.into(), Instant::now() + Duration::from_secs(3)).unwrap();
+        let queued = receipt.recv_timeout(Duration::from_secs(4)).unwrap();
+        assert!(direct.is_err() && queued.is_err());
+        assert_eq!(std::fs::read_to_string(root.join("qa").join(ACTIONS)).unwrap(), format!("{last}\n"));
+    }
+
+    #[test]
+    fn history_timestamp_progress_direct_can_read_a_larger_tail_than_the_queue() {
+        let folder = crate::test_dir::new("history-timestamp-large-");
+        let root = folder.path();
+        std::fs::create_dir(root.join("qa")).unwrap();
+        let dir = File::open(root.join("qa")).unwrap();
+        let lock = lock_actions(dir.as_fd(), true).unwrap();
+        let first = serde_json::json!({"at":100,"ms":50,"kind":"click","args":["x".repeat(5 << 20)]}).to_string();
+        append_action_locked(dir.as_fd(), &first).unwrap();
+        drop(lock);
+        let queue = start_action_writer(1).unwrap();
+        let delayed = r#"{"at":10,"ms":3,"kind":"click","args":[]}"#;
+        let receipt = enqueue_action(&queue, root.to_owned(), "qa".into(), delayed.into(), Instant::now() + Duration::from_secs(3)).unwrap();
+        assert!(receipt.recv_timeout(Duration::from_secs(4)).unwrap().is_err());
+        let _lock = lock_actions(dir.as_fd(), true).unwrap();
+        append_action_locked(dir.as_fd(), delayed).unwrap();
+        let contents = std::fs::read_to_string(root.join("qa").join(ACTIONS)).unwrap();
+        let mut lines = contents.lines();
+        assert_eq!(lines.next(), Some(first.as_str()));
+        let last: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        assert_eq!(last, serde_json::json!({"at":148,"ms":3,"kind":"click","args":[]}));
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
     fn history_fix4_tail_skips_json_that_is_not_an_action() {
         let folder = crate::test_dir::new("history-invalid-action-tail-");
         let path = folder.path().join(ACTIONS);
@@ -745,7 +1006,7 @@ mod tests {
             .map(|row| {
                 std::fs::write(&path, format!("{valid}\n{row}\n")).unwrap();
                 let file = File::open(&path).unwrap();
-                tail_action_end(&file, file.metadata().unwrap().len()).unwrap()
+                tail_action_end(&file, file.metadata().unwrap().len(), CHECKED_ACTION_TAIL_LIMIT).unwrap()
             })
             .collect();
         assert_eq!(observed, vec![Some(150); invalid.len()]);
@@ -760,7 +1021,7 @@ mod tests {
         ] {
             std::fs::write(&path, row).unwrap();
             let file = File::open(&path).unwrap();
-            assert_eq!(tail_action_end(&file, file.metadata().unwrap().len()).unwrap(), expected, "{row}");
+            assert_eq!(tail_action_end(&file, file.metadata().unwrap().len(), CHECKED_ACTION_TAIL_LIMIT).unwrap(), expected, "{row}");
         }
     }
 

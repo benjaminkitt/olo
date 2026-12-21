@@ -20,13 +20,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use olo_rex_link::screen_wire::{FollowEvent, HostScreen, HostScreenState, HostScreenStatus, MAX_JSON_LINE, PROTO, ScreenOwner};
+use olo_screen_codec::history_files::{ActionTimestamp, CHECKED_ACTION_TAIL_LIMIT, action_timestamp_end};
 use serde::Deserialize;
 
+use crate::screen_history::MAX_ACTION_RECORD_BYTES;
 use crate::screens::{
-    ActionLineScanner, BudgetedTailProbe, CancelFd, NOT_INSTALLED_REASON, OwnedFd, PinResult, RuntimeScreen, default_now, exists_at, host_readiness, is_controller_pid_alive_with_ticks,
-    open_regular_at, open_verified_subdir, pidfd_exited, pin_live_pid, prefix, probe_last_used_from_file_budgeted, read_bounded_regular_at, read_control_meta, read_installed_meta, read_owner,
-    read_owner_for_running, read_runtime_screen, screen_pid_running, screens_runtime_dir_candidates_checked, screens_state_dir, set_nonblocking, timeout_ms_ceil, try_cleanup_stale_control,
-    valid_name, write_all_cancellable,
+    BudgetedTailProbe, CancelFd, NOT_INSTALLED_REASON, OwnedFd, PinResult, RuntimeScreen, default_now, exists_at, host_readiness, is_controller_pid_alive_with_ticks, open_regular_at,
+    open_verified_subdir, pidfd_exited, pin_live_pid, prefix, probe_last_used_from_file_budgeted, read_bounded_regular_at, read_control_meta, read_installed_meta, read_owner, read_owner_for_running,
+    read_runtime_screen, screen_pid_running, screens_runtime_dir_candidates_checked, screens_state_dir, set_nonblocking, timeout_ms_ceil, try_cleanup_stale_control, valid_name, write_all_cancellable,
 };
 
 /// Minimum interval between `LastUsed` lines for the same screen (at most 2/s).
@@ -351,11 +352,177 @@ impl Default for KeptOptions {
     }
 }
 
+/// Tracks whether a split row can be a complete object before calling the
+/// shared JSON decoder. It only examines incoming bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ObjectBoundary {
+    #[default]
+    Blank,
+    Open {
+        depth: usize,
+        quoted: bool,
+        escaped: bool,
+    },
+    Closed,
+    Invalid,
+}
+
+impl ObjectBoundary {
+    fn feed(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            match self {
+                Self::Blank if byte == b'{' => *self = Self::Open { depth: 1, quoted: false, escaped: false },
+                Self::Blank | Self::Closed if matches!(byte, b' ' | b'\t' | b'\n' | b'\r') => {}
+                Self::Blank | Self::Closed => *self = Self::Invalid,
+                Self::Invalid => break,
+                Self::Open { depth, quoted, escaped } => {
+                    if *quoted {
+                        if *escaped {
+                            *escaped = false;
+                        } else if byte == b'\\' {
+                            *escaped = true;
+                        } else if byte == b'"' {
+                            *quoted = false;
+                        }
+                    } else {
+                        match byte {
+                            b'"' => *quoted = true,
+                            b'{' => *depth += 1,
+                            b'}' => {
+                                *depth -= 1;
+                                if *depth == 0 {
+                                    *self = Self::Closed;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Incremental action rows. Whole rows are decoded from the incoming chunk;
+/// only a row split across reads needs a buffer.
+#[derive(Clone, Debug, Default)]
+struct ActionRows {
+    partial: Vec<u8>,
+    row_start: u64,
+    over_limit: bool,
+    last_significant: Option<(u64, ActionTimestamp)>,
+    count: usize,
+    count_unknown: bool,
+    boundary: ObjectBoundary,
+    eof: Option<ActionTimestamp>,
+    #[cfg(test)]
+    partial_decode_bytes: usize,
+}
+
+impl ActionRows {
+    fn decode_partial(&mut self) -> ActionTimestamp {
+        #[cfg(test)]
+        {
+            self.partial_decode_bytes += self.partial.len();
+        }
+        action_timestamp_end(&self.partial)
+    }
+
+    fn feed(&mut self, start: u64, data: &[u8]) {
+        let mut offset = start;
+        for part in data.split_inclusive(|&b| b == b'\n') {
+            offset += part.len() as u64;
+            let complete = part.ends_with(b"\n");
+            let record = if complete && self.partial.is_empty() && !self.over_limit {
+                action_timestamp_end(part)
+            } else {
+                if !self.over_limit {
+                    if part.len() <= MAX_ACTION_RECORD_BYTES - self.partial.len() {
+                        let required = self.partial.len() + part.len();
+                        if required > self.partial.capacity() {
+                            let capacity = self.partial.capacity().saturating_mul(2).max(required).min(MAX_ACTION_RECORD_BYTES);
+                            self.partial.reserve_exact(capacity - self.partial.len());
+                        }
+                        self.partial.extend_from_slice(part);
+                        self.boundary.feed(part);
+                        match self.boundary {
+                            ObjectBoundary::Invalid => self.eof = Some(ActionTimestamp::Invalid),
+                            ObjectBoundary::Blank | ObjectBoundary::Open { .. } => self.eof = None,
+                            ObjectBoundary::Closed => {}
+                        }
+                    } else {
+                        self.partial = Vec::new();
+                        self.over_limit = true;
+                        self.boundary = ObjectBoundary::Invalid;
+                        self.eof = Some(ActionTimestamp::Invalid);
+                    }
+                }
+                if !complete {
+                    continue;
+                }
+                self.eof_record()
+            };
+            if self.over_limit {
+                self.count_unknown = true;
+                self.over_limit = false;
+            }
+            if self.partial.capacity() > 64 * 1024 {
+                self.partial = Vec::new();
+            } else {
+                self.partial.clear();
+            }
+            self.boundary = ObjectBoundary::Blank;
+            self.eof = None;
+            if matches!(record, ActionTimestamp::ActionEnd(_)) {
+                self.count = self.count.saturating_add(1);
+            }
+            if !matches!(record, ActionTimestamp::Empty | ActionTimestamp::Placeholder) {
+                self.last_significant = Some((self.row_start, record));
+            }
+            self.row_start = offset;
+        }
+    }
+
+    fn eof_record(&mut self) -> ActionTimestamp {
+        if let Some(record) = self.eof {
+            return record;
+        }
+        match self.boundary {
+            ObjectBoundary::Blank => ActionTimestamp::Empty,
+            ObjectBoundary::Open { .. } | ObjectBoundary::Invalid => ActionTimestamp::Invalid,
+            ObjectBoundary::Closed => {
+                let record = self.decode_partial();
+                self.eof = Some(record);
+                record
+            }
+        }
+    }
+
+    fn summary(&mut self, len: u64) -> (Option<u64>, Option<usize>) {
+        let eof = self.eof_record();
+        let latest = match eof {
+            ActionTimestamp::Empty | ActionTimestamp::Placeholder => self.last_significant,
+            _ => Some((self.row_start, eof)),
+        };
+        let last_used = latest.and_then(|(start, record)| {
+            // A backwards probe needs the whole row and its preceding newline,
+            // except when the row begins at the start of the file.
+            let inside_limit = if start == 0 { len <= CHECKED_ACTION_TAIL_LIMIT } else { len.saturating_sub(start) < CHECKED_ACTION_TAIL_LIMIT };
+            match record {
+                ActionTimestamp::ActionEnd(end) | ActionTimestamp::HeaderEnd(end) if inside_limit => Some(end),
+                _ => None,
+            }
+        });
+        let actions = (!self.count_unknown && !self.over_limit).then(|| self.count.saturating_add(usize::from(matches!(eof, ActionTimestamp::ActionEnd(_)))));
+        (last_used, actions)
+    }
+}
+
 /// Incremental streaming cache of `(last_used, actions)` for one screen's
 /// `actions.jsonl`:
-/// - Uses constant-memory schema-correct [`ActionLineScanner`] with a byte
-///   `cursor` that advances even across unfinished partial lines (zero repeated
-///   rereads, Finding 20).
+/// - Decodes each row with the shared action classifier. The cursor advances
+///   across split rows without repeating file reads. Rows over the history-stream
+///   limit leave the count unknown.
 /// - Tracks `(dev, ino, mtime)` plus 64-byte header and cursor-boundary
 ///   fingerprints; always rescans on ambiguous same-size writes (`len == cursor`
 ///   with `dirty` or changed `mtime`) so middle-only in-place edits are never
@@ -375,10 +542,8 @@ struct ActionMeta {
     head_len: usize,
     tail_fp: [u8; 64],
     tail_len: usize,
-    scanner: ActionLineScanner,
-    count: usize,
-    last_used: Option<u64>,
-    /// Authoritative EOF `last_used` from budgeted O(1) tail probe, returned while
+    rows: ActionRows,
+    /// Authoritative EOF `last_used` from the budgeted tail probe, returned while
     /// a large file's full count is still being sliced (`!self.complete`).
     eof_last_used: Option<u64>,
     /// True once we have already attempted the budgeted tail probe for the
@@ -410,9 +575,7 @@ impl Default for ActionMeta {
             head_len: 0,
             tail_fp: [0u8; 64],
             tail_len: 0,
-            scanner: ActionLineScanner::default(),
-            count: 0,
-            last_used: None,
+            rows: ActionRows::default(),
             eof_last_used: None,
             eof_probe_done: false,
             eof_probe_len: 0,
@@ -434,9 +597,7 @@ impl ActionMeta {
         self.cursor = 0;
         self.head_len = 0;
         self.tail_len = 0;
-        self.scanner = ActionLineScanner::default();
-        self.count = 0;
-        self.last_used = None;
+        self.rows = ActionRows::default();
         self.eof_last_used = None;
         self.eof_probe_done = false;
         self.eof_probe_len = 0;
@@ -445,11 +606,8 @@ impl ActionMeta {
         self.dirty = false;
     }
 
-    fn effective_summary(&self) -> (Option<u64>, Option<usize>) {
-        let eof_ts = self.scanner.peek_complete_eof();
-        let last_used = eof_ts.or(self.last_used);
-        let actions = self.complete.then(|| self.count.saturating_add(usize::from(eof_ts.is_some())));
-        (last_used, actions)
+    fn effective_summary(&mut self) -> (Option<u64>, Option<usize>) {
+        self.rows.summary(self.cursor)
     }
 
     /// Verify head and cursor-boundary fingerprints, charging every read byte to
@@ -618,18 +776,21 @@ fn refresh_action_meta_budgeted(dir_fd: Option<&OwnedFd>, dir_missing: bool, cac
     }
 
     // If the file won't finish within the remaining budget, attempt ONE budgeted
-    // O(1) tail probe for this `(len, mtime)` (charged directly to `*budget_bytes`!),
+    // tail probe for this `(len, mtime)` (charged directly to `*budget_bytes`!),
     // remembering inconclusive probes so they never repeat on subsequent slices (Item 10 / F20/F24).
     let file_changed_since_probe = !cache.eof_probe_done || cache.eof_probe_len != len || !same_mtime;
+    if file_changed_since_probe {
+        cache.eof_last_used = None;
+        cache.eof_probe_done = false;
+    }
     let will_slice = (len - cache.cursor) > *budget_bytes;
     if will_slice && file_changed_since_probe && *budget_bytes > 0 {
         // Reserve at least half of `*budget_bytes` for forward scan progress while
-        // allowing up to `584 KiB` (`8 + 64 + 512 KiB`) on a 2 MiB slice so records
-        // up to 512 KiB finish on the initial O(1) tail probe without starving forward scan.
+        // allowing up to 584 KiB on a 2 MiB slice for the disjoint tail scan.
         let mut tail_budget = (*budget_bytes / 2).min(584 * 1024);
         let tail_before = tail_budget;
         let mut tail_read = 0u64;
-        let probe = probe_last_used_from_file_budgeted(&mut f, len, &mut tail_budget, &mut tail_read);
+        let probe = probe_last_used_from_file_budgeted(&f, len, &mut tail_budget, &mut tail_read);
         *budget_bytes = budget_bytes.saturating_sub(tail_before - tail_budget);
         #[cfg(test)]
         {
@@ -650,7 +811,7 @@ fn refresh_action_meta_budgeted(dir_fd: Option<&OwnedFd>, dir_missing: bool, cac
         cache.complete = false;
         cache.mtime_sec = mtime_sec;
         cache.mtime_nsec = mtime_nsec;
-        return RefreshOutcome { last_used: cache.eof_last_used.or(cache.last_used), actions: None, needs_more: true, progressed: false };
+        return RefreshOutcome { last_used: cache.eof_last_used, actions: None, needs_more: true, progressed: false };
     }
     if f.seek(SeekFrom::Start(cache.cursor)).is_err() {
         cache.complete = false;
@@ -676,10 +837,7 @@ fn refresh_action_meta_budgeted(dir_fd: Option<&OwnedFd>, dir_missing: bool, cac
         };
         let chunk_start = cache.cursor;
         cache.update_fingerprints(chunk_start, &buf[..n]);
-        cache.scanner.feed(&buf[..n], |ts| {
-            cache.count = cache.count.saturating_add(1);
-            cache.last_used = Some(ts);
-        });
+        cache.rows.feed(chunk_start, &buf[..n]);
         cache.cursor = cache.cursor.saturating_add(n as u64);
         bytes_advanced = bytes_advanced.saturating_add(n as u64);
         rem -= n as u64;
@@ -711,7 +869,7 @@ fn refresh_action_meta_budgeted(dir_fd: Option<&OwnedFd>, dir_missing: bool, cac
         cache.complete = false;
         // If `bytes_advanced == 0` despite `to_read > 0` (e.g. unexpected early EOF),
         // do NOT requeue into an infinite spin loop!
-        RefreshOutcome { last_used: cache.eof_last_used.or(cache.last_used), actions: None, needs_more: bytes_advanced > 0, progressed: bytes_advanced > 0 }
+        RefreshOutcome { last_used: cache.eof_last_used, actions: None, needs_more: bytes_advanced > 0, progressed: bytes_advanced > 0 }
     }
 }
 
@@ -1556,6 +1714,106 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         outcome.unwrap();
+    }
+
+    #[test]
+    fn action_log_follow_uses_checked_activity_in_partial_and_complete_snapshots() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let path = folder.path().join("qa/actions.jsonl");
+        let prefix = "{\"at\":500,\"ms\":0,\"kind\":\"click\"}\n".repeat(128);
+        let cases = [
+            ("{\"at\":150,\"ms\":0,\"kind\":\"oversized\",\"actor\":false}\n", None, Some(128)),
+            ("{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"actor\":false}\n", None, Some(128)),
+            ("not-json\n{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"args\":[]}\n", None, Some(128)),
+            ("{\"at\":150,\"kind\":\"fill\",\"actor\":\"dana\",\"outcome\":\"dispatched\"}\n", Some(150), Some(129)),
+            ("{\"at\":148,\"ms\":2}", Some(150), Some(128)),
+        ];
+        let mut results = Vec::new();
+        for (tail, last, count) in cases {
+            std::fs::write(&path, format!("{prefix}{tail}")).unwrap();
+            let mut cache = ActionMeta::default();
+            let mut small = 512;
+            let first = refresh_action_meta_budgeted(Some(&dir), false, &mut cache, &mut small);
+            assert!(first.needs_more && first.progressed);
+            let mut large = 1024 * 1024;
+            let final_res = refresh_action_meta_budgeted(Some(&dir), false, &mut cache, &mut large);
+            results.push((first.last_used == last, first.actions.is_none(), final_res.last_used == last, final_res.actions == count, !final_res.needs_more));
+        }
+        assert_eq!(results, [(true, true, true, true, true); 5]);
+    }
+
+    #[test]
+    fn action_log_follow_leaves_activity_unknown_after_an_unverified_giant_row() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let path = folder.path().join("qa/actions.jsonl");
+        let giant = format!("{{\"at\":150,\"ms\":0,\"kind\":\"click\",\"args\":[\"{}\"]}}\n", "x".repeat(8 * 1024 * 1024));
+        let first = "{\"at\":148,\"ms\":0,\"kind\":\"click\"}\n";
+        std::fs::write(&path, format!("{first}{giant}")).unwrap();
+        let mut cache = ActionMeta::default();
+        let mut budget = 12 * 1024 * 1024;
+        let unknown = refresh_action_meta_budgeted(Some(&dir), false, &mut cache, &mut budget);
+        let mut log = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        use std::io::Write as _;
+        writeln!(log, r#"{{"at":151,"ms":0,"kind":"click"}}"#).unwrap();
+        let mut budget = 1024 * 1024;
+        let recovered = refresh_action_meta_budgeted(Some(&dir), false, &mut cache, &mut budget);
+        assert_eq!((unknown.last_used, unknown.actions, recovered.last_used, recovered.actions), (None, None, Some(151), None));
+    }
+
+    #[test]
+    fn action_log_follow_decodes_a_split_row_only_when_complete() {
+        let pad = "x".repeat(3 * 1024 * 1024);
+        let complete = format!(r#"{{"at":150,"kind":"type","args":["{pad}"]}}"#);
+        let mut rows = ActionRows::default();
+        rows.feed(0, complete.as_bytes());
+        let mut len = complete.len() as u64;
+        assert_eq!(rows.summary(len), (Some(150), Some(1)));
+        let first_decode = rows.partial_decode_bytes;
+        for suffix in [b" ".as_slice(), b"\t", b"\r", b"\n"] {
+            rows.feed(len, suffix);
+            len += suffix.len() as u64;
+            assert_eq!(rows.summary(len), (Some(150), Some(1)));
+        }
+        let completed_bytes = rows.partial_decode_bytes;
+
+        let unfinished = format!("{{\"at\":150,\"kind\":\"type\",\"args\":[\"{pad}}}");
+        let mut rows = ActionRows::default();
+        rows.feed(0, unfinished.as_bytes());
+        let mut len = unfinished.len() as u64;
+        assert_eq!(rows.summary(len), (None, Some(0)));
+        for _ in 0..3 {
+            rows.feed(len, b"}");
+            len += 1;
+            assert_eq!(rows.summary(len), (None, Some(0)));
+        }
+        let unfinished_bytes = rows.partial_decode_bytes;
+        rows.feed(len, b"\"]}\n");
+        len += 4;
+        assert_eq!(rows.summary(len), (Some(150), Some(1)));
+        assert_eq!((first_decode, completed_bytes, unfinished_bytes, rows.partial_decode_bytes), (complete.len(), complete.len(), 0, len as usize));
+
+        let mut rows = ActionRows::default();
+        let mut len = 0;
+        for _ in 0..3 {
+            rows.feed(len, b" \t\r");
+            len += 3;
+            assert_eq!(rows.summary(len), (None, Some(0)));
+        }
+        assert_eq!(rows.partial_decode_bytes, 0);
+        rows.feed(len, complete.as_bytes());
+        len += complete.len() as u64;
+        assert_eq!(rows.summary(len), (Some(150), Some(1)));
+        let decoded = rows.partial_decode_bytes;
+        rows.feed(len, b"\x0c");
+        len += 1;
+        assert_eq!(rows.summary(len), (None, Some(0)));
+        rows.feed(len, b"\n");
+        assert_eq!(rows.summary(len + 1), (None, Some(0)));
+        assert_eq!(rows.partial_decode_bytes, decoded);
     }
 
     /// Round 3b Findings 20, 21, 23:

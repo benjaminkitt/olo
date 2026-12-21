@@ -112,9 +112,11 @@ pub(crate) enum ReplayMsg {
     },
 }
 
-/// Emitted whenever history updates arrive so the pane can refresh its header
-/// counts/timestamps and inform the host sidebar.
-pub(crate) struct ReplayUpdated;
+/// Notify the pane about newly applied action history or a change to its controls.
+pub(crate) enum ReplayUpdated {
+    HistoryApplied,
+    ExportControlsChanged,
+}
 
 /// How long a click's ring and a key's caption stay over the picture.
 const RING_MS: u64 = 700;
@@ -584,7 +586,7 @@ impl Replay {
                 r.pick();
                 r.revealed = None;
                 if !r.source.info().capabilities.can_export_discontiguous {
-                    cx.emit(ReplayUpdated);
+                    cx.emit(ReplayUpdated::ExportControlsChanged);
                 }
                 cx.invalidate();
             }
@@ -764,6 +766,7 @@ impl Replay {
                     cx.invalidate();
                     return;
                 }
+                let actions_changed = reset || !actions.is_empty();
                 let from = if reset { 0 } else { self.actions.len() };
                 if reset {
                     self.actions = actions;
@@ -821,7 +824,7 @@ impl Replay {
                 } else {
                     self.playhead = self.playhead.clamp(start, end);
                 }
-                cx.emit(ReplayUpdated);
+                cx.emit(if actions_changed { ReplayUpdated::HistoryApplied } else { ReplayUpdated::ExportControlsChanged });
                 cx.invalidate();
             }
             ReplayMsg::Frame { source_gen, epoch, want, actual_at, shot } => {
@@ -1086,6 +1089,11 @@ impl Replay {
         self.search.read(cx).is_focused(cx)
     }
 
+    #[cfg(test)]
+    pub(crate) fn choose_search_for_test(&self, text: &str, cx: &mut Cx<Self>) {
+        self.search.update(cx, |search, cx| search.choose(text, cx));
+    }
+
     fn scrub(&mut self, secs: f32, cx: &mut Cx<Self>) {
         let (start, end) = self.range();
         self.selected_oversized = None;
@@ -1203,7 +1211,7 @@ impl Replay {
                 r.revealed = Some(i);
             }
             if !r.source.info().capabilities.can_export_discontiguous {
-                cx.emit(ReplayUpdated);
+                cx.emit(ReplayUpdated::ExportControlsChanged);
             }
             cx.invalidate();
         }))

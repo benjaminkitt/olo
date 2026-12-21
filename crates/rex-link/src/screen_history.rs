@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use olo_rex_link::screen_wire::{HistoryFrameMark, HistoryMsg, HistoryRequest, MAX_DIM, MAX_FRAME_PIXELS, MAX_HISTORY_REQ_LINE, encode_history_msg};
 use olo_screen_codec::checked_net_frame_bytes;
+use olo_screen_codec::history_files::{ActionTimestamp, MAX_ACTION_LOG_READ_BYTES, action_object_text, action_timestamp_end};
 use olo_screen_codec::olof::{Frame, OwnedPlayer, Segment, SegmentCache};
 use olo_screen_codec::tiles::{TileEncoding, encode_delta};
 use serde_json::Value;
@@ -48,10 +49,9 @@ const ACTIONS_BATCH_BYTES: usize = 2 * 1024 * 1024;
 const ACTIONS_BATCH_LINES: usize = 10_000;
 /// Maximum size of a single JSON action line read intact (independently of the
 /// 2 MiB batch read buffer, staying well under `MAX_HISTORY_ACTIONS_PAYLOAD`).
-const MAX_ACTION_RECORD_BYTES: usize = 8 * 1024 * 1024;
-/// Index-preserving placeholder emitted if a single malformed/giant action line
-/// exceeds `MAX_ACTION_RECORD_BYTES`, so 0-based action indices never shift
-/// relative to `olo-screen history --export --part` (Finding 45).
+pub(crate) const MAX_ACTION_RECORD_BYTES: usize = 8 * 1024 * 1024;
+/// Index-preserving placeholder for a valid action that exceeds the wire row limit.
+/// The index matches `olo-screen history --export --part`.
 const OVERSIZED_ACTION_PLACEHOLDER: &str = r#"{"at":0,"ms":0,"kind":"oversized","args":[]}"#;
 
 /// Bounded frame mark chunk size per `HistoryMsg::Index` message (~590 KiB),
@@ -315,31 +315,47 @@ struct ActionsTail {
     offset: u64,
 }
 
+fn action_wire_line(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > MAX_ACTION_RECORD_BYTES {
+        return matches!(action_timestamp_end(bytes), ActionTimestamp::ActionEnd(_) | ActionTimestamp::Placeholder).then(|| OVERSIZED_ACTION_PLACEHOLDER.to_owned());
+    }
+    let line = action_object_text(bytes).ok().flatten()?;
+    let line = line.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'));
+    serde_json::from_str::<Value>(line).ok().filter(Value::is_object).map(|_| line.to_owned())
+}
+
 impl ActionsTail {
+    fn unavailable(&mut self) -> (Vec<String>, bool, bool) {
+        let reset = self.dev_ino.take().is_some();
+        self.offset = 0;
+        (Vec::new(), reset, false)
+    }
+
     /// Read one bounded batch of complete JSON object lines, returning
     /// `(lines, reset, has_more)`.
     fn next_batch(&mut self, dir_fd: Option<&OwnedFd>) -> (Vec<String>, bool, bool) {
         let Some(dfd) = dir_fd else {
-            let reset = self.dev_ino.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset, false);
+            return self.unavailable();
         };
         let Ok((mut f, meta)) = open_regular_at(dfd, "actions.jsonl") else {
-            let reset = self.dev_ino.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset, false);
+            return self.unavailable();
         };
+        // The host export reader refuses logs larger than this whole-file limit.
+        // Drop any streamed rows so their indices cannot be used for a part export.
+        if meta.len() > MAX_ACTION_LOG_READ_BYTES as u64 {
+            return self.unavailable();
+        }
         let id = (meta.dev(), meta.ino());
         let reset = self.dev_ino != Some(id) || meta.len() < self.offset;
         if reset {
             self.dev_ino = Some(id);
             self.offset = 0;
         }
-        let remaining = meta.len().saturating_sub(self.offset);
+        let remaining = meta.len().saturating_sub(self.offset) as usize;
         if remaining == 0 {
             return (Vec::new(), reset, false);
         }
-        let to_read = remaining.min(ACTIONS_BATCH_BYTES as u64) as usize;
+        let to_read = remaining.min(ACTIONS_BATCH_BYTES);
         let mut raw = vec![0u8; to_read];
         if f.seek(SeekFrom::Start(self.offset)).is_err() {
             return (Vec::new(), reset, false);
@@ -355,61 +371,27 @@ impl ActionsTail {
         }
         raw.truncate(filled);
         // Only whole lines: a half-written trailing line waits for its `\n`.
-        let whole = match memchr::memrchr(b'\n', &raw) {
-            Some(i) => i + 1,
-            None => {
-                // Finding 45: if a single valid action line spans past the 2 MiB
-                // batch buffer, keep reading up to `MAX_ACTION_RECORD_BYTES` so we
-                // never drop a valid action or shift subsequent 0-based indices!
-                if filled == ACTIONS_BATCH_BYTES && meta.len() > self.offset + filled as u64 {
-                    let mut extra = vec![0u8; 256 * 1024];
-                    loop {
-                        let room = MAX_ACTION_RECORD_BYTES.saturating_sub(raw.len());
-                        if room == 0 {
-                            // Line exceeds `MAX_ACTION_RECORD_BYTES`: scan forward
-                            // to its terminating `\n` without growing memory and
-                            // emit an index-preserving placeholder!
-                            let mut skipped = raw.len() as u64;
-                            let mut discard = [0u8; 64 * 1024];
-                            loop {
-                                match f.read(&mut discard) {
-                                    Ok(0) => return (Vec::new(), reset, false),
-                                    Ok(n) => {
-                                        if let Some(nl) = memchr::memchr(b'\n', &discard[..n]) {
-                                            skipped += (nl + 1) as u64;
-                                            self.offset += skipped;
-                                            return (vec![OVERSIZED_ACTION_PLACEHOLDER.to_owned()], reset, meta.len() > self.offset);
-                                        }
-                                        skipped += n as u64;
-                                    }
-                                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                                    Err(_) => return (Vec::new(), reset, false),
-                                }
-                            }
-                        }
-                        let ask = extra.len().min(room);
-                        match f.read(&mut extra[..ask]) {
-                            Ok(0) => return (Vec::new(), reset, false),
-                            Ok(n) => {
-                                let base = raw.len();
-                                raw.extend_from_slice(&extra[..n]);
-                                if let Some(rel) = memchr::memchr(b'\n', &raw[base..]) {
-                                    let end = base + rel + 1;
-                                    self.offset += end as u64;
-                                    let text = String::from_utf8_lossy(&raw[..end]);
-                                    let trimmed = text.trim();
-                                    let lines = if !trimmed.is_empty() && serde_json::from_str::<Value>(trimmed).ok().is_some_and(|v| v.is_object()) { vec![trimmed.to_owned()] } else { Vec::new() };
-                                    return (lines, reset, meta.len() > self.offset);
-                                }
-                            }
-                            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                            Err(_) => return (Vec::new(), reset, false),
+        let mut whole = memchr::memrchr(b'\n', &raw).map_or(0, |i| i + 1);
+        if whole == 0 && filled == to_read && remaining > filled {
+            // Read a potentially giant row only as far as the bounded snapshot.
+            let mut extra = vec![0u8; 256 * 1024];
+            while raw.len() < remaining {
+                let ask = extra.len().min(remaining - raw.len());
+                match f.read(&mut extra[..ask]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let base = raw.len();
+                        raw.extend_from_slice(&extra[..n]);
+                        if let Some(rel) = memchr::memchr(b'\n', &raw[base..]) {
+                            whole = base + rel + 1;
+                            break;
                         }
                     }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
                 }
-                return (Vec::new(), reset, false);
             }
-        };
+        }
         let mut lines = Vec::new();
         let mut consumed = 0usize;
         for slice in raw[..whole].split_inclusive(|&b| b == b'\n') {
@@ -417,14 +399,15 @@ impl ActionsTail {
                 break;
             }
             consumed += slice.len();
-            let text = String::from_utf8_lossy(slice);
-            let trimmed = text.trim();
-            if !trimmed.is_empty() && serde_json::from_str::<Value>(trimmed).ok().is_some_and(|v| v.is_object()) {
-                lines.push(trimmed.to_owned());
+            if let Some(line) = action_wire_line(slice) {
+                lines.push(line);
             }
         }
+        if !f.metadata().is_ok_and(|m| m.len() <= MAX_ACTION_LOG_READ_BYTES as u64) {
+            return self.unavailable();
+        }
         self.offset += consumed as u64;
-        let has_more = consumed < whole || (meta.len() > self.offset && filled == to_read);
+        let has_more = whole > 0 && (consumed < whole || (meta.len() > self.offset && filled == to_read));
         (lines, reset, has_more)
     }
 }
@@ -653,13 +636,17 @@ impl IndexTracker {
 }
 
 fn emit_actions_all(actions_tail: &mut ActionsTail, dir_fd: Option<&OwnedFd>, force_initial_reset: bool, cancels: &[CancelFd]) -> Option<bool> {
+    emit_actions_to(actions_tail, dir_fd, force_initial_reset, |message| send_history(message, cancels))
+}
+
+fn emit_actions_to(actions_tail: &mut ActionsTail, dir_fd: Option<&OwnedFd>, force_initial_reset: bool, mut send: impl FnMut(&HistoryMsg) -> bool) -> Option<bool> {
     let mut first = true;
     let mut any_reset = force_initial_reset;
     loop {
         let (lines, reset, has_more) = actions_tail.next_batch(dir_fd);
         let send_reset = (first && force_initial_reset) || reset;
         any_reset |= send_reset;
-        if (send_reset || !lines.is_empty()) && !send_history(&HistoryMsg::Actions { reset: send_reset, lines }, cancels) {
+        if (send_reset || !lines.is_empty()) && !send(&HistoryMsg::Actions { reset: send_reset, lines }) {
             return None;
         }
         first = false;
@@ -1049,6 +1036,117 @@ fn history_loop(name: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_log_remote_replay_rejects_invalid_encoding_in_both_batch_sizes() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let log = folder.path().join("qa/actions.jsonl");
+        let valid = r#"{"at":148,"ms":0,"kind":"click"}"#;
+        let mut results = Vec::new();
+        for size in [1, ACTIONS_BATCH_BYTES + 1] {
+            let pad = "x".repeat(size);
+            let nbsp = format!("\u{a0}{{\"at\":150,\"ms\":0,\"kind\":\"click\",\"args\":[\"{pad}\"]}}\n");
+            let bad_utf8 = [format!("{{\"at\":150,\"kind\":\"click\",\"args\":[\"{pad}").as_bytes(), b"\xff\"]}\n"].concat();
+            for invalid in [nbsp.as_bytes(), bad_utf8.as_slice()] {
+                std::fs::write(&log, [valid.as_bytes(), b"\n", invalid, valid.as_bytes(), b"\n"].concat()).unwrap();
+                let mut tail = ActionsTail::default();
+                let mut rows = Vec::new();
+                for _ in 0..4 {
+                    let (lines, _, more) = tail.next_batch(Some(&dir));
+                    rows.extend(lines);
+                    if !more {
+                        break;
+                    }
+                }
+                results.push(rows == [valid, valid]);
+            }
+        }
+        assert_eq!(results, [true; 4]);
+    }
+
+    #[test]
+    fn action_log_remote_giant_row_preserves_only_valid_action_indices() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let log = folder.path().join("qa/actions.jsonl");
+        let pad = "x".repeat(MAX_ACTION_RECORD_BYTES);
+        let click = r#"{"at":151,"kind":"click"}"#;
+        let scroll = r#"{"at":152,"kind":"scroll"}"#;
+        let array = format!(r#"[150,0,"type",["{pad}"]]"#).into_bytes();
+        let header = format!(r#"{{"at":150,"ms":0,"kind":"type","args":[42],"result":"{pad}"}}"#).into_bytes();
+        let bad_utf8 = [format!(r#"{{"at":150,"kind":"type","args":["{pad}"#).as_bytes(), b"\xff\"]}"].concat();
+        let valid = format!(r#"{{"at":150,"kind":"type","args":["{pad}"]}}"#).into_bytes();
+        let mut results = Vec::new();
+        for (row, is_action) in [(array, false), (header, false), (bad_utf8, false), (valid, true)] {
+            std::fs::write(&log, [row.as_slice(), b"\n", click.as_bytes(), b"\n", scroll.as_bytes(), b"\n"].concat()).unwrap();
+            let mut tail = ActionsTail::default();
+            let mut rows = Vec::new();
+            for _ in 0..4 {
+                let (lines, _, more) = tail.next_batch(Some(&dir));
+                rows.extend(lines);
+                if !more {
+                    break;
+                }
+            }
+            let expected = if is_action { vec![OVERSIZED_ACTION_PLACEHOLDER, click, scroll] } else { vec![click, scroll] };
+            results.push(rows == expected);
+        }
+        assert_eq!(results, [true; 4]);
+
+        use std::io::Write as _;
+        let beyond_host = format!(r#"{{"at":150,"kind":"type","args":["{}"]}}"#, "x".repeat(MAX_ACTION_LOG_READ_BYTES));
+        std::fs::write(&log, beyond_host).unwrap();
+        let mut tail = ActionsTail::default();
+        assert!(tail.next_batch(Some(&dir)).0.is_empty());
+        assert_eq!(tail.offset, 0);
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        write!(file, "\n{click}\n{scroll}\n").unwrap();
+        assert_eq!(tail.next_batch(Some(&dir)), (Vec::new(), false, false));
+        assert_eq!(tail.offset, 0);
+    }
+
+    #[test]
+    fn action_log_remote_resets_the_wire_list_at_the_host_file_limit() {
+        use olo_rex_link::screen_wire::{read_history_msg, write_history_msg};
+        use std::io::Write as _;
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let log = folder.path().join("qa/actions.jsonl");
+        let click = r#"{"at":151,"kind":"click"}"#;
+        let scroll = r#"{"at":152,"kind":"scroll"}"#;
+        let giant = format!(r#"{{"at":150,"kind":"type","args":["{}"]}}"#, "x".repeat(MAX_ACTION_LOG_READ_BYTES));
+        let nine = format!(r#"{{"at":150,"kind":"type","args":["{}"]}}"#, "x".repeat(9 * 1024 * 1024));
+        let messages = |tail: &mut ActionsTail, initial: bool| {
+            let mut wire = Vec::new();
+            emit_actions_to(tail, Some(&dir), initial, |message| write_history_msg(&mut wire, message).is_ok()).unwrap();
+            let mut input = wire.as_slice();
+            let mut messages = Vec::new();
+            while let Some(message) = read_history_msg(&mut input).unwrap() {
+                messages.push(message);
+            }
+            messages
+        };
+        let empty_reset = vec![HistoryMsg::Actions { reset: true, lines: Vec::new() }];
+        let mut results = Vec::new();
+        for contents in [format!("{giant}\n{click}\n{scroll}\n"), format!("{nine}\n{nine}\n{click}\n")] {
+            std::fs::write(&log, contents).unwrap();
+            let mut tail = ActionsTail::default();
+            results.push((messages(&mut tail, true) == empty_reset, messages(&mut tail, false).is_empty()));
+        }
+        std::fs::write(&log, format!("{click}\n")).unwrap();
+        let mut tail = ActionsTail::default();
+        assert_eq!(messages(&mut tail, true), [HistoryMsg::Actions { reset: true, lines: vec![click.into()] }]);
+        writeln!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "{giant}\n{scroll}").unwrap();
+        results.push((messages(&mut tail, false) == empty_reset, messages(&mut tail, false).is_empty()));
+        std::fs::write(&log, format!("{click}\n{scroll}\n")).unwrap();
+        assert_eq!(messages(&mut tail, false), [HistoryMsg::Actions { reset: true, lines: vec![click.into(), scroll.into()] }]);
+        assert!(messages(&mut tail, false).is_empty());
+        assert_eq!(results, [(true, true); 3]);
+    }
 
     #[test]
     fn drains_multiple_requests_keeping_only_latest() {

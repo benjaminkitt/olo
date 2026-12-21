@@ -53,7 +53,7 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 /// The most a screen's history takes on disk.
-const MAX_BYTES: u64 = 8 << 20;
+const MAX_BYTES: u64 = (olo_screen_codec::history_files::MAX_ACTION_LOG_READ_BYTES / 2) as u64;
 
 /// Stretches without an action longer than this don't count as the
 /// screen being in use.
@@ -481,6 +481,23 @@ fn action_line(action: &Action) -> serde_json::Result<String> {
     }
 }
 
+fn retained_action_line(action: &Action) -> serde_json::Result<String> {
+    if action.is_oversized() {
+        serde_json::to_string(&Action { kind: "oversized".into(), ..Default::default() })
+    } else if let Some(outcome) = action.outcome
+        && action.ms > 0
+    {
+        serde_json::to_string(&serde_json::json!({ "at": action.at, "ms": action.ms, "kind": action.kind, "actor": action.actor, "outcome": outcome }))
+    } else {
+        action_line(action)
+    }
+}
+
+fn action_from_line(line: &[u8]) -> io::Result<Option<Action>> {
+    let Some(text) = olo_screen_codec::history_files::action_object_text(line)? else { return Ok(None) };
+    serde_json::from_str(text).map(Some).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
 #[cfg(test)]
 #[test]
 fn a_guarded_fill_record_contains_only_metadata() {
@@ -500,6 +517,9 @@ fn a_guarded_fill_record_contains_only_metadata() {
     let round_trip: Action = serde_json::from_str(&line).unwrap();
     assert_eq!(round_trip.outcome, action.outcome);
     assert_eq!(round_trip.actor, action.actor);
+    let folder = crate::test_dir::new("history-guarded-fill-wire-");
+    record_in(folder.path(), "qa", &action);
+    assert_eq!(std::fs::read_to_string(folder.path().join("qa/actions.jsonl")).unwrap(), format!("{line}\n"));
 }
 
 pub(crate) fn record_in(root: &Path, name: &str, action: &Action) {
@@ -509,8 +529,13 @@ pub(crate) fn record_in(root: &Path, name: &str, action: &Action) {
         && f.metadata().is_ok_and(|m| m.len() > MAX_BYTES)
         && let Ok(all) = read_actions_for_retention(&dfd)
     {
-        let keep = &all[all.len() / 2..];
-        let _ = replace_actions(&dfd, ".actions", keep);
+        let mut first_kept = all.len() / 2;
+        if all[first_kept..].iter().all(Action::is_oversized)
+            && let Some(last_real) = all[..first_kept].iter().rposition(|action| !action.is_oversized())
+        {
+            first_kept = last_real;
+        }
+        let _ = replace_actions(&dfd, ".actions", &all[first_kept..]);
     }
     if let Ok(line) = action_line(action) {
         let _ = olo_screen_codec::history_files::append_action_locked(dfd.as_fd(), &line);
@@ -539,8 +564,11 @@ fn read_actions_for_retention(dfd: &OwnedFd) -> io::Result<Vec<Action>> {
     if bytes.len() as u64 != len {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "action log changed while reading"));
     }
-    let text = std::str::from_utf8(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    text.lines().map(|line| serde_json::from_str(line).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))).collect()
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+    bytes.split(|&b| b == b'\n').map(|line| action_from_line(line)?.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "empty action record"))).collect()
 }
 
 /// Replace the log with complete records while holding its stable action lock.
@@ -548,7 +576,7 @@ fn replace_actions<'a>(dfd: &OwnedFd, prefix: &str, actions: impl IntoIterator<I
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut text = String::new();
     for action in actions {
-        text.push_str(&action_line(action).map_err(io::Error::other)?);
+        text.push_str(&retained_action_line(action).map_err(io::Error::other)?);
         text.push('\n');
     }
     let (tmp_name, mut file) = loop {
@@ -581,7 +609,7 @@ pub fn read(name: &str) -> Vec<Action> {
 pub(crate) fn read_in(root: &Path, name: &str) -> Vec<Action> {
     let Ok(dfd) = open_screen_dir_fd(root, name) else { return Vec::new() };
     let Some(bytes) = read_regular_at(&dfd, "actions.jsonl", (MAX_BYTES as usize) * 2) else { return Vec::new() };
-    String::from_utf8_lossy(&bytes).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    bytes.split(|&b| b == b'\n').filter_map(|line| action_from_line(line).ok().flatten()).collect()
 }
 
 /// Fast tail-only lookup of a screen's latest recorded action timestamp
@@ -595,205 +623,6 @@ pub(crate) fn last_used_fast_in(root: &Path, name: &str) -> Option<u64> {
     last_used_fast_checked_in(root, name).ok().flatten()
 }
 
-/// Extract `(at, ms)` from a single JSON action line without allocating or
-/// deserializing large `result` / `args` payloads (Astra #23: even an action
-/// record longer than 64 KiB can yield its timestamp without parsing a whole
-/// 16 MiB history).
-fn parse_action_timestamp_line(line: &str) -> Option<Result<Option<u64>, ()>> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(a) = serde_json::from_str::<Action>(trimmed) {
-        return Some(Ok(if a.is_oversized() { None } else { Some(a.at.saturating_add(a.ms)) }));
-    }
-    // Lightweight fallback for very large lines that only carry header fields:
-    #[derive(Deserialize)]
-    struct Head {
-        at: u64,
-        ms: u64,
-        #[serde(default)]
-        kind: String,
-    }
-    match serde_json::from_str::<Head>(trimmed) {
-        Ok(h) => Some(Ok(if h.kind == "oversized" { None } else { Some(h.at.saturating_add(h.ms)) })),
-        Err(_) => Some(Err(())),
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum OversizedPrefix {
-    Timestamp(u64),
-    OversizedPlaceholder,
-    Invalid,
-}
-
-fn skip_json_ws(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
-        i += 1;
-    }
-    i
-}
-
-/// Decode one JSON string literal starting at `bytes[start] == b'"'`, returning
-/// `(decoded, next_byte_index)` or `None` if malformed or truncated.
-fn parse_json_string_prefix(bytes: &[u8], start: usize) -> Option<(String, usize)> {
-    if bytes.get(start) != Some(&b'"') {
-        return None;
-    }
-    let mut out = String::new();
-    let mut i = start + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => return Some((out, i + 1)),
-            b'\\' => {
-                i += 1;
-                let esc = *bytes.get(i)?;
-                match esc {
-                    b'"' => out.push('"'),
-                    b'\\' => out.push('\\'),
-                    b'/' => out.push('/'),
-                    b'b' => out.push('\u{0008}'),
-                    b'f' => out.push('\u{000C}'),
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
-                    b'u' => {
-                        let hex = std::str::from_utf8(bytes.get(i + 1..i + 5)?).ok()?;
-                        let code = u32::from_str_radix(hex, 16).ok()?;
-                        out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
-                        i += 4;
-                    }
-                    _ => return None,
-                }
-                i += 1;
-            }
-            b if b < 0x20 => return None,
-            _ => {
-                let rest = std::str::from_utf8(&bytes[i..]).ok()?;
-                let ch = rest.chars().next()?;
-                out.push(ch);
-                i += ch.len_utf8();
-            }
-        }
-    }
-    None
-}
-
-/// Skip one complete JSON value starting at `bytes[start]` within the prefix.
-fn skip_json_value_prefix(bytes: &[u8], start: usize) -> Option<usize> {
-    let i = skip_json_ws(bytes, start);
-    let b = *bytes.get(i)?;
-    match b {
-        b'"' => parse_json_string_prefix(bytes, i).map(|(_, next)| next),
-        b'{' | b'[' => {
-            let mut depth = 0usize;
-            let mut pos = i;
-            while pos < bytes.len() {
-                match bytes[pos] {
-                    b'"' => {
-                        let (_, next) = parse_json_string_prefix(bytes, pos)?;
-                        pos = next;
-                        continue;
-                    }
-                    b'{' | b'[' => depth += 1,
-                    b'}' | b']' => {
-                        depth = depth.checked_sub(1)?;
-                        if depth == 0 {
-                            return Some(pos + 1);
-                        }
-                    }
-                    _ => {}
-                }
-                pos += 1;
-            }
-            None
-        }
-        _ => {
-            let mut pos = i;
-            while pos < bytes.len() && !matches!(bytes[pos], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
-                pos += 1;
-            }
-            (pos > i && pos < bytes.len()).then_some(pos)
-        }
-    }
-}
-
-/// Strictly parse top-level `"at"`, `"ms"`, and `"kind"` directly from the
-/// prefix of an oversized action line (> 64 KiB) without scanning into string
-/// payloads such as `"args"` (Agy-review R1 #6).
-fn parse_oversized_line_prefix(prefix: &str) -> OversizedPrefix {
-    let bytes = prefix.as_bytes();
-    let mut i = skip_json_ws(bytes, 0);
-    if bytes.get(i) != Some(&b'{') {
-        return OversizedPrefix::Invalid;
-    }
-    i += 1;
-    let mut at: Option<u64> = None;
-    let mut ms: Option<u64> = None;
-    let mut kind: Option<String> = None;
-    loop {
-        i = skip_json_ws(bytes, i);
-        if bytes.get(i) == Some(&b'}') {
-            break;
-        }
-        let Some((key, next)) = parse_json_string_prefix(bytes, i) else {
-            break;
-        };
-        i = skip_json_ws(bytes, next);
-        if bytes.get(i) != Some(&b':') {
-            return OversizedPrefix::Invalid;
-        }
-        i = skip_json_ws(bytes, i + 1);
-        match key.as_str() {
-            "at" | "ms" => {
-                let num_start = i;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    i += 1;
-                }
-                if i == num_start || i >= bytes.len() || !matches!(bytes[i], b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n') {
-                    return OversizedPrefix::Invalid;
-                }
-                let Ok(val) = std::str::from_utf8(&bytes[num_start..i]).unwrap_or("").parse::<u64>() else {
-                    return OversizedPrefix::Invalid;
-                };
-                if key == "at" {
-                    at = Some(val);
-                } else {
-                    ms = Some(val);
-                }
-            }
-            "kind" => {
-                let Some((val, next)) = parse_json_string_prefix(bytes, i) else {
-                    return OversizedPrefix::Invalid;
-                };
-                kind = Some(val);
-                i = next;
-            }
-            _ => {
-                let Some(next) = skip_json_value_prefix(bytes, i) else {
-                    break;
-                };
-                i = next;
-            }
-        }
-        if let (Some(a), Some(m), Some(k)) = (at, ms, kind.as_deref()) {
-            return if k == "oversized" { OversizedPrefix::OversizedPlaceholder } else { OversizedPrefix::Timestamp(a.saturating_add(m)) };
-        }
-        i = skip_json_ws(bytes, i);
-        match bytes.get(i) {
-            Some(&b',') => i += 1,
-            Some(&b'}') => break,
-            _ => break,
-        }
-    }
-    match (at, ms, kind.as_deref()) {
-        (_, _, Some("oversized")) => OversizedPrefix::OversizedPlaceholder,
-        (Some(a), Some(m), Some(_)) => OversizedPrefix::Timestamp(a.saturating_add(m)),
-        _ => OversizedPrefix::Invalid,
-    }
-}
-
 /// Checked tail-only lookup of a screen's latest recorded action timestamp
 /// (`at + ms`, milliseconds since epoch) for guarded Delete / Clear / Stop
 /// (Astra #2–#3, #23; Agy-review R1 #6):
@@ -801,9 +630,8 @@ fn parse_oversized_line_prefix(prefix: &str) -> OversizedPrefix {
 /// - Symlinked/unreadable directory, non-regular/unreadable `actions.jsonl`, or
 ///   a trailing corrupt/truncated line -> `Err(...)` immediately (NEVER falls
 ///   back past a corrupt newest line to an earlier valid record).
-/// - If the final line is longer than 64 KiB or the tail holds only valid
-///   `"oversized"` placeholder lines, scans backwards in bounded 64 KiB chunks
-///   (up to 4 MiB) inspecting each record's top-level JSON header.
+/// - Scans backwards in disjoint 64 KiB chunks (up to 4 MiB), validating
+///   complete JSON objects and skipping valid oversized placeholders.
 pub fn last_used_fast_checked_in(root: &Path, name: &str) -> Result<Option<u64>, String> {
     crate::screens::require_valid_name(name)?;
     let root_fd = match open_root_dir(root) {
@@ -838,140 +666,8 @@ pub fn last_used_fast_checked_in(root: &Path, name: &str) -> Result<Option<u64>,
 }
 
 fn last_used_fast_checked_from_file(f: &mut std::fs::File, len: u64, name: &str) -> Result<Option<u64>, String> {
-    use std::io::{Read as _, Seek as _, SeekFrom};
-    const TAIL_BYTES: u64 = 64 * 1024;
-    const MAX_BACKSCAN_BYTES: u64 = 4 * 1024 * 1024;
-    if len == 0 {
-        return Ok(None);
-    }
-    let start = len.saturating_sub(TAIL_BYTES);
-    if start > 0 {
-        f.seek(SeekFrom::Start(start)).map_err(|e| format!("couldn't seek {name:?}'s action log: {e}"))?;
-    }
-    let cap = len - start;
-    let mut buf = Vec::with_capacity(cap as usize);
-    // Cap the tail read strictly to the snapshotted byte range `len - start` so
-    // a concurrent append from `history::record_in` can never slice mid-line
-    // past `len` and trigger a false corrupt-log error (Agy-review R2 #1).
-    std::io::Read::by_ref(f).take(cap).read_to_end(&mut buf).map_err(|e| format!("couldn't read {name:?}'s action log: {e}"))?;
-
-    // Check complete lines within the tail chunk first. Any trailing corrupt or
-    // truncated line MUST fail closed immediately rather than falling back to
-    // an older valid timestamp.
-    let (first_nl, slice) = if start > 0 {
-        match buf.iter().position(|&b| b == b'\n') {
-            Some(pos) => (Some(pos), &buf[pos + 1..]),
-            None => (None, &[][..]),
-        }
-    } else {
-        (Some(0), &buf[..])
-    };
-    let mut saw_any_nonempty = false;
-    let mut saw_valid_oversized = false;
-    if first_nl.is_some() {
-        let text = String::from_utf8_lossy(slice);
-        for line in text.lines().rev() {
-            if let Some(res) = parse_action_timestamp_line(line) {
-                saw_any_nonempty = true;
-                match res {
-                    Ok(Some(ts)) => return Ok(Some(ts)),
-                    Ok(None) => saw_valid_oversized = true,
-                    Err(()) => return Err(format!("{name:?}'s action log is unreadable or corrupt")),
-                }
-            }
-        }
-    }
-
-    // If earlier records exist before `start` (e.g. a final action line > 64 KiB,
-    // or a tail filled entirely with valid `"oversized"` placeholder lines),
-    // scan lines backwards up to `MAX_BACKSCAN_BYTES`.
-    if start > 0 {
-        let floor = len.saturating_sub(MAX_BACKSCAN_BYTES);
-        let mut line_end = match first_nl {
-            Some(pos) => start + pos as u64,
-            None => len,
-        };
-        let mut reached_bof = false;
-        while line_end > floor {
-            // Find the previous '\n' strictly before `line_end`.
-            let mut cursor = line_end;
-            let mut found_nl: Option<u64> = None;
-            while cursor > floor {
-                let chunk_start = cursor.saturating_sub(TAIL_BYTES).max(floor);
-                let chunk_len = (cursor - chunk_start) as usize;
-                f.seek(SeekFrom::Start(chunk_start)).map_err(|e| format!("couldn't seek {name:?}'s action log: {e}"))?;
-                let mut chunk = vec![0u8; chunk_len];
-                f.read_exact(&mut chunk).map_err(|e| format!("couldn't read {name:?}'s action log: {e}"))?;
-                if let Some(pos) = chunk.iter().rposition(|&b| b == b'\n') {
-                    found_nl = Some(chunk_start + pos as u64);
-                    break;
-                }
-                cursor = chunk_start;
-            }
-            let line_start = match found_nl {
-                Some(nl) => nl + 1,
-                None if floor == 0 => 0,
-                None => return Err(format!("couldn't determine latest activity from {name:?}'s action log")),
-            };
-            let line_len = line_end.saturating_sub(line_start);
-            if line_len > 0 {
-                if line_len <= 4096 {
-                    f.seek(SeekFrom::Start(line_start)).map_err(|e| format!("couldn't seek {name:?}'s action log: {e}"))?;
-                    let mut raw = vec![0u8; line_len as usize];
-                    f.read_exact(&mut raw).map_err(|e| format!("couldn't read {name:?}'s action log: {e}"))?;
-                    let s = String::from_utf8_lossy(&raw);
-                    if let Some(res) = parse_action_timestamp_line(&s) {
-                        saw_any_nonempty = true;
-                        match res {
-                            Ok(Some(ts)) => return Ok(Some(ts)),
-                            Ok(None) => saw_valid_oversized = true,
-                            Err(()) => return Err(format!("{name:?}'s action log is unreadable or corrupt")),
-                        }
-                    }
-                } else {
-                    // Verify the oversized line closes with `}` (not crash-truncated).
-                    let tail_probe_start = line_end.saturating_sub(64).max(line_start);
-                    let tail_probe_len = (line_end - tail_probe_start) as usize;
-                    f.seek(SeekFrom::Start(tail_probe_start)).map_err(|e| format!("couldn't seek {name:?}'s action log: {e}"))?;
-                    let mut tail_probe = vec![0u8; tail_probe_len];
-                    f.read_exact(&mut tail_probe).map_err(|e| format!("couldn't read {name:?}'s action log: {e}"))?;
-                    let last_non_ws = tail_probe.iter().rev().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
-                    if last_non_ws != Some(&b'}') {
-                        return Err(format!("{name:?}'s action log is unreadable or corrupt"));
-                    }
-                    f.seek(SeekFrom::Start(line_start)).map_err(|e| format!("couldn't seek {name:?}'s action log: {e}"))?;
-                    let mut head = Vec::with_capacity(512);
-                    std::io::Read::by_ref(f).take(512).read_to_end(&mut head).map_err(|e| format!("couldn't read {name:?}'s action log: {e}"))?;
-                    let head_str = String::from_utf8_lossy(&head);
-                    let first_line = head_str.lines().next().unwrap_or("");
-                    match parse_oversized_line_prefix(first_line) {
-                        OversizedPrefix::Timestamp(ts) => return Ok(Some(ts)),
-                        OversizedPrefix::OversizedPlaceholder => {
-                            saw_any_nonempty = true;
-                            saw_valid_oversized = true;
-                        }
-                        OversizedPrefix::Invalid => return Err(format!("couldn't determine latest activity from {name:?}'s action log")),
-                    }
-                }
-            }
-            match found_nl {
-                Some(nl) => line_end = nl,
-                None => {
-                    reached_bof = floor == 0;
-                    break;
-                }
-            }
-        }
-        if line_end == 0 && floor == 0 {
-            reached_bof = true;
-        }
-        if reached_bof && (!saw_any_nonempty || saw_valid_oversized) {
-            return Ok(None);
-        }
-        return Err(format!("couldn't determine latest activity from {name:?}'s action log"));
-    }
-
-    if !saw_any_nonempty || saw_valid_oversized { Ok(None) } else { Err(format!("{name:?}'s action log is unreadable or corrupt")) }
+    olo_screen_codec::history_files::last_action_end_checked(f, len)
+        .map_err(|error| if error.kind() == io::ErrorKind::InvalidData { format!("{name:?}'s action log is unreadable or corrupt") } else { format!("couldn't read {name:?}'s action log: {error}") })
 }
 
 /// Verify that `root/name` is a real screen directory containing at least one
@@ -1078,22 +774,16 @@ impl Reader {
             f.take(max_read).read_to_end(&mut text).map_err(|_| "Couldn’t read this screen’s history.".to_owned())?;
         }
         let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-        let slice = std::str::from_utf8(&text[..whole]).map_err(|_| "This screen’s history log is corrupt and couldn’t be read.".to_owned())?;
+        let corrupt = |_| "This screen’s history log is corrupt and couldn’t be read.".to_owned();
         let mut actions = Vec::new();
-        for line in slice.lines() {
-            if line.trim().is_empty() {
-                continue;
+        for line in text[..whole].split(|&b| b == b'\n') {
+            if let Some(action) = action_from_line(line).map_err(corrupt)? {
+                actions.push(action);
             }
-            let act: Action = serde_json::from_str(line).map_err(|_| "This screen’s history log is corrupt and couldn’t be read.".to_owned())?;
-            actions.push(act);
         }
-        // If the entire file has non-whitespace content without a trailing newline,
-        // verify it isn't a corrupt un-terminated record when nothing parsed yet.
-        if whole == 0 && self.offset == 0 && !text.is_empty() && text.iter().any(|b| !b.is_ascii_whitespace()) {
-            let tail_str = std::str::from_utf8(&text).map_err(|_| "This screen’s history log is corrupt and couldn’t be read.".to_owned())?;
-            if serde_json::from_str::<Action>(tail_str.trim()).is_err() {
-                return Err("This screen’s history log is corrupt and couldn’t be read.".to_owned());
-            }
+        // Validate a first row without its trailing newline before waiting for more.
+        if whole == 0 && self.offset == 0 {
+            action_from_line(&text).map_err(corrupt)?;
         }
         self.offset += whole as u64;
         Ok((actions, reset))
@@ -1119,7 +809,7 @@ impl Reader {
         // Only whole lines: one being written is read the next time.
         let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         self.offset += whole as u64;
-        let actions = String::from_utf8_lossy(&text[..whole]).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let actions = text[..whole].split(|&b| b == b'\n').filter_map(|line| action_from_line(line).ok().flatten()).collect();
         (actions, reset)
     }
 
@@ -2007,6 +1697,86 @@ mod tests {
         std::fs::write(scratch.join("empty/actions.jsonl"), "").unwrap();
         assert_eq!(last_used_fast_checked_in(scratch, "empty").unwrap(), None);
         assert_eq!(last_used_fast_checked_in(scratch, "absent").unwrap(), None);
+    }
+
+    #[test]
+    fn history_timestamp_fix1_rewritten_large_action_keeps_its_header_and_last_used() {
+        let folder = crate::test_dir::new("history-delayed-large-action-");
+        let root = folder.path();
+        record_in(root, "qa", &act(100, 50, "click", &[], None));
+        let delayed = Action { args: vec!["z".repeat(96 * 1024)], ..act(100, 1, "type", &[], None) };
+        record_in(root, "qa", &delayed);
+        let contents = std::fs::read_to_string(root.join("qa/actions.jsonl")).unwrap();
+        let row = contents.lines().last().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(row).unwrap();
+        assert_eq!(parsed["at"], 150);
+        assert_eq!(parsed["ms"], 1);
+        assert_eq!(parsed["args"][0].as_str().unwrap().len(), 96 * 1024);
+        let header_first = row.starts_with(r#"{"at":150,"ms":1,"kind":"type","#);
+        assert_eq!((last_used_fast_checked_in(root, "qa").ok().flatten(), header_first), (Some(151), true));
+    }
+
+    #[test]
+    fn action_log_readers_require_utf8_json_objects() {
+        let folder = crate::test_dir::new("history-object-rows-");
+        let root = folder.path();
+        std::fs::create_dir(root.join("qa")).unwrap();
+        let log = root.join("qa/actions.jsonl");
+        let valid = b" \t{\"at\":148,\"kind\":\"click\"}\r\n";
+        let action = act(148, 0, "click", &[], None);
+        let cases: &[&[u8]] = &[b"[150,0,\"click\"]", b"{\"at\":150,\"kind\":\"click\",\"args\":[\"bad\xff\"]}", b"\xc2\xa0{\"at\":150,\"kind\":\"click\"}", b"\x0b"];
+        let mut results = Vec::new();
+        for &invalid in cases {
+            let contents = [valid.as_slice(), invalid, b"\n"].concat();
+            std::fs::write(&log, contents).unwrap();
+            let checked = Reader::default().more_checked_in(root, "qa").is_err();
+            let full = read_in(root, "qa") == [action.clone()];
+            let incremental = Reader::default().more_in(root, "qa").0 == [action.clone()];
+            std::fs::write(&log, invalid).unwrap();
+            let unterminated = Reader::default().more_checked_in(root, "qa").is_err();
+            results.push((checked, full, incremental, unterminated));
+        }
+        assert_eq!(results, [(true, true, true, true); 4]);
+        std::fs::write(&log, [valid.as_slice(), b" \t\r\n"].concat()).unwrap();
+        assert_eq!(Reader::default().more_checked_in(root, "qa").unwrap().0, [action]);
+    }
+
+    #[test]
+    fn action_log_host_export_indices_skip_rejected_giant_rows() {
+        let folder = crate::test_dir::new("history-giant-indices-");
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let path = folder.path().join("qa/actions.jsonl");
+        let pad = "x".repeat(MAX_BYTES as usize);
+        let array = format!(r#"[150,0,"type",["{pad}"]]"#).into_bytes();
+        let header = format!(r#"{{"at":150,"ms":0,"kind":"type","args":[42],"result":"{pad}"}}"#).into_bytes();
+        let bad_utf8 = [format!(r#"{{"at":150,"kind":"type","args":["{pad}"#).as_bytes(), b"\xff\"]}"].concat();
+        let valid = format!(r#"{{"at":150,"kind":"type","args":["{pad}"]}}"#).into_bytes();
+        let after = b"\n{\"at\":151,\"kind\":\"click\"}\n{\"at\":152,\"kind\":\"scroll\"}\n";
+        for (row, is_action) in [(array, false), (header, false), (bad_utf8, false), (valid, true)] {
+            std::fs::write(&path, [row.as_slice(), after].concat()).unwrap();
+            let all = read_in(folder.path(), "qa");
+            assert_eq!(all.len(), if is_action { 3 } else { 2 });
+            assert_eq!(all[usize::from(is_action)].kind, "click");
+            assert_eq!(all[usize::from(is_action) + 1].kind, "scroll");
+        }
+    }
+
+    #[test]
+    fn action_log_host_export_rejects_the_whole_file_over_the_limit() {
+        let folder = crate::test_dir::new("history-total-limit-");
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let path = folder.path().join("qa/actions.jsonl");
+        let click = r#"{"at":151,"kind":"click"}"#;
+        let scroll = r#"{"at":152,"kind":"scroll"}"#;
+        let giant = format!(r#"{{"at":150,"kind":"type","args":["{}"]}}"#, "x".repeat(olo_screen_codec::history_files::MAX_ACTION_LOG_READ_BYTES));
+        let nine = format!(r#"{{"at":150,"kind":"type","args":["{}"]}}"#, "x".repeat(9 * 1024 * 1024));
+        for contents in [format!("{giant}\n{click}\n{scroll}\n"), format!("{nine}\n{nine}\n{click}\n")] {
+            std::fs::write(&path, contents).unwrap();
+            assert!(read_in(folder.path(), "qa").is_empty());
+        }
+        std::fs::write(&path, format!("{click}\n{scroll}\n")).unwrap();
+        let all = read_in(folder.path(), "qa");
+        assert_eq!(all.iter().map(|action| action.kind.as_str()).collect::<Vec<_>>(), ["click", "scroll"]);
     }
 
     #[test]

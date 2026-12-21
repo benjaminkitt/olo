@@ -2140,745 +2140,6 @@ fn acquire_runtime_locks(candidates: &[PathBuf], name: &str, timeout: Duration, 
     Ok(locked)
 }
 
-/// Classification of one newline-terminated (or EOF) `actions.jsonl` line
-/// produced by the shared schema-correct streaming decoder (Item 10 / Findings 5 & 20).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LineAction {
-    /// Empty or whitespace-only line.
-    Empty,
-    /// Valid `history::Action` JSON object with `at + ms`.
-    Valid(u64),
-    /// Valid index-preserving oversized placeholder (`kind == "oversized"`, `at == 0`, `ms == 0`, no args/result/error).
-    OversizedPlaceholder,
-    /// Malformed JSON, wrong schema/field type, duplicate field, or torn/incomplete record.
-    Invalid,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum JsonContainer {
-    /// Object state: 0=key or `}`, 1=`:`, 2=value, 3=`,` or `}`, 4=key after `,`.
-    Obj(u8),
-    /// Array state: 0=value or `]`, 1=`,` or `]`, 2=value after `,`.
-    Arr(u8),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum JsonToken {
-    None,
-    /// Inside `"..."`:
-    /// - `esc`: 0=normal, 1=after `\`, 2..=5=hex digits of `\uXXXX`.
-    /// - `utf8_rem`: remaining UTF-8 continuation bytes expected (0..=3).
-    /// - `utf8_min`/`utf8_max`: valid range for the FIRST continuation byte (rejects overlongs/surrogates).
-    Str {
-        esc: u8,
-        hex_acc: u16,
-        high_surrogate: u16,
-        utf8_rem: u8,
-        utf8_min: u8,
-        utf8_max: u8,
-        capture: bool,
-        is_key: bool,
-    },
-    /// JSON number:
-    /// `phase`: 0=after `-`, 1=after leading `0`, 2=int digits, 3=after `.`,
-    /// 4=frac digits, 5=after `e`/`E`, 6=after `e+`/`e-`, 7=exp digits.
-    Num {
-        phase: u8,
-        neg: bool,
-        int_val: u64,
-        int_overflow: bool,
-    },
-    /// Matching `true` (0), `false` (1), `null` (2) at byte index `pos`.
-    Lit {
-        kind: u8,
-        pos: u8,
-    },
-}
-
-/// Constant-memory, RFC 8259 & `history::Action` schema-correct streaming
-/// decoder for newline-delimited `actions.jsonl` records (Item 10 / Findings 5, 15 & 20):
-/// - Properly decodes JSON escapes including `\uXXXX` and surrogate pairs in
-///   keys and `"kind"` (so `"\u0061t"` matches `"at"` identically to serde).
-/// - Strictly validates JSON syntax (no missing values, no trailing commas,
-///   no unescaped control chars, valid numbers/literals/UTF-8, nesting capped at 128).
-/// - Strictly validates `history::Action` schema (`at: u64`, `ms: u64`,
-///   `kind: String`, optional `args: Vec<String>`, `error: Option<String>`,
-///   `result: Option<Value>`, no duplicate fields).
-/// - Uses O(1) memory even for multi-MiB records and fast-skips plain ASCII
-///   string bodies in a single linear scan.
-#[derive(Clone, Debug)]
-pub(crate) struct ActionLineScanner {
-    started: bool,
-    closed: bool,
-    invalid: bool,
-    saw_non_ws: bool,
-    stack: [JsonContainer; 128],
-    depth: usize,
-    tok: JsonToken,
-    /// Top-level field currently being parsed:
-    /// 0=other, 1=at, 2=ms, 3=kind, 4=args, 5=result, 6=error.
-    cur_field: u8,
-    str_buf: [u8; 16],
-    str_len: u8,
-    str_overflow: bool,
-    saw_at: bool,
-    saw_ms: bool,
-    saw_kind: bool,
-    saw_args: bool,
-    saw_result: bool,
-    saw_error: bool,
-    at_val: u64,
-    ms_val: u64,
-    is_oversized_kind: bool,
-    args_non_empty: bool,
-    result_is_some: bool,
-    error_is_some: bool,
-}
-
-impl Default for ActionLineScanner {
-    fn default() -> Self {
-        Self {
-            started: false,
-            closed: false,
-            invalid: false,
-            saw_non_ws: false,
-            stack: [JsonContainer::Obj(0); 128],
-            depth: 0,
-            tok: JsonToken::None,
-            cur_field: 0,
-            str_buf: [0u8; 16],
-            str_len: 0,
-            str_overflow: false,
-            saw_at: false,
-            saw_ms: false,
-            saw_kind: false,
-            saw_args: false,
-            saw_result: false,
-            saw_error: false,
-            at_val: 0,
-            ms_val: 0,
-            is_oversized_kind: false,
-            args_non_empty: false,
-            result_is_some: false,
-            error_is_some: false,
-        }
-    }
-}
-
-impl ActionLineScanner {
-    fn reset_line(&mut self) {
-        *self = Self::default();
-    }
-
-    fn push_captured_bytes(&mut self, bytes: &[u8]) {
-        if self.str_overflow {
-            return;
-        }
-        let len = self.str_len as usize;
-        if len + bytes.len() > self.str_buf.len() {
-            self.str_overflow = true;
-        } else {
-            self.str_buf[len..len + bytes.len()].copy_from_slice(bytes);
-            self.str_len = (len + bytes.len()) as u8;
-        }
-    }
-
-    fn push_captured_char(&mut self, ch: char) {
-        let mut tmp = [0u8; 4];
-        let s = ch.encode_utf8(&mut tmp);
-        self.push_captured_bytes(s.as_bytes());
-    }
-
-    fn finish_value(&mut self) {
-        if self.depth == 0 {
-            self.closed = true;
-            return;
-        }
-        match self.stack[self.depth - 1] {
-            JsonContainer::Obj(2) => self.stack[self.depth - 1] = JsonContainer::Obj(3),
-            JsonContainer::Arr(0 | 2) => self.stack[self.depth - 1] = JsonContainer::Arr(1),
-            _ => self.invalid = true,
-        }
-    }
-
-    fn finish_string(&mut self, is_key: bool) {
-        self.tok = JsonToken::None;
-        if is_key {
-            if self.depth == 1 {
-                let k = if self.str_overflow { b"" } else { &self.str_buf[..self.str_len as usize] };
-                self.cur_field = match k {
-                    b"at" => {
-                        if self.saw_at {
-                            self.invalid = true;
-                        }
-                        1
-                    }
-                    b"ms" => {
-                        if self.saw_ms {
-                            self.invalid = true;
-                        }
-                        2
-                    }
-                    b"kind" => {
-                        if self.saw_kind {
-                            self.invalid = true;
-                        }
-                        3
-                    }
-                    b"args" => {
-                        if self.saw_args {
-                            self.invalid = true;
-                        }
-                        4
-                    }
-                    b"result" => {
-                        if self.saw_result {
-                            self.invalid = true;
-                        }
-                        5
-                    }
-                    b"error" => {
-                        if self.saw_error {
-                            self.invalid = true;
-                        }
-                        6
-                    }
-                    _ => 0,
-                };
-            }
-            if self.depth > 0 {
-                self.stack[self.depth - 1] = JsonContainer::Obj(1);
-            } else {
-                self.invalid = true;
-            }
-        } else {
-            if self.depth == 1 && self.cur_field == 3 {
-                self.saw_kind = true;
-                self.is_oversized_kind = !self.str_overflow && &self.str_buf[..self.str_len as usize] == b"oversized";
-            }
-            self.finish_value();
-        }
-    }
-
-    fn finish_number(&mut self, phase: u8, neg: bool, int_val: u64, int_overflow: bool) {
-        self.tok = JsonToken::None;
-        if !matches!(phase, 1 | 2 | 4 | 7) {
-            self.invalid = true;
-            return;
-        }
-        if self.depth == 1 && matches!(self.cur_field, 1 | 2) {
-            if neg || int_overflow || !matches!(phase, 1 | 2) {
-                self.invalid = true;
-                return;
-            }
-            if self.cur_field == 1 {
-                self.at_val = int_val;
-                self.saw_at = true;
-            } else {
-                self.ms_val = int_val;
-                self.saw_ms = true;
-            }
-        }
-        self.finish_value();
-    }
-
-    fn start_value(&mut self, b: u8) {
-        // Enforce top-level `Action` field types & `args: Vec<String>`.
-        if self.depth == 1 {
-            match self.cur_field {
-                1 | 2 => {
-                    if !b.is_ascii_digit() {
-                        self.invalid = true;
-                        return;
-                    }
-                }
-                3 => {
-                    if b != b'"' {
-                        self.invalid = true;
-                        return;
-                    }
-                }
-                4 => {
-                    if b != b'[' {
-                        self.invalid = true;
-                        return;
-                    }
-                    self.saw_args = true;
-                }
-                5 => {
-                    self.saw_result = true;
-                    if b != b'n' {
-                        self.result_is_some = true;
-                    }
-                }
-                6 => {
-                    self.saw_error = true;
-                    if b == b'"' {
-                        self.error_is_some = true;
-                    } else if b != b'n' {
-                        self.invalid = true;
-                        return;
-                    }
-                }
-                _ => {}
-            }
-        } else if self.depth == 2 && self.cur_field == 4 {
-            // Every element of `args` must be a JSON string.
-            if b != b'"' {
-                self.invalid = true;
-                return;
-            }
-            self.args_non_empty = true;
-        }
-
-        match b {
-            b'"' => {
-                let capture = self.depth == 1 && self.cur_field == 3;
-                if capture {
-                    self.str_len = 0;
-                    self.str_overflow = false;
-                }
-                self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate: 0, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key: false };
-            }
-            b'{' => {
-                if self.depth >= self.stack.len() {
-                    self.invalid = true;
-                    return;
-                }
-                self.stack[self.depth] = JsonContainer::Obj(0);
-                self.depth += 1;
-            }
-            b'[' => {
-                if self.depth >= self.stack.len() {
-                    self.invalid = true;
-                    return;
-                }
-                self.stack[self.depth] = JsonContainer::Arr(0);
-                self.depth += 1;
-            }
-            b'-' => {
-                self.tok = JsonToken::Num { phase: 0, neg: true, int_val: 0, int_overflow: false };
-            }
-            b'0' => {
-                self.tok = JsonToken::Num { phase: 1, neg: false, int_val: 0, int_overflow: false };
-            }
-            b'1'..=b'9' => {
-                self.tok = JsonToken::Num { phase: 2, neg: false, int_val: (b - b'0') as u64, int_overflow: false };
-            }
-            b't' => self.tok = JsonToken::Lit { kind: 0, pos: 1 },
-            b'f' => self.tok = JsonToken::Lit { kind: 1, pos: 1 },
-            b'n' => self.tok = JsonToken::Lit { kind: 2, pos: 1 },
-            _ => self.invalid = true,
-        }
-    }
-
-    fn complete_action(&self) -> LineAction {
-        if !self.saw_non_ws {
-            return LineAction::Empty;
-        }
-        if self.started && self.closed && !self.invalid && matches!(self.tok, JsonToken::None) && self.depth == 0 && self.saw_at && self.saw_ms && self.saw_kind {
-            if self.is_oversized_kind && self.at_val == 0 && self.ms_val == 0 && !self.args_non_empty && !self.result_is_some && !self.error_is_some {
-                LineAction::OversizedPlaceholder
-            } else {
-                LineAction::Valid(self.at_val.saturating_add(self.ms_val))
-            }
-        } else {
-            LineAction::Invalid
-        }
-    }
-
-    /// Inspect current unfinished-at-EOF line state without mutating `self`.
-    pub(crate) fn peek_eof_action(&self) -> LineAction {
-        self.complete_action()
-    }
-
-    /// Inspect current unfinished-at-EOF line timestamp if it is a complete valid action.
-    pub(crate) fn peek_complete_eof(&self) -> Option<u64> {
-        match self.complete_action() {
-            LineAction::Valid(ts) => Some(ts),
-            _ => None,
-        }
-    }
-
-    /// Feed a slice of bytes, invoking `on_line(LineAction)` for every
-    /// `\n`-terminated line (including `Invalid` and `Empty` so guards can
-    /// reject invalid/torn final rows without losing track of line boundaries).
-    pub(crate) fn feed_lines(&mut self, bytes: &[u8], mut on_line: impl FnMut(LineAction)) {
-        let mut i = 0usize;
-        while i < bytes.len() {
-            // Fast path: skip plain ASCII string body bytes in one linear scan when
-            // not capturing, stopping at any control byte (< 0x20, including `\n`),
-            // UTF-8/non-ASCII byte (>= 0x80), quote (`"`), or backslash (`\`).
-            if !self.invalid
-                && let JsonToken::Str { esc: 0, high_surrogate: 0, utf8_rem: 0, capture: false, .. } = self.tok
-            {
-                let adv = bytes[i..].iter().position(|&c| !(0x20..0x80).contains(&c) || c == b'"' || c == b'\\').unwrap_or(bytes.len() - i);
-                i += adv;
-                if i >= bytes.len() {
-                    break;
-                }
-            }
-            // Fast path: skip rest of an already-invalid line directly to `\n`.
-            if self.invalid {
-                if let Some(nl) = memchr::memchr(b'\n', &bytes[i..]) {
-                    on_line(LineAction::Invalid);
-                    self.reset_line();
-                    i += nl + 1;
-                    continue;
-                } else {
-                    break;
-                }
-            }
-
-            let b = bytes[i];
-            i += 1;
-
-            if b == b'\n' {
-                // Note: if inside a number at EOL, finish it first? No — a JSON object must have closed `}` before `\n`.
-                let res = self.complete_action();
-                on_line(res);
-                self.reset_line();
-                continue;
-            }
-            if !matches!(b, b' ' | b'\t' | b'\r') {
-                self.saw_non_ws = true;
-            }
-            if !self.started {
-                if matches!(b, b' ' | b'\t' | b'\r') {
-                    continue;
-                }
-                if b == b'{' {
-                    self.started = true;
-                    self.stack[0] = JsonContainer::Obj(0);
-                    self.depth = 1;
-                } else {
-                    self.invalid = true;
-                }
-                continue;
-            }
-            if self.closed {
-                if !matches!(b, b' ' | b'\t' | b'\r') {
-                    self.invalid = true;
-                }
-                continue;
-            }
-
-            // Active scalar token?
-            match self.tok {
-                JsonToken::Str { mut esc, mut hex_acc, mut high_surrogate, mut utf8_rem, mut utf8_min, mut utf8_max, capture, is_key } => {
-                    if utf8_rem > 0 {
-                        if b < utf8_min || b > utf8_max {
-                            self.invalid = true;
-                            continue;
-                        }
-                        if capture {
-                            self.push_captured_bytes(&[b]);
-                        }
-                        utf8_rem -= 1;
-                        utf8_min = 0x80;
-                        utf8_max = 0xbf;
-                        self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        continue;
-                    }
-                    if esc == 1 {
-                        if high_surrogate != 0 && b != b'u' {
-                            self.invalid = true;
-                            continue;
-                        }
-                        let ch = match b {
-                            b'"' => Some(b'"'),
-                            b'\\' => Some(b'\\'),
-                            b'/' => Some(b'/'),
-                            b'b' => Some(0x08),
-                            b'f' => Some(0x0c),
-                            b'n' => Some(b'\n'),
-                            b'r' => Some(b'\r'),
-                            b't' => Some(b'\t'),
-                            b'u' => {
-                                esc = 2;
-                                hex_acc = 0;
-                                self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                                continue;
-                            }
-                            _ => {
-                                self.invalid = true;
-                                continue;
-                            }
-                        };
-                        if let Some(c) = ch
-                            && capture
-                        {
-                            self.push_captured_bytes(&[c]);
-                        }
-                        esc = 0;
-                        self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        continue;
-                    }
-                    if esc >= 2 {
-                        let digit = match b {
-                            b'0'..=b'9' => (b - b'0') as u16,
-                            b'a'..=b'f' => (b - b'a' + 10) as u16,
-                            b'A'..=b'F' => (b - b'A' + 10) as u16,
-                            _ => {
-                                self.invalid = true;
-                                continue;
-                            }
-                        };
-                        hex_acc = (hex_acc << 4) | digit;
-                        if esc < 5 {
-                            esc += 1;
-                            self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        } else {
-                            let code = hex_acc;
-                            esc = 0;
-                            if high_surrogate != 0 {
-                                if !(0xDC00..=0xDFFF).contains(&code) {
-                                    self.invalid = true;
-                                    continue;
-                                }
-                                let cp = 0x10000 + (((high_surrogate - 0xD800) as u32) << 10) + ((code - 0xDC00) as u32);
-                                high_surrogate = 0;
-                                if capture && let Some(ch) = char::from_u32(cp) {
-                                    self.push_captured_char(ch);
-                                }
-                            } else if (0xD800..=0xDBFF).contains(&code) {
-                                high_surrogate = code;
-                            } else if (0xDC00..=0xDFFF).contains(&code) {
-                                self.invalid = true;
-                                continue;
-                            } else if capture && let Some(ch) = char::from_u32(code as u32) {
-                                self.push_captured_char(ch);
-                            }
-                            self.tok = JsonToken::Str { esc, hex_acc: 0, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        }
-                        continue;
-                    }
-                    // `esc == 0`
-                    if high_surrogate != 0 && b != b'\\' {
-                        self.invalid = true;
-                        continue;
-                    }
-                    if b == b'\\' {
-                        self.tok = JsonToken::Str { esc: 1, hex_acc: 0, high_surrogate, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key };
-                        continue;
-                    }
-                    if b == b'"' {
-                        self.finish_string(is_key);
-                        continue;
-                    }
-                    if b < 0x20 {
-                        self.invalid = true;
-                        continue;
-                    }
-                    if b < 0x80 {
-                        if capture {
-                            self.push_captured_bytes(&[b]);
-                        }
-                        continue;
-                    }
-                    // Multi-byte UTF-8 lead byte validation.
-                    match b {
-                        0xc2..=0xdf => {
-                            utf8_rem = 1;
-                            utf8_min = 0x80;
-                            utf8_max = 0xbf;
-                        }
-                        0xe0 => {
-                            utf8_rem = 2;
-                            utf8_min = 0xa0;
-                            utf8_max = 0xbf;
-                        }
-                        0xe1..=0xec | 0xee..=0xef => {
-                            utf8_rem = 2;
-                            utf8_min = 0x80;
-                            utf8_max = 0xbf;
-                        }
-                        0xed => {
-                            utf8_rem = 2;
-                            utf8_min = 0x80;
-                            utf8_max = 0x9f;
-                        }
-                        0xf0 => {
-                            utf8_rem = 3;
-                            utf8_min = 0x90;
-                            utf8_max = 0xbf;
-                        }
-                        0xf1..=0xf3 => {
-                            utf8_rem = 3;
-                            utf8_min = 0x80;
-                            utf8_max = 0xbf;
-                        }
-                        0xf4 => {
-                            utf8_rem = 3;
-                            utf8_min = 0x80;
-                            utf8_max = 0x8f;
-                        }
-                        _ => {
-                            self.invalid = true;
-                            continue;
-                        }
-                    }
-                    if capture {
-                        self.push_captured_bytes(&[b]);
-                    }
-                    self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                    continue;
-                }
-                JsonToken::Lit { kind, pos } => {
-                    let word: &[u8] = match kind {
-                        0 => b"true",
-                        1 => b"false",
-                        _ => b"null",
-                    };
-                    if word.get(pos as usize).copied() != Some(b) {
-                        self.invalid = true;
-                        continue;
-                    }
-                    let next = pos + 1;
-                    if next as usize == word.len() {
-                        self.tok = JsonToken::None;
-                        self.finish_value();
-                    } else {
-                        self.tok = JsonToken::Lit { kind, pos: next };
-                    }
-                    continue;
-                }
-                JsonToken::Num { mut phase, neg, mut int_val, mut int_overflow } => {
-                    let consumed = match (phase, b) {
-                        (0, b'0') => {
-                            phase = 1;
-                            true
-                        }
-                        (0, b'1'..=b'9') => {
-                            phase = 2;
-                            int_val = (b - b'0') as u64;
-                            true
-                        }
-                        (2, b'0'..=b'9') => {
-                            match int_val.checked_mul(10).and_then(|v| v.checked_add((b - b'0') as u64)) {
-                                Some(v) => int_val = v,
-                                None => int_overflow = true,
-                            }
-                            true
-                        }
-                        (1 | 2, b'.') => {
-                            phase = 3;
-                            true
-                        }
-                        (3 | 4, b'0'..=b'9') => {
-                            phase = 4;
-                            true
-                        }
-                        (1 | 2 | 4, b'e' | b'E') => {
-                            phase = 5;
-                            true
-                        }
-                        (5, b'+' | b'-') => {
-                            phase = 6;
-                            true
-                        }
-                        (5..=7, b'0'..=b'9') => {
-                            phase = 7;
-                            true
-                        }
-                        _ => false,
-                    };
-                    if consumed {
-                        self.tok = JsonToken::Num { phase, neg, int_val, int_overflow };
-                        continue;
-                    }
-                    self.finish_number(phase, neg, int_val, int_overflow);
-                    if self.invalid {
-                        continue;
-                    }
-                    // Fall through to process delimiter byte `b` in container state!
-                }
-                JsonToken::None => {}
-            }
-
-            // Outside scalar tokens: skip JSON whitespace.
-            if matches!(b, b' ' | b'\t' | b'\r') {
-                continue;
-            }
-            if self.depth == 0 {
-                self.invalid = true;
-                continue;
-            }
-            match self.stack[self.depth - 1] {
-                JsonContainer::Obj(0) => match b {
-                    b'}' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    b'"' => {
-                        let capture = self.depth == 1;
-                        if capture {
-                            self.str_len = 0;
-                            self.str_overflow = false;
-                        }
-                        self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate: 0, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key: true };
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Obj(4) => match b {
-                    b'"' => {
-                        let capture = self.depth == 1;
-                        if capture {
-                            self.str_len = 0;
-                            self.str_overflow = false;
-                        }
-                        self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate: 0, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key: true };
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Obj(1) => {
-                    if b == b':' {
-                        self.stack[self.depth - 1] = JsonContainer::Obj(2);
-                    } else {
-                        self.invalid = true;
-                    }
-                }
-                JsonContainer::Obj(2) => self.start_value(b),
-                JsonContainer::Obj(3) => match b {
-                    b',' => self.stack[self.depth - 1] = JsonContainer::Obj(4),
-                    b'}' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Arr(0) => match b {
-                    b']' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    _ => self.start_value(b),
-                },
-                JsonContainer::Arr(1) => match b {
-                    b',' => self.stack[self.depth - 1] = JsonContainer::Arr(2),
-                    b']' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Arr(2) => self.start_value(b),
-                _ => self.invalid = true,
-            }
-        }
-    }
-
-    /// Feed a slice of bytes, invoking `on_record(at + ms)` for every valid
-    /// complete `\n`-terminated `history::Action` record.
-    pub(crate) fn feed(&mut self, bytes: &[u8], mut on_record: impl FnMut(u64)) {
-        self.feed_lines(bytes, |res| {
-            if let LineAction::Valid(ts) = res {
-                on_record(ts);
-            }
-        });
-    }
-}
-
 /// Snapshot of `actions.jsonl` inode metadata `(dev, ino, len, mtime_sec, mtime_nsec)`.
 type ActionsMetaSnap = (u64, u64, u64, i64, i64);
 
@@ -2900,241 +2161,30 @@ pub(crate) enum BudgetedTailProbe {
     Unreadable(String),
 }
 
-/// Budgeted O(1) EOF tail probe charging every byte read against `*budget_bytes`
-/// and `*bytes_read_out` (Item 10 / Findings 20 & 24). Never reads past `*budget_bytes`,
-/// and refuses a torn or invalid final record.
-pub(crate) fn probe_last_used_from_file_budgeted(f: &mut std::fs::File, len: u64, budget_bytes: &mut u64, bytes_read_out: &mut u64) -> BudgetedTailProbe {
-    use std::io::Seek as _;
-    if len == 0 {
-        return BudgetedTailProbe::Absent;
+/// Check the latest action using the shared decoder and the remaining read budget.
+pub(crate) fn probe_last_used_from_file_budgeted(f: &std::fs::File, len: u64, budget_bytes: &mut u64, bytes_read_out: &mut u64) -> BudgetedTailProbe {
+    use olo_screen_codec::history_files::{self, ActionTail};
+    match history_files::last_action_end_checked_budgeted(f, len, budget_bytes, bytes_read_out) {
+        Ok(ActionTail::End(end)) => BudgetedTailProbe::Value(end),
+        Ok(ActionTail::Absent) => BudgetedTailProbe::Absent,
+        Ok(ActionTail::Limit) => BudgetedTailProbe::Inconclusive,
+        Err(error) => BudgetedTailProbe::Unreadable(format!("couldn't read actions.jsonl: {error}")),
     }
-    if *budget_bytes == 0 {
-        return BudgetedTailProbe::Inconclusive;
-    }
-    let mut prev_need = 0u64;
-    for window in [8 * 1024u64, 64 * 1024, 512 * 1024, 4 * 1024 * 1024] {
-        let target = len.min(window);
-        let clamped = target > *budget_bytes;
-        // Clamp one final attempt to remaining `*budget_bytes` if it covers more
-        // than the previous window so large records within remaining budget succeed!
-        let need = if clamped { len.min(*budget_bytes) } else { target };
-        if need <= prev_need {
-            return BudgetedTailProbe::Inconclusive;
-        }
-        prev_need = need;
-        let from = len - need;
-        if let Err(e) = f.seek(io::SeekFrom::Start(from)) {
-            return BudgetedTailProbe::Unreadable(format!("seek actions.jsonl: {e}"));
-        }
-        let mut scanner = ActionLineScanner::default();
-        let mut last_valid: Option<u64> = None;
-        let mut last_was_invalid = false;
-        let mut skipped_partial = from == 0;
-        let mut buf = [0u8; 32 * 1024];
-        let mut rem = need;
-        while rem > 0 {
-            let want = (buf.len() as u64).min(rem).min(*budget_bytes) as usize;
-            if want == 0 {
-                return BudgetedTailProbe::Inconclusive;
-            }
-            let n = match f.read(&mut buf[..want]) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return BudgetedTailProbe::Unreadable(format!("read actions.jsonl: {e}")),
-            };
-            rem -= n as u64;
-            *budget_bytes = budget_bytes.saturating_sub(n as u64);
-            *bytes_read_out = bytes_read_out.saturating_add(n as u64);
-            let slice = if !skipped_partial {
-                match memchr::memchr(b'\n', &buf[..n]) {
-                    Some(nl) => {
-                        skipped_partial = true;
-                        &buf[nl + 1..n]
-                    }
-                    None => continue,
-                }
-            } else {
-                &buf[..n]
-            };
-            scanner.feed_lines(slice, |res| match res {
-                LineAction::Empty => {}
-                LineAction::Valid(ts) => {
-                    last_valid = Some(ts);
-                    last_was_invalid = false;
-                }
-                LineAction::OversizedPlaceholder => {
-                    last_was_invalid = false;
-                }
-                LineAction::Invalid => {
-                    last_was_invalid = true;
-                }
-            });
-        }
-        match scanner.peek_eof_action() {
-            LineAction::Empty => {}
-            LineAction::Valid(ts) => {
-                last_valid = Some(ts);
-                last_was_invalid = false;
-            }
-            LineAction::OversizedPlaceholder => {
-                last_was_invalid = false;
-            }
-            LineAction::Invalid => {
-                last_was_invalid = true;
-            }
-        }
-        if last_was_invalid {
-            return BudgetedTailProbe::Unreadable("actions.jsonl has an invalid or incomplete final action record".into());
-        }
-        if let Some(ts) = last_valid {
-            return BudgetedTailProbe::Value(ts);
-        }
-        if from == 0 {
-            return BudgetedTailProbe::Absent;
-        }
-        if clamped {
-            return BudgetedTailProbe::Inconclusive;
-        }
-    }
-    BudgetedTailProbe::Inconclusive
 }
 
-/// Read the latest recorded action timestamp (`at + ms` of the LAST valid action
-/// line, matching `crates/screen-pane/src/history.rs::last_used_fast_in`) from
-/// the END of `actions.jsonl` without any 16 MiB prefix cap. Fails closed
-/// (`Unreadable`) whenever the final non-empty record is invalid JSON or torn
-/// rather than falling back to an earlier row (Item 10 / Findings 5, 15, 20).
+/// Check the latest activity in a verified action log and keep its file stamp
+/// for the confirmation guard.
 pub(crate) fn probe_last_used_at(dir_fd: &OwnedFd) -> LastUsedProbe {
-    use std::io::Seek as _;
-    let (mut f, meta) = match open_regular_at(dir_fd, "actions.jsonl") {
+    let (file, meta) = match open_regular_at(dir_fd, "actions.jsonl") {
         Ok(v) => v,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return LastUsedProbe::Absent { meta: None },
         Err(e) => return LastUsedProbe::Unreadable(format!("couldn't read actions.jsonl: {e}")),
     };
     let snap: ActionsMetaSnap = (meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
-    let len = meta.len();
-    if len == 0 {
-        return LastUsedProbe::Absent { meta: Some(snap) };
-    }
-    // Fast O(1) tail scan expanding backwards from EOF (64 KiB -> 512 KiB -> 4 MiB -> 16 MiB),
-    // falling back to a full streaming scan from offset 0 if a giant tail still has no complete line.
-    for window in [64 * 1024u64, 512 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024] {
-        let from = len.saturating_sub(window);
-        if let Err(e) = f.seek(io::SeekFrom::Start(from)) {
-            return LastUsedProbe::Unreadable(format!("seek actions.jsonl: {e}"));
-        }
-        let mut scanner = ActionLineScanner::default();
-        let mut last_valid: Option<u64> = None;
-        let mut last_was_invalid = false;
-        let mut skipped_partial = from == 0;
-        let mut buf = [0u8; 64 * 1024];
-        let mut rem = len - from;
-        while rem > 0 {
-            let want = (buf.len() as u64).min(rem) as usize;
-            let n = match f.read(&mut buf[..want]) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return LastUsedProbe::Unreadable(format!("read actions.jsonl: {e}")),
-            };
-            rem -= n as u64;
-            let slice = if !skipped_partial {
-                match memchr::memchr(b'\n', &buf[..n]) {
-                    Some(nl) => {
-                        skipped_partial = true;
-                        &buf[nl + 1..n]
-                    }
-                    None => continue,
-                }
-            } else {
-                &buf[..n]
-            };
-            scanner.feed_lines(slice, |res| match res {
-                LineAction::Empty => {}
-                LineAction::Valid(ts) => {
-                    last_valid = Some(ts);
-                    last_was_invalid = false;
-                }
-                LineAction::OversizedPlaceholder => {
-                    last_was_invalid = false;
-                }
-                LineAction::Invalid => {
-                    last_was_invalid = true;
-                }
-            });
-        }
-        match scanner.peek_eof_action() {
-            LineAction::Empty => {}
-            LineAction::Valid(ts) => {
-                last_valid = Some(ts);
-                last_was_invalid = false;
-            }
-            LineAction::OversizedPlaceholder => {
-                last_was_invalid = false;
-            }
-            LineAction::Invalid => {
-                last_was_invalid = true;
-            }
-        }
-        if last_was_invalid {
-            return LastUsedProbe::Unreadable("actions.jsonl has an invalid or incomplete final action record".into());
-        }
-        if let Some(ts) = last_valid {
-            return LastUsedProbe::Value { last_used: ts, meta: snap };
-        }
-        if from == 0 {
-            return LastUsedProbe::Absent { meta: Some(snap) };
-        }
-    }
-    // File > 16 MiB and final 16 MiB contained no valid/invalid record: full streaming scan from 0 (no cap).
-    if let Err(e) = f.seek(io::SeekFrom::Start(0)) {
-        return LastUsedProbe::Unreadable(format!("seek actions.jsonl: {e}"));
-    }
-    let mut scanner = ActionLineScanner::default();
-    let mut last_valid: Option<u64> = None;
-    let mut last_was_invalid = false;
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = match f.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return LastUsedProbe::Unreadable(format!("read actions.jsonl: {e}")),
-        };
-        scanner.feed_lines(&buf[..n], |res| match res {
-            LineAction::Empty => {}
-            LineAction::Valid(ts) => {
-                last_valid = Some(ts);
-                last_was_invalid = false;
-            }
-            LineAction::OversizedPlaceholder => {
-                last_was_invalid = false;
-            }
-            LineAction::Invalid => {
-                last_was_invalid = true;
-            }
-        });
-    }
-    match scanner.peek_eof_action() {
-        LineAction::Empty => {}
-        LineAction::Valid(ts) => {
-            last_valid = Some(ts);
-            last_was_invalid = false;
-        }
-        LineAction::OversizedPlaceholder => {
-            last_was_invalid = false;
-        }
-        LineAction::Invalid => {
-            last_was_invalid = true;
-        }
-    }
-    if last_was_invalid {
-        LastUsedProbe::Unreadable("actions.jsonl has an invalid or incomplete final action record".into())
-    } else if let Some(ts) = last_valid {
-        LastUsedProbe::Value { last_used: ts, meta: snap }
-    } else {
-        LastUsedProbe::Absent { meta: Some(snap) }
+    match olo_screen_codec::history_files::last_action_end_checked(&file, meta.len()) {
+        Ok(Some(last_used)) => LastUsedProbe::Value { last_used, meta: snap },
+        Ok(None) => LastUsedProbe::Absent { meta: Some(snap) },
+        Err(error) => LastUsedProbe::Unreadable(format!("couldn't read actions.jsonl: {error}")),
     }
 }
 
@@ -5895,6 +4945,11 @@ wait
         let contents = std::fs::read_to_string(path.join("actions.jsonl")).unwrap();
         assert_eq!((while_locked.is_ok_and(|result| result.is_err()), contents.lines().count()), (true, 1));
         assert_eq!(serde_json::from_str::<serde_json::Value>(contents.trim()).unwrap()["at"], 200);
+        record_stop_action_locked(Some(&dir_fd), None, folder.path(), "qa", 100, 2).unwrap();
+        let after = std::fs::read_to_string(path.join("actions.jsonl")).unwrap();
+        assert!(after.starts_with(&contents));
+        let last: serde_json::Value = serde_json::from_str(after.lines().last().unwrap()).unwrap();
+        assert_eq!(last, serde_json::json!({"at":200,"ms":2,"kind":"stop","args":[]}));
     }
 
     #[test]
@@ -6861,8 +5916,7 @@ wait
     ///   `state_root/NAME` was swapped aside during shutdown.
     /// - Item 8: `open_or_create_private_dir_fd` enforces `(mode & 0o077) == 0` (tightens `0755` to `0700`)
     ///   and rejects a group-writable ancestor (`0775`).
-    /// - Item 10: `ActionLineScanner` matches serde semantics (`\u0061t`, surrogate pairs, rejects invalid
-    ///   `{"at":100,"ms":0,"kind":}`, missing `kind`/`ms`, trailing comma, duplicate key, non-string `args`).
+    /// - Item 10: shared action decoder accepts legacy headers and rejects invalid JSON.
     #[test]
     fn final_item8_item10_private_mode_077_and_schema_scanner() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -6892,31 +5946,26 @@ wait
             assert!(!uid_owned_dir_mode_safe(uid, uid, 0, 0o775, false), "agy-r1 F1: shared root-group 0775 outside 0700 ancestor must be rejected");
         }
 
-        // 2. Item 10: schema-correct `ActionLineScanner` vs serde semantics.
-        let scan_one = |line: &[u8]| -> LineAction {
-            let mut sc = ActionLineScanner::default();
-            let mut res = LineAction::Empty;
-            sc.feed_lines(line, |r| res = r);
-            res
-        };
-        assert_eq!(scan_one(b"{\"\\u0061t\":200,\"\\u006ds\":5,\"\\u006bind\":\"click\"}\n"), LineAction::Valid(205));
-        assert_eq!(scan_one(b"{\"at\":100,\"ms\":10,\"kind\":\"type\",\"args\":[\"hi \\uD83D\\uDE00\"],\"result\":{\"ok\":true},\"error\":null}\n"), LineAction::Valid(110));
-        assert_eq!(scan_one(b"{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"args\":[]}\n"), LineAction::OversizedPlaceholder);
-        assert_eq!(scan_one(b"   \t\r\n"), LineAction::Empty);
+        // 2. The shared decoder accepts escaped keys, JSON whitespace, and legacy records.
+        use olo_screen_codec::history_files::{ActionTimestamp, action_timestamp_end};
+        assert_eq!(action_timestamp_end(br#"{"\u0061t":200,"\u006ds":5,"\u006bind":"click"}"#), ActionTimestamp::ActionEnd(205));
+        assert_eq!(action_timestamp_end(br#"{"at":100,"ms":10,"kind":"type","args":["hi \uD83D\uDE00"],"result":{"ok":true},"error":null}"#), ActionTimestamp::ActionEnd(110));
+        assert_eq!(action_timestamp_end(br#"{"at":0,"ms":0,"kind":"oversized","args":[]}"#), ActionTimestamp::Placeholder);
+        assert_eq!(action_timestamp_end(b"   \t\r\n"), ActionTimestamp::Empty);
+        assert_eq!(action_timestamp_end(br#"{"at":100,"kind":"click"}"#), ActionTimestamp::ActionEnd(100));
+        for header_only in [&br#"{"at":100,"ms":0}"#[..], &br#"{"at":100,"ms":0,"kind":"click","args":[123]}"#[..], &br#"{"at":100,"ms":0,"kind":"click","error":42}"#[..]] {
+            assert_eq!(action_timestamp_end(header_only), ActionTimestamp::HeaderEnd(100));
+        }
         for invalid in [
-            &b"{\"at\":100,\"ms\":0,\"kind\":}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\",}\n"[..],
-            &b"{\"at\":100,\"ms\":0}\n"[..],
-            &b"{\"at\":100,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":-1,\"ms\":0,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":100.5,\"ms\":0,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":100,\"at\":200,\"ms\":0,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\",\"args\":[123]}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\",\"error\":42}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\"} junk\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"\\uD800\"}\n"[..],
+            &br#"{"at":100,"ms":0,"kind":}"#[..],
+            &br#"{"at":100,"ms":0,"kind":"click",}"#[..],
+            &br#"{"at":-1,"ms":0,"kind":"click"}"#[..],
+            &br#"{"at":100.5,"ms":0,"kind":"click"}"#[..],
+            &br#"{"at":100,"at":200,"ms":0,"kind":"click"}"#[..],
+            &br#"{"at":100,"ms":0,"kind":"click"} junk"#[..],
+            &br#"{"at":100,"ms":0,"kind":"\uD800"}"#[..],
         ] {
-            assert_eq!(scan_one(invalid), LineAction::Invalid, "Item 10: scanner must reject invalid JSON {:?}", String::from_utf8_lossy(invalid));
+            assert_eq!(action_timestamp_end(invalid), ActionTimestamp::Invalid, "invalid row {:?}", String::from_utf8_lossy(invalid));
         }
 
         // 3. Item 5: Clear staging rolls back ALL frames and returns Stale (75) if actions.jsonl changes before commit!
@@ -7123,7 +6172,7 @@ wait
     }
 
     /// Round 1 agy-review Finding 2 + Round 2 confirming Finding 1:
-    /// `ActionLineScanner::feed_lines` must scan strings with a trailing UTF-8
+    /// The shared action decoder must scan strings with a trailing UTF-8
     /// character OR repeated multi-byte UTF-8 characters in strictly linear O(N) time.
     #[test]
     fn agy_r1_f2_non_ascii_string_scan_is_linear() {
@@ -7147,11 +6196,9 @@ wait
 
         for (label, line) in cases {
             let t0 = Instant::now();
-            let mut sc = ActionLineScanner::default();
-            let mut got = LineAction::Empty;
-            sc.feed_lines(&line, |r| got = r);
+            let got = olo_screen_codec::history_files::action_timestamp_end(&line);
             let elapsed = t0.elapsed();
-            assert_eq!(got, LineAction::Valid(12350), "agy-r1/r2 F1: UTF-8 record ({label}) must parse validly");
+            assert_eq!(got, olo_screen_codec::history_files::ActionTimestamp::ActionEnd(12350), "agy-r1/r2 F1: UTF-8 record ({label}) must parse validly");
             assert!(elapsed < Duration::from_millis(200), "agy-r1/r2 F1: quadratic non-ASCII string scan ({label}) took {elapsed:?} for {} bytes!", line.len());
         }
     }
@@ -7172,17 +6219,102 @@ wait
             let big_arg = "x".repeat(80 * 1024);
             writeln!(f, "{{\"at\":88888,\"ms\":12,\"kind\":\"type\",\"args\":[\"{big_arg}\"]}}").unwrap();
         }
-        let mut f = std::fs::File::open(&act).unwrap();
+        let f = std::fs::File::open(&act).unwrap();
         let len = f.metadata().unwrap().len();
         let mut budget = 512 * 1024u64;
         let mut read_bytes = 0u64;
-        let res = probe_last_used_from_file_budgeted(&mut f, len, &mut budget, &mut read_bytes);
+        let res = probe_last_used_from_file_budgeted(&f, len, &mut budget, &mut read_bytes);
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(res, BudgetedTailProbe::Value(88900), "agy-r1 F3: 80 KiB tail record must succeed within 512 KiB budget");
         assert!(read_bytes <= 512 * 1024, "agy-r1 F3: exceeded 512 KiB budget (read {read_bytes})");
     }
 
-    /// Round 1 agy-review Finding 4: `LineAction::OversizedPlaceholder` must NOT
+    #[test]
+    fn action_log_rex_probes_and_clear_reject_malformed_placeholders() {
+        use olo_screen_codec::history_files;
+        use std::os::fd::AsFd as _;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("state");
+        let rt = folder.path().join("rt");
+        let trash = folder.path().join("trash");
+        std::fs::create_dir_all(&rt).unwrap();
+        let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &root, trash_root: &trash };
+        let mut results = Vec::new();
+        for (name, tail) in [
+            ("high", "{\"at\":150,\"ms\":0,\"kind\":\"oversized\",\"actor\":false}\n"),
+            ("zero", "{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"actor\":false}\n"),
+            ("masked", "not-json\n{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"args\":[]}\n"),
+        ] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            let path = root.join(name).join("actions.jsonl");
+            std::fs::write(&path, format!("{{\"at\":148,\"ms\":0,\"kind\":\"click\"}}\n{tail}")).unwrap();
+            let dir = open_verified_subdir(&root, name).unwrap();
+            let probe = probe_last_used_at(&dir);
+            let unreadable = matches!(probe, LastUsedProbe::Unreadable(_));
+            let confirmed = match probe {
+                LastUsedProbe::Value { last_used, .. } => last_used,
+                _ => 148,
+            };
+            let file = std::fs::File::open(&path).unwrap();
+            let len = file.metadata().unwrap().len();
+            let mut budget = 64 * 1024;
+            let mut read = 0;
+            let budgeted = matches!(probe_last_used_from_file_budgeted(&file, len, &mut budget, &mut read), BudgetedTailProbe::Unreadable(_));
+            {
+                let _lock = history_files::lock_actions(dir.as_fd(), true).unwrap();
+                history_files::append_action_locked(dir.as_fd(), r#"{"at":147,"ms":1,"kind":"click"}"#).unwrap();
+            }
+            let receipt = history_files::queue_action(root.clone(), name.into(), r#"{"at":149,"ms":0,"kind":"passkey"}"#.into()).unwrap();
+            receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+            let before = std::fs::read(&path).unwrap();
+            let refused = matches!(
+                run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, name, ExpectedScreen { expected_started: Some(0), expected_last_used: Some(confirmed) }, || {}),
+                Err(GuardedError::Stale(_))
+            );
+            results.push((name, unreadable, budgeted, refused, std::fs::read(&path).ok() == Some(before)));
+        }
+        assert_eq!(results, [("high", true, true, true, true), ("zero", true, true, true, true), ("masked", true, true, true, true)]);
+    }
+
+    #[test]
+    fn action_log_rex_probes_accept_the_shared_legacy_shapes() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let path = folder.path().join("qa/actions.jsonl");
+        let mut results = Vec::new();
+        for row in [r#"{"at":150,"kind":"fill","actor":"dana","outcome":"dispatched"}"#, r#"{"at":148,"ms":2}"#] {
+            std::fs::write(&path, row).unwrap();
+            let direct = matches!(probe_last_used_at(&dir), LastUsedProbe::Value { last_used: 150, .. });
+            let file = std::fs::File::open(&path).unwrap();
+            let len = file.metadata().unwrap().len();
+            let mut budget = 65536;
+            let mut read = 0;
+            let budgeted = probe_last_used_from_file_budgeted(&file, len, &mut budget, &mut read) == BudgetedTailProbe::Value(150);
+            results.push((direct, budgeted));
+        }
+        assert_eq!(results, [(true, true); 2]);
+    }
+
+    #[test]
+    fn action_log_rex_clear_accepts_the_unchanged_unterminated_tail() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("state");
+        let rt = folder.path().join("rt");
+        let trash = folder.path().join("trash");
+        std::fs::create_dir_all(&rt).unwrap();
+        let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &root, trash_root: &trash };
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        std::fs::write(&path, b"{\"at\":148,\"kind\":\"click\"}\n{\"at\":150,\"kind\":\"click\"}").unwrap();
+        let dir = open_verified_subdir(&root, "qa").unwrap();
+        let LastUsedProbe::Value { last_used, .. } = probe_last_used_at(&dir) else { panic!("expected checked activity") };
+        assert_eq!(last_used, 150);
+        assert!(run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "qa", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(last_used) }, || {}).is_ok());
+        assert!(!path.exists());
+    }
+
+    /// Round 1 agy-review Finding 4: A valid oversized placeholder must NOT
     /// be misclassified as `Unreadable` or abort window expansion in either
     /// `probe_last_used_at` or `probe_last_used_from_file_budgeted`.
     #[test]
@@ -7198,11 +6330,11 @@ wait
         let dfd = open_verified_subdir(&base, "s_over").unwrap();
         assert!(matches!(probe_last_used_at(&dfd), LastUsedProbe::Absent { meta: Some(_) }), "agy-r1 F4: placeholder-only file must be Absent, got {:?}", probe_last_used_at(&dfd));
         {
-            let mut f = std::fs::File::open(&act).unwrap();
+            let f = std::fs::File::open(&act).unwrap();
             let len = f.metadata().unwrap().len();
             let mut budget = 64 * 1024;
             let mut read_b = 0;
-            assert_eq!(probe_last_used_from_file_budgeted(&mut f, len, &mut budget, &mut read_b), BudgetedTailProbe::Absent, "agy-r1 F4: budgeted placeholder-only file must be Absent");
+            assert_eq!(probe_last_used_from_file_budgeted(&f, len, &mut budget, &mut read_b), BudgetedTailProbe::Absent, "agy-r1 F4: budgeted placeholder-only file must be Absent");
         }
 
         // Case 2: Valid row (1005), then >64 KiB of placeholders -> MUST expand past 64 KiB window and return 1005!
@@ -7220,12 +6352,12 @@ wait
             probe_last_used_at(&dfd)
         );
         {
-            let mut f = std::fs::File::open(&act).unwrap();
+            let f = std::fs::File::open(&act).unwrap();
             let len = f.metadata().unwrap().len();
             let mut budget = 512 * 1024;
             let mut read_b = 0;
             assert_eq!(
-                probe_last_used_from_file_budgeted(&mut f, len, &mut budget, &mut read_b),
+                probe_last_used_from_file_budgeted(&f, len, &mut budget, &mut read_b),
                 BudgetedTailProbe::Value(1005),
                 "agy-r1 F4: budgeted trailing placeholders >64 KiB must expand window to find 1005"
             );
