@@ -36009,5 +36009,6 @@ other: 편집한 동영상 {n}개를 원본 옆에 표시된 이름의 MP4로 �
 
 It closes once it’s sent.
 메시지가 전송되면 닫힙니다.
+
 {} · Recorder
 {} · 화면 기록기

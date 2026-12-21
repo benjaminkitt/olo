@@ -36341,5 +36341,6 @@ other: Die {n} bearbeiteten Videos werden neben den Originalen unter den gezeigt
 
 It closes once it’s sent.
 Es wird geschlossen, sobald die Nachricht gesendet ist.
+
 {} · Recorder
 {} · Bildschirmrekorder

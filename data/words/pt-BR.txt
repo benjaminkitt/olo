@@ -36346,5 +36346,6 @@ other: Os {n} vídeos editados são exportados ao lado dos originais como os MP4
 
 It closes once it’s sent.
 Fecha assim que a mensagem sair.
+
 {} · Recorder
 {} · Gravador de tela

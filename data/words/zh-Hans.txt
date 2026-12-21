@@ -36009,5 +36009,6 @@ other: 编辑过的 {n} 个视频会以显示的名称导出为 MP4，保存在�
 
 It closes once it’s sent.
 邮件发出后会关闭。
+
 {} · Recorder
 {} · 屏幕录制
