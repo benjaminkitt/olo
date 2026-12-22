@@ -1,7 +1,7 @@
 //! One focus target per project. The grid owns scrolling and the window
 //! owns its interests in the shared host streams.
 use super::*;
-use grid::{Grid, Heading, Visible};
+use grid::{Grid, Heading, Look, Visible};
 use olo_armada_proto::helm::State;
 use olo_armada_proto::helm_preview::Frame;
 use olo_armada_proto::helm_preview::{LEGACY, Tile, VERSION, WHOLE};
@@ -10,7 +10,6 @@ use olo_kit::{
     widgets::{SCROLL_BAR, ScrollBar},
     words::tr,
 };
-use olo_rex_term::terminal_pane::Metrics;
 
 pub(super) struct Card {
     pub key: Key,
@@ -312,7 +311,7 @@ impl Deck {
     }
 
     /// Tile `i`, `card`'s; `chips`, its head keeps a chip's column (any tile has a colour).
-    fn column(&mut self, i: usize, card: Card, chips: bool, connections: &connections::Connections, metrics: Metrics, cx: &mut Cx<ArmadaApp>) -> Element {
+    fn column(&mut self, i: usize, card: Card, chips: bool, connections: &connections::Connections, look: Look, cx: &mut Cx<ArmadaApp>) -> Element {
         let grid = self.grid.unwrap();
         let key = card.key.clone();
         let focus = &self.focus[&key];
@@ -333,7 +332,7 @@ impl Deck {
             }
             Some(w.lease.as_ref()?.screen(t))
         });
-        let (cw, ch) = metrics.cell;
+        let (cw, ch) = look.metrics.cell;
         let cols = (((grid.width - 4. * m::TIGHT) / cw).floor() as usize).max(2);
         let rows = (((f32::from(self.bounds.size.height) - grid::HEADER - 2. * m::TIGHT) / ch).floor() as usize).max(1);
         let mut fixed = false;
@@ -353,7 +352,7 @@ impl Deck {
             if let Some(row) = view.reading {
                 value.push_str(&format!(" · {}", view.screen.read(row)));
             }
-            canvas(move |g, b| view.paint(g, b, &metrics, focused)).size_full().into_element()
+            canvas(move |g, b| view.paint(g, b, &look, focused)).size_full().into_element()
         } else {
             self.readers.remove(&key);
             let (text, action) = if !card.live {
@@ -367,6 +366,9 @@ impl Deck {
             } else {
                 (String::new(), None)
             };
+            // (With no words it waits for its first picture, on the ground that will be under
+            // it. Words are the window's, on the window's.)
+            let waiting = text.is_empty().then(|| olo_rex_term::themes::hsla(look.theme.background));
             let info = div()
                 .flex()
                 .flex_col()
@@ -392,7 +394,7 @@ impl Deck {
                 .child(
                     canvas(move |g, b| {
                         let p = theme::palette();
-                        style::fill_rect(g, b, style::c(p.document_background));
+                        style::fill_rect(g, b, waiting.unwrap_or_else(|| style::c(p.document_background)));
                         style::sunken(g, b, &p, focused);
                     })
                     .absolute()
@@ -486,11 +488,11 @@ impl Deck {
     /// each tile's head has a chip's column and, in a window that isn't `tight` (as the
     /// project view's `tight_v`), the gap over the tiles is 4 pt more, the strip of each
     /// coloured tile drawn in it.
-    pub(super) fn body(&mut self, strip: Strip, connections: &connections::Connections, metrics: Metrics, width: f32, tight: bool, cx: &mut Cx<ArmadaApp>) -> Element {
+    pub(super) fn body(&mut self, strip: Strip, connections: &connections::Connections, look: Look, width: f32, tight: bool, cx: &mut Cx<ArmadaApp>) -> Element {
         let Strip { cards, complete, requests: count, empty } = strip;
         let chips = cards.iter().any(|c| crate::accent::hue(c.project.accent.as_deref()).is_some());
         let lifted = chips && !tight;
-        let grid = Grid::new(width, cards.len(), metrics.cell.0);
+        let grid = Grid::new(width, cards.len(), look.metrics.cell.0);
         self.arrange(grid, &cards, complete, cx);
         self.watches(&cards, grid, connections, cx);
         let visible = grid.visible(self.left);
@@ -585,7 +587,7 @@ impl Deck {
                 .children(action.map(|(text, msg)| Button::new(text).on_click(cx.msg(Msg::Helm(msg)))));
         } else {
             for (i, card) in cards.into_iter().enumerate().take(visible.end).skip(visible.start) {
-                strip = strip.child(self.column(i, card, chips, connections, metrics.clone(), cx));
+                strip = strip.child(self.column(i, card, chips, connections, look.clone(), cx));
             }
         }
         // (The strips over the tiles' top edges, in the gap's lower 4 pt: each as wide as its

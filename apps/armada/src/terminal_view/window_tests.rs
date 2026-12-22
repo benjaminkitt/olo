@@ -156,7 +156,7 @@ fn typing_during_attach_belongs_only_to_the_screen_seen() {
             watch: 1, tile: 0, revision: 1, seq: 42, frame_base: None,
             source_cols: 80, source_rows: 1, top: 0, cols: 80, rows: 1, omitted_right: false,
             layout: Some(Layout { cursor: Some((0, 0)), alternate: false, wrapped: vec![], appearance: Some(Appearance {
-                cursor: None, shape: 2, wide: false, blinking: false, password: false,
+                own_colors: true, foreground: None, background: None, cursor: None, shape: 2, wide: false, blinking: false, password: false,
             }) }),
             changed: vec![Row { y: 0, runs: vec![] }],
         };
@@ -529,6 +529,65 @@ fn a_path_is_a_link_only_where_its_host_says_it_is_there() {
     ask(&window, |t, cx| t.link_key(&ModifiersChangedEvent { modifiers: Modifiers::default(), capslock: Default::default() }, cx));
     over(&window, 8, 0);
     assert_eq!(asked(&told).0, [path("src/main.rs")], "what the host said outlived the key");
+    window.close();
+}
+
+/// The picture shown until the terminal is attached is in the scheme the person chose, whatever
+/// the host's palette: letters, grounds and underlines. An older host doesn't say which
+/// colours the program set itself. Letters it gives an index and a ground keep the colour it
+/// sent, and the cursor isn't the last client's.
+#[test]
+fn a_picture_is_in_the_scheme_the_person_chose() {
+    use olo_rex_term::{
+        settings::{SchemeChoice, TermLook},
+        themes,
+    };
+    use olo_rex_vt::Rgb;
+    use serde_json::json;
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Picture", 640.0, 400.0), move |cx| {
+        let term = cx.new_view(|_| TerminalView::new(None, None));
+        Place { term }
+    });
+    // One underlined cell: its letter, ground, line and the cursor's colour, as the pane has them.
+    let shown = |look: &TermLook, ink: serde_json::Value, appearance: serde_json::Value| {
+        let frame = serde_json::from_value(json!({
+            "watch": 1, "tile": 0, "revision": 1, "frame_base": null, "seq": 1, "source_cols": 80, "source_rows": 1,
+            "top": 0, "cols": 80, "rows": 1, "omitted_right": false,
+            "changed": [{ "y": 0, "runs": [{ "x": 0, "width": 1, "text": "a", "ink": ink }] }],
+            "layout": { "wrapped": [], "cursor": [1, 0], "alternate": false, "appearance": appearance },
+        }))
+        .unwrap();
+        let look = look.clone();
+        ask(&window, move |t, cx| {
+            t.set_look(look, cx);
+            t.begin_attach(Some("pty"), Some(&frame), cx);
+            let drawn = t.drawn.borrow();
+            let cell = &drawn.frame.rows[&drawn.frame.order[0]].row.cells[0];
+            [cell.fg, cell.bg, cell.style.underline_color, drawn.frame.header.as_ref().unwrap().0.cursor]
+        })
+    };
+    const LINE: u8 = olo_armada_proto::helm_preview::Ink::UNDERLINE;
+    let mut wrong = Vec::new();
+    for scheme_choice in [SchemeChoice::Dark, SchemeChoice::Light] {
+        let look = TermLook { scheme_choice, ..Default::default() };
+        let theme = themes::resolve_theme(&look, &olo_kit::theme::palette());
+        let ink = json!({ "fg": [1, 2, 3], "bg": [4, 5, 6], "marks": LINE, "palette": 2, "bg_palette": 4, "underline_color": [7, 8, 9], "underline_palette": 9 });
+        let got = shown(&look, ink, json!({ "own_colors": true, "cursor": null, "shape": 2, "wide": false, "blinking": false, "password": false }));
+        let want = [Some(theme.palette[2]), Some(theme.palette[4]), Some(theme.palette[9]), theme.cursor];
+        if got != want {
+            wrong.push(format!("{scheme_choice:?}: {got:?}, not {want:?}"));
+        }
+
+        let Rgb { r, g, b } = theme.palette[2];
+        let ink = json!({ "fg": [1, 2, 3], "bg": [r, g, b], "marks": LINE, "palette": 2 });
+        let got = shown(&look, ink, json!({ "cursor": [10, 11, 12], "shape": 2, "wide": false, "blinking": false, "password": false }));
+        let want = [Some(Rgb::new(1, 2, 3)), Some(theme.palette[2]), None, theme.cursor];
+        if got != want {
+            wrong.push(format!("{scheme_choice:?}, an older host: {got:?}, not {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     window.close();
 }
 

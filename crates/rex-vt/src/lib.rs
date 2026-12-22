@@ -24,7 +24,7 @@ pub mod ffi {
     include!(concat!(env!("OUT_DIR"), "/ghostty_vt_bindings.rs"));
 }
 
-pub use color::{Rgb, TerminalTheme, default_palette, generate_extended_palette, parse_color, parse_ghostty_theme, parse_itermcolors, parse_palette_entry};
+pub use color::{ProgramColors, Rgb, TerminalTheme, default_palette, generate_extended_palette, parse_color, parse_ghostty_theme, parse_itermcolors, parse_palette_entry};
 pub use error::VtError;
 pub use input::{KeyEncoder, KeyMods, KeyPress, MouseAction, MouseButton, MouseEncoder, MouseGeometry, encode_focus, encode_paste, paste_is_safe};
 pub use render::{

@@ -4,6 +4,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-22
+
+### Helm's tiles use the terminal colours you chose
+
+*01:12* — Tiles in Helm now draw a lead's terminal in the scheme set in View ▸ Terminal, as the project view does. Here the desktop is light and terminals are Always Dark. Cedar Market's tile has the dark scheme's ground, text, ANSI colours and cursor. Dock Ledger is waiting for its first picture on the same ground. Billing is stopped, so its message stays in the window's colours. Before, the tiles took the desktop's colours, so terminals set to dark showed on white (issue 219).
+
+![Helm's tiles use the terminal colours you chose](2026-12-22/011221-helm-s-tiles-use-the-terminal-colours-you-chose.png)
+
 ## 2026-12-21
 
 ### Agent Screen logs

@@ -174,6 +174,11 @@ pub struct CellStyle {
     /// Set when the cell foreground was explicitly chosen from palette index 0..16
     /// (useful for optional bold-is-bright behavior).
     pub fg_palette_index: Option<u8>,
+    /// The palette's entry the cell's background is, where it is one: with the
+    /// foreground's, what someone who draws the cell in another palette needs.
+    pub bg_palette_index: Option<u8>,
+    /// The palette's entry `underline_color` is, where it is one.
+    pub underline_palette_index: Option<u8>,
 }
 
 /// Extracted cell ready for Olo's `RowCache` and `GlyphRun` layout.
@@ -619,6 +624,16 @@ impl RenderState {
             ffi::GHOSTTY_NO_VALUE => None,
             code => return Err(VtError::from_ffi(code)),
         };
+        // (A cell that is only a background carries it in its word, over its style's.)
+        let mut bg_palette_index = None;
+        if content_tag == ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE {
+            let mut index: ffi::GhosttyColorPaletteIndex = 0;
+            // SAFETY: COLOR_PALETTE writes one palette index, and is asked only of a cell with that content tag.
+            unsafe {
+                check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_COLOR_PALETTE, ptr::from_mut(&mut index).cast::<c_void>()))?;
+            }
+            bg_palette_index = Some(index);
+        }
 
         let (fg, style) = if has_styling {
             let mut fg_raw = ffi::GhosttyColorRgb::default();
@@ -636,8 +651,10 @@ impl RenderState {
             }
 
             let underline_color = resolve_style_color(st.underline_color, palette);
-            // SAFETY: The palette tag selects the one-byte palette union member (a valid 256-entry index).
-            let fg_palette_index = if st.fg_color.tag as u32 == ffi::GHOSTTY_STYLE_COLOR_PALETTE { Some(unsafe { st.fg_color.value.palette }) } else { None };
+            let fg_palette_index = palette_index(st.fg_color);
+            if content_tag != ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE && content_tag != ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_RGB {
+                bg_palette_index = palette_index(st.bg_color);
+            }
             let flags = st.flags;
             let style = CellStyle {
                 bold: (flags & (1 << 0)) != 0,
@@ -651,10 +668,12 @@ impl RenderState {
                 underline: UnderlineStyle::from_flags(flags),
                 underline_color,
                 fg_palette_index,
+                bg_palette_index,
+                underline_palette_index: palette_index(st.underline_color),
             };
             (fg, style)
         } else {
-            (None, CellStyle::default())
+            (None, CellStyle { bg_palette_index, ..CellStyle::default() })
         };
 
         Ok((RenderCell { codepoint, grapheme, wide, fg, bg, style, hyperlink }, content_tag))
@@ -868,6 +887,14 @@ fn style_id_bits_in(json: &str) -> Option<(u32, u64)> {
     let field = cell.get("bits")?.get("style_id")?;
     let (lsb, width) = (field.get("lsb")?.as_u64()?, field.get("width")?.as_u64()?);
     (width == 16 && lsb <= 48).then_some((lsb as u32, 0xffff))
+}
+
+fn palette_index(c: ffi::GhosttyStyleColor) -> Option<u8> {
+    match c.tag as u32 {
+        // SAFETY: The palette tag selects the one-byte palette union member (a valid 256-entry index).
+        ffi::GHOSTTY_STYLE_COLOR_PALETTE => Some(unsafe { c.value.palette }),
+        _ => None,
+    }
 }
 
 fn resolve_style_color(c: ffi::GhosttyStyleColor, palette: &[Rgb; 256]) -> Option<Rgb> {

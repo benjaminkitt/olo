@@ -48809,6 +48809,19 @@ can be narrower. Type is two points smaller than in Project, at least
 wheel scroll sideways. Click a tile to focus it. Return, Space or Open
 opens the project. Back restores the focused lead.
 
+A tile and Project draw a terminal in the same colours, the ones chosen
+in View ▸ Terminal (`themes::resolve_theme`). Helm resolves them
+once for each render and hands them to every tile in `grid::Look`. A new
+choice, or a desktop that turns light or dark, repaints the tiles
+without a new picture from the host. The two also share the rules for
+faint and inverse text (`themes::cell_colors`), the least contrast
+(`themes::legible`) and the underlines
+(`terminal_pane::paint_underline`). A tile waiting for its first picture
+is filled with the scheme's background. A tile with words, such as
+Disconnected, keeps the window's colours, as every tile's header, edge
+and focus ring do. The cursor is a 1 pt line in the cursor's colour. The
+line under the row being read is in the colour of the terminal's text.
+
 Page Up or a vertical scroll holds the current screen. Page Down reads
 ahead and Go Live follows output again. Up and Down let an agent read
 one line at a time in the focused tile's value. No terminal text enters
@@ -48846,12 +48859,35 @@ hidden pictures while the presence queue has output.
 
 The client keeps the last complete picture in memory. Only visible tiles
 need a redraw when a picture arrives. The terminal pane can paint it
-immediately with the ordinary Rex painter and an unfocused cursor. A
-missing or oversized picture leaves the pane blank until attach. Images,
-links and concealed text belong to the live terminal. In an unlocked
-pane, whether or not a picture is shown, Armada holds up to 64 KiB of
-typing for one attach. It discards the batch on overflow, a lock, a
-failed attach or a change of PTY. The batch expires two seconds after
+immediately with the ordinary Rex painter and an unfocused cursor. A v3
+picture gives the palette index of a run's text (`Ink::palette`), its
+background (`Ink::bg_palette`) and its underline
+(`Ink::underline_palette`), and the client draws each from its own
+scheme. If the program changed that palette entry (OSC 4), the host
+leaves the index out and the client draws the RGB value beside it.
+`Appearance` has a foreground, background or cursor colour only where
+the program set one (OSC 10, 11 or 12). A colour the program set to what
+the host's scheme already had counts as the program's
+(`olo_rex_vt::ProgramColors`).
+
+`Appearance::own_colors` says that the host keeps these two rules. An
+older v3 host doesn't send it. It gives text the index of an entry the
+program changed and sends backgrounds as RGB. The cursor colour it sends
+can be the program's or come from the last client's scheme. For such a
+host the client uses the index only for text on the default background.
+Text with an index on a background of its own is drawn in the RGB value
+the host sent, because the viewer's colour for that index could be the
+same as the background. Default text there takes the viewer's default
+foreground, as in the live terminal. The cursor's colour comes from the
+viewer's scheme. All the new fields are optional. A run counts as 48
+bytes towards the 2 MiB limit in every version, so that a client never
+refuses a screen its host accepts.
+
+A missing or oversized picture leaves the pane blank until attach.
+Images, links and concealed text belong to the live terminal. In an
+unlocked pane, whether or not a picture is shown, Armada holds up to 64
+KiB of typing for one attach. It discards the batch on overflow, a lock,
+a failed attach or a change of PTY. The batch expires two seconds after
 the first key. Output on the same PTY leaves the keys intact. The client
 sends them in order as ordinary numbered input once the live terminal is
 in place.

@@ -66,6 +66,14 @@ pub fn to_rex_theme_args(theme: &TerminalTheme) -> (String, String, Option<Strin
     (theme.foreground.to_hex(), theme.background.to_hex(), theme.cursor.map(Rgb::to_hex), palette, scheme)
 }
 
+/// A cell's letters and ground as drawn: faint letters part of the way to their ground, then
+/// the two exchanged where the cell is inverse. The live pane and a picture of a terminal
+/// (Agent Armada's Helm) both draw by it. What follows is [`legible`].
+pub fn cell_colors(fg: Rgb, bg: Rgb, faint: bool, inverse: bool) -> (Rgb, Rgb) {
+    let fg = if faint { mix(fg, bg, 0.55) } else { fg };
+    if inverse { (bg, fg) } else { (fg, bg) }
+}
+
 /// WCAG contrast ratio helper (fast table-backed luminance).
 pub fn legible(fg: Rgb, bg: Rgb, min_contrast: f32) -> Rgb {
     if min_contrast <= 1.01 || fg == bg {

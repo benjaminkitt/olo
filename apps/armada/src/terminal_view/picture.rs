@@ -1,7 +1,10 @@
 //! A picture has no input path or terminal state. Turn its runs into the
 //! same rows Rex paints and keep any typing until the live screen arrives.
 use super::*;
-use olo_armada_proto::{PtyKey, helm_preview::{Frame as Picture, Ink}};
+use olo_armada_proto::{
+    PtyKey,
+    helm_preview::{Appearance, Frame as Picture, Ink},
+};
 use olo_rex_vt::{CellStyle, CellWide, CursorInfo, CursorStyle, RenderCell, RenderColors, RenderRow, Rgb, RowId, UnderlineStyle};
 
 #[derive(Default)]
@@ -170,19 +173,55 @@ impl TerminalView {
     }
 }
 
-fn rgb([r, g, b]: [u8; 3]) -> Rgb {
+pub(crate) fn rgb([r, g, b]: [u8; 3]) -> Rgb {
     Rgb::new(r, g, b)
+}
+
+/// What the picture says of its program's own colours. None from an older host, which can't
+/// tell them from the palette's or the last client's ([`Appearance::own_colors`]).
+pub(crate) fn own(picture: &Picture) -> Option<&Appearance> {
+    picture.layout.as_ref()?.appearance.as_ref().filter(|a| a.own_colors)
+}
+
+/// The default letters, the ground and the cursor's colour (none: the letters') of a picture
+/// drawn in `theme`: what its program set of its own, else the theme's.
+pub(crate) fn defaults(picture: &Picture, theme: &TerminalTheme) -> (Rgb, Rgb, Option<Rgb>) {
+    let own = own(picture);
+    let letters = own.and_then(|a| a.foreground).map_or(theme.foreground, rgb);
+    let ground = own.and_then(|a| a.background).map_or(theme.background, rgb);
+    (letters, ground, own.and_then(|a| a.cursor).map(rgb).or(theme.cursor))
+}
+
+/// A run's letters, ground and underline: by their indices in `palette`, else as the host
+/// drew them. None: the terminal's default (an underline's: the letters' colour).
+///
+/// An older host (`own` false) gives letters an index even where the program changed that
+/// entry, and gives their ground none. Letters with an index on such a ground stay as the
+/// host drew them, since the viewer's own entry could be the same colour as the ground.
+/// (Default letters there are the viewer's default, as in the live terminal.)
+pub(crate) fn run_colors(ink: &Ink, palette: &[Rgb; 256], own: bool) -> [Option<Rgb>; 3] {
+    let indexed = own || ink.bg.is_none();
+    let shown = |index: Option<u8>, drawn: Option<[u8; 3]>| index.filter(|_| indexed).map(|i| palette[usize::from(i)]).or(drawn.map(rgb));
+    [shown(ink.palette, ink.fg), shown(ink.bg_palette, ink.bg), shown(ink.underline_palette, ink.underline_color)]
+}
+
+pub(crate) fn underline_of(ink: &Ink) -> UnderlineStyle {
+    match ink.underline {
+        Some(2) => UnderlineStyle::Double,
+        Some(3) => UnderlineStyle::Curly,
+        Some(4) => UnderlineStyle::Dotted,
+        Some(5) => UnderlineStyle::Dashed,
+        _ if ink.marks & Ink::UNDERLINE != 0 => UnderlineStyle::Single,
+        _ => UnderlineStyle::None,
+    }
 }
 
 fn rows(picture: &Picture, theme: &TerminalTheme) -> Option<Frame> {
     let layout = picture.layout.as_ref()?;
     let appearance = layout.appearance.as_ref()?;
-    let colors = RenderColors {
-        background: theme.background,
-        foreground: theme.foreground,
-        cursor: appearance.cursor.map(rgb).or(theme.cursor),
-        palette: theme.palette_256(),
-    };
+    let own = own(picture).is_some();
+    let (foreground, background, cursor) = defaults(picture, theme);
+    let colors = RenderColors { background, foreground, cursor, palette: theme.palette_256() };
     let cursor = CursorInfo {
         viewport_pos: layout.cursor,
         visible: layout.cursor.is_some(),
@@ -207,24 +246,19 @@ fn rows(picture: &Picture, theme: &TerminalTheme) -> Option<Frame> {
         for run in &row.runs {
             let ink = run.ink;
             let has = |flag| ink.marks & flag != 0;
+            let [fg, bg, underline_color] = run_colors(&ink, &palette, own);
             let style = CellStyle {
                 bold: has(Ink::BOLD), italic: has(Ink::ITALIC), faint: has(Ink::FAINT), inverse: has(Ink::INVERSE),
                 strikethrough: has(Ink::STRIKE), overline: has(Ink::OVERLINE),
-                underline: match ink.underline {
-                    Some(2) => UnderlineStyle::Double,
-                    Some(3) => UnderlineStyle::Curly,
-                    Some(4) => UnderlineStyle::Dotted,
-                    Some(5) => UnderlineStyle::Dashed,
-                    _ if has(Ink::UNDERLINE) => UnderlineStyle::Single,
-                    _ => UnderlineStyle::None,
-                },
-                underline_color: ink.underline_color.map(rgb),
+                underline: underline_of(&ink),
+                underline_color,
                 fg_palette_index: ink.palette,
+                bg_palette_index: ink.bg_palette,
+                underline_palette_index: ink.underline_palette,
                 ..Default::default()
             };
             let start = usize::from(run.x);
-            let fg = ink.palette.map(|i| palette[i as usize]).or_else(|| ink.fg.map(rgb));
-            let cell = RenderCell { style, fg, bg: ink.bg.map(rgb), ..blank.clone() };
+            let cell = RenderCell { style, fg, bg, ..blank.clone() };
             if run.text.is_ascii() {
                 for (x, byte) in run.text.bytes().enumerate() {
                     cells[start + x] = RenderCell { codepoint: byte.into(), ..cell.clone() };

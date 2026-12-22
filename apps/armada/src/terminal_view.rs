@@ -61,8 +61,8 @@ use olo_rex_vt::{
 };
 
 mod copied;
-mod picture;
 mod pastes;
+pub(crate) mod picture;
 pub(crate) use pastes::{PASTE_QUEUE_BYTES, Ticket};
 mod links;
 pub use links::{FoundPath, PathAsk, PathLook};

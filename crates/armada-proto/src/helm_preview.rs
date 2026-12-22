@@ -169,9 +169,12 @@ impl Frame {
 }
 
 fn fits_memory<'a>(rows: impl Iterator<Item = &'a Row>) -> bool {
+    // What a run counts as: its size when v3 came, whatever it is now. If a viewer counted
+    // more than its host, it would refuse a screen that the host then sends again and again.
+    const RUN: usize = 48;
     let mut used = 0;
     for row in rows {
-        used += row.runs.capacity() * size_of::<Run>() + row.runs.iter().map(|run| run.text.capacity()).sum::<usize>();
+        used += row.runs.capacity() * RUN + row.runs.iter().map(|run| run.text.capacity()).sum::<usize>();
         if used > 2 * 1024 * 1024 {
             return false;
         }
@@ -238,12 +241,20 @@ pub struct Ink {
     pub fg: Option<[u8; 3]>,
     pub bg: Option<[u8; 3]>,
     pub marks: u8,
+    /// The palette's entries `fg` and `bg` are, for a viewer that draws them in its own
+    /// palette. None for a colour the program chose itself, by its value or by changing the
+    /// entry, and from a host that says no index: then `fg` and `bg` are drawn as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_palette: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline_color: Option<[u8; 3]>,
+    /// The entry `underline_color` is, as `palette` is `fg`'s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline_palette: Option<u8>,
 }
 
 impl Ink {
@@ -286,6 +297,19 @@ pub struct Layout {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Appearance {
+    /// Whether the host tells the program's own colours from the palette's. Then no run has the
+    /// index of an entry the program changed, and the three colours below are the program's.
+    /// False from an older host: a run's `palette` can be an entry the program changed, its
+    /// ground has no index, and `cursor` can be from the scheme of the last window that showed
+    /// the terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_colors: bool,
+    /// The default letters, the ground and the cursor in the colours the program set itself.
+    /// None: the viewer's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<[u8; 3]>,
     pub cursor: Option<[u8; 3]>,
     pub shape: u8,
     pub wide: bool,
@@ -481,6 +505,25 @@ mod tests {
             screen = decoder.accept(serde_json::from_slice(&bytes).unwrap()).unwrap();
         }
         assert!(matches!(screen, Some(Reply::Frame(f)) if f == frame));
+    }
+
+    /// A v3 host has always been free to send a screen this dense. If a viewer refuses it, the
+    /// host sends it again and again. It comes as packets here, because a row read from them
+    /// has room for more runs than it holds, and the limit counts that room.
+    #[test]
+    fn a_screen_as_dense_as_an_older_host_sends_is_taken() {
+        let (cols, rows) = (500, 80);
+        let tile = Tile { run: 1, tree_id: "t".into(), lead_id: "l".into(), pty_id: "p".into(), max_cols: WHOLE.0, max_rows: WHOLE.1 };
+        let runs = (0..cols).map(|x| Run { x, width: 1, text: "a".into(), ink: Ink { marks: (x % 2) as u8, ..Default::default() } }).collect::<Vec<_>>();
+        let changed = (0..rows).map(|y| Row { y, runs: runs.clone() }).collect();
+        let frame = Frame { watch: 1, tile: 0, revision: 1, frame_base: None, seq: 1, source_cols: cols, source_rows: rows, top: 0, cols, rows, omitted_right: false, layout: None, changed };
+        let mut decoder = Decoder::default();
+        let mut received = None;
+        for bytes in frame.packets().expect("the packets' own limits leave room for it") {
+            received = decoder.accept(serde_json::from_slice(&bytes).unwrap()).unwrap();
+        }
+        let Some(Reply::Frame(frame)) = received else { panic!("the packets ended without a frame") };
+        assert!(frame.apply(&mut None, &tile));
     }
 
     #[test]

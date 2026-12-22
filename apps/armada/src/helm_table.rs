@@ -901,10 +901,10 @@ impl ArmadaApp {
             } else {
                 ("Filters hide the selected leads", "", Some(("Clear Filters", Message::ClearFilters)))
             };
-            let metrics = olo_rex_term::terminal_pane::Metrics::new(olo_kit::scale_factor(), None, (self.config.terminal.font_size - 2.).max(10.), 1., 0.);
+            let look = grid::Look::of(&self.config.terminal);
             let strip = tiles::Strip { cards: rows.cards, complete: !rows.waiting, requests: count, empty };
             let tight = f32::from(cx.viewport_size().height).max(MIN_HEIGHT) < TIGHT_WINDOW_H;
-            let content = self.helm.deck.body(strip, &self.connections, metrics, room, tight, cx);
+            let content = self.helm.deck.body(strip, &self.connections, look, room, tight, cx);
             return div().size_full().px(px(edge)).pt(px(gap)).pb(px(edge)).child(content).into_element();
         }
         let slot = if short {

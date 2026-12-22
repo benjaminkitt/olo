@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ffi;
+use crate::{GhosttyTerminal, VtError, error::check, ffi};
+use std::{ffi::c_void, ptr};
 
 /// Even verbose XML palettes are small. Limit scanning work on imported files.
 pub const MAX_THEME_BYTES: usize = 1 << 20;
@@ -117,6 +118,83 @@ impl TerminalTheme {
     /// True if the theme background is light (`perceived_luminance > 0.5`).
     pub fn is_light(&self) -> bool {
         self.background.perceived_luminance() > 0.5
+    }
+}
+
+/// The colours the program in a terminal set itself (OSC 4, 10, 11 and 12) and has not given
+/// back, apart from the theme it was given ([`GhosttyTerminal::apply_theme`]).
+pub struct ProgramColors {
+    pub foreground: Option<Rgb>,
+    pub background: Option<Rgb>,
+    pub cursor: Option<Rgb>,
+    /// Which entries of the palette are the program's.
+    pub palette: [bool; 256],
+}
+
+/// A terminal's default colour, or palette, while another or none is in its place. Dropping
+/// this puts the default back, also on an error or an unwind. It must not outlive the
+/// terminal's lock.
+struct Borrowed<'a, T> {
+    term: &'a GhosttyTerminal,
+    option: ffi::GhosttyTerminalOption,
+    default: &'a T,
+}
+
+impl<T> Drop for Borrowed<'_, T> {
+    fn drop(&mut self) {
+        // SAFETY: `default` is the option's own type (one GhosttyColorRgb, or 256 of them),
+        // which the setter copies, under the terminal's lock. The setter can't fail here: it
+        // stores a colour in place, and a palette in the memory it already has for one.
+        unsafe { ffi::ghostty_terminal_set(self.term.raw(), self.option, ptr::from_ref(self.default).cast::<c_void>()) };
+    }
+}
+
+impl ProgramColors {
+    /// The program's colours in `term` now, also where one equals the default. Ghostty keeps
+    /// the two apart but only answers with the colour in effect. Where that equals the default,
+    /// this takes the default away for a moment and reads what is left. (Doing so marks the
+    /// terminal's palette as changed, so its next [`crate::RenderState`] update reads every row.)
+    pub fn of(term: &GhosttyTerminal) -> Result<Self, VtError> {
+        let _access = term.lock();
+        // (No value: a terminal never given a theme, or one with no cursor colour in it.)
+        let one = |data| {
+            let mut c = ffi::GhosttyColorRgb::default();
+            // SAFETY: Each key asked for below writes one GhosttyColorRgb, under the terminal's lock.
+            match unsafe { ffi::ghostty_terminal_get(term.raw(), data, ptr::from_mut(&mut c).cast::<c_void>()) } {
+                ffi::GHOSTTY_SUCCESS => Ok(Some(Rgb::from_ffi(c))),
+                ffi::GHOSTTY_NO_VALUE => Ok(None),
+                code => Err(VtError::from_ffi(code)),
+            }
+        };
+        let program = |data, data_default, option| {
+            let now = one(data)?;
+            let Some(default) = one(data_default)?.filter(|&default| now == Some(default)) else { return Ok(now) };
+            let _back = Borrowed { term, option, default: &default.to_ffi() };
+            // SAFETY: NULL clears the option's default, under the terminal's lock.
+            check(unsafe { ffi::ghostty_terminal_set(term.raw(), option, ptr::null()) })?;
+            one(data)
+        };
+        let all = |data| {
+            let mut colors = [ffi::GhosttyColorRgb::default(); 256];
+            // SAFETY: Both palette keys write 256 GhosttyColorRgb, under the terminal's lock.
+            check(unsafe { ffi::ghostty_terminal_get(term.raw(), data, colors.as_mut_ptr().cast::<c_void>()) })?;
+            Ok::<_, VtError>(colors.map(Rgb::from_ffi))
+        };
+        let (now, default) = (all(ffi::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)?, all(ffi::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT)?);
+        // (A palette can't be cleared. This one differs from the default in every entry.)
+        let other = default.map(|c| Rgb::new(!c.r, !c.g, !c.b));
+        let under_other = {
+            let _back = Borrowed { term, option: ffi::GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, default: &default.map(Rgb::to_ffi) };
+            // SAFETY: The setter copies 256 GhosttyColorRgb, under the terminal's lock.
+            check(unsafe { ffi::ghostty_terminal_set(term.raw(), ffi::GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, other.map(Rgb::to_ffi).as_ptr().cast::<c_void>()) })?;
+            all(ffi::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)?
+        };
+        Ok(Self {
+            foreground: program(ffi::GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND, ffi::GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND_DEFAULT, ffi::GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND)?,
+            background: program(ffi::GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, ffi::GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT, ffi::GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND)?,
+            cursor: program(ffi::GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, ffi::GHOSTTY_TERMINAL_DATA_COLOR_CURSOR_DEFAULT, ffi::GHOSTTY_TERMINAL_OPT_COLOR_CURSOR)?,
+            palette: std::array::from_fn(|i| now[i] != default[i] || under_other[i] != other[i]),
+        })
     }
 }
 
