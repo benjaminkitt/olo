@@ -338,7 +338,10 @@ fn lifecycle_lock_in(dir: &Path, name: &str, mode: libc::c_int) -> Result<std::f
 /// Read `/proc/{pid}/stat`'s 22nd field (process start time in clock ticks) to
 /// detect PID reuse when validating `.control` or session identity.
 pub fn proc_start_ticks(pid: i32) -> Option<u64> {
-    started_ticks(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    if pid <= 0 {
+        return None;
+    }
+    started_ticks(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)
 }
 
 fn parse_control_lock_meta(bytes: &[u8]) -> Option<(i32, Option<u64>)> {
@@ -769,8 +772,7 @@ fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io:
     if stat_cut {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
-    let stat = String::from_utf8_lossy(&stat);
-    let fields = stat.rsplit_once(')').ok_or(std::io::ErrorKind::InvalidData)?.1;
+    let fields = stat_tail(&stat).ok_or(std::io::ErrorKind::InvalidData)?;
     let state = fields.split_whitespace().next();
     let ticks = started_ticks(&stat).ok_or(std::io::ErrorKind::InvalidData)?;
     if matches!(state, Some("Z" | "X" | "x")) || expected_start_ticks.is_some_and(|expected| expected != ticks) {
@@ -884,13 +886,19 @@ pub fn is_screen_session_alive(pid: i32, name: &str) -> bool {
 
 /// When a process started, in clock ticks since boot (`/proc/PID/stat`'s
 /// 22nd field, after its name in parentheses, which may hold anything).
-fn started_ticks(stat: &str) -> Option<u64> {
-    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
+fn started_ticks(stat: &[u8]) -> Option<u64> {
+    stat_tail(stat)?.split_ascii_whitespace().nth(19)?.parse().ok()
+}
+
+/// The kernel fields after comm, which can contain arbitrary bytes and ')'.
+pub(crate) fn stat_tail(stat: &[u8]) -> Option<&str> {
+    let end = stat.iter().rposition(|&byte| byte == b')')?;
+    std::str::from_utf8(&stat[end + 1..]).ok()
 }
 
 /// How long ago process `pid` started.
 fn age(pid: i32) -> Option<Duration> {
-    let ticks = started_ticks(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)?;
+    let ticks = proc_start_ticks(pid)?;
     let uptime: f64 = std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()?;
     // SAFETY: sysconf has no preconditions.
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
@@ -898,8 +906,8 @@ fn age(pid: i32) -> Option<Duration> {
 }
 
 fn parent(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    stat_tail(&stat)?.split_ascii_whitespace().nth(1)?.parse().ok()
 }
 
 struct StrayCandidate {
@@ -2491,8 +2499,7 @@ fn signal_pidfd(pidfd: &std::os::fd::OwnedFd, sig: i32, flags: u32) -> std::io::
 
 fn process_group_and_ticks(pid: i32) -> Option<(i32, u64)> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-    let stat = String::from_utf8_lossy(&stat);
-    let group = stat.rsplit_once(')')?.1.split_whitespace().nth(2)?.parse().ok()?;
+    let group = stat_tail(&stat)?.split_ascii_whitespace().nth(2)?.parse().ok()?;
     Some((group, started_ticks(&stat)?))
 }
 
@@ -2619,6 +2626,11 @@ pub fn stop_if_expected(name: &str, expected_started: Option<u64>, expected_last
     stop_if_expected_in(&dir(), &crate::history::root_dir(), name, expected_started, expected_last_used)
 }
 
+/// The CLI records its successful Stop before releasing the lifecycle lock.
+pub fn stop_if_expected_with_history(name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>, mut action: crate::history::Action) -> Result<(), String> {
+    stop_if_expected_record_in(&dir(), &crate::history::root_dir(), name, expected_started, expected_last_used, Some(&mut action))
+}
+
 /// Stop a local launch after checking its identity under the lifecycle lock.
 pub fn stop_if_launch_expected(name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
     let rt_dir = dir();
@@ -2638,13 +2650,29 @@ pub(crate) fn stop_if_generation_in(rt_dir: &Path, name: &str, expected_started:
 }
 
 pub(crate) fn stop_if_expected_in(rt_dir: &Path, state_root: &Path, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
+    stop_if_expected_record_in(rt_dir, state_root, name, expected_started, expected_last_used, None)
+}
+
+fn stop_if_expected_record_in(
+    rt_dir: &Path,
+    state_root: &Path,
+    name: &str,
+    expected_started: Option<u64>,
+    expected_last_used: Option<u64>,
+    action: Option<&mut crate::history::Action>,
+) -> Result<(), String> {
     let _life = lock_lifecycle_in(rt_dir, name)?;
     // Astra #2: acquire the exclusive control lease under the lifecycle lock
     // BEFORE checking history and hold it through Stop so local Stop cannot
     // bypass another viewer's Take Control lease or an in-flight CLI action.
     let _ctrl = try_acquire_control_in(rt_dir, name)?;
     check_expected_last_used(state_root, name, expected_last_used)?;
-    stop_locked(rt_dir, name, expected_started)
+    stop_locked(rt_dir, name, expected_started)?;
+    if let Some(action) = action {
+        action.ms = crate::history::now_ms().saturating_sub(action.at);
+        crate::history::record_in(state_root, name, action);
+    }
+    Ok(())
 }
 
 // ---- Input -----------------------------------------------------------------
@@ -4529,8 +4557,10 @@ mod tests {
     /// When a process started, past a name with spaces and parentheses.
     #[test]
     fn a_process_start_from_its_stat() {
-        let stat = "4102 (olo (x) session) S 4061 4102 4102 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 12 0 987654 1000 200 18446744073709551615";
+        let stat = b"4102 (olo (x) \xff session) S 4061 4102 4102 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 12 0 987654 1000 200 18446744073709551615";
         assert_eq!(started_ticks(stat), Some(987654));
+        assert_eq!(stat_tail(stat).unwrap().split_ascii_whitespace().nth(1), Some("4061"));
+        assert_eq!(started_ticks(b"4102 (name) S 4061 \xff"), None);
     }
 
     use super::*;

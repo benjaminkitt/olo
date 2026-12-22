@@ -13888,12 +13888,14 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                                 // claim or unlink a replacement session (Finding 29).
                                 let pre_gen = if is_screen {
                                     if let Some(target_name) = crate::screens_sock::target_name_for_bridge_args(&screen_args) {
-                                        tokio::task::spawn_blocking(move || crate::screens_sock::snapshot_desktop_screen_gen(&target_name)).await.ok().flatten()
+                                        tokio::task::spawn_blocking(move || crate::screens_sock::snapshot_desktop_screen_gen(&target_name))
+                                            .await
+                                            .unwrap_or(crate::screens_sock::DesktopScreenBefore::Indeterminate)
                                     } else {
-                                        None
+                                        crate::screens_sock::DesktopScreenBefore::Indeterminate
                                     }
                                 } else {
-                                    None
+                                    crate::screens_sock::DesktopScreenBefore::Indeterminate
                                 };
                                 let resp = bridge::handle_bridge_request(&label, &policy, req, &forward, &|_| {}).await;
                                 if is_screen && resp.ok {

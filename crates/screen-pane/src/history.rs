@@ -277,6 +277,70 @@ fn openat_regular(dir_fd: &OwnedFd, file: &str, flags: i32, mode: libc::mode_t) 
     Ok(f)
 }
 
+struct StateFilePin {
+    _file: File,
+    metadata: std::fs::Metadata,
+}
+
+impl StateFilePin {
+    fn capture(dir: &OwnedFd, name: &str) -> io::Result<Option<Self>> {
+        let file = match openat_regular(dir, name, libc::O_RDONLY, 0) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let metadata = file.metadata()?;
+        // A pinned inode cannot be reused during the operation. Its metadata
+        // also identifies an in-place change made by an older writer.
+        Ok(Some(Self { _file: file, metadata }))
+    }
+
+    fn unchanged(a: &Option<Self>, b: &Option<Self>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                let stamp = |m: &std::fs::Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+                stamp(&a.metadata) == stamp(&b.metadata)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The state directory and the files that identify a stopped screen. Keep
+/// these descriptors open across a command so a deleted and recreated screen
+/// cannot be mistaken for its predecessor. Actions may append to its log.
+pub struct StoppedStateIdentity {
+    dir: OwnedFd,
+    screen: Option<StateFilePin>,
+    owner: Option<StateFilePin>,
+    listed: bool,
+}
+
+impl StoppedStateIdentity {
+    pub fn capture(dir: OwnedFd) -> io::Result<Self> {
+        let screen = StateFilePin::capture(&dir, "screen.json")?;
+        let owner = StateFilePin::capture(&dir, "owner.json")?;
+        let listed = screen.is_some() || is_regular_at(&dir, "actions.jsonl");
+        Ok(Self { dir, screen, owner, listed })
+    }
+
+    pub fn matches(&self, current: &OwnedFd) -> io::Result<bool> {
+        let directory = |fd: &OwnedFd| -> io::Result<(u64, u64)> {
+            let metadata = File::from(fd.try_clone()?).metadata()?;
+            Ok((metadata.dev(), metadata.ino()))
+        };
+        if directory(&self.dir)? != directory(current)? {
+            return Ok(false);
+        }
+        Ok(StateFilePin::unchanged(&self.screen, &StateFilePin::capture(current, "screen.json")?) && StateFilePin::unchanged(&self.owner, &StateFilePin::capture(current, "owner.json")?))
+    }
+
+    pub fn was_listed(&self) -> bool {
+        self.listed
+    }
+}
+
 fn read_regular_at(dir_fd: &OwnedFd, file: &str, max_bytes: usize) -> Option<Vec<u8>> {
     let f = openat_regular(dir_fd, file, libc::O_RDONLY, 0).ok()?;
     let len = f.metadata().ok()?.len();
@@ -524,10 +588,15 @@ fn a_guarded_fill_record_contains_only_metadata() {
 
 pub(crate) fn record_in(root: &Path, name: &str, action: &Action) {
     let Ok(dfd) = ensure_screen_dir_fd(root, name) else { return };
+    record_in_dir(&dfd, action);
+}
+
+/// Append to an existing, pinned screen directory without recreating its path.
+pub fn record_in_dir(dfd: &OwnedFd, action: &Action) {
     let Ok(_actions) = olo_screen_codec::history_files::lock_actions(dfd.as_fd(), true) else { return };
-    if let Ok(f) = openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0)
+    if let Ok(f) = openat_regular(dfd, "actions.jsonl", libc::O_RDONLY, 0)
         && f.metadata().is_ok_and(|m| m.len() > MAX_BYTES)
-        && let Ok(all) = read_actions_for_retention(&dfd)
+        && let Ok(all) = read_actions_for_retention(dfd)
     {
         let mut first_kept = all.len() / 2;
         if all[first_kept..].iter().all(Action::is_oversized)
@@ -535,7 +604,7 @@ pub(crate) fn record_in(root: &Path, name: &str, action: &Action) {
         {
             first_kept = last_real;
         }
-        let _ = replace_actions(&dfd, ".actions", &all[first_kept..]);
+        let _ = replace_actions(dfd, ".actions", &all[first_kept..]);
     }
     if let Ok(line) = action_line(action) {
         let _ = olo_screen_codec::history_files::append_action_locked(dfd.as_fd(), &line);

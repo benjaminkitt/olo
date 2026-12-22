@@ -35,7 +35,7 @@ use olo_screen_pane::{
     pane::{paint_status_dot, paint_status_ring, tertiary_ink},
     paths,
     rex_sock::{self, HostScreenState, MAX_HOSTS, MAX_RESPONSE_LINE_BYTES, MAX_TOTAL_SCREENS, RexFollowLine, RexHost, RexHostConn, RexScreen, RexSockRequest},
-    screens::{self, Screen},
+    screens::{self, Screen, proc_start_ticks},
     shares,
 };
 use serde::{Deserialize, Serialize};
@@ -236,19 +236,6 @@ fn signal_eventfd(fd: &OwnedFd) {
 fn drain_eventfd(fd: &OwnedFd) {
     let mut buf: u64 = 0;
     let _ = unsafe { libc::read(fd.as_raw_fd(), (&raw mut buf).cast(), std::mem::size_of::<u64>()) };
-}
-
-/// Read `/proc/<pid>/stat` field 22 (`starttime` in clock ticks) so pidfd
-/// retention keys on `(pid, start_ticks)` rather than numeric PID alone
-/// (B.11 / Astra #21: prevents PID reuse from retaining an exited pidfd).
-fn proc_start_ticks(pid: i32) -> Option<u64> {
-    if pid <= 0 {
-        return None;
-    }
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let after_comm = stat.rsplit_once(')')?.1;
-    // Field 3 (`state`) is index 0 after `") "`; field 22 (`starttime`) is index 19.
-    after_comm.split_whitespace().nth(19)?.parse::<u64>().ok()
 }
 
 /// Files inside a screen's state folder that affect the sidebar list or its

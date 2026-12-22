@@ -39,11 +39,13 @@ use std::{
 use olo_rex_client::{RexEndpoint, SshAskpass, SshSessionPool, SshTarget, ssh::screen_command, transport::AsyncReadWrite};
 use olo_rex_link::screen_wire::{self, FollowEvent, HostScreen, HostScreenState, HostScreenStatus, MAX_JSON_LINE, OwnerPane, ScreenOwner};
 use olo_screen_pane::{
+    history::StoppedStateIdentity,
     paths as screen_paths,
     rex_sock::{
         self, MAX_CAPABILITIES, MAX_ERROR_LEN, MAX_HOST_KEY_LEN, MAX_HOSTS, MAX_LABEL_LEN, MAX_REQUEST_LINE_BYTES, MAX_RESPONSE_LINE_BYTES, MAX_SCREEN_DIM, MAX_SCREENS_PER_HOST, MAX_STATE_FILE_BYTES,
         MAX_TITLE_LEN, MAX_TOTAL_SCREENS, RexFollowLine, RexHost, RexHostConn, RexScreen, RexScreensState, RexSockRequest, RexSockResponse, STATE_VERSION,
     },
+    screens::{SessionPresence, proc_start_ticks as desktop_proc_start_ticks, screen_session_presence_in},
 };
 use olo_sync::Mutex;
 use serde::{Deserialize, Serialize};
@@ -675,6 +677,13 @@ pub struct DesktopScreenGen {
     pub launch_token: Option<[u8; 16]>,
 }
 
+pub enum DesktopScreenBefore {
+    Running(DesktopScreenGen),
+    Stopped(Box<StoppedStateIdentity>),
+    NoDescriptor,
+    Indeterminate,
+}
+
 /// Action taken by a host agent on a desktop screen through Rex's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BridgeScreenAction {
@@ -762,7 +771,6 @@ fn bridge_started_action(name: String, v: &serde_json::Value) -> Option<BridgeSc
 struct DesktopRuntimeScreen {
     name: String,
     pid: i32,
-    #[serde(default)]
     started: u64,
     #[serde(default)]
     launch_token: Option<[u8; 16]>,
@@ -778,19 +786,20 @@ struct DesktopRuntimeScreen {
     sound: bool,
 }
 
-fn desktop_proc_start_ticks(pid: i32) -> Option<u64> {
-    if pid <= 0 {
-        return None;
-    }
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-    fields.get(19)?.parse().ok()
+fn read_owner_file_at(dir_fd: &OwnedFd, file_name: &str) -> Option<ScreenOwner> {
+    read_owner_file_checked_at(dir_fd, file_name).ok().flatten()
 }
 
-fn read_owner_file_at(dir_fd: &OwnedFd, file_name: &str) -> Option<ScreenOwner> {
-    let bytes = read_bounded_regular_at(dir_fd, file_name, 64 * 1024)?;
-    let owner = serde_json::from_slice::<ScreenOwner>(&bytes).ok()?;
-    (!owner.block_id.is_empty()).then_some(owner)
+fn read_owner_file_checked_at(dir_fd: &OwnedFd, file_name: &str) -> io::Result<Option<ScreenOwner>> {
+    let Some(bytes) = read_bounded_regular_at_checked(dir_fd, file_name, 64 * 1024)? else { return Ok(None) };
+    if bytes.iter().copied().find(|&byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) != Some(b'{') {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let owner = serde_json::from_slice::<ScreenOwner>(&bytes).map_err(io::Error::other)?;
+    if owner.block_id.is_empty() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(owner))
 }
 
 fn read_desktop_runtime_screen_at(rt_fd: &OwnedFd, name: &str) -> Option<DesktopRuntimeScreen> {
@@ -825,6 +834,16 @@ fn desktop_gen_matches(actual: &DesktopScreenGen, expected: &DesktopScreenGen) -
     true
 }
 
+fn owner_conflicts_with_desktop_gen(owner: &ScreenOwner, generation: &DesktopScreenGen) -> bool {
+    owner.screen_pid.is_some_and(|pid| pid != generation.pid)
+        || owner.screen_started.is_some_and(|started| started != generation.started)
+        || owner.screen_start_ticks.is_some_and(|ticks| generation.start_ticks.is_some_and(|actual| ticks != actual))
+}
+
+fn owner_matches_desktop_gen(owner: &ScreenOwner, generation: &DesktopScreenGen) -> bool {
+    owner.screen_pid == Some(generation.pid) && owner.screen_started == Some(generation.started) && generation.start_ticks.is_some() && owner.screen_start_ticks == generation.start_ticks
+}
+
 fn owner_matches_running(owner: &ScreenOwner, s: &DesktopRuntimeScreen) -> bool {
     if owner.screen_pid.is_some_and(|p| p != s.pid) {
         return false;
@@ -840,19 +859,37 @@ fn owner_matches_running(owner: &ScreenOwner, s: &DesktopRuntimeScreen) -> bool 
     true
 }
 
-/// Snapshot the currently running desktop screen generation for `name` (used
-/// before executing a bridged `olo-screen` command).
-pub fn snapshot_desktop_screen_gen(name: &str) -> Option<DesktopScreenGen> {
+/// Observe the target before executing a bridged `olo-screen` command.
+pub fn snapshot_desktop_screen_gen(name: &str) -> DesktopScreenBefore {
+    let (rt_dir, state_root) = desktop_screen_dirs();
+    snapshot_desktop_screen_gen_in(&rt_dir, &state_root, name)
+}
+
+fn snapshot_desktop_screen_gen_in(rt_dir: &Path, state_root: &Path, name: &str) -> DesktopScreenBefore {
     if rex_sock::validate_screen_name(name).is_err() {
-        return None;
+        return DesktopScreenBefore::Indeterminate;
     }
-    let (rt_dir, _) = desktop_screen_dirs();
-    let rt_fd = open_verified_owned_dir(&rt_dir, false).ok()?;
-    let s = read_desktop_runtime_screen_at(&rt_fd, name)?;
-    if !olo_screen_pane::screens::is_screen_session_alive_in(&rt_dir, s.pid, name, s.start_ticks) {
-        return None;
+    let Ok((rt_fd, _life_lock)) = lock_desktop_lifecycle_in(rt_dir, name) else { return DesktopScreenBefore::Indeterminate };
+    match read_desktop_runtime_screen_checked_at(&rt_fd, name) {
+        Ok(None) => match open_desktop_state_dir(state_root, name, false) {
+            Ok(Some(dir)) => {
+                let Ok(_owner) = acquire_lock_at(&dir, ".owner.lock", Some(OWNER_LOCK_TIMEOUT)) else { return DesktopScreenBefore::Indeterminate };
+                StoppedStateIdentity::capture(dir).map_or(DesktopScreenBefore::Indeterminate, |identity| DesktopScreenBefore::Stopped(Box::new(identity)))
+            }
+            Ok(None) => DesktopScreenBefore::NoDescriptor,
+            Err(_) => DesktopScreenBefore::Indeterminate,
+        },
+        Ok(Some(screen)) if screen_session_presence_in(rt_dir, screen.pid, name, screen.start_ticks) == SessionPresence::Running => {
+            let generation = desktop_gen_of(&screen);
+            if generation.start_ticks.is_some() { DesktopScreenBefore::Running(generation) } else { DesktopScreenBefore::Indeterminate }
+        }
+        _ => DesktopScreenBefore::Indeterminate,
     }
-    Some(desktop_gen_of(&s))
+}
+
+enum DesktopOwnerClaim {
+    Started(DesktopScreenGen),
+    Mutated(DesktopScreenBefore),
 }
 
 /// Record ownership of a desktop screen (`NAME.owner.json` in `rt_dir` and
@@ -878,8 +915,14 @@ fn record_desktop_owner_in(
     if rex_sock::validate_screen_name(name).is_err() || block_id.is_empty() {
         return Ok(None);
     }
+    let claim = if is_start {
+        let Some(generation) = expected_gen else { return Ok(None) };
+        DesktopOwnerClaim::Started(generation)
+    } else {
+        DesktopOwnerClaim::Mutated(expected_gen.map_or_else(|| snapshot_desktop_screen_gen_in(rt_dir, state_root, name), DesktopScreenBefore::Running))
+    };
     let (rt_fd, _life_lock) = lock_desktop_lifecycle_in(rt_dir, name)?;
-    Ok(record_desktop_owner_locked_in(&rt_fd, state_root, name, host_key, session_id, block_id, is_start, expected_gen)?.map(|(owner, _owner_lock)| owner))
+    Ok(record_desktop_owner_locked_in(rt_dir, &rt_fd, state_root, name, host_key, session_id, block_id, claim)?.map(|(owner, _owner_lock)| owner))
 }
 
 /// Start, Stop and Delete in olo-screen use this same stable lock. Take it
@@ -895,15 +938,7 @@ fn lock_desktop_lifecycle_in(rt_dir: &Path, name: &str) -> io::Result<(OwnedFd, 
 
 /// Nested inside the lifecycle lock, in the same order as direct CLI writes.
 fn lock_desktop_owner_state(rt_fd: &OwnedFd, state_root: &Path, name: &str, create: bool) -> io::Result<(Option<OwnedFd>, OwnedFd)> {
-    let state_dir_fd = match open_verified_owned_dir(state_root, create) {
-        Ok(root_fd) => match open_verified_subdir_at(&root_fd, name, create) {
-            Ok(fd) => Some(fd),
-            Err(e) if e.kind() == io::ErrorKind::NotFound && !create => None,
-            Err(e) => return Err(e),
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !create => None,
-        Err(e) => return Err(e),
-    };
+    let state_dir_fd = open_desktop_state_dir(state_root, name, create)?;
     let owner_lock = if let Some(ref sfd) = state_dir_fd {
         acquire_lock_at(sfd, ".owner.lock", Some(OWNER_LOCK_TIMEOUT))?
     } else {
@@ -912,91 +947,126 @@ fn lock_desktop_owner_state(rt_fd: &OwnedFd, state_root: &Path, name: &str, crea
     Ok((state_dir_fd, owner_lock))
 }
 
+fn open_desktop_state_dir(state_root: &Path, name: &str, create: bool) -> io::Result<Option<OwnedFd>> {
+    match open_verified_owned_dir(state_root, create) {
+        Ok(root_fd) => match open_verified_subdir_at(&root_fd, name, create) {
+            Ok(fd) => Ok(Some(fd)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !create => Ok(None),
+            Err(e) => Err(e),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !create => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The caller keeps the lifecycle lock, and retains the returned owner lock
 /// until the corresponding in-memory update has been made.
 #[allow(clippy::too_many_arguments)]
 fn record_desktop_owner_locked_in(
+    rt_dir: &Path,
     rt_fd: &OwnedFd,
     state_root: &Path,
     name: &str,
     host_key: &str,
     session_id: &str,
     block_id: &str,
-    is_start: bool,
-    expected_gen: Option<DesktopScreenGen>,
+    claim: DesktopOwnerClaim,
 ) -> io::Result<Option<(ScreenOwner, OwnedFd)>> {
-    let (state_dir_fd, owner_lock) = lock_desktop_owner_state(rt_fd, state_root, name, is_start)?;
     let rt_screen = read_desktop_runtime_screen_checked_at(rt_fd, name)?;
-    let runtime_screen_exists = rt_screen.is_some();
-    let state_exists = state_dir_fd.is_some();
-    if !is_start && !runtime_screen_exists && !state_exists {
+    let running = if let Some(screen) = &rt_screen {
+        if screen_session_presence_in(rt_dir, screen.pid, name, screen.start_ticks) != SessionPresence::Running {
+            return Ok(None);
+        }
+        let generation = desktop_gen_of(screen);
+        if generation.start_ticks.is_none() {
+            return Ok(None);
+        }
+        Some(generation)
+    } else {
+        None
+    };
+    let is_start = matches!(claim, DesktopOwnerClaim::Started(_));
+    let matches = match &claim {
+        DesktopOwnerClaim::Started(expected) | DesktopOwnerClaim::Mutated(DesktopScreenBefore::Running(expected)) => {
+            running.as_ref().is_some_and(|generation| desktop_gen_matches(generation, expected))
+        }
+        DesktopOwnerClaim::Mutated(DesktopScreenBefore::Stopped(_)) => running.is_none(),
+        DesktopOwnerClaim::Mutated(DesktopScreenBefore::NoDescriptor | DesktopScreenBefore::Indeterminate) => false,
+    };
+    // A late Start must not recreate a state directory already moved to Trash.
+    if !matches {
         return Ok(None);
     }
-    // Generation guard (Finding 29): if a caller observed or created a specific
-    // running generation, refuse to attribute a different running session!
-    if let Some(exp) = expected_gen {
-        match rt_screen.as_ref() {
-            Some(cur) => {
-                let cur_gen = desktop_gen_of(cur);
-                if !desktop_gen_matches(&cur_gen, &exp) {
-                    return Ok(None);
-                }
-            }
-            None if is_start => {
-                // Started screen already exited before owner write: don't fabricate a live runtime sidecar.
-                return Ok(None);
-            }
-            None => {}
+    let (state_dir_fd, owner_lock) = lock_desktop_owner_state(rt_fd, state_root, name, is_start)?;
+    if let DesktopOwnerClaim::Mutated(DesktopScreenBefore::Stopped(before)) = &claim {
+        let Some(state) = &state_dir_fd else { return Ok(None) };
+        if !before.matches(state)? {
+            return Ok(None);
         }
     }
 
     let rt_file = format!("{name}.owner.json");
-    let rt_existing = read_owner_file_at(rt_fd, &rt_file);
-    let st_existing = state_dir_fd.as_ref().and_then(|fd| read_owner_file_at(fd, "owner.json"));
-    // Only inherit `started_by` from an existing owner that belongs to THIS running generation!
-    let existing = match rt_screen.as_ref() {
-        Some(cur) => rt_existing.as_ref().filter(|o| owner_matches_running(o, cur)).or_else(|| st_existing.as_ref().filter(|o| owner_matches_running(o, cur))),
+    let rt_existing = if is_start { read_owner_file_checked_at(rt_fd, &rt_file)? } else { read_owner_file_at(rt_fd, &rt_file) };
+    let st_existing = if is_start {
+        state_dir_fd.as_ref().map(|fd| read_owner_file_checked_at(fd, "owner.json")).transpose()?.flatten()
+    } else {
+        state_dir_fd.as_ref().and_then(|fd| read_owner_file_at(fd, "owner.json"))
+    };
+    let existing = match running.as_ref() {
+        Some(generation) => rt_existing.as_ref().filter(|o| owner_matches_desktop_gen(o, generation)).or_else(|| st_existing.as_ref().filter(|o| owner_matches_desktop_gen(o, generation))),
         None => st_existing.as_ref().or(rt_existing.as_ref()),
     };
 
-    let screen_pid = rt_screen.as_ref().map(|s| s.pid);
-    let screen_started = rt_screen.as_ref().map(|s| s.started);
-    let screen_start_ticks = screen_pid.and_then(desktop_proc_start_ticks);
+    let screen_pid = running.map(|generation| generation.pid);
+    let screen_started = running.map(|generation| generation.started);
+    let screen_start_ticks = running.and_then(|generation| generation.start_ticks);
 
     let started_by =
         if is_start { Some(OwnerPane { host_key: Some(host_key.to_owned()), session_id: session_id.to_owned(), block_id: block_id.to_owned() }) } else { existing.and_then(|o| o.started_by.clone()) };
 
-    let need_runtime = is_start || runtime_screen_exists;
-    let need_state = (is_start || state_exists) && state_dir_fd.is_some();
+    let need_runtime = running.is_some();
+    let persist = |owner: &ScreenOwner| -> io::Result<()> {
+        let write_rt = need_runtime && rt_existing.as_ref() != Some(owner);
+        let write_state = state_dir_fd.is_some() && st_existing.as_ref() != Some(owner);
+        if !write_rt && !write_state {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec_pretty(owner).map_err(io::Error::other)?;
+        if write_rt {
+            write_file_atomic_at(rt_fd, &rt_file, &bytes)?;
+        }
+        if write_state && let Some(fd) = &state_dir_fd {
+            write_file_atomic_at(fd, "owner.json", &bytes)?;
+        }
+        Ok(())
+    };
+
+    if is_start && let Some(generation) = &running {
+        // Another pane may have claimed this launch while Start's reply was in
+        // flight. Keep that controller and record only who started the screen.
+        if rt_existing.as_ref().is_some_and(|o| !owner_matches_desktop_gen(o, generation) && !owner_conflicts_with_desktop_gen(o, generation)) {
+            return Ok(None);
+        }
+        if let Some(controller) = rt_existing.as_ref().filter(|o| owner_matches_desktop_gen(o, generation)).or_else(|| st_existing.as_ref().filter(|o| owner_matches_desktop_gen(o, generation))) {
+            let mut owner = controller.clone();
+            owner.started_by = started_by;
+            persist(&owner)?;
+            return Ok(Some((owner, owner_lock)));
+        }
+    }
+
     let matches_target = |o: &ScreenOwner| {
         o.host_key.as_deref() == Some(host_key)
             && o.is_same_pane(session_id, block_id)
-            && (!is_start || o.started_by == started_by)
-            && (screen_pid.is_none() || o.screen_pid == screen_pid)
-            && (screen_started.is_none() || o.screen_started == screen_started)
+            && o.started_by == started_by
+            && running.as_ref().is_none_or(|generation| owner_matches_desktop_gen(o, generation))
     };
-    let rt_ok = !need_runtime || rt_existing.as_ref().is_some_and(matches_target);
-    let st_ok = !need_state || st_existing.as_ref().is_some_and(matches_target);
-    let copies_agree = !need_runtime || !need_state || rt_existing == st_existing;
-    if rt_ok && st_ok && copies_agree {
-        return Ok(rt_existing.or(st_existing).map(|owner| (owner, owner_lock)));
-    }
-
-    if let Some(auth) = rt_existing.as_ref().filter(|o| matches_target(o)).or_else(|| st_existing.as_ref().filter(|o| matches_target(o))) {
-        let bytes = serde_json::to_vec_pretty(auth).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if need_runtime && rt_existing.as_ref() != Some(auth) {
-            write_file_atomic_at(rt_fd, &rt_file, &bytes)?;
-        }
-        if need_state
-            && st_existing.as_ref() != Some(auth)
-            && let Some(ref fd) = state_dir_fd
-        {
-            write_file_atomic_at(fd, "owner.json", &bytes)?;
-        }
-        return Ok(Some((auth.clone(), owner_lock)));
-    }
-
-    let owner = ScreenOwner {
+    let matching = if need_runtime {
+        rt_existing.as_ref().filter(|o| matches_target(o)).or_else(|| st_existing.as_ref().filter(|o| matches_target(o)))
+    } else {
+        st_existing.as_ref().filter(|o| matches_target(o)).or_else(|| rt_existing.as_ref().filter(|o| matches_target(o)))
+    };
+    let owner = matching.cloned().unwrap_or_else(|| ScreenOwner {
         host_key: Some(host_key.to_owned()),
         session_id: session_id.to_owned(),
         block_id: block_id.to_owned(),
@@ -1008,26 +1078,21 @@ fn record_desktop_owner_locked_in(
         screen_pid,
         screen_started,
         screen_start_ticks,
-    };
-    let bytes = serde_json::to_vec_pretty(&owner).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    if need_runtime {
-        write_file_atomic_at(rt_fd, &rt_file, &bytes)?;
-    }
-    if need_state && let Some(ref fd) = state_dir_fd {
-        write_file_atomic_at(fd, "owner.json", &bytes)?;
-    }
+    });
+    persist(&owner)?;
     Ok(Some((owner, owner_lock)))
 }
 
 /// Remove the runtime sidecar only when the descriptor is absent or its session
 /// is confirmed gone. Returns true if the sidecar was removed or already absent.
 #[cfg(test)]
-fn unlink_desktop_runtime_owner_in(rt_dir: &Path, state_root: &Path, name: &str) -> bool {
-    desktop_runtime_owner_action_in(rt_dir, state_root, name, DesktopRuntimeOwnerAction::UnlinkStopped)
+fn unlink_desktop_runtime_owner_in(rt_dir: &Path, state_root: &Path, name: &str, expected: DesktopScreenGen) -> bool {
+    desktop_runtime_owner_action_in(rt_dir, state_root, name, DesktopRuntimeOwnerAction::UnlinkStopped(expected))
 }
 
 enum DesktopRuntimeOwnerAction {
-    UnlinkStopped,
+    UnlinkStopped(DesktopScreenGen),
+    UnlinkDeleted,
     ConfirmUnownedStart(DesktopScreenGen),
 }
 
@@ -1038,28 +1103,55 @@ fn desktop_runtime_owner_action_in(rt_dir: &Path, state_root: &Path, name: &str,
 }
 
 fn desktop_runtime_owner_action_locked_in(rt_dir: &Path, rt_fd: &OwnedFd, state_root: &Path, name: &str, action: DesktopRuntimeOwnerAction) -> Option<OwnedFd> {
-    use olo_screen_pane::screens::{SessionPresence, screen_session_presence_in};
-    let (_state_dir_fd, owner_lock) = lock_desktop_owner_state(rt_fd, state_root, name, false).ok()?;
+    let (state_dir_fd, owner_lock) = lock_desktop_owner_state(rt_fd, state_root, name, false).ok()?;
     let rt_file = format!("{name}.owner.json");
     let current = read_desktop_runtime_screen_checked_at(rt_fd, name).ok()?;
     let presence = |screen: &DesktopRuntimeScreen| screen_session_presence_in(rt_dir, screen.pid, name, screen.start_ticks);
+    let unlink = || {
+        #[cfg(test)]
+        tests::before_desktop_owner_unlink();
+        let cname = c_name(&rt_file).ok()?;
+        // SAFETY: valid dirfd and single component name.
+        let result = unsafe { libc::unlinkat(rt_fd.as_raw_fd(), cname.as_ptr(), 0) };
+        Some(result == 0 || io::Error::last_os_error().kind() == io::ErrorKind::NotFound)
+    };
     let confirmed = match action {
-        DesktopRuntimeOwnerAction::UnlinkStopped => {
+        DesktopRuntimeOwnerAction::UnlinkStopped(expected) => {
+            if current.as_ref().is_some_and(|screen| {
+                presence(screen) != SessionPresence::Gone
+                    || screen.pid != expected.pid
+                    || screen.started != expected.started
+                    || screen.launch_token != expected.launch_token
+                    || screen.start_ticks != expected.start_ticks
+            }) {
+                return None;
+            }
+            if read_owner_file_checked_at(rt_fd, &rt_file).ok()?.as_ref().is_some_and(|owner| !owner_matches_desktop_gen(owner, &expected)) {
+                return None;
+            }
+            unlink()?
+        }
+        DesktopRuntimeOwnerAction::UnlinkDeleted => {
+            // Delete already moved its state to Trash. A directory here may
+            // belong to a replacement which stopped before the reply arrived.
+            if state_dir_fd.is_some() {
+                return None;
+            }
             if current.as_ref().is_some_and(|screen| presence(screen) != SessionPresence::Gone) {
                 return None;
             }
-            #[cfg(test)]
-            tests::before_desktop_owner_unlink();
-            let cname = c_name(&rt_file).ok()?;
-            // SAFETY: valid dirfd and single component name.
-            let result = unsafe { libc::unlinkat(rt_fd.as_raw_fd(), cname.as_ptr(), 0) };
-            result == 0 || io::Error::last_os_error().kind() == io::ErrorKind::NotFound
+            unlink()?
         }
         DesktopRuntimeOwnerAction::ConfirmUnownedStart(expected) => {
             // Start already removed the old sidecar before publishing its descriptor.
             // Another pane may have claimed this live session since then.
-            current.as_ref().is_some_and(|screen| presence(screen) == SessionPresence::Running && desktop_gen_matches(&desktop_gen_of(screen), &expected))
-                && matches!(read_bounded_regular_at_checked(rt_fd, &rt_file, 64 * 1024), Ok(None))
+            let screen = current.as_ref()?;
+            let generation = desktop_gen_of(screen);
+            if presence(screen) != SessionPresence::Running || !desktop_gen_matches(&generation, &expected) || !matches!(read_bounded_regular_at_checked(rt_fd, &rt_file, 64 * 1024), Ok(None)) {
+                return None;
+            }
+            let stored = state_dir_fd.as_ref().map(|fd| read_owner_file_checked_at(fd, "owner.json")).transpose().ok()?.flatten();
+            !stored.is_some_and(|owner| owner_matches_desktop_gen(&owner, &generation))
         }
     };
     confirmed.then_some(owner_lock)
@@ -1397,7 +1489,7 @@ pub fn load_desktop_screens_in(rt_dir: &Path, state_root: &Path, owners: &HashMa
 /// `owner.json`) and `HubState::desktop_screen_owners`, guarding against stale
 /// completions overwriting or unlinking a replacement screen generation, and
 /// bumping `st.screens_rev` whenever in-memory ownership changes (Neon #9.4).
-pub fn record_bridge_screen_outcome(state: &Arc<Mutex<HubState>>, host_key: &str, session_id: Option<&str>, block_id: Option<&str>, args: &[String], stdout: &str, pre_gen: Option<DesktopScreenGen>) {
+pub fn record_bridge_screen_outcome(state: &Arc<Mutex<HubState>>, host_key: &str, session_id: Option<&str>, block_id: Option<&str>, args: &[String], stdout: &str, pre_gen: DesktopScreenBefore) {
     let (rt_dir, state_root) = desktop_screen_dirs();
     record_bridge_screen_outcome_in(&rt_dir, &state_root, state, host_key, session_id, block_id, args, stdout, pre_gen);
 }
@@ -1412,7 +1504,7 @@ fn record_bridge_screen_outcome_in(
     block_id: Option<&str>,
     args: &[String],
     stdout: &str,
-    pre_gen: Option<DesktopScreenGen>,
+    pre_gen: DesktopScreenBefore,
 ) {
     let Some(action) = extract_bridge_screen_action(args, stdout) else { return };
     let block_id = block_id.unwrap_or_default();
@@ -1450,22 +1542,24 @@ fn record_bridge_screen_outcome_in(
                 }
                 return;
             }
-            match record_desktop_owner_locked_in(&rt_fd, state_root, &name, host_key, session_id, block_id, true, Some(expected_gen)) {
+            match record_desktop_owner_locked_in(rt_dir, &rt_fd, state_root, &name, host_key, session_id, block_id, DesktopOwnerClaim::Started(expected_gen)) {
                 Ok(Some((owner, _owner_lock))) => set_in_mem(name, Some(owner)),
                 Ok(None) => {}
                 Err(e) => tracing::warn!("Rex desktop screen owner write for {name:?} failed: {e}"),
             }
         }
-        BridgeScreenAction::Mutated { name } => match record_desktop_owner_locked_in(&rt_fd, state_root, &name, host_key, session_id, block_id, false, pre_gen) {
+        BridgeScreenAction::Mutated { name } => match record_desktop_owner_locked_in(rt_dir, &rt_fd, state_root, &name, host_key, session_id, block_id, DesktopOwnerClaim::Mutated(pre_gen)) {
             Ok(Some((owner, _owner_lock))) => set_in_mem(name, Some(owner)),
             Ok(None) => {}
             Err(e) => tracing::warn!("Rex desktop screen owner update for {name:?} failed: {e}"),
         },
         BridgeScreenAction::Stopped { name } => {
-            let _ = desktop_runtime_owner_action_locked_in(rt_dir, &rt_fd, state_root, &name, DesktopRuntimeOwnerAction::UnlinkStopped);
+            if let DesktopScreenBefore::Running(expected) = pre_gen {
+                let _ = desktop_runtime_owner_action_locked_in(rt_dir, &rt_fd, state_root, &name, DesktopRuntimeOwnerAction::UnlinkStopped(expected));
+            }
         }
         BridgeScreenAction::Deleted { name } => {
-            if let Some(_owner_lock) = desktop_runtime_owner_action_locked_in(rt_dir, &rt_fd, state_root, &name, DesktopRuntimeOwnerAction::UnlinkStopped) {
+            if let Some(_owner_lock) = desktop_runtime_owner_action_locked_in(rt_dir, &rt_fd, state_root, &name, DesktopRuntimeOwnerAction::UnlinkDeleted) {
                 set_in_mem(name, None);
             }
         }
@@ -5526,7 +5620,7 @@ mod tests {
         let (worker_rt, worker_root, worker_state) = (rt_dir.clone(), state_root.clone(), state.clone());
         let worker = std::thread::spawn(move || {
             LIFECYCLE_CONTENDED.with(|slot| assert!(slot.replace(Some(Box::new(move || contended.send(()).unwrap()))).is_none()));
-            record_bridge_screen_outcome_in(&worker_rt, &worker_root, &worker_state, "local", Some("session"), Some("pane"), &["start".into()], &stdout, None);
+            record_bridge_screen_outcome_in(&worker_rt, &worker_root, &worker_state, "local", Some("session"), Some("pane"), &["start".into()], &stdout, DesktopScreenBefore::NoDescriptor);
             done.send(()).unwrap();
         });
         reached.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -5583,7 +5677,7 @@ mod tests {
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let start = Instant::now();
         tracing::subscriber::with_default(Warnings(warnings.clone()), || {
-            record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &["start".into()], &stdout, None);
+            record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &["start".into()], &stdout, DesktopScreenBefore::NoDescriptor);
         });
         let elapsed = start.elapsed();
         assert!(!rt_dir.join("qa.owner.json").exists());
@@ -5606,31 +5700,34 @@ mod tests {
         let ticks = desktop_proc_start_ticks(pid).unwrap();
         let descriptor = rt_dir.join("qa.json");
         let owner = rt_dir.join("qa.owner.json");
-        let bytes = br#"{"block_id":"replacement"}"#;
+        let generation = DesktopScreenGen { pid, started: 2000, start_ticks: Some(ticks), launch_token: None };
+        let bytes =
+            serde_json::to_vec(&ScreenOwner { block_id: "replacement".into(), screen_pid: Some(pid), screen_started: Some(2000), screen_start_ticks: Some(ticks), ..Default::default() }).unwrap();
         std::fs::write(&descriptor, serde_json::json!({"name":"qa", "pid":pid, "started":2000, "start_ticks":ticks}).to_string()).unwrap();
-        std::fs::write(&owner, bytes).unwrap();
-        let indeterminate = !unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa") && std::fs::read(&owner).ok().as_deref() == Some(bytes.as_slice()) && child.0.try_wait().unwrap().is_none();
+        std::fs::write(&owner, &bytes).unwrap();
+        let indeterminate =
+            !unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", generation) && std::fs::read(&owner).ok().as_deref() == Some(bytes.as_slice()) && child.0.try_wait().unwrap().is_none();
 
         // A malformed descriptor is not confirmation that a session is gone.
         std::fs::write(&descriptor, b"{").unwrap();
-        std::fs::write(&owner, bytes).unwrap();
-        let corrupt = !unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa") && std::fs::read(&owner).ok().as_deref() == Some(bytes.as_slice());
+        std::fs::write(&owner, &bytes).unwrap();
+        let corrupt = !unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", generation) && std::fs::read(&owner).ok().as_deref() == Some(bytes.as_slice());
         std::fs::remove_file(&descriptor).unwrap();
         std::os::unix::fs::symlink(scratch.path().join("absent"), &descriptor).unwrap();
-        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa"));
+        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", generation));
         assert_eq!(std::fs::read(&owner).unwrap(), bytes);
         std::fs::remove_file(&descriptor).unwrap();
 
         child.0.kill().unwrap();
         child.0.wait().unwrap();
         std::fs::write(&descriptor, serde_json::json!({"name":"qa", "pid":pid, "started":2000, "start_ticks":ticks}).to_string()).unwrap();
-        std::fs::write(&owner, bytes).unwrap();
-        let ended = unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa") && !owner.exists();
+        std::fs::write(&owner, &bytes).unwrap();
+        let ended = unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", generation) && !owner.exists();
         assert_eq!((indeterminate, corrupt, ended), (true, true, true));
 
         std::fs::write(&descriptor, serde_json::json!(["qa", pid]).to_string()).unwrap();
-        std::fs::write(&owner, bytes).unwrap();
-        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa"));
+        std::fs::write(&owner, &bytes).unwrap();
+        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", generation));
         assert_eq!(std::fs::read(&owner).unwrap(), bytes);
         std::fs::remove_file(&descriptor).unwrap();
         std::fs::remove_file(&owner).unwrap();
@@ -5640,17 +5737,19 @@ mod tests {
         let ticks = desktop_proc_start_ticks(pid).unwrap();
         std::fs::write(&descriptor, serde_json::json!({"name":"qa", "pid":pid, "started":3000, "start_ticks":ticks}).to_string()).unwrap();
         let generation = DesktopScreenGen { pid, started: 3000, start_ticks: Some(ticks), launch_token: None };
+        let bytes =
+            serde_json::to_vec(&ScreenOwner { block_id: "replacement".into(), screen_pid: Some(pid), screen_started: Some(3000), screen_start_ticks: Some(ticks), ..Default::default() }).unwrap();
         let confirm_start = |expected| desktop_runtime_owner_action_in(&rt_dir, &state_root, "qa", DesktopRuntimeOwnerAction::ConfirmUnownedStart(expected));
         assert!(confirm_start(generation));
         assert!(!confirm_start(DesktopScreenGen { started: 2000, ..generation }));
-        std::fs::write(&owner, bytes).unwrap();
+        std::fs::write(&owner, &bytes).unwrap();
         assert!(!confirm_start(generation));
-        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa"));
+        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", generation));
         assert_eq!(std::fs::read(&owner).unwrap(), bytes);
         child.0.kill().unwrap();
         child.0.wait().unwrap();
         std::fs::remove_file(&descriptor).unwrap();
-        assert!(unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa"));
+        assert!(unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", generation));
         assert!(!owner.exists());
     }
 
@@ -5681,7 +5780,7 @@ mod tests {
         let (worker_rt, worker_state) = (rt_dir.clone(), state_root.clone());
         let worker = std::thread::spawn(move || {
             BEFORE_OWNER_UNLINK.with(|slot| assert!(slot.replace(Some(hook)).is_none()));
-            unlink_desktop_runtime_owner_in(&worker_rt, &worker_state, "qa")
+            desktop_runtime_owner_action_in(&worker_rt, &worker_state, "qa", DesktopRuntimeOwnerAction::UnlinkDeleted)
         });
         reached.recv_timeout(Duration::from_secs(10)).unwrap();
         let publish_replacement = || {
@@ -5724,10 +5823,10 @@ mod tests {
         let (worker_rt, worker_state_root, worker_state, worker_stdout) = (rt_dir.clone(), state_root.clone(), state.clone(), stdout.clone());
         let worker = std::thread::spawn(move || {
             BEFORE_OWNER_CACHE_EVICT.with(|slot| assert!(slot.replace(Some(hook)).is_none()));
-            record_bridge_screen_outcome_in(&worker_rt, &worker_state_root, &worker_state, "local", Some("session"), None, &["start".into()], &worker_stdout, None);
+            record_bridge_screen_outcome_in(&worker_rt, &worker_state_root, &worker_state, "local", Some("session"), None, &["start".into()], &worker_stdout, DesktopScreenBefore::NoDescriptor);
         });
         reached.recv_timeout(Duration::from_secs(10)).unwrap();
-        let claim = || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("fresh"), &["start".into()], &stdout, None);
+        let claim = || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("fresh"), &["start".into()], &stdout, DesktopScreenBefore::NoDescriptor);
         let rt_fd = open_verified_owned_dir(&rt_dir, false).unwrap();
         let interleaved = match acquire_lock_at(&rt_fd, "qa.lifecycle.lock", None) {
             Ok(lock) => {
@@ -5762,7 +5861,9 @@ mod tests {
         let seed_owner = || {
             state.lock().unwrap().desktop_screen_owners.insert("qa".into(), ScreenOwner { block_id: "previous".into(), ..Default::default() });
         };
-        let outcome = |stdout: &serde_json::Value, block| record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), block, &["start".into()], &stdout.to_string(), None);
+        let outcome = |stdout: &serde_json::Value, block| {
+            record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), block, &["start".into()], &stdout.to_string(), DesktopScreenBefore::NoDescriptor)
+        };
         let mut preserved = Vec::new();
         for token in [Some(serde_json::json!(vec![1u8; 16])), None, Some(serde_json::json!([1]))] {
             let mut stale = descriptor.clone();
@@ -5793,9 +5894,12 @@ mod tests {
         std::fs::remove_file(rt_dir.join("qa.owner.json")).unwrap();
         seed_owner();
         let take = ["take".into(), "--new".into()];
-        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), None, &take, &stale.to_string(), None);
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), None, &take, &stale.to_string(), DesktopScreenBefore::NoDescriptor);
         assert!(state.lock().unwrap().desktop_screen_owners.contains_key("qa"));
-        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), None, &take, &descriptor.to_string(), None);
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), None, &take, &descriptor.to_string(), DesktopScreenBefore::NoDescriptor);
+        assert!(state.lock().unwrap().desktop_screen_owners.contains_key("qa"), "the same launch still has an owner in state");
+        std::fs::remove_file(state_root.join("qa/owner.json")).unwrap();
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), None, &take, &descriptor.to_string(), DesktopScreenBefore::NoDescriptor);
         assert!(!state.lock().unwrap().desktop_screen_owners.contains_key("qa"));
     }
 
@@ -5809,6 +5913,366 @@ mod tests {
         assert_eq!(owner.block_id, "pane");
         assert!(state_root.join("qa/owner.json").is_file());
         assert!(rt_dir.join("qa.lifecycle.lock").is_file());
+    }
+
+    #[test]
+    fn ownership_followup_late_mutations_cannot_claim_a_replacement() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        let descriptor = serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000, "launch_token":vec![2u8;16]});
+        std::fs::write(rt_dir.join("qa.json"), descriptor.to_string()).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let state_owner = state_root.join("qa/owner.json");
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let cached = || state.lock().unwrap().desktop_screen_owners.get("qa").cloned();
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("replacement"), &["start".into()], &descriptor.to_string(), DesktopScreenBefore::NoDescriptor);
+        let replacement = cached().unwrap();
+        let bytes = std::fs::read(&state_owner).unwrap();
+        let mutate = |block, pre_gen| record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some(block), &["click".into(), "qa".into()], "", pre_gen);
+        mutate("late", DesktopScreenBefore::NoDescriptor);
+        let running_preserved = cached() == Some(replacement.clone()) && std::fs::read(&runtime_owner).unwrap() == bytes && std::fs::read(&state_owner).unwrap() == bytes;
+
+        std::fs::remove_file(rt_dir.join("qa.json")).unwrap();
+        std::fs::remove_file(&runtime_owner).unwrap();
+        std::fs::write(&state_owner, &bytes).unwrap();
+        state.lock().unwrap().desktop_screen_owners.insert("qa".into(), replacement.clone());
+        let previous = DesktopScreenGen { pid: child.pid(), started: 1000, start_ticks: None, launch_token: Some([1; 16]) };
+        drop(child);
+        mutate("late", DesktopScreenBefore::Running(previous));
+        let stopped_preserved = cached() == Some(replacement.clone()) && std::fs::read(&state_owner).unwrap() == bytes && !runtime_owner.exists();
+        mutate("indeterminate", DesktopScreenBefore::Indeterminate);
+        let indeterminate_preserved = cached() == Some(replacement) && std::fs::read(&state_owner).unwrap() == bytes && !runtime_owner.exists();
+
+        mutate("state-only", snapshot_desktop_screen_gen_in(&rt_dir, &state_root, "qa"));
+        let state_only_claimed = cached().is_some_and(|owner| owner.block_id == "state-only") && !runtime_owner.exists();
+        assert_eq!((running_preserved, stopped_preserved, indeterminate_preserved, state_only_claimed), (true, true, true, true));
+    }
+
+    #[test]
+    fn ownership_followup_late_owned_start_preserves_the_controller() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        let ticks = desktop_proc_start_ticks(child.pid()).unwrap();
+        let generation = DesktopScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: Some([2; 16]) };
+        let descriptor = serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks, "launch_token":vec![2u8;16]});
+        std::fs::write(rt_dir.join("qa.json"), descriptor.to_string()).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        record_bridge_screen_outcome_in(
+            &rt_dir,
+            &state_root,
+            &state,
+            "controller-host",
+            Some("controller-session"),
+            Some("controller"),
+            &["click".into(), "qa".into()],
+            "",
+            DesktopScreenBefore::Running(generation),
+        );
+        let mut expected = state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().clone();
+        expected.started_by = Some(OwnerPane { host_key: Some("starter-host".into()), session_id: "starter-session".into(), block_id: "starter".into() });
+        record_bridge_screen_outcome_in(
+            &rt_dir,
+            &state_root,
+            &state,
+            "starter-host",
+            Some("starter-session"),
+            Some("starter"),
+            &["start".into()],
+            &descriptor.to_string(),
+            DesktopScreenBefore::NoDescriptor,
+        );
+        let runtime: ScreenOwner = serde_json::from_slice(&std::fs::read(rt_dir.join("qa.owner.json")).unwrap()).unwrap();
+        let stored: ScreenOwner = serde_json::from_slice(&std::fs::read(state_root.join("qa/owner.json")).unwrap()).unwrap();
+        let cached = state.lock().unwrap().desktop_screen_owners.get("qa").cloned().unwrap();
+        assert_eq!((runtime, stored, cached), (expected.clone(), expected.clone(), expected));
+    }
+
+    #[test]
+    fn ownership_followup_start_replaces_known_old_owners_but_defers_ambiguous_ones() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        let ticks = desktop_proc_start_ticks(child.pid()).unwrap();
+        let descriptor = serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks});
+        std::fs::write(rt_dir.join("qa.json"), descriptor.to_string()).unwrap();
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let start =
+            || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("starter"), &["start".into()], &descriptor.to_string(), DesktopScreenBefore::NoDescriptor);
+        let read_owner = |path: &Path| serde_json::from_slice::<ScreenOwner>(&std::fs::read(path).unwrap()).unwrap();
+        for (pid, start_ticks) in [(Some(child.pid()), Some(ticks + 1)), (Some(99999999), Some(ticks))] {
+            let old = ScreenOwner { block_id: "old".into(), screen_pid: pid, screen_started: Some(2000), screen_start_ticks: start_ticks, ..Default::default() };
+            let bytes = serde_json::to_vec(&old).unwrap();
+            std::fs::write(&runtime_owner, &bytes).unwrap();
+            std::fs::write(&state_owner, &bytes).unwrap();
+            start();
+            let current = read_owner(&runtime_owner);
+            assert_eq!(current.block_id, "starter");
+            assert_eq!(current.screen_start_ticks, Some(ticks));
+            assert_eq!(read_owner(&state_owner), current);
+        }
+        let cached = state.lock().unwrap().desktop_screen_owners.get("qa").cloned();
+        let state_bytes = std::fs::read(&state_owner).unwrap();
+        let ambiguous = serde_json::to_vec(&ScreenOwner { block_id: "legacy".into(), ..Default::default() }).unwrap();
+        for bytes in [ambiguous.as_slice(), b"{bad"] {
+            std::fs::write(&runtime_owner, bytes).unwrap();
+            start();
+            assert_eq!(std::fs::read(&runtime_owner).unwrap(), bytes);
+            assert_eq!(std::fs::read(&state_owner).unwrap(), state_bytes);
+            assert_eq!(state.lock().unwrap().desktop_screen_owners.get("qa").cloned(), cached);
+        }
+    }
+
+    #[test]
+    fn ownership_followup_owner_reuse_checks_the_running_generation() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        let ticks = desktop_proc_start_ticks(child.pid()).unwrap();
+        let generation = DesktopScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: None };
+        let descriptor = serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks});
+        std::fs::write(rt_dir.join("qa.json"), descriptor.to_string()).unwrap();
+        let stale = ScreenOwner {
+            host_key: Some("local".into()),
+            session_id: "session".into(),
+            block_id: "pane".into(),
+            screen_pid: Some(child.pid()),
+            screen_started: Some(2000),
+            screen_start_ticks: Some(ticks + 1),
+            ..Default::default()
+        };
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        let bytes = serde_json::to_vec(&stale).unwrap();
+        std::fs::write(&runtime_owner, &bytes).unwrap();
+        std::fs::write(&state_owner, &bytes).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let mutate = |generation| {
+            record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &["click".into(), "qa".into()], "", DesktopScreenBefore::Running(generation))
+        };
+        mutate(generation);
+        let current = |path: &Path| serde_json::from_slice::<ScreenOwner>(&std::fs::read(path).unwrap()).unwrap().screen_start_ticks == Some(ticks);
+        let both_current = current(&runtime_owner) && current(&state_owner);
+        std::fs::write(&runtime_owner, &bytes).unwrap();
+        std::fs::remove_file(&state_owner).unwrap();
+        mutate(generation);
+        let repair_current = current(&runtime_owner) && current(&state_owner);
+
+        let mut wrong_descriptor = descriptor;
+        wrong_descriptor["start_ticks"] = serde_json::json!(ticks + 1);
+        std::fs::write(rt_dir.join("qa.json"), wrong_descriptor.to_string()).unwrap();
+        std::fs::remove_file(&runtime_owner).unwrap();
+        std::fs::remove_file(&state_owner).unwrap();
+        state.lock().unwrap().desktop_screen_owners.clear();
+        mutate(DesktopScreenGen { start_ticks: Some(ticks + 1), ..generation });
+        let gone_refused = !runtime_owner.exists() && !state_owner.exists() && state.lock().unwrap().desktop_screen_owners.is_empty();
+        assert_eq!((both_current, repair_current, gone_refused), (true, true, true));
+    }
+
+    #[test]
+    fn ownership_followup_delayed_start_does_not_recreate_trashed_state() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        let screen_dir = state_root.join("qa");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let trashed = scratch.path().join("trashed-qa");
+        std::fs::rename(&screen_dir, &trashed).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let stdout = serde_json::json!({"name":"qa", "pid":99999999, "started":2000, "launch_token":vec![2u8;16]}).to_string();
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &["start".into()], &stdout, DesktopScreenBefore::NoDescriptor);
+        assert!(!screen_dir.exists(), "delayed Start recreated the trashed screen directory");
+        std::fs::rename(&trashed, &screen_dir).unwrap();
+        assert!(screen_dir.join("screen.json").is_file());
+        assert!(state.lock().unwrap().desktop_screen_owners.is_empty());
+    }
+
+    #[test]
+    fn ownership_followup_delayed_delete_preserves_replacement_state_owner() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        let screen_dir = state_root.join("qa");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        record_bridge_screen_outcome_in(
+            &rt_dir,
+            &state_root,
+            &state,
+            "local",
+            Some("session"),
+            Some("replacement"),
+            &["click".into(), "qa".into()],
+            "",
+            snapshot_desktop_screen_gen_in(&rt_dir, &state_root, "qa"),
+        );
+        let replacement = state.lock().unwrap().desktop_screen_owners.get("qa").cloned().unwrap();
+        let state_bytes = std::fs::read(screen_dir.join("owner.json")).unwrap();
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        std::fs::write(&runtime_owner, &state_bytes).unwrap();
+        let deleted =
+            || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("previous"), &["delete".into(), "qa".into()], "", DesktopScreenBefore::NoDescriptor);
+        deleted();
+        let preserved = state.lock().unwrap().desktop_screen_owners.get("qa") == Some(&replacement)
+            && std::fs::read(screen_dir.join("owner.json")).unwrap() == state_bytes
+            && std::fs::read(&runtime_owner).ok().as_deref() == Some(state_bytes.as_slice());
+
+        std::fs::rename(&screen_dir, scratch.path().join("trashed-qa")).unwrap();
+        std::fs::write(&runtime_owner, &state_bytes).unwrap();
+        state.lock().unwrap().desktop_screen_owners.insert("qa".into(), replacement);
+        deleted();
+        let normal_delete = !runtime_owner.exists() && state.lock().unwrap().desktop_screen_owners.is_empty();
+        assert_eq!((preserved, normal_delete), (true, true));
+    }
+
+    #[test]
+    fn ownership_fix1_late_stop_requires_the_observed_owner_generation() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let previous = DesktopScreenGen { pid: 12345, started: 1000, start_ticks: Some(123), launch_token: None };
+        let replacement = ScreenOwner { block_id: "replacement".into(), screen_pid: Some(23456), screen_started: Some(2000), screen_start_ticks: Some(456), ..Default::default() };
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let bytes = serde_json::to_vec(&replacement).unwrap();
+        std::fs::write(&runtime_owner, &bytes).unwrap();
+        let stop =
+            || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("previous"), &["stop".into(), "qa".into()], "", DesktopScreenBefore::Running(previous));
+        stop();
+        let replacement_preserved = std::fs::read(&runtime_owner).ok().as_deref() == Some(bytes.as_slice());
+        let original =
+            ScreenOwner { block_id: "previous".into(), screen_pid: Some(previous.pid), screen_started: Some(previous.started), screen_start_ticks: previous.start_ticks, ..Default::default() };
+        std::fs::write(&runtime_owner, serde_json::to_vec(&original).unwrap()).unwrap();
+        stop();
+        assert_eq!((replacement_preserved, !runtime_owner.exists()), (true, true));
+    }
+
+    #[test]
+    fn ownership_fix1_state_only_claim_cannot_cross_a_missing_state() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        let before = snapshot_desktop_screen_gen_in(&rt_dir, &state_root, "qa");
+        let screen_dir = state_root.join("qa");
+        assert!(!screen_dir.exists());
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let replacement = ScreenOwner { block_id: "replacement".into(), ..Default::default() };
+        let bytes = serde_json::to_vec(&replacement).unwrap();
+        std::fs::write(screen_dir.join("owner.json"), &bytes).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        state.lock().unwrap().desktop_screen_owners.insert("qa".into(), replacement.clone());
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("late"), &["click".into(), "qa".into()], "", before);
+        assert_eq!(std::fs::read(screen_dir.join("owner.json")).unwrap(), bytes);
+        assert_eq!(state.lock().unwrap().desktop_screen_owners.get("qa"), Some(&replacement));
+
+        let mutate = |before, block| record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some(block), &["click".into(), "qa".into()], "", before);
+        let before = snapshot_desktop_screen_gen_in(&rt_dir, &state_root, "qa");
+        std::fs::rename(&screen_dir, scratch.path().join("trashed-state")).unwrap();
+        std::fs::create_dir(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        std::fs::write(screen_dir.join("owner.json"), &bytes).unwrap();
+        mutate(before, "late");
+        assert_eq!(std::fs::read(screen_dir.join("owner.json")).unwrap(), bytes);
+
+        let before = snapshot_desktop_screen_gen_in(&rt_dir, &state_root, "qa");
+        std::fs::write(screen_dir.join("screen.json.next"), b"{}").unwrap();
+        std::fs::rename(screen_dir.join("screen.json.next"), screen_dir.join("screen.json")).unwrap();
+        mutate(before, "late");
+        assert_eq!(std::fs::read(screen_dir.join("owner.json")).unwrap(), bytes);
+
+        let before = snapshot_desktop_screen_gen_in(&rt_dir, &state_root, "qa");
+        mutate(before, "current");
+        assert_eq!(state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().block_id, "current");
+    }
+
+    #[test]
+    fn ownership_fix1_start_requires_checked_persistent_owner_and_started() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        let ticks = desktop_proc_start_ticks(child.pid()).unwrap();
+        let descriptor = serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks});
+        let descriptor_path = rt_dir.join("qa.json");
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        std::fs::write(&descriptor_path, descriptor.to_string()).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let controller = ScreenOwner { block_id: "controller".into(), screen_pid: Some(child.pid()), screen_started: Some(2000), screen_start_ticks: Some(ticks), ..Default::default() };
+        let mut preserved = true;
+        for block in [Some("starter"), None] {
+            std::fs::write(&state_owner, b"{bad").unwrap();
+            if runtime_owner.exists() {
+                std::fs::remove_file(&runtime_owner).unwrap();
+            }
+            state.lock().unwrap().desktop_screen_owners.insert("qa".into(), controller.clone());
+            record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), block, &["start".into()], &descriptor.to_string(), DesktopScreenBefore::NoDescriptor);
+            preserved &=
+                std::fs::read(&state_owner).ok().as_deref() == Some(b"{bad".as_slice()) && !runtime_owner.exists() && state.lock().unwrap().desktop_screen_owners.get("qa") == Some(&controller);
+        }
+        let mut missing = descriptor;
+        missing.as_object_mut().unwrap().remove("started");
+        std::fs::write(&descriptor_path, missing.to_string()).unwrap();
+        let rt_fd = open_verified_owned_dir(&rt_dir, false).unwrap();
+        let missing_refused = read_desktop_runtime_screen_checked_at(&rt_fd, "qa").is_err();
+        assert_eq!((preserved, missing_refused), (true, true));
+    }
+
+    #[test]
+    fn ownership_fix1_running_mutation_inherits_only_verified_starter() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        let ticks = desktop_proc_start_ticks(child.pid()).unwrap();
+        let generation = DesktopScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: None };
+        std::fs::write(rt_dir.join("qa.json"), serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks}).to_string()).unwrap();
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let legacy = ScreenOwner { block_id: "legacy".into(), started_by: Some(OwnerPane { block_id: "old-starter".into(), ..Default::default() }), ..Default::default() };
+        let mutate =
+            || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &["click".into(), "qa".into()], "", DesktopScreenBefore::Running(generation));
+        std::fs::write(&state_owner, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        mutate();
+        let legacy_refused = state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().started_by.is_none();
+        let exact = ScreenOwner {
+            block_id: "current".into(),
+            started_by: Some(OwnerPane { block_id: "starter".into(), ..Default::default() }),
+            screen_pid: Some(child.pid()),
+            screen_started: Some(2000),
+            screen_start_ticks: Some(ticks),
+            ..Default::default()
+        };
+        std::fs::write(&runtime_owner, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        std::fs::write(&state_owner, serde_json::to_vec(&exact).unwrap()).unwrap();
+        mutate();
+        let exact_inherited = state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().started_by.as_ref().is_some_and(|starter| starter.block_id == "starter");
+        assert_eq!((legacy_refused, exact_inherited), (true, true));
     }
 
     #[test]
@@ -7211,7 +7675,15 @@ mod tests {
         std::fs::create_dir_all(&state_root).unwrap();
         std::fs::create_dir_all(&escape).unwrap();
         std::os::unix::fs::symlink(&escape, state_root.join("sym-qa")).unwrap();
-        assert!(record_desktop_owner_in(&rt_dir, &state_root, "sym-qa", "dev", "s1", "b1", true, None).is_err());
+        let start_gen = |name: &str| {
+            let child = FixtureChild::new(&rt_dir, "olo-session", name);
+            let generation = DesktopScreenGen { pid: child.pid(), started: 2000, start_ticks: desktop_proc_start_ticks(child.pid()), launch_token: None };
+            std::fs::write(rt_dir.join(format!("{name}.json")), serde_json::json!({"name":name, "pid":generation.pid, "started":generation.started, "start_ticks":generation.start_ticks}).to_string())
+                .unwrap();
+            (child, Some(generation))
+        };
+        let (_sym_child, sym_gen) = start_gen("sym-qa");
+        assert!(record_desktop_owner_in(&rt_dir, &state_root, "sym-qa", "dev", "s1", "b1", true, sym_gen).is_err());
         assert!(!escape.join("owner.json").exists());
         assert!(!escape.join(".owner.lock").exists());
 
@@ -7220,7 +7692,8 @@ mod tests {
         std::fs::create_dir_all(&fifo_dir).unwrap();
         let fifo_path = CString::new(fifo_dir.join(".owner.lock").as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
-        assert!(record_desktop_owner_in(&rt_dir, &state_root, "fifo-qa", "dev", "s1", "b1", true, None).is_err());
+        let (_fifo_child, fifo_gen) = start_gen("fifo-qa");
+        assert!(record_desktop_owner_in(&rt_dir, &state_root, "fifo-qa", "dev", "s1", "b1", true, fifo_gen).is_err());
 
         // Real screen generation guard (Finding 29 + Astra #2):
         let fake_sess = FixtureChild::new(&rt_dir, "olo-session", "qa");
@@ -7240,7 +7713,7 @@ mod tests {
                 .is_none()
         );
         // Late stop from Pane A for `started=1000` MUST NOT unlink B's runtime sidecar!
-        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa"));
+        assert!(!unlink_desktop_runtime_owner_in(&rt_dir, &state_root, "qa", DesktopScreenGen { pid: sess_pid, started: 1000, start_ticks: desktop_proc_start_ticks(sess_pid), launch_token: None }));
         let loaded = load_desktop_owners_in(&rt_dir, &state_root);
         assert_eq!(loaded.get("qa").map(|o| o.block_id.as_str()), Some("bb"));
         drop(fake_sess);
@@ -8372,7 +8845,7 @@ mod tests {
         let res = record_desktop_owner_in(&sym_rt, &state_root, "qa", "dev", "s1", "b1", false, Some(exp));
         assert!(res.is_err(), "symlinked rt_dir must fail closed, got: {res:?}");
         assert!(!qa_state.join("owner.json").exists(), "failed verification must never write state owner.json");
-        assert!(!unlink_desktop_runtime_owner_in(&sym_rt, &state_root, "qa"), "symlinked rt_dir must return false on unlink");
+        assert!(!desktop_runtime_owner_action_in(&sym_rt, &state_root, "qa", DesktopRuntimeOwnerAction::UnlinkDeleted), "symlinked rt_dir must return false on unlink");
 
         // 2. For a stopped screen, persistent `state_root/qa/owner.json` MUST win
         //    over a stale runtime `rt_dir/qa.owner.json` left by an earlier crash!
