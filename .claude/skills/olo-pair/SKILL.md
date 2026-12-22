@@ -4,12 +4,12 @@ description: >
   How the lead runs Olo's pair flow (Ben, 2026-11-30): starting, resuming,
   and stopping builders and QA agents (on the Armada host since 2026-12-18,
   two live visual interactive QA agents on Agent Screens, one on Claude Opus
-  5.5 xhigh and one on Antigravity Gemini 4 Neon xhigh, testing each landing
+  5.6 xhigh and one on Antigravity Gemini 4 Neon xhigh, testing each landing
   and independently QAing releases before cutting), the item loop (ITEM,
   PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting
   and reading every line, picture, and piece of prose itself (with
   olo/code-review on GPT 6.3 Astra xhigh giving a second code review and the
-  designer on Claude Fable 5.2 high reviewing UX changes), landing, and
+  designer on Claude Opus 5.6 xhigh reviewing UX changes), landing, and
   triaging QA findings within the hour. Use at the start of every lead
   session and whenever a builder or QA agent needs anything.
 ---
@@ -124,13 +124,13 @@ Ben, 2026-12-18 at 07:05 UTC: the lead (`olo/olo-lead`, Antigravity on
 Gemini 4 Neon at `xhigh`) reviews all work itself, including all prose,
 copy, and prompts under the humanizer skill (no separate copy reviewer).
 `olo/code-review` (Codex, GPT 6.3 Astra at `xhigh`) gives the code its
-second review. Where the UX changed, the designer (Claude Fable 5.2 at
-`high`, up to 1 lane) checks the pictures against its design. Both read
+second review. Where the UX changed, the designer (Claude Opus 5.6 at
+`xhigh`, up to 1 lane) checks the pictures against its design. Both read
 a package only after your own review has passed.
 
-The builder (Claude Opus 5.5 at `xhigh`, up to 4 lanes for features and
+The builder (Claude Opus 5.6 at `xhigh`, up to 4 lanes for features and
 bugs; or GPT 6.2 Sol at `xhigh` on Codex, up to 4 more lanes for bugs
-only, with Claude Fable 5.2 at `high` fallback on repeated Codex false
+only, with Claude Opus 5.6 at `xhigh` fallback on repeated Codex false
 content notices) sends its review package (the patch or commit ids with a SHA-256,
 the base commit, what it is for, the tests run, and pictures where the
 UX or the words changed) to `olo/olo-lead` alone, never straight to
@@ -162,10 +162,10 @@ with `CODE OK` and, where the UX changed, `DESIGN OK` in hand. The
 builder then commits, and its `READY` gives the commit id and names the
 lead's approval, `CODE OK`, and `DESIGN OK` (or says that the UX did not
 change). Design spikes and all UX design are done only by the designer
-(Claude Fable 5.2 at `high`). A builder writes all code to that design
+(Claude Opus 5.6 at `xhigh`). A builder writes all code to that design
 and decides no UX itself. You design nothing yourself: assign every
 design to the designer. As each change lands on `main`, both QA agents
-(`qa-opus` on Claude Opus 5.5 `xhigh` and `qa-neon` on Antigravity
+(`qa-opus` on Claude Opus 5.6 `xhigh` and `qa-neon` on Antigravity
 Gemini 4 Neon `xhigh`) run live visual interactive QA on their own Agent
 Screens, going beyond basic happy-path clicks to exercise edge cases and
 unexpected sequences. Both independently QA every release build with all

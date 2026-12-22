@@ -179,7 +179,8 @@ are universal and non-negotiable:
   website, README, release notes, command help and output, GitHub
   comments, skills and prompts kept in the repository, and the daemon's
   rules and notices so every piece follows the humanizer skill and stays
-  clear and free of AI slop. A designer on Claude Fable 5.2 decides what
+  clear and free of AI slop. The designer (Claude Opus 5.6 at `xhigh`,
+  formerly Claude Fable 5.2) decides what
   a control or message has to say and where it sits; the lead settles
   and checks the wording and translations during review. Public GitHub
   comments go to `olo/olo-lead` before posting.
@@ -251,7 +252,7 @@ are universal and non-negotiable:
     comes out, and a severity. It reads only: it builds nothing and runs
     nothing.
   - Where a builder changed the UX, the designer of the item (Claude
-    Fable 5.2 at `high`, "Design is Fable's, building is Opus's", below)
+    Opus 5.6 at `xhigh`, "Design is Fable's, building is Opus's", below)
     looks at its pictures and answers `DESIGN OK`, or what differs from
     its design.
   Ben, 2026-12-19 at 21:39 UTC: "btw, to save on fable/astra quota,
@@ -324,8 +325,9 @@ are universal and non-negotiable:
   outside the item goes to `docs/TODO.md` in its words, or becomes the
   next item when it is a bug. Nothing is released that the lead has not
   read. Design is reviewed by a designer. The UX is designed only by
-  agents on Claude Fable 5.2 at `high` and built by builders on Claude
-  Opus 5.5, or on GPT 6.2 Sol for a bug fix, both at `xhigh` ("Design
+  agents on Claude Opus 5.6 at `xhigh` (the designer lane) and built by
+  builders on Claude Opus 5.6, or on GPT 6.2 Sol for a bug fix, both at
+  `xhigh` ("Design
   is Fable's, building is Opus's", in the Armada section below). The
   designer checks the builder's pictures against its design, and the
   lead looks at every picture too. An outside pull request that changes
@@ -726,19 +728,21 @@ are universal and non-negotiable:
     use them run on high reasoning level instead of xhigh or max".
     On 2026-12-20 he raised both builder lane caps to 4 ("please
     increase the limit for opus builders lane to 4 and bug builders
-    lane to 4").
+    lane to 4"). On 2026-12-21 he moved all Claude lanes (builders,
+    `qa-opus`, designer, and Codex-fallback lanes) to Claude Opus 5.6 at
+    `xhigh` (replacing both Claude Opus 5.5 and Claude Fable 5.2).
     New work follows these lane caps:
-    - Up to **1 Fable lane** (`claude-fable-5-2` at `high`) for design
+    - Up to **1 designer lane** (`claude-opus-5-6` at `xhigh`) for design
       spikes, UX mocks, designs, and design reviews.
-    - Up to **4 Opus builder lanes** (`claude-opus-5-5` at `xhigh`),
+    - Up to **4 Opus builder lanes** (`claude-opus-5-6` at `xhigh`),
       for features and bugs (most severe first).
     - Up to **4 bug builder lanes** (`gpt-6.2-sol` at `xhigh` on Codex,
-      or `claude-fable-5-2` at `high` after repeated Codex false
+      or `claude-opus-5-6` at `xhigh` after repeated Codex false
       content notices), for bugs only (most severe first).
     - Up to **1 Astra code-review lane** (`gpt-6.3-astra` at `xhigh`,
       `olo/code-review`).
     - **2 dedicated live QA lanes**, each on an Agent Screen of its own:
-      1 extra Claude Opus 5.5 at `xhigh` (`qa-opus`) and 1 extra
+      1 extra Claude Opus 5.6 at `xhigh` (`qa-opus`) and 1 extra
       Antigravity Gemini 4 Neon at `xhigh` (`qa-neon`).
     - No separate prose/copy/prompt reviewer lane: the lead handles that
       role directly.
@@ -782,28 +786,28 @@ are universal and non-negotiable:
       asks him to). It reviews all work and handles prose, copy, and
       prompt review directly. Its commits end with
       `Assisted-by: Gemini 4 Neon (Antigravity)`.
-    - *The designer* (up to 1 lane) runs Claude Code with Claude Fable
-      5.2 at `high` (`--cli claude --model claude-fable-5-2 --effort
-      high`). Its commits end with `Co-Authored-By: Claude Fable 5.2
+    - *The designer* (up to 1 lane) runs Claude Code with Claude Opus
+      5.6 at `xhigh` (`--cli claude --model claude-opus-5-6 --effort
+      xhigh`). Its commits end with `Co-Authored-By: Claude Opus 5.6
       <noreply@anthropic.com>`.
-    - *Every Claude Fable 5.2 agent* runs at `high` (`--effort high`),
-      never `xhigh` or `max`, whatever it is used for: a designer, a
-      Codex agent moved to Fable after a false content notice (below),
-      or anything else.
+    - *All Claude agents* (designer, Opus builders, `qa-opus`, web
+      helpers, and any Codex agent moved to Claude after repeated false
+      content notices) run `claude-opus-5-6` at `xhigh`, never
+      `claude-opus-5-5` or `claude-fable-5-2`.
     - *Builders* (up to 4 lanes: features and bugs) run Claude Code
-      with Claude Opus 5.5 at `xhigh` (`--cli claude --model
-      claude-opus-5-5 --effort xhigh`). Their commits end with
-      `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+      with Claude Opus 5.6 at `xhigh` (`--cli claude --model
+      claude-opus-5-6 --effort xhigh`). Their commits end with
+      `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
     - *Bug-fix builders* (up to 4 more lanes, bugs only) run Codex with
       GPT 6.2 Sol at `xhigh` (`--cli codex --model gpt-6.2-sol --effort
-      xhigh`), moving to Claude Fable 5.2 at `high` if repeated Codex
+      xhigh`), moving to Claude Opus 5.6 at `xhigh` if repeated Codex
       false content notices hit. Their commits end with
       `Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>` (or
-      `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`).
+      `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`).
     - *The code reviewer* (up to 1 lane) runs Codex with GPT 6.3 Astra
       at `xhigh` (`--cli codex --model gpt-6.3-astra --effort xhigh`).
     - *Live visual QA* (2 extra lanes, each on its own Agent Screen):
-      `qa-opus` runs Claude Code with Claude Opus 5.5 at `xhigh`, and
+      `qa-opus` runs Claude Code with Claude Opus 5.6 at `xhigh`, and
       `qa-neon` runs Antigravity with Gemini 4 Neon at `xhigh`. As each
       change lands on `main`, both perform live visual interactive QA on
       it in their Agent Screens. Before cutting any release, both
@@ -815,8 +819,11 @@ are universal and non-negotiable:
     current work even if they predate these limits; once finished, stop
     and prune them if they are not part of the steady-state lanes. From
     2026-12-11 to 2026-12-18 builders ran Codex with GPT 6.3 Astra at
-    high (`Assisted-by: GPT 6.3 Astra (Codex)`), and from 2026-12-17 to
-    2026-12-18 07:05 UTC `olo/copy` ran as a separate copy reviewer.
+    high (`Assisted-by: GPT 6.3 Astra (Codex)`), from 2026-12-17 to
+    2026-12-18 07:05 UTC `olo/copy` ran as a separate copy reviewer, and
+    from 2026-12-18 to 2026-12-21 Opus builders and `qa-opus` ran Claude
+    Opus 5.5 at `xhigh` while designers and Codex fallbacks ran Claude
+    Fable 5.2 (`xhigh` until 2026-12-19, then `high`).
   - *Design is Fable's, building is Opus's.* Ben, 2026-12-18 at 00:47
     UTC: "design spikes and visual/ux design should be done by fable 5.2
     xhigh unless i tell you otherwise. default builder type should be
@@ -888,10 +895,10 @@ are universal and non-negotiable:
     Armada does the same by itself at the first notice: it gives the agent
     one fresh session with its transcript. If the notice comes again, the
     agent enters the `filtered` state and stops accepting messages from
-    other agents, and the lead moves it to Claude Fable 5.2 at `high`
-    (since 2026-12-19: "Which model", above) without asking Ben: `oa
-    agent harness olo HANDLE --cli claude --model claude-fable-5-2
-    --effort high --yes`, then `oa agent set olo HANDLE
+    other agents, and the lead moves it to Claude Opus 5.6 at `xhigh`
+    (since 2026-12-21: "Which model", above) without asking Ben: `oa
+    agent harness olo HANDLE --cli claude --model claude-opus-5-6
+    --effort xhigh --yes`, then `oa agent set olo HANDLE
     -- --settings '{"autoMemoryEnabled":false}'`, a stop, a start and a
     brief that says where its work stands. The agent keeps its folder, its
     commits and its transcript. The lead writes the move on the board.
