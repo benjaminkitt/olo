@@ -81,6 +81,9 @@ pub struct Note {
     pub reply: Option<String>,
     /// Not kept in the history (a progress note that will be replaced).
     pub transient: bool,
+    /// No close box: it goes when its sender takes it down, or goes
+    /// itself ([`Note::no_close`]).
+    pub no_close: bool,
     /// No sound.
     pub silent: bool,
     /// How it looks, beyond its kind.
@@ -191,8 +194,27 @@ impl Note {
         self
     }
 
+    /// Its actions its answer (`x-olo-answers`): each shown as a button,
+    /// one above another where they don't fit side by side, none left
+    /// to its menu alone.
+    pub fn answers(mut self) -> Note {
+        self.look.answers = true;
+        self
+    }
+
     pub fn sticky(mut self, on: bool) -> Note {
         self.sticky = on;
+        self
+    }
+
+    /// Under way until its sender takes it down, with no close box: its
+    /// buttons are the way out (`x-olo-no-close`). It stays on the screen,
+    /// a button chosen too, is kept out of the history, and goes when its
+    /// sender does.
+    pub fn no_close(mut self) -> Note {
+        self.no_close = true;
+        self.transient = true;
+        self.sticky = true;
         self
     }
 
@@ -438,6 +460,34 @@ impl Ids {
     /// `service` answered a note just sent: if it's another than before
     /// (the service started again), the ids of the one before are no
     /// longer anything's.
+    /// Note `id` sent, and `server` the service's number for it now. A
+    /// number it had before is no longer anything's here: the service
+    /// gave a new one where the one before was closing.
+    fn sent(&mut self, id: NoteId, server: u32) {
+        if let Some(old) = self.server.insert(id, server)
+            && old != server
+        {
+            if self.ours.get(&old) == Some(&id) {
+                self.ours.remove(&old);
+            }
+            self.tokens.remove(&old);
+        }
+        self.ours.insert(server, id);
+    }
+
+    /// The service closed its note `server`: ours, if that is the
+    /// number of one of ours now. A close of a number our note no longer
+    /// has closes nothing.
+    fn closed(&mut self, server: u32) -> Option<NoteId> {
+        let id = self.ours.remove(&server)?;
+        self.tokens.remove(&server);
+        if self.server.get(&id) != Some(&server) {
+            return None;
+        }
+        self.server.remove(&id);
+        Some(id)
+    }
+
     fn answered_by(&mut self, service: Option<String>) {
         if service != self.service {
             self.server.clear();
@@ -477,6 +527,11 @@ fn args(note: &Note, entry: &str) -> (String, Vec<String>, HashMap<&'static str,
     if note.transient {
         hints.insert("transient", Value::from(true));
     }
+    // (A button chosen leaves it up too: its sender says when it goes.)
+    if note.no_close {
+        hints.insert(hint::NO_CLOSE, Value::from(true));
+        hints.insert("resident", Value::from(true));
+    }
     if note.silent {
         hints.insert("suppress-sound", Value::from(true));
     }
@@ -506,6 +561,9 @@ fn args(note: &Note, entry: &str) -> (String, Vec<String>, HashMap<&'static str,
     }
     if look.shown_only {
         hints.insert(hint::SHOWN_ONLY, Value::from(true));
+    }
+    if look.answers {
+        hints.insert(hint::ANSWERS, Value::from(true));
     }
     if !note.shows.is_empty() {
         hints.insert(hint::SHOW, Value::from(note.shows.clone()));
@@ -579,8 +637,7 @@ fn serve(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String, c
                 sent.map(|(service, server)| {
                     let mut ids = ids.lock().unwrap();
                     ids.answered_by(service);
-                    ids.server.insert(id, server);
-                    ids.ours.insert(server, id);
+                    ids.sent(id, server);
                 })
             }
             // (The map let go before the call: the signals' thread uses it.
@@ -741,10 +798,7 @@ impl Subscription {
             }
             "NotificationClosed" => {
                 let (server, _) = msg.body().deserialize::<(u32, u32)>().ok()?;
-                let id = ids.ours.remove(&server)?;
-                ids.server.remove(&id);
-                ids.tokens.remove(&server);
-                Some(NoteEvent::Closed { id })
+                Some(NoteEvent::Closed { id: ids.closed(server)? })
             }
             _ => None,
         }
@@ -754,6 +808,24 @@ impl Subscription {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A note the service gave a new number (it sent the note again as
+    /// its number before was closing) is closed only by a close of its new
+    /// number: a close of the one before closes nothing. Before, that close
+    /// let go of the new number and said the note was closed, and the app's
+    /// own close of it after did nothing.
+    #[test]
+    fn a_close_of_a_notes_number_before_closes_nothing() {
+        let mut ids = Ids::default();
+        let note = NoteId(7);
+        ids.sent(note, 4);
+        ids.tokens.insert(4, "token".into());
+        ids.sent(note, 9);
+        assert_eq!(ids.closed(4), None, "a close of the note's number before closed it");
+        assert_eq!((ids.server.get(&note), ids.tokens.get(&4)), (Some(&9), None));
+        assert_eq!(ids.closed(9), Some(note));
+        assert!(ids.server.is_empty() && ids.ours.is_empty());
+    }
 
     /// Only a broken connection wants another: an answer from the bus
     /// (nobody has that name, the call refused) came over a working one.

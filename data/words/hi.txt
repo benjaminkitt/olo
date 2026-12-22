@@ -25973,6 +25973,9 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 “{}” तारीख समझ में नहीं आई। 2026-11-21, tomorrow, Friday या Nov 21 आज़माएँ।
 
+“{}” isn’t a file Logs can read.
+“{}” ऐसी फ़ाइल नहीं है जिसे Logs पढ़ सके।
+
 “{}” isn’t a file: it wasn’t attached.
 “{}” फ़ाइल नहीं है: वह संलग्न नहीं हुई।
 
@@ -32141,6 +32144,30 @@ Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
 केवल सत्यापित ऑपरेटर ही खाते संभाल सकता है।
 
+The sign-in mode didn’t change.
+साइन इन का तरीका नहीं बदला।
+
+Armada couldn’t read the {0} version on this host.
+Armada इस होस्ट पर {0} का संस्करण नहीं पढ़ सका।
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} के लिए {1} {2} या नया संस्करण चाहिए। इस होस्ट पर {3} है।
+
+Armada couldn’t find {0} on this host.
+Armada को इस होस्ट पर {0} नहीं मिला।
+
+Token Manager isn’t ready on this host.
+इस होस्ट पर Token Manager तैयार नहीं है।
+
+Another change was in progress.
+एक और बदलाव हो रहा था।
+
+Preview the change again.
+बदलाव का पूर्वावलोकन फिर से देखें।
+
+Mode unchanged
+मोड नहीं बदला
+
 Active
 सक्रिय
 
@@ -35873,6 +35900,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 आगे बढ़ने से पहले “{}” में किए बदलाव सहेजें?
 
+Save changes to “{}” before logging out?
+लॉगआउट करने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before restarting?
+रीस्टार्ट करने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before shutting down?
+शट डाउन करने से पहले “{}” में किए बदलाव सहेजें?
+
 Your changes will be lost if you don’t save them.
 यदि आप नहीं सहेजते हैं, तो आपके बदलाव खो जाएँगे।
 
@@ -35899,6 +35935,42 @@ other: बाहर निकलने से पहले {n} संदेश�
 Save {n} messages as drafts before closing?
 one: बंद करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
 other: बंद करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save changes to {n} documents before logging out?
+one: लॉगआउट करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: लॉगआउट करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} documents before restarting?
+one: रीस्टार्ट करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: रीस्टार्ट करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} documents before shutting down?
+one: शट डाउन करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: शट डाउन करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} files before logging out?
+one: लॉगआउट करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: लॉगआउट करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save changes to {n} files before restarting?
+one: रीस्टार्ट करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: रीस्टार्ट करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save changes to {n} files before shutting down?
+one: शट डाउन करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: शट डाउन करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save {n} messages as drafts before logging out?
+one: लॉगआउट करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: लॉगआउट करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save {n} messages as drafts before restarting?
+one: रीस्टार्ट करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: रीस्टार्ट करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save {n} messages as drafts before shutting down?
+one: शट डाउन करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: शट डाउन करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
 
 Messages you don’t save will be lost.
 जो संदेश आप नहीं सहेजेंगे, वे खो जाएँगे।
@@ -35949,6 +36021,15 @@ other: बाकी {n} संदेश ड्राफ़्ट के रू�
 
 {} is still open, and nothing was closed.
 {} अब भी खुला है और कुछ भी बंद नहीं किया गया।
+
+You’re still logged in, and nothing was closed.
+आप अब भी लॉग इन हैं और कुछ भी बंद नहीं किया गया।
+
+The computer didn’t restart, and nothing was closed.
+कंप्यूटर रीस्टार्ट नहीं हुआ और कुछ भी बंद नहीं किया गया।
+
+The computer didn’t shut down, and nothing was closed.
+कंप्यूटर शट डाउन नहीं हुआ और कुछ भी बंद नहीं किया गया।
 
 Saved
 सहेजा गया
@@ -36019,6 +36100,42 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 जब आप “सभी सहेजें” चुनते हैं, तो कभी न सहेजे गए दस्तावेज़ इस फ़ोल्डर में जाते हैं, और नए दस्तावेज़ों के लिए सहेजें पैनल यहीं खुलता है।
+
+Logging out…
+लॉगआउट हो रहा है…
+
+Shutting down…
+शट डाउन हो रहा है…
+
+Waiting for your answer in {}.
+{} में आपके जवाब की प्रतीक्षा है।
+
+Waiting for your answer in {0}. {1} is next.
+{0} में आपके जवाब की प्रतीक्षा है। इसके बाद {1}।
+
+Cancel Log Out
+लॉगआउट रद्द करें
+
+Cancel Restart
+रीस्टार्ट रद्द करें
+
+Cancel Shut Down
+शट डाउन रद्द करें
+
+{} isn’t answering.
+{} जवाब नहीं दे रहा है।
+
+Log out cancelled
+लॉगआउट रद्द हुआ
+
+Restart cancelled
+रीस्टार्ट रद्द हुआ
+
+Shut down cancelled
+शट डाउन रद्द हुआ
+
+{} stopped before it answered.
+{} जवाब देने से पहले बंद हो गया।
 
 Accent Colour
 प्रमुख रंग
@@ -36227,3 +36344,6 @@ other: {n} संपादित वीडियो मूल फ़ाइलो
 
 It closes once it’s sent.
 संदेश भेजे जाने के बाद यह बंद होगा।
+
+{} · Recorder
+{} · स्क्रीन रिकॉर्डर

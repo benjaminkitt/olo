@@ -39,6 +39,8 @@ mod scene;
 #[cfg(test)]
 mod scene_bench;
 mod scroll;
+mod session_end;
+pub use session_end::{SessionEnd, SessionEndAnswer, SessionEndEvent, SessionEnding, session_ended};
 mod shared_string;
 mod shared_uri;
 #[cfg(test)]

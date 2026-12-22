@@ -488,7 +488,18 @@ impl Subscriber {
         match &self.kinds {
             Some(k) => k.contains(&kind),
             // (Frames only by name: they come as often as frames do.)
-            None => !matches!(kind, EventKind::Painted | EventKind::TouchContacts | EventKind::PowerButton | EventKind::Chord | EventKind::UsableAreas | EventKind::Apps | EventKind::Accents | EventKind::WorkspaceMap),
+            None => !matches!(
+                kind,
+                EventKind::Painted
+                    | EventKind::TouchContacts
+                    | EventKind::PowerButton
+                    | EventKind::Chord
+                    | EventKind::UsableAreas
+                    | EventKind::Apps
+                    | EventKind::Accents
+                    | EventKind::WorkspaceMap
+                    | EventKind::SessionEnding
+            ),
         }
     }
 }
@@ -504,6 +515,14 @@ impl IpcState {
     pub fn wanted(&mut self, kind: EventKind) -> bool {
         self.subscribers.retain(|s| !s.conn.is_dead());
         self.subscribers.iter().any(|s| s.wants(kind))
+    }
+
+    /// Whether a connection of Olo's program `name` (`Conn::peer_is_ours`)
+    /// takes `kind`: Deskbar, which alone asks the system to restart or
+    /// shut down once a session end's act is agreed.
+    pub fn wanted_by(&mut self, kind: EventKind, name: &str) -> bool {
+        self.subscribers.retain(|s| !s.conn.is_dead());
+        self.subscribers.iter().any(|s| s.wants(kind) && s.conn.peer_is_ours(name))
     }
 
     /// Send `event` to the connections that want it, written out once.
@@ -807,24 +826,30 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::SubscribeTo { events } => {
                 let usable = events.contains(&EventKind::UsableAreas);
                 let map = events.contains(&EventKind::WorkspaceMap);
+                // (A Deskbar started again during a log out shows its
+                // notice again.)
+                let ending = events.contains(&EventKind::SessionEnding).then(|| self.session_end_event()).flatten();
                 self.ipc.subscribe(conn, Some(events));
                 // Where windows go now, right after the answer, to one
                 // that asks to be told as it changes: one told only of
                 // changes missed a fold between its question and its
                 // subscription (Astra's review, 2026-11-28).
-                if usable || map {
-                    conn.send(&Reply::Ok);
-                    if usable {
-                        conn.send(&Reply::Event { event: Event::UsableAreasChanged { areas: self.usable_areas() } });
-                    }
-                    if map {
-                        for map in &self.ipc.maps {
-                            conn.send(&Reply::Event { event: map.event() });
-                        }
-                    }
-                    return None;
+                if !usable && !map && ending.is_none() {
+                    return Some(Reply::Ok);
                 }
-                Reply::Ok
+                conn.send(&Reply::Ok);
+                if usable {
+                    conn.send(&Reply::Event { event: Event::UsableAreasChanged { areas: self.usable_areas() } });
+                }
+                if map {
+                    for map in &self.ipc.maps {
+                        conn.send(&Reply::Event { event: map.event() });
+                    }
+                }
+                if let Some(event) = ending {
+                    conn.send(&Reply::Event { event });
+                }
+                return None;
             }
             Request::ListWindows => Reply::Windows { windows: self.window_infos_with_frames() },
             Request::Announce { app_id } => self.announce_app(conn, app_id),
@@ -1736,6 +1761,22 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.running.store(false, std::sync::atomic::Ordering::SeqCst);
                 Reply::Ok
             }
+            Request::EndSession { why, dry_run } => match self.end_session(why, dry_run, conn.peer_is_ours("olo-deskbar")) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
+            Request::CancelEndSession { serial } => {
+                self.cancel_end_session_of(serial);
+                Reply::Ok
+            }
+            Request::EndUnanswering { serial, turn } => match self.end_unanswering(serial, turn) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
+            Request::EndSessionWaitOver => match self.session_end_serial() {
+                Some(serial) if self.session_end_wait_over(serial) => Reply::Ok,
+                _ => Reply::Error { message: "the session end isn't waiting for a program that can be ended".into() },
+            },
         })
     }
 }

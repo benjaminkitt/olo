@@ -25732,6 +25732,9 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 「{}」を日付として読み取れません。2026-11-21、tomorrow、Friday、Nov 21 などと入力してください。
 
+“{}” isn’t a file Logs can read.
+「{}」はLogsで読めるファイルではありません。
+
 “{}” isn’t a file: it wasn’t attached.
 「{}」はファイルではありません。添付されませんでした。
 
@@ -31852,6 +31855,30 @@ Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
 アカウントを管理できるのは認証済みのオペレーターだけです。
 
+The sign-in mode didn’t change.
+サインイン方法は変更されませんでした。
+
+Armada couldn’t read the {0} version on this host.
+Armada はこのホストの {0} のバージョンを読み取れませんでした。
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} には {1} {2} 以降が必要です。このホストのバージョンは {3} です。
+
+Armada couldn’t find {0} on this host.
+Armada はこのホストで {0} を見つけられませんでした。
+
+Token Manager isn’t ready on this host.
+このホストでは Token Manager の準備ができていません。
+
+Another change was in progress.
+別の変更が進行中でした。
+
+Preview the change again.
+変更をもう一度プレビューしてください。
+
+Mode unchanged
+モードは未変更
+
 Active
 使用中
 
@@ -35569,6 +35596,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 次へ進む前に「{}」の変更を保存しますか？
 
+Save changes to “{}” before logging out?
+ログアウトする前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before restarting?
+再起動する前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before shutting down?
+システム終了する前に「{}」の変更を保存しますか？
+
 Your changes will be lost if you don’t save them.
 保存しないと変更内容は失われます。
 
@@ -35589,6 +35625,33 @@ other: 終了する前に {n} 件のメッセージを下書きとして保存�
 
 Save {n} messages as drafts before closing?
 other: 閉じる前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save changes to {n} documents before logging out?
+other: ログアウトする前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} documents before restarting?
+other: 再起動する前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} documents before shutting down?
+other: システム終了する前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} files before logging out?
+other: ログアウトする前に {n} 件のファイルの変更を保存しますか？
+
+Save changes to {n} files before restarting?
+other: 再起動する前に {n} 件のファイルの変更を保存しますか？
+
+Save changes to {n} files before shutting down?
+other: システム終了する前に {n} 件のファイルの変更を保存しますか？
+
+Save {n} messages as drafts before logging out?
+other: ログアウトする前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save {n} messages as drafts before restarting?
+other: 再起動する前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save {n} messages as drafts before shutting down?
+other: システム終了する前に {n} 件のメッセージを下書きとして保存しますか？
 
 Messages you don’t save will be lost.
 保存しないメッセージは失われます。
@@ -35628,6 +35691,15 @@ other: ほかの {n} 件のメッセージは下書きとして保存されま�
 
 {} is still open, and nothing was closed.
 {} は開いたままで、何も閉じられていません。
+
+You’re still logged in, and nothing was closed.
+ログインしたままで、何も閉じられていません。
+
+The computer didn’t restart, and nothing was closed.
+コンピューターは再起動されず、何も閉じられていません。
+
+The computer didn’t shut down, and nothing was closed.
+コンピューターはシステム終了されず、何も閉じられていません。
 
 Saved
 保存済み
@@ -35697,6 +35769,42 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 「すべて保存」を選ぶと一度も保存されていないドキュメントはこのフォルダーに保存され、新規ドキュメントの保存パネルもこのフォルダーで開きます。
+
+Logging out…
+ログアウト中…
+
+Shutting down…
+システム終了中…
+
+Waiting for your answer in {}.
+{}での応答を待っています。
+
+Waiting for your answer in {0}. {1} is next.
+{0}での応答を待っています。次は{1}です。
+
+Cancel Log Out
+ログアウトを中止
+
+Cancel Restart
+再起動を中止
+
+Cancel Shut Down
+システム終了を中止
+
+{} isn’t answering.
+{}が応答しません。
+
+Log out cancelled
+ログアウトをキャンセルしました
+
+Restart cancelled
+再起動をキャンセルしました
+
+Shut down cancelled
+システム終了をキャンセルしました
+
+{} stopped before it answered.
+{}は応答する前に終了しました。
 
 Accent Colour
 アクセントカラー
@@ -35901,3 +36009,6 @@ other: 編集した{n}件の動画は、元のファイルの横に、表示さ�
 
 It closes once it’s sent.
 メッセージが送られたら閉じます。
+
+{} · Recorder
+{} · 画面記録

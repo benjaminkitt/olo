@@ -30,6 +30,12 @@
 //! - whoever waits for a network ([`wait_online`]) looks again, and the
 //!   hooks ([`on_change`]) run.
 //!
+//! What the network is now is read whole or not at all (`read_whole`): a
+//! dump that failed, or that the kernel says changed under it, is asked
+//! again, and after three tries nothing is cut and what was known stands.
+//! The change is told all the same, so each program asks after its own
+//! connections.
+//!
 //! Loopback connections, listeners and other processes' sockets are never
 //! touched. With the `ureq` feature, `http::Download` is a download that
 //! goes on where it broke off.
@@ -106,8 +112,16 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn read(nl: &Netlink) -> Snapshot {
-        Snapshot { links: nl.links().unwrap_or_default(), addrs: nl.addresses().unwrap_or_default().into_iter().filter(|(_, a)| !a.is_loopback()).collect(), ways: INTERNET.map(|to| nl.way_to(to)) }
+    /// The network as the kernel has it now. An error: a question failed, and what was
+    /// read of the others says nothing whole. (A failed dump was an empty one: every
+    /// address counted as gone, the connections on them were cut, and the program was
+    /// told there was no way out until the network's next change.)
+    fn read(nl: &Netlink) -> std::io::Result<Snapshot> {
+        let mut ways = [None; 2];
+        for (way, to) in ways.iter_mut().zip(INTERNET) {
+            *way = nl.way_to(to)?;
+        }
+        Ok(Snapshot { links: nl.links()?, addrs: nl.addresses()?.into_iter().filter(|(_, a)| !a.is_loopback()).collect(), ways })
     }
 
     fn online(&self) -> bool {
@@ -148,17 +162,49 @@ pub fn watch() {
                 return;
             }
         };
-        let was = Snapshot::read(&ask);
-        NET.online.store(was.online(), SeqCst);
-        NET.wired.store(was.wired(), SeqCst);
-        tracing::debug!("network: {}", was.describe());
+        // (Not read: the network is taken to be there, as when it can't be followed, and
+        // the first reading that is whole tells what it is ([`told_of`]).)
+        let was = read_whole(|| Snapshot::read(&ask), settle);
+        match &was {
+            Some(was) => {
+                NET.online.store(was.online(), SeqCst);
+                NET.wired.store(was.wired(), SeqCst);
+                tracing::debug!("network: {}", was.describe());
+            }
+            None => tracing::warn!("network: what it is now can't be read"),
+        }
         if let Err(e) = std::thread::Builder::new().name("olo-net".into()).spawn(move || run(events, ask, was)) {
             tracing::warn!("network: changes can't be followed ({e})");
         }
     });
 }
 
-fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
+/// How many times the network is read before a change is told without knowing what it
+/// is now.
+const READ_TRIES: usize = 3;
+
+/// A burst's pause, between two readings of the network.
+fn settle() {
+    std::thread::sleep(Duration::from_millis(SETTLE_MS));
+}
+
+/// The network read whole by `read`: asked again, after `pause`, when a reading fails (a
+/// dump the kernel says changed under it, a question with no room for it), `READ_TRIES`
+/// times at most. None: it can't be read now.
+fn read_whole(mut read: impl FnMut() -> std::io::Result<Snapshot>, mut pause: impl FnMut()) -> Option<Snapshot> {
+    for left in (0..READ_TRIES).rev() {
+        match read() {
+            Ok(now) => return Some(now),
+            Err(e) => tracing::debug!("network: reading it failed ({e})"),
+        }
+        if left > 0 {
+            pause();
+        }
+    }
+    None
+}
+
+fn run(events: Netlink, ask: Netlink, mut was: Option<Snapshot>) {
     loop {
         // The news (waited for), then the rest of its burst, taken whole:
         // let it come for `SETTLE_MS`, then all of it at once, again while
@@ -168,8 +214,8 @@ fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
         // some thirty, and a desktop at rest beside a build in containers
         // woke for each. The rest check, 2026-11-24.)
         let mut taken: BTreeSet<IpAddr> = BTreeSet::new();
-        let mut take = |news: Vec<(u16, u32, Vec<u8>)>| {
-            for (kind, _, m) in news {
+        let mut take = |news: Vec<netlink::Received>| {
+            for (kind, _, m, _) in news {
                 if kind == netlink::RTM_DELADDR
                     && let Some((_, a)) = netlink::address(&m)
                 {
@@ -204,13 +250,18 @@ fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
             std::thread::sleep(Duration::from_millis(SETTLE_MS));
         }
         let started = Instant::now();
-        let now = Snapshot::read(&ask);
-        let (gone, back) = went(taken, &was, &now);
-        let moved = now.key() != was.key();
-        if !moved && gone.is_empty() && back.is_empty() {
-            was = now;
+        let Some(now) = read_whole(|| Snapshot::read(&ask), settle) else {
+            // Nothing is known to cut by, and what was known stands. The change is told
+            // all the same, so each program asks after its own connections.
+            let generation = NET.generation.fetch_add(1, SeqCst) + 1;
+            tracing::warn!(generation, "network: changed, and what it is now can't be read: nothing is cut");
+            told();
             continue;
-        }
+        };
+        let Some((gone, back, moved)) = told_of(was.as_ref(), &now, taken) else {
+            was = Some(now);
+            continue;
+        };
         // First what's known now, so whoever's request fails next knows
         // the network changed under it.
         let generation = NET.generation.fetch_add(1, SeqCst) + 1;
@@ -221,15 +272,32 @@ fn run(events: Netlink, ask: Netlink, mut was: Snapshot) {
             let local = t.local.ip();
             if gone.contains(&local) {
                 cut += usize::from(sockets::cut(&t));
-            } else if back.contains(&local) || (moved && ask.way_to(t.peer.ip()).and_then(|w| w.from) != Some(local)) {
+            } else if back.contains(&local) || (moved && ask.way_to(t.peer.ip()).ok().flatten().and_then(|w| w.from) != Some(local)) {
                 watched += usize::from(sockets::watch_closely(&t));
             }
         }
         let us = started.elapsed().as_micros() as u64;
         tracing::info!(generation, cut, watched, us, "network: changed, {}", now.describe());
-        was = now;
+        was = Some(now);
         told();
     }
+}
+
+/// What a reading of the network (`now`) tells after the one before it (`was`) and a
+/// burst's news (`taken`, [`went`]): the addresses gone, those back, and whether the way
+/// out moved. None: nothing changed that a program is told of. With no reading before it
+/// (none could be had when the watcher started) the first is always told, whatever it
+/// shows, and names gone only what the burst's own news took away. (Compared with an
+/// empty network instead, a first reading that showed no network told nothing, and
+/// [`online`] went on saying there was a way out.)
+fn told_of(was: Option<&Snapshot>, now: &Snapshot, taken: BTreeSet<IpAddr>) -> Option<(BTreeSet<IpAddr>, BTreeSet<IpAddr>, bool)> {
+    let Some(was) = was else {
+        let (gone, back) = went(taken, &Snapshot::default(), now);
+        return Some((gone, back, true));
+    };
+    let (gone, back) = went(taken, was, now);
+    let moved = now.key() != was.key();
+    (moved || !gone.is_empty() || !back.is_empty()).then_some((gone, back, moved))
 }
 
 /// What became of the addresses a burst's news took away (`taken`, each `RTM_DELADDR`'s),
@@ -580,6 +648,42 @@ mod tests {
         SEED.call_once(|| if online { testing::seed_online() } else { testing::seed_offline() });
         pretend_change(online, None);
         guard
+    }
+
+    /// A dump that failed was read as a network with no address on it, so every address
+    /// counted as gone and the connections on them were cut. It is asked again, and when
+    /// it can't be had nothing is decided.
+    #[test]
+    fn a_dump_that_fails_is_asked_again_and_cuts_nothing() {
+        let here: IpAddr = "192.0.2.7".parse().unwrap();
+        let was = Snapshot { addrs: [(2, here)].into(), ..Default::default() };
+        let failed = || -> std::io::Result<Snapshot> { Err(std::io::ErrorKind::Interrupted.into()) };
+        // One reading fails, the next is whole.
+        let mut readings = vec![Ok(was.clone()), failed()];
+        let mut pauses = 0;
+        let now = read_whole(|| readings.pop().unwrap(), || pauses += 1).expect("the network was not asked again");
+        assert_eq!(went(BTreeSet::new(), &was, &now), (BTreeSet::new(), BTreeSet::new()), "connections on an address that is there were to be cut");
+        assert_eq!(pauses, 1);
+        // Every reading fails: after three there is none, and nothing to cut by.
+        let mut asked = 0;
+        let none = read_whole(
+            || {
+                asked += 1;
+                failed()
+            },
+            || {},
+        );
+        assert_eq!((none, asked), (None, READ_TRIES));
+    }
+
+    /// With no reading to be had when the watcher started, the first one that came was
+    /// compared with an empty network. One that showed no network was the same as that,
+    /// so nothing was told and a program went on being told there was a way out.
+    #[test]
+    fn the_first_reading_is_told_though_it_shows_no_network() {
+        let none = Snapshot::default();
+        assert_eq!(told_of(None, &none, BTreeSet::new()), Some((BTreeSet::new(), BTreeSet::new(), true)), "the first reading of the network was not told");
+        assert_eq!(told_of(Some(&none), &none, BTreeSet::new()), None);
     }
 
     /// A lease renewed, or a link set up again, takes an address away and gives it back

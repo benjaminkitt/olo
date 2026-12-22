@@ -25975,6 +25975,9 @@ Fim da repetição “{}” inválido. Deixe em branco para repetir sem prazo.
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 Data “{}” não reconhecida. Tente 2026-11-21, tomorrow, Friday ou Nov 21.
 
+“{}” isn’t a file Logs can read.
+“{}” não é um arquivo que Logs possa ler.
+
 “{}” isn’t a file: it wasn’t attached.
 “{}” não é um arquivo: não foi anexado.
 
@@ -32143,6 +32146,30 @@ Verifique os logins necessários e resolva os conflitos antes de continuar.
 Only a verified operator can manage accounts.
 Somente operadores verificados podem gerenciar contas.
 
+The sign-in mode didn’t change.
+O modo de login não mudou.
+
+Armada couldn’t read the {0} version on this host.
+O Armada não conseguiu ler a versão do {0} neste host.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} precisa do {1} {2} ou posterior. Este host tem a versão {3}.
+
+Armada couldn’t find {0} on this host.
+O Armada não encontrou o {0} neste host.
+
+Token Manager isn’t ready on this host.
+O Token Manager não está pronto neste host.
+
+Another change was in progress.
+Outra alteração estava em andamento.
+
+Preview the change again.
+Veja a prévia da alteração de novo.
+
+Mode unchanged
+Modo inalterado
+
 Active
 Ativa
 
@@ -35875,6 +35902,15 @@ Salvar as alterações em “{}” antes de reverter?
 Save changes to “{}” before moving on?
 Salvar as alterações em “{}” antes de continuar?
 
+Save changes to “{}” before logging out?
+Salvar as alterações em “{}” antes de encerrar a sessão?
+
+Save changes to “{}” before restarting?
+Salvar as alterações em “{}” antes de reiniciar?
+
+Save changes to “{}” before shutting down?
+Salvar as alterações em “{}” antes de desligar?
+
 Your changes will be lost if you don’t save them.
 Suas alterações serão perdidas se você não salvá-las.
 
@@ -35901,6 +35937,42 @@ other: Salvar {n} mensagens como rascunhos antes de sair?
 Save {n} messages as drafts before closing?
 one: Salvar {n} mensagem como rascunho antes de fechar?
 other: Salvar {n} mensagens como rascunhos antes de fechar?
+
+Save changes to {n} documents before logging out?
+one: Salvar as alterações em {n} documento antes de encerrar a sessão?
+other: Salvar as alterações em {n} documentos antes de encerrar a sessão?
+
+Save changes to {n} documents before restarting?
+one: Salvar as alterações em {n} documento antes de reiniciar?
+other: Salvar as alterações em {n} documentos antes de reiniciar?
+
+Save changes to {n} documents before shutting down?
+one: Salvar as alterações em {n} documento antes de desligar?
+other: Salvar as alterações em {n} documentos antes de desligar?
+
+Save changes to {n} files before logging out?
+one: Salvar as alterações em {n} arquivo antes de encerrar a sessão?
+other: Salvar as alterações em {n} arquivos antes de encerrar a sessão?
+
+Save changes to {n} files before restarting?
+one: Salvar as alterações em {n} arquivo antes de reiniciar?
+other: Salvar as alterações em {n} arquivos antes de reiniciar?
+
+Save changes to {n} files before shutting down?
+one: Salvar as alterações em {n} arquivo antes de desligar?
+other: Salvar as alterações em {n} arquivos antes de desligar?
+
+Save {n} messages as drafts before logging out?
+one: Salvar {n} mensagem como rascunho antes de encerrar a sessão?
+other: Salvar {n} mensagens como rascunhos antes de encerrar a sessão?
+
+Save {n} messages as drafts before restarting?
+one: Salvar {n} mensagem como rascunho antes de reiniciar?
+other: Salvar {n} mensagens como rascunhos antes de reiniciar?
+
+Save {n} messages as drafts before shutting down?
+one: Salvar {n} mensagem como rascunho antes de desligar?
+other: Salvar {n} mensagens como rascunhos antes de desligar?
 
 Messages you don’t save will be lost.
 As mensagens que você não salvar serão perdidas.
@@ -35951,6 +36023,15 @@ other: As outras {n} mensagens foram salvas como rascunhos.
 
 {} is still open, and nothing was closed.
 {} continua aberto e nada foi fechado.
+
+You’re still logged in, and nothing was closed.
+Sua sessão continua aberta e nada foi fechado.
+
+The computer didn’t restart, and nothing was closed.
+O computador não reiniciou e nada foi fechado.
+
+The computer didn’t shut down, and nothing was closed.
+O computador não desligou e nada foi fechado.
 
 Saved
 Salvo
@@ -36021,6 +36102,42 @@ A pasta “{0}” não foi encontrada. Os novos documentos vão para {1} até qu
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Quando você escolhe “Salvar tudo”, os documentos que nunca foram salvos vão para esta pasta, e o painel Salvar abre nela para novos documentos.
+
+Logging out…
+Encerrando a sessão…
+
+Shutting down…
+Desligando…
+
+Waiting for your answer in {}.
+Aguardando sua resposta em {}.
+
+Waiting for your answer in {0}. {1} is next.
+Aguardando sua resposta em {0}. Depois vem {1}.
+
+Cancel Log Out
+Cancelar encerramento da sessão
+
+Cancel Restart
+Cancelar reinício
+
+Cancel Shut Down
+Cancelar desligamento
+
+{} isn’t answering.
+{} não está respondendo.
+
+Log out cancelled
+Encerramento da sessão cancelado
+
+Restart cancelled
+Reinício cancelado
+
+Shut down cancelled
+Desligamento cancelado
+
+{} stopped before it answered.
+{} parou antes de responder.
 
 Accent Colour
 Cor de destaque
@@ -36229,3 +36346,6 @@ other: Os {n} vídeos editados são exportados ao lado dos originais como os MP4
 
 It closes once it’s sent.
 Fecha assim que a mensagem sair.
+
+{} · Recorder
+{} · Gravador de tela

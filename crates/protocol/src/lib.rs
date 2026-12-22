@@ -958,7 +958,47 @@ pub enum Request {
     PointerTrace {
         output: String,
     },
+    /// Ends the session at once, asking nothing (Ctrl+Alt+Backspace, and
+    /// what an older Deskbar's Log Out sends). Log Out, Restart and Shut
+    /// Down ask first: [`Request::EndSession`].
     Quit,
+    /// Logs out, restarts or shuts down once every program agrees: each
+    /// of Olo's programs is asked in turn, the front one first, and may
+    /// ask the person about unsaved work; then each program that is not
+    /// Olo's is asked to close its windows. What it comes to is told as
+    /// [`Event::SessionEnding`]. Log Out ends the session when all have
+    /// agreed. Restart and Shut Down are told as
+    /// [`SessionEndState::Agreed`] to the connection that asked, which
+    /// asks the system then, and only Deskbar may ask for them; a desktop
+    /// that is not the computer's own session (a test desktop, an agent's
+    /// screen) takes them only with `dry_run`, and the system is never
+    /// asked there. An act already under way is left as it is.
+    EndSession {
+        why: SessionEndWhy,
+        /// Every program asked as usual, and nothing more done once all
+        /// agree: for pictures and tests of Restart and Shut Down.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
+    },
+    /// Stops act `serial` of [`Request::EndSession`] (the notice's
+    /// Cancel): every program stays open as it is. Nothing is done for
+    /// an act that has ended, or for one under way with another serial.
+    CancelEndSession {
+        serial: u32,
+    },
+    /// Ends the program act `serial` waits for in its turn `turn`
+    /// ([`Waiting::turn`]), once the act has waited 10 seconds for it
+    /// ([`Waiting::quit`]): SIGTERM, then SIGKILL 3 seconds later. The
+    /// act goes on with the next program. An error for any other act or
+    /// turn, which ends nothing: a Quit pressed after its turn is over
+    /// never ends the program asked next.
+    EndUnanswering {
+        serial: u32,
+        turn: u32,
+    },
+    /// The act's wait for the program it asks now is over at once, as if
+    /// its 10 seconds had passed: for tests, with no clock.
+    EndSessionWaitOver,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1559,6 +1599,10 @@ pub enum EventKind {
     /// [`Event::Accents`]: only by name, so a program from before it,
     /// subscribed to all, never meets it.
     Accents,
+    /// [`Event::SessionEnding`]: only by name (Deskbar's), so a program
+    /// from before it, subscribed to all, never meets it. Subscribing
+    /// sends the act under way at once, if there is one.
+    SessionEnding,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1675,6 +1719,78 @@ pub enum Event {
         #[serde(default)]
         done: bool,
     },
+    /// Where the act of [`Request::EndSession`] is now.
+    SessionEnding {
+        act: SessionEnding,
+    },
+}
+
+/// What ends the session ([`Request::EndSession`]).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEndWhy {
+    LogOut,
+    Restart,
+    ShutDown,
+}
+
+/// An act of [`Request::EndSession`], as [`Event::SessionEnding`] tells
+/// it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionEnding {
+    pub serial: u32,
+    pub why: SessionEndWhy,
+    pub state: SessionEndState,
+}
+
+/// Where an act of [`Request::EndSession`] is.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SessionEndState {
+    /// The programs are being asked. `waiting` is the one the act waits
+    /// for, once the notice is to show: from the first program that asks
+    /// the person something (or isn't answering, or is not Olo's) until
+    /// the act ends.
+    Asking { waiting: Option<Waiting> },
+    /// Every program agreed to a restart or a shut down: the connection
+    /// that asked for it asks the system now (and cancels the act if the
+    /// system refuses). With `dry_run`, it does nothing more.
+    Agreed {
+        #[serde(default)]
+        dry_run: bool,
+    },
+    /// Every program agreed to log out: the session ends now.
+    Ended,
+    /// The act stopped, and every program stays open as it is. `stopped`:
+    /// the app id of the program that ended before it answered, if that
+    /// is why.
+    Cancelled {
+        #[serde(default)]
+        stopped: Option<String>,
+    },
+}
+
+/// The program an act of [`Request::EndSession`] waits for.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Waiting {
+    /// Its turn in the act: a number no other turn of the act has
+    /// ([`Request::EndUnanswering`]).
+    #[serde(default)]
+    pub turn: u32,
+    /// Its app id (its windows'), or its program's file name if it has
+    /// no window.
+    pub app_id: String,
+    /// The next program in line with a window, if any.
+    #[serde(default)]
+    pub next: Option<String>,
+    /// One of Olo's programs that hasn't answered in 10 seconds: the
+    /// notice says so.
+    #[serde(default)]
+    pub unanswering: bool,
+    /// It can be ended ([`Request::EndUnanswering`]): the act has waited
+    /// 10 seconds for it.
+    #[serde(default)]
+    pub quit: bool,
 }
 
 fn no_key() -> u64 {
@@ -1702,6 +1818,7 @@ impl Event {
             Event::Accents { .. } => EventKind::Accents,
             Event::UsableAreasChanged { .. } => EventKind::UsableAreas,
             Event::AppsChanged { .. } => EventKind::Apps,
+            Event::SessionEnding { .. } => EventKind::SessionEnding,
             Event::KeyGrab { .. } | Event::QuitRequested => return None,
         })
     }
@@ -1752,6 +1869,12 @@ pub struct PowerStatus {
     /// (`PowerSettings::dim_when_looking_away`).
     #[serde(default)]
     pub dimmed: bool,
+    /// app_server runs the computer's own session, on its seat: not a
+    /// test desktop or an agent's screen. Only then does Deskbar ask the
+    /// system to sleep, restart or shut down. (False from an app_server
+    /// from before it, so nothing is asked of the system there.)
+    #[serde(default)]
+    pub seat: bool,
 }
 
 /// The way a window is zoomed alone (`WindowInfo::zoomed_along`).

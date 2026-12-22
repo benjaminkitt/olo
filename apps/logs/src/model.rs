@@ -379,10 +379,12 @@ impl Since {
                 if matches!(unit, "s" | "sec") {
                     return Some(Since::Seconds(n));
                 }
+                // (A time longer than the clock has run, whose product
+                // overflowed, saturates to all of it.)
                 Since::Minutes(match unit {
                     "m" | "min" => n,
-                    "h" => n * 60,
-                    "d" => n * 60 * 24,
+                    "h" => n.saturating_mul(60),
+                    "d" => n.saturating_mul(60 * 24),
                     _ => return None,
                 })
             }
@@ -424,8 +426,8 @@ impl Since {
     /// None: not a time (this boot), or everything.
     pub fn from(self, now: &Now) -> Option<u64> {
         match self {
-            Since::Minutes(m) => Some(now.time.saturating_sub(m * 60_000_000)),
-            Since::Seconds(s) => Some(now.time.saturating_sub(s * 1_000_000)),
+            Since::Minutes(m) => Some(now.time.saturating_sub(m.saturating_mul(60_000_000))),
+            Since::Seconds(s) => Some(now.time.saturating_sub(s.saturating_mul(1_000_000))),
             Since::Today => Some(now.midnight),
             Since::Boot | Since::All => None,
         }
@@ -444,7 +446,6 @@ impl Since {
     }
 }
 
-/// What a query needs to know about now.
 /// What a query needs to know about now.
 #[derive(Clone, Copy)]
 pub struct Now {
@@ -546,11 +547,59 @@ impl Query {
         out
     }
 
+    /// Whether `text` has a word the query leaves out (`-word`, or a
+    /// left-out phrase): a continuation that comes once its line has gone
+    /// out is judged by those alone, its line having passed the rest.
+    pub fn leaves_out(&self, text: &str) -> bool {
+        self.words.terms.iter().any(|t| t.not && t.any.iter().any(|n| n.in_text(text)))
+    }
+
+    /// Which of the query's words `l` has, kept for
+    /// [`Query::more_words`]: None where it has one the query leaves out,
+    /// so that no more text can let it through.
+    pub fn words_of(&self, l: &Line) -> Option<Vec<bool>> {
+        let mut met = Vec::with_capacity(self.words.terms.len());
+        for t in &self.words.terms {
+            let found = t.any.iter().any(|n| n.in_text(&l.message) || n.in_text(&l.program));
+            if t.not && found {
+                return None;
+            }
+            met.push(t.not || found);
+        }
+        Some(met)
+    }
+
+    /// `met` ([`Query::words_of`]) once `text` goes on a line of its own
+    /// after a message that ended in `before`: None where it brings a
+    /// word the query leaves out, else whether every word is there now.
+    /// Only `text` is looked through, after as much of `before`'s end as
+    /// a word could start in and go on into `text`.
+    pub fn more_words(&self, met: &mut [bool], before: &str, text: &str) -> Option<bool> {
+        // (A lower-cased word is never shorter than the text it matches.)
+        let longest = self.words.terms.iter().flat_map(|t| &t.any).map(|n| n.as_str().chars().count()).max().unwrap_or(0);
+        let start = match longest {
+            0 => before.len(),
+            n => before.char_indices().rev().nth(n - 1).map_or(0, |(i, _)| i),
+        };
+        let seam = format!("{}\n{text}", &before[start..]);
+        for (t, met) in self.words.terms.iter().zip(met.iter_mut()) {
+            let found = t.any.iter().any(|n| n.in_text(&seam));
+            if t.not {
+                if found {
+                    return None;
+                }
+            } else {
+                *met |= found;
+            }
+        }
+        Some(met.iter().all(|m| *m))
+    }
+
     /// Whether `l` is in the time the query looks at.
     pub fn in_time(&self, l: &Line, now: &Now) -> bool {
         match self.since {
-            Since::Minutes(m) => l.time + m * 60_000_000 >= now.time,
-            Since::Seconds(s) => l.time + s * 1_000_000 >= now.time,
+            Since::Minutes(m) => l.time.saturating_add(m.saturating_mul(60_000_000)) >= now.time,
+            Since::Seconds(s) => l.time.saturating_add(s.saturating_mul(1_000_000)) >= now.time,
             Since::Today => l.time >= now.midnight,
             Since::Boot => now.boot.is_none_or(|b| b == l.boot),
             Since::All => true,
@@ -558,6 +607,12 @@ impl Query {
     }
 
     pub fn matches(&self, l: &Line, now: &Now) -> bool {
+        self.passes_filters(l, now) && self.words.matches(|_, n| n.in_text(&l.message) || n.in_text(&l.program))
+    }
+
+    /// Whether `l` passes all the query asks but its words: its level,
+    /// time, programs and pids, which more text for it can't change.
+    pub fn passes_filters(&self, l: &Line, now: &Now) -> bool {
         if l.level < self.level || !self.in_time(l, now) {
             return false;
         }
@@ -568,10 +623,7 @@ impl Query {
         } else if !self.all_programs && !l.olo {
             return false;
         }
-        if self.left_out.iter().any(|n| n.is(&l.program)) || !self.pids.is_empty() && !self.pids.contains(&l.pid) {
-            return false;
-        }
-        self.words.matches(|_, n| n.in_text(&l.message) || n.in_text(&l.program))
+        !self.left_out.iter().any(|n| n.is(&l.program)) && (self.pids.is_empty() || self.pids.contains(&l.pid))
     }
 }
 
@@ -665,6 +717,18 @@ mod tests {
         assert_eq!(Since::parse("10m"), Some(Since::Minutes(10)));
         assert_eq!(Since::parse("2h"), Some(Since::Minutes(120)));
         assert_eq!(Since::parse("boot"), Some(Since::Boot));
+    }
+
+    /// A time asked for that is longer than the clock has run
+    /// (`--since 100000000000000d`) is all of it. Its minutes overflowed
+    /// when made microseconds, a panic in a build that checks for that,
+    /// else a wrong start that left out lines asked for.
+    #[test]
+    fn a_since_longer_than_the_clock_has_run_is_all_of_it() {
+        let now = Now { time: 100 * 60_000_000, midnight: 0, boot: None };
+        let q = Query::from_text("since:100000000000000d program:all");
+        let line = Line { time: 0, program: "chrome".into(), pid: 1, level: Level::Info, message: "first".into(), olo: false, boot: [0; 16] };
+        assert_eq!((q.since.from(&now), q.matches(&line, &now)), (Some(0), true));
     }
 
     #[test]

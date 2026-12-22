@@ -198,6 +198,10 @@ impl ArmadaEngine {
     /// Record direct human terminal input while an agent waits in `StoppedForHuman`
     /// so a subsequent clean completed turn can rearm the episode.
     pub(super) fn on_codex_human_terminal_input(&self, tree: &str, handle: &str) {
+        // Fast path: 0 SQLite queries when no Codex content-filter episode exists for this agent.
+        if !self.db.has_codex_filter_key(&meta_key(tree, handle)) {
+            return;
+        }
         let Ok(stored) = self.db.get_agent(tree, handle) else { return };
         if stored.manifest.cli != CliKind::Codex {
             return;

@@ -25732,6 +25732,9 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 无法识别日期“{}”。请试试 2026-11-21、tomorrow、Friday 或 Nov 21。
 
+“{}” isn’t a file Logs can read.
+“{}”不是 Logs 可以读取的文件。
+
 “{}” isn’t a file: it wasn’t attached.
 “{}”不是文件：未附加。
 
@@ -31852,6 +31855,30 @@ Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
 只有通过验证的操作员才能管理账户。
 
+The sign-in mode didn’t change.
+登录方式未更改。
+
+Armada couldn’t read the {0} version on this host.
+Armada 无法读取此主机上的 {0} 版本。
+
+{0} needs {1} {2} or later. This host has {3}.
+{0}需要 {1} {2} 或更高版本。此主机上的版本为 {3}。
+
+Armada couldn’t find {0} on this host.
+Armada 在此主机上找不到 {0}。
+
+Token Manager isn’t ready on this host.
+此主机上的 Token Manager 尚未就绪。
+
+Another change was in progress.
+当时正在进行另一项更改。
+
+Preview the change again.
+请重新预览此更改。
+
+Mode unchanged
+模式未更改
+
 Active
 使用中
 
@@ -35569,6 +35596,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 继续前要保存对“{}”的更改吗？
 
+Save changes to “{}” before logging out?
+退出登录前要保存对“{}”的更改吗？
+
+Save changes to “{}” before restarting?
+重启前要保存对“{}”的更改吗？
+
+Save changes to “{}” before shutting down?
+关机前要保存对“{}”的更改吗？
+
 Your changes will be lost if you don’t save them.
 如果不保存，你的更改将会丢失。
 
@@ -35589,6 +35625,33 @@ other: 退出前要将 {n} 条消息存为草稿吗？
 
 Save {n} messages as drafts before closing?
 other: 关闭前要将 {n} 条消息存为草稿吗？
+
+Save changes to {n} documents before logging out?
+other: 退出登录前要保存对 {n} 份文档的更改吗？
+
+Save changes to {n} documents before restarting?
+other: 重启前要保存对 {n} 份文档的更改吗？
+
+Save changes to {n} documents before shutting down?
+other: 关机前要保存对 {n} 份文档的更改吗？
+
+Save changes to {n} files before logging out?
+other: 退出登录前要保存对 {n} 个文件的更改吗？
+
+Save changes to {n} files before restarting?
+other: 重启前要保存对 {n} 个文件的更改吗？
+
+Save changes to {n} files before shutting down?
+other: 关机前要保存对 {n} 个文件的更改吗？
+
+Save {n} messages as drafts before logging out?
+other: 退出登录前要将 {n} 条消息存为草稿吗？
+
+Save {n} messages as drafts before restarting?
+other: 重启前要将 {n} 条消息存为草稿吗？
+
+Save {n} messages as drafts before shutting down?
+other: 关机前要将 {n} 条消息存为草稿吗？
 
 Messages you don’t save will be lost.
 未保存的消息将会丢失。
@@ -35628,6 +35691,15 @@ other: 其余 {n} 条消息已存为草稿。
 
 {} is still open, and nothing was closed.
 {} 仍保持打开，未关闭任何窗口。
+
+You’re still logged in, and nothing was closed.
+你仍处于登录状态，未关闭任何窗口。
+
+The computer didn’t restart, and nothing was closed.
+电脑未重启，未关闭任何窗口。
+
+The computer didn’t shut down, and nothing was closed.
+电脑未关机，未关闭任何窗口。
 
 Saved
 已保存
@@ -35697,6 +35769,42 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 选择“全部保存”时，从未保存过的文档会保存到此文件夹，新文档的保存面板也会默认在此打开。
+
+Logging out…
+正在退出登录…
+
+Shutting down…
+正在关机…
+
+Waiting for your answer in {}.
+正在等待你在 {} 中的回答。
+
+Waiting for your answer in {0}. {1} is next.
+正在等待你在 {0} 中的回答。下一个是 {1}。
+
+Cancel Log Out
+取消退出登录
+
+Cancel Restart
+取消重启
+
+Cancel Shut Down
+取消关机
+
+{} isn’t answering.
+{} 没有响应。
+
+Log out cancelled
+已取消退出登录
+
+Restart cancelled
+已取消重启
+
+Shut down cancelled
+已取消关机
+
+{} stopped before it answered.
+{} 在回答前已停止。
 
 Accent Colour
 强调色
@@ -35901,3 +36009,6 @@ other: 编辑过的 {n} 个视频会以显示的名称导出为 MP4，保存在�
 
 It closes once it’s sent.
 邮件发出后会关闭。
+
+{} · Recorder
+{} · 屏幕录制

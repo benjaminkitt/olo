@@ -29,5 +29,6 @@ fontdb = "0.23"
 tempfile = "3"
 
 [dev-dependencies]
+olo-capture = { workspace = true, features = ["buffer-import-fixture"] }
 olo-kit = { workspace = true, features = ["lint"] }
 olo-preview.workspace = true

@@ -181,13 +181,28 @@ pub fn marks_of(path: &Path) -> Vec<(f64, String)> {
 /// removed however it ends, and nothing else is. A `dst` ending in `/`,
 /// `/.` or `..` names no file, and is refused before anything is made
 /// ([`split`]).
+///
+/// `src` is opened once, and every pass reads that file through its
+/// descriptor: another file put at its name meanwhile isn't read. One
+/// that isn't a regular file is refused before anything is made. A Stop
+/// that comes once the making is done still puts nothing in place.
 pub fn export(src: &Path, dst: &Path, edit: &Edit, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Exported, String> {
+    use std::os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _};
     let said = |e: std::io::Error| format!("{}: {e}", dst.display());
     let (folder, name) = split(dst).map_err(said)?;
+    // (Not waiting on a pipe at its name.)
+    let source = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    if !source.metadata().map_err(|e| format!("{}: {e}", src.display()))?.is_file() {
+        return Err(format!("{}: not a file Olo can export", src.display()));
+    }
+    let held = PathBuf::from(format!("/proc/self/fd/{}", source.as_raw_fd()));
     let part = Hidden::in_folder(folder, "part").map_err(said)?;
     // (From here every road out goes past the part's removal.)
-    let made = part.file.try_clone().map_err(said).and_then(|out| export_into(src, src, out, dst, edit, opts, cancel, progress));
+    let made = part.file.try_clone().map_err(said).and_then(|out| export_into(&held, src, out, dst, edit, opts, cancel, progress));
     let made = made.and_then(|mut m| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
         // (Another file put under the part's hidden name is never put in
         // place, nor removed.)
         if !part.holds() {
@@ -789,6 +804,57 @@ mod tests {
             panic!("an export into a folder it can't list failed: {why}");
         }
         assert!(std::fs::metadata(shut.join("e.mp4")).is_ok_and(|m| m.len() > 0), "the export isn't there");
+    }
+
+    /// An export reads one recording from start to end: the file its
+    /// first look found, though another takes its name meanwhile. Each
+    /// pass opened the name again, so a recording renamed over mid-export
+    /// gave the export another video's chapters.
+    #[test]
+    fn an_export_reads_one_source_throughout() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let make = |name: &str, mark: &str| {
+            let path = dir.join(name);
+            let (w, h) = (64u32, 48u32);
+            let mut enc = crate::H264::new(w, h, 30).unwrap();
+            let mut mp4 = Mp4::create(&path, w, h, 1000).unwrap();
+            for shade in [60u8, 180] {
+                let (bits, key) = enc.encode(&vec![shade; (w * h * 4) as usize], w as usize * 4, Order::Bgra).unwrap();
+                mp4.add(&bits, key, 1000).unwrap();
+            }
+            mp4.chapters(vec![(0, mark.to_owned())]);
+            mp4.finish().unwrap();
+            path
+        };
+        let (src, other) = (make("r.mp4", "of the recording"), make("other.mp4", "of another video"));
+        let (dst, moved) = (dir.join("e.mp4"), std::sync::Once::new());
+        let opts = Options { encoder: Choice::Cpu, ..Options::default() };
+        export(&src, &dst, &Edit { mute: true, ..Edit::default() }, &opts, &AtomicBool::new(false), &|_| moved.call_once(|| std::fs::rename(&other, &src).unwrap())).unwrap();
+        assert!(moved.is_completed());
+        assert_eq!(marks_of(&dst), [(0.0, "of the recording".to_owned())]);
+    }
+
+    /// A Stop that comes as an export ends (its last picture told, the
+    /// file being synced, a GIF's last step) puts nothing in place and
+    /// leaves nothing behind. The export was put in place.
+    #[test]
+    fn a_cancel_at_the_end_publishes_nothing() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let src = two_shades(dir);
+        for (format, name) in [(Format::Mp4, "e.mp4"), (Format::Gif, "e.gif")] {
+            let cancel = AtomicBool::new(false);
+            let opts = Options { format, encoder: Choice::Cpu, ..Options::default() };
+            let made = export(&src, &dir.join(name), &Edit { mute: true, ..Edit::default() }, &opts, &cancel, &|p| {
+                if p >= 0.999 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            });
+            assert_eq!(made.map(|m| m.frames), Err("cancelled".to_owned()), "{name}");
+            let left: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(left, ["r.mp4"], "{name}");
+        }
     }
 
     /// A two-second video in `dir`, “r.mp4”: a dark second, then a light

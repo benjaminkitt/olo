@@ -107,11 +107,10 @@ pub(crate) enum RowEnd {
 pub(crate) enum ActHere {
     /// The act's question about this one window is up.
     Asking(Turn),
-    /// Asked to count while it was writing: it answers once it is idle.
-    CountWhenIdle(Turn),
-    /// Its row being saved; a video's by the editor `export` names, which
-    /// ends the row even once that editor has gone.
-    Saving { report: Report, plan: Plan, export: Option<u64> },
+    /// Its row being saved, for the question of `turn`; a video's by the
+    /// editor `export` names, which ends the row even once that editor
+    /// has gone.
+    Saving { turn: Turn, report: Report, plan: Plan, export: Option<u64> },
     /// Asked to close once the export of the editor it names ends, if
     /// nothing newer is unsaved.
     CloseAfter(Turn, u64),
@@ -127,15 +126,22 @@ pub(crate) enum ActWord {
     Plans(Turn, BTreeMap<u64, Plan>),
     Asked(Turn, WindowHandle<SaveAllQuestion>),
     Question(Turn, SaveAllEvent),
-    /// A new file a row made, as it was written: what its notice may
-    /// reveal.
-    Wrote(PathBuf, Identity),
+    /// A new file a row of the question for `.0` made, as it was
+    /// written: what that run's notice may reveal.
+    Wrote(Turn, PathBuf, Identity),
     /// The export a window was counted making has ended: whether it went
     /// through (a failed or cancelled one did not).
     Finished(u64, bool),
     #[cfg_attr(test, allow(dead_code))]
     Note(NoteEvent),
     Noted(NoteId, String),
+    /// Log Out, Restart or Shut Down asks, or its act stopped.
+    Session(olo_kit::SessionEndEvent),
+    /// Window `.0` changed after Viewer agreed to end the session.
+    Withdrew(u64),
+    /// Window `.1`'s answer to its watch of turn `.0`: still where its
+    /// count found it (`Act::watching`).
+    Watching(Turn, u64, bool),
 }
 
 /// The hub's part of the act.
@@ -143,8 +149,11 @@ pub(crate) enum ActWord {
 pub(crate) struct HubAct {
     act: olo_kit::save_all::Act<At, Row, Plan>,
     looper: Option<olo_kit::LooperHandle>,
-    /// The new files this act's rows made, as they were written.
-    written: Vec<(PathBuf, Identity)>,
+    /// The new files rows made, as they were written, by the turn of the
+    /// question each was for: taken with that run's notice
+    /// (`Hub::notify`), whatever act is on by then, or dropped as its
+    /// question closes without one.
+    pub(crate) written: Vec<(Turn, PathBuf, Identity)>,
     notes: Option<Notifier>,
     /// The notices shown while Viewer runs, with their receipts.
     noted: Vec<(NoteId, String)>,
@@ -161,6 +170,21 @@ impl Hub {
         olo_kit::on_quit_requested(app, |_| to_hub(ToHub::Quit));
         olo_kit::menu::on_quit_shortcut(|| to_hub(ToHub::Quit));
         olo_kit::on_close_all_requested(app, |_, ids| to_hub(ToHub::Act(ActWord::CloseAll(ids))));
+        olo_kit::on_session_ending(app, |_, event| to_hub(ToHub::Act(ActWord::Session(event))));
+    }
+
+    /// Log Out, Restart or Shut Down asks (an act over every window that
+    /// closes nothing), or its act stopped.
+    fn session_event(&mut self, event: olo_kit::SessionEndEvent) {
+        let said = match event {
+            olo_kit::SessionEndEvent::Ending { serial, why } => {
+                self.docs.retain(|d| d.window.is_open());
+                let docs = self.docs.iter().map(|d| d.id).collect();
+                self.save_all.act.start_session(docs, olo_kit::SessionEnding::new(serial, why))
+            }
+            olo_kit::SessionEndEvent::Cancelled { serial } => self.save_all.act.session_cancelled(serial),
+        };
+        self.carry_out(said);
     }
 
     /// Quit (`None`) or Close All of `ids`: one act over the windows.
@@ -175,9 +199,6 @@ impl Hub {
                 (docs, Some(others))
             }
         };
-        if !self.save_all.act.is_on() {
-            self.save_all.written.clear();
-        }
         let said = self.save_all.act.start(docs, others);
         self.carry_out(said);
     }
@@ -186,6 +207,9 @@ impl Hub {
         let act = &mut self.save_all.act;
         let said = match word {
             ActWord::CloseAll(ids) => return self.start_act(Some(ids)),
+            ActWord::Session(event) => return self.session_event(event),
+            ActWord::Withdrew(id) => act.changed(id),
+            ActWord::Watching(turn, id, still) => act.watching(turn, id, still),
             ActWord::Counted(turn, id, count) => act.counted(turn, id, count),
             ActWord::One(turn, id, word) => act.one(turn, id, word),
             ActWord::Kept(turn, id, halt) => act.kept(turn, id, halt),
@@ -195,8 +219,20 @@ impl Hub {
             ActWord::Finished(id, ok) => act.finished(id, ok),
             ActWord::Plans(turn, plans) => return act.planned(turn, plans),
             ActWord::Asked(turn, question) => return act.asked(turn, question),
-            ActWord::Question(turn, event) => act.event(turn, event),
-            ActWord::Wrote(path, identity) => return self.save_all.written.push((path, identity)),
+            ActWord::Question(turn, event) => {
+                // (Its last word: what its run wrote and didn't say goes.)
+                if matches!(event, SaveAllEvent::Closed) {
+                    self.save_all.written.retain(|(t, ..)| *t != turn);
+                }
+                act.event(turn, event)
+            }
+            // (A name the same run writes again is the file there now: a
+            // row writes only at a name nothing holds, so the one before
+            // has gone.)
+            ActWord::Wrote(turn, path, identity) => {
+                self.save_all.written.retain(|(t, p, _)| *t != turn || *p != path);
+                return self.save_all.written.push((turn, path, identity));
+            }
             ActWord::Note(event) => return self.note_event(event),
             ActWord::Noted(id, receipt) => return self.save_all.noted.push((id, receipt)),
         };
@@ -204,6 +240,13 @@ impl Hub {
     }
 
     /// A window of the act has gone.
+    /// Window `id` opened: while Log Out asks, it joins the act, and after
+    /// Viewer agreed to it the agreement is withdrawn (`Act::opened`).
+    pub(crate) fn act_opened(&mut self, id: u64) {
+        let said = self.save_all.act.opened(id);
+        self.carry_out(said);
+    }
+
     pub(crate) fn act_closed(&mut self, id: u64) {
         let said = self.save_all.act.closed(id);
         self.carry_out(said);
@@ -229,7 +272,12 @@ impl Hub {
                 Do::Closed(None) => olo_kit::close_all_and_quit(),
                 Do::Closed(Some(others)) => olo_kit::request_close_windows(&others),
                 Do::Ended => self.tell_all(|| DocMsg::ActOver),
-                Do::NewFiles(files) => self.notify(files),
+                Do::NewFiles(turn, files) => self.notify(turn, files),
+                Do::Answer(ending, answer) => {
+                    #[cfg(test)]
+                    tests_seam::answered(answer);
+                    ending.answer(answer);
+                }
             }
         }
     }
@@ -250,8 +298,11 @@ impl Hub {
     /// exported video), sent on a worker, with the receipt its Show in
     /// Tracker reveals: without one when the receipt couldn't be kept.
     /// Viewer runs on until it is sent, for `NOTICE_WITHIN` at most.
-    fn notify(&mut self, new_files: Vec<PathBuf>) {
-        let written = self.save_all.written.clone();
+    fn notify(&mut self, turn: Turn, new_files: Vec<PathBuf>) {
+        // (What the run of this turn wrote, and nothing of another's.)
+        let (written, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.save_all.written).into_iter().partition(|(t, ..)| *t == turn);
+        self.save_all.written = kept;
+        let written: Vec<(PathBuf, Identity)> = written.into_iter().map(|(_, path, identity)| (path, identity)).collect();
         let hold = olo_kit::expect_window();
         let notes = self.notifier();
         let (done, ended) = mpsc::channel::<()>();
@@ -373,8 +424,10 @@ fn settle(turn: Turn, leaving: Leaving, rows: Vec<(u64, Row)>, looper: Option<ol
     let app = Messenger::new(looper, move |_, event| to_hub(ToHub::Act(ActWord::Question(turn, event))));
     let question = ask_to_save_all(SaveAll { app: "Viewer", leaving, kind: Kind::Files, docs, folder: None, note }, app);
     #[cfg(test)]
-    tests_seam::asked(question.clone());
+    tests_seam::asked(turn, question.clone());
     to_hub(ToHub::Act(ActWord::Asked(turn, question)));
+    #[cfg(test)]
+    tests_seam::asked_told();
 }
 
 /// The name a picture's PNG copy starts from, “NAME copy.png”: the next
@@ -423,11 +476,40 @@ impl Doc {
             ToWindow::AskOne(turn, leaving) => self.act_ask_one(turn, leaving, cx),
             ToWindow::PutAway => self.act_put_away(cx),
             ToWindow::Forward => self.act_forward(cx),
-            ToWindow::Save(_, report, plan) => self.act_save(report, plan, cx),
+            ToWindow::Save(turn, report, plan) => self.act_save(turn, report, plan, cx),
             ToWindow::CloseIf { turn, token, discard } => self.act_close_if(turn, token, discard, cx),
             // (The export shows its own progress.)
             ToWindow::Waits(_) => {}
+            // (Still where its count found it, export and all, with no
+            // write, copy or export under way, as its count waits for
+            // them: watched from there.)
+            ToWindow::Watch(Some((turn, at))) => {
+                let still = self.at(cx) == at && !self.under_way();
+                self.act_watch = still.then_some(at);
+                to_hub(ToHub::Act(ActWord::Watching(turn, self.id, still)));
+            }
+            ToWindow::Watch(None) => self.act_watch = None,
         }
+    }
+
+    /// Changed with unsaved edits since Viewer agreed to end the session
+    /// (`ToWindow::Watch`), or a save, a copy or a video's export
+    /// started, which its count would have waited for: the act withdraws
+    /// the agreement. (Looked at as the window is drawn, which a change
+    /// makes it be, and as a write, a copy or an export starts, drawn or
+    /// not.)
+    pub(crate) fn check_watch(&mut self, cx: &olo_kit::WindowCx) {
+        let Some(watched) = &self.act_watch else { return };
+        if self.under_way() || (self.at(cx) != *watched && self.dirty(cx)) {
+            self.act_watch = None;
+            to_hub(ToHub::Act(ActWord::Withdrew(self.id)));
+        }
+    }
+
+    /// A write, a copy or a video's export under way: what an act's count
+    /// waits for.
+    fn under_way(&self) -> bool {
+        self.writes_pending() || self.copying.is_some() || self.video_edit.as_ref().is_some_and(|e| e.exporting.is_some())
     }
 
     /// The act is over: what it asked and isn't done is let go. A row
@@ -436,6 +518,7 @@ impl Doc {
         if !matches!(self.act, Some(ActHere::Saving { .. })) {
             self.act = None;
         }
+        self.count_owed = None;
         self.act_waits = None;
         // (A Save As panel still up is the person's now.)
         self.act_panel = None;
@@ -464,13 +547,19 @@ impl Doc {
     }
 
     /// The act's count: answered at once when idle, else once the writes
-    /// under way have ended.
+    /// under way have ended (`count_owed`). A row being written meanwhile,
+    /// for an act this one took over from, keeps its report: what the
+    /// write comes to is still said in that act's question.
     fn act_count(&mut self, turn: Turn, cx: &mut Cx<Self>) {
         if self.writes_pending() || self.copying.is_some() {
-            self.act = Some(ActHere::CountWhenIdle(turn));
+            if !matches!(self.act, Some(ActHere::Saving { .. })) {
+                self.act = None;
+            }
+            self.count_owed = Some(turn);
             return;
         }
-        if matches!(self.act, Some(ActHere::CountWhenIdle(_)) | Some(ActHere::Asking(_))) {
+        self.count_owed = None;
+        if matches!(self.act, Some(ActHere::Asking(_))) {
             self.act = None;
         }
         let video_asking = self.video_edit.as_ref().is_some_and(|e| e.has_question());
@@ -514,7 +603,6 @@ impl Doc {
                 self.act_one(turn, OneWord::Changed);
             }
             Some(ActHere::CloseAfter(turn, _)) => to_hub(ToHub::Act(ActWord::Kept(turn, self.id, false))),
-            Some(ActHere::CountWhenIdle(turn)) => self.act = Some(ActHere::CountWhenIdle(turn)),
             None => {}
         }
     }
@@ -526,7 +614,7 @@ impl Doc {
 
     /// The writes have ended: a count that waited for them is answered.
     pub(crate) fn act_idle(&mut self, cx: &mut Cx<Self>) {
-        if let Some(ActHere::CountWhenIdle(turn)) = self.act
+        if let Some(turn) = self.count_owed
             && !self.writes_pending()
             && self.copying.is_none()
         {
@@ -613,12 +701,12 @@ impl Doc {
 
     /// A row of the question: saved as its plan says, or left when the
     /// window shows another file now, has nothing unsaved or is busy.
-    fn act_save(&mut self, report: Report, plan: Plan, cx: &mut Cx<Self>) {
+    fn act_save(&mut self, turn: Turn, report: Report, plan: Plan, cx: &mut Cx<Self>) {
         if self.writes_pending() || self.copying.is_some() || !self.dirty(cx) || self.path != plan.path || self.row_kind() != plan.kind || self.act.is_some() {
             return report.left();
         }
         if plan.kind == RowKind::Video {
-            return self.export_row(report, plan, cx);
+            return self.export_row(turn, report, plan, cx);
         }
         let stop = report.stop_check();
         let stop: edit::Stop = Box::new(move || stop.stopped());
@@ -638,7 +726,10 @@ impl Doc {
         match id {
             Ok(id) => {
                 self.writing = Some(PendingSave { id, target: SaveTarget::Row });
-                self.act = Some(ActHere::Saving { report, plan, export: None });
+                self.act = Some(ActHere::Saving { turn, report, plan, export: None });
+                // (An agreement to end the session given since is
+                // withdrawn now, the window drawn or not.)
+                self.check_watch(cx);
                 cx.invalidate();
             }
             Err(why) => report.failed_as(olo_kit::tr!("It couldn’t be written ({}).", why)),
@@ -657,7 +748,9 @@ impl Doc {
 
     /// A row's write failed, for `why` (`reason` where nothing says why).
     pub(crate) fn row_failed(&mut self, why: Option<SaveWhy>, reason: String) {
-        let Some(ActHere::Saving { report, .. }) = self.act.take() else { return };
+        // (Only the row's own act is taken. A count owed meanwhile is
+        // answered once the window is idle: `act_idle`.)
+        let Some(ActHere::Saving { report, .. }) = self.act.take_if(|a| matches!(a, ActHere::Saving { .. })) else { return };
         let name = file_name(&self.path);
         // (Worded on a worker: the words name the usual folders and a
         // network's disk by its mount, read from the system.)
@@ -675,13 +768,14 @@ impl Doc {
     /// What a row's save came to, told to the question: a new file it
     /// made is the notification's.
     pub(crate) fn row_ended(&mut self, end: RowEnd) {
-        let Some(ActHere::Saving { report, plan, .. }) = self.act.take() else { return };
+        // (As in `row_failed`: only the row's own act is taken.)
+        let Some(ActHere::Saving { turn, report, plan, .. }) = self.act.take_if(|a| matches!(a, ActHere::Saving { .. })) else { return };
         match end {
             RowEnd::Saved(at, identity) => {
                 if plan.kind != RowKind::InPlace
                     && let Some(identity) = identity
                 {
-                    to_hub(ToHub::Act(ActWord::Wrote(at.clone(), identity)));
+                    to_hub(ToHub::Act(ActWord::Wrote(turn, at.clone(), identity)));
                 }
                 report.saved(at);
             }
@@ -754,8 +848,15 @@ pub(crate) mod tests_seam {
     type Sink<T> = Mutex<Option<mpsc::Sender<T>>>;
 
     pub static ASKED: Sink<WindowHandle<SaveAllQuestion>> = Mutex::new(None);
+    /// The turn each question is asked for, as it opens.
+    pub static TURNS: Sink<olo_kit::save_all::Turn> = Mutex::new(None);
+    /// Told once a question's handle is on its way to the hub, after any
+    /// hold ([`hold_asked`]).
+    pub static ASKED_TOLD: Sink<()> = Mutex::new(None);
     pub static NOTED: Sink<(Note, Option<String>)> = Mutex::new(None);
     pub static REVEALED: Sink<Vec<PathBuf>> = Mutex::new(None);
+    /// What Viewer answered the session's end, as app_server hears it.
+    pub static ANSWERED: Sink<olo_kit::SessionEndAnswer> = Mutex::new(None);
 
     fn send<T>(sink: &Sink<T>, value: T) {
         if let Some(to) = sink.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -763,8 +864,34 @@ pub(crate) mod tests_seam {
         }
     }
 
-    pub fn asked(question: WindowHandle<SaveAllQuestion>) {
+    /// The question for `turn` is open. Its handle goes to the hub after
+    /// this, held first while a test holds it ([`hold_asked`]).
+    pub fn asked(turn: olo_kit::save_all::Turn, question: WindowHandle<SaveAllQuestion>) {
+        send(&TURNS, turn);
         send(&ASKED, question);
+        let held = ASKED_HELD.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(go) = held {
+            let _ = go.recv();
+        }
+    }
+
+    pub fn asked_told() {
+        send(&ASKED_TOLD, ());
+    }
+
+    static ASKED_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+
+    /// The next question's handle held from the hub until the sender is
+    /// told, or dropped: a question open and answered before Viewer's act
+    /// has it.
+    pub fn hold_asked() -> mpsc::Sender<()> {
+        let (go, held) = mpsc::channel();
+        *ASKED_HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(held);
+        go
+    }
+
+    pub fn answered(answer: olo_kit::SessionEndAnswer) {
+        send(&ANSWERED, answer);
     }
 
     pub fn noted(note: Note, receipt: Option<String>) {

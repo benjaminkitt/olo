@@ -136,6 +136,10 @@ pub struct Globals {
     /// Olo: windows raised as one act (olo-raise-group-v1,
     /// `crate::RaiseGroup`); only app_server's direct socket has it.
     pub raise_group: Option<super::raise_group::OloRaiseGroupManagerV1>,
+    /// Olo: asked before the session ends (olo-session-end-v1,
+    /// `on_session_ending`). Bound, it tells app_server this program
+    /// answers; only app_server's direct socket has it.
+    pub session_end: Option<super::session_end::OloSessionEndManagerV1>,
     pub executor: ForegroundExecutor,
 }
 
@@ -170,6 +174,7 @@ impl Globals {
             sight: globals.bind(&qh, 1..=1, ()).ok(),
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
             raise_group: globals.bind(&qh, 1..=1, ()).ok(),
+            session_end: globals.bind(&qh, 1..=1, ()).ok(),
             registry: Rc::new(globals),
             executor,
             qh,
@@ -771,6 +776,19 @@ impl WaylandClientStatePtr {
         drop(state);
         callback(ids);
         client.borrow_mut().common.callbacks.close_group = Some(callback);
+    }
+
+    /// Olo: the session is about to end, or no longer is
+    /// (olo-session-end-v1): to the app's looper.
+    pub(super) fn session_end_event(&self, event: crate::SessionEndEvent) {
+        let client = self.get_client();
+        let Some(mut callback) = client.borrow_mut().common.callbacks.session_end.take() else {
+            // (Come as the client connected: kept for the display.)
+            client.borrow_mut().common.callbacks.session_end_early.push(event);
+            return;
+        };
+        callback(event);
+        client.borrow_mut().common.callbacks.session_end = Some(callback);
     }
 
     /// Olo: drags `drag` out of `origin` (see `PlatformWindow::start_drag`).
@@ -2069,6 +2087,20 @@ pub fn lock_session_on_display(handler: impl FnMut(crate::SessionLockEvent) + 's
         state.session_lock = Some(manager.lock(&state.globals.qh, ()));
     }
     Ok(())
+}
+
+/// Olo: the program's answer to the session's end
+/// (olo-session-end-v1), sent to the compositor at once. Nothing on a
+/// compositor without the protocol.
+pub fn session_end_answer(serial: u32, answer: crate::SessionEndAnswer) {
+    let Some(client) = CLIENT.with(|c| c.borrow().upgrade()) else {
+        return;
+    };
+    let state = client.borrow();
+    if let Some(manager) = &state.globals.session_end {
+        super::session_end::answer(manager, serial, answer);
+        let _ = state.connection.flush();
+    }
 }
 
 /// Olo: ends the session lock (the lock screen was answered), sent to

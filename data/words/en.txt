@@ -8575,6 +8575,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” isn’t a day I can read for when it starts: try Nov 20, 2026-11-20 or Friday.
 “{}” isn’t a day I can read for when it stops repeating: leave it empty to go on for good.
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
+“{}” isn’t a file Logs can read.
 “{}” isn’t a file: it wasn’t attached.
 “{}” isn’t a file: nothing was uploaded.
 “{}” isn’t a setting.
@@ -10615,6 +10616,14 @@ Couldn’t verify the account change. Refresh Providers and try again.
 Another change is in progress. Check Providers before trying again.
 Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
+The sign-in mode didn’t change.
+Armada couldn’t read the {0} version on this host.
+{0} needs {1} {2} or later. This host has {3}.
+Armada couldn’t find {0} on this host.
+Token Manager isn’t ready on this host.
+Another change was in progress.
+Preview the change again.
+Mode unchanged
 Active
 Disabled
 Sign in again
@@ -11855,6 +11864,9 @@ Save changes to “{}” before closing?
 Save changes to “{}” before quitting?
 Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
+Save changes to “{}” before logging out?
+Save changes to “{}” before restarting?
+Save changes to “{}” before shutting down?
 Your changes will be lost if you don’t save them.
 Save changes to {n} documents before quitting?
 Save changes to {n} documents before closing?
@@ -11862,6 +11874,15 @@ Save changes to {n} files before quitting?
 Save changes to {n} files before closing?
 Save {n} messages as drafts before quitting?
 Save {n} messages as drafts before closing?
+Save changes to {n} documents before logging out?
+Save changes to {n} documents before restarting?
+Save changes to {n} documents before shutting down?
+Save changes to {n} files before logging out?
+Save changes to {n} files before restarting?
+Save changes to {n} files before shutting down?
+Save {n} messages as drafts before logging out?
+Save {n} messages as drafts before restarting?
+Save {n} messages as drafts before shutting down?
 Messages you don’t save will be lost.
 The {n} that were never saved go to {} under the names shown.
 “{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
@@ -11875,6 +11896,9 @@ The other {n} documents were saved.
 The other {n} files were saved.
 The other {n} messages were saved as drafts.
 {} is still open, and nothing was closed.
+You’re still logged in, and nothing was closed.
+The computer didn’t restart, and nothing was closed.
+The computer didn’t shut down, and nothing was closed.
 Saved
 {} · Not saved
 Not saved
@@ -11898,6 +11922,18 @@ Saved in {n} folders
 Save new documents in:
 “{0}” can’t be found. New documents go to {1} until that folder is back.
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Logging out…
+Shutting down…
+Waiting for your answer in {}.
+Waiting for your answer in {0}. {1} is next.
+Cancel Log Out
+Cancel Restart
+Cancel Shut Down
+{} isn’t answering.
+Log out cancelled
+Restart cancelled
+Shut down cancelled
+{} stopped before it answered.
 Accent Colour
 Accent colour:
 The project’s accent colour wasn’t changed: {}
@@ -11966,3 +12002,4 @@ Viewer can’t write {}, so that picture is saved beside the original as the PNG
 Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
 The {n} edited videos are exported beside the originals as the MP4s shown.
 It closes once it’s sent.
+{} · Recorder

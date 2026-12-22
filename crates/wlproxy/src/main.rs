@@ -29,6 +29,7 @@
 mod client;
 mod control;
 mod interfaces;
+mod reconnect;
 mod wire;
 
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -40,11 +41,7 @@ use std::time::{Duration, Instant};
 use client::{Client, Phase};
 use wire::Conn;
 
-/// How long a program waits for app_server to come back.
-const PATIENCE: Duration = Duration::from_secs(30);
-const RETRY: Duration = Duration::from_millis(100);
-/// Leave the proxy's dispatch loop time for all the other clients.
-const CONNECT_WAIT: Duration = Duration::from_millis(2);
+const ACCEPTS_PER_TURN: usize = 8;
 /// Requests a program may send while it waits.
 const MAX_BACKLOG: usize = 64 << 20;
 
@@ -114,6 +111,7 @@ fn main() {
 
     let mut clients: Vec<Client> = Vec::new();
     let mut reserve = olo_system::fds::Reserve::default();
+    let mut reconnect_cursor = 0;
     loop {
         if RETIRE.load(Ordering::Relaxed) && listener.take().is_some() {
             log(format!("a newer proxy has the socket; serving {} program(s) until they close", clients.len()));
@@ -168,25 +166,15 @@ fn main() {
                 fds.push(libc::pollfd { fd: up.map_or(-1, |u| u.0), events: libc::POLLIN | if up.is_some_and(|u| u.1) { libc::POLLOUT } else { 0 }, revents: 0 });
             }
         }
-        let immediate = clients.iter().any(|c| (c.phase == Phase::Down && c.last_try.is_none()) || c.sides.iter().any(|s| s.phase == Phase::Down && s.last_try.is_none()));
-        let waiting = clients.iter().any(|c| c.phase == Phase::Down || c.sides.iter().any(|s| s.phase == Phase::Down));
-        let mut timeout = if immediate {
-            0
-        } else if waiting {
-            RETRY.as_millis() as i32
-        } else {
-            -1
-        };
-        if let Some(launch) = clients.iter().filter_map(Client::launch_timeout).min() {
-            let launch = launch.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
-            timeout = if timeout < 0 { launch } else { timeout.min(launch) };
-        }
+        let (pending, reconnect_at) = reconnect::poll_fds(&clients, &mut fds);
+        let now = Instant::now();
+        let launch_at = clients.iter().filter_map(Client::launch_timeout).min().map(|wait| now + wait);
         let control_start = fds.len();
-        if let Some(deadline) = control.as_ref().and_then(|control| control.poll_fds(&mut fds)) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let control_timeout = if left.is_zero() { 0 } else { left.as_millis().saturating_add(1) as i32 };
-            timeout = if timeout < 0 { control_timeout } else { timeout.min(control_timeout) };
-        }
+        let control_at = control.as_ref().and_then(|control| control.poll_fds(&mut fds));
+        let timeout = reconnect_at.into_iter().chain(launch_at).chain(control_at).min().map_or(-1, |deadline| {
+            let left = deadline.saturating_duration_since(now);
+            if left.is_zero() { 0 } else { left.as_millis().saturating_add(1).min(i32::MAX as u128) as i32 }
+        });
         // SAFETY: polling our own descriptors.
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout) };
         if n < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
@@ -198,7 +186,7 @@ fn main() {
         for (i, c) in clients.iter_mut().enumerate() {
             let at = spans[i];
             let ups: Vec<i16> = fds[at + 1..at + 2 + c.sides.len()].iter().map(|f| f.revents).collect();
-            if let Err(e) = step(c, fds[at].revents, &ups, &upstream) {
+            if let Err(e) = step(c, fds[at].revents, &ups) {
                 log(format!("pid {}: {e}; closing", c.pid));
                 gone[i] = true;
             }
@@ -216,35 +204,51 @@ fn main() {
         if fds[0].revents & libc::POLLIN != 0
             && let Some(listener) = &listener
         {
-            loop {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        let (pid, uid) = peer(&stream);
-                        match Conn::new(stream) {
-                            Ok(down) => {
-                                let mut c = Client::new(down, pid, uid);
-                                let _ = step(&mut c, 0, &[0], &upstream);
-                                clients.push(c);
-                            }
-                            Err(e) => log(format!("new connection: {e}")),
-                        }
+            accept_wayland(listener, &mut reserve, |stream| {
+                let (pid, uid) = peer(&stream);
+                match Conn::new(stream) {
+                    Ok(down) => {
+                        clients.push(Client::new(down, pid, uid));
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                    // (No descriptor free: refused, not spun on.)
-                    Err(e) if reserve.refuse(&e, || listener.accept()) => {}
-                    Err(e) => {
-                        log(format!("accept: {e}"));
-                        break;
-                    }
+                    Err(e) => log(format!("new connection: {e}")),
                 }
+            });
+        }
+        reconnect::advance(&mut clients, &upstream, &pending, &fds, &mut reconnect_cursor);
+    }
+}
+
+fn accept_wayland(listener: &UnixListener, reserve: &mut olo_system::fds::Reserve, mut accepted: impl FnMut(UnixStream)) {
+    for _ in 0..ACCEPTS_PER_TURN {
+        match listener.accept() {
+            Ok((stream, _)) => accepted(stream),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) if reserve.refuse(&e, || listener.accept()) => {}
+            Err(e) => {
+                log(format!("accept: {e}"));
+                break;
             }
         }
     }
 }
 
+#[test]
+fn safety_wayland_accepts_leave_work_for_the_next_poll_turn() {
+    use std::{os::linux::net::SocketAddrExt as _, os::unix::net::SocketAddr};
+    let name = format!("wayland-turn-fixture-{}", std::process::id());
+    let address = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+    let listener = UnixListener::bind_addr(&address).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let clients: Vec<_> = (0..12).map(|_| UnixStream::connect_addr(&address).unwrap()).collect();
+    let mut count = 0;
+    accept_wayland(&listener, &mut olo_system::fds::Reserve::default(), |_| count += 1);
+    assert_eq!(count, 8, "one poll turn consumed the entire queue");
+    drop(clients);
+}
+
 /// Handle one program's sockets: its own, its connection to app_server
 /// (`ups[0]`), and those of its windows on other app_servers.
-fn step(c: &mut Client, down: i16, ups: &[i16], upstream: &std::path::Path) -> Result<(), String> {
+fn step(c: &mut Client, down: i16, ups: &[i16]) -> Result<(), String> {
     let hangup = libc::POLLHUP | libc::POLLERR;
     if down & (libc::POLLIN | hangup) != 0 {
         let open = c.down.fill().map_err(|e| e.to_string())?;
@@ -267,12 +271,12 @@ fn step(c: &mut Client, down: i16, ups: &[i16], upstream: &std::path::Path) -> R
         }
     }
     c.settle();
-    tend(c, upstream)?;
+    flush_upstream(c)?;
     if c.phase == Phase::Down && (c.down.backlog() > MAX_BACKLOG || c.waiting() > 200_000) {
         return Err("too much waiting while app_server was away".into());
     }
     for i in (0..c.sides.len()).rev() {
-        if let Err(e) = tend(&mut c.sides[i], upstream) {
+        if let Err(e) = flush_upstream(&mut c.sides[i]) {
             log(format!("pid {}: a window's own connection: {e}; closing the window", c.pid));
             c.end_side(i, true);
         }
@@ -304,44 +308,9 @@ fn heard(c: &mut Client, up: i16) -> Result<(), String> {
     Ok(())
 }
 
-/// A connection with no app_server looks for one (its own, or the one it
-/// was moved to); one with an app_server is sent what waits for it.
-fn tend(c: &mut Client, upstream: &std::path::Path) -> Result<(), String> {
-    tend_with(c, upstream, |path| olo_protocol::UnixDeadlineStream::connect_until(path, Instant::now() + CONNECT_WAIT).map(|stream| stream.into_stream()))
-}
-
-fn tend_with(c: &mut Client, upstream: &std::path::Path, connect: impl FnOnce(&std::path::Path) -> std::io::Result<UnixStream>) -> Result<(), String> {
-    if c.phase == Phase::Down {
-        let since = c.down_since.unwrap_or_else(Instant::now);
-        if since.elapsed() > PATIENCE {
-            return Err("app_server didn't come back".into());
-        }
-        if c.last_try.is_none_or(|t| t.elapsed() >= RETRY) {
-            c.last_try = Some(Instant::now());
-            let to = c.away.clone().unwrap_or_else(|| upstream.to_path_buf());
-            match connect(&to) {
-                Ok(s) => {
-                    c.away_gone = None;
-                    if let Ok(conn) = Conn::new(s) {
-                        c.connected(conn);
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => c.away_gone = None,
-                // Nobody there at all (a restart keeps the socket, with
-                // its session): the screen it was moved to has stopped,
-                // so back to ours.
-                Err(_) if c.away.is_some() => {
-                    if c.away_gone.get_or_insert_with(Instant::now).elapsed() > AWAY_GONE {
-                        log(format!("pid {}: the app_server it was moved to has gone; back to ours", c.pid));
-                        c.away = None;
-                        c.away_gone = None;
-                        c.last_try = None;
-                        c.down_since = Some(Instant::now());
-                    }
-                }
-                Err(_) => {}
-            }
-        }
+fn flush_upstream(c: &mut Client) -> Result<(), String> {
+    if c.phase == Phase::Down && c.down_since.is_some_and(|since| since.elapsed() >= reconnect::PATIENCE) {
+        return Err("app_server didn't come back".into());
     }
     if let Some(u) = c.up.as_mut()
         && u.flush().is_err()
@@ -350,17 +319,6 @@ fn tend_with(c: &mut Client, upstream: &std::path::Path, connect: impl FnOnce(&s
         return Err("app_server ended the connection".into());
     }
     Ok(())
-}
-
-#[test]
-fn deadlines_reconnect_keeps_a_temporarily_unavailable_destination() {
-    let (down, _client) = UnixStream::pair().unwrap();
-    let mut proxy = Client::new(Conn::new(down).unwrap(), 0, 0);
-    let away = std::path::PathBuf::from("/test-destination");
-    proxy.away = Some(away.clone());
-    proxy.away_gone = Some(Instant::now() - AWAY_GONE - Duration::from_millis(10));
-    tend_with(&mut proxy, std::path::Path::new("/test-home"), |_| Err(std::io::ErrorKind::TimedOut.into())).unwrap();
-    assert_eq!(proxy.away, Some(away), "a delayed connection was treated as a disappeared compositor");
 }
 
 fn peer(s: &UnixStream) -> (i32, u32) {

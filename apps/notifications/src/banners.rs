@@ -42,6 +42,9 @@ const INSET: f32 = 10.0;
 const TOP: f32 = 6.0;
 /// Between what it shows (its picture, its words) and its buttons.
 const BUTTON_GAP: f32 = 8.0;
+/// The most buttons a note's answer stands one above another
+/// (`NoteLook::answers`): a note with more lays them out as any other.
+const STACKED: usize = 3;
 /// The clear edge round the header's 16-point icon: set this much left of
 /// the words, its drawing begins where they do.
 const ICON_MARGIN: f32 = 1.0;
@@ -107,6 +110,9 @@ struct Placed {
     pinned: bool,
     /// A click on it is its default action (else its app comes forward).
     has_default: bool,
+    /// No close box, and no Pin or Snooze: its sender takes it down
+    /// (`hint::NO_CLOSE`).
+    fixed: bool,
 }
 
 /// A group of cards: its app, its frame and its cards.
@@ -233,6 +239,9 @@ struct Row {
     /// The first stands apart at the row's start (`NoteLook::apart`), the
     /// rest at its end.
     apart: bool,
+    /// One above another, each the card's width, from the top down: a
+    /// note's answer (`NoteLook::answers`) that doesn't fit side by side.
+    stacked: bool,
 }
 
 /// `actions` laid out in a card's row: side by side at their own widths,
@@ -245,8 +254,13 @@ struct Row {
 /// apart (`apart`) goes first, at the row's start, at least a spacing
 /// from the rest, as a BAlert's leftmost with `B_OFFSET_SPACING`. (One
 /// above another, each the card's width, three of Screenshot's took
-/// more of the card than its picture did.)
-fn lay_buttons(cx: &WindowCx, actions: Vec<(String, String)>, apart: Option<&str>) -> Row {
+/// more of the card than its picture did.) A note whose actions are its
+/// answer (`answers`) keeps them all at the ordinary size: where they
+/// don't fit side by side, they stand one above another, each the card's
+/// width, the row's last by the edge the banners keep (at the bottom, or
+/// at the top while the banners stand at the screen's top: `top`). So
+/// its Cancel stays where it was as a Quit before it comes and goes.
+fn lay_buttons(cx: &WindowCx, actions: Vec<(String, String)>, apart: Option<&str>, answers: bool, top: bool) -> Row {
     let room = WIDTH - 2.0 * INSET;
     let mut rest = actions;
     let lead = take_apart(&mut rest, apart);
@@ -258,7 +272,16 @@ fn lay_buttons(cx: &WindowCx, actions: Vec<(String, String)>, apart: Option<&str
     };
     if total(false) <= room {
         let buttons = lead.iter().chain(&rest).map(|(k, l)| (k.clone(), l.clone(), button_width(l, false))).collect();
-        return Row { buttons, small: false, apart: lead.is_some() };
+        return Row { buttons, small: false, apart: lead.is_some(), stacked: false };
+    }
+    if answers && rest.len() + usize::from(lead.is_some()) <= STACKED {
+        // (Each as wide as the card's words, one too long for it cut
+        // short, as it reads, and said whole in its tip.)
+        let mut buttons: Vec<_> = lead.into_iter().chain(rest).map(|(k, l)| (k, l, room)).collect();
+        if top {
+            buttons.reverse();
+        }
+        return Row { buttons, small: false, apart: false, stacked: true };
     }
     // Small. The one apart only with at least the first of the rest
     // beside it: alone, it would sit where the one a person reaches for
@@ -287,7 +310,7 @@ fn lay_buttons(cx: &WindowCx, actions: Vec<(String, String)>, apart: Option<&str
         used = at + w;
         laid.push((k, l, w));
     }
-    Row { buttons: laid, small: true, apart }
+    Row { buttons: laid, small: true, apart, stacked: false }
 }
 
 /// The tint of a card a picture is being dragged out of: the selection's
@@ -307,7 +330,7 @@ fn card_close_at(rect: Bounds<Pixels>) -> Point<Pixels> {
 /// too) does: its menu, with its actions; pinning and snoozing it; and
 /// the one set apart (a Delete) last, on its own, as Tracker's Move to
 /// Trash.
-fn card_menu(cx: &Cx<Banners>, id: u32, actions: Vec<(String, String)>, apart: Option<String>, pinned: bool) -> impl Fn(&MouseDownEvent, &mut WindowCx) + 'static {
+fn card_menu(cx: &Cx<Banners>, id: u32, actions: Vec<(String, String)>, apart: Option<String>, pinned: bool, fixed: bool) -> impl Fn(&MouseDownEvent, &mut WindowCx) + 'static {
     cx.listener(move |_: &mut Banners, e: &MouseDownEvent, cx| {
         let chosen = cx.msg_with(move |command: &str| Told::Command(id, command.to_owned()));
         let is_apart = |k: &String| apart.as_ref() == Some(k);
@@ -315,10 +338,10 @@ fn card_menu(cx: &Cx<Banners>, id: u32, actions: Vec<(String, String)>, apart: O
         for (key, label) in actions.iter().filter(|(k, _)| !is_apart(k)) {
             menu = menu.item(label.clone(), format!("action:{key}"));
         }
-        if actions.iter().any(|(k, _)| !is_apart(k)) {
+        if !fixed && actions.iter().any(|(k, _)| !is_apart(k)) {
             menu = menu.separator();
         }
-        let mut menu = note_menu(menu, Some(pinned));
+        let mut menu = if fixed { menu } else { note_menu(menu, Some(pinned)) };
         if let Some((key, label)) = actions.iter().find(|(k, _)| is_apart(k)) {
             menu = menu.separator().item(label.clone(), format!("action:{key}"));
         }
@@ -339,10 +362,11 @@ fn take_apart(actions: &mut Vec<(String, String)>, apart: Option<&str>) -> Optio
 }
 
 /// The height a card's actions take, with the gap above them.
-fn buttons_height(buttons: &[(String, String, f32)], small: bool) -> f32 {
-    match buttons.len() {
+fn buttons_height(row: &Row) -> f32 {
+    match row.buttons.len() {
         0 => 0.0,
-        _ if small => BUTTON_GAP + SMALL_BUTTON_HEIGHT,
+        n if row.stacked => BUTTON_GAP + n as f32 * m::CONTROL_HEIGHT + (n - 1) as f32 * m::TIGHT,
+        _ if row.small => BUTTON_GAP + SMALL_BUTTON_HEIGHT,
         _ => BUTTON_GAP + m::CONTROL_HEIGHT,
     }
 }
@@ -449,7 +473,8 @@ impl Banners {
                         lit: false,
                     };
                     let laid = look::lay(cx, &face, &ink, &room(key.several));
-                    let row = lay_buttons(cx, key.actions.clone(), card.note.look.apart.as_deref());
+                    let top = app.deskbar == olo_protocol::deskbar::Spot::BottomRight;
+                    let row = lay_buttons(cx, key.actions.clone(), card.note.look.apart.as_deref(), card.note.look.answers, top);
                     self.faces.insert(id, (key, laid.clone(), row.clone()));
                     (laid, row)
                 }
@@ -470,6 +495,7 @@ impl Banners {
                 reply: card.note.reply.clone(),
                 pinned: app.history.newest(id).is_some_and(|e| e.pinned),
                 has_default: card.note.actions.iter().any(|(k, _)| k == "default"),
+                fixed: card.note.no_close,
             });
         }
         self.faces.retain(|id, _| seen.contains(id));
@@ -503,7 +529,7 @@ impl Banners {
                     if c.reply.is_some() {
                         h += BUTTON_GAP + m::CONTROL_HEIGHT;
                     }
-                    h += buttons_height(&c.row.buttons, c.row.small) + INSET;
+                    h += buttons_height(&c.row) + INSET;
                     c.rect = Bounds::new(point(px(0.0), px(y)), size(px(WIDTH), px(h.ceil())));
                     y += h.ceil();
                 }
@@ -527,6 +553,12 @@ impl Banners {
             // back after a restart, or its app gone since. What it's
             // about, if it says how to show that; else its app.)
             Did::Raise => {
+                // (One with no close box stays: only its sender takes it
+                // down. Before, a click on the words of the session's
+                // notice put it away, and with it the act's Cancel.)
+                if n.cards.iter().any(|c| c.note.id == id && c.note.no_close) {
+                    return;
+                }
                 if let Some(card) = n.cards.iter().find(|c| c.note.id == id)
                     && !crate::show_what(card.note.desktop_entry.as_deref(), &card.note.show)
                 {
@@ -709,8 +741,11 @@ impl View for Banners {
                         style::label_fit(g, x, mid, Align::Left, src.clone(), style::DETAIL_SIZE, small_font.clone(), style::disabled_text(&p), room);
                     }
                 }
-                let lit = close_hover == Some((group.cards[0].id, false));
-                close_mark(g, point(head.right() - px(INSET + look::CLOSE / 2.0), mid), if lit { style::c(p.panel_text) } else { style::secondary_text(&p) });
+                // (None for one that only its sender takes down.)
+                if !group.cards.iter().all(|c| c.fixed) {
+                    let lit = close_hover == Some((group.cards[0].id, false));
+                    close_mark(g, point(head.right() - px(INSET + look::CLOSE / 2.0), mid), if lit { style::c(p.panel_text) } else { style::secondary_text(&p) });
+                }
                 style::hline_above(g, frame.left() + px(2.0), frame.right() - px(2.0), head.bottom(), style::tint(p.panel_background, 1.25));
                 let single = group.cards.len() == 1;
                 for (k, c) in group.cards.iter().enumerate() {
@@ -730,7 +765,7 @@ impl View for Banners {
                     }
                     // One of several has its own close box too, while
                     // the pointer is over it.
-                    if !single && hovered == Some(c.id) {
+                    if !single && !c.fixed && hovered == Some(c.id) {
                         let lit = close_hover == Some((c.id, true));
                         close_mark(g, card_close_at(rect), if lit { style::c(p.panel_text) } else { style::secondary_text(&p) });
                     }
@@ -825,19 +860,22 @@ impl View for Banners {
             let all = Bounds::centered_at(point(px(WIDTH - INSET - look::CLOSE / 2.0), px(head_mid)), size(px(18.0), px(18.0)));
             let (first, members): (u32, Vec<(u32, bool)>) = (g.cards[0].id, g.cards.iter().map(|c| (c.id, c.pinned)).collect());
             let name = if g.app.is_empty() { "Notification".to_owned() } else { shown_sender(&g.app).to_owned() };
-            root = root.child(close_area(cx, format!("close-all-{first}"), all, if single { "Close".into() } else { olo_kit::tr!("Close All from {}", name) }, (first, false), move |b, cx| {
-                for &(id, pinned) in &members {
-                    if single || !pinned {
-                        b.did(id, Did::Dismiss, cx);
+            // (None for one that only its sender takes down.)
+            if !g.cards.iter().all(|c| c.fixed) {
+                root = root.child(close_area(cx, format!("close-all-{first}"), all, if single { "Close".into() } else { olo_kit::tr!("Close All from {}", name) }, (first, false), move |b, cx| {
+                    for &(id, pinned) in &members {
+                        if single || !pinned {
+                            b.did(id, Did::Dismiss, cx);
+                        }
                     }
-                }
-            }));
+                }));
+            }
             for c in &g.cards {
                 let id = c.id;
                 // The whole card is the default action; its menu has its
                 // actions, and pins or snoozes it; a link in its body
                 // opens; its picture, pressed and moved, is dragged out.
-                let (has_default, pinned) = (c.has_default, c.pinned);
+                let (has_default, pinned, fixed) = (c.has_default, c.pinned, c.fixed);
                 let (actions, apart) = (c.actions.clone(), c.look.apart.clone());
                 let area = div()
                     .id(format!("card-{id}"))
@@ -889,7 +927,7 @@ impl View for Banners {
                     // a later press elsewhere doesn't drag this picture.)
                     .on_mouse_up(MouseButton::Left, cx.listener(|b: &mut Banners, _, _| b.press = None))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|b: &mut Banners, _, _| b.press = None))
-                    .on_mouse_down(MouseButton::Right, card_menu(cx, id, actions.clone(), apart.clone(), pinned));
+                    .on_mouse_down(MouseButton::Right, card_menu(cx, id, actions.clone(), apart.clone(), pinned, fixed));
                 root = root.child(area);
                 // A name cut short to its line: the whole of it a tip over
                 // it (and to agents, the whole of it all along).
@@ -907,25 +945,41 @@ impl View for Banners {
                             .on_hover(cx.listener(move |_: &mut Banners, inside: &bool, cx| olo_kit::tip::hover(cx, key.clone(), full.clone(), r, *inside))),
                     );
                 }
-                if !single && hovered == Some(id) {
+                if !single && !c.fixed && hovered == Some(id) {
                     let close = Bounds::centered_at(card_close_at(c.rect), size(px(18.0), px(18.0)));
                     root = root.child(close_area(cx, format!("close-{id}"), close, "Close".into(), (id, true), move |b, cx| b.did(id, Did::Dismiss, cx)));
                 }
                 // Actions along the bottom, side by side from the right as
                 // in an alert (small ones a little closer), the one that
-                // stands apart at the start.
+                // stands apart at the start; or a note's answer, one above
+                // another, the card's width (in the order laid out).
                 let row = &c.row;
-                let (button_h, button_gap) = if row.small { (SMALL_BUTTON_HEIGHT, m::TIGHT) } else { (m::CONTROL_HEIGHT, m::SPACING) };
                 let mut by = c.rect.bottom() - px(INSET + m::CONTROL_HEIGHT);
                 if !row.buttons.is_empty() {
-                    let top = c.rect.bottom() - px(INSET + button_h);
-                    let mut bx = c.rect.right() - px(INSET);
+                    let n = row.buttons.len();
+                    let at: Vec<(Pixels, Pixels)> = if row.stacked {
+                        (0..n).map(|j| (c.rect.left() + px(INSET), c.rect.bottom() - px(INSET + (n - j) as f32 * m::CONTROL_HEIGHT + (n - 1 - j) as f32 * m::TIGHT))).collect()
+                    } else {
+                        let (button_h, button_gap) = if row.small { (SMALL_BUTTON_HEIGHT, m::TIGHT) } else { (m::CONTROL_HEIGHT, m::SPACING) };
+                        let top = c.rect.bottom() - px(INSET + button_h);
+                        let mut bx = c.rect.right() - px(INSET);
+                        let mut at = vec![(px(0.0), top); n];
+                        for (i, (_, _, w)) in row.buttons.iter().enumerate().rev() {
+                            at[i].0 = if i == 0 && row.apart { c.rect.left() + px(INSET) } else { bx - px(*w) };
+                            bx -= px(w + button_gap);
+                        }
+                        at
+                    };
                     for (i, (key, label, w)) in row.buttons.iter().enumerate().rev() {
-                        let (key, w) = (key.clone(), *w);
+                        let (key, w, (left, top)) = (key.clone(), *w, at[i]);
                         // (Small first: it sets the least width a small
                         // one has, and the width laid out comes after.)
                         let button = Button::new(label.clone()).id(format!("action-{id}-{key}"));
                         let button = if row.small { button.small() } else { button }.min_width(w);
+                        // (A note's answer as wide as the card's words, a
+                        // label too long for them cut short, its last word
+                        // kept: "Activity Mon… beenden".)
+                        let button = if row.stacked { button.max_width(w).cut_before_last_word() } else { button };
                         // (Pressed with the primary button, or the
                         // keyboard: a right click on Delete, meant for
                         // the card's menu, deletes nothing.)
@@ -934,15 +988,13 @@ impl View for Banners {
                                 b.did(id, Did::Action(key.clone()), cx);
                             }
                         }));
-                        let left = if i == 0 && row.apart { c.rect.left() + px(INSET) } else { bx - px(w) };
                         // (A right press on it opens the card's menu: it
                         // keeps the card under it from the pointer, and
                         // the menu, opened there, didn't come.)
-                        let menu = card_menu(cx, id, actions.clone(), apart.clone(), pinned);
+                        let menu = card_menu(cx, id, actions.clone(), apart.clone(), pinned, fixed);
                         root = root.child(div().absolute().left(left).top(top).w(px(w)).occlude().on_mouse_down(MouseButton::Right, menu).child(button));
-                        bx -= px(w + button_gap);
                     }
-                    by = top - px(m::CONTROL_HEIGHT + BUTTON_GAP);
+                    by = at[0].1 - px(m::CONTROL_HEIGHT + BUTTON_GAP);
                 }
                 // The reply field and its Send button.
                 if let Some(hint) = &c.reply {

@@ -159,9 +159,11 @@ impl View for TableView {
         let ncols = rows.iter().map(Vec::len).max().unwrap_or(0).clamp(1, 200);
         let header = looks_like_header(&rows);
         let first = usize::from(header);
+        // (A name with a line break in it on one line, in the header and
+        // in the menu of columns to search: a line is shaped whole.)
         let titles: Vec<String> = (0..ncols)
             .map(|k| match rows.first().and_then(|row| row.get(k)).filter(|_| header).map(|t| t.trim()) {
-                Some(t) if !t.is_empty() => t.to_owned(),
+                Some(t) if !t.is_empty() => style::one_line(t).into_owned(),
                 _ => column_name(k),
             })
             .collect();
@@ -247,7 +249,9 @@ impl View for TableView {
         let empty = if self.search.read(cx).text().trim().is_empty() { "No rows." } else { "No rows match." };
         let list = ColumnListView::new(cx, format!("ql-table-{}-{}", self.sheet.0, self.sheet.1), &self.list, cols, order.len(), move |_: &TableView, cell, g| {
             if let Some(s) = cells_order.get(cell.row).and_then(|&i| cells_rows.get(i)).and_then(|r| r.get(cell.column)) {
-                cell.text(g, s.clone());
+                // (A cell's line breaks drawn as spaces; the rows keep
+                // them, for search and sort.)
+                cell.text(g, style::one_line(s).into_owned());
             }
         })
         .empty_text(empty)
@@ -306,5 +310,26 @@ mod tests {
         let found = |rows: &[String]| rows.first().is_some_and(|r| r == "7") && rows.iter().all(|r| r.contains('7'));
         assert!(if searching { before.first().is_some_and(|r| r == "1") } else { found(&before) }, "the second rows as first drawn: {before:?}");
         assert!(found(&after), "the second rows with 7 in them: {after:?}");
+    }
+
+    /// A cell or a column's name with a line break in it (a quoted CSV
+    /// field across lines, a spreadsheet cell's) is drawn on one line, a
+    /// space for each break, and agents read it so. A line is shaped
+    /// whole, and the table panicked drawing one with a break in it.
+    #[test]
+    fn a_cell_with_a_line_break_is_drawn_on_one_line() {
+        let _lint = olo_kit::lint::Lint::new();
+        let rows: Rows = Arc::new(vec![vec!["Name\u{FFFD}\nx".to_owned(), "Count".to_owned()], vec!["\u{FFFD}\r\nc".to_owned(), "1".to_owned()]]);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Table", 480.0, 320.0), TableView::new);
+        window.update(move |t, cx| t.show(rows, (2, 0), cx));
+        let drawn = |cx: &mut olo_kit::WindowCx| {
+            let nodes = olo_kit::agent::tree(cx).nodes;
+            let named = |role: &str| nodes.iter().filter(|n| n.role == role).filter_map(|n| n.name.clone()).collect::<Vec<String>>();
+            (named("ColumnHeader"), named("Row"))
+        };
+        let (titles, rows) = olo_kit::lint::drawn(&window, drawn);
+        window.close();
+        assert_eq!(titles, ["Name\u{FFFD} x", "Count"]);
+        assert_eq!(rows, ["\u{FFFD} c  1"]);
     }
 }

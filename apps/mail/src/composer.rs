@@ -350,6 +350,8 @@ pub struct Composer {
     question: Option<LocalWindow<Alert>>,
     /// What Save All asked of it and isn't done.
     act: Option<Here>,
+    /// The revision it was at when Mail agreed to end the session.
+    watch: Option<u64>,
     /// Save All's act counted it sending or saving and waits for that:
     /// told how it went ([`Word::Finished`]).
     waited: bool,
@@ -383,6 +385,7 @@ impl Composer {
                 cx.subscribe(f, |v: &mut Composer, e: &TextFieldEvent, cx| {
                     if matches!(e, TextFieldEvent::Changed) {
                         v.revision += 1;
+                        v.check_watch();
                         cx.invalidate();
                     }
                 });
@@ -444,6 +447,7 @@ impl Composer {
                 serial,
                 question: None,
                 act: None,
+                watch: None,
                 waited: false,
                 waits_note: false,
             }
@@ -577,6 +581,7 @@ impl Composer {
             return;
         };
         self.busy = Some(Busy::Sending);
+        self.check_watch();
         let held = Held::new(&SENDING);
         self.wrong = None;
         self.freeze(true, cx);
@@ -623,6 +628,7 @@ impl Composer {
             return;
         }
         self.busy = Some(Busy::Saving);
+        self.check_watch();
         let held = Held::new(&SAVING);
         let d = self.draft(cx);
         let revision = self.revision;
@@ -759,6 +765,14 @@ impl Composer {
                     self.waits_note = true;
                 }
             }
+            // (Still where its count found it, with nothing being sent or
+            // saved: watched from there.)
+            ToWindow::Watch(Some((turn, at))) => {
+                let still = at == self.revision && self.busy.is_none();
+                self.watch = still.then_some(at);
+                self.tell(Word::Watching(turn, self.serial, still));
+            }
+            ToWindow::Watch(None) => self.watch = None,
             ToWindow::CloseIf { turn, token, discard } => {
                 if token != self.revision {
                     return self.tell(Word::Kept(turn, self.serial, false));
@@ -782,6 +796,19 @@ impl Composer {
                 self.kept = self.revision;
                 self.closed(cx);
             }
+        }
+    }
+
+    /// Changed with unsaved changes since Mail agreed to end the session
+    /// ([`ToWindow::Watch`]), or sending or saving since (Send or Save
+    /// Draft pressed after Don’t Save, at the same revision): Mail's
+    /// window withdraws the agreement. (Looked at as it changes or starts
+    /// sending or saving, before a send that fails at once is over, and as
+    /// the composer is drawn.)
+    fn check_watch(&mut self) {
+        if self.watch.is_some_and(|at| (at != self.revision && self.changed()) || self.busy.is_some()) {
+            self.watch = None;
+            self.tell(Word::Withdrew(self.serial));
         }
     }
 
@@ -1020,6 +1047,7 @@ impl View for Composer {
                     self.from = Some(i.min(self.accounts.len().saturating_sub(1)));
                     self.revision += 1;
                     self.wrong = None;
+                    self.check_watch();
                 }
             }
             Said::Attach(paths) => {
@@ -1032,6 +1060,7 @@ impl View for Composer {
                         self.revision += 1;
                     }
                 }
+                self.check_watch();
             }
             Said::Sized(files) => {
                 for (p, size) in files {
@@ -1045,6 +1074,7 @@ impl View for Composer {
                 if i < self.attachments.len() {
                     self.attachments.remove(i);
                     self.revision += 1;
+                    self.check_watch();
                 }
             }
             Said::Sent(r) => {
@@ -1213,6 +1243,7 @@ impl View for Composer {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        self.check_watch();
         let p = theme::palette();
         let sending = self.busy == Some(Busy::Sending);
         let menus = vec![

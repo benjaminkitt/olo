@@ -109,37 +109,6 @@ pub fn start(address: &str, program: &Path) -> Option<Bus> {
     Some(Bus { address: address.to_owned(), argv, pid })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_failed_private_bus_leaves_no_private_accessibility_address() {
-        const ADDRESS: &str = "unix:path=/dev/null/screen.bus";
-        const DESKTOP: &str = "unix:path=/dev/null/desktop.bus";
-        const CHILD: &str = "OLO_TEST_FAILED_PRIVATE_BUS";
-        if let Some(inherited) = std::env::var_os(CHILD) {
-            assert!(start(ADDRESS, Path::new("/dev/null/olo-bus")).is_none());
-            assert_eq!(std::env::var_os(A11Y_ENV), None);
-            let expected = (inherited.as_os_str() == OsStr::new(DESKTOP)).then_some(OsStr::new(DESKTOP));
-            assert_eq!(std::env::var_os("AT_SPI_BUS_ADDRESS").as_deref(), expected);
-            return;
-        }
-        for inherited in [ADDRESS, DESKTOP] {
-            let run = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", concat!(module_path!(), "::a_failed_private_bus_leaves_no_private_accessibility_address").split_once("::").unwrap().1])
-                .env_clear()
-                .env(CHILD, inherited)
-                .env(A11Y_ENV, ADDRESS)
-                .env("AT_SPI_BUS_ADDRESS", inherited)
-                .output()
-                .unwrap();
-            let out = String::from_utf8_lossy(&run.stdout);
-            assert!(run.status.success() && out.contains("1 passed"), "{out}");
-        }
-    }
-}
-
 /// What xdg-desktop-portal is started with on a screen's bus: the
 /// desktop is Olo alone, so it reads Olo's portal configuration and not
 /// GNOME's too (`graphical::PORTAL_DROP_IN` does the same for a real
@@ -160,4 +129,26 @@ pub fn services(address: &str) -> Vec<Vec<String>> {
         out.push(vec![frontend.display().to_string()]);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A screen whose bus fails to start leaves the screen's accessibility
+    /// address to no one, and the desktop's as it was. (In a child of its
+    /// own: `start` sets the process's environment.)
+    #[test]
+    fn a_failed_private_bus_leaves_no_private_accessibility_address() {
+        const ADDRESS: &str = "unix:path=/dev/null/screen.bus";
+        const DESKTOP: &str = "unix:path=/dev/null/desktop.bus";
+        let inherited = |case: &str| if case == "the desktop's" { DESKTOP } else { ADDRESS };
+        let env = |case: &str, _: &Path| vec![(A11Y_ENV, ADDRESS.into()), ("AT_SPI_BUS_ADDRESS", inherited(case).into())];
+        crate::children_tests::in_children(&["the screen's", "the desktop's"], env, |case, _| {
+            assert!(start(ADDRESS, Path::new("/dev/null/olo-bus")).is_none());
+            assert_eq!(std::env::var_os(A11Y_ENV), None);
+            let expected = (inherited(case) == DESKTOP).then_some(OsStr::new(DESKTOP));
+            assert_eq!(std::env::var_os("AT_SPI_BUS_ADDRESS").as_deref(), expected);
+        });
+    }
 }

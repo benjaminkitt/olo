@@ -25975,6 +25975,9 @@ Data di fine ripetizione “{}” non valida. Lascia vuoto per ripetere senza sc
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 Data «{}» non riconosciuta. Prova con 2026-11-21, tomorrow, Friday o Nov 21.
 
+“{}” isn’t a file Logs can read.
+«{}» non è un file che Logs può leggere.
+
 “{}” isn’t a file: it wasn’t attached.
 «{}» non è un file: non è stato allegato.
 
@@ -32143,6 +32146,30 @@ Verifica gli accessi richiesti e risolvi i conflitti prima di continuare.
 Only a verified operator can manage accounts.
 Solo un operatore verificato può gestire gli account.
 
+The sign-in mode didn’t change.
+La modalità di accesso non è cambiata.
+
+Armada couldn’t read the {0} version on this host.
+Armada non è riuscito a leggere la versione di {0} su questo host.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} richiede {1} {2} o successivo. Su questo host è installata la versione {3}.
+
+Armada couldn’t find {0} on this host.
+Armada non ha trovato {0} su questo host.
+
+Token Manager isn’t ready on this host.
+Token Manager non è pronto su questo host.
+
+Another change was in progress.
+Era in corso un’altra modifica.
+
+Preview the change again.
+Visualizza di nuovo l’anteprima della modifica.
+
+Mode unchanged
+Modalità invariata
+
 Active
 Attivo
 
@@ -35875,6 +35902,15 @@ Salvare le modifiche a “{}” prima di ripristinare?
 Save changes to “{}” before moving on?
 Salvare le modifiche a “{}” prima di continuare?
 
+Save changes to “{}” before logging out?
+Salvare le modifiche a “{}” prima di terminare la sessione?
+
+Save changes to “{}” before restarting?
+Salvare le modifiche a “{}” prima di riavviare?
+
+Save changes to “{}” before shutting down?
+Salvare le modifiche a “{}” prima di spegnere?
+
 Your changes will be lost if you don’t save them.
 Se non salvi, le modifiche andranno perse.
 
@@ -35901,6 +35937,42 @@ other: Salvare {n} messaggi come bozze prima di uscire?
 Save {n} messages as drafts before closing?
 one: Salvare {n} messaggio come bozza prima di chiudere?
 other: Salvare {n} messaggi come bozze prima di chiudere?
+
+Save changes to {n} documents before logging out?
+one: Salvare le modifiche a {n} documento prima di terminare la sessione?
+other: Salvare le modifiche a {n} documenti prima di terminare la sessione?
+
+Save changes to {n} documents before restarting?
+one: Salvare le modifiche a {n} documento prima di riavviare?
+other: Salvare le modifiche a {n} documenti prima di riavviare?
+
+Save changes to {n} documents before shutting down?
+one: Salvare le modifiche a {n} documento prima di spegnere?
+other: Salvare le modifiche a {n} documenti prima di spegnere?
+
+Save changes to {n} files before logging out?
+one: Salvare le modifiche a {n} file prima di terminare la sessione?
+other: Salvare le modifiche a {n} file prima di terminare la sessione?
+
+Save changes to {n} files before restarting?
+one: Salvare le modifiche a {n} file prima di riavviare?
+other: Salvare le modifiche a {n} file prima di riavviare?
+
+Save changes to {n} files before shutting down?
+one: Salvare le modifiche a {n} file prima di spegnere?
+other: Salvare le modifiche a {n} file prima di spegnere?
+
+Save {n} messages as drafts before logging out?
+one: Salvare {n} messaggio come bozza prima di terminare la sessione?
+other: Salvare {n} messaggi come bozze prima di terminare la sessione?
+
+Save {n} messages as drafts before restarting?
+one: Salvare {n} messaggio come bozza prima di riavviare?
+other: Salvare {n} messaggi come bozze prima di riavviare?
+
+Save {n} messages as drafts before shutting down?
+one: Salvare {n} messaggio come bozza prima di spegnere?
+other: Salvare {n} messaggi come bozze prima di spegnere?
 
 Messages you don’t save will be lost.
 I messaggi che non salvi andranno persi.
@@ -35951,6 +36023,15 @@ other: Gli altri {n} messaggi sono stati salvati come bozze.
 
 {} is still open, and nothing was closed.
 {} è ancora aperto e non è stato chiuso nulla.
+
+You’re still logged in, and nothing was closed.
+La sessione è ancora aperta e non è stato chiuso nulla.
+
+The computer didn’t restart, and nothing was closed.
+Il computer non si è riavviato e non è stato chiuso nulla.
+
+The computer didn’t shut down, and nothing was closed.
+Il computer non si è spento e non è stato chiuso nulla.
 
 Saved
 Salvato
@@ -36021,6 +36102,42 @@ Impossibile trovare “{0}”. I nuovi documenti verranno salvati in {1} finché
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Quando scegli «Salva tutto», i documenti mai salvati vanno in questa cartella e il pannello Salva si apre qui per i nuovi documenti.
+
+Logging out…
+Chiusura della sessione…
+
+Shutting down…
+Spegnimento…
+
+Waiting for your answer in {}.
+In attesa della tua risposta in {}.
+
+Waiting for your answer in {0}. {1} is next.
+In attesa della tua risposta in {0}. Poi tocca a {1}.
+
+Cancel Log Out
+Annulla chiusura sessione
+
+Cancel Restart
+Annulla riavvio
+
+Cancel Shut Down
+Annulla spegnimento
+
+{} isn’t answering.
+{} non risponde.
+
+Log out cancelled
+Chiusura della sessione annullata
+
+Restart cancelled
+Riavvio annullato
+
+Shut down cancelled
+Spegnimento annullato
+
+{} stopped before it answered.
+{} si è chiuso prima di rispondere.
 
 Accent Colour
 Colore di risalto
@@ -36229,3 +36346,6 @@ other: I {n} video modificati vengono esportati accanto agli originali come gli 
 
 It closes once it’s sent.
 Si chiuderà appena il messaggio sarà partito.
+
+{} · Recorder
+{} · Registratore schermo

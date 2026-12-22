@@ -33,7 +33,7 @@ zeroize = "1"
 getrandom = "0.3"
 olo-hvif.workspace = true
 libc = "0.2"
-rustix = { version = "1.0.7", features = ["fs"] }
+rustix = { version = "1.0.7", features = ["fs", "process"] }
 olo-palm.workspace = true
 signal-hook = "0.3"
 bitflags = "2.2.1"

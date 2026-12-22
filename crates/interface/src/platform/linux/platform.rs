@@ -71,6 +71,12 @@ pub(crate) struct PlatformHandlers {
     /// Olo: Deskbar's Close All named these windows of ours as one act
     /// (olo-close-group-v1, `on_close_all_requested`).
     pub(crate) close_group: Option<Box<dyn FnMut(Vec<WindowId>)>>,
+    /// Olo: the session is about to end, or no longer is
+    /// (olo-session-end-v1, `on_session_ending`).
+    pub(crate) session_end: Option<Box<dyn FnMut(crate::SessionEndEvent)>>,
+    /// What of the session's end came while the client connected, before
+    /// `session_end` was set: handed on once it is.
+    pub(crate) session_end_early: Vec<crate::SessionEndEvent>,
 }
 
 pub(crate) struct LinuxCommon {

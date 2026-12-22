@@ -594,6 +594,41 @@ pub fn fit_with(text_system: &olo_interface::WindowTextSystem, text: SharedStrin
     }
 }
 
+/// `text` cut short with "…" to fit `max_width`, its last word kept
+/// whole after the cut ("Activity Mon… beenden"), where it has a space
+/// and its last word takes at most half the room; otherwise cut at its
+/// end, as [`fit_with`] does. For a label whose last word says what it
+/// does, where the words before it name what it does it to (a German
+/// or Russian "Quit …" puts the verb last).
+pub fn fit_last_word_with(text_system: &olo_interface::WindowTextSystem, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
+    let width = |t: &str| {
+        let run = TextRun { len: t.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+        text_system.shape_line(SharedString::from(t.to_owned()), px(font_size), &[run], None).width
+    };
+    if width(&text) <= max_width {
+        return text;
+    }
+    let Some(at) = text.rfind(' ').filter(|&at| at > 0 && at + 1 < text.len()) else { return fit_with(text_system, text, font_size, font, max_width) };
+    let (head, last) = text.split_at(at);
+    let last_width = width(last);
+    if last_width > max_width / 2.0 {
+        return fit_with(text_system, text, font_size, font, max_width);
+    }
+    // (Shaped whole, the two can come out a little wider than apart: the
+    // head given that much less, once.)
+    let mut room = max_width - last_width;
+    for _ in 0..2 {
+        let cut = fit_with(text_system, head.to_owned().into(), font_size, font, room);
+        let shown = format!("{cut}{last}");
+        let over = width(&shown) - max_width;
+        if over <= px(0.0) {
+            return shown.into();
+        }
+        room -= over;
+    }
+    fit_with(text_system, text, font_size, font, max_width)
+}
+
 /// `text` cut in its middle with "…" to fit `max_width` (whole when it fits),
 /// preserving both the start and the distinguishing end (e.g. host suffixes
 /// like `-04.internal` or screen suffixes like `Suite v2`), measured as shaped.
@@ -1423,6 +1458,21 @@ pub fn label_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, tex
     let shown = fit(g, text.clone(), font_size, &font, max_width.max(px(0.0)));
     let at = label(g, x, center_y, align, shown, font_size, font, color);
     // Its whole, in a tip for the pointer resting on it.
+    g.note_cut(text, at);
+    at
+}
+
+/// [`label`] cut to fit `max_width` with its last word kept
+/// ([`fit_last_word_with`]), its whole in a tip for the pointer resting
+/// on it.
+#[allow(clippy::too_many_arguments)]
+pub fn label_fit_last_word(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text: impl Into<SharedString>, font_size: f32, font: Font, color: Hsla, max_width: Pixels) -> Bounds<Pixels> {
+    let text = text.into();
+    let shown = fit_last_word_with(g.text_system(), text.clone(), font_size, &font, max_width.max(px(0.0)));
+    if shown == text {
+        return label(g, x, center_y, align, text, font_size, font, color);
+    }
+    let at = label(g, x, center_y, align, shown, font_size, font, color);
     g.note_cut(text, at);
     at
 }
@@ -2840,6 +2890,30 @@ pub fn paint_swatch(g: &mut Painter, b: Bounds<Pixels>, color: Hsla, p: &Palette
 
 #[cfg(test)]
 mod tests {
+    /// A German "Quit Activity Monitor" cut to a stacked banner's room
+    /// keeps its verb; one with no space, or whose last word would take
+    /// more than half the room, is cut at its end. Before, every cut fell
+    /// at the end, and "Activity Monitor beenden" lost what it does.
+    #[test]
+    fn a_cut_label_keeps_its_last_word() {
+        let ts = crate::thread_text_system();
+        let font = ui_font(FontWeight::NORMAL);
+        for scale in [1.0, 1.5, 2.0] {
+            let size = PLAIN_SIZE * scale;
+            let fit = |text: &str, room: Pixels| fit_last_word_with(&ts, text.to_owned().into(), size, &font, room);
+            let text = "Activity Monitor beenden";
+            let room = text_width(text, size, font.clone()) * 0.75;
+            let cut = fit(text, room);
+            assert!(cut.starts_with("Activity") && cut.ends_with("… beenden"), "{cut:?} at {scale}×");
+            assert!(text_width(cut.to_string(), size, font.clone()) <= room, "{cut:?} is wider than its room at {scale}×");
+            let narrow = text_width("Quit Monitor", size, font.clone());
+            assert_eq!(fit("Quit Monitor", narrow * 0.8), fit_with(&ts, "Quit Monitor".into(), size, &font, narrow * 0.8), "a long last word kept at {scale}×");
+            let japanese = "アクティビティモニタを終了";
+            let room = text_width(japanese, size, font.clone()) * 0.75;
+            assert_eq!(fit(japanese, room), fit_with(&ts, japanese.into(), size, &font, room));
+        }
+    }
+
     #[test]
     fn locale_figures_stay_together_in_short_and_wrapped_labels() {
         let ts = crate::thread_text_system();

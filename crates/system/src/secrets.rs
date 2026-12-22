@@ -441,7 +441,8 @@ pub fn unlock() -> Result<bool> {
 }
 
 /// The secret stored with exactly these attributes, if there is one (none
-/// with no keyring).
+/// with no keyring). Of copies in several collections, the one [`store`]
+/// keeps.
 pub fn lookup(attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>> {
     let conn = bus::session()?;
     if !available(conn) {
@@ -455,16 +456,37 @@ fn lookup_in(conn: &Connection, keyring: &str, attributes: &[(&str, &str)]) -> R
     let svc = service(conn, keyring)?;
     let attrs: HashMap<&str, &str> = attributes.iter().copied().collect();
     let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = svc.call("SearchItems", &(attrs,))?;
-    let item = match (unlocked.into_iter().next(), locked.into_iter().next()) {
-        (Some(item), _) => item,
-        (None, Some(item)) => {
+    let several = unlocked.len() + locked.len() > 1;
+    let mut found = unlocked.into_iter().map(|item| (item, false)).chain(locked.into_iter().map(|item| (item, true)));
+    // With copies in several collections, take the one `store` keeps,
+    // then one in another collection kept on disk, then the session
+    // collection's, an unlocked one before a locked one in each. The
+    // first unlocked copy in the keyring's own order could be an older
+    // one in the session collection, and the secret saved since went
+    // unread.
+    let item = if several {
+        // (If the keyring can't say where `store` keeps it, no copy is
+        // preferred for that.)
+        let kept_in = kept_in(&svc).ok().flatten();
+        let place = |item: &OwnedObjectPath| match item.as_str().rsplit_once('/').map(|(collection, _)| collection) {
+            Some(c) if kept_in.as_ref().is_some_and(|k| k.as_str() == c) => 0,
+            Some(MEMORY_ONLY) => 2,
+            _ => 1,
+        };
+        found.min_by_key(|(item, locked)| (place(item), *locked))
+    } else {
+        found.next()
+    };
+    let item = match item {
+        Some((item, false)) => item,
+        Some((item, true)) => {
             let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(vec![&item],))?;
             if !run_prompt(conn, keyring, &prompt)? {
                 return Err(zbus::Error::Failure(LOCKED.into()));
             }
             item
         }
-        (None, None) => return Ok(None),
+        None => return Ok(None),
     };
     let session = open_session(conn, &svc)?;
     // (Whatever its size, as `store` takes it: only a sign-in read for
@@ -658,6 +680,18 @@ fn outgoing(session: &Opened, secret: &[u8], content_type: String) -> Result<Sec
         None => (Vec::new(), secret.to_vec()),
     };
     Ok((session.path.clone(), params, value, content_type))
+}
+
+/// The collection [`store`] keeps a secret in, as [`destination`] finds
+/// it, if that collection is there now (none is made here): the default
+/// collection, unless the alias is unset or names the session
+/// collection, else the login keyring.
+fn kept_in(svc: &Proxy<'_>) -> Result<Option<OwnedObjectPath>> {
+    let alias: OwnedObjectPath = svc.call("ReadAlias", &("default",))?;
+    if !matches!(alias.as_str(), "/" | MEMORY_ONLY) {
+        return Ok(Some(alias));
+    }
+    existing_login(svc)
 }
 
 /// The default collection, or login if there is no default or if
@@ -934,6 +968,79 @@ mod tests {
         let (stand_in, ..) = prompt(Goes::Answers);
         let (client, _server) = served(stand_in);
         assert!(super::run_prompt_within(&client, super::DEST, &path, std::time::Duration::from_secs(30)).unwrap());
+    }
+
+    /// A stand-in Secret Service keeping two copies of one secret, the
+    /// login keyring's and an older one in the session collection, its
+    /// search giving them in the order `listed`.
+    struct TwoCopies {
+        listed: Vec<OwnedObjectPath>,
+    }
+
+    const LOGIN_COPY: &str = "/org/freedesktop/secrets/collection/login/1";
+    const SESSION_COPY: &str = "/org/freedesktop/secrets/collection/session/1";
+
+    #[zbus::interface(name = "org.freedesktop.Secret.Service")]
+    impl TwoCopies {
+        fn open_session(&self, algorithm: &str, _input: zvariant::OwnedValue) -> zbus::fdo::Result<(zvariant::OwnedValue, OwnedObjectPath)> {
+            if algorithm != "plain" {
+                return Err(zbus::fdo::Error::NotSupported(algorithm.into()));
+            }
+            Ok((Value::from("").try_into().unwrap(), OwnedObjectPath::try_from("/org/freedesktop/secrets/session/1").unwrap()))
+        }
+
+        fn search_items(&self, _attributes: HashMap<String, String>) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
+            (self.listed.clone(), Vec::new())
+        }
+
+        fn read_alias(&self, name: &str) -> OwnedObjectPath {
+            OwnedObjectPath::try_from(if name == "default" { "/org/freedesktop/secrets/collection/login" } else { "/" }).unwrap()
+        }
+
+        #[zbus(property)]
+        fn collections(&self) -> Vec<OwnedObjectPath> {
+            ["login", "session"].map(|c| OwnedObjectPath::try_from(format!("/org/freedesktop/secrets/collection/{c}")).unwrap()).to_vec()
+        }
+    }
+
+    /// One copy's value.
+    struct Held(&'static [u8]);
+
+    #[zbus::interface(name = "org.freedesktop.Secret.Item")]
+    impl Held {
+        fn get_secret(&self, session: OwnedObjectPath) -> super::Secret {
+            (session, Vec::new(), self.0.to_vec(), "text/plain".into())
+        }
+    }
+
+    /// A secret saved again is the one found after, however the keyring
+    /// lists its copies: an older one left in the session collection was
+    /// found while the keyring listed it first (a GitHub token saved
+    /// again, the old one used).
+    #[test]
+    fn a_secret_saved_is_found_over_an_older_copy_elsewhere() {
+        let attrs = [("application", "olo-test")];
+        for listed in [[SESSION_COPY, LOGIN_COPY], [LOGIN_COPY, SESSION_COPY]] {
+            let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+            let listed = listed.map(|p| OwnedObjectPath::try_from(p).unwrap()).to_vec();
+            let server = std::thread::spawn(move || {
+                zbus::blocking::connection::Builder::async_io_unix_stream(a)
+                    .server(zbus::Guid::generate())
+                    .unwrap()
+                    .p2p()
+                    .serve_at(super::ROOT, TwoCopies { listed })
+                    .unwrap()
+                    .serve_at(LOGIN_COPY, Held(b"current"))
+                    .unwrap()
+                    .serve_at(SESSION_COPY, Held(b"older"))
+                    .unwrap()
+                    .build()
+                    .unwrap()
+            });
+            let client = zbus::blocking::connection::Builder::async_io_unix_stream(b).p2p().build().unwrap();
+            let _server = server.join().unwrap();
+            assert_eq!(super::lookup_in(&client, super::DEST, &attrs).unwrap().as_deref(), Some(&b"current"[..]));
+        }
     }
 
     /// Of the keyring's errors, those that say it left the bus are what an

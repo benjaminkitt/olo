@@ -274,12 +274,56 @@ impl Trusted {
     }
 }
 
-/// Only a matching daemon can approve the custom part. An unrelated
-/// socket at the inherited path cannot grant permission.
+/// The daemon this run is under, where the process that listens on `stream` is it. Only
+/// that daemon is sent a reading, and only it can approve the custom part: another
+/// process's socket at the inherited path gets nothing and grants nothing.
+///
+/// A run's helper knows its daemon by where it is, not by its program. `olo-armadad` can't
+/// be read by other processes (`PR_SET_DUMPABLE` 0), so its `/proc/PID/exe` is refused to
+/// its own runs. The kernel still says each process's parent, and every process of a run
+/// is below the daemon: a run's init is the daemon's child and its run's subreaper, and it
+/// ends the run when the daemon ends. So the listener must be above this process. Each
+/// process on the way up is held by a pidfd and its parent read again, and the listener's
+/// pidfd must still be that process at the end: a number taken again by another process
+/// is never followed.
+///
+/// This doesn't look at the listener's program. A process above the helper that isn't the
+/// daemon (a shell, the run's program) would pass, and each of those gives the helper its
+/// environment and its input already. The daemon checks the helper on its own side
+/// ([`Binding::accepts`]).
+///
+/// The helper needs a `/proc` of its own pid namespace. Where `/proc` numbers processes
+/// for another one (a nested namespace that kept the outer mount), a number there is not
+/// the process this one's own calls mean by it, so no listener is taken for the daemon.
 pub fn daemon(stream: &std::os::unix::net::UnixStream) -> Option<Asker> {
+    use olo_armada_pty::tree::parent_of;
     let peer = crate::endpoints::peer_pidfd(stream)?;
-    let pid = asker_pid(&peer)?;
-    same_program(pid, &File::open("/proc/self/exe").ok()?).then_some(peer)
+    let listener = asker_pid(&peer)?;
+    let me = std::process::id();
+    let mut at = i32::try_from(me).ok()?;
+    // (`/proc/self` names this process as that mount numbers it.)
+    if listener == at || std::fs::read_link("/proc/self").ok()?.as_os_str() != me.to_string().as_str() {
+        return None;
+    }
+    // (The process at `at`, held: none for this process itself.)
+    let mut held: Option<Asker> = None;
+    for _ in 0..64 {
+        let up = parent_of(at)?;
+        // (Read of the process held, not of another that has its number since.)
+        if held.as_ref().is_some_and(|pin| asker_pid(pin) != Some(at)) || up <= 0 || up == at {
+            return None;
+        }
+        if up == listener {
+            return (asker_pid(&peer) == Some(listener)).then_some(peer);
+        }
+        let pin = Asker(Arc::new(crate::pool::managed::process(up).ok()?));
+        // (Still its parent with the parent held, and both there: the one held is it.)
+        if parent_of(at) != Some(up) || held.as_ref().is_some_and(|pin| asker_pid(pin) != Some(at)) || asker_pid(&pin) != Some(up) {
+            return None;
+        }
+        (at, held) = (up, Some(pin));
+    }
+    None
 }
 
 pub fn approved(peer: &Asker, cli: CliKind, root: &Path, reply: &str) -> Option<String> {

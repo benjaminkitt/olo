@@ -736,15 +736,24 @@ pub fn table(path: &Path, ext: &str) -> Result<Update, String> {
     let (file, _) = open_regular_file(path)?;
     if ext == "csv" || ext == "tsv" {
         let mut file = BufReader::with_capacity(4096, file);
-        let delimiter = if ext == "tsv" { b'\t' } else { sniff_delimiter(file.fill_buf().unwrap_or_default()) };
+        let delimiter = if ext == "tsv" { b'\t' } else { sniff_delimiter(file.fill_buf().map_err(|e| super::load::io_failure(path, &e))?) };
         let mut rdr = csv::ReaderBuilder::new().has_headers(false).flexible(true).delimiter(delimiter).from_reader(file);
         let mut rows = Vec::new();
         let mut total = 0;
-        for r in rdr.records() {
-            let Ok(r) = r else { break };
+        // (A field that isn't UTF-8, a Latin-1 file's accented letter, is
+        // shown with U+FFFD for its byte, as text is. A read that fails
+        // partway fails the table: what came before isn't all of it.)
+        for r in rdr.byte_records() {
+            let r = r.map_err(|e| {
+                let e = match e.into_kind() {
+                    csv::ErrorKind::Io(e) => e,
+                    _ => std::io::ErrorKind::InvalidData.into(),
+                };
+                super::load::io_failure(path, &e)
+            })?;
             total += 1;
             if rows.len() < MAX_ROWS {
-                rows.push(r.iter().take(MAX_COLS).map(str::to_owned).collect());
+                rows.push(r.iter().take(MAX_COLS).map(|f| String::from_utf8_lossy(f).into_owned()).collect());
             }
         }
         // (Its header, if it has one, isn't a row.)
@@ -826,6 +835,19 @@ mod tests {
         File::create(&path).unwrap();
         let Update::Body(Body::Table { sheets, .. }) = table(&link, "csv").unwrap() else { panic!("expected an empty table") };
         assert!(sheets[0].1.is_empty());
+    }
+
+    /// A row that isn't UTF-8 (a Latin-1 file's accented letter) is
+    /// shown with U+FFFD for its byte, and the rows after it are shown
+    /// too. The table stopped there, and was counted as whole.
+    #[test]
+    fn a_table_shows_every_row_after_one_that_isnt_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("latin.csv");
+        std::fs::write(&path, b"a,b\n\xe9t\xe9,c\nd,e\n").unwrap();
+        let Update::Body(Body::Table { sheets, note }) = table(&path, "csv").unwrap() else { panic!("expected a table") };
+        assert_eq!(sheets[0].1.as_slice(), [["a", "b"], ["\u{FFFD}t\u{FFFD}", "c"], ["d", "e"]]);
+        assert_eq!(note, "CSV table, 3 rows");
     }
 
     #[test]

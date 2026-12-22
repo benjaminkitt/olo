@@ -1410,8 +1410,33 @@ address is still there are watched closely (keepalive and
 was taken away and given back within the same burst (a lease renewed, a
 link set up again: `went`), which were cut although they would have
 gone on; then waiters are woken and the `on_change` hooks run. Loopback connections, listeners and other
-processes' sockets are never touched. So in a program that talks over the
-network:
+processes' sockets are never touched.
+
+What the network is now is read whole or not at all (`read_whole`,
+`Snapshot::read`). A dump of links or addresses that failed was read as
+an empty one: every address counted as gone, the connections on them
+were cut, and the program was told there was no way out until the
+network's next change. A dump can also come back marked
+`NLM_F_DUMP_INTR`, when the table changed while the kernel dumped it,
+which is when olo_net asks; such a dump can lack an address that is
+there, and it is an error too (`gather`). So is a dump the kernel could
+not finish: its last message (`NLMSG_DONE`) begins with the dump's
+result, and a negative one is the error. A reading that fails is made
+again after a burst's pause, three times at most. If none is whole,
+nothing is cut or watched, `online()` and what was known stand, and the
+change is still told (the generation moves on, the hooks run) so each
+program asks after its own connections. When no reading could be had as
+the watcher started, there is nothing to compare the first whole one
+with: it is always told, whatever it shows (`told_of`). Compared with an
+empty network, a first reading that showed no network told nothing, and
+`online()` went on saying there was a way out. The kernel says "no way there"
+as an error (`ENETUNREACH` and others), so an error to the route
+question means no way, except the ones that say the question itself
+failed (interrupted, `EAGAIN`, `ENOBUFS`, `ENOMEM`, `EBUSY`), which fail
+the reading (`route`). A signal that interrupts a wait on the netlink
+socket no longer ends the watcher (`Netlink::recv` waits again).
+
+So in a program that talks over the network:
 
 - keep an HTTP client for the network it was made on, `PerNetwork::new(||
   make it)` and `.get()` for each request: after a change the next
@@ -1476,7 +1501,7 @@ after a burst it says a change).
 | Path | What |
 |---|---|
 | `crates/app_server` | The compositor (Smithay, forked from Anvil). Draws the BeOS window decorator (yellow tabs), manages windows/workspaces, serves IPC. |
-| `crates/session` | `olo-session`: starts and supervises app_server, Deskbar and the desktop; in-place reload and upgrade (see below). |
+| `crates/session` | `olo-session`: starts and supervises app_server, Deskbar and the desktop; in-place reload and upgrade (see below). What it gives the programs it starts keeps each path's own bytes (`OLO_SOCKET`, the proxy's `OLO_WAYLAND_UPSTREAM`: a runtime folder whose name isn't UTF-8 stays whole), and a session resuming from an older build gives `OLO_SOCKET` again, absolute, before any thread (`take_socket`). At sign-in it reads Olo Doctor's temporary folder file and the SSH agent's setting from the person's own config folder only (`olo_xdg::user_config_home`: none with no absolute home), as regular files of at most 64 KiB and 1 MiB that a pipe in their place can't hold, and takes a temporary folder only when it is absolute; settings that are there but can't be read (larger, a pipe, a link to nothing, in a folder that is one, not the person's to read, not JSON) set no SSH agent. Setting up other programs' file associations doesn't stop the session from starting: an error there is logged. As the session ends it asks each of its children to end (SIGTERM), gives them 3 s, then kills (SIGKILL) each one still running and waits 2 s more (`end_children`); it signals only a child `waitpid` says it hasn't reaped, so a pid given to another process since is never signalled. |
 | `crates/protocol` | JSON-lines IPC between app_server and our apps (`Client`, `Request`, `Reply`, `Event`, `Settings`). |
 | `crates/screen-codec` | `olo-screen-codec`: an Agent Screen's recording (`.olof`) and its 64 × 64 tiles, read and written; no GUI dependency, so the host's helper uses it too. |
 | `crates/screen-pane` | `olo-screen-pane`: the pane that shows one Agent Screen (Live, History, Stats, Passwords) over a `ScreenSource`: this computer's, or a host's by a stream. Agent Screens and Rex both mount it. |
@@ -1487,7 +1512,7 @@ after a burst it says a change).
 | `crates/kit` | `olo-kit`: the Interface Kit (re-exported whole) with Olo's look, the BeOS widgets, menus and the menu bar, alerts, panels, the editor, icons, the agent tree and socket, the layout review and lint, upgrades. **All apps are built on it** ("The kit" below; the Olo Book, `docs/OLO-BOOK.md`). |
 | `crates/kit-base` | `olo-kit-base`: what the kit has that doesn't draw, re-exported by olo-kit under the same names: `instance` (one process per app), `settings`, `notify`, `files`, `places`, `watch`, `tracker`, `metrics` (the spacing system), `Proxy`, `search` (the query language, facets and suggestions), `masonry` (cards in columns), and `store` (an app's own files, written whole), `commands`, the socket agents and the command palette read apps through (its protocol, server and client), with `review`'s findings and `layout_review`'s checks, `list` (a list's selection and type-select), `spell` and `keys` (the keyboard profile's keys). Nothing in it draws. |
 | `crates/yuv` | `olo-yuv`: a video's picture as its decoder made it (`YuvFrame`: Y'CbCr 4:2:0 planes, or `YuvMemory`, the decoder's own memory) and the matrix that makes RGB of it. olo-interface draws it (`Painter::paint_yuv`) and re-exports it; what decodes (olo-images, olo-video, olo-vaapi) makes it. |
-| `crates/xdg` | `olo-xdg`: freedesktop plumbing shared by app_server and the kit: data dirs (`xdg_data_dirs`: an absolute `XDG_DATA_HOME`, else the home folder's, then the absolute folders `XDG_DATA_DIRS` names, the spec's two when it is unset or empty, for MIME types, icons, sounds and apps alike; the home folder, `home_dir`, is an absolute `HOME` and nothing else, and without one the person has no folders of their own and Olo's are under `/dev/null`, where no folder can be made, by root either, never under the folder a program started in or the account's real home), `.desktop` entries, icon lookup/decoding (`load_icon`, in the current theme: `themes`; Olo's icons are drawings rendered for the size and kept, `svg`, a theme's colours over the classic set's, `svg::recolour`: docs/ICONS.md), our own apps (`apps::our_app`), MIME types (`mime::for_path`), opening files and URLs with the right app (`open::open`, `open::handler_cached`: never `xdg-open`; the person's own choice first (`open::set_default`, kept in `~/.config/olo/default-apps.list` in mimeapps.list's form, the last line for a kind counting, and copied into `olo-mimeapps.list` for other programs; `open::Choices` edits both at once, checks both before it writes either and takes the choices back if the copy can't be written, and its `Saved::undo` takes back the choices, then the copy, whole if nothing else wrote since, else only the lines it changed that still say what it saved, each as it was (an empty `mime=` line too), so a choice another program made in between stays, and never makes a list too long to read; a list keeps its mode, and one kept as a link, or in a folder kept as a link, is written only while those links name the file the list was read from and that file's folder is the one it was read from, not another made under its name, `list_place`, `ListPlace::check`, `replace_listed_file` (which writes through a handle on the list's folder, checks the list's place again right before it publishes, and keeps that folder, the one a first save makes too, for taking the save back), a save or an undo checking both lists before it writes either; when any two of the person's lists (the choices, the copy and their own kinds, `open::lists_apart`, `files_apart`) are one file, none is written, nor is one made while another is a link to nothing (which could name it), and olo-session leaves the copy alone, as it does when the choices or the kinds are a link it can't follow, or missing under a folder that is one, whether or not the copy is there; `handler_cached` notices any change to the file, its time, mode, size or inode, in any process), then Olo's apps, except that links and web pages go to the browser chosen in mimeapps.list, else `olo-chrome`; Open With's few apps for a kind, `open::handlers_for`: as the person set them (`set_offered`, Preferences ▸ Default Apps ▸ Open With), else the one it opens in, Olo's own for it, then those whose entries claim it or a broader kind, by name, eight at most; worked out off the UI thread by `open::warm` (a folder's kinds, as Tracker lists it) and read by menus from `offer_cached`; `open::kind_of` names a kind by the file's name alone; `open::every_app` is every app whose command takes files (`DesktopEntry::takes_files`), Olo's first, and `Handler::icon` its icon; the person's own kinds of file are `mime::own_kinds` (`set_own_kinds`; `mime::type_for_extensions` keeps the type its extensions all share, else makes one of Olo's own, `application/x-olo-kind-EXT`, which `mime::from_name` gives first); desktop entries are kept until an applications folder changes, `desktop_entry::all_cached` (the folders `desktop_entry::app_dirs` gives: the data folder's, then each absolute one `XDG_DATA_DIRS` names, the spec's two when it's unset or empty); and the same for other programs: `open::for_others` gives the hidden `olo.viewer`, `olo.styled-edit` and `olo.tracker` desktop entries, each listing every type shared-mime-info knows that Olo opens with it, and an `olo-mimeapps.list` making them the defaults (the person's own choices first, the last line for a kind winning and one with no app taking Olo's away, kept to the 4 MiB a list of choices is read to: the person's lines as written, and when it would be longer, Olo's lines go first, then the comments, then the last line break, and the same when a choice is set, `fit_mirror`), which GIO, `gio open`/xdg-open and xdg-desktop-portal's OpenURI read before `mimeapps.list` while `XDG_CURRENT_DESKTOP` names Olo; olo-session writes them into the data folder's `applications` at start (an absolute `XDG_DATA_HOME`, else `~/.local/share`, `olo_xdg::user_data_home`; nothing if the home folder isn't absolute either), reading only a regular file already there and putting each in through a new file (`olo_xdg::replace_file`), so a FIFO in the way is replaced unread, makes that folder's `mimeinfo.cache` again when they change (`open::mime_cache`, as update-desktop-database would, walking each folder once, so a folder linked inside itself can't loop: GIO only finds an app for a type through it) and removes ones it wrote that are no longer wanted, `X-Olo-Written=true`; and, once Olo's Chrome is installed, `open::offer_browser` writes `~/.local/share/applications/olo-mimeapps.list` naming it for web pages and links, read after every `mimeapps.list` in the config directories so a browser the person chose wins, but ahead of the system's lists; it leaves that file alone when it is one of the person's lists or could become one, `offer_browser_in`; with no config folder there are no lists to check), `find_program`, `spawn_detached` (`spawn_detached_app` and `open::spawn_app` for a desktop entry's program, in a scope of its own: `scope`; Olo's own programs keep the launcher's stderr, the session's journal, so what Deskbar, Tracker or the palette starts logs like the rest; others' goes nowhere). Olo's own icons are drawings (`icons/svg/NAME.svg`), rendered for the size asked and kept once rendered (`svg`: the classes a drawing is drawn for its size by, `own`'s cache in `~/.cache/olo/icons`; docs/ICONS.md, "Drawings"); an icon not yet drawn uses its pre-scaled pictures. |
+| `crates/xdg` | `olo-xdg`: freedesktop plumbing shared by app_server and the kit: data dirs (`xdg_data_dirs`: an absolute `XDG_DATA_HOME`, else the home folder's, then the absolute folders `XDG_DATA_DIRS` names, the spec's two when it is unset or empty, for MIME types, icons, sounds and apps alike; the home folder, `home_dir`, is an absolute `HOME` and nothing else, and without one the person has no folders of their own and Olo's are under `/dev/null`, where no folder can be made, by root either, never under the folder a program started in or the account's real home), `.desktop` entries, icon lookup/decoding (`load_icon`, in the current theme: `themes`; Olo's icons are drawings rendered for the size and kept, `svg`, a theme's colours over the classic set's, `svg::recolour`: docs/ICONS.md), our own apps (`apps::our_app`), MIME types (`mime::for_path`), opening files and URLs with the right app (`open::open`, `open::handler_cached`: never `xdg-open`; the person's own choice first (`open::set_default`, kept in `~/.config/olo/default-apps.list` in mimeapps.list's form, the last line for a kind counting, and copied into `olo-mimeapps.list` for other programs; `open::Choices` edits both at once, checks both before it writes either and takes the choices back if the copy can't be written, and its `Saved::undo` takes back the choices, then the copy, whole if nothing else wrote since, else only the lines it changed that still say what it saved, each as it was (an empty `mime=` line too), so a choice another program made in between stays, and never makes a list too long to read, fitting the copy against the choices as read again in the folder held (choices it can't read then leave the copy as it is); a list keeps its mode, and one kept as a link, or in a folder kept as a link, is written only while those links name the file the list was read from and that file's folder is the one it was read from, not another made under its name, `list_place`, `ListPlace::check`, `replace_listed_file` (which writes through a handle on the list's folder, checks the list's place again right before it publishes, and keeps that folder, the one a first save makes too, for taking the save back), a save or an undo checking both lists before it writes either, then holding them while it reads them again and writes (`hold_list_folder`: an exclusive `flock` on the choices' real folder, one made a part at a time below the folder that was there when the list was read, each part opened without following a link, so two first saves hold one folder and a link put in its place since is refused; the place it gives back is bound to the folder held, so the lists are read and written there and another folder renamed into its place gets nothing), and putting only its own lines on the lists as they are then, so two edits read together both stay (`set_offered` and olo-session, through `open::lock_lists`, hold them too; a folder that can't be opened to be held, mode 0300, or a file system with no locks, goes without the lock, still bound to that folder; an undo checks both lists again once it holds them, and olo-session checks again once it holds them, and right before its copy is published (`ListsHeld::bind`, `ListsHeld::write`: through a link to the regular file it names, as Default Apps writes its lists, and only while a regular file is still there), that the lists are apart and can be followed, the choices are still in the folder held and the copy is where it was then, in the same folder, else it leaves the copy as it is); neither writes a list of the person's that is or leads to a list other programs read (`open::apart_from_others`): no link of theirs may name, through any number of links, a file called `mimeapps.list`, `defaults.list` or a desktop's `*-mimeapps.list` but Olo's own, wherever it is (a folder that can't be listed, a system folder, a dotfiles folder another computer links in), and none of their lists may be one file with a list on the spec's search path (`~/.config` and `XDG_CONFIG_DIRS`, the person's applications folder, when they have one, and each `XDG_DATA_DIRS` one's, with `defaults.list`), with another desktop's list beside the copy, or with Olo's browser offer, so a copy kept as a link to `mimeapps.list` never replaces it (a name on the path where nothing can be, under a file or a folder the person can't look in, is none); where `~/.config` or the applications folder can be searched but not listed (0300, 0100), another desktop's list there can't be seen, so none of their lists is written, nor the browser offer (a folder no one can reach, 0000 or under one, holds none); when any two of the person's lists (the choices, the copy and their own kinds, `open::lists_apart`, `files_apart`) are one file, none is written, nor is one made while another is a link to nothing (which could name it), and olo-session leaves the copy alone, as it does when the choices or the kinds are a link it can't follow, or missing under a folder that is one, whether or not the copy is there, and when the choices are there but can't be read (not UTF-8, longer than 4 MiB, not the person's to read: `for_others` gives an error, not Olo's own defaults); `handler_cached` notices any change to the file, its time, mode, size or inode, in any process), then Olo's apps, except that links and web pages go to the browser chosen in mimeapps.list, else `olo-chrome`; Open With's few apps for a kind, `open::handlers_for`: as the person set them (`set_offered`, Preferences ▸ Default Apps ▸ Open With), else the one it opens in, Olo's own for it, then those whose entries claim it or a broader kind, by name, eight at most; worked out off the UI thread by `open::warm` (a folder's kinds, as Tracker lists it) and read by menus from `offer_cached`; `open::kind_of` names a kind by the file's name alone; `open::every_app` is every app whose command takes files (`DesktopEntry::takes_files`), Olo's first, and `Handler::icon` its icon; the person's own kinds of file are `mime::own_kinds` (`set_own_kinds`; `mime::type_for_extensions` keeps the type its extensions all share, else makes one of Olo's own, `application/x-olo-kind-EXT`, which `mime::from_name` gives first); desktop entries are kept until an applications folder changes, `desktop_entry::all_cached` (the folders `desktop_entry::app_dirs` gives: the data folder's, then each absolute one `XDG_DATA_DIRS` names, the spec's two when it's unset or empty); and the same for other programs: `open::for_others` gives the hidden `olo.viewer`, `olo.styled-edit` and `olo.tracker` desktop entries, each listing every type shared-mime-info knows that Olo opens with it, and an `olo-mimeapps.list` making them the defaults (the person's own choices first, the last line for a kind winning and one with no app taking Olo's away, kept to the 4 MiB a list of choices is read to: the person's lines as written, and when it would be longer, Olo's lines go first, then the comments, then the last line break, and the same when a choice is set, `fit_mirror`), which GIO, `gio open`/xdg-open and xdg-desktop-portal's OpenURI read before `mimeapps.list` while `XDG_CURRENT_DESKTOP` names Olo; olo-session writes them into the data folder's `applications` at start (an absolute `XDG_DATA_HOME`, else `~/.local/share`, `olo_xdg::user_data_home`; nothing if the home folder isn't absolute either), reading only a regular file already there and putting each in through a new file (`olo_xdg::replace_file`), so a FIFO in the way is replaced unread, reads the folder whole before it writes in it (one it can't read whole keeps every entry), makes that folder's `mimeinfo.cache` again each time and writes it when it differs, so a cache an earlier sign-in left stale or missing is put right (`open::mime_cache`, as update-desktop-database would, walking each folder once, so a folder linked inside itself can't loop: GIO only finds an app for a type through it); a walk that can't read a folder or one of its entries, or a cache that can't be written, leaves the cache as it is, logged, and the copy and the browser offer are still set up and removes ones it wrote that are no longer wanted, `X-Olo-Written=true`; and, once Olo's Chrome is installed, `open::offer_browser` writes `~/.local/share/applications/olo-mimeapps.list` naming it for web pages and links, read after every `mimeapps.list` in the config directories so a browser the person chose wins, but ahead of the system's lists; it leaves that file alone when it is one of the person's lists or could become one, or one file with a list other programs read (a `mimeapps.list` kept as a link to it), `offer_browser_in`; with no config folder there are no lists to check), `find_program`, `spawn_detached` (`spawn_detached_app` and `open::spawn_app` for a desktop entry's program, in a scope of its own: `scope`; Olo's own programs keep the launcher's stderr, the session's journal, so what Deskbar, Tracker or the palette starts logs like the rest; others' goes nowhere). Olo's own icons are drawings (`icons/svg/NAME.svg`), rendered for the size asked and kept once rendered (`svg`: the classes a drawing is drawn for its size by, `own`'s cache in `~/.cache/olo/icons`; docs/ICONS.md, "Drawings"); an icon not yet drawn uses its pre-scaled pictures. |
 | `crates/files` | `olo-files`: the rules about files Olo's file managers share, each kept and tested once, with nothing of a desktop's (no kit, D-Bus or Wayland: the Armada daemon builds it statically): the Trash (`trash`: a reserved place and its `.trashinfo`, where an item came from, putting it back) and the rename that never replaces (`file`), both re-exported by olo-xdg as `olo_xdg::trash` and `olo_xdg::file`; a copy's name (`names`: "notes copy.txt"); a job's counters, what counts as progress and the Stop that wakes a blocked worker (`progress`: `Progress`, `fraction`, `CancelWake`); the copy loop (`copy`: `copy_file_range` in chunks, Stop between them, nothing left at the name when stopped). Every app has it (through olo-xdg), so nothing of a search's is in it: that is `olo-find` and `olo-file-index`. |
 | `crates/find` | `olo-find`: Find's engine, on the file index's ignore rules and ripgrep's searcher (`grep-searcher`): names, contents or both under a folder, streamed in batches, Stop between files, each hit made the caller's own item by a `make` closure (Tracker's Find window, an `Entry`; the Armada daemon's). Find lists folders in parallel. It checks the shared mount list before asking for each entry’s type or opening ignore files. It skips virtual filesystems, runtime state and the drives the index skips. Pick a drive or a folder on it to search it directly. A crate of its own, never a feature of `olo-files`: the workspace unifies features across every package (`.cargo/config.toml`), so a feature one app turns on is on in every app's build, and every app would build ripgrep's crates. |
 | `crates/file-index` | The Palette and the Armada daemon use `olo-file-index`. Its entry point, `keep`, walks home once on a thread of its own, indexes up to 400,000 names and follows folders with `olo-watch`. Like `olo-find`, it has its own crate so apps that use only `olo-files` don’t have to build the search dependencies. Beyond the watch budget it walks again on request. Before opening a child it checks the mount table, read once per walk or burst of changes. Home itself stays searchable even on NFS. The automatic index skips network mounts, autofs triggers and all FUSE mounts below home, including encrypted folders and ntfs-3g disks. Even a local FUSE server can freeze before the walk finishes and hold up suspend. You can still browse those drives and use Tracker’s Find. |
@@ -1518,7 +1543,7 @@ after a burst it says a change).
 | `crates/pty` | `olo-pty`: a pseudo-terminal opened in one step, both its ends close-on-exec from the moment they exist (`posix_openpt`, its other end by `TIOCGPTPEER` from the master, no path looked up again), so a program another thread starts meanwhile is never given them. Every terminal Olo opens is opened here: Armada's agents' (`olo-armada-pty`), Token Manager's captures, Terminal's shells. Opened by `openpty` and marked after, a program forked between the two held the terminal open after its own had ended. |
 | `crates/ai` | `olo-ai`: how AI features reach their models (see "AI features"): `ask(&settings.ai, &feature, &Ask)` → the answer's JSON. Blocking; call off the UI thread. |
 | `crates/ocr` | `olo-ocr`: the text in a picture, read in process (Robert Knight's Ocrs and RTen, its two models in `data/ocr`, CC BY-SA 4.0): each line's characters and where they are, for the Viewer's and Quick Look's selecting and copying. `read` (for a worker), `let_go` (the models, when nothing has been read for a while), `init` (its four threads, made as the program starts). See "The text in a picture" under Viewer. |
-| `crates/preview` | `olo-preview`: native previews of every file kind (text, images, PDF, audio, video, archives, office documents, fonts). Its decoding needs no toolkit (pictures are `Bitmap`s, premultiplied RGBA; token classes are `olo_theme::Syntax`, coloured by `Palette::syntax`)); its views (`PreviewView`, `rich::RichView`, `table::TableView`) are `kit`, on olo-kit, behind its `kit` feature (what the loader finds comes as messages, `kit::Msg`; a document is laid out as its `body` runs, for the width layout says, and draws only what `Painter::visible_bounds` shows; pictures let go leave the GPU's atlas by themselves). Either turns on `gpu`: pictures as planes for a window's GPU (`olo_yuv::YuvFrame`) and video decoded on GPUs. Source code is coloured by `olo-syntax` (`text.rs`: the one table of languages and the one highlighter StyledEdit and the palette have, so a file reads the same in each; "Source code" below): the file's language by `olo_syntax::detect`, its text parsed as it is (tabs and all: a Makefile's mean something) and coloured in one call on the loader's worker (`olo_syntax::colour`, given up when the preview is cancelled), each line's ranges then moved to where they are once its tabs are shown as four spaces; the first 20,000 lines of at most 4 MB. Spreadsheets and CSV (`table.rs`, sheets shared as `Arc`s): every column, scrolled sideways; the first row as the columns' names when it looks like a header (all text, with numbers or blanks below); number columns lined up on the right; a bar with Search (every word, in all columns or the one chosen beside it; Escape clears, then lets go) and how many rows show ("14 of 120 rows"); a header click sorts (again to reverse): numbers as numbers (a thousands comma, a currency sign or a percent allowed) before text, text naturally and without case ("file2" before "file10"), empty cells last, ties in the file's order. A sheet of more than 40,000 cells is searched and sorted on a worker (cancelled when asked again), the rows shown until then staying put and the bar saying "Searching…". Quick Look's own keys (Space, the arrows, F) stand aside while a field has the keyboard. Formatted documents (Markdown, and Word, OpenDocument and RTF text; PowerPoint presentations are drawn, "Presentations" under Viewer) are blocks (`doc::Block`) set as a page by `rich.rs`: Word, OpenDocument text and RTF are read by `olo-richtext` (`doc::rich`: headings, lists numbered as they count, quotations, neighbouring code lines as one block, tables as tables, a cell's paragraphs a space apart; empty paragraphs are spacing, left out, in a cell too), an OpenDocument presentation's text by `doc.rs`'s own zip and XML; Markdown is CommonMark with GitHub's tables (their alignment, and styled cells), task lists, strikethrough and alerts (`> [!NOTE]` and the rest, a bar and title in the alert's hue), typographer's quotes and dashes; raw HTML keeps its text (`<br>` breaks, `<img>` is an image, comments go); code blocks are coloured by their fence's language (`text::fenced`: `olo_syntax::by_name`, as the text preview colours a file); pictures beside the document are shown (local files only, never fetched; a remote one's alt text shows instead), resampled exactly to their device size. The page is at most 680 points wide, centred, body text 13 points on a 20-point line, headings 26 to 13 points with room above them (rules under the first two), lists with hanging indents (bullets drawn, numbers lined up on the right, tasks as `check_box_look`s), inline code on a tint with a small no-break space either side (a line doesn't break between "(" and code), and links in the link hue, underlined under the pointer; they open with `olo_xdg::open` (a relative one beside the document) and a `#heading` scrolls to it (GitHub's anchors). Blocks are laid out once for a width, scale, look and font generation: those in view first (at most 5 ms), the rest 3 ms a frame after, and a spinner shows over a part not laid out yet; only blocks in view are drawn. Agents read each block (`Heading`, `Paragraph`, `ListItem`, `Code`, `Table`, `Image`) and click its links (`Link`). Text and formatted documents' text is selected as anywhere in Olo (a drag; a word with a double-click, a line with a triple; ⇧ extends; an I-beam over it), drawn behind the text in the kit's selection (`style::selection_behind`, the text fields' too): the text preview's places are a line and a byte, hit by each line shaped as drawn (any characters, not only monospaced ASCII), a whole line's selection taking its line break; a document's are a block, one of its texts, a line and a byte (`WrappedLine::closest_index_for_position`, painted row by row from `position_for_index`, just behind each text so a code block's ground stays under it). `PreviewView::copy` gives what's selected (a document's partial selection: paragraphs apart, a list's items a line apart, a table's cells by tabs and its rows by lines; Select All: every block's own text, laid out yet or not), and `open_find` the kit's find bar (`widgets::find_bar`, Viewer's PDFs' too): a text's matches by line, a document's over what's laid out (found again as more is, "…" until it all is), each marked, the one shown selected and centred. With nothing selected or found the views do nothing more a frame (TODO.md in the rich view scrolling at 60 frames a second: 484 to 535 µs a frame before, 499 to 522 after; the text view's listeners cost about 25 µs a frame). Used by Tracker's Quick Look (`PreviewView::new(item, generation, false, cx)`, images capped at 3200 px; a PDF shows its first page as a picture, in the same `ImageView`, the card until it comes, the rest the Viewer's, and its arrows step through the folder as a picture's do: it had shown only its card, and Up and Down did nothing on it) and the Viewer (zoomable: full resolution up to the GPU texture limit, zoom and pan through its `ImageView`). Video (`video.rs`, H.264 in mp4 or Matroska, AV1 and VP9 in Matroska/WebM or mp4, HEVC in mp4 (`hvc1` and `hev1`: `media::mp4_hevc` walks the boxes to its `hvcC` and `colr`, which the mp4 crate skips) or Matroska (`V_MPEGH/ISO/HEVC`, the record in its CodecPrivate, its `Colour`), with `media.playable` set; the mp4 crate doesn't know AV1's `av01` sample entry, so `media::mp4_av1` walks the boxes to it for the track and its `av1C` sequence header, sent before each key frame): a worker demuxes and decodes (OpenH264, rav1d through `olo_images::av1::Decoder`, filmcraft-vp9 through `olo_images::vp9::Decoder`, or rust_h265 through `olo_images::hevc::Decoder`, whose pictures are `av1::Frame`s too: HEVC's from its decoder configuration record's parameter sets, on four threads in display order, its matrix and range the container's, else BT.709 from 720 lines and BT.601 under) up to six frames ahead, giving each picture the earliest outstanding presentation time (VP9's carry their sample's own, and times left behind by samples that showed nothing are dropped) (OpenH264 returns display order; it must be made with `Flush::NoFlush`, as the crate's default flush after every packet breaks B-frame reordering and every B-frame then fails), mp4 times shifted by the track's edit list; `Video::tick` shows frames against a clock that follows the sound's reported position when an `audio::Player` is playing it and runs alone otherwise (no sound server in tests, silent files). Seeks go to the key frame before the target (Matroska: scans back for one, further each time) and drop pictures before it, all but the one still showing at the target (a still screen in a screen recording is one picture, seconds long: seeking into it showed the next change; `seeks_into_a_long_picture`): the last before it is held (made) unless its sample's duration (an MP4's, a Matroska block's own) says it ended first, and queued at the target's time when the next starts after it; past the last picture's end, that one is decoded again (`Lead`). Holding every picture cost a 4K H.264 seek a sixth more (`seek_cost`: 386 ms against 329; with durations, 317); a paused seek still shows its frame. `OLO_SAMPLES=dir cargo test --release -p olo-preview video -- --ignored` checks seeking on test.mp4/mkv (one key frame) and gop.mp4/mkv (one a second), made with ffmpeg's testsrc2, plus av1.webm (svt-av1, Opus sound), vp9.webm (libvpx with `-auto-alt-ref 1 -lag-in-frames 25`, so hidden frames in superframes), av1.mp4 (`av1_in_mp4`: 4 s of testsrc2 through libsvtav1, a key frame a second), vp9.mp4 and vp9-10bit.webm (`vp9_plays`: profile 0 in mp4, profile 2 in WebM; every picture, posters, facts), hevc.mp4, hvc1.mp4, hevc.mkv and hevc-10bit.mp4 (`hevc_plays`: 1080p HEVC with B-frames as `hev1`, `hvc1` and Matroska, remuxed by `ffmpeg -c copy`, and JCT-VC's Main 10 WPP_D in an mp4; every picture, seeks, posters, facts) and bframes.mp4 (any x264-made H.264 High clip with B-frames; `b_frames` checks every picture comes out, in order); `keeps_up` needs av1-1080.mkv (1080p AV1), vp9-1080.webm (1080p VP9), gop.mp4 and av1.mp4 to decode at well over 30 frames a second (72 on the M2 Max, 195 now; VP9 120; av1.mp4 600; `OLO_ONLY=a,b` picks samples; the YUV to RGB fast path is fixed-point with tables, checked against the float path by `yuv_fast_path`). Drawn by the GPU from its planes (Ben, 2026-11-06: "the viewer app can't even play 4k video at 60fps smoothly"): a window's player asks for `Options::yuv`, and each SDR 4:2:0 picture comes as `Picture::Yuv`, an `olo_yuv::YuvFrame` made on the worker (luma packed, Cb and Cr interleaved; 10-bit samples in the high bits of 16; H.264's limited-range BT.601 as OpenH264's, the others' matrix and range as `olo_images::av1::Frame::yuv420` says), which the window paints with `Painter::paint_yuv`: the renderer keeps two pairs of textures a stream (R8/RG8, or R16/RG16 unorm, added to blade), uploads each new picture into the pair the frame before isn't reading, and the surface shader makes RGB with the picture's own matrix (`YuvFrame::rgb_matrix`). A 4K picture is 12 MB rather than 33 of RGBA, and nothing converts it on the CPU; HDR, wide-gamut and 4:2:2/4:4:4 pictures keep the RGBA path. Measured on 4K60 clips (`make_4k60`: 10 s of 3840 × 2160 through NVENC) on a headless 4K screen: H.264 29.6 frames a second before, 60.0 after; HEVC 24.4 to 59.8; AV1 52.2 to 60.0; the window's own work 18 to 25 ms a frame before (making the picture BGRA and a texture of it), 0.5 ms after. Decoded on NVIDIA's GPU where there is one (`olo_video::nvdec`: NVDEC's API through vendor/nvdec-sys's declarations, `libnvcuvid.so.1` and `libcuda.so.1` opened at run time, nothing linked; its parser takes the stream, HEVC as Annex B with its parameter sets before each key frame; each picture NV12 or P016, copied from the GPU into a `YuvFrame`; its colour from the stream's own H.273 numbers): H.264, HEVC (8- and 10-bit), VP9 and AV1, each asked of the GPU first (`cuvidGetDecoderCaps`). What decodes is chosen by `video::Device` (`Options::device`): `Default` follows Viewer ▸ View ▸ Decode With (`settings.video.decoder`: `auto`, `nvidia`, `intel`, `cpu`), `Automatic` is the built-in GPU where it decodes the video, else NVIDIA's (on battery too, unless `settings.video.nvidia_on_battery` is off: Ben, 2026-11-06), else the processor, or one named; a decoder that fails mid-stream hands over to the processor at the last key frame, the video playing on. `Video::decoding` says what is decoding ("NVIDIA's GPU (NVDEC)", "the processor"), `PreviewEvent::Decoding` when it changes, and `PreviewView::set_decode_with` starts the video again on another at the same place, playing or not (the Viewer's View ▸ Decode With). Measured on the 4K60 clips: all at 60 frames a second either way; the process's CPU HEVC 246% of a core on the processor to 41.6% on NVDEC, H.264 100% to 29%, AV1 368% to 26%. Every codec decodes on Intel's (or AMD's) GPU too (`olo_vaapi::decode`: VA-API through vendor/va-sys, libva opened at run time). Fedora's iHD (and Mesa) leave out H.264 and HEVC for their patents, and its Mesa compiles them out of Vulkan Video too (ANV shows AV1 and VP9 decoding only with `ANV_DEBUG=video-decode`); RPM Fusion's `intel-media-driver` (nonfree) has them all, in `/usr/lib64/dri-nonfree`, which libva reads before Fedora's folder, and Olo Doctor installs it (`intel_video`: an Intel GPU on Fedora without it; the fix adds RPM Fusion's free and nonfree repositories by their release packages, as rpmfusion.org says, `Step::InstallRepository`, then the driver through PackageKit). H.264 and HEVC go through cros-codecs' stateless decoders (vendor/cros-codecs: its parsers and what a decoder keeps between pictures, the decoded picture buffer, picture order, reference lists and marking, bumping; its own backends and encoders, which link libva and libgbm, gated off) driving a backend of ours (`decode/stateless.rs`: a picture in one of the session's surfaces, back in the free list when nothing holds its handle; `h264.rs` and `h265.rs` fill VA-API's picture, scaling list and slice parameters as ChromeOS's backend does, HEVC's slices a slice behind so the last says so). AV1 and VP9: cros-codecs' parsers read the OBUs and frames, and each picture's parameters are filled as FFmpeg's and ChromeOS's decoders fill them; references are eight slots of surfaces; AV1's film grain is applied by the driver into a display surface of its own; VP9's superframes and shown-again frames are decoded as libvpx does. A picture comes back by the driver's copy engine (`vaCopy`) into a linear surface in memory of ours (`USER_PTR`, the chroma right after the luma rows, as iHD lays it whatever offset it's given), then into planes: mapping the decoder's own (tiled) surface had the processor untile it, 7.5 ms a 4K picture, and `vaGetImage` 7 ms, so 4K60 dropped to 58; the video processor isn't a copy (it changed pictures). A GPU decoder's pictures are held, not copied out (`Decoder::hold`, `Nvdec::hold`; `OLO_VIDEO_HELD=0` copies, to compare): each decoder keeps up to 16 pieces of page-aligned memory (VA-API's linear surfaces, NVDEC's buffers), copies a picture into one nothing holds, and hands it on as it is (`Picture::held`: its planes' offsets and row pitch), as an `olo_yuv::YuvMemory` on the `YuvFrame`; the renderer imports that memory as a Vulkan buffer (blade's `import_host_buffer`, VK_EXT_external_memory_host) and copies it into the stream's textures on the GPU, letting both go once the GPU is past that frame (a picture it can't import is staged as before, at its pitch). NVDEC's memory is registered with its CUDA context (`cuMemHostRegister`: its copy goes by DMA, not through the processor as into pageable memory), the context shared with that memory and destroyed when the last of it goes (`Cuda`), and made with blocking sync (waiting for a copy, the thread sleeps rather than spins). 4K60 AV1, the Viewer's share of a core, copied → held: Intel's GPU 21.9% → 7.1%, NVIDIA's 30.3% → 21.9%, pinned 13.8%, blocking 7.0% (its video thread 19.9% → 1.1%; 4K60 VP9 7.0%; nothing dropped). `crates/video/tests/reference.rs` decodes reference streams on every device here, each picture against the reference decoder's MD5 (libvpx's VP9 profile 2 and 1080p in tiles, libaom's AV1 10-bit, the HEVC conformance suite's Main 10 in wavefronts; NVDEC takes VP9 only from 128 × 128, said before trying); cros-codecs' per-picture HEVC reference-set warnings are debug notes (ordinary streams do it). `crates/vaapi/tests/decode.rs` checks every picture's MD5 against the reference decoder's (cros-codecs' AV1, VP9, H.264 and HEVC streams: B-frames, H.264 High, HEVC films, VP9's shown-again frames, a reset; a codec no GPU here decodes is said and passed: `LIBVA_DRIVERS_PATH=DIR` points the test alone at RPM Fusion's driver unpacked there). `Automatic` takes the built-in GPU where it decodes the video, else NVIDIA's (on battery too); `Video::decoders` says which GPUs could (the Viewer's menu enables those). 4K60 on the ThinkPad's Intel GPU (Panther Lake, RPM Fusion's iHD 26.3.5), the process's share of a core: H.264 25% (NVDEC 29%, the processor 100%), HEVC 21% (41.6%, 246%), AV1 22% (26%, 368%); a minute of each, with six ahead and the clock waiting for the first picture, played every picture but one (H.264 3600 of 3600, HEVC 3599, AV1 3600, none late; NVDEC's H.264 5 dropped, all at the switch to it), where at two ahead NVDEC had dropped 155, 68 and 176. On the processor, rav1d's and OpenH264's x86 assembly (SSE4 and AVX2, chosen at run time) is built in: nasm assembles it (tools/setup.sh installs it; OpenH264 leaves its assembly out without saying so when there's no nasm, and rav1d's `asm` feature fails the build). `keeps_up` on the 4K60 clips (`OLO_SAMPLES=/var/tmp/olo-4k OLO_ONLY=…`): AV1 32 → 85 pictures a second, H.264 45 → 53–98 (OpenH264 decodes on one thread, as fast as the core the scheduler gives it; its threads crash it), HEVC 108 → 140 (rust_h265, no assembly; the machine was busier for the first); the Viewer playing 4K60 AV1 on the processor 368% → 175% of a core. A frame keeps 8-bit video's samples as bytes (`av1::Planes`, words only deeper; every conversion runs over either through one macro): it had widened them to 16 bits and the queue counted each 4K picture 50 MB, one ahead, so 4K60 AV1 on the processor dropped 1,510 of 3,600 pictures in a minute, now 3 (its video thread 57% of a core → 17.5%). The worker keeps up to six pictures ahead within 80 MB (`QUEUE_BYTES`: six 4K pictures as planes; at 24 MB a 4K picture had two, 33 ms at 60 frames a second, and every hiccup of a decoder's dropped pictures, NVDEC's H.264 150 a minute), and with no sound to follow the clock waits for a late decoder up to 200 ms (`HOLD`: starting, a stall), so a picture shows late rather than the ones after it being passed over; one that can't keep up at all is caught up with by passing pictures over. How smoothly a video played is counted (`Video::playback`: pictures shown, dropped, already late when their turn came, and shown late, more than 25 ms after their time) and logged when the player goes ("video: 3600 pictures shown, 0 dropped, 0 late; decoded on Intel's GPU (VA-API)"); `make_4k60` makes longer clips with `OLO_SECONDS`. Audio decodes with symphonia plus `opus.rs` (opus-decoder, OpusHead parsing and pre-skip trim) for Ogg Opus. `audio::Player` speaks the PulseAudio protocol itself, and its client says who is playing as libpulse does (`application.process.id`, `.binary`, `.user`, `.host`, beside the app's name and icon): Fedora's uresourced follows the programs playing sound by their process, and crashed at every Olo login on the start-up sound's stream (a null process id). Picture editing (`edit.rs`): an `Editor` keeps a list of `Op`s (rotate, flip, crop, resize) with undo/redo and a saved mark, and a worker that loads the full picture once, applies new steps to its last result, sends `EditEvent::Shown` (downscaled for the screen) for `PreviewView::show_edited`, and writes PNG, JPEG (quality 92), WebP, BMP, TIFF or GIF atomically (`write`, through a hidden `.name.saving` file); `edit::editable` says which files it can write back. The Viewer's crop overlay (`crop.rs`: drag a frame, move it or its edges) sits where `ImageView::picture_bounds` says the picture is, `set_still` stopping pan and zoom while it is up. The Viewer's Image menu and File ▸ Save / Save As / Revert use it; Quick Look's footer has Rotate Left / Right (⌘L / ⌘R), which save at once. |
+| `crates/preview` | `olo-preview`: native previews of every file kind (text, images, PDF, audio, video, archives, office documents, fonts). Its decoding needs no toolkit (pictures are `Bitmap`s, premultiplied RGBA; token classes are `olo_theme::Syntax`, coloured by `Palette::syntax`)); its views (`PreviewView`, `rich::RichView`, `table::TableView`) are `kit`, on olo-kit, behind its `kit` feature (what the loader finds comes as messages, `kit::Msg`; a document is laid out as its `body` runs, for the width layout says, and draws only what `Painter::visible_bounds` shows; pictures let go leave the GPU's atlas by themselves). Either turns on `gpu`: pictures as planes for a window's GPU (`olo_yuv::YuvFrame`) and video decoded on GPUs. Source code is coloured by `olo-syntax` (`text.rs`: the one table of languages and the one highlighter StyledEdit and the palette have, so a file reads the same in each; "Source code" below): the file's language by `olo_syntax::detect`, its text parsed as it is (tabs and all: a Makefile's mean something) and coloured in one call on the loader's worker (`olo_syntax::colour`, given up when the preview is cancelled), each line's ranges then moved to where they are once its tabs are shown as four spaces; the first 20,000 lines of at most 4 MB (and only the 100,000 lines shown are made, one more to know there are more: a line for each of a 4 MB file's two million was 80 MB). An archive's unpacked size counts every entry, those past the 5,000 rows shown too, and a single compressed file that can't be unpacked to its end (cut short, damaged) can't be read rather than showing its size so far. A folder that fails partway through its list can't be read either, rather than showing its first entries as all of it, and a name in a folder's or an archive's list with a line break in it is drawn, and read by agents, on one line (`style::one_line`). Spreadsheets and CSV (`table.rs`, sheets shared as `Arc`s; a CSV field that isn't UTF-8 is shown with U+FFFD for its byte, and a read that fails partway fails the table rather than showing the rows before it as all of it; a cell, a column's name or a sheet's with a line break in it is drawn on one line, `style::one_line`, and a cell searched and sorted as it is): every column, scrolled sideways; the first row as the columns' names when it looks like a header (all text, with numbers or blanks below); number columns lined up on the right; a bar with Search (every word, in all columns or the one chosen beside it; Escape clears, then lets go) and how many rows show ("14 of 120 rows"); a header click sorts (again to reverse): numbers as numbers (a thousands comma, a currency sign or a percent allowed) before text, text naturally and without case ("file2" before "file10"), empty cells last, ties in the file's order. A sheet of more than 40,000 cells is searched and sorted on a worker (cancelled when asked again), the rows shown until then staying put and the bar saying "Searching…". Quick Look's own keys (Space, the arrows, F) stand aside while a field has the keyboard. Formatted documents (Markdown, and Word, OpenDocument and RTF text; PowerPoint presentations are drawn, "Presentations" under Viewer) are blocks (`doc::Block`) set as a page by `rich.rs`: Word, OpenDocument text and RTF are read by `olo-richtext` (`doc::rich`: headings, lists numbered as they count, quotations, neighbouring code lines as one block, tables as tables, a cell's paragraphs a space apart; empty paragraphs are spacing, left out, in a cell too), an OpenDocument presentation's text by `doc.rs`'s own zip and XML; Markdown is CommonMark with GitHub's tables (their alignment, and styled cells), task lists, strikethrough and alerts (`> [!NOTE]` and the rest, a bar and title in the alert's hue), typographer's quotes and dashes; raw HTML keeps its text (`<br>` breaks, `<img>` is an image, comments go); code blocks are coloured by their fence's language (`text::fenced`: `olo_syntax::by_name`, as the text preview colours a file); pictures beside the document are shown (local files only, never fetched; a remote one's alt text shows instead), resampled exactly to their device size. The page is at most 680 points wide, centred, body text 13 points on a 20-point line, headings 26 to 13 points with room above them (rules under the first two), lists with hanging indents (bullets drawn, numbers lined up on the right, tasks as `check_box_look`s), inline code on a tint with a small no-break space either side (a line doesn't break between "(" and code), and links in the link hue, underlined under the pointer; they open with `olo_xdg::open` (a relative one beside the document) and a `#heading` scrolls to it (GitHub's anchors). Blocks are laid out once for a width, scale, look and font generation: those in view first (at most 5 ms), the rest 3 ms a frame after, and a spinner shows over a part not laid out yet; only blocks in view are drawn. Agents read each block (`Heading`, `Paragraph`, `ListItem`, `Code`, `Table`, `Image`) and click its links (`Link`). Text and formatted documents' text is selected as anywhere in Olo (a drag; a word with a double-click, a line with a triple; ⇧ extends; an I-beam over it), drawn behind the text in the kit's selection (`style::selection_behind`, the text fields' too): the text preview's places are a line and a byte, hit by each line shaped as drawn (any characters, not only monospaced ASCII), a whole line's selection taking its line break; a document's are a block, one of its texts, a line and a byte (`WrappedLine::closest_index_for_position`, painted row by row from `position_for_index`, just behind each text so a code block's ground stays under it). `PreviewView::copy` gives what's selected (a document's partial selection: paragraphs apart, a list's items a line apart, a table's cells by tabs and its rows by lines; Select All: every block's own text, laid out yet or not), and `open_find` the kit's find bar (`widgets::find_bar`, Viewer's PDFs' too): a text's matches by line, a document's over what's laid out (found again as more is, "…" until it all is), each marked, the one shown selected and centred. With nothing selected or found the views do nothing more a frame (TODO.md in the rich view scrolling at 60 frames a second: 484 to 535 µs a frame before, 499 to 522 after; the text view's listeners cost about 25 µs a frame). Used by Tracker's Quick Look (`PreviewView::new(item, generation, false, cx)`, images capped at 3200 px; a PDF shows its first page as a picture, in the same `ImageView`, the card until it comes, the rest the Viewer's, and its arrows step through the folder as a picture's do: it had shown only its card, and Up and Down did nothing on it) and the Viewer (zoomable: full resolution up to the GPU texture limit, zoom and pan through its `ImageView`). Video (`video.rs`, H.264 in mp4 or Matroska, AV1 and VP9 in Matroska/WebM or mp4, HEVC in mp4 (`hvc1` and `hev1`: `media::mp4_hevc` walks the boxes to its `hvcC` and `colr`, which the mp4 crate skips) or Matroska (`V_MPEGH/ISO/HEVC`, the record in its CodecPrivate, its `Colour`), with `media.playable` set; the mp4 crate doesn't know AV1's `av01` sample entry, so `media::mp4_av1` walks the boxes to it for the track and its `av1C` sequence header, sent before each key frame): a worker demuxes and decodes (OpenH264, rav1d through `olo_images::av1::Decoder`, filmcraft-vp9 through `olo_images::vp9::Decoder`, or rust_h265 through `olo_images::hevc::Decoder`, whose pictures are `av1::Frame`s too: HEVC's from its decoder configuration record's parameter sets, on four threads in display order, its matrix and range the container's, else BT.709 from 720 lines and BT.601 under) up to six frames ahead, giving each picture the earliest outstanding presentation time (VP9's carry their sample's own, and times left behind by samples that showed nothing are dropped) (OpenH264 returns display order; it must be made with `Flush::NoFlush`, as the crate's default flush after every packet breaks B-frame reordering and every B-frame then fails), mp4 times shifted by the track's edit list; `Video::tick` shows frames against a clock that follows the sound's reported position when an `audio::Player` is playing it and runs alone otherwise (no sound server in tests, silent files). Seeks go to the key frame before the target (Matroska: scans back for one, further each time) and drop pictures before it, all but the one still showing at the target (a still screen in a screen recording is one picture, seconds long: seeking into it showed the next change; `seeks_into_a_long_picture`): the last before it is held (made) unless its sample's duration (an MP4's, a Matroska block's own) says it ended first, and queued at the target's time when the next starts after it; past the last picture's end, that one is decoded again (`Lead`). Holding every picture cost a 4K H.264 seek a sixth more (`seek_cost`: 386 ms against 329; with durations, 317); a paused seek still shows its frame. `OLO_SAMPLES=dir cargo test --release -p olo-preview video -- --ignored` checks seeking on test.mp4/mkv (one key frame) and gop.mp4/mkv (one a second), made with ffmpeg's testsrc2, plus av1.webm (svt-av1, Opus sound), vp9.webm (libvpx with `-auto-alt-ref 1 -lag-in-frames 25`, so hidden frames in superframes), av1.mp4 (`av1_in_mp4`: 4 s of testsrc2 through libsvtav1, a key frame a second), vp9.mp4 and vp9-10bit.webm (`vp9_plays`: profile 0 in mp4, profile 2 in WebM; every picture, posters, facts), hevc.mp4, hvc1.mp4, hevc.mkv and hevc-10bit.mp4 (`hevc_plays`: 1080p HEVC with B-frames as `hev1`, `hvc1` and Matroska, remuxed by `ffmpeg -c copy`, and JCT-VC's Main 10 WPP_D in an mp4; every picture, seeks, posters, facts) and bframes.mp4 (any x264-made H.264 High clip with B-frames; `b_frames` checks every picture comes out, in order); `keeps_up` needs av1-1080.mkv (1080p AV1), vp9-1080.webm (1080p VP9), gop.mp4 and av1.mp4 to decode at well over 30 frames a second (72 on the M2 Max, 195 now; VP9 120; av1.mp4 600; `OLO_ONLY=a,b` picks samples; the YUV to RGB fast path is fixed-point with tables, checked against the float path by `yuv_fast_path`). Drawn by the GPU from its planes (Ben, 2026-11-06: "the viewer app can't even play 4k video at 60fps smoothly"): a window's player asks for `Options::yuv`, and each SDR 4:2:0 picture comes as `Picture::Yuv`, an `olo_yuv::YuvFrame` made on the worker (luma packed, Cb and Cr interleaved; 10-bit samples in the high bits of 16; H.264's limited-range BT.601 as OpenH264's, the others' matrix and range as `olo_images::av1::Frame::yuv420` says), which the window paints with `Painter::paint_yuv`: the renderer keeps two pairs of textures a stream (R8/RG8, or R16/RG16 unorm, added to blade), uploads each new picture into the pair the frame before isn't reading, and the surface shader makes RGB with the picture's own matrix (`YuvFrame::rgb_matrix`). A 4K picture is 12 MB rather than 33 of RGBA, and nothing converts it on the CPU; HDR, wide-gamut and 4:2:2/4:4:4 pictures keep the RGBA path. Measured on 4K60 clips (`make_4k60`: 10 s of 3840 × 2160 through NVENC) on a headless 4K screen: H.264 29.6 frames a second before, 60.0 after; HEVC 24.4 to 59.8; AV1 52.2 to 60.0; the window's own work 18 to 25 ms a frame before (making the picture BGRA and a texture of it), 0.5 ms after. Decoded on NVIDIA's GPU where there is one (`olo_video::nvdec`: NVDEC's API through vendor/nvdec-sys's declarations, `libnvcuvid.so.1` and `libcuda.so.1` opened at run time, nothing linked; its parser takes the stream, HEVC as Annex B with its parameter sets before each key frame; each picture NV12 or P016, copied from the GPU into a `YuvFrame`; its colour from the stream's own H.273 numbers): H.264, HEVC (8- and 10-bit), VP9 and AV1, each asked of the GPU first (`cuvidGetDecoderCaps`). What decodes is chosen by `video::Device` (`Options::device`): `Default` follows Viewer ▸ View ▸ Decode With (`settings.video.decoder`: `auto`, `nvidia`, `intel`, `cpu`), `Automatic` is the built-in GPU where it decodes the video, else NVIDIA's (on battery too, unless `settings.video.nvidia_on_battery` is off: Ben, 2026-11-06), else the processor, or one named; a decoder that fails mid-stream hands over to the processor at the last key frame, the video playing on. `Video::decoding` says what is decoding ("NVIDIA's GPU (NVDEC)", "the processor"), `PreviewEvent::Decoding` when it changes, and `PreviewView::set_decode_with` starts the video again on another at the same place, playing or not (the Viewer's View ▸ Decode With). Measured on the 4K60 clips: all at 60 frames a second either way; the process's CPU HEVC 246% of a core on the processor to 41.6% on NVDEC, H.264 100% to 29%, AV1 368% to 26%. Every codec decodes on Intel's (or AMD's) GPU too (`olo_vaapi::decode`: VA-API through vendor/va-sys, libva opened at run time). Fedora's iHD (and Mesa) leave out H.264 and HEVC for their patents, and its Mesa compiles them out of Vulkan Video too (ANV shows AV1 and VP9 decoding only with `ANV_DEBUG=video-decode`); RPM Fusion's `intel-media-driver` (nonfree) has them all, in `/usr/lib64/dri-nonfree`, which libva reads before Fedora's folder, and Olo Doctor installs it (`intel_video`: an Intel GPU on Fedora without it; the fix adds RPM Fusion's free and nonfree repositories by their release packages, as rpmfusion.org says, `Step::InstallRepository`, then the driver through PackageKit). H.264 and HEVC go through cros-codecs' stateless decoders (vendor/cros-codecs: its parsers and what a decoder keeps between pictures, the decoded picture buffer, picture order, reference lists and marking, bumping; its own backends and encoders, which link libva and libgbm, gated off) driving a backend of ours (`decode/stateless.rs`: a picture in one of the session's surfaces, back in the free list when nothing holds its handle; `h264.rs` and `h265.rs` fill VA-API's picture, scaling list and slice parameters as ChromeOS's backend does, HEVC's slices a slice behind so the last says so). AV1 and VP9: cros-codecs' parsers read the OBUs and frames, and each picture's parameters are filled as FFmpeg's and ChromeOS's decoders fill them; references are eight slots of surfaces; AV1's film grain is applied by the driver into a display surface of its own; VP9's superframes and shown-again frames are decoded as libvpx does. A picture comes back by the driver's copy engine (`vaCopy`) into a linear surface in memory of ours (`USER_PTR`, the chroma right after the luma rows, as iHD lays it whatever offset it's given), then into planes: mapping the decoder's own (tiled) surface had the processor untile it, 7.5 ms a 4K picture, and `vaGetImage` 7 ms, so 4K60 dropped to 58; the video processor isn't a copy (it changed pictures). A GPU decoder's pictures are held, not copied out (`Decoder::hold`, `Nvdec::hold`; `OLO_VIDEO_HELD=0` copies, to compare): each decoder keeps up to 16 pieces of page-aligned memory (VA-API's linear surfaces, NVDEC's buffers), copies a picture into one nothing holds, and hands it on as it is (`Picture::held`: its planes' offsets and row pitch), as an `olo_yuv::YuvMemory` on the `YuvFrame`; the renderer imports that memory as a Vulkan buffer (blade's `import_host_buffer`, VK_EXT_external_memory_host) and copies it into the stream's textures on the GPU, letting both go once the GPU is past that frame (a picture it can't import is staged as before, at its pitch). NVDEC's memory is registered with its CUDA context (`cuMemHostRegister`: its copy goes by DMA, not through the processor as into pageable memory), the context shared with that memory and destroyed when the last of it goes (`Cuda`), and made with blocking sync (waiting for a copy, the thread sleeps rather than spins). 4K60 AV1, the Viewer's share of a core, copied → held: Intel's GPU 21.9% → 7.1%, NVIDIA's 30.3% → 21.9%, pinned 13.8%, blocking 7.0% (its video thread 19.9% → 1.1%; 4K60 VP9 7.0%; nothing dropped). `crates/video/tests/reference.rs` decodes reference streams on every device here, each picture against the reference decoder's MD5 (libvpx's VP9 profile 2 and 1080p in tiles, libaom's AV1 10-bit, the HEVC conformance suite's Main 10 in wavefronts; NVDEC takes VP9 only from 128 × 128, said before trying); cros-codecs' per-picture HEVC reference-set warnings are debug notes (ordinary streams do it). `crates/vaapi/tests/decode.rs` checks every picture's MD5 against the reference decoder's (cros-codecs' AV1, VP9, H.264 and HEVC streams: B-frames, H.264 High, HEVC films, VP9's shown-again frames, a reset; a codec no GPU here decodes is said and passed: `LIBVA_DRIVERS_PATH=DIR` points the test alone at RPM Fusion's driver unpacked there). `Automatic` takes the built-in GPU where it decodes the video, else NVIDIA's (on battery too); `Video::decoders` says which GPUs could (the Viewer's menu enables those). 4K60 on the ThinkPad's Intel GPU (Panther Lake, RPM Fusion's iHD 26.3.5), the process's share of a core: H.264 25% (NVDEC 29%, the processor 100%), HEVC 21% (41.6%, 246%), AV1 22% (26%, 368%); a minute of each, with six ahead and the clock waiting for the first picture, played every picture but one (H.264 3600 of 3600, HEVC 3599, AV1 3600, none late; NVDEC's H.264 5 dropped, all at the switch to it), where at two ahead NVDEC had dropped 155, 68 and 176. On the processor, rav1d's and OpenH264's x86 assembly (SSE4 and AVX2, chosen at run time) is built in: nasm assembles it (tools/setup.sh installs it; OpenH264 leaves its assembly out without saying so when there's no nasm, and rav1d's `asm` feature fails the build). `keeps_up` on the 4K60 clips (`OLO_SAMPLES=/var/tmp/olo-4k OLO_ONLY=…`): AV1 32 → 85 pictures a second, H.264 45 → 53–98 (OpenH264 decodes on one thread, as fast as the core the scheduler gives it; its threads crash it), HEVC 108 → 140 (rust_h265, no assembly; the machine was busier for the first); the Viewer playing 4K60 AV1 on the processor 368% → 175% of a core. A frame keeps 8-bit video's samples as bytes (`av1::Planes`, words only deeper; every conversion runs over either through one macro): it had widened them to 16 bits and the queue counted each 4K picture 50 MB, one ahead, so 4K60 AV1 on the processor dropped 1,510 of 3,600 pictures in a minute, now 3 (its video thread 57% of a core → 17.5%). The worker keeps up to six pictures ahead within 80 MB (`QUEUE_BYTES`: six 4K pictures as planes; at 24 MB a 4K picture had two, 33 ms at 60 frames a second, and every hiccup of a decoder's dropped pictures, NVDEC's H.264 150 a minute), and with no sound to follow the clock waits for a late decoder up to 200 ms (`HOLD`: starting, a stall), so a picture shows late rather than the ones after it being passed over; one that can't keep up at all is caught up with by passing pictures over. How smoothly a video played is counted (`Video::playback`: pictures shown, dropped, already late when their turn came, and shown late, more than 25 ms after their time) and logged when the player goes ("video: 3600 pictures shown, 0 dropped, 0 late; decoded on Intel's GPU (VA-API)"); `make_4k60` makes longer clips with `OLO_SECONDS`. Every reader of a file's `Input` (`Input::file`) is of the file its first open found, which it holds: a film's header, the probes after it, its pictures and its sound read that file, even if another file takes its name meanwhile. A preview plays the file its facts and poster were read from (`Media::source`: `Input::held`, on the entry `load::open_held_regular_file` opened), as it starts and when `set_decode_with` starts it again. Audio decodes with symphonia plus `opus.rs` (opus-decoder, OpusHead parsing and pre-skip trim) for Ogg Opus. `audio::Player` speaks the PulseAudio protocol itself, and its client says who is playing as libpulse does (`application.process.id`, `.binary`, `.user`, `.host`, beside the app's name and icon): Fedora's uresourced follows the programs playing sound by their process, and crashed at every Olo login on the start-up sound's stream (a null process id). Picture editing (`edit.rs`): an `Editor` keeps a list of `Op`s (rotate, flip, crop, resize) with undo/redo and a saved mark, and a worker that loads the full picture once, applies new steps to its last result, sends `EditEvent::Shown` (downscaled for the screen) for `PreviewView::show_edited`, and writes PNG, JPEG (quality 92), WebP, BMP, TIFF or GIF atomically (`write`, through `publish_bytes`: a draft of its own beside the picture, `.olo-<random>.saving` made with `O_EXCL` through its folder held open, put in the picture's place with the picture's mode); `edit::editable` says which files it can write back. The Viewer's crop overlay (`crop.rs`: drag a frame, move it or its edges) sits where `ImageView::picture_bounds` says the picture is, `set_still` stopping pan and zoom while it is up. The Viewer's Image menu and File ▸ Save / Save As / Revert use it; Quick Look's footer has Rotate Left / Right (⌘L / ⌘R), which save at once. |
 | `crates/fakesound` | `olo-fakesound`: a sound server for tests (enough of the PulseAudio protocol for Olo's players, the sound panel and the AirPods service; it plays nothing and says what it hears: HACKING, "To test sound"). A package of its own with only what it uses (`pulseaudio`, `olo-crash`, `olo-sync`): as a binary of olo-preview it was built again, to the same bytes, for every change to anything olo-preview depends on. |
 | `crates/dnf-fake` | `olo-dnf-fake` (`dnf-fake`): a stand-in PackageKit for tests, OS Updates' updates and repositories on a bus of the test's own ("OS Updates", Testing). A package of its own for the same reason as olo-fakesound (it was olo-system's, which it doesn't use); its test drives olo-system's own client of it. |
 | `crates/pacman` | `olo-pacman`: Arch's packages read natively for OS Updates ("OS Updates on Arch"): pacman.conf and what it includes, the local database, a repository's list (tar, gzip's or zstd's), `vercmp` as pacman's, the updates as `pacman -Qu` finds them, the lists fetched into Olo's own copy (`refresh`), pacman's log as transactions (`history`), changes made through libalpm, opened with `dlopen` (`alpm`), Arch's security tracker read and matched (`security`), packaging histories from Arch's GitLab and CachyOS's GitHub (`changes`), and what follows an update (`care`: Arch's news, `.pacnew` files, orphans, the cache, services on replaced libraries). Nothing links libalpm: releases are built on Fedora. |
@@ -2057,6 +2082,126 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   so Close All still closes during an upgrade. Agents send
   `{"type":"close_all","ids":[…]}` over app_server's socket as Deskbar
   does.
+* **Log Out, Restart and Shut Down ask every program first** (#162;
+  `olo_interface::on_session_ending`, Olo's Wayland protocol
+  `olo-session-end-v1` in `crates/interface/protocols`, app_server's
+  `session_end.rs`). Deskbar sends `Request::EndSession { why, dry_run }`
+  (`why`: `log_out`, `restart`, `shut_down`), and app_server asks the
+  programs one at a time: Olo's programs with no window first (they
+  agree at once), then Olo's programs with windows, the front one
+  first, then other programs with windows, the front one first. An Olo
+  program gets `ending(serial, why)` on its manager and answers
+  `asking` (it shows the person a question), `agreed` or `refused`. A
+  program from outside Olo gets `xdg_toplevel.close` for each window and
+  agrees when its last window has gone; one that opens a window again
+  on the same connection is asked again at the line's end, as is an
+  Olo program that binds a new manager after letting go of its last one
+  while it waits in line. A program that binds its first manager while
+  it waits in line is asked on it when its turn comes, as Olo's
+  programs are, and its windows stay open. After its
+  third turn in one act app_server no longer closes its windows: it
+  waits for it, as for a program that doesn't answer, and the notice
+  offers Quit once the wait is over. The kit's handler runs on the
+  app's looper; without one, the program agrees at once. An `ending`
+  that comes before the app listens (a program started during the
+  act, its turn come as it connected) is kept and given to it once it
+  does. Agreeing closes nothing: Save All saves and leaves every window
+  open, and a Don’t Save is remembered at the revision it was said at,
+  for that revision alone: a window that starts a send or a save after
+  it is asked about again. Before an app agrees, each of its windows
+  confirms it is still where its count found it, with no work under
+  way (`save_all::ToWindow::Watch`, `Act::watching`); one that isn't is
+  counted again. A window opened while the app is asked joins the act
+  (`Act::opened`), and one opened after it agreed withdraws the
+  agreement, as does a save, copy or export started after it, a video's
+  export too (each window looks as its work starts or it changes, drawn
+  or not), and a Save All row of a Quit or Close All. When the session's
+  act takes over from a Quit or Close All while a row is being written,
+  Viewer counts that window once the write ends. Mail holds its agreement while a reply or a message is still
+  being sent or filed, counts again if a composer opens meanwhile,
+  withdraws an agreement it gave when a reply is approved after it
+  (`Act::withdraw`), and refuses if a reply fails, also while it is
+  still asking, and when a reply fails after Mail withdrew its
+  agreement (for a reply or a composer) and before it is asked again.
+  A program
+  that starts during the act joins the line and is asked before the
+  session ends. When the line is done, each program that agreed gets
+  the same `ending` again, and agrees at once if nothing changed since.
+  A program that agreed and then changed sends `withdrew`, forgets its
+  Don’t Save answers and is asked again right after the program being
+  asked; the session never ends while one has withdrawn. A save that fails refuses at once, and
+  the app's failure report stays up until it is read. A `refused`, the
+  notice's Cancel (`Request::CancelEndSession`) or a program that stops
+  while it is being asked (a crash, a reload, or destroying the manager
+  it was asked on, whatever other manager it holds) sends `cancelled` to every
+  program, and nothing closes. Cancel names its act
+  (`Request::CancelEndSession { serial }`), so a late Cancel or a late
+  answer from logind never stops a later act. Once every program agrees, a log out sends
+  `ended` to each (the kit then quits with its compositor rather than
+  start again to reconnect: `olo_interface::session_ended`) and
+  app_server exits; for a restart or a shut down app_server tells
+  Deskbar (`SessionEndState::Agreed`), which asks logind once for the
+  act, however often it hears Agreed, and cancels the act if logind
+  refuses. Deskbar remembers an act logind answered until app_server
+  tells it anything else of it, so an `Agreed` heard again meanwhile
+  asks nothing and sends the cancel again, in case the first was lost. With no Deskbar following the act (no connection of
+  Olo's Deskbar subscribed to `EventKind::SessionEnding`), app_server
+  asks logind itself on the computer's own session, as the power
+  button did before the act, and cancels the act if logind refuses; a
+  Deskbar that subscribes meanwhile is not told `Agreed`, which would
+  have it ask logind a second time. In a dry run or
+  off the seat it cancels a Restart or Shut Down rather than stay agreed
+  with nobody to ask logind. Deskbar follows the act
+  (`EventKind::SessionEnding`, sent only to clients that ask for it by
+  name; a subscriber that asks while an act is under way is told where
+  it is) and shows one notice from the moment a program asks the
+  person something: “Waiting for your answer in StyledEdit. Mail is
+  next.” with Cancel Log Out (or Cancel Restart, Cancel Shut Down). It
+  has no close box (`x-olo-no-close`, below), and shows ahead of every
+  other banner, however many notes with no close box are up. A
+  program that has not
+  answered 10 seconds after its `ending` is named as not answering, and
+  the notice gains Quit, one above the other with its Cancel
+  (`x-olo-answers`, below). Cancel stands by the edge the banners keep,
+  so it stays where it was as Quit comes and goes. Quit asks for
+  `Request::EndUnanswering { serial, turn }`, which app_server takes
+  only for that act and that turn (each turn has a number of its own,
+  `Waiting::turn`), once the turn has run out, so a Quit pressed late
+  never ends another program of the same app. It ends that process
+  through a pidfd it opened when the turn began (the same user's
+  process, so a reused PID is never signalled): SIGTERM, then SIGKILL
+  3 seconds later, then the next program. A program app_server started
+  itself on a private socket (the lock screen, the screen saver) is
+  never offered Quit (`Waiting::quit` false), and app_server never
+  signals itself. The session's notice shows whatever Do Not Disturb,
+  banners off or a quiet screen share say, with no sound, and is never
+  kept in the history; the notifications service grants that only to a
+  note shaped as the notice whose sender the bus says is the Deskbar
+  installed beside it (its user, and its process held by a pidfd),
+  never to a hint any program can set. The service keeps the answer
+  while the sender stays on the bus. When the bus can't answer, or this
+  computer can't read the sender's process for a moment (no file could
+  be opened), it asks again at that sender's next such note, and a
+  banner that becomes Deskbar's notice in place moves ahead of the
+  others, as a new one does. A test ends the wait with
+  `Request::EndSessionWaitOver`, never with a clock.
+  An app_server from before `EndSession` refuses it as a bad request,
+  and Deskbar then does what it did before (`Request::Quit`, or asks
+  logind itself). The power button's Log Out, Restart and Shut Down
+  (asking first and not asking) take the same road; Immediately and
+  Ctrl+Alt+Backspace end at once.
+* **Restart, Shut Down and Sleep only on the computer's own session.**
+  Deskbar asks logind to restart, shut down or sleep only where
+  `PowerStatus::seat` is set (app_server's `Backend::IS_SESSION`: the
+  udev backend) and it is not on an agent's screen, whatever asked for
+  it: its menu, the power button or an agent. On a test desktop or an
+  agent's screen its menu has no Restart, Shut Down or Sleep (Log Out stays),
+  and app_server refuses `EndSession` for them unless `dry_run` is set.
+  For pictures and tests of Restart and Shut Down, start Deskbar with
+  `OLO_DESKBAR_POWER_DRY_RUN=1`: its menu offers all three, every program is
+  asked as usual (`dry_run: true`), and once every program agrees
+  Deskbar logs what it would do, asks logind for nothing and cancels the
+  act.
 * **Windows raised as one act** (`olo_kit::RaiseGroup`, from
   `olo_interface`; Olo's own Wayland protocol `olo-raise-group-v1`, in
   `crates/interface/protocols`): Tracker, asked to show files in several
@@ -5386,7 +5531,11 @@ it.
   its `ColumnHeader`s and a `Row` each, by name. A button in a cell is
   held to it with `Button::max_width(w)`: a label longer than its room
   is cut with "…" and said whole in its tip and to agents (an app's own
-  words are sized to fit instead). Words beside a row of buttons are
+  words are sized to fit instead). With `.cut_before_last_word()` the
+  cut keeps the label's last word after the "…" (“Activity Mon…
+  beenden”), where it has a space and that word takes at most half the
+  room (`style::fit_last_word_with`), for a label whose last word says
+  what it does. Words beside a row of buttons are
   dropped to their labels' line by `Button::words_drop(text_system,
   scale, size, font)`: the label's baseline below a button's top
   (`Button::label_line(scale)`, centred as it is drawn) less the
@@ -5954,8 +6103,13 @@ it.
   bounds, Corner::BottomLeft, ..)`).
 - `olo_kit::on_upgrade_due(f)` and `olo_kit::upgrade_waits_while(
   busy)`: a server finishes what is under way before it becomes its new
-  version (Token Manager's drain); `busy` is asked four times a second
-  while an upgrade is due. `olo_kit::on_upgrade_failed(f)` lets an app
+  version (Token Manager's drain). While an upgrade is due, `busy` is
+  asked at once, then after 250 ms and twice as long each time, every
+  8 s at most, for as long as it says yes; an app whose work may have
+  ended (a copy done, a share stopped) calls
+  `olo_kit::upgrade_may_be_free()` to have it asked again at once, as
+  the kit does when the compositor goes.
+  `olo_kit::on_upgrade_failed(f)` lets an app
   resume work after a failed binary replacement without registering
   `on_upgrade_check`. Use `olo_kit::compositor_lost()` to release
   waits for window input while still letting disk work finish.
@@ -11711,7 +11865,10 @@ lint at a time).
   an empty value. Otherwise, if `security.passwords.ssh_agent` is on,
   it sets the socket for this display's Olo Passwords or
   `~/.1password/agent.sock` for 1Password. With the box cleared it sets
-  nothing. Changing managers leaves the current session's socket alone.
+  nothing, and settings it can't read (larger than 1 MiB, a pipe, a
+  link to nothing, in a folder that is one, not the person's to read,
+  not JSON) set nothing either. Changing managers leaves
+  the current session's socket alone.
 * Touch ID (`touchid.rs`, Security ▸ Sign In's box) lists, enrols
   (`fingerprint::enroll`, with a StatusBar per touch, cancellable) and
   removes fingers through fprintd.
@@ -13501,10 +13658,12 @@ which goes nowhere). Down, a calloop timer runs for the first hold and
 is set again for each next (`due`), so a hold is done as it's reached,
 still held (3 s asks, and held on, 10 s shuts down); up before the
 first, the press's action; a hold reached makes the let go no press.
-Nothing polls: no timer while it's up. Restart and Shut Down are
-logind's, as Deskbar's menu (every program asked to end, services
-stopped in order); asking first is Deskbar's own Restart or Shut Down
-alert (`Event::PowerButton { action, done }`, sent only to clients that
+Nothing polls: no timer while it's up. Log Out, Restart and Shut Down
+ask every program first, as Deskbar's menu does ("Log Out, Restart and
+Shut Down ask every program first"), also on a locked screen, where a
+program's question waits behind the lock; then Restart and Shut Down
+are logind's (services stopped in order); asking first is Deskbar's own
+Restart or Shut Down alert (`Event::PowerButton { action, done }`, sent only to clients that
 ask for `EventKind::PowerButton` by name, so older ones never meet it;
 not while the screen is locked, nothing there to answer it);
 immediately is Olo's helper, `olo-power-now@reboot|poweroff.service`
@@ -19478,9 +19637,14 @@ Screens' Export Video uses too).
   destination is split into folder and name at its last `/` as spelled,
   not as `Path` tidies it: one ending in `/`, `/.` or `..`, or empty,
   names no file and is refused (EISDIR) before anything is made, so
-  `--to Trip.mp4/` never replaces Trip.mp4. A 3 s
-  1280 × 800 recording cut, cropped and made 320 wide: 2.6 s, most of it
-  NVENC waking.
+  `--to Trip.mp4/` never replaces Trip.mp4. The recording is opened
+  once (`O_NONBLOCK`, a regular file or refused) and every pass reads
+  it through that descriptor, so another file renamed over it
+  meanwhile gives the export none of its pictures, sound or marks. A
+  cancel that comes once the making is done (the last picture told,
+  the file syncing, a GIF's last step) still puts nothing in place. A
+  3 s 1280 × 800 recording cut, cropped and made 320 wide: 2.6 s, most
+  of it NVENC waking.
 - **Trimming** (`olo_video::trim`; the Viewer's Edit ▸ Trim…, ⌘T;
   `olo-screenshot --trim VIDEO --start S --end E [--to PATH]`): nothing
   encoded again. The pictures are copied from the key frame at or
@@ -19814,7 +19978,22 @@ Screens' Export Video uses too).
   that very file there (its own entry, not a link: its receipt then, and
   its actions); else it carries no receipt and is shown only
   (`x-olo-shown-only`: no actions, its picture not dragged out as a
-  file, nor dragged as one in its place). What a note says (its size, its picture, a GIF or not
+  file, nor dragged as one in its place). A note sent with
+  `x-olo-no-close` and `transient` (`Note::no_close`: the session's
+  notice while Log Out waits) has no close box, no Pin or Snooze, and
+  Clear All, an agent's `Dismiss`, `PutAway` and a click on its words leave it;
+  its sender takes it down, and it goes when its sender leaves the bus,
+  also while it waits out its app's `PutAway` hold, and when its
+  sender left the bus before the note was read (`Service::notify_from`
+  asks the bus about a sender at each of its notes until the bus says
+  it is there, and tells the UI of a note under the same lock as of its
+  sender's leaving). A note whose sender the bus can't say is there
+  (the bus didn't answer, or the connection the service asks on broke,
+  which it then opens again at the next asking) gets a close box, but
+  for Deskbar's notice, whose sender the bus has named. The service
+  takes its bus name only once it follows its senders' leaving
+  (`follow_senders`). If it can't follow them, it isn't served, and its
+  start tries again every 30 s. So nothing can leave one up for good. Without `transient` the hint is ignored. What a note says (its size, its picture, a GIF or not
   by its bytes) is read from the file opened once, without waiting and
   never through a link (`saved::prepare`): a pipe given its name holds
   nothing up, and a probe that fails sends the plain note. Not on an
@@ -20880,7 +21059,14 @@ offer).
   New files Save All made are said in one notice from `olo-viewer`
   whose Show in Tracker runs `--show-saved=RECEIPT` (the kit's
   `save_all::receipt`), showing only files Viewer wrote that are still
-  as written. Tests: `save_all::tests_seam`.
+  as written. A run that ends after Log Out took over from its Quit or
+  Close All still says the files it made (`save_all::Do::NewFiles`),
+  each with what it was as written, whatever act is on by then. A
+  question whose handle reaches the act only after that is stopped as it
+  arrives (`Act::asked`), so its run ends the same way. Each identity is
+  kept by the turn of the question that wrote it, and dropped as that
+  question closes without a notice. Tests:
+  `save_all::tests_seam`.
 - Everything but PDF is `olo_preview::kit::PreviewView` (olo-preview's
   `kit` feature): pictures in the kit's `ImageView` (zoom ⌘= ⌘- ⌘0 ⌘9,
   pan), formatted documents in `RichView`, sheets in `TableView`, and
@@ -21907,7 +22093,11 @@ window the person closes or saves while the report is up says its
 alert then, as above.
 
 A run that made new files sends a notice naming them
-(`save_folder::note`) with Show in Tracker. Its receipt, 64 hex digits
+(`save_folder::note`) with Show in Tracker, also when Log Out took
+over from its Quit or Close All before it ended (`HaltedRun`: what it
+wrote is kept until its question ends, also while the hub has no handle
+to it yet, and a late handle stops the question as it arrives). Its
+receipt, 64 hex digits
 naming a file in `$XDG_STATE_HOME/olo/styled-edit/saved` (the newest
 200 kept, the folder and each receipt the account's alone), lists each
 folder with each file in it and what it is (`files::Identity`). A click
@@ -29693,7 +29883,9 @@ id)`: the file's receipt as its sender wrote it, `dev-ino-born`; the
 service takes the file, and the picture as that file, only if what's
 there now is a file of its own, never a link, and that one), `x-olo-shown-only`
 (`.shown_only()`: its picture shown, never dragged out or offered as a
-file: one whose sender can't vouch for its file), `x-olo-apart`, `x-olo-length`
+file: one whose sender can't vouch for its file), `x-olo-apart`,
+`x-olo-answers` (`.answers()`: its actions are its answer, each a
+button), `x-olo-length`
 (`u`), `x-olo-style`, `x-olo-size`,
 `x-olo-source` for where in the app it came from, `x-olo-type`), so any
 program can send them (`notify-send -h string:x-olo-accent:#e5534b …`)
@@ -30094,7 +30286,18 @@ or fitted whole), kept, and the windows drawn again as each comes.
   the rest at its end, as a BAlert's leftmost with `B_OFFSET_SPACING`,
   but only with at least the first of the rest beside it: alone it
   would sit where the one a person reaches for goes, so then it's in
-  the menu alone. In every menu of a note it comes last, a separator
+  the menu alone. A note whose actions are its answer (`x-olo-answers`:
+  the session's notice as it ends) keeps them all at the ordinary size.
+  Where they don't fit side by side, up to three stand one above
+  another, each the card's width, a tight gap between them, and the
+  row's last goes by the edge the banners keep: the bottom, or the top
+  while Deskbar stands in the screen's lower right. Its Cancel then
+  stays where it was as a Quit before it comes and goes, and a label
+  too long for the card is cut short and said whole in its tip,
+  keeping its last word where that takes at most half the room
+  (“Activity Mon… beenden”: `Button::cut_before_last_word`). A line
+  break in an action's label is read as a space. In
+  every menu of a note it comes last, a separator
   before it, as Tracker's Move to Trash (Open, its actions | Pin,
   Snooze | Delete); a note whose app has gone keeps Open in its menu
   when it says what shows it. (Before, a label wider than its share
@@ -34021,23 +34224,67 @@ close came from, app_server's `asked to close a window` and `close box
 clicked` the window and who), dependencies only their warnings.
 
 Logs an app writes beside the journal are read too: File ▸ Agent Screen
-Logs lists the Agent Screens' (`$XDG_RUNTIME_DIR/olo-screens/logs`, a
-folder of their own so that Deskbar, following the screens listed
-beside it, doesn't wake for each line: a
-screen's own `NAME.log` and each program run there, `NAME-PROGRAM.log`,
-the latest written first), File ▸ Open Log File… (⌘O) any other, and
+Logs lists the Agent Screens' latest logs in
+`$XDG_RUNTIME_DIR/olo-screens/logs` (a folder of their own so that
+Deskbar, following the screens listed beside it, doesn't wake for each
+line: each session writes `NAME.log`, its recorder writes
+`recorders/NAME.log`, and programs started with `run` write
+`programs/NAME/PROGRAM.log`; older flat logs still appear, the latest
+written first), File ▸ Open Log File… (⌘O) any other, and
 `olo-logs FILE` (or Tracker's Open With) opens one; File ▸ Journal goes
 back. The window then shows that file, titled by it, with the same
-search, filters and live tail (`reader::run_file`: read whole, then
-followed as it grows, from the start again if it is cut short, as a
-screen started again under its name does). Its lines are parsed as the
+search, filters and live tail (`reader::run_file`: only a regular
+file, opened without waiting, so a FIFO is refused rather than holding
+the reader; read whole, then followed as it grows, from the start again
+if it is cut short, as a screen started again under its name does, or
+written again in place, to any length (the last 64 bytes read, read
+again after each read, the one that finds nothing more too, aren't
+what they were; a rewrite that leaves those 64 bytes as they were is
+missed, and a file written again on every read is read from its start
+once a look), its last line first if it wasn't ended, or when
+another file is renamed into its place, the old one read to its end
+first, its last line too; a new text's first line never goes on with
+an old one's. Read once, its last line comes though no line break
+ends it, and a line not ended is given in pieces of 1 MiB at most, so
+what is kept of it stays bounded; the rest of that line, up to its
+line break, never goes on with a piece, though it starts with a space,
+and a line after the break still may. A name that comes to hold what
+can't be read, a FIFO or a link that can't be followed, ends it once
+the old file is read to its end and its lines are given, as a read
+that fails does (`--print` then exits 1). A name that
+is gone, or a link that names nothing for now, as logrotate leaves
+`app.log -> current` between moving the file away and making it
+again, is followed on: the old file is read on until a file is there
+again). Its lines are parsed as the
 journal's (`model::file_line`: tracing's time and level, Chromium's
 prefix, GLib's words, a panic as an error, indented lines going on with
-the one before); those without a time of their own take the file's.
+the one before); those without a time of their own take the file's,
+and their program is the file's name, on one line.
 Changing what is read restarts the reader with a new generation
 (`Logs::start`): the old one stops, what it already sent is dropped, and
 the list's kept cells (keyed by line) are keyed by the generation too.
-`olo-logs --print --file LOG` prints one for agents.
+`olo-logs --print --file LOG` prints one for agents. With `--follow`,
+the newest line goes out at a look that finds nothing more, and a line
+that goes on with one already out (a log's last line, ended only when
+it is replaced; a process's frame after another's line, as `Printer`
+keeps each process's last line) is written after it on a line of its
+own, in `--json` with that line's time, program, pid and level, unless
+it has a word the query leaves out (`-word`). A continuation that
+lets through a line only its words kept back writes that line whole
+then, after the lines written since, though the continuation takes
+it past 1 MiB. Such a line is kept up to 1 MiB, and let go of past
+that or once a word the query leaves out comes; those kept back hold
+16 MiB at most all told, the longest let go of first. Each
+continuation is looked through alone, with as much of the line's end
+as a word could start in, and a line written keeps only its time,
+program, pid and level. Process 0's last line is kept apart from the
+4097 other processes' that the journal's builder keeps. In the
+window, more text for a line judges its row by the search again (its
+words looked for in the whole line the first time it grows under the
+search, then only in what came since, kept for each process's growing
+line, up to 4097 processes): it comes in or goes, with the counts, the
+selection stays on its lines, and the line under the list is the one
+row still selected, if one is.
 
 - journal.rs: systemd's journal file format (JOURNAL_FILE_FORMAT.md): the
   header, entries through the chain of entry arrays, fields in data
@@ -39142,7 +39389,13 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   (`TOO_BIG`, the reply's size looked at before its value is copied out
   of it: a bound on what's kept, not on what the bus takes in, which has
   the whole reply by then; the file is read instead); `lookup` takes any
-  size, as `store` does. Olo's keyring, locked, is asked to open once,
+  size, as `store` does. Of copies in several collections, `lookup`
+  takes the one `store` keeps (the default collection, else the login
+  keyring), then one in another collection on disk, then the session
+  collection's, an unlocked one before a locked one in each: it took
+  the keyring's first unlocked one, which could be an older copy in the
+  session collection, so a GitHub token saved again went unread. Olo's
+  keyring, locked, is asked to open once,
   before anything is asked of it, as Passwords asks (a question put to it
   locked brought its own prompt, and Not Now there then this one's: the
   prompt twice); `secrets::locked` believes `olo-secrets.json` only while
@@ -39947,6 +40200,48 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     change. The quota readers in `armada-core/src/quota.rs` decide
     whether to pause, stop or check a reading. They start no program
     and send no messages.
+  - A mode preview checks that the program can change hands
+    (`program_fit` in `quota/check.rs`): it is on the host, and an
+    Antigravity reports 1.5.30 or later. A refused preview answers
+    `mode_refused ` and the cause as JSON in `error_code`
+    (`ModeCause` in `armada-proto`: `version`, `older` with both
+    versions, `missing`, `token_manager`, `busy`, and `other` for a
+    cause a later daemon adds). The app words the cause in the
+    person's language and `oa provider mode` prints the daemon's
+    sentence. A client from before the code shows its general refusal.
+  - The mode worker checks again after Confirm. A change that fails
+    before its intent is saved changed nothing, so the daemon keeps
+    the cause and the time in memory and sends them as the optional
+    `mode_failure` of the program's row. Providers shows it under the
+    table, the account page shows it on a wrapped line of its own
+    under its heading, `oa provider list` prints it, and Activity has
+    the same sentence. The sentence is in the warning's ink and its
+    time in the secondary ink. An account page is tall or short by
+    one answer, `account_page_tall_from`: the sum of what its tall
+    form draws under the programs' table, from the kit's metrics, with
+    the wrapped line where there is one, a list of one whole row and
+    the chosen account's summary whether or not one is chosen. The
+    Providers tab draws the table or the Program menu by the same
+    answer, and adds the section's skills and quota rows only where
+    the page has their height over that sum. The short form (as in
+    the least window) has no room for that line.
+    Its heading reads “Mode unchanged” with the cause alone beside
+    it, cut to one line, where the program's row in the table reads
+    the same (`reads_mode_unchanged`), and its list keeps the page's
+    whole height. The account page's heading, Details and the tab's
+    fault keep to the page's own fault and never say the failed
+    change in its place, so a short page with a fault of its own
+    leaves the failed change out until it has the room. It is
+    no sign-in fault (`FaultKind::ModeUnchanged`): a row with nothing
+    else wrong takes the warning mark and reads “Mode unchanged”,
+    and a row with another fault keeps that fault's mark and word,
+    with its sentence first under the table and the change's second.
+    A program is counted once on the tab. The next mode preview for
+    that program, a change that succeeds, Token Manager's own switch
+    (`ProviderSetPoolEnabled`) when it succeeds and a daemon restart
+    clear it. A preview that clears one sends `ProvidersUpdated`,
+    since nobody may confirm it. `Reason`, `Phase` and the revision are
+    unchanged, and an older reader ignores the field.
   - After other writers exit and the host grants the managed writer
     lease, the preparation worker checks the launch flags and updates
     that account's settings. It never follows a settings path from a
@@ -40011,7 +40306,18 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     an enabled model bucket. Its own limit screen can confirm zero.
     A status report can request a recheck. It cannot trigger or prevent
     a pause or stop. Use its percentage for display only when the window
-    has no independent reading.
+    has no independent reading. The status helper (`olo-armadad hook
+    quota-v1`) sends its report only to the daemon its run is under
+    (`status::daemon`). It cannot read the daemon's `/proc/PID/exe`,
+    since `olo-armadad` is undumpable, so it checks that the socket's
+    listener (`SO_PEERPIDFD`) is above it: it follows each parent in
+    `/proc/PID/stat` up to the listener, holding each process by a
+    pidfd. The check does not look at the listener's program. The
+    daemon checks the helper on its own side (`Binding::accepts`). The
+    helper needs a `/proc` of its own pid namespace: where
+    `/proc/self` is not its own pid (a nested namespace that kept the
+    outer mount), it takes no listener for the daemon and sends
+    nothing.
   - For each bucket and window the row retains the last sample per
     source and whether a recheck was requested. A sample records the
     percentage left before display rounding, its source, observation
@@ -40043,9 +40349,24 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     `remaining_fraction` and, if given, a future timestamp in
     `reset_time`. The 1.5.28 notes explain why a missing count cannot
     establish zero. The reader accepts consumer sign-ins on 1.5.30
-    and later. On the worker, scan the installed file (at most 512 MiB)
-    in 64 KiB chunks for a single NUL-delimited `LINUX` marker followed
-    by a three-part version line. Keep the file open through launch.
+    and later. The worker asks the installed program for its version
+    (`quota/installed.rs`). It opens the file, checks that it is a
+    regular file and runs it through that descriptor as
+    `agy --version`. The child keeps the descriptor and execs
+    `/proc/self/fd/N`: `olo-armadad` is undumpable, so no child can
+    open `/proc/DAEMON/fd/N`. The usage check runs the same held file
+    on its terminal the same way (`Installed::spawn`, which calls
+    `SpawnedPty::spawn_held`): the child keeps a duplicate of that one
+    descriptor across its exec and nothing else of the daemon's. The
+    `--version` run has a cleared environment, no
+    input, a new empty 0700 home under the daemon's `reads` folder
+    (removed after), 64 bytes of answer and a 10-second hang guard. A
+    cancel ends its process group. Only exit 0 with one line of three
+    numbers counts. Never read the version from the file's bytes: Go
+    packs a program's strings by length, so the `LINUX` string that sat
+    before `1.5.30` sits beside other strings in 1.6.1 (issue #211). A
+    program that gave no version is asked again at the next check. Keep
+    the file open through launch.
     An upgrade while waiting invalidates the old version. Discard a
     late result if the file changed and reconsider the request once.
     Providers explains a missing version, an older program or output
@@ -54777,6 +55098,49 @@ in it is a fixture, a demo or a painted stand-in):
   probe and its step, a navigation line and its reason, or the
   host's stream of news ending.
 
+  `olo_net` tells only changes, and the window began as if there were
+  a way out. Opened with no network, the app dialed remote hosts and
+  set its retry timers until the network's next change. On Linux the
+  window now opens not knowing what the network is and dials no
+  remote host until it is told (`network_known`). This computer's
+  daemon is dialed at once. The worker that registers the hook tells
+  the window what the network is, once and before any change
+  (`follow_network`, `Msg::NetworkKnown`), and the remote hosts that
+  waited are dialed if there is a way out (`network_read`). That
+  first telling probes no host and marks no dial as moved, since
+  nothing changed.
+
+  Every SSH session channel the app opens in `transport.rs` is held
+  in `Closing`, which closes it when it is dropped: at the end, on an
+  early return, and when its future is given up at a deadline or its
+  dial is cancelled. A russh channel that is only dropped stays open
+  on the host, and its command holds one of sshd's `MaxSessions`
+  until it ends by itself: each daemon call that passed its deadline
+  on a slow link left one. The close waits for nothing and goes
+  ahead of what the session has queued: `Channel::close_ahead`, added
+  to the vendored russh, sends it by the session's priority queue.
+  The session takes nothing from its ordinary queue while any channel
+  has data the host gives no window for, so a close put there, with
+  room or without, was not sent until that channel drained. A channel
+  is let go by dropping its guard, with no end of input sent first,
+  and the host ends the command's input with the channel. So an RPC
+  pipe let go and an `OrderedLink` whose call timed out close their
+  channels at once, and a pipe's write gives way to the pipe being
+  let go. What a channel sent last may not arrive when it is closed
+  ahead. One end owes the host its last bytes: a stream
+  (`ssh_stream`) whose app wrote and then ended its writing. That
+  one closes in order, by the ordinary queue, and waits for room
+  there (`Closing::end`); a close that went ahead when the queue was
+  full overtook the bytes in it. It lets the channel's reading half
+  go before it waits (`Channel::split`): a channel kept and not read
+  holds a hundred messages, and the host's next one stopped the
+  session's one task, which then never made the room. Every other
+  stream is given up and
+  closed ahead: one the app only read (a followed job log, an older
+  daemon's news), one that broke, one the host ended. The app's end
+  of a stream is shut before its channel is closed, so the app does
+  not wait behind the session.
+
   A host QUIC failed to reach is connected to over the SSH bridge for
   ten minutes without trying QUIC again (`quic_failed`), for hosts
   whose firewall drops UDP. That failure is kept only for the network
@@ -57100,3 +57464,77 @@ The macOS client has not been built since the app took on the shared
 screen pane, which is Linux's own (`pidfd`, `/proc`): it is to be gated
 there before a release says it has one (TODO, AF-REAL; GitHub Actions
 was disabled and its workflow removed on 2026-12-18).
+
+### Daemon hot paths, SQLite reader pool, and remote bridge wire
+
+- Persistent bridge RPC (`BRIDGE_RPC <UserIdentity>`): Both `stdio_bridge`
+  and `quic_server` open one persistent Unix stream per RPC channel to the
+  daemon's operator socket (`endpoints::serve_peoples_with_bridge`), send
+  `BRIDGE_RPC <UserIdentity>\n` on the very first line, wait for `OK\n`,
+  and relay raw JSON lines without double parsing or per-request socket
+  connects. The daemon accepts `BRIDGE_RPC` only on the first line of the
+  operator socket when `Principal::Operator`, `may_bridge`
+  (`Whose::Other`), and `peer_of_mine` all hold, rejects `LocalPeer`,
+  validates `VerifiedKey` fingerprints (non-empty, at most 256 bytes, no
+  control characters) and `ClaimedHandle` consistency, marks the ask idle
+  immediately so quiet persistent bridges do not block hot-upgrades,
+  blocks any later protocol-upgrade header, and overwrites `caller.user`
+  on every RPC envelope. Both bridges enforce absolute deadlines matching
+  `AUTH_WAIT` (10 s) for handshakes (including non-blocking Unix `connect`
+  in `stdio_bridge`) and `answered_within_line` (matching
+  `Request::answered_within`, including `Wait` and extended budgets) for
+  each RPC write and reply, and require a terminating `\n` on both
+  handshake and reply reads. Before writing a request to a persistent
+  socket, both bridges probe it with `recv(MSG_PEEK | MSG_DONTWAIT)` and
+  reconnect if the peer closed while idle (for example after a
+  hot-upgrade); once bytes are written to a live socket, a timeout, EOF,
+  or truncated partial reply drops the socket and returns
+  `daemon_unreachable` without replaying the RPC. An `invalid_json`
+  handshake reply from an older daemon falls back to legacy per-request
+  connections, while a transient handshake EOF or timeout does not disable
+  `BRIDGE_RPC`.
+- Wire level 5 (`COMPACT_BYTES_WIRE`): `RpcEnvelope::line_at` serializes
+  borrowed envelope fields directly without an intermediate
+  `serde_json::Value` allocation, and `RpcEnvelope::from_line` reads the
+  envelope and wire level in one pass. At wire level 5 or higher,
+  `Request::PtyInput::bytes` and `home_upload::Ask::Entry::path` accept
+  either compact base64 strings or legacy JSON byte arrays on decode so
+  mixed-version clients and daemons stay interoperable.
+- SQLite WAL reader pool and cache linearizability (`crates/armada-core/src/db.rs`):
+  `Db` keeps a 4-connection read-only WAL pool (`SQLITE_OPEN_READ_ONLY`,
+  `busy_timeout`, `query_only = ON`, `cache_size = -32000`,
+  `temp_store = MEMORY`, 64 MiB `mmap_size`) declared before `open_dbs::Open`
+  so test handles drop in order. `with_conn` forces reads onto the writer
+  connection in tests so SQLite progress and authorizer hooks remain
+  observable. `get_tree` reads the tree and its unpruned agents in one
+  `LEFT JOIN` query so WAL readers never observe torn snapshots across
+  concurrent manifest updates, and `unpin_inbox` wraps its unpin `UPDATE`
+  and reminder-copy `DELETE` in one immediate transaction. In-memory
+  lookup caches (`pinned_inbox`, `standing_approvals`,
+  `codex_filter_keys`, `keep_going_keys`, `agent_versions`,
+  `tree_version`, `inbox_gen`) are updated while still holding `Db::conn`
+  (strict lock order `Db::conn` then one leaf mutex) so concurrent writers
+  cannot reorder SQLite commits against cache updates. Steady-state
+  `PtyInput` and `HelmPreview::recheck` use these caches to run with zero
+  SQLite queries.
+- Live resource overlay, quiescent monitor ticks, and per-stream file
+  workers (`crates/armada-core/src/engine.rs`,
+  `crates/armada-core/src/home_files.rs`,
+  `crates/armada-pty/src/proc_stats.rs`): The monitor tracks live PTY
+  identities separately from `watch_memo` (so personal terminals and
+  retained exited PTYs never defeat the gate), samples `/proc` every 2.4 s
+  for live sessions via `ProcTable::read_light` (skipping `/proc/<pid>/cwd`
+  and `comm` allocations, fetching descendant PIDs lazily only when
+  needed), stores live `ResourceStats` in `ArmadaEngine::live_resources`
+  bound to `pty_id` (preventing stale predecessor samples or late scans
+  from leaking across stop and restart), and overlays them in
+  `ArmadaEngine::view_of` so idle ticks write zero SQLite rows. CPU
+  broadcasts use hysteresis (`cpu_should_publish`) to suppress idle jitter
+  while publishing real load ramps and returns to idle even on skipped
+  looks. `WatchMemo` captures pre-read PTY sequence, agent version, and
+  transcript metadata before scraping or calling `TurnRecord::read_on`,
+  and checks `TurnRecord::has_unread` for both Codex and Antigravity so
+  mid-look prompts or multi-chunk transcript growth are never delayed.
+  `home_files::session` runs listings on a per-stream lazy bounded worker
+  pool (at most 4 threads per stream) so slow listings on one stream never
+  block another and queued closures drop immediately on disconnect.

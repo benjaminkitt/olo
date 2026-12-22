@@ -1113,6 +1113,12 @@ pub enum Leaving {
     Reverting,
     /// Showing another file in the same window (Viewer's next picture).
     MovingOn,
+    /// Logging out (Deskbar's Log Out, `on_session_ending`).
+    LoggingOut,
+    /// Restarting the computer.
+    Restarting,
+    /// Shutting the computer down.
+    ShuttingDown,
 }
 
 impl Leaving {
@@ -1123,6 +1129,25 @@ impl Leaving {
             Leaving::Quitting => crate::tr!("Save changes to “{}” before quitting?", name),
             Leaving::Reverting => crate::tr!("Save changes to “{}” before reverting?", name),
             Leaving::MovingOn => crate::tr!("Save changes to “{}” before moving on?", name),
+            Leaving::LoggingOut => crate::tr!("Save changes to “{}” before logging out?", name),
+            Leaving::Restarting => crate::tr!("Save changes to “{}” before restarting?", name),
+            Leaving::ShuttingDown => crate::tr!("Save changes to “{}” before shutting down?", name),
+        }
+    }
+
+    /// Whether it ends the session rather than close anything: the
+    /// question's answer leaves every window open.
+    pub fn ends_session(self) -> bool {
+        matches!(self, Leaving::LoggingOut | Leaving::Restarting | Leaving::ShuttingDown)
+    }
+}
+
+impl From<olo_interface::SessionEnd> for Leaving {
+    fn from(why: olo_interface::SessionEnd) -> Leaving {
+        match why {
+            olo_interface::SessionEnd::LogOut => Leaving::LoggingOut,
+            olo_interface::SessionEnd::Restart => Leaving::Restarting,
+            olo_interface::SessionEnd::ShutDown => Leaving::ShuttingDown,
         }
     }
 }

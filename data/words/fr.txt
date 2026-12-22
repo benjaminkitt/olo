@@ -25975,6 +25975,9 @@ Le nom « {} » est déjà pris.
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 Date « {} » non reconnue. Essayez 2026-11-21, tomorrow, Friday ou Nov 21.
 
+“{}” isn’t a file Logs can read.
+« {} » n’est pas un fichier que Logs peut lire.
+
 “{}” isn’t a file: it wasn’t attached.
 « {} » n’est pas un fichier : il n’a pas été joint.
 
@@ -32142,6 +32145,30 @@ Vérifiez les connexions requises et résolvez les conflits avant de continuer.
 Only a verified operator can manage accounts.
 Seul un opérateur vérifié peut gérer les comptes.
 
+The sign-in mode didn’t change.
+Le mode de connexion n’a pas changé.
+
+Armada couldn’t read the {0} version on this host.
+Armada n’a pas pu lire la version de {0} sur cet hôte.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} nécessite {1} {2} ou une version ultérieure. La version installée est {3}.
+
+Armada couldn’t find {0} on this host.
+Armada n’a pas trouvé {0} sur cet hôte.
+
+Token Manager isn’t ready on this host.
+Token Manager n’est pas prêt sur cet hôte.
+
+Another change was in progress.
+Un autre changement était en cours.
+
+Preview the change again.
+Affichez de nouveau l’aperçu du changement.
+
+Mode unchanged
+Mode inchangé
+
 Active
 Actif
 
@@ -35874,6 +35901,15 @@ Enregistrer les modifications de « {} » avant de revenir à la version enreg
 Save changes to “{}” before moving on?
 Enregistrer les modifications de « {} » avant de continuer ?
 
+Save changes to “{}” before logging out?
+Enregistrer les modifications de « {} » avant de vous déconnecter ?
+
+Save changes to “{}” before restarting?
+Enregistrer les modifications de « {} » avant de redémarrer ?
+
+Save changes to “{}” before shutting down?
+Enregistrer les modifications de « {} » avant d’éteindre ?
+
 Your changes will be lost if you don’t save them.
 Vos modifications seront perdues si vous ne les enregistrez pas.
 
@@ -35900,6 +35936,42 @@ other: Enregistrer {n} messages comme brouillons avant de quitter ?
 Save {n} messages as drafts before closing?
 one: Enregistrer {n} message comme brouillon avant de fermer ?
 other: Enregistrer {n} messages comme brouillons avant de fermer ?
+
+Save changes to {n} documents before logging out?
+one: Enregistrer les modifications de {n} document avant de vous déconnecter ?
+other: Enregistrer les modifications de {n} documents avant de vous déconnecter ?
+
+Save changes to {n} documents before restarting?
+one: Enregistrer les modifications de {n} document avant de redémarrer ?
+other: Enregistrer les modifications de {n} documents avant de redémarrer ?
+
+Save changes to {n} documents before shutting down?
+one: Enregistrer les modifications de {n} document avant d’éteindre ?
+other: Enregistrer les modifications de {n} documents avant d’éteindre ?
+
+Save changes to {n} files before logging out?
+one: Enregistrer les modifications de {n} fichier avant de vous déconnecter ?
+other: Enregistrer les modifications de {n} fichiers avant de vous déconnecter ?
+
+Save changes to {n} files before restarting?
+one: Enregistrer les modifications de {n} fichier avant de redémarrer ?
+other: Enregistrer les modifications de {n} fichiers avant de redémarrer ?
+
+Save changes to {n} files before shutting down?
+one: Enregistrer les modifications de {n} fichier avant d’éteindre ?
+other: Enregistrer les modifications de {n} fichiers avant d’éteindre ?
+
+Save {n} messages as drafts before logging out?
+one: Enregistrer {n} message comme brouillon avant de vous déconnecter ?
+other: Enregistrer {n} messages comme brouillons avant de vous déconnecter ?
+
+Save {n} messages as drafts before restarting?
+one: Enregistrer {n} message comme brouillon avant de redémarrer ?
+other: Enregistrer {n} messages comme brouillons avant de redémarrer ?
+
+Save {n} messages as drafts before shutting down?
+one: Enregistrer {n} message comme brouillon avant d’éteindre ?
+other: Enregistrer {n} messages comme brouillons avant d’éteindre ?
 
 Messages you don’t save will be lost.
 Les messages que vous n’enregistrez pas seront perdus.
@@ -35950,6 +36022,15 @@ other: Les {n} autres messages ont été enregistrés comme brouillons.
 
 {} is still open, and nothing was closed.
 {} reste ouvert et rien n’a été fermé.
+
+You’re still logged in, and nothing was closed.
+Vous êtes toujours connecté et rien n’a été fermé.
+
+The computer didn’t restart, and nothing was closed.
+L’ordinateur n’a pas redémarré et rien n’a été fermé.
+
+The computer didn’t shut down, and nothing was closed.
+L’ordinateur ne s’est pas éteint et rien n’a été fermé.
 
 Saved
 Enregistré
@@ -36020,6 +36101,42 @@ Le dossier « {0} » est introuvable. Les nouveaux documents iront dans {1} ta
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Lorsque vous choisissez « Tout enregistrer », les documents qui n’ont jamais été enregistrés vont dans ce dossier, et la fenêtre Enregistrer s’y ouvre pour les nouveaux documents.
+
+Logging out…
+Déconnexion…
+
+Shutting down…
+Extinction…
+
+Waiting for your answer in {}.
+En attente de votre réponse dans {}.
+
+Waiting for your answer in {0}. {1} is next.
+En attente de votre réponse dans {0}. Ensuite : {1}.
+
+Cancel Log Out
+Annuler la déconnexion
+
+Cancel Restart
+Annuler le redémarrage
+
+Cancel Shut Down
+Annuler l’extinction
+
+{} isn’t answering.
+{} ne répond pas.
+
+Log out cancelled
+Déconnexion annulée
+
+Restart cancelled
+Redémarrage annulé
+
+Shut down cancelled
+Extinction annulée
+
+{} stopped before it answered.
+{} s’est arrêté avant de répondre.
 
 Accent Colour
 Couleur d’accent
@@ -36228,3 +36345,6 @@ other: Les {n} vidéos modifiées sont exportées à côté des originaux au for
 
 It closes once it’s sent.
 Elle se fermera une fois le message envoyé.
+
+{} · Recorder
+{} · Enregistreur d’écran

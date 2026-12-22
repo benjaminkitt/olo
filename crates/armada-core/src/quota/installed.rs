@@ -1,17 +1,46 @@
-//! Read the Antigravity version from the installed file on the worker.
-//! Never ask the program to start to tell us its version.
+//! The installed Antigravity program, held open, and the version it
+//! reports. The file has no fixed place for its version: Go packs a
+//! program's strings by length, so `1.5.30` sat beside a `LINUX`
+//! string of its length and `1.6.1` sits elsewhere. The program is
+//! asked instead, `--version`, through the descriptor held here, in
+//! an empty home with nothing of the account's.
+//!
+//! `olo-armadad` can't be read by other processes (`PR_SET_DUMPABLE`
+//! 0), its own children among them: none can open
+//! `/proc/DAEMON/fd/N`. The child that asks keeps the descriptor and
+//! runs the file as `/proc/self/fd/N`, in its own table. The usage
+//! check's child does the same on its terminal (`spawn`).
 use super::{Cancel, Failure, Result};
 use std::{
-    fs::{self, File, OpenOptions},
-    os::{fd::AsRawFd, unix::fs::{FileExt, MetadataExt, OpenOptionsExt}},
+    fs::{self, DirBuilder, File, OpenOptions},
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::{
+            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+            process::CommandExt,
+        },
+    },
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
+
+/// How long `--version` may take before it is ended. agy 1.6.1 answers
+/// in half a second. This ends only a program that hangs.
+const VERSION_HANG_GUARD: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp(u64, u64, u64, i64, i64, i64, i64);
 
 fn stamp(m: fs::Metadata) -> Stamp {
     Stamp(m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+}
+
+/// Where a program is asked its version: the account's home, for its
+/// `PATH`, and a folder of the daemon's for the empty home it runs in.
+pub(super) struct Ask<'a> {
+    pub home: &'a Path,
+    pub scratch: PathBuf,
 }
 
 pub(super) struct Installed {
@@ -22,15 +51,15 @@ pub(super) struct Installed {
 }
 
 impl Installed {
-    pub fn read(path: &Path, stop: &Cancel) -> Result<Self> {
+    pub fn read(path: &Path, ask: &Ask, stop: &Cancel) -> Result<Self> {
         let open = || {
             let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
             let meta = file.metadata().ok()?;
-            (path.is_absolute() && meta.is_file() && meta.len() <= 512 << 20).then_some((file, meta))
+            (path.is_absolute() && meta.is_file()).then_some((file, meta))
         };
         let (file, meta) = open().ok_or(Failure::Version)?;
-        let version = version(&file, meta.len(), stop)?;
-        let program = Self { path: path.to_owned(), stamp: stamp(meta), file, version };
+        let mut program = Self { path: path.to_owned(), stamp: stamp(meta), file, version: None };
+        program.version = program.ask(ask, stop)?;
         if !program.current() { return Err(Failure::Changed) }
         Ok(program)
     }
@@ -43,41 +72,56 @@ impl Installed {
         fs::metadata(&self.path).is_ok_and(|m| stamp(m) == self.stamp)
     }
 
-    // The PTY child closes inherited descriptors before exec. Keep
-    // the worker's descriptor alive until the child has exited.
-    pub fn executable(&self) -> PathBuf {
-        format!("/proc/{}/fd/{}", std::process::id(), self.file.as_raw_fd()).into()
+    /// The held file run on a terminal, in place of `cfg.argv[0]`. The
+    /// child runs a duplicate of the descriptor from its own table
+    /// (`SpawnedPty::spawn_held`) and keeps nothing else of the daemon's.
+    pub fn spawn(&self, cfg: &olo_armada_pty::PtySpawnConfig) -> std::result::Result<olo_armada_pty::SpawnedPty, olo_armada_pty::PtyError> {
+        olo_armada_pty::SpawnedPty::spawn_held(cfg, self.file.as_fd())
     }
-}
 
-fn version(file: &File, length: u64, stop: &Cancel) -> Result<Option<[u32; 3]>> {
-    const CHUNK: usize = 64 << 10;
-    const MARK: &[u8] = b"\0LINUX\0";
-    let mut bytes = vec![0; CHUNK + MARK.len() + 33];
-    let mut found = None;
-    for offset in (0..length).step_by(CHUNK) {
+    /// The version the held file reports. `None` when it did not answer
+    /// with one line `N.N.N` and exit 0 inside the guard.
+    fn ask(&self, ask: &Ask, stop: &Cancel) -> Result<Option<[u32; 3]>> {
+        static ASKS: AtomicU64 = AtomicU64::new(0);
         stop.wait(None)?;
-        // Overlap by one marker and a complete version line. Count a
-        // match only in the chunk containing its first byte.
-        let n = bytes.len().min((length - offset) as usize);
-        let part = &mut bytes[..n];
-        file.read_exact_at(part, offset).map_err(|_| Failure::Version)?;
-        let mut from = 0;
-        while from < n.min(CHUNK) {
-            let data = &part[from..];
-            // SAFETY: both byte slices are readable for the given lengths.
-            let hit = unsafe { libc::memmem(data.as_ptr().cast(), data.len(), MARK.as_ptr().cast(), MARK.len()) };
-            if hit.is_null() { break }
-            let start = from + (hit as usize - data.as_ptr() as usize);
-            if start >= CHUNK { break }
-            from = start + MARK.len();
-            let rest = &part[from..n.min(from + 33)];
-            let Some(end) = rest.iter().position(|&b| b == b'\n') else { return Ok(None) };
-            let Some(numbers) = parse(&rest[..end]) else { return Ok(None) };
-            if found.replace(numbers).is_some() { return Ok(None) }
+        // A home for this ask alone, so two at once each have theirs.
+        let root = ask.scratch.join(format!("agy-version-{}-{}", std::process::id(), ASKS.fetch_add(1, Ordering::Relaxed)));
+        let root = root.as_path();
+        // (One a daemon before this left under the same number.)
+        let _ = fs::remove_dir_all(root);
+        if fs::create_dir_all(&ask.scratch).is_err() || DirBuilder::new().mode(0o700).create(root).is_err() {
+            return Ok(None);
         }
+        let held = self.file.as_raw_fd();
+        let mut command = olo_armada_proto::fds::command(format!("/proc/self/fd/{held}"));
+        // The child keeps this one descriptor, the program's own file,
+        // open across its exec: a script's interpreter opens it again.
+        // SAFETY: fcntl alone between fork and exec, after the marking
+        // `fds::command` does there.
+        unsafe {
+            command.pre_exec(move || if libc::fcntl(held, libc::F_SETFD, 0) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+        }
+        command
+            .arg("--version")
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", crate::account_path::path(ask.home, Some(&self.path), None))
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("BROWSER", "/bin/false")
+            .env("DISABLE_AUTOUPDATER", "1")
+            .env("TERM", "dumb")
+            .current_dir(root);
+        for (name, folder) in [("XDG_CONFIG_HOME", ".config"), ("XDG_CACHE_HOME", ".cache"), ("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("TMPDIR", "tmp")] {
+            command.env(name, root.join(folder));
+        }
+        // (One byte more than the longest version taken: a full buffer is refused.)
+        let mut said = [0; 64];
+        let answer = crate::probe::cancellable(&mut command, &mut said, VERSION_HANG_GUARD, stop);
+        let _ = fs::remove_dir_all(root);
+        // (The probe gives nothing for a cancel too.)
+        stop.wait(None)?;
+        Ok(answer.filter(|(status, _)| status.success()).and_then(|(_, n)| parse(said[..n].strip_suffix(b"\n")?)))
     }
-    Ok(found)
 }
 
 fn parse(bytes: &[u8]) -> Option<[u32; 3]> {
@@ -85,7 +129,9 @@ fn parse(bytes: &[u8]) -> Option<[u32; 3]> {
     let mut version = [0; 3];
     for number in &mut version {
         let part = fields.next()?;
-        if !part.bytes().all(|b| b.is_ascii_digit()) || (part.len() > 1 && part.starts_with('0')) { return None }
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) || (part.len() > 1 && part.starts_with('0')) {
+            return None;
+        }
         *number = part.parse().ok()?;
     }
     fields.next().is_none().then_some(version)

@@ -465,6 +465,19 @@ impl<S: From<(ChannelId, ChannelMsg)> + Send + Sync + 'static> ChannelWriteHalf<
         self.send_msg(ChannelMsg::Close).await
     }
 
+    /// Olo: [`Channel::close_ahead`] for a channel whose read half was let go.
+    pub fn close_ahead(self) {
+        let msg: S = (self.id, ChannelMsg::Close).into();
+        match &self.close_sender {
+            Some(ahead) => {
+                let _ = ahead.send(msg);
+            }
+            None => {
+                let _ = self.sender.try_send(msg);
+            }
+        }
+    }
+
     async fn send_msg(&self, msg: ChannelMsg) -> Result<(), Error> {
         self.sender
             .send((self.id, msg).into())
@@ -704,6 +717,21 @@ impl<S: From<(ChannelId, ChannelMsg)> + Send + Sync + 'static> Channel<S> {
     /// Request that the channel be closed.
     pub async fn close(&self) -> Result<(), Error> {
         self.write_half.close().await
+    }
+
+    /// Olo: give the channel up and close it ahead of whatever the session has queued.
+    ///
+    /// [`Channel::close`] and a dropped [`ChannelStream`] queue the close behind the
+    /// session's ordinary messages. The session takes none of those while any channel
+    /// has data waiting for window, so the close of a channel given up beside a stalled
+    /// one was not sent and the peer kept the channel open. This sends it by the
+    /// session's priority queue, without waiting. What this channel queued and the
+    /// session has not taken yet is dropped with it, so a channel that must deliver its
+    /// last data is closed by [`Channel::close`] or as a stream instead. A channel with
+    /// no priority queue (one the session did not open itself) is closed by the ordinary
+    /// queue if it has room.
+    pub fn close_ahead(self) {
+        self.write_half.close_ahead()
     }
 
     /// Awaits an incoming [`ChannelMsg`], this method returns [`None`] if the channel has been closed.

@@ -4,6 +4,10 @@
 //! composer sending its message or saving its draft is never listed: the
 //! act waits for it, and a failure there ends the act with the
 //! composer's own words.
+//!
+//! Log Out, Restart and Shut Down ask through the same act, which closes
+//! nothing ([`Act::start_session`]): Mail agrees once each composer is
+//! saved, or the person said Don’t Save for it at the revision it is at.
 
 use std::{
     collections::BTreeMap,
@@ -58,6 +62,12 @@ pub enum Word {
     Finished(u64, bool),
     Asked(Turn, olo_kit::WindowHandle<olo_kit::widgets::SaveAllQuestion>),
     Question(Turn, SaveAllEvent),
+    /// Composer `.0` changed after Mail agreed to end the session.
+    Withdrew(u64),
+    /// Composer `.1`'s answer to its watch of turn `.0`: still where its
+    /// count found it, with nothing being sent or saved
+    /// (`Act::watching`).
+    Watching(Turn, u64, bool),
 }
 
 /// The act on Mail's window.
@@ -99,6 +109,36 @@ impl Mail {
             Word::Finished(id, ok) => act.finished(id, ok),
             Word::Asked(turn, question) => return act.asked(turn, question),
             Word::Question(turn, event) => act.event(turn, event),
+            Word::Withdrew(id) => act.changed(id),
+            Word::Watching(turn, id, still) => act.watching(turn, id, still),
+        };
+        self.carry_out(said, cx);
+    }
+
+    /// Log Out, Restart or Shut Down asks (an act over the composers that
+    /// closes nothing), or its act stopped.
+    pub(crate) fn session_event(&mut self, event: olo_kit::SessionEndEvent, cx: &mut Cx<Self>) {
+        let said = match event {
+            olo_kit::SessionEndEvent::Ending { serial, why } => {
+                let ending = olo_kit::SessionEnding::new(serial, why);
+                // (Asked again after a reply failed since Mail withdrew
+                // its agreement: refused, its card saying why.)
+                if self.withdrawn.take().is_some_and(|(e, failed)| failed && e.serial() == serial) {
+                    return answer_session(ending, olo_kit::SessionEndAnswer::Refused);
+                }
+                self.composers.retain(|(_, c)| c.is_open());
+                let docs = self.composers.iter().map(|(n, _)| *n).collect();
+                self.save_all.act.start_session(docs, ending)
+            }
+            olo_kit::SessionEndEvent::Cancelled { serial } => {
+                if self.session_agreed.is_some_and(|e| e.serial() == serial) {
+                    self.session_agreed = None;
+                }
+                if self.withdrawn.is_some_and(|(e, _)| e.serial() == serial) {
+                    self.withdrawn = None;
+                }
+                self.save_all.act.session_cancelled(serial)
+            }
         };
         self.carry_out(said, cx);
     }
@@ -109,6 +149,27 @@ impl Mail {
     pub(crate) fn act_cancel(&mut self, cx: &mut Cx<Self>) {
         let said = self.save_all.act.cancel();
         self.carry_out(said, cx);
+    }
+
+    /// Composer `serial` opened: while Log Out asks, it joins the act, and
+    /// after Mail agreed to it the agreement is withdrawn
+    /// (`Act::opened`).
+    pub(crate) fn act_opened(&mut self, serial: u64, cx: &mut Cx<Self>) {
+        let said = self.save_all.act.opened(serial);
+        self.carry_out(said, cx);
+    }
+
+    /// Work started with no composer to show it (a reply approved): an
+    /// agreement Mail gave to end the session is withdrawn
+    /// (`Act::withdraw`), and the session asks again.
+    pub(crate) fn act_withdraw(&mut self, cx: &mut Cx<Self>) {
+        let said = self.save_all.act.withdraw();
+        self.carry_out(said, cx);
+    }
+
+    /// Whether the session's end is being counted or asked about.
+    pub(crate) fn act_is_session(&self) -> bool {
+        self.save_all.act.is_session()
     }
 
     /// Composer `serial` has gone.
@@ -170,20 +231,118 @@ impl Mail {
                         olo_kit::View::message(self, Msg::QuitCancelled(quitting), cx);
                     }
                 }
-                Do::NewFiles(_) => {}
+                Do::NewFiles(..) => {}
+                // (No composer holds it up, but a reply or a message is still
+                // being sent or filed: Mail agrees once it has gone, as its
+                // Quit waits for it.)
+                Do::Answer(ending, olo_kit::SessionEndAnswer::Agreed) if !self.at_rest() => self.session_agreed = Some(ending),
+                // (Changed while Mail held that agreement, which app_server
+                // never had: the act counts again, a composer opened
+                // since with the rest, as the session's asking would
+                // start it.)
+                Do::Answer(ending, olo_kit::SessionEndAnswer::Withdrew) if self.session_agreed == Some(ending) => {
+                    self.session_agreed = None;
+                    self.composers.retain(|(_, c)| c.is_open());
+                    let docs = self.composers.iter().map(|(n, _)| *n).collect();
+                    todo.extend(self.save_all.act.start_session(docs, ending));
+                }
+                Do::Answer(ending, answer) => {
+                    self.session_agreed = None;
+                    // (Withdrawn, whatever withdrew it: kept until Mail is
+                    // asked again, so a reply that fails meanwhile refuses
+                    // then. A failure already noted for the act stays.)
+                    if answer == olo_kit::SessionEndAnswer::Withdrew && self.withdrawn.is_none_or(|(e, _)| e != ending) {
+                        self.withdrawn = Some((ending, false));
+                    }
+                    answer_session(ending, answer);
+                }
             }
         }
     }
 }
 
 /// What tests see of the question.
+/// Mail's answer to the session's end, to app_server.
+pub(crate) fn answer_session(ending: olo_kit::SessionEnding, answer: olo_kit::SessionEndAnswer) {
+    #[cfg(test)]
+    tests_seam::answered(answer);
+    ending.answer(answer);
+}
+
 #[cfg(test)]
 pub(crate) mod tests_seam {
     use std::sync::{Mutex, mpsc};
 
-    use olo_kit::{WindowHandle, widgets::SaveAllQuestion};
+    use olo_kit::{SessionEndAnswer, WindowHandle, widgets::SaveAllQuestion};
 
     pub static ASKED: Mutex<Option<mpsc::Sender<WindowHandle<SaveAllQuestion>>>> = Mutex::new(None);
+    /// What Mail answered the session's end, as app_server hears it.
+    pub static ANSWERED: Mutex<Option<mpsc::Sender<SessionEndAnswer>>> = Mutex::new(None);
+
+    pub fn answered(answer: SessionEndAnswer) {
+        if let Some(to) = ANSWERED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = to.send(answer);
+        }
+    }
+
+    /// An assistant's reply as a test gives it, in place of the send to
+    /// the mail server: its worker waits as it starts until the test
+    /// gives the result, and again once it has told Mail, until the test
+    /// lets it end ([`hold_reply`]).
+    pub struct Reply {
+        started: mpsc::Sender<()>,
+        result: mpsc::Receiver<Result<String, String>>,
+        told: mpsc::Sender<()>,
+        end: mpsc::Receiver<()>,
+    }
+
+    /// The test's ends of a held reply.
+    pub struct HeldReply {
+        /// Hears that the worker has started.
+        pub started: mpsc::Receiver<()>,
+        /// Gives the worker its result.
+        pub result: mpsc::Sender<Result<String, String>>,
+        /// Hears that the worker has told Mail how the reply went.
+        pub told: mpsc::Receiver<()>,
+        /// Lets the worker end (dropped, too).
+        pub end: mpsc::Sender<()>,
+    }
+
+    static REPLY: Mutex<Option<Reply>> = Mutex::new(None);
+    static TOLD: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> = Mutex::new(None);
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
+    /// The next reply approved is held ([`Reply`]).
+    pub fn hold_reply() -> HeldReply {
+        let (started, started_rx) = mpsc::channel();
+        let (result_tx, result) = mpsc::channel();
+        let (told, told_rx) = mpsc::channel();
+        let (end_tx, end) = mpsc::channel();
+        *REPLY.lock().unwrap_or_else(|e| e.into_inner()) = Some(Reply { started, result, told, end });
+        HeldReply { started: started_rx, result: result_tx, told: told_rx, end: end_tx }
+    }
+
+    /// The reply's result: the test's, if it holds the reply, else `send`'s.
+    pub fn reply(send: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+        let Some(held) = REPLY.lock().unwrap_or_else(|e| e.into_inner()).take() else { return send() };
+        let _ = held.started.send(());
+        let result = held.result.recv_timeout(HANG_GUARD).unwrap_or_else(|_| Err("the test never gave the reply's result".into()));
+        *TOLD.lock().unwrap_or_else(|e| e.into_inner()) = Some((held.told, held.end));
+        result
+    }
+
+    /// The worker has told Mail: held there until the test lets it end.
+    pub fn told() {
+        let Some((told, end)) = TOLD.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let _ = told.send(());
+        let _ = end.recv_timeout(HANG_GUARD);
+    }
+
+    pub fn hear_answers() -> mpsc::Receiver<SessionEndAnswer> {
+        let (to, from) = mpsc::channel();
+        *ANSWERED.lock().unwrap_or_else(|e| e.into_inner()) = Some(to);
+        from
+    }
 
     pub fn asked(question: WindowHandle<SaveAllQuestion>) {
         if let Some(to) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {

@@ -176,12 +176,58 @@ fn unlink_if_present(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     }
 }
 
+/// Screen name in a recorder's temporary directory or older flat capture.
+pub fn recorder_capture_screen(file: &OsStr) -> Option<&str> {
+    let suffix = file.to_str()?.strip_prefix("record-")?;
+    let name = if let Some(name) = suffix.strip_suffix(".rgba").or_else(|| suffix.strip_suffix(".rgba.part")) {
+        name
+    } else {
+        let (name, random) = suffix.rsplit_once('.')?;
+        if random.len() != 6 || !random.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return None;
+        }
+        name
+    };
+    (!name.is_empty() && name.len() <= 40 && name.as_bytes()[0].is_ascii_alphanumeric() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))).then_some(name)
+}
+
+/// Remove one recorder capture while its lifecycle and recorder locks are held.
+pub fn remove_recorder_capture(views: BorrowedFd<'_>, file: &OsStr) -> io::Result<()> {
+    if recorder_capture_screen(file).is_none() {
+        return Ok(());
+    }
+    if file.as_bytes().ends_with(b".rgba") || file.as_bytes().ends_with(b".rgba.part") {
+        return unlink_if_present(views, file);
+    }
+    let capture = match directory_at(views, file) {
+        Ok(capture) => capture,
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for name in ["picture.rgba", "picture.rgba.part"] {
+        unlink_if_present(capture.as_fd(), OsStr::new(name))?;
+    }
+    match fs::unlinkat(views, file, AtFlags::REMOVEDIR) {
+        Ok(()) | Err(Errno::NOENT | Errno::NOTEMPTY) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Remove the recorder's last capture and the CLI's default history previews.
 pub fn clear_runtime(runtime: BorrowedFd<'_>, screen: &str) -> io::Result<()> {
     match directory_at(runtime, OsStr::new("views")) {
         Ok(views) => {
-            unlink_if_present(views.as_fd(), OsStr::new(&format!("record-{screen}.rgba")))?;
-            unlink_if_present(views.as_fd(), OsStr::new(&format!("record-{screen}.rgba.part")))?;
+            let mut captures = Vec::new();
+            for entry in Dir::read_from(&views)? {
+                let entry = entry?;
+                let name = OsStr::from_bytes(entry.file_name().to_bytes());
+                if recorder_capture_screen(name) == Some(screen) {
+                    captures.push(name.to_owned());
+                }
+            }
+            for name in captures {
+                remove_recorder_capture(views.as_fd(), &name)?;
+            }
         }
         Err(Errno::NOENT) => {}
         Err(error) => return Err(error.into()),

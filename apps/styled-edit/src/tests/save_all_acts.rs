@@ -15,8 +15,8 @@ use super::*;
 use crate::{Panel, file_name, lock, save_all::tests_seam};
 
 /// Runs the calling test as a program of its own, with a state folder of
-/// its own (where the receipts of saved files are kept). True in the
-/// child, where the test goes on.
+/// its own (where the receipts of saved files are kept), in English, the
+/// words its tests look for. True in the child, where the test goes on.
 fn own_program(test: &str) -> bool {
     const CHILD: &str = "OLO_TEST_STYLEDEDIT_OWN_PROGRAM";
     if std::env::var_os(CHILD).is_some() {
@@ -24,7 +24,7 @@ fn own_program(test: &str) -> bool {
     }
     let state = tempfile::tempdir().unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", &format!("tests::save_all_acts::{test}"), "--nocapture"]).env(CHILD, "1").env("XDG_STATE_HOME", state.path());
+    command.args(["--exact", &format!("tests::save_all_acts::{test}"), "--nocapture"]).env(CHILD, "1").env("XDG_STATE_HOME", state.path()).env("OLO_LANGUAGE", "en");
     let (ran, out, err) = crate::pictures::tests::finish_child(command, test);
     assert!(ran.success() && out.contains("1 passed"), "{test} failed in its own program:\n{out}\n{err}");
     false
@@ -2736,4 +2736,127 @@ fn a_restored_new_document_is_named_in_its_folder() {
     app.notice();
     app.quit_done();
     assert_eq!(names_in(&app.dir), ["Unbenannt.md", "Untitled 2.md"]);
+}
+
+/// Log Out with one document changed: Don't Save, and StyledEdit agrees.
+/// A document opened after that withdraws the agreement, and the session
+/// asks again. Before, StyledEdit's act knew only the windows it had
+/// when the session asked, and a new document's text went with the
+/// session unasked about.
+#[test]
+fn a_document_opened_after_agreeing_to_log_out_withdraws_the_agreement() {
+    if !own_program("a_document_opened_after_agreeing_to_log_out_withdraws_the_agreement") {
+        return;
+    }
+    let app = App::start();
+    let _draft = new_document("A draft");
+    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
+    let asked = app.own.recv_timeout(HANG_GUARD).expect("the changed document wasn't asked about");
+    assert!(says(&olo_kit::tr!("Save changes to “{}” before logging out?", asked)), "{:?}", said());
+    press_in_own_question("Don’t Save");
+    assert_eq!(app.act_ended(), "agreed");
+    let _more = new_document("More");
+    assert_eq!(app.act_ended(), "withdrew", "a document opened after agreeing left the agreement standing");
+}
+
+/// Log Out with nothing changed: StyledEdit agrees. A PDF export started
+/// after that withdraws the agreement as it starts, the document still
+/// unchanged. Before, only a change to the text did, and the session
+/// could end part way through the export.
+#[test]
+fn a_pdf_export_started_after_agreeing_to_log_out_withdraws_the_agreement() {
+    if !own_program("a_pdf_export_started_after_agreeing_to_log_out_withdraws_the_agreement") {
+        return;
+    }
+    let app = App::start();
+    let window = new_document("");
+    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
+    assert_eq!(app.act_ended(), "agreed");
+    // (Its worker held before it writes: the export is under way.)
+    let (release, held) = mpsc::channel();
+    let to = app.dir.join("Plain.pdf");
+    on(&window, move |d, cx| {
+        d.held = Some(held);
+        let hold = d.shared.reserve_export();
+        d.export(to, Format::Pdf(None), hold, cx);
+    });
+    assert_eq!(app.act_ended(), "withdrew", "an export started after agreeing left the agreement standing");
+    drop(release);
+}
+
+/// Log Out while a Quit's Save All is writing its second row, after the
+/// first saved a new document as a new file: the Quit's run stops, the
+/// new file is still said in a notice whose receipt holds it, and Log
+/// Out asks about the document the stop left unsaved. Before, the act
+/// given up for Log Out took the files it had written with it, and the
+/// run's last word, for an act no longer current, was dropped: the file
+/// was never said and had no Show in Tracker.
+#[test]
+fn a_new_document_saved_before_log_out_takes_over_from_a_quit_is_still_noticed() {
+    if !own_program("a_new_document_saved_before_log_out_takes_over_from_a_quit_is_still_noticed") {
+        return;
+    }
+    let app = App::start();
+    let _ideas = new_document("Ideas");
+    let (_, report) = app.saved_rich("Report.rtf", "Report");
+    on(&report, |d, _| typed(d, " for May"));
+    let release = hold_next(&report);
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    press(&question, "Save All");
+    // (The new document written, and the report's write held: its row is
+    // still being saved as Log Out asks.)
+    olo_kit::lint::until_drawn(&report, "the second row's write under way", |d, _| d.held.is_none());
+    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
+    assert_eq!(app.act_ended(), "ended", "the Quit didn't give way to Log Out");
+    // (The question has taken the Stop it was sent before the write goes
+    // on, so the report's row is left as Stop leaves it.)
+    olo_kit::lint::settle(&question);
+    release.send(()).unwrap();
+    let (_, receipt) = app.notice();
+    let receipt = receipt.expect("the notice has no receipt to show");
+    assert_eq!(tests_seam::receipt(&receipt), [(app.dir.clone(), vec![app.dir.join("Untitled.md")])]);
+    let asked = app.own.recv_timeout(HANG_GUARD).expect("Log Out didn't ask about the report the stop left unsaved");
+    assert!(says(&olo_kit::tr!("Save changes to “{}” before logging out?", asked)), "{:?}", said());
+    press_in_own_question("Don’t Save");
+    assert_eq!(app.act_ended(), "agreed");
+}
+
+/// As above, with the question's handle reaching the hub only after Log
+/// Out has ended the Quit: the question is stopped as it arrives, and the
+/// new file is still said. Before, the act kept nothing of a run whose
+/// question it didn't have yet, and the late handle closed the question
+/// outright, so the run never said how it ended.
+#[test]
+fn a_new_document_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed() {
+    if !own_program("a_new_document_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed") {
+        return;
+    }
+    let app = App::start();
+    let _ideas = new_document("Ideas");
+    let (_, report) = app.saved_rich("Report.rtf", "Report");
+    on(&report, |d, _| typed(d, " for May"));
+    let release = hold_next(&report);
+    let late = hold_ask();
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    press(&question, "Save All");
+    // (The new document written, and the report's write held, all before
+    // the hub has the question's handle.)
+    olo_kit::lint::until_drawn(&report, "the second row's write under way", |d, _| d.held.is_none());
+    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
+    assert_eq!(app.act_ended(), "ended", "the Quit didn't give way to Log Out");
+    // (The handle reaches the hub, whose act has ended, and the question
+    // has taken what the hub did with it before the write goes on.)
+    late();
+    hub(|_| ());
+    olo_kit::lint::settle(&question);
+    release.send(()).unwrap();
+    let (_, receipt) = app.notice();
+    let receipt = receipt.expect("the notice has no receipt to show");
+    assert_eq!(tests_seam::receipt(&receipt), [(app.dir.clone(), vec![app.dir.join("Untitled.md")])]);
+    let asked = app.own.recv_timeout(HANG_GUARD).expect("Log Out didn't ask about the report the stop left unsaved");
+    assert!(says(&olo_kit::tr!("Save changes to “{}” before logging out?", asked)), "{:?}", said());
+    press_in_own_question("Don’t Save");
+    assert_eq!(app.act_ended(), "agreed");
 }

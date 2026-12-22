@@ -29,10 +29,12 @@ pub fn folder(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Body, String> {
 
     let mut items = Vec::new();
     let mut total = 0;
-    for e in std::fs::read_dir(path).map_err(|e| e.to_string())?.flatten() {
+    // (A folder that fails partway is said so, not shown cut short.)
+    for e in std::fs::read_dir(path).map_err(|e| e.to_string())? {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        let e = e.map_err(|e| e.to_string())?;
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
             continue;
@@ -66,14 +68,18 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
     };
     let mut items: Vec<Item> = if let olo_archive::Kind::Single(codec) = kind {
         // One file: say what it unpacks to, and how big (counting as we go).
+        // One that can't be unpacked to its end (cut short, damaged) can't
+        // be read: its size so far isn't what it unpacks to.
+        let unreadable = |e: std::io::Error| format!("This archive can't be read ({e}).");
+        let mut r = codec.reader(file).map_err(unreadable)?;
         let mut size = 0u64;
-        if let Ok(mut r) = codec.reader(file) {
-            let mut buf = vec![0u8; 1 << 16];
-            while !cancel.load(Ordering::Relaxed) {
-                match r.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => size += n as u64,
-                }
+        let mut buf = vec![0u8; 1 << 16];
+        while !cancel.load(Ordering::Relaxed) {
+            match r.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => size += n as u64,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(unreadable(e)),
             }
         }
         vec![Item { name: olo_archive::base_name(path, kind), is_dir: false, size, mode: 0o644 }]
@@ -94,10 +100,12 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
             Err(e) => return Err(format!("This archive can't be read ({e}).")),
         }
     };
+    // (Every entry's size, also of those past the rows shown, added so
+    // that a header claiming any size can't overflow the sum.)
     let total = items.len();
+    let unpacked = items.iter().fold(0u64, |sum, i| sum.saturating_add(i.size));
     sort(&mut items);
     items.truncate(MAX_ITEMS);
-    let unpacked: u64 = items.iter().map(|i| i.size).sum();
     let note = format!("{}, {total} item{}, {} unpacked", kind.name(), if total == 1 { "" } else { "s" }, fs::format_size(unpacked));
     Ok(Update::Body(Body::Listing { items, note }))
 }
@@ -192,5 +200,56 @@ pub(super) mod tests {
         assert_ne!(mode_of("deploy.sh") & 0o111, 0);
         assert_eq!(mode_of("link_notes.py") & 0o111, 0, "symlink to 0644 must not inherit 0777");
         assert_eq!(mode_of("broken.sh") & 0o111, 0, "broken symlink must fall back to non-exec 0644");
+    }
+
+    /// An archive's unpacked size counts every entry, also those past
+    /// the rows shown.
+    #[test]
+    fn the_unpacked_size_counts_the_entries_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("many.tar");
+        let mut tar = tar::Builder::new(std::fs::File::create(&path).unwrap());
+        let mut add = |name: &str, bytes: &[u8]| {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, name, bytes).unwrap();
+        };
+        for i in 0..MAX_ITEMS {
+            add(&format!("f{i:05}"), b"x");
+        }
+        // (Last by name: not shown.)
+        add("zzz-big", &vec![0; 1 << 20]);
+        tar.into_inner().unwrap();
+        let Ok(Update::Body(Body::Listing { items, note })) = archive(&path, "many.tar", &Arc::new(AtomicBool::new(false))) else { panic!("the archive wasn't listed") };
+        assert_eq!(items.len(), MAX_ITEMS);
+        assert!(items.iter().all(|i| i.name != "zzz-big"));
+        let all = format!("{} items, {} unpacked", MAX_ITEMS + 1, fs::format_size(MAX_ITEMS as u64 + (1 << 20)));
+        assert!(note.ends_with(&all), "{note}");
+    }
+
+    /// A compressed file cut short can't be read. Its size so far was
+    /// shown as what it unpacks to.
+    #[test]
+    fn a_compressed_file_cut_short_cant_be_read() {
+        use std::io::Write as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt.gz");
+        let text: Vec<u8> = (0..64u32 << 10).map(|i| b"abcdefghijklmnopqrstuvwxyz \n"[(i.wrapping_mul(2_654_435_761) >> 24) as usize % 28]).collect();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&text).unwrap();
+        let whole = gz.finish().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        std::fs::write(&path, &whole).unwrap();
+        let Ok(Update::Body(Body::Listing { items, .. })) = archive(&path, "notes.txt.gz", &cancel) else { panic!("the whole file wasn't listed") };
+        assert_eq!(items.iter().map(|i| i.size).collect::<Vec<_>>(), [text.len() as u64]);
+        std::fs::write(&path, &whole[..whole.len() - 16]).unwrap();
+        match archive(&path, "notes.txt.gz", &cancel) {
+            Err(why) => assert!(why.starts_with("This archive can't be read ("), "{why}"),
+            Ok(Update::Body(Body::Listing { items, note })) => panic!("cut short, it was listed: {note}, {:?}", items.iter().map(|i| i.size).collect::<Vec<_>>()),
+            Ok(_) => panic!("cut short, it was shown"),
+        }
     }
 }

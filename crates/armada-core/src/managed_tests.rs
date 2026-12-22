@@ -4,17 +4,44 @@ use std::{os::unix::net::UnixListener, process::Stdio, time::Duration};
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
 fn private(name: &str) -> Option<PathBuf> {
+    private_child(name, false)
+}
+
+/// What a test started by [`private_unreadable`] prints as it ends.
+fn ran_unreadable(name: &str) -> String {
+    format!("{name}: ran where no other process reads this one")
+}
+
+/// [`private`], and in the child no other process can read this one, its own children
+/// among them, as none can read `olo-armadad` (`PR_SET_DUMPABLE` 0). The flag is the whole
+/// process's, so the child sets it only once it has checked that it is the process this
+/// test started and runs this one test alone. The test prints [`ran_unreadable`] as it ends.
+fn private_unreadable(name: &str) -> Option<PathBuf> {
+    private_child(name, true)
+}
+
+fn private_child(name: &str, unreadable: bool) -> Option<PathBuf> {
+    let test = format!("pool::managed::tests::{name}");
+    let alone = ["--ignored", "--exact", &test, "--test-threads=1", "--nocapture"];
     if let Some(root) = std::env::var_os("MANAGED_TEST_ROOT") {
         let root = PathBuf::from(root);
         assert_eq!(root, std::env::temp_dir());
+        if unreadable {
+            // SAFETY: getppid has no preconditions.
+            assert_eq!(std::env::var("MANAGED_TEST_PARENT").ok(), Some(unsafe { libc::getppid() }.to_string()), "not the process this test started");
+            assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), alone, "not this one test alone");
+            // SAFETY: prctl with integers, in a process that runs this test alone.
+            assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
+        }
         return Some(root);
     }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut child = olo_armada_proto::fds::command(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", &format!("pool::managed::tests::{name}")])
+        .args(if unreadable { &alone[..] } else { &alone[..3] })
         .env_clear()
+        .env("MANAGED_TEST_PARENT", std::process::id().to_string())
         .env("TMPDIR", root).env("MANAGED_TEST_ROOT", root)
         .env("HOME", root.join("home")).env("CODEX_HOME", root.join("home/codex")).env("CLAUDE_CONFIG_DIR", root.join("home/claude"))
         .env("OLO_ARMADA_STATE_DIR", root.join("state")).env("OLO_ARMADA_SOCK", root.join("daemon"))
@@ -33,6 +60,7 @@ fn private(name: &str) -> Option<PathBuf> {
     let result = child.wait_with_output().unwrap();
     let log = String::from_utf8_lossy(&result.stdout);
     assert!(result.status.success() && log.contains("1 passed"), "{name} did not pass in the child: {log}");
+    assert!(!unreadable || log.contains(&ran_unreadable(name)), "{name} did not run to its end in the child: {log}");
     None
 }
 
@@ -353,7 +381,7 @@ fn status_first_preserves_settings_across_upgrade_and_undo() {
         install(cli);
         use crate::engine::status::{Trusted, approved};
         let (stream, _other) = UnixStream::pair().unwrap();
-        let peer = crate::engine::status::daemon(&stream).unwrap();
+        let peer = crate::endpoints::peer_pidfd(&stream).unwrap();
         let consent = Trusted::new(&root, "studio");
         assert_eq!(approved(&peer, cli, &root, &consent.0).as_deref(), Some("studio"));
         assert!(approved(&peer, cli, &root, &Trusted::new(&root, "ana").0).is_none());
@@ -463,15 +491,48 @@ assert not {"OLO_ARMADA_SOCK", "OPENAI_API_KEY", "HTTPS_PROXY", "CLAUDE_CONFIG_D
     bin
 }
 
+/// A stand-in that answers `--version` with these bytes.
 fn install_program(bin: &Path, version: &[u8]) {
+    // agy 1.6.1 holds its version after `CORE`, and `LINUX` beside
+    // other strings: nothing in the file says which bytes to trust.
+    install_stand_in(bin, &format!("sys.stdout.buffer.write(bytes({version:?}))"), &[b"\0LINUX\0amd64\0CORE\0", version].concat());
+}
+
+/// `path` as one word of a shell script, byte for byte: a scratch folder's name may hold
+/// an apostrophe or bytes that are no UTF-8.
+fn sh_quoted(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut word = vec![b'\''];
+    for &byte in path.as_os_str().as_bytes() {
+        if byte == b'\'' { word.extend_from_slice(b"'\\''") } else { word.push(byte) }
+    }
+    word.push(b'\'');
+    word
+}
+
+/// A stand-in agy. Asked `--version` it runs `asked` (Python) in the
+/// home it was given, which must be new, empty and the account's
+/// alone; any other arguments go to `worker.py`. `tail` ends the file.
+fn install_stand_in(bin: &Path, asked: &str, tail: &[u8]) {
     use std::os::unix::fs::PermissionsExt as _;
-    let worker = bin.with_file_name("worker.py");
-    let mut bytes = format!("#!/bin/sh\nexec /usr/bin/python3 -I '{}' \"$@\"\nexit 1\n#", worker.display()).into_bytes();
-    // Split the marker across reads. The shell executes the stand-in
-    // above and never reads the suffix as a command.
+    let (worker, version) = (bin.with_file_name("worker.py"), bin.with_file_name("version.py"));
+    let start = r#"import os, signal, stat, subprocess, sys
+from pathlib import Path
+home = os.environ["HOME"]
+assert sys.argv[1:] == ["--version"]
+assert os.getcwd() == home and os.listdir(home) == [] and stat.S_IMODE(os.stat(home).st_mode) == 0o700
+assert os.environ["TMPDIR"] == home + "/tmp"
+assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/dev/null"
+assert not {"OLO_ARMADA_SOCK", "OPENAI_API_KEY", "HTTPS_PROXY", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "MANAGED_TEST_ROOT"} & os.environ.keys()
+assert sys.stdin.read() == ""
+"#;
+    fs::write(&version, format!("{start}{asked}\n")).unwrap();
+    let mut bytes =
+        [b"#!/bin/sh\n[ \"$1\" = --version ] && exec /usr/bin/python3 -I ".as_slice(), &sh_quoted(&version), b" \"$@\"\nexec /usr/bin/python3 -I ", &sh_quoted(&worker), b" \"$@\"\nexit 1\n#"]
+            .concat();
+    // The shell executes the stand-in above and never reads the suffix as a command.
     bytes.resize(65533, b' ');
-    bytes.extend_from_slice(b"\0LINUX\0");
-    bytes.extend_from_slice(version);
+    bytes.extend_from_slice(tail);
     let next = bin.with_extension("new");
     fs::write(&next, bytes).unwrap();
     fs::set_permissions(&next, fs::Permissions::from_mode(0o700)).unwrap();
@@ -541,11 +602,17 @@ print('{{"groups":[{{"name":"fictional private line","buckets":[{{"id":"studio",
     for program in [CliKind::Codex, CliKind::Claude, CliKind::Pi] {
         assert!(matches!(run(&Target { program, ..t.clone() }), Err(Failure::Unavailable)));
     }
-    for version in ["", "1.5.21\n", "1.5.29\n", "unknown", "1.5.30-rc\n", "1.6.0\n\0LINUX\x001.5.31\n"] {
+    for version in ["", "1.5.21\n", "1.5.29\n", "unknown", "1.5.30-rc\n", "1.6.1", "v1.6.1\n", "1.6.1\n1.6.2\n", "01.6.1\n"] {
         install_program(&bin, version.as_bytes());
         assert!(matches!(run(&t), Err(Failure::Version | Failure::Older(_))), "an unverified program was allowed to request a lease");
     }
-    install_program(&bin, b"1.5.30\n");
+    // The program's own answer counts, never a version found in its bytes.
+    install_stand_in(&bin, r#"sys.stdout.write("1.5.21\n")"#, b"\0LINUX\x001.5.31\n");
+    assert_eq!(run(&t).err(), Some(Failure::Older([1, 5, 21])));
+    install_stand_in(&bin, r#"sys.stdout.write("1.6.1\n"); sys.stdout.flush(); os._exit(3)"#, b"");
+    assert_eq!(run(&t).err(), Some(Failure::Version), "a program that failed was believed");
+    assert!(fs::read_dir(dir.join("reads")).unwrap().next().is_none(), "a version home was left behind");
+    install_program(&bin, b"1.6.1\n");
     let demand = |t: Target| Arc::new(Demand {
         freshness: Duration::from_secs(60),
         current: std::sync::Mutex::new(Some(t)), stop: stop.clone(), decisions: Box::new(|_| {}),
@@ -635,6 +702,29 @@ print('{{"groups":[{{"name":"fictional private line","buckets":[{{"id":"studio",
 }
 
 #[test]
+#[ignore = "live: a private check from a process no other can read, as olo-armadad is"]
+fn a_daemon_no_process_can_read_still_runs_the_installed_program() {
+    let name = "a_daemon_no_process_can_read_still_runs_the_installed_program";
+    let Some(dir) = private_unreadable(name) else { return };
+    fs::write(dir.join("pool.accounts"), b"fixture").unwrap();
+    // (The stand-in is a script: its interpreter opens it again by the path the kernel
+    // hands it. Asked `--version` it says 1.5.30, and `usage --json` the reading below.)
+    let bin = check_program(&dir, r#"print('{"groups":[{"buckets":[{"id":"studio","remaining_fraction":0.42}]}]}')"#);
+    let pool = PoolAt::Named(dir.join("pool.sock"));
+    let stop = Cancel::new().unwrap();
+    let host = check_host(&dir, 1, false);
+    let t = target();
+    // (Read before the stand-in host is waited for: a check that failed at its version
+    // ask never reaches the host, which would wait out its guard and hide why.)
+    let reading = t.run(&pool, &dir, &bin, &stop, &|| Ok(Vec::new()), &|_, _| Duration::ZERO).unwrap_or_else(|why| panic!("the installed program's usage wasn't read: {why:?}"));
+    host.join().unwrap();
+    let db = crate::Db::open(dir.join("quota")).unwrap();
+    let result = reading.record(&t, &db, crate::db::quota::Clock { since: 0, now: i64::MAX }).unwrap().unwrap();
+    assert_eq!(result.lowest.unwrap().remaining, 42.);
+    println!("{}", ran_unreadable(name));
+}
+
+#[test]
 #[ignore = "live: injected deadline, cancellation and oversized output from a private program"]
 fn a_check_saves_before_stop_and_only_timeout_retries() {
     let Some(dir) = private("a_check_saves_before_stop_and_only_timeout_retries") else { return };
@@ -660,6 +750,58 @@ sys.stdin.readline()
         assert_eq!(result.err(), Some(reason));
     }
     host.join().unwrap();
+}
+
+#[test]
+#[ignore = "live: a private program that hangs when asked its version"]
+fn cancelling_a_version_ask_ends_the_program_and_its_children() {
+    let Some(dir) = private("cancelling_a_version_ask_ends_the_program_and_its_children") else { return };
+    // As olo-armadad is: its children can't open its `/proc/PID/fd`.
+    // SAFETY: prctl with integers, in this test's own process.
+    assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
+    fs::write(dir.join("pool.accounts"), b"fixture").unwrap();
+    let bin = dir.join("agy");
+    install_stand_in(
+        &bin,
+        r#"
+child = subprocess.Popen(["/bin/sleep", "infinity"])
+told = Path(__file__).with_name("asked")
+told.with_suffix(".new").write_text(f"{os.getpid()} {child.pid}")
+os.rename(told.with_suffix(".new"), told)
+signal.pause()
+"#,
+        b"",
+    );
+    let stop = Cancel::new().unwrap();
+    let (send, answer) = mpsc::channel();
+    let asking = thread::spawn({
+        let (dir, stop) = (dir.clone(), stop.clone());
+        move || {
+            let pool = PoolAt::Named(dir.join("pool.sock"));
+            let _ = send.send(target().run(&pool, &dir, &bin, &stop, &|| Ok(Vec::new()), &|_, _| Duration::ZERO).err());
+        }
+    });
+    let guard = std::time::Instant::now() + HANG_GUARD;
+    let asked = loop {
+        if let Ok(pids) = fs::read_to_string(dir.join("asked")) {
+            break pids;
+        }
+        if let Ok(early) = answer.recv_timeout(Duration::from_millis(10)) {
+            panic!("the program was not asked its version: {early:?}");
+        }
+        assert!(std::time::Instant::now() < guard, "the stand-in did not start within the hang guard");
+    };
+    let held: Vec<_> = asked.split(' ').map(|pid| process(pid.parse().unwrap()).unwrap()).collect();
+    assert_eq!(held.len(), 2);
+    stop.cancel();
+    assert_eq!(answer.recv_timeout(HANG_GUARD).unwrap(), Some(Failure::Writer(State::Cancelled)));
+    asking.join().unwrap();
+    for process in &held {
+        let mut ended = libc::pollfd { fd: process.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: poll reads and writes the one valid entry.
+        assert_eq!(unsafe { libc::poll(&mut ended, 1, HANG_GUARD.as_millis() as i32) }, 1, "the cancelled ask left a process");
+    }
+    assert!(fs::read_dir(dir.join("reads")).unwrap().next().is_none(), "the cancelled ask left its home");
 }
 
 fn check_fixture(dir: &Path) -> (Arc<crate::ArmadaEngine>, PathBuf, PathBuf) {

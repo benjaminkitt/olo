@@ -73,6 +73,8 @@ struct CoordState {
     told: Option<JobEnd>,
     /// Where a change to the slots or the locks is said ([`ServerPush::SlotsChanged`]).
     push: Option<crate::engine::PushSubs>,
+    /// Callback invoked when broadcasting a slot/job push evicts overflowing presence channels.
+    evict_present: Option<Arc<dyn Fn(Vec<u64>) + Send + Sync>>,
     /// Jobs' steps under way, by job, one at a time each ([`Step`]): a start, from its
     /// record said running till its process's number is saved (or, where it made none, its
     /// end saved); an end, from its process seen to have ended till how is saved and told
@@ -311,6 +313,11 @@ impl JobRunner {
     /// Where each job's terminal's output and end go, from now on.
     pub fn terminal_events(&self, tx: std::sync::mpsc::Sender<PtyEvent>) {
         *self.events.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    }
+
+    /// Callback invoked whenever a job or slot push evicts overflowing presence channels.
+    pub fn on_evict_present(&self, cb: Arc<dyn Fn(Vec<u64>) + Send + Sync>) {
+        self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).evict_present = Some(cb);
     }
 
     /// `told` keeps the notice of a job on a terminal that may be asking, once a quiet
@@ -930,6 +937,7 @@ impl JobRunner {
                 }
                 emit_event(
                     &db,
+                    &coord,
                     &push_tx,
                     &job.tree_id,
                     job.requested_by.as_deref(),
@@ -946,7 +954,16 @@ impl JobRunner {
             job.status = JobStatus::Running;
             job.started_at = Some(now_ms());
             save_running(&coord, &db, &mut job);
-            emit_event(&db, &push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobStarted, format!("job `{}` started (log: {})", job.name, log_path.display()), serde_json::to_value(&job).unwrap_or_default());
+            emit_event(
+                &db,
+                &coord,
+                &push_tx,
+                &job.tree_id,
+                job.requested_by.as_deref(),
+                EventKind::JobStarted,
+                format!("job `{}` started (log: {})", job.name, log_path.display()),
+                serde_json::to_value(&job).unwrap_or_default(),
+            );
 
             // (Counted from its tries before, where a build before this one started it.)
             let mut attempts = job.retries;
@@ -1321,6 +1338,7 @@ impl JobRunner {
             );
             emit_event(
                 &self.db,
+                &self.coord,
                 &self.push_tx,
                 &tree.tree_id,
                 None,
@@ -1329,6 +1347,10 @@ impl JobRunner {
                 serde_json::json!({ "retention_days": days, "jobs": jobs.len(), "logs": logs, "events": events, "notifications": notices, "messages": messages }),
             );
         }
+        // Prune audit_log entries older than 90 days so the table stays bounded.
+        const AUDIT_RETENTION_DAYS: i64 = 90;
+        let audit_cutoff = now_ms().saturating_sub(AUDIT_RETENTION_DAYS * 86_400_000);
+        let _ = self.db.purge_audit_log(audit_cutoff);
     }
 
     /// Whether slot `name` is one a holder of `tree` (none: a person's, of no tree) may ask
@@ -2326,7 +2348,16 @@ impl UpdateHold {
                 ),
             };
             tracing::warn!("{words}");
-            emit_event(&self.db, &self.push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::DaemonNotice, words, serde_json::json!({ "job_id": job_id, "update_waited_secs": secs }));
+            emit_event(
+                &self.db,
+                &self.coord,
+                &self.push_tx,
+                &job.tree_id,
+                job.requested_by.as_deref(),
+                EventKind::DaemonNotice,
+                words,
+                serde_json::json!({ "job_id": job_id, "update_waited_secs": secs }),
+            );
         }
     }
 
@@ -2600,6 +2631,7 @@ fn finish(
         }
         emit_event(
             db,
+            coord,
             push_tx,
             &job.tree_id,
             job.requested_by.as_deref(),
@@ -2611,7 +2643,16 @@ fn finish(
     if let Some(ref lk) = job.lock_name {
         release_lock(coord, db, lk, &job.job_id);
     }
-    emit_event(db, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobFinished, format!("job `{}` {}", job.name, how_it_ended(job)), serde_json::to_value(&*job).unwrap_or_default());
+    emit_event(
+        db,
+        coord,
+        push_tx,
+        &job.tree_id,
+        job.requested_by.as_deref(),
+        EventKind::JobFinished,
+        format!("job `{}` {}", job.name, how_it_ended(job)),
+        serde_json::to_value(&*job).unwrap_or_default(),
+    );
     ended(coord, job)
 }
 
@@ -2634,7 +2675,7 @@ fn said_asking(db: &Db, coord: &(StdMutex<CoordState>, Condvar), push_tx: &crate
     };
     let Ok(Some(job)) = db.set_job_asking(job_id, true) else { return None };
     let summary = format!("job `{}` may be waiting at its terminal for an answer", job.name);
-    emit_event(db, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobAsking, summary, serde_json::to_value(&job).unwrap_or_default());
+    emit_event(db, coord, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobAsking, summary, serde_json::to_value(&job).unwrap_or_default());
     let kept = told.and_then(|told| told(&job, last));
     let mut st = coord.0.lock().unwrap_or_else(|e| e.into_inner());
     if st.active.contains(job_id) {
@@ -2659,7 +2700,7 @@ fn no_longer_asking(db: &Db, coord: &(StdMutex<CoordState>, Condvar), push_tx: &
     coord.1.notify_all();
     let Ok(Some(job)) = db.set_job_asking(job_id, false) else { return };
     let summary = if answered { format!("job `{}` was answered at its terminal", job.name) } else { format!("job `{}` is writing again", job.name) };
-    emit_event(db, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobAsking, summary, serde_json::to_value(&job).unwrap_or_default());
+    emit_event(db, coord, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobAsking, summary, serde_json::to_value(&job).unwrap_or_default());
 }
 
 /// The last lines of a job's log as its terminal shows them, four at most and none blank:
@@ -3031,7 +3072,13 @@ fn release_slot_for(coord: &(StdMutex<CoordState>, Condvar), db: &Db, slot_name:
 /// who shows them ([`ServerPush::SlotsChanged`]), under the runner's lock.
 fn slots_changed(st: &CoordState) {
     if let Some(push) = &st.push {
-        let _ = crate::engine::send_push_subs(push, &ServerPush::SlotsChanged, |_| true);
+        let evicted = crate::engine::send_push_subs(push, &ServerPush::SlotsChanged, |_| true);
+        if !evicted.is_empty()
+            && let Some(cb) = st.evict_present.clone()
+        {
+            // Invoke outside CoordState's mutex to preserve lock order with People/viewers.
+            std::thread::spawn(move || cb(evicted));
+        }
     }
 }
 
@@ -3070,13 +3117,28 @@ fn mark_cancelled(coord: &(StdMutex<CoordState>, Condvar), db: &Db, push_tx: &cr
     job.status = JobStatus::Cancelled;
     job.finished_at = Some(now_ms());
     let _ = db.save_job(job);
-    emit_event(db, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobFinished, format!("job `{}` {}", job.name, how_it_ended(job)), serde_json::to_value(&*job).unwrap_or_default());
+    emit_event(
+        db,
+        coord,
+        push_tx,
+        &job.tree_id,
+        job.requested_by.as_deref(),
+        EventKind::JobFinished,
+        format!("job `{}` {}", job.name, how_it_ended(job)),
+        serde_json::to_value(&*job).unwrap_or_default(),
+    );
     given(ended(coord, job));
 }
 
-fn emit_event(db: &Db, push_tx: &crate::engine::PushSubs, tree_id: &str, handle: Option<&str>, kind: EventKind, summary: String, payload: serde_json::Value) {
+#[allow(clippy::too_many_arguments)]
+fn emit_event(db: &Db, coord: &(StdMutex<CoordState>, Condvar), push_tx: &crate::engine::PushSubs, tree_id: &str, handle: Option<&str>, kind: EventKind, summary: String, payload: serde_json::Value) {
     if let Ok(ev) = db.append_event(tree_id, None, handle, kind, summary, payload, None) {
-        let _ = crate::engine::send_push_subs(push_tx, &ServerPush::Event(ev), |_| true);
+        let evicted = crate::engine::send_push_subs(push_tx, &ServerPush::Event(ev), |_| true);
+        if !evicted.is_empty()
+            && let Some(cb) = coord.0.lock().unwrap_or_else(|e| e.into_inner()).evict_present.clone()
+        {
+            cb(evicted);
+        }
     }
 }
 

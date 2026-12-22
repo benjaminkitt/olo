@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 
 /// The first word of the hello line.
 pub const BRIDGE_HELLO: &str = "OLO-ARMADA-BRIDGE";
+/// Persistent Unix-socket RPC framing header sent by a trusted local bridge (`bridge rpc`,
+/// `bridge quic`) to avoid reconnecting per RPC while stamping the verified remote user.
+pub const BRIDGE_RPC_HEADER: &str = "BRIDGE_RPC";
 /// The most the hello line may be, its end of line with it.
 pub const MAX_BRIDGE_HELLO: usize = 4096;
 /// How long a bridge waits for the hello line before it ends, having served nothing.

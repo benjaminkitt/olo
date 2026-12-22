@@ -989,6 +989,55 @@ for the later, forwarded launch. Its Rust wrapper guards each line the
 driver prints (75 s) rather than the whole run, so a slow host doesn't
 fail a run that works.
 
+### Restart, Shut Down and Sleep on a test desktop asked this computer (2026-12-20, #162)
+
+Until #162, Deskbar's Restart, Shut Down and Sleep asked logind on the
+system bus whatever desktop Deskbar ran in, so choosing one in a
+`tsession` desktop or on an Agent Screen restarted, shut down or put to
+sleep the computer itself (the desktop shares the system bus unless
+told otherwise). Deskbar now asks logind only where
+`PowerStatus::seat` is set and not on an agent's screen, and the menu
+leaves Restart and Shut Down out elsewhere. Pictures and tests of them
+start Deskbar with `OLO_DESKBAR_POWER_DRY_RUN=1`, which asks every
+program and then asks the system for nothing. A test desktop that
+needs no system bus still gets one that isn't there
+(`DBUS_SYSTEM_BUS_ADDRESS=unix:path=…/no-system-bus`, as
+`apps/deskbar/tests/main_display.rs` does), so nothing it does can
+reach this computer's logind.
+
+### A gone client's id in a Wayland `destroyed` handler (2026-12-21, #162)
+
+When a client disconnects, smithay calls `Dispatch::destroyed` for each
+of its objects with a `ClientId` that is already dead (its pointer null,
+`alive: false`), and that id matches no client app_server keeps. A
+program killed while it was being asked never cancelled the log out for
+this reason. Keep the client's id in the object's data at bind
+(`SessionEndManager { client }` in `crates/app_server/src/session_end.rs`)
+and use that one in `destroyed`.
+
+### Who sent a note, by its pidfd (2026-12-21, #162)
+
+The notifications service lets a note through Do Not Disturb only when
+the bus says Deskbar sent it (`Service::deskbar` in
+`apps/notifications/src/server.rs`). It asks
+`GetConnectionCredentials` on a second connection of its own, because
+`notify` is a sync interface method on the service's connection (see
+"Never call a blocking zbus method" above). It trusts only the
+`ProcessFD` in the answer: dbus-broker gives one, and so does Olo's own
+bus (zbus reads `SO_PEERPIDFD`). A bus that gives only `ProcessID` gets
+no exemption, since that number may name another process by the time
+it is read. The service reads the pid from the pidfd's
+`/proc/self/fdinfo` entry, checks the program at that pid, and then
+polls the pidfd: readable means the process ended during the check.
+
+### A stopped program's menus socket (2026-12-21, #162)
+
+A test or picture that stops a kit program (`SIGSTOP`, as a program
+that hangs) must not ask its menus socket (`olo-menus-PID.sock`) for
+its tree while it is stopped: the connect succeeds and the read waits
+until `SIGCONT`. `apps/deskbar/tests/log_out.py` reads only Deskbar's
+and the notifications' trees while StyledEdit is stopped.
+
 ### A headless app_server that locks starts a real `olo-lock` (2026-12-14)
 
 `lock_screen` starts the lock screen with `spawn_private("olo-lock")`,
@@ -8219,6 +8268,38 @@ above is of the days before). What met:
   can come before the plan list, as above. The full-screen `agy` writes its
   settings, logs, caches and conversations into `$HOME/.gemini` (folders
   0755, most files 0644).
+- agy's file has no fixed place for its version (2026-12-20, issue #211). Go
+  packs a program's strings by length: `1.5.30\n` sat after `\0LINUX\0`
+  only because both are seven bytes, and 1.6.1 keeps `1.6.1\n` after
+  `CORE\0`, with `\0LINUX\0` beside other strings. `agy --version` prints
+  one line (`1.6.1`) and exits 0 in about half a second, with an empty
+  environment and a new empty home, and writes nothing there. `agy version`
+  and `agy -v` exit 2. Armada asks `--version` through the descriptor it
+  holds (`quota/installed.rs`).
+- `olo-armadad` sets `PR_SET_DUMPABLE` to 0 (`apps/armadad/src/server.rs`),
+  so the kernel gives its `/proc/PID/fd` to root and refuses it to every
+  other process, the daemon's own children too: an exec of
+  `/proc/DAEMON/fd/N` fails with "Permission denied". A child reaches a file
+  the daemon holds as `/proc/self/fd/N`, with the descriptor left open
+  across exec so a script's interpreter can open it again. A test process is
+  dumpable, so a test of such an exec sets the flag itself (2026-12-21,
+  found by previewing a mode change against the installed agy in a scratch
+  daemon). The usage check ran the held file as `/proc/DAEMON/fd/N` on its
+  terminal until the same day, so `agy usage --json` exited 127 on every
+  real daemon and passed every test. It runs through
+  `SpawnedPty::spawn_held` now. The flag is the whole process's: a test
+  sets it only in a child that runs that one test (`private_unreadable`
+  in `managed_tests.rs`, `unreadable` in
+  `crates/armada-pty/tests/held_program.rs`), after the child has checked
+  its parent's pid and its exact arguments.
+- The same flag refuses the daemon's `/proc/PID/exe` to its own runs, so
+  nothing a run starts can tell the daemon by its program. The status
+  helper compared that file with its own until 2026-12-21 and so sent no
+  reading to any real daemon, while every test passed. A process of a run
+  knows the daemon as the process above it: `/proc/PID/stat` of each
+  process on the way up stays readable, and the daemon's own entry is never
+  read (`status::daemon`). The tests in `apps/armadad/src/status.rs` make a
+  stand-in daemon unreadable in a child that runs one test (`unreadable`).
 - Add Account runs `agy login --no-browser` in a home the Account Pool makes.
   The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
   `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy

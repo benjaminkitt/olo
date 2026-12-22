@@ -73,6 +73,7 @@ pub mod screenshot;
 pub mod scroll;
 pub mod security_key;
 pub mod sensors;
+pub mod session_end;
 pub mod showing;
 pub mod sight;
 pub mod sockfile;

@@ -177,6 +177,20 @@ fn take_runtime_dir(resuming: bool) {
     unsafe { std::env::set_var("XDG_RUNTIME_DIR", dir) };
 }
 
+/// What the session's programs are told its socket is (`OLO_SOCKET`),
+/// given again by a session resuming on `display` (its record's,
+/// [`take_resume`]): the path in the runtime folder as it is now, absolute
+/// and as its own bytes, whatever an older build gave (a path made lossy,
+/// or one against the working folder). A fresh session sets it once its
+/// socket is made (`set_session_env`). Called at the start, after
+/// [`take_runtime_dir`], before any thread.
+fn take_socket(display: Option<&str>) {
+    if let Some(display) = display {
+        // SAFETY: at the start, before any thread (see above).
+        unsafe { std::env::set_var("OLO_SOCKET", run_file(format!("olo-{display}.sock"))) };
+    }
+}
+
 /// `name` in the runtime directory, or what a session that started on the
 /// old build (Tabula) called it there.
 fn run_file(name: String) -> PathBuf {
@@ -240,6 +254,7 @@ pub fn run() {
             take_tmpdir();
             let resume = take_resume();
             take_runtime_dir(resume.is_some());
+            take_socket(resume.as_ref().map(|r| r.display.as_str()));
             // The session runs the shell: above apps and background work
             // (olo_protocol::performance::tier; -5, the shell's).
             let _ = olo_system::priority::raise_self(-5);
@@ -249,13 +264,40 @@ pub fn run() {
 }
 
 /// Choose the socket once at sign-in. Older files use Olo Passwords
-/// unless the user turned off its SSH agent.
+/// unless the user turned off its SSH agent. The settings are the
+/// person's own (none with no home folder, rather than a `.config` in the
+/// working folder), read only as a regular file of at most 1 MiB, so a
+/// pipe in their place doesn't hold sign-in. Settings that are there but
+/// can't be read (larger, a pipe, a link to nothing, in a folder that is
+/// one, not theirs to read, not JSON) set no agent: they may turn Olo's
+/// off or choose another.
 fn selected_ssh_agent() -> Option<PathBuf> {
-    let path = std::env::var_os("OLO_APP_SERVER_SETTINGS").map(PathBuf::from).unwrap_or_else(|| {
-        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-        config.join("olo/app_server.json")
-    });
-    let settings = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    const LARGEST: u64 = 1 << 20;
+    let path = std::env::var_os("OLO_APP_SERVER_SETTINGS").map(PathBuf::from).or_else(|| Some(olo_xdg::user_config_home()?.join("olo/app_server.json")));
+    let settings = match path.as_deref().map(|path| (path, olo_xdg::reference::try_read_text(path, LARGEST))) {
+        None => None,
+        Some((path, Ok(text))) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(settings) => Some(settings),
+            Err(e) => {
+                log(format!("no SSH agent set: {} isn't JSON: {e}", path.display()));
+                return None;
+            }
+        },
+        // (Nothing there: the defaults. A link to nothing is there, and so
+        // are settings in a folder that is one: `olo/` kept as a link to a
+        // profile that is away.)
+        Some((path, Err(e))) if e.kind() == std::io::ErrorKind::NotFound => match graphical::unreachable(path) {
+            None => None,
+            Some((at, how, e)) => {
+                log(format!("no SSH agent set: {} {how}: {e}", at.display()));
+                return None;
+            }
+        },
+        Some((path, Err(e))) => {
+            log(format!("no SSH agent set: {} can't be read: {e}", path.display()));
+            return None;
+        }
+    };
     let passwords = settings.as_ref().and_then(|s| s.pointer("/security/passwords"));
     if passwords.and_then(|p| p.get("ssh_agent")?.as_bool()) == Some(false) {
         return None;
@@ -271,12 +313,17 @@ fn selected_ssh_agent() -> Option<PathBuf> {
 /// the user manager reads too), for everything the session starts (apps
 /// from Deskbar, Terminal's shells), unless the login already set them.
 /// Read before any thread is started: the environment can be set safely
-/// only then.
+/// only then. The file is the person's own (none with no home folder),
+/// read only as a regular file of at most 64 KiB, so a pipe in its place
+/// doesn't hold sign-in; and a folder in it is taken only when it is
+/// absolute, as a temporary folder has to be.
 fn take_tmpdir() {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-    let Ok(text) = std::fs::read_to_string(config.join(olo_system::env::TMPDIR_FILE)) else { return };
+    const LARGEST: u64 = 64 << 10;
+    let Some(config) = olo_xdg::user_config_home() else { return };
+    let Some(text) = olo_xdg::reference::read_text(&config.join(olo_system::env::TMPDIR_FILE), LARGEST) else { return };
     for (key, value) in tmpdir_vars(&text) {
-        if std::env::var_os(&key).is_none() && std::path::Path::new(&value).is_dir() {
+        let folder = std::path::Path::new(&value);
+        if std::env::var_os(&key).is_none() && folder.is_absolute() && folder.is_dir() {
             // SAFETY: at the start, before any thread (see above).
             unsafe { std::env::set_var(&key, &value) };
         }
@@ -881,7 +928,7 @@ impl Session {
             fds[0] = direct.as_raw_fd();
             fds.push(proxied.as_raw_fd());
         }
-        let mut env = vec![("OLO_WAYLAND_FD", fds[0].to_string()), ("OLO_IPC_FD", fds[1].to_string())];
+        let mut env: Vec<(&str, OsString)> = vec![("OLO_WAYLAND_FD", fds[0].to_string().into()), ("OLO_IPC_FD", fds[1].to_string().into())];
         if self.greeter {
             // (The login screen: app_server reads and starts no command shortcuts.)
             env.push(("OLO_GREETER", "1".into()));
@@ -891,7 +938,7 @@ impl Session {
             env.push(("OLO_RESCUE", "1".into()));
         }
         if let Some(fd) = fds.get(2) {
-            env.push(("OLO_WAYLAND_PROXY_FD", fd.to_string()));
+            env.push(("OLO_WAYLAND_PROXY_FD", fd.to_string().into()));
         }
         // The first app_server of a session starting shows Olo's start-up
         // screen; one restarted, the upgrade's veil.
@@ -986,7 +1033,7 @@ impl Session {
             return;
         }
         set_cloexec(fd, false);
-        child.pid = spawn(&child.argv, &[("OLO_WAYLAND_FD", fd.to_string()), ("OLO_WAYLAND_UPSTREAM", upstream.display().to_string())]).unwrap_or(0);
+        child.pid = spawn(&child.argv, &[("OLO_WAYLAND_FD", fd.to_string().into()), ("OLO_WAYLAND_UPSTREAM", upstream.into_os_string())]).unwrap_or(0);
         set_cloexec(fd, true);
         self.proxy_binary = proxy_binary();
         log(format!("olo-wlproxy started (pid {})", child.pid));
@@ -1941,14 +1988,9 @@ impl Session {
             control.remove();
         }
         let proxy = self.proxy.as_ref().map_or(0, |p| p.2.pid);
-        let pids: Vec<i32> = self.shell.iter().map(|c| c.pid).chain([self.server.pid, proxy]).chain(self.retired.iter().copied()).filter(|&p| p > 0).collect();
-        for &p in &pids {
-            // SAFETY: signalling our own children.
-            unsafe { libc::kill(p, libc::SIGTERM) };
-        }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        for &p in &pids {
-            wait_status(p, deadline.saturating_duration_since(Instant::now()));
+        let pids: Vec<i32> = self.shell.iter().map(|c| c.pid).chain([self.server.pid, proxy]).chain(self.retired.iter().copied()).collect();
+        for pid in end_children(&pids, Duration::from_secs(3), KILLED_WAIT) {
+            log(format!("pid {pid} was killed but hasn't ended yet"));
         }
         if let Some(w) = &self.upgrades {
             w.forget();
@@ -2015,14 +2057,16 @@ fn describe(status: i32) -> String {
 
 /// Start `argv[0]` (preferring the binary next to ours, so a development
 /// build runs its own components).
-fn spawn(argv: &[String], env: &[(&str, String)]) -> Option<i32> {
+/// Starts `argv` with `env` added, each value as its own bytes (a path
+/// in a runtime folder whose name isn't UTF-8 stays whole).
+fn spawn(argv: &[String], env: &[(&str, OsString)]) -> Option<i32> {
     spawn_child(argv, env, false, None)
 }
 
-fn spawn_child(argv: &[String], env: &[(&str, String)], compositor: bool, links: Option<&mut passwords::Links>) -> Option<i32> {
+fn spawn_child(argv: &[String], env: &[(&str, OsString)], compositor: bool, links: Option<&mut passwords::Links>) -> Option<i32> {
     // xdg-desktop-portal on an agent screen's bus (own_bus::services).
-    let portal_env = argv[0].ends_with("/xdg-desktop-portal").then(|| (own_bus::PORTAL_FRONTEND_ENV.0, own_bus::PORTAL_FRONTEND_ENV.1.to_owned()));
-    let env: Vec<(&str, String)> = env.iter().cloned().chain(portal_env).collect();
+    let portal_env = argv[0].ends_with("/xdg-desktop-portal").then(|| (own_bus::PORTAL_FRONTEND_ENV.0, OsString::from(own_bus::PORTAL_FRONTEND_ENV.1)));
+    let env: Vec<(&str, OsString)> = env.iter().cloned().chain(portal_env).collect();
     let env = env.as_slice();
     let sibling = exe().parent().map(|d| d.join(&argv[0]));
     let program: OsString = match sibling {
@@ -2072,6 +2116,57 @@ fn spawn_child(argv: &[String], env: &[(&str, String)], compositor: bool, links:
     }
 }
 
+/// How long the session waits for a child it killed (SIGKILL) to end,
+/// once [`end_children`]'s grace is up.
+const KILLED_WAIT: Duration = Duration::from_secs(2);
+
+/// Ends the session's children `pids` as the session ends: each asked to
+/// end (SIGTERM), waited for until `grace` is up, then killed (SIGKILL)
+/// if it's still running, and waited for again, up to `killed_wait`. A
+/// pid is signalled only while `waitpid` says it's a child of ours not
+/// yet reaped, so its id can't have been given to another process (a
+/// child's isn't until it's reaped): one reaped already, or 0 (no child),
+/// is passed over. Gives the children still running after that (stuck
+/// in the kernel).
+fn end_children(pids: &[i32], grace: Duration, killed_wait: Duration) -> Vec<i32> {
+    let asked: Vec<i32> = pids.iter().copied().filter(|&pid| unreaped(pid)).collect();
+    for &pid in &asked {
+        // SAFETY: a signal to our own child, not yet reaped.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let deadline = Instant::now() + grace;
+    let running: Vec<i32> = asked.into_iter().filter(|&pid| wait_status(pid, deadline.saturating_duration_since(Instant::now())).is_none()).collect();
+    let mut killed = Vec::new();
+    for pid in running {
+        // (Looked at again: one that ended in the grace is reaped now,
+        // never signalled.)
+        if unreaped(pid) {
+            // SAFETY: as above.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            killed.push(pid);
+        }
+    }
+    let deadline = Instant::now() + killed_wait;
+    killed.into_iter().filter(|&pid| wait_status(pid, deadline.saturating_duration_since(Instant::now())).is_none()).collect()
+}
+
+/// Whether `pid` is a child of ours still running (or stopped), not yet
+/// reaped; one that has ended is reaped now.
+fn unreaped(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    loop {
+        let mut status = 0;
+        // SAFETY: waitpid of one pid of ours, which writes only `status`.
+        match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
+            0 => return true,
+            r if r < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return false,
+        }
+    }
+}
+
 /// Wait up to `timeout` for `pid` to exit (reaping it).
 fn wait_status(pid: i32, timeout: Duration) -> Option<i32> {
     let deadline = Instant::now() + timeout;
@@ -2079,6 +2174,9 @@ fn wait_status(pid: i32, timeout: Duration) -> Option<i32> {
         let mut status = 0;
         // SAFETY: plain waitpid.
         let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if r < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
         if r == pid || r < 0 {
             return Some(if r == pid { status } else { -1 });
         }
@@ -2205,7 +2303,6 @@ fn set_session_env(display: &str, ipc: &Path) {
     olo_xdg::locale::set();
     let vars = [
         ("WAYLAND_DISPLAY", display.to_owned()),
-        ("OLO_SOCKET", ipc.display().to_string()),
         ("OLO_SESSION", "1".into()),
         ("OLO_SESSION_PID", std::process::id().to_string()),
         ("XDG_CURRENT_DESKTOP", olo_xdg::CURRENT_DESKTOP.into()),
@@ -2228,6 +2325,9 @@ fn set_session_env(display: &str, ipc: &Path) {
         // SAFETY: single-threaded start-up.
         unsafe { std::env::set_var(k, v) };
     }
+    // (The socket's path as its own bytes.)
+    // SAFETY: single-threaded start-up.
+    unsafe { std::env::set_var("OLO_SOCKET", ipc) };
     // Keep any value inherited from the login, including an empty one.
     if std::env::var_os("SSH_AUTH_SOCK").is_none()
         && let Some(socket) = selected_ssh_agent()
@@ -2280,6 +2380,9 @@ fn now_secs() -> u64 {
 mod test_dir;
 
 #[cfg(test)]
+mod children_tests;
+
+#[cfg(test)]
 /// Starts `c`, a program just copied: another test forking while the
 /// copy was open for writing keeps it busy (ETXTBSY) for a moment.
 fn spawn_just_copied(c: &mut std::process::Command) -> std::process::Child {
@@ -2294,47 +2397,151 @@ fn spawn_just_copied(c: &mut std::process::Command) -> std::process::Child {
 
 #[cfg(test)]
 mod tmpdir_tests {
+    use crate::children_tests::in_children;
+    use std::{
+        ffi::{OsStr, OsString},
+        os::unix::ffi::{OsStrExt as _, OsStringExt as _},
+        path::Path,
+    };
+
+    /// A pipe at `path`.
+    fn pipe_at(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path in the test's own folder.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    /// `text` at `path`, its folders made.
+    fn write_at(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// The temporary folder Olo Doctor chose is taken from the person's
+    /// own config folder only, only when it is absolute, and without
+    /// waiting on a pipe in its file's place. With no home folder it was
+    /// read from `.config` in the working folder, a relative one was taken
+    /// against the working folder, and a pipe held sign-in.
+    #[test]
+    fn the_temporary_folder_is_taken_only_as_the_person_set_it() {
+        let cases = ["no home folder", "a relative folder", "a pipe"];
+        let env = |case: &str, root: &Path| match case {
+            "no home folder" => Vec::new(),
+            "a relative folder" => vec![("HOME", root.join("home").into()), ("XDG_CONFIG_HOME", root.join("relative").into())],
+            _ => vec![("HOME", root.join("home").into()), ("XDG_CONFIG_HOME", root.join("pipe").into())],
+        };
+        in_children(&cases, env, |case, root| {
+            let file = |config: &str| root.join(config).join(olo_system::env::TMPDIR_FILE);
+            std::fs::create_dir_all(root.join("rel")).unwrap();
+            match case {
+                // (Absolute and UTF-8 whatever the folder's own name: the
+                // working folder's `rel`.)
+                "no home folder" => write_at(&file(".config"), "TMPDIR=/proc/self/cwd/rel\n"),
+                "a relative folder" => write_at(&file("relative"), "TMPDIR=rel\n"),
+                _ => pipe_at(&file("pipe")),
+            }
+            super::take_tmpdir();
+            assert_eq!(std::env::var_os("TMPDIR"), None, "{case}");
+        });
+    }
+
+    /// The SSH agent is chosen from the person's own settings only, and
+    /// none is set when their settings are there but can't be read (a
+    /// pipe in their place, a file too large to read, a link to nothing,
+    /// a folder above them that is a link to nothing, text that isn't
+    /// JSON). With no home folder the settings were read
+    /// from `.config` in the working folder, a pipe held sign-in, and the
+    /// others gave Olo's agent though the settings might turn it off.
+    #[test]
+    fn the_ssh_agent_is_chosen_only_from_the_persons_settings() {
+        let cases = ["no home folder", "a pipe", "too large", "a link to nothing", "a folder linked to nothing", "not JSON"];
+        let env = |case: &str, root: &Path| {
+            let mut vars: Vec<(&'static str, OsString)> = vec![("XDG_RUNTIME_DIR", root.into())];
+            match case {
+                "no home folder" => {}
+                "a pipe" | "a link to nothing" => vars.push(("OLO_APP_SERVER_SETTINGS", root.join("settings.json").into())),
+                _ => vars.push(("HOME", root.join("home").into())),
+            }
+            vars
+        };
+        in_children(&cases, env, |case, root| {
+            let off = serde_json::json!({"security": {"passwords": {"manager": "olo", "ssh_agent": false}}}).to_string();
+            let settings = root.join("home/.config/olo/app_server.json");
+            match case {
+                "no home folder" => write_at(&root.join(".config/olo/app_server.json"), &off),
+                "a pipe" => pipe_at(&root.join("settings.json")),
+                "a link to nothing" => std::os::unix::fs::symlink(root.join("dotfiles/app_server.json"), root.join("settings.json")).unwrap(),
+                "not JSON" => write_at(&settings, &off[..off.len() - 1]),
+                "a folder linked to nothing" => {
+                    std::fs::create_dir_all(root.join("home/.config")).unwrap();
+                    std::os::unix::fs::symlink(root.join("dotfiles/olo"), root.join("home/.config/olo")).unwrap();
+                }
+                _ => write_at(&settings, &format!("{off}{}", " ".repeat(1 << 20))),
+            }
+            let expected = (case == "no home folder").then(olo_xdg::ssh_agent_socket);
+            assert_eq!(super::selected_ssh_agent(), expected, "{case}");
+        });
+    }
+
+    /// A session resuming from an older build tells its programs the
+    /// socket's path as it is now, absolute, though that build gave a
+    /// relative one, which each program takes against its own working
+    /// folder.
+    #[test]
+    fn a_resumed_session_gives_its_socket_again() {
+        let env = |_: &str, root: &Path| vec![("XDG_RUNTIME_DIR", root.into()), ("OLO_SOCKET", "olo-wayland-9.sock".into())];
+        in_children(&["relative"], env, |_, root| {
+            super::take_socket(Some("wayland-9"));
+            assert_eq!(std::env::var_os("OLO_SOCKET"), Some(root.join("olo-wayland-9.sock").into_os_string()));
+        });
+    }
+
+    /// The programs the session starts are given its socket as its path's
+    /// own bytes. A runtime folder whose name isn't UTF-8 gave them a path
+    /// with U+FFFD in it, which names no socket.
+    #[test]
+    fn programs_are_given_the_sessions_socket_as_it_is() {
+        let env = |_: &str, root: &Path| vec![("HOME", root.into()), ("XDG_RUNTIME_DIR", root.into())];
+        in_children(&["not UTF-8"], env, |_, _| {
+            let socket: &[u8] = b"/run/user/olo-\xff/olo-wayland-9.sock";
+            super::set_session_env("wayland-9", Path::new(OsStr::from_bytes(socket)));
+            assert_eq!(std::env::var_os("OLO_SOCKET").map(OsString::into_vec), Some(socket.to_vec()));
+        });
+    }
+
+    /// Each case: its manager, whether its SSH agent is on, the socket the
+    /// login gave (if any), and the socket the session is to give.
+    const AGENT_CASES: [(&str, &str, bool, Option<&str>, &str); 6] = [
+        ("Olo's, on", "olo", true, None, "olo"),
+        ("Olo's, off", "olo", false, None, "off"),
+        ("1Password's, the login's socket", "1password", true, Some("ana.sock"), "ana.sock"),
+        ("1Password's, the login's empty socket", "1password", true, Some(""), ""),
+        ("1Password's, off", "1password", false, None, "off"),
+        ("1Password's, on", "1password", true, None, "1password"),
+    ];
+
     #[test]
     fn the_selected_ssh_agent_applies_at_sign_in_unless_the_login_supplied_one() {
-        const CHILD: &str = "OLO_CHECK_SSH_AGENT";
-        if let Some(expected) = std::env::var_os(CHILD) {
-            super::set_session_env("wayland-sam", std::path::Path::new("test.sock"));
-            let actual = std::env::var_os("SSH_AUTH_SOCK");
-            let expected = match expected.to_str().unwrap() {
+        let case_of = |case: &str| AGENT_CASES.into_iter().find(|c| c.0 == case).unwrap();
+        let env = move |case: &str, root: &Path| {
+            let (_, _, _, inherited, _) = case_of(case);
+            let mut vars: Vec<(&'static str, OsString)> = vec![("HOME", root.into()), ("XDG_RUNTIME_DIR", root.into()), ("OLO_APP_SERVER_SETTINGS", root.join("settings.json").into())];
+            vars.extend(inherited.map(|socket| ("SSH_AUTH_SOCK", socket.into())));
+            vars
+        };
+        in_children(&AGENT_CASES.map(|c| c.0), env, |case, root| {
+            let (_, manager, on, _, expected) = case_of(case);
+            write_at(&root.join("settings.json"), &serde_json::json!({"security": {"passwords": {"manager": manager, "ssh_agent": on}}}).to_string());
+            super::set_session_env("wayland-sam", Path::new("test.sock"));
+            let expected = match expected {
                 "olo" => Some(olo_xdg::ssh_agent_socket().into_os_string()),
-                "1password" => Some(std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".1password/agent.sock").into_os_string()),
+                "1password" => Some(root.join(".1password/agent.sock").into_os_string()),
                 "off" => None,
-                _ => Some(expected),
+                socket => Some(socket.into()),
             };
-            assert_eq!(actual, expected);
-            return;
-        }
-        let root = super::test_dir::new("olo-sign-in-");
-        let file = root.path().join("settings.json");
-        for (manager, on, inherited, expected) in [
-            ("olo", true, None, "olo"),
-            ("olo", false, None, "off"),
-            ("1password", true, Some("ana.sock"), "ana.sock"),
-            ("1password", true, Some(""), ""),
-            ("1password", false, None, "off"),
-            ("1password", true, None, "1password"),
-        ] {
-            let settings = serde_json::json!({"security": {"passwords": {"manager": manager, "ssh_agent": on}}});
-            std::fs::write(&file, settings.to_string()).unwrap();
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child
-                .args(["--exact", "tmpdir_tests::the_selected_ssh_agent_applies_at_sign_in_unless_the_login_supplied_one"])
-                .env(CHILD, expected)
-                .env("HOME", root.path())
-                .env("XDG_RUNTIME_DIR", root.path())
-                .env("OLO_APP_SERVER_SETTINGS", &file)
-                .env_remove("SSH_AUTH_SOCK");
-            if let Some(value) = inherited {
-                child.env("SSH_AUTH_SOCK", value);
-            }
-            let out = child.output().unwrap();
-            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
-        }
+            assert_eq!(std::env::var_os("SSH_AUTH_SOCK"), expected, "{case}");
+        });
     }
 
     #[test]
@@ -2376,6 +2583,46 @@ mod retire_tests {
         for p in ["/usr/libexec/xdg-desktop-portal-gtk", "xdg-desktop-portal-gnome", "tabula-deskbar"] {
             assert!(!super::runs(p), "{p}");
         }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    /// A child that ignores being asked to end (SIGTERM) is killed once
+    /// the session's grace for it is up, and reaped, so it can't outlive
+    /// the session. (In a child of its own: no other test there reaps
+    /// what it starts.)
+    #[test]
+    fn a_child_that_ignores_sigterm_is_killed_as_the_session_ends() {
+        crate::children_tests::in_children(
+            &["ignores SIGTERM"],
+            |_, _| Vec::new(),
+            |_, _| {
+                use std::os::unix::process::CommandExt as _;
+                let mut command = std::process::Command::new("/bin/sh");
+                // (It reads a line that never comes: the pipe is held open.)
+                command.args(["-c", "read -r line"]).stdin(std::process::Stdio::piped());
+                // SAFETY: only signal(2) between fork and exec.
+                unsafe {
+                    command.pre_exec(|| {
+                        libc::signal(libc::SIGTERM, libc::SIG_IGN);
+                        Ok(())
+                    })
+                };
+                let mut child = command.spawn().unwrap();
+                let pid = child.id() as i32;
+                let left = super::end_children(&[pid], std::time::Duration::ZERO, crate::children_tests::HANG_GUARD);
+                let running = super::unreaped(pid);
+                if running {
+                    // (Not reaped yet: its id is still its own.)
+                    let _ = child.kill();
+                }
+                // (Where end_children reaped it, this finds it gone: no
+                // other child is started in this process.)
+                let _ = child.wait();
+                assert!(left.is_empty() && !running, "still running: {left:?}, {running}");
+            },
+        );
     }
 }
 
@@ -2479,21 +2726,23 @@ mod service_restart_tests {
     fn passwords_can_start_once_after_the_old_session_gave_up_its_agent() {
         use std::os::unix::fs::PermissionsExt;
         const CASE: &str = "OLO_TEST_PASSWORDS_RETRY";
+        const SCRATCH: &str = "pw-";
+        let vars = |root: &Path| -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+            [CASE, "HOME", "TMPDIR", "XDG_RUNTIME_DIR"].into_iter().map(|k| (k.into(), if k == CASE { "1".into() } else { root.into() })).collect()
+        };
         if std::env::var_os(CASE).is_none() {
-            let dir = test_dir::with_limit("pw-", 80);
-            let session = dir.path().join("olo-session");
-            let app = dir.path().join("olo-passwords");
+            let dir = test_dir::with_limit(SCRATCH, 80);
+            let root = dir.path().canonicalize().unwrap();
+            let session = root.join("olo-session");
+            let app = root.join("olo-passwords");
             std::fs::copy(std::env::current_exe().unwrap(), &session).unwrap();
             std::fs::write(&app, format!("#!/bin/sh\necho \"$1\" >> launches\nif [ -p hold ]; then read -r line < hold; fi\nexit {}\n", olo_xdg::SERVICE_NOT_WANTED)).unwrap();
             std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o700)).unwrap();
             let output = crate::spawn_just_copied(
                 Command::new(session)
                     .env_clear()
-                    .env(CASE, "1")
-                    .env("HOME", dir.path())
-                    .env("TMPDIR", dir.path())
-                    .env("XDG_RUNTIME_DIR", dir.path())
-                    .current_dir(dir.path())
+                    .envs(vars(&root))
+                    .current_dir(&root)
                     .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::piped())
@@ -2504,6 +2753,9 @@ mod service_restart_tests {
             assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stderr));
             return;
         }
+        // (Only in the child this test started: it reaps every child of
+        // the process it runs in.)
+        assert!(crate::children_tests::started_here(SCRATCH, &vars(&std::env::current_dir().unwrap())), "not a child this test started");
         // SAFETY: the fixture drives reap itself, outside the signal loop.
         unsafe { libc::signal(libc::SIGIO, libc::SIG_IGN) };
         let argv = vec!["olo-passwords".into(), "--agent".into()];

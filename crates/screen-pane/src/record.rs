@@ -20,13 +20,21 @@
 //! x, y, width, height (u16) and compressed length (u32) before its bytes.
 
 use std::{
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    path::Path,
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
+use olo_protocol::{Client, Event, EventKind, ImageFormat, Reply, Request};
+
 pub use olo_screen_codec::olof::{Entry, Frame, Player, Segment, Writer, frame_at, index_dir, last_size, prune};
 
-use crate::{history, screens};
+use crate::{
+    history,
+    screens::{self, LaunchIdentity, RecorderBinding, RecorderLock, SessionPresence},
+};
 
 /// How often the screen is looked at at the most, after an action and
 /// otherwise (and how often it is looked at whatever it drew, where its
@@ -37,6 +45,12 @@ const IDLE: Duration = Duration::from_secs(1);
 /// its screen is there and whether an upgrade asks it to become its new
 /// version (the session stops, 90 s on, a program still the old one).
 const WAKE: Duration = Duration::from_secs(30);
+const VERIFY_RETRY: Duration = Duration::from_millis(500);
+const SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(2);
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCK_WAIT: Duration = Duration::from_secs(WAKE.as_secs() + PICTURE_TIMEOUT.as_secs() + 2);
+pub(crate) const LAUNCH_ENV: &str = "OLO_RECORDER_LAUNCH";
+pub(crate) const WAIT_ENV: &str = "OLO_RECORDER_WAIT";
 /// How long after an action it is looked at often.
 const BUSY_FOR: Duration = Duration::from_secs(5);
 
@@ -101,16 +115,24 @@ struct Said {
     gone: bool,
 }
 
-/// Has `said` told whenever screen `screen` draws something new, by a
-/// thread that reads its app_server's events; false where that
-/// app_server can't be asked or doesn't say (the screen is then looked
-/// at by the clock, as it always was).
-fn follow_paints(screen: &screens::Screen, said: &Arc<(Mutex<Said>, Condvar)>) -> bool {
-    use olo_protocol::{Client, Event, EventKind, Reply, Request};
-    let Ok(mut client) = Client::connect_to(&screen.olo_socket) else { return false };
-    if !matches!(client.request(&Request::SubscribeTo { events: vec![EventKind::Painted] }), Ok(Reply::Ok)) {
-        return false;
+struct PaintSubscription(UnixStream);
+
+impl Drop for PaintSubscription {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Both);
     }
+}
+
+/// Listen for Paint events while the recorder owns the subscription.
+fn follow_paints(screen: &screens::Screen, said: &Arc<(Mutex<Said>, Condvar)>) -> Option<PaintSubscription> {
+    let deadline = Instant::now() + SUBSCRIBE_TIMEOUT;
+    let stream = crate::rex_sock::connect_compositor_verified(&screen.olo_socket, deadline).ok()?;
+    let mut client = Client::from_connected_until(stream, deadline).ok()?;
+    if !matches!(client.request(&Request::SubscribeTo { events: vec![EventKind::Painted] }), Ok(Reply::Ok)) {
+        return None;
+    }
+    client.clear_deadline().ok()?;
+    let closer = client.closer().ok()?;
     let said = said.clone();
     let tell = move |f: &dyn Fn(&mut Said)| {
         f(&mut said.0.lock().unwrap_or_else(|e| e.into_inner()));
@@ -126,61 +148,77 @@ fn follow_paints(screen: &screens::Screen, said: &Arc<(Mutex<Said>, Condvar)>) -
             }
             tell(&|s| s.gone = true);
         })
-        .is_ok()
+        .ok()?;
+    Some(PaintSubscription(closer))
 }
 
-/// Record screen `name` until it is gone. One recorder a screen: a
-/// second (two agents acting at once on a screen that had none) finds
-/// the first's lock and leaves.
+/// Record screen `name` until it is gone.
 pub fn run(name: &str) -> Result<(), String> {
-    let screen = screens::get(name)?;
-    // (Held until this process ends or becomes its new version, which
-    // takes it again itself.)
-    let Some(_lock) = screens::take_recorder_lock(name) else { return Ok(()) };
-    if !screen.alive() {
+    let launch = std::env::var_os(LAUNCH_ENV).map(|stored| serde_json::from_str(stored.to_str().unwrap_or_default())).transpose().map_err(|error| error.to_string())?;
+    run_for_launch(name, launch, std::env::var_os(WAIT_ENV).is_some_and(|wait| wait == "1"))
+}
+
+pub(crate) fn run_for_launch(name: &str, launch: Option<LaunchIdentity>, wait: bool) -> Result<(), String> {
+    let binding = RecorderBinding::open(name)?;
+    let screen = binding.screen();
+    if launch.is_some_and(|expected| screen.launch_identity() != expected) {
         return Ok(());
     }
-    let picture = screens::recorder_frame(name);
-    let _ = std::fs::create_dir_all(picture.parent().unwrap());
-    // (The frame read through it is gone with the recorder: in the
-    // runtime folder, it's memory, 5 MB a screen. Ended with its screen's
-    // process group, `screens::stop` removes it.)
-    let _frame = screens::Removed(picture.clone());
-    let actions = history::dir(name).join("actions.jsonl");
-    // The limits in Preferences, and what is past them already gone.
-    let (max_bytes, max_age) = history::limits(Some(&screen));
-    history::prune(max_age);
-    let mut w = Writer::new(history::dir(name), max_bytes);
-    let mut failures = 0;
-    // When an upgrade replaces this program's file (olo-session's SIGURG),
-    // it becomes the new version between two frames: what it wrote is
-    // whole on disk, and the new version starts a segment of its own.
-    // (It ignored that, so the session stopped it 90 s after every
-    // upgrade as a program still on the old version, and nothing starts
-    // a running screen's recorder again: five screens' frames weren't
-    // kept from an upgrade on. Ben, 2026-11-18.)
+    let Some(_lock) = wait_for_recorder_lock(name, &binding, wait && launch.is_some())? else { return Ok(()) };
+    // After an upgrade, re-exec between frames so the new recorder starts
+    // its own segment. Keep checking when the session is hard to verify.
     let mut upgrade = olo_kit::restore::upgrade_signal();
-    // What it has drawn since the last look (the first look is due at
-    // once: what the screen shows as recording begins).
-    let said = Arc::new((Mutex::new(Said { painted: true, gone: false }), Condvar::new()));
-    let tells = follow_paints(&screen, &said);
-    let mut looked: Option<Instant> = None;
-    loop {
-        if !screen.alive() {
-            break;
-        }
+    let mut check_upgrade = || {
         if upgrade.as_ref().is_some_and(asked) {
             let e = olo_kit::restore::exec_new_version();
             tracing::warn!("recording {name}: couldn't become the new version ({e}); going on as this one");
-            // (Asked once: not tried again at every frame.)
             upgrade = None;
         }
-        if tells {
+    };
+    if !wait_for_verified_session(&binding, &mut check_upgrade) {
+        return Ok(());
+    }
+    let views = screens::dir().join("views");
+    std::fs::create_dir_all(&views).map_err(|error| error.to_string())?;
+    let actions = history::dir(name).join("actions.jsonl");
+    // The limits in Preferences, and what is past them already gone.
+    let mut limits = history::limits(Some(screen));
+    if !wait_for_verified_session(&binding, &mut check_upgrade) {
+        return Ok(());
+    }
+    if let Some((_, max_age)) = limits {
+        history::prune(max_age, name, None);
+    }
+    let mut w = Writer::new(history::dir(name), limits.map_or(u64::MAX, |(max_bytes, _)| max_bytes));
+    let mut limits_due = Instant::now() + WAKE;
+    let mut failures = 0;
+    // What it has drawn since the last look (the first look is due at
+    // once: what the screen shows as recording begins).
+    let said = Arc::new((Mutex::new(Said { painted: true, gone: false }), Condvar::new()));
+    let subscription = follow_paints(screen, &said);
+    let mut looked: Option<Instant> = None;
+    loop {
+        if !wait_for_verified_session(&binding, &mut check_upgrade) {
+            break;
+        }
+        if limits.is_none() && Instant::now() >= limits_due {
+            limits = history::limits(Some(screen));
+            limits_due = Instant::now() + WAKE;
+            if !wait_for_verified_session(&binding, &mut check_upgrade) {
+                break;
+            }
+            if let Some((max_bytes, max_age)) = limits {
+                history::prune(max_age, name, Some(&w));
+                w.set_max_bytes(max_bytes);
+            }
+        }
+        if subscription.is_some() {
             // Until it draws something new; and now and then all the
             // same, for the two things looked at above.
             let mut s = said.0.lock().unwrap_or_else(|e| e.into_inner());
             if !s.painted && !s.gone {
-                s = said.1.wait_timeout(s, WAKE).unwrap_or_else(|e| e.into_inner()).0;
+                let wait = if limits.is_none() { WAKE.min(limits_due.saturating_duration_since(Instant::now())) } else { WAKE };
+                s = said.1.wait_timeout(s, wait).unwrap_or_else(|e| e.into_inner()).0;
             }
             if s.gone {
                 break;
@@ -198,8 +236,20 @@ pub fn run(name: &str) -> Result<(), String> {
         if let Some(last) = looked {
             std::thread::sleep(period.saturating_sub(last.elapsed()));
         }
+        if !wait_for_verified_session(&binding, &mut check_upgrade) {
+            break;
+        }
         looked = Some(Instant::now());
-        match screen.picture(&picture, None, true, olo_protocol::ImageFormat::Rgba).and_then(|()| read_rgba_frame_bounded(&picture)) {
+        let frame = picture(screen, &views);
+        match binding.presence() {
+            SessionPresence::Running => {}
+            SessionPresence::Gone => break,
+            SessionPresence::Unverified => {
+                said.0.lock().unwrap_or_else(|e| e.into_inner()).painted = true;
+                continue;
+            }
+        }
+        match frame {
             Ok(frame) => {
                 failures = 0;
                 if let Err(e) = w.add(frame, history::now_ms()) {
@@ -218,6 +268,53 @@ pub fn run(name: &str) -> Result<(), String> {
             }
         }
     }
-    let _ = std::fs::remove_file(&picture);
     Ok(())
+}
+
+fn wait_for_recorder_lock(name: &str, binding: &RecorderBinding, retry: bool) -> Result<Option<std::os::fd::OwnedFd>, String> {
+    let until = Instant::now() + LOCK_WAIT;
+    loop {
+        if binding.presence() == SessionPresence::Gone {
+            return Ok(None);
+        }
+        match screens::recorder_lock_status(name)? {
+            RecorderLock::Acquired(fd) => return Ok(Some(fd)),
+            RecorderLock::Absent => return Ok(None),
+            RecorderLock::Busy if retry && Instant::now() < until => std::thread::sleep(VERIFY_RETRY.min(until.saturating_duration_since(Instant::now()))),
+            RecorderLock::Busy => return Ok(None),
+        }
+    }
+}
+
+/// Each request owns the directory for the picture and its temporary file.
+pub(crate) fn private_picture(views: &Path, prefix: &str) -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = tempfile::Builder::new().prefix(prefix).rand_bytes(6).permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(views)?;
+    // Keep the runtime path relative if the caller passed a relative path.
+    let name = folder.path().file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let picture = views.join(name).join("picture.rgba");
+    Ok((folder, picture))
+}
+
+fn picture(screen: &screens::Screen, views: &Path) -> Result<Frame, String> {
+    let (_folder, path) = private_picture(views, &format!("record-{}.", screen.name)).map_err(|error| error.to_string())?;
+    let request = Request::Screenshot { path: path.display().to_string(), output: None, window: None, border: true, pointer: true, format: ImageFormat::Rgba, as_shown: false };
+    match screen.request_timeout(&request, PICTURE_TIMEOUT)? {
+        Reply::Ok => read_rgba_frame_bounded(&path),
+        _ => Err(format!("unexpected picture reply for screen {}", screen.name)),
+    }
+}
+
+fn wait_for_verified_session(binding: &RecorderBinding, check_upgrade: &mut impl FnMut()) -> bool {
+    loop {
+        let presence = binding.presence();
+        if presence != SessionPresence::Gone {
+            check_upgrade();
+        }
+        match presence {
+            SessionPresence::Running => return true,
+            SessionPresence::Gone => return false,
+            SessionPresence::Unverified => std::thread::sleep(VERIFY_RETRY),
+        }
+    }
 }

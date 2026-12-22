@@ -17,7 +17,7 @@ use crate::Bitmap;
 use lofty::prelude::*;
 use openh264::formats::YUVSource;
 
-use super::load::{Body, Image, Update, color_image, open_regular_file, reopen_regular_file};
+use super::load::{Body, Image, Update, color_image, open_held_regular_file, reopen_regular_file};
 
 #[derive(Clone)]
 pub struct Media {
@@ -34,6 +34,9 @@ pub struct Media {
     /// Its chapters (an MP4's `chpl`: Olo's recordings' marks): where
     /// each starts (seconds) and its title.
     pub chapters: Vec<(f64, String)>,
+    /// The file these facts were read from, for its player: another file
+    /// put at its name later isn't what plays.
+    pub source: Option<crate::input::Input>,
 }
 
 pub fn format_duration(secs: f64) -> String {
@@ -42,13 +45,14 @@ pub fn format_duration(secs: f64) -> String {
 }
 
 pub fn audio(path: &Path) -> Result<Update, String> {
-    let (file, _) = open_regular_file(path)?;
+    let (file, _, entry) = open_held_regular_file(path)?;
     let mut probe = lofty::probe::Probe::new(BufReader::new(file));
     if let Some(kind) = lofty::file::FileType::from_path(path) {
         probe = probe.set_file_type(kind);
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: true, video: false, note: "Audio".into(), chapters: Vec::new() };
+    let source = Some(crate::input::Input::held(path, entry));
+    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: true, video: false, note: "Audio".into(), chapters: Vec::new(), source };
     if let Ok(f) = probe.read() {
         let p = f.properties();
         let d = p.duration().as_secs_f64();
@@ -104,9 +108,10 @@ pub fn audio(path: &Path) -> Result<Update, String> {
 }
 
 pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
-    let (file, metadata) = open_regular_file(path)?;
+    let (file, metadata, entry) = open_held_regular_file(path)?;
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new() };
+    let source = Some(crate::input::Input::held(path, entry));
+    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new(), source };
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(file, &mut m, cancel) } else { mp4(&file, metadata.len(), &mut m, cancel) };
     if let Err(e) = res {

@@ -21,7 +21,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use olo_sync::Mutex;
+use olo_sync::{Condvar, Mutex};
 
 /// Where SIGURG lands.
 static PIPE: AtomicI32 = AtomicI32::new(-1);
@@ -134,9 +134,28 @@ pub fn on_upgrade_failed(f: impl Fn() + Send + Sync + 'static) {
 
 /// While `busy` says so (sharing a screen, requests under way) an upgrade
 /// of the app's binary waits; the app becomes the new version once it
-/// says no (asked four times a second while one is due).
+/// says no. It's asked at once, then a quarter of a second later, then
+/// after twice as long each time, every 8 seconds at most
+/// ([`FREE_FIRST`], [`FREE_LONGEST`]), and at once again whenever the app
+/// says it may be free ([`upgrade_may_be_free`]).
 pub fn upgrade_waits_while(busy: impl Fn() -> bool + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).busy = Some(Arc::new(busy));
+}
+
+/// Says what kept the app busy ([`upgrade_waits_while`]) may have ended
+/// (a copy done, a share stopped): an upgrade waiting for it asks again
+/// now, rather than at its next look. Nothing waiting: nothing happens.
+pub fn upgrade_may_be_free() {
+    let (said, woken) = may_be_free();
+    *said.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    woken.notify_all();
+}
+
+/// Whether the app said it may be free since the wait last looked, and
+/// the wait's way to be woken when it does.
+fn may_be_free() -> &'static (Mutex<bool>, Condvar) {
+    static SAID: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+    SAID.get_or_init(|| (Mutex::new(false), Condvar::new()))
 }
 
 /// Whether the connection has gone. Upgrade waits can use this to
@@ -297,8 +316,15 @@ fn saved_state() -> Option<String> {
     }
 }
 
+/// The first wait before a busy app is asked again whether it's free
+/// ([`upgrade_waits_while`]); each wait after it is twice as long, up
+/// to [`FREE_LONGEST`].
+const FREE_FIRST: Duration = Duration::from_millis(250);
+/// The longest wait before a busy app is asked again.
+const FREE_LONGEST: Duration = Duration::from_secs(8);
+
 /// The app is told its new version is due, and waited for while it's
-/// busy.
+/// busy, for as long as it is (a copy, a screen share).
 fn wait_until_free() {
     let (due, busy) = {
         let hooks = hooks().lock().unwrap_or_else(|e| e.into_inner());
@@ -308,18 +334,44 @@ fn wait_until_free() {
         due();
     }
     let Some(busy) = busy else { return };
+    // (What the app said before this wait began was looked at by its
+    // first question.)
+    *may_be_free().0.lock().unwrap_or_else(|e| e.into_inner()) = false;
     let mut marked = false;
-    while busy() {
+    wait_while(&*busy, |wait| {
         // (Said, so olo-session doesn't stop it for being old.)
         if !marked {
             olo_kit_base::restore::mark_waiting(true);
             marked = true;
         }
-        std::thread::sleep(Duration::from_millis(250));
-    }
+        until_free_or(wait);
+    });
     if marked {
         olo_kit_base::restore::mark_waiting(false);
     }
+}
+
+/// Waits while `busy` says so: asked at once, then once after each wait
+/// `pause` is given, [`FREE_FIRST`] and then twice as long each time, up
+/// to [`FREE_LONGEST`].
+fn wait_while(busy: &dyn Fn() -> bool, mut pause: impl FnMut(Duration)) {
+    let mut wait = FREE_FIRST;
+    while busy() {
+        pause(wait);
+        wait = (wait * 2).min(FREE_LONGEST);
+    }
+}
+
+/// Waits `wait`, or less if the app says meanwhile that it may be free
+/// ([`upgrade_may_be_free`]), or said so since the last wait.
+fn until_free_or(wait: Duration) {
+    let (said, woken) = may_be_free();
+    let said = said.lock().unwrap_or_else(|e| e.into_inner());
+    let mut said = match woken.wait_timeout_while(said, wait, |said| !*said) {
+        Ok((said, _)) => said,
+        Err(e) => e.into_inner().0,
+    };
+    *said = false;
 }
 
 /// The compositor's connection is gone (app_server restarted in place,
@@ -632,6 +684,10 @@ pub(crate) fn init() {
     // it is done on the watching thread, which may wait for the windows.
     olo_interface::on_compositor_lost(|| {
         COMPOSITOR_LOST.store(true, Ordering::Release);
+        // (An upgrade waiting for the app asks it again now: with the
+        // windows gone it may be free. This runs on the app's looper,
+        // not in a signal handler.)
+        upgrade_may_be_free();
         let fd = PIPE.load(Ordering::Relaxed);
         if fd >= 0 {
             // SAFETY: a byte down our own pipe.
@@ -703,6 +759,38 @@ mod tests {
         assert!(binary.for_exec().unwrap().checked.is_none());
         upgrade_binary(&binary);
         assert!(taking_work.load(Ordering::Relaxed), "the failed upgrade left admission closed");
+    }
+
+    /// An upgrade waiting for a busy app asks it again after a quarter of
+    /// a second, then after twice as long each time, every 8 seconds at
+    /// most. It asked four times a second for as long as the app was busy
+    /// (a copy, a screen share: minutes).
+    #[test]
+    fn a_busy_app_is_asked_less_often_the_longer_it_is_busy() {
+        let asked = std::cell::Cell::new(0);
+        let mut waits = Vec::new();
+        wait_while(
+            &|| {
+                asked.set(asked.get() + 1);
+                asked.get() <= 10
+            },
+            |wait| waits.push(wait),
+        );
+        assert_eq!(waits, [250, 500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000].map(Duration::from_millis));
+    }
+
+    /// An app that says it may be free ([`upgrade_may_be_free`]) has a
+    /// waiting upgrade ask it again at once, not at its next look.
+    #[test]
+    fn an_app_that_may_be_free_is_asked_again_at_once() {
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            until_free_or(Duration::from_secs(3600));
+            let _ = done.send(());
+        });
+        upgrade_may_be_free();
+        waited.recv_timeout(HANG_GUARD).expect("hang guard: the wait went on after the app said it may be free");
     }
 
     /// Protocol errors counted in a row while each comes soon after the

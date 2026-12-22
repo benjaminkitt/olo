@@ -89,9 +89,73 @@ pub struct Program {
     pub expected_reset: Option<i64>,
     pub reason: Option<Reason>,
     pub fault: bool,
+    /// A confirmed mode change that ended before it began. A reader
+    /// from before this field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_failure: Option<ModeFailure>,
     pub actions: Vec<Action>,
     /// The host returns accounts in saved order, including disabled entries.
     pub accounts: Vec<Account>,
+}
+
+/// A mode change the operator confirmed that changed nothing: when it
+/// ended (Unix milliseconds), the mode asked for and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeFailure {
+    pub at: i64,
+    pub target: Mode,
+    pub cause: ModeCause,
+}
+
+/// Why a mode change did not begin. A cause a later daemon adds reads
+/// as `Other`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum ModeCause {
+    /// The program did not report a version the daemon could read.
+    Version,
+    Older {
+        needs: [u32; 3],
+        has: [u32; 3],
+    },
+    /// The program is not on the host.
+    Missing,
+    TokenManager,
+    /// Another change held the program.
+    Busy,
+    #[serde(other)]
+    Other,
+}
+
+/// The refusal code of a mode preview stopped by `cause`: the cause
+/// itself after this prefix, as JSON. A client from before it shows
+/// its general refusal.
+pub const MODE_REFUSED: &str = "mode_refused ";
+
+impl ModeCause {
+    pub fn refusal_code(&self) -> String {
+        format!("{MODE_REFUSED}{}", serde_json::to_string(self).unwrap_or_default())
+    }
+
+    pub fn from_refusal_code(code: &str) -> Option<Self> {
+        serde_json::from_str(code.strip_prefix(MODE_REFUSED)?).ok()
+    }
+
+    /// The daemon's own words for it, for Activity and `oa`. The app
+    /// says the same in the person's language.
+    pub fn said(&self, cli: CliKind) -> String {
+        let name = cli.display_name();
+        let number = |[a, b, c]: [u32; 3]| format!("{a}.{b}.{c}");
+        let cause = match self {
+            Self::Version => format!("Armada couldn’t read the {name} version on this host."),
+            Self::Older { needs, has } => format!("Account Pool needs {name} {} or later. This host has {}.", number(*needs), number(*has)),
+            Self::Missing => format!("Armada couldn’t find {name} on this host."),
+            Self::TokenManager => "Token Manager isn’t ready on this host.".into(),
+            Self::Busy => "Another change was in progress.".into(),
+            Self::Other => "Preview the change again.".into(),
+        };
+        format!("The sign-in mode didn’t change. {cause}")
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -761,7 +761,8 @@ fn handle_unix_client(engine: Arc<ArmadaEngine>, stream: UnixStream, ask: olo_ar
         olo_armada_core::endpoints::serve_refused(&engine, stream, &why);
         return;
     }
-    olo_armada_core::endpoints::serve_peoples(&engine, stream, ask);
+    let may_bridge = matches!(whose, olo_armada_core::endpoints::Whose::Other);
+    olo_armada_core::endpoints::serve_peoples_with_bridge(&engine, stream, ask, may_bridge);
 }
 
 /// Helper to subscribe to push events from a running local `olo-armadad`.

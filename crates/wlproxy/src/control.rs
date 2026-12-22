@@ -30,6 +30,7 @@
 //!
 //! Version 4 adds move-v4 and home-v4. Their tagged paths are hexadecimal
 //! bytes, with '-' reserved for the proxy's own display in move-v4.
+//! where-v4 returns the tagged path. launch-v4 takes one as its destination.
 //!
 //! Reads, destination checks and replies advance alongside Wayland traffic.
 
@@ -40,7 +41,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use olo_protocol::wlproxy::{BYTE_PATH_VERSION, decode_path};
+use olo_protocol::wlproxy::{BYTE_PATH_VERSION, decode_path, encode_path};
 
 use crate::client::Client;
 pub use peers::Control;
@@ -106,6 +107,7 @@ enum Request {
     Version,
     List,
     Where(i32),
+    WhereBytes(i32),
     Launch { pid: i32, token: Vec<u8>, path: PathBuf },
     Move { pid: i32, to: Option<PathBuf>, scope: Scope },
     Home(PathBuf),
@@ -133,6 +135,16 @@ impl Binding {
 }
 
 impl Request {
+    fn launch(pid: i32, token: &str, path: PathBuf) -> Result<Self, &'static str> {
+        if token.is_empty() || token.len() > 128 || !token.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
+            return Err("error: invalid launch token\n");
+        }
+        if !path.is_absolute() {
+            return Err("error: the launch's compositor is unavailable\n");
+        }
+        Ok(Self::Launch { pid, token: token.as_bytes().to_vec(), path })
+    }
+
     fn parse(line: &str, home: &Path) -> Result<Self, &'static str> {
         let words: Vec<_> = line.split(' ').collect();
         let program = |word: &str| word.parse().map_err(|_| "error: no such program\n");
@@ -141,17 +153,9 @@ impl Request {
             ["version"] => Ok(Self::Version),
             ["list"] => Ok(Self::List),
             ["where", pid] => Ok(Self::Where(program(pid)?)),
-            ["launch", pid, token, path @ ..] if !path.is_empty() => {
-                let pid = program(pid)?;
-                if token.is_empty() || token.len() > 128 || !token.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
-                    return Err("error: invalid launch token\n");
-                }
-                let path = PathBuf::from(path.join(" "));
-                if !path.is_absolute() {
-                    return Err("error: the launch's compositor is unavailable\n");
-                }
-                Ok(Self::Launch { pid, token: token.as_bytes().to_vec(), path })
-            }
+            ["where-v4", pid] => Ok(Self::WhereBytes(program(pid)?)),
+            ["launch", pid, token, path @ ..] if !path.is_empty() => Self::launch(program(pid)?, token, PathBuf::from(path.join(" "))),
+            ["launch-v4", pid, token, path] => Self::launch(program(pid)?, token, byte_path(path)?),
             [verb @ ("move" | "move-v4"), pid, to, rest @ ..] if matches!(rest.len(), 0 | 2) && (*verb == "move" || rest.len() == 2) => {
                 let pid = program(pid)?;
                 let path = |word: &str| -> Result<Option<PathBuf>, &'static str> {
@@ -232,10 +236,14 @@ impl Request {
                 out.push('\n');
                 out
             }
-            Self::Where(pid) => {
+            Self::Where(pid) | Self::WhereBytes(pid) => {
                 // A program like Chrome may have a connection without windows.
                 match clients.iter().find(|c| c.pid == pid && c.has_any_window()).or_else(|| clients.iter().find(|c| c.pid == pid)) {
-                    Some(c) => format!("ok {}\n", line_path(c.away.as_deref().unwrap_or(home))),
+                    Some(c) => {
+                        let path = c.away.as_deref().unwrap_or(home);
+                        let field = if matches!(self, Self::WhereBytes(_)) { encode_path(path) } else { path.to_string_lossy().replace('\n', "\\n") };
+                        format!("ok {field}\n")
+                    }
                     None => "error: no such program\n".into(),
                 }
             }
@@ -270,14 +278,15 @@ impl Request {
 }
 
 fn move_program(clients: &mut [Client], pid: i32, to: Option<PathBuf>, scope: Scope) -> String {
-    let mut program = clients.iter_mut().filter(|c| c.pid == pid).peekable();
-    if program.peek().is_none() {
+    if !clients.iter().any(|c| c.pid == pid) {
         return "error: no such program\n".into();
     }
     let what = match scope {
         Scope::Window { surface, from } => {
             let here = |away: &Option<PathBuf>| same_place(from.as_deref(), away.as_deref());
-            let Some(owner) = program.find(|c| c.has_window(surface, &here)) else { return format!("error: it has no window whose surface is {surface} there\n") };
+            let Some(owner) = clients.iter_mut().find(|c| c.pid == pid && c.has_window(surface, &here)) else {
+                return format!("error: it has no window whose surface is {surface} there\n");
+            };
             if let Err(e) = owner.move_window(surface, &here, to.clone()) {
                 return format!("error: {e}\n");
             }
@@ -288,23 +297,26 @@ fn move_program(clients: &mut [Client], pid: i32, to: Option<PathBuf>, scope: Sc
                 Scope::From(from) => same_place(from.as_deref(), c.away.as_deref()),
                 _ => true,
             };
-            let mut matched = false;
-            for c in program {
-                let mut move_here = |c: &mut Client| {
-                    if here(c) {
-                        matched = true;
-                        c.move_to(to.clone())
-                    } else {
-                        Ok(())
+            let mut selected = Vec::new();
+            for (index, program) in clients.iter().enumerate().filter(|(_, c)| c.pid == pid) {
+                for (side, client) in program.sides.iter().enumerate().map(|(side, client)| (Some(side), client)).chain(std::iter::once((None, program))) {
+                    if here(client) {
+                        if let Err(error) = client.check_move() {
+                            return format!("error: {error}\n");
+                        }
+                        selected.push((index, side));
                     }
-                };
-                let moved = c.sides.iter_mut().try_for_each(&mut move_here);
-                if let Err(e) = moved.and_then(|()| move_here(c)) {
-                    return format!("error: {e}\n");
                 }
             }
-            if !matched {
+            if selected.is_empty() {
                 return "error: no program connection on the source display\n".into();
+            }
+            for (index, side) in selected {
+                let program = &mut clients[index];
+                let client = if let Some(side) = side { &mut program.sides[side] } else { program };
+                if let Err(error) = client.move_to(to.clone()) {
+                    return format!("error: {error}\n");
+                }
             }
             "it".to_owned()
         }

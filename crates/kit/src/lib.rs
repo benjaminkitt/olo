@@ -109,7 +109,7 @@ pub use olo_theme as palette;
 pub use olo_xdg::{config_dir, state_dir};
 pub use upgrade::{
     UpgradeReason, WindowMove, compositor_lost, omit_args_on_restart, on_move_window, on_upgrade, on_upgrade_check, on_upgrade_due, on_upgrade_failed, on_upgrade_reader, refuse_moves_while,
-    restored_state, upgrade_waits_while,
+    restored_state, upgrade_may_be_free, upgrade_waits_while,
 };
 
 pub mod timed_approval;

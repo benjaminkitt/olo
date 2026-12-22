@@ -373,7 +373,8 @@ impl Notifications {
         }
         self.sharing = sharing;
         if self.sharing_quiet() {
-            let ids: Vec<u32> = self.cards.iter().map(|c| c.note.id).collect();
+            // (Deskbar's notice that the session is ending stays.)
+            let ids: Vec<u32> = self.cards.iter().filter(|c| !c.note.own).map(|c| c.note.id).collect();
             for id in ids {
                 self.remove(id, Reason::Expired);
             }
@@ -574,7 +575,9 @@ impl Notifications {
         // was taken meanwhile would be in the recording, as its card of
         // before was kept out of it.)
         let recorded = waits_out_recording(self.recording, note.desktop_entry.as_deref());
-        let banner = app.banners && ((!quiet && !never) || (note.urgent && !self.sharing_quiet())) && !snoozed && !there && !recorded;
+        // Deskbar's notice that the session is ending shows whatever the
+        // rest say (`Note::own`): its Cancel is the only one there is.
+        let banner = note.own || (app.banners && ((!quiet && !never) || (note.urgent && !self.sharing_quiet())) && !snoozed && !there && !recorded);
         if app.sounds
             && !quiet
             && !snoozed
@@ -636,15 +639,7 @@ impl Notifications {
             self.expire_at(at);
         }
         let picture = note.picture.as_ref().map(|p| pictures::Source::Note(note.id, Arc::new(pictures::Raw::from_unmultiplied(p.width, p.height, &p.rgba))));
-        match self.cards.iter_mut().find(|c| c.note.id == note.id) {
-            // In place: what was typed stays, the picture is made again.
-            Some(old) => {
-                old.note = note;
-                old.until = until;
-                old.picture = picture;
-            }
-            None => self.cards.push(Card { note, until, picture, replying: false }),
-        }
+        put_card(&mut self.cards, Card { note, until, picture, replying: false });
         self.open_banners();
         self.changed();
     }
@@ -729,25 +724,19 @@ impl Notifications {
                 kept = true;
             }
         }
-        // One that says how far a job has come (a progress note, not
-        // kept): nobody will finish it or take it down now, and one that
-        // stays until its job ends would stay for good. It goes with its
-        // program (Slack's download as it goes, its Chrome quit).
-        let unfinished: Vec<u32> = self.cards.iter().map(|c| &c.note).filter(|n| ids.contains(&n.id) && n.transient && n.kind == server::Kind::Progress).map(|n| n.id).collect();
-        for id in unfinished {
+        // (`Note::unfinished`: a progress note, one with no close box.)
+        let unfinished = |n: &Note| ids.contains(&n.id) && n.unfinished();
+        let gone: Vec<u32> = self.cards.iter().map(|c| &c.note).filter(|n| unfinished(n)).map(|n| n.id).collect();
+        for id in gone {
             self.take(id);
         }
-        // (On screen still: its buttons can't do anything now, but for
-        // those that run something of their own (`x-olo-runs`:
-        // Screenshot's Copy and Delete, its picture saved and its program
-        // gone); a click on it shows what it's about.)
+        // (On screen still: `Note::no_longer_open`.)
         for c in self.cards.iter_mut().filter(|c| ids.contains(&c.note.id)) {
-            let note = &c.note;
-            let kept: Vec<(String, String)> = note.actions.iter().filter(|(k, _)| k != "default" && note.runs_for(k).is_some()).cloned().collect();
-            c.note.actions = kept;
-            c.note.reply = None;
+            c.note.no_longer_open();
             c.replying = false;
         }
+        // (And those waiting out their app's hold: `left_by_sender`.)
+        left_by_sender(&mut self.held, &ids);
         tracing::info!(sender, notes = ids.len(), "notifications: their sender left the bus: no longer open at their app");
         self.publish(kept);
         self.changed();
@@ -793,6 +782,11 @@ impl Notifications {
     /// back. × means this everywhere. A pinned one stays put, as it does
     /// through everything (its banner goes; it's read).
     pub fn clear(&mut self, id: u32) {
+        // (One with no close box is its sender's to take down: its
+        // buttons are the way out.)
+        if self.cards.iter().any(|c| c.note.id == id && c.note.no_close) {
+            return;
+        }
         self.remove(id, Reason::Dismissed);
         self.set_read(id, true);
         let gone = self.history.take_out(|_, e| e.id != id || e.pinned);
@@ -1092,10 +1086,13 @@ impl Notifications {
         // picture, and one saved by another a moment before would be in it.
         self.holds.insert(app.to_owned(), Instant::now() + HOLD);
         self.tick_after(HOLD);
-        // (Those waiting already go as if shown and put away.)
-        let held: Vec<u32> = self.held.iter().filter(|n| of_app(n.desktop_entry.as_deref())).map(|n| n.id).collect();
-        self.held.retain(|n| !of_app(n.desktop_entry.as_deref()));
-        let ids: Vec<u32> = self.cards.iter().filter(|c| of_app(c.note.desktop_entry.as_deref())).map(|c| c.note.id).collect();
+        // (Those waiting already go as if shown and put away. One with no
+        // close box stays, held or shown: only its sender takes it down,
+        // and the session's notice holds the act's Cancel.)
+        let put = |n: &Note| of_app(n.desktop_entry.as_deref()) && !n.no_close;
+        let held: Vec<u32> = self.held.iter().filter(|n| put(n)).map(|n| n.id).collect();
+        self.held.retain(|n| !put(n));
+        let ids: Vec<u32> = self.cards.iter().filter(|c| put(&c.note)).map(|c| c.note.id).collect();
         // (Nothing of it on the screen, and nothing gone from it that may
         // still be there: nothing to wait for.)
         if ids.is_empty() && held.is_empty() && self.away.is_empty() {
@@ -1955,12 +1952,46 @@ fn open_at(entry_live: Option<bool>, followed: bool, gtk_live: impl FnOnce() -> 
     }
 }
 
+/// `card` put in the list: in place of its note's card, what was typed
+/// there kept and the picture made again; Olo's own (the session's notice
+/// with its Cancel) ahead of every card but its own kind, as the banners
+/// show only the first that fit, and four notes with no close box kept it
+/// off the screen. A card that becomes Olo's own in place moves there.
+fn put_card(cards: &mut Vec<Card>, card: Card) {
+    let Some(at) = cards.iter().position(|c| c.note.id == card.note.id) else {
+        let at = if card.note.own { cards.iter().take_while(|c| c.note.own).count() } else { cards.len() };
+        return cards.insert(at, card);
+    };
+    let old = &mut cards[at];
+    let moves = card.note.own && !old.note.own;
+    old.note = card.note;
+    old.until = card.until;
+    old.picture = card.picture;
+    if moves {
+        let card = cards.remove(at);
+        let to = cards.iter().take_while(|c| c.note.own).count();
+        cards.insert(to, card);
+    }
+}
+
 /// Whether a banner of `desktop_entry`'s waits in the list while the
 /// screen is recorded (`recording`: from the recorder's asking on):
 /// Screenshot's alone, whatever Preferences says of others' (a picture
 /// taken meanwhile would be in the recording).
 fn waits_out_recording(recording: bool, desktop_entry: Option<&str>) -> bool {
     recording && own_program(desktop_entry) == Some("olo-screenshot")
+}
+
+/// The notes waiting out their app's hold (`release`) whose sender has
+/// left the bus (`ids`: its notes). One that goes with its sender
+/// (`Note::unfinished`) goes now: it would come up after the hold with
+/// nobody to take it down. The rest come up no longer open at their app
+/// (`Note::no_longer_open`).
+fn left_by_sender(held: &mut Vec<Note>, ids: &[u32]) {
+    held.retain(|n| !(ids.contains(&n.id) && n.unfinished()));
+    for note in held.iter_mut().filter(|n| ids.contains(&n.id)) {
+        note.no_longer_open();
+    }
 }
 
 /// Holds after a put-away (`HOLD`) that are over at `now` let go of, and
@@ -2694,6 +2725,24 @@ mod tests {
         }
     }
 
+    /// Banners waiting out their app's hold when their sender leaves the bus: one with no close box
+    /// never comes up (nobody could take it down), another comes up with no buttons left to reach it,
+    /// and another sender's comes up as it was.
+    #[test]
+    fn a_held_banner_goes_with_its_sender_or_comes_up_no_longer_open() {
+        let now = Instant::now();
+        let actions = || vec![("default".to_owned(), String::new()), ("later".to_owned(), "Later".to_owned())];
+        let note = |id| Note { actions: actions(), ..Entry { desktop_entry: Some("test-app".into()), ..unread(id, 1) }.to_note(None) };
+        let ids = |notes: &[Note]| notes.iter().map(|n| n.id).collect::<Vec<_>>();
+        let mut holds = HashMap::from([("test-app".to_owned(), now + HOLD)]);
+        let mut held = vec![Note { transient: true, no_close: true, ..note(1) }, note(2), note(3)];
+        left_by_sender(&mut held, &[1, 2]);
+        assert!(release(&mut holds, &mut held, now).is_empty(), "let go of before the hold was over");
+        let ready = release(&mut holds, &mut held, now + HOLD);
+        assert_eq!(ids(&ready), [2, 3], "one with no close box came up after its sender left");
+        assert_eq!((ready[0].actions.clone(), ready[1].actions.clone()), (Vec::new(), actions()), "buttons left to reach a sender that left");
+    }
+
     /// After a put-away an app's new banners wait out its hold, then come up (another app's don't wait); a
     /// Screenshot banner waits out a recording from its asking on; and the waits for the screen given up on
     /// are those that have gone on too long, one timer set for the next of the rest.
@@ -2718,6 +2767,19 @@ mod tests {
         assert_eq!(give_up_late(&mut away, now + AWAY_MOST), (1, Some(ms(300))), "one asker told, the card's own wait gone too");
         assert_eq!(away.keys().copied().collect::<Vec<_>>(), [3]);
         assert_eq!(give_up_late(&mut away, now + AWAY_MOST + ms(300)), (1, None));
+    }
+
+    /// A card replaced in place that becomes Olo's own (Deskbar's session
+    /// notice, once the service has confirmed its sender) moves ahead of
+    /// the cards that aren't, as a new one of its kind is put: the banners
+    /// show only the first that fit. Before, it kept its place behind them.
+    #[test]
+    fn a_card_that_becomes_olos_own_in_place_moves_ahead() {
+        let card = |id, own| Card { note: Note { own, ..unread(id, 1).to_note(None) }, until: None, picture: None, replying: false };
+        let mut cards = vec![card(1, false), card(2, false)];
+        put_card(&mut cards, card(2, true));
+        put_card(&mut cards, card(3, false));
+        assert_eq!(cards.iter().map(|c| (c.note.id, c.note.own)).collect::<Vec<_>>(), [(2, true), (1, false), (3, false)]);
     }
 
     /// ClearMany removes matching unpinned notifications in one atomic Undo

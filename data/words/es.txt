@@ -25975,6 +25975,9 @@ No se pudo poner «{}» en su sitio: {} Su copia está en «{}» y no se pudo qu
 “{}” isn’t a day I can read: try tomorrow, Friday, Nov 21 or 2026-11-21.
 No se reconoce la fecha «{}». Prueba con 2026-11-21, tomorrow, Friday o Nov 21.
 
+“{}” isn’t a file Logs can read.
+«{}» no es un archivo que Logs pueda leer.
+
 “{}” isn’t a file: it wasn’t attached.
 «{}» no es un archivo: no se adjuntó.
 
@@ -32143,6 +32146,30 @@ Compruebe los inicios de sesión necesarios y resuelva los conflictos antes de c
 Only a verified operator can manage accounts.
 Solo un operador verificado puede gestionar cuentas.
 
+The sign-in mode didn’t change.
+El modo de inicio de sesión no cambió.
+
+Armada couldn’t read the {0} version on this host.
+Armada no pudo leer la versión de {0} en este equipo.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} necesita {1} {2} o posterior. Este equipo tiene la versión {3}.
+
+Armada couldn’t find {0} on this host.
+Armada no encontró {0} en este equipo.
+
+Token Manager isn’t ready on this host.
+Token Manager no está listo en este equipo.
+
+Another change was in progress.
+Había otro cambio en curso.
+
+Preview the change again.
+Vuelva a previsualizar el cambio.
+
+Mode unchanged
+Modo sin cambios
+
 Active
 Activa
 
@@ -35875,6 +35902,15 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 ¿Guardar los cambios de «{}» antes de continuar?
 
+Save changes to “{}” before logging out?
+¿Guardar los cambios de «{}» antes de cerrar sesión?
+
+Save changes to “{}” before restarting?
+¿Guardar los cambios de «{}» antes de reiniciar?
+
+Save changes to “{}” before shutting down?
+¿Guardar los cambios de «{}» antes de apagar?
+
 Your changes will be lost if you don’t save them.
 Si no los guardas, perderás tus cambios.
 
@@ -35901,6 +35937,42 @@ other: ¿Guardar {n} mensajes como borradores antes de salir?
 Save {n} messages as drafts before closing?
 one: ¿Guardar {n} mensaje como borrador antes de cerrar?
 other: ¿Guardar {n} mensajes como borradores antes de cerrar?
+
+Save changes to {n} documents before logging out?
+one: ¿Guardar los cambios de {n} documento antes de cerrar sesión?
+other: ¿Guardar los cambios de {n} documentos antes de cerrar sesión?
+
+Save changes to {n} documents before restarting?
+one: ¿Guardar los cambios de {n} documento antes de reiniciar?
+other: ¿Guardar los cambios de {n} documentos antes de reiniciar?
+
+Save changes to {n} documents before shutting down?
+one: ¿Guardar los cambios de {n} documento antes de apagar?
+other: ¿Guardar los cambios de {n} documentos antes de apagar?
+
+Save changes to {n} files before logging out?
+one: ¿Guardar los cambios de {n} archivo antes de cerrar sesión?
+other: ¿Guardar los cambios de {n} archivos antes de cerrar sesión?
+
+Save changes to {n} files before restarting?
+one: ¿Guardar los cambios de {n} archivo antes de reiniciar?
+other: ¿Guardar los cambios de {n} archivos antes de reiniciar?
+
+Save changes to {n} files before shutting down?
+one: ¿Guardar los cambios de {n} archivo antes de apagar?
+other: ¿Guardar los cambios de {n} archivos antes de apagar?
+
+Save {n} messages as drafts before logging out?
+one: ¿Guardar {n} mensaje como borrador antes de cerrar sesión?
+other: ¿Guardar {n} mensajes como borradores antes de cerrar sesión?
+
+Save {n} messages as drafts before restarting?
+one: ¿Guardar {n} mensaje como borrador antes de reiniciar?
+other: ¿Guardar {n} mensajes como borradores antes de reiniciar?
+
+Save {n} messages as drafts before shutting down?
+one: ¿Guardar {n} mensaje como borrador antes de apagar?
+other: ¿Guardar {n} mensajes como borradores antes de apagar?
 
 Messages you don’t save will be lost.
 Los mensajes que no guardes se perderán.
@@ -35951,6 +36023,15 @@ other: Los otros {n} mensajes se guardaron como borradores.
 
 {} is still open, and nothing was closed.
 {} sigue abierto y no se cerró nada.
+
+You’re still logged in, and nothing was closed.
+Tu sesión sigue abierta y no se cerró nada.
+
+The computer didn’t restart, and nothing was closed.
+El ordenador no se reinició y no se cerró nada.
+
+The computer didn’t shut down, and nothing was closed.
+El ordenador no se apagó y no se cerró nada.
 
 Saved
 Guardado
@@ -36021,6 +36102,42 @@ No se encuentra la carpeta «{0}». Los documentos nuevos irán a {1} hasta que 
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Al elegir «Guardar todo», los documentos que nunca se han guardado van a esta carpeta, y el panel Guardar se abre en ella para los documentos nuevos.
+
+Logging out…
+Cerrando sesión…
+
+Shutting down…
+Apagando…
+
+Waiting for your answer in {}.
+Esperando tu respuesta en {}.
+
+Waiting for your answer in {0}. {1} is next.
+Esperando tu respuesta en {0}. Después sigue {1}.
+
+Cancel Log Out
+Cancelar cierre de sesión
+
+Cancel Restart
+Cancelar reinicio
+
+Cancel Shut Down
+Cancelar apagado
+
+{} isn’t answering.
+{} no responde.
+
+Log out cancelled
+Cierre de sesión cancelado
+
+Restart cancelled
+Reinicio cancelado
+
+Shut down cancelled
+Apagado cancelado
+
+{} stopped before it answered.
+{} se detuvo antes de responder.
 
 Accent Colour
 Color de acento
@@ -36229,3 +36346,6 @@ other: Los {n} vídeos editados se exportan junto a los originales como los MP4 
 
 It closes once it’s sent.
 Se cerrará cuando se haya enviado el mensaje.
+
+{} · Recorder
+{} · Grabador de pantalla

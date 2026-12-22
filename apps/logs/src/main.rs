@@ -139,6 +139,12 @@ struct Logs {
     /// count tells a slice asked for by an earlier filter from this one's.
     filter: Option<Filter>,
     filters: u64,
+    /// For each process, the line of its own that last grew under the
+    /// query (and a filter under way, made of it), the only one of its
+    /// lines that still can, and which of the words that line has, so
+    /// that more text for it is looked through alone; None where it has
+    /// one the query leaves out. Up to 4097 processes.
+    words_met: std::collections::HashMap<u32, (usize, Option<Vec<bool>>)>,
     /// A sliding window of time ("Last 10 Minutes") moving on: the count
     /// of the tick that's waited for.
     ticks: u64,
@@ -166,7 +172,8 @@ struct Logs {
     panel: Option<WindowHandle<file_panel::PanelView>>,
     /// The Agent Screens' logs, as last looked for (File ▸ Agent Screen
     /// Logs), and when.
-    screen_logs: (Option<Instant>, Vec<(String, PathBuf)>),
+    screen_logs: (Option<Instant>, Vec<ScreenLog>),
+    screen_logs_pending: bool,
     /// Each message's highlighting as its row shows it, by its line (an
     /// index into `lines`) and the message's length (a message only
     /// grows, by lines that continue it, so the two say what it holds):
@@ -199,6 +206,7 @@ enum Msg {
     Opened(Option<PathBuf>),
     /// Launched again: the search to show and the log to read.
     Launch(Option<String>, Option<PathBuf>),
+    ScreenLogs(Vec<ScreenLog>),
 }
 
 /// Log Viewer's commands: its menus', its list's context menu's and its
@@ -220,7 +228,7 @@ enum Command {
     OpenFile,
     Close,
     Quit,
-    /// A log to read (`file:PATH`: an Agent Screen's, from its menu).
+    /// A log to read, named by `file-hex:` or the older `file:` command.
     File(PathBuf),
 }
 
@@ -239,30 +247,153 @@ impl Command {
             "open-file" => Command::OpenFile,
             "close" => Command::Close,
             "quit" => Command::Quit,
+            c if c.starts_with("file-hex:") => Command::File(decode_log_path(c.strip_prefix("file-hex:")?)?),
             c => Command::File(PathBuf::from(c.strip_prefix("file:").filter(|p| !p.is_empty())?)),
         })
     }
 }
 
-/// The Agent Screens' logs (`$XDG_RUNTIME_DIR/olo-screens/logs`, and
-/// beside the screens from before they had a folder of their own: a
-/// screen's own, `NAME.log`, and each program run there,
-/// `NAME-PROGRAM.log`), the latest written first.
-fn screen_logs() -> Vec<(String, PathBuf)> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from).join("olo-screens");
-    let mut logs: Vec<(std::time::SystemTime, String, PathBuf)> = [dir.join("logs"), dir]
+fn log_file_command(path: &std::path::Path) -> String {
+    use std::fmt::Write as _;
+    let mut command = String::from("file-hex:");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        write!(&mut command, "{byte:02x}").unwrap();
+    }
+    command
+}
+
+fn decode_log_path(hex: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() {
+        return None;
+    }
+    let digit = |byte: u8| (byte as char).to_digit(16).map(|n| n as u8);
+    let bytes = pairs.iter().map(|&[high, low]| Some(digit(high)? * 16 + digit(low)?)).collect::<Option<Vec<u8>>>()?;
+    (!bytes.contains(&0)).then(|| PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+fn display_relative_log_path(path: &std::path::Path) -> String {
+    use std::fmt::Write as _;
+    let mut shown = String::new();
+    for chunk in path.as_os_str().as_encoded_bytes().utf8_chunks() {
+        shown.push_str(&chunk.valid().replace('\\', "\\\\").replace('\r', "\\r").replace('\n', "\\n"));
+        for byte in chunk.invalid() {
+            write!(&mut shown, "\\x{byte:02X}").unwrap();
+        }
+    }
+    shown
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ScreenLog {
+    name: String,
+    recorder: bool,
+    path: PathBuf,
+    relative: PathBuf,
+}
+
+fn screen_log_labels(logs: &[ScreenLog]) -> Vec<(String, &PathBuf)> {
+    let mut labels = Vec::with_capacity(logs.len());
+    let mut counts = BTreeMap::new();
+    for log in logs {
+        let label = if log.recorder { olo_kit::tr!("{} · Recorder", log.name) } else { log.name.clone() };
+        *counts.entry(label.clone()).or_insert(0usize) += 1;
+        labels.push(label);
+    }
+    labels
         .into_iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
-        .filter_map(|e| {
-            let at = e.metadata().ok()?.modified().ok()?;
-            Some((at, e.path().file_stem()?.to_string_lossy().into_owned(), e.path()))
+        .zip(logs)
+        .map(|(mut label, log)| {
+            if counts[&label] > 1 {
+                let relative = display_relative_log_path(&log.relative);
+                label.push_str(&format!(" ({relative})"));
+            }
+            (label, &log.path)
         })
-        .collect();
-    logs.sort_by_key(|l| std::cmp::Reverse(l.0));
-    logs.into_iter().take(24).map(|(_, name, path)| (name, path)).collect()
+        .collect()
+}
+
+fn screen_logs_menu(logs: &[ScreenLog], source: Option<&std::path::Path>) -> Menu {
+    let mut menu = Menu::new("Agent Screen Logs");
+    for (name, path) in screen_log_labels(logs) {
+        menu = menu.item(name, log_file_command(path)).checked(source == Some(path.as_path()));
+    }
+    if logs.is_empty() {
+        menu = menu.item("No Agent Screens", "").enabled(false);
+    }
+    menu
+}
+
+/// The Agent Screens' startup, recorder, and program logs, newest first.
+fn screen_logs() -> Vec<ScreenLog> {
+    #[cfg(test)]
+    tests::hold_log_scan();
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from).join("olo-screens");
+    screen_logs_in(&dir)
+}
+
+fn screen_logs_in(dir: &std::path::Path) -> Vec<ScreenLog> {
+    use std::{
+        fs::{File, OpenOptions},
+        os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _},
+        path::Path,
+    };
+
+    // Read children through the opened directory so a replaced path does
+    // not send the menu through a symlink.
+    let open_dir = |path: &Path| {
+        let fd = OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path).ok()?;
+        let cursor = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        Some((fd, cursor))
+    };
+    let read_logs = |fd: &File, display: &Path| {
+        let cursor = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        std::fs::read_dir(cursor)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = PathBuf::from(entry.file_name());
+                let metadata = entry.metadata().ok()?;
+                if !metadata.is_file() || name.extension().is_none_or(|ext| ext != "log") {
+                    return None;
+                }
+                let path = display.join(&name);
+                let relative = path.strip_prefix(dir).ok()?.to_owned();
+                Some((metadata.modified().ok()?, ScreenLog { name: olo_kit::files::display_basename(name.file_stem()?), recorder: false, path, relative }))
+            })
+            .collect::<Vec<_>>()
+    };
+    let Some((runtime, runtime_cursor)) = open_dir(dir) else { return Vec::new() };
+    let mut entries = read_logs(&runtime, dir);
+    let logs_dir = dir.join("logs");
+    if let Some((logs, logs_cursor)) = open_dir(&runtime_cursor.join("logs")) {
+        entries.extend(read_logs(&logs, &logs_dir));
+        if let Some((recorders, _)) = open_dir(&logs_cursor.join("recorders")) {
+            entries.extend(read_logs(&recorders, &logs_dir.join("recorders")).into_iter().map(|(at, mut log)| {
+                log.recorder = true;
+                (at, log)
+            }));
+        }
+        if let Some((_programs, programs_cursor)) = open_dir(&logs_cursor.join("programs"))
+            && let Ok(screens) = std::fs::read_dir(programs_cursor)
+        {
+            for screen in screens.flatten() {
+                let Some((programs, _)) = open_dir(&screen.path()) else { continue };
+                let name = screen.file_name();
+                let display = logs_dir.join("programs").join(&name);
+                let name = olo_kit::files::display_basename(&name);
+                entries.extend(read_logs(&programs, &display).into_iter().map(|(at, mut log)| {
+                    log.name = format!("{name} · {}", log.name);
+                    (at, log)
+                }));
+            }
+        }
+    }
+    entries.sort_by_key(|item| std::cmp::Reverse(item.0));
+    entries.into_iter().take(24).map(|(_, log)| log).collect()
 }
 
 /// The lines being chosen again for a new query (`Logs::refilter`), a
@@ -335,6 +466,68 @@ fn clock_key() -> (&'static str, bool) {
     (olo_kit::words::current().code, olo_kit::clock::twenty_four_hour())
 }
 
+/// Line `line` (of level `level`) into the rows `view` (in order) or out
+/// of them, as `shown` says, with the warnings and errors they count;
+/// whether it moved.
+fn place(view: &mut Vec<usize>, (warnings, errors): (&mut usize, &mut usize), line: usize, level: Level, shown: bool) -> bool {
+    let counted = match level {
+        Level::Warning => Some(warnings),
+        Level::Error => Some(errors),
+        _ => None,
+    };
+    match (view.binary_search(&line), shown) {
+        (Err(at), true) => {
+            view.insert(at, line);
+            if let Some(n) = counted {
+                *n += 1;
+            }
+            true
+        }
+        (Ok(at), false) => {
+            view.remove(at);
+            if let Some(n) = counted {
+                *n = n.saturating_sub(1);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether line `i`, `l`, grown from `before` bytes, has all of
+/// `query`'s words: looked through whole the first time it grows under
+/// `query`, then only as far as the text that came since, with which of
+/// them it has kept in `met`, under its process. One with a word the
+/// query leaves out isn't looked through again. A process's lines grow
+/// one after another ([`model::Builder`] joins more text to its last
+/// line, a log file's reader to its last), so one kept for an earlier
+/// line goes; past 4096 processes, as in the builder, all go, and a
+/// line that grows again is looked through whole once more.
+fn words_hold(query: &Query, met: &mut std::collections::HashMap<u32, (usize, Option<Vec<bool>>)>, i: usize, l: &Line, before: usize) -> bool {
+    if query.words.terms.is_empty() {
+        return true;
+    }
+    if let Some((line, kept)) = met.get_mut(&l.pid)
+        && *line == i
+    {
+        let Some(m) = kept else { return false };
+        return match query.more_words(m, &l.message[..before], &l.message[before + 1..]) {
+            Some(all) => all,
+            None => {
+                *kept = None;
+                false
+            }
+        };
+    }
+    if met.len() > 4096 && !met.contains_key(&l.pid) {
+        met.clear();
+    }
+    let m = query.words_of(l);
+    let all = m.as_ref().is_some_and(|m| m.iter().all(|w| *w));
+    met.insert(l.pid, (i, m));
+    all
+}
+
 fn line_text(l: &Line, when: String) -> String {
     let pid = if l.pid != 0 { format!("[{}]", l.pid) } else { String::new() };
     format!("{when} {}{pid} {}: {}", l.program, l.level.name(), l.message)
@@ -364,6 +557,7 @@ impl Logs {
             facets: None,
             filter: None,
             filters: 0,
+            words_met: std::collections::HashMap::new(),
             ticks: 0,
             ticking: false,
             now: Now::get(),
@@ -380,6 +574,7 @@ impl Logs {
             generation: Arc::new(AtomicU64::new(0)),
             panel: None,
             screen_logs: (None, Vec::new()),
+            screen_logs_pending: false,
             spans: Default::default(),
         };
         logs.start(cx);
@@ -409,6 +604,7 @@ impl Logs {
         self.programs_since = None;
         self.facets = None;
         self.filter = None;
+        self.words_met.clear();
         self.before_context = None;
         *self.list.state_mut() = ListState { multiple: true, ..ListState::default() };
         self.selected = None;
@@ -465,6 +661,7 @@ impl Logs {
         let programs = (self.programs_since != Some(since) || matches!(since, Since::Minutes(_) | Since::Seconds(_))).then(BTreeMap::new);
         self.programs_since = Some(since);
         self.filter = Some(Filter { query: self.query.clone(), now: self.now, next: 0, view: Vec::new(), warnings: 0, errors: 0, programs, select });
+        self.words_met.clear();
         // A slice, then frames' turn, until done.
         self.filters += 1;
         cx.send(Msg::FilterOn(self.filters));
@@ -565,14 +762,25 @@ impl Logs {
     fn take(&mut self, new: Vec<Line>, more: Vec<(usize, String)>, cx: &mut Cx<Self>) {
         let following = self.list.at_end();
         let mut detail = false;
+        let mut grown = Vec::new();
         for (index, text) in more {
             if let Some(l) = self.lines.get_mut(index) {
+                grown.push((index, l.message.len()));
                 l.message.push('\n');
                 l.message.push_str(&text);
                 detail |= self.selected == Some(index);
             }
         }
-        for l in new {
+        if !grown.is_empty() {
+            // (Each line once, with its length before these.)
+            grown.sort_unstable();
+            grown.dedup_by_key(|g| g.0);
+            detail |= self.judge_again(&grown);
+        }
+        for mut l in new {
+            if l.program.contains(['\r', '\n']) {
+                l.program = olo_kit::files::display_basename(std::ffi::OsStr::new(l.program.as_ref())).into();
+            }
             if self.query.in_time(&l, &self.now) {
                 if !self.programs.contains_key(&l.program) {
                     self.facets = None;
@@ -594,6 +802,54 @@ impl Logs {
             self.list.scroll_to_end(cx);
         }
         cx.invalidate();
+    }
+
+    /// Judges lines `grown`, more text having come for them, by the search
+    /// again: each comes into the rows shown or goes (it stayed as it
+    /// was), the warnings and errors counted with it, and so in a filter
+    /// under way where it has been. The list's selection stays on its
+    /// lines; a selected line that goes is no longer selected, and the
+    /// line shown under the list is the one row still selected, as
+    /// choosing them would make it. Whether that line changed. Each is
+    /// looked through for the words the first time it grows under the
+    /// query, then only as far as what came for it since (`grown` has
+    /// each line's length before).
+    fn judge_again(&mut self, grown: &[(usize, usize)]) -> bool {
+        // The selected rows as lines, taken before the first row moves.
+        let mut selection: Option<(Vec<usize>, Option<usize>, Option<usize>)> = None;
+        for &(i, before) in grown {
+            let l = &self.lines[i];
+            let here = self.query.passes_filters(l, &self.now);
+            let there = self.filter.as_ref().filter(|f| i < f.next).map(|f| f.query.passes_filters(l, &f.now));
+            // (A filter under way has the query's words: `refilter`.)
+            let words = (here || there == Some(true)) && words_hold(&self.query, &mut self.words_met, i, l, before);
+            let shown = here && words;
+            if shown != self.view.binary_search(&i).is_ok() {
+                if selection.is_none() {
+                    let state = self.list.state();
+                    let line = |r: usize| self.view.get(r).copied();
+                    selection = Some((state.selected.iter().filter_map(|&r| line(r)).collect(), state.anchor.and_then(line), state.cursor.and_then(line)));
+                }
+                place(&mut self.view, (&mut self.warnings, &mut self.errors), i, l.level, shown);
+            }
+            if let (Some(f), Some(there)) = (self.filter.as_mut(), there) {
+                place(&mut f.view, (&mut f.warnings, &mut f.errors), i, l.level, there && words);
+            }
+        }
+        let Some((selected, anchor, cursor)) = selection else { return false };
+        let row = |l: usize| self.view.binary_search(&l).ok();
+        {
+            let mut state = self.list.state_mut();
+            state.selected = selected.into_iter().filter_map(row).collect();
+            state.anchor = anchor.and_then(row);
+            state.cursor = cursor.and_then(row);
+        }
+        let line = self.list.state().single().and_then(|r| self.view.get(r).copied());
+        if line == self.selected {
+            return false;
+        }
+        self.selected = line;
+        true
     }
 
     /// The selected line, whole, in the pane under the list.
@@ -767,18 +1023,19 @@ impl Logs {
         facets
     }
 
-    fn menus(&mut self) -> Vec<Menu> {
+    fn menus(&mut self, cx: &mut Cx<Self>) -> Vec<Menu> {
         // (Looked for again at most every two seconds.)
-        if self.screen_logs.0.is_none_or(|t| t.elapsed().as_secs() >= 2) {
-            self.screen_logs = (Some(Instant::now()), screen_logs());
+        if !self.screen_logs_pending && self.screen_logs.0.is_none_or(|t| t.elapsed().as_secs() >= 2) {
+            self.screen_logs.0 = Some(Instant::now());
+            let to = cx.messenger();
+            self.screen_logs_pending = std::thread::Builder::new()
+                .name("screen-logs".into())
+                .spawn(move || {
+                    to.send(Msg::ScreenLogs(screen_logs()));
+                })
+                .is_ok();
         }
-        let mut screens = Menu::new("Agent Screen Logs");
-        for (name, path) in &self.screen_logs.1 {
-            screens = screens.item(name.clone(), format!("file:{}", path.display())).checked(self.source.as_ref() == Some(path));
-        }
-        if self.screen_logs.1.is_empty() {
-            screens = screens.item("No Agent Screens", "").enabled(false);
-        }
+        let screens = screen_logs_menu(&self.screen_logs.1, self.source.as_deref());
         vec![
             Menu::new("File").app_items(None).item("Journal", "journal").checked(self.source.is_none()).item("Open Log File…", "open-file").key("o").submenu(screens).close_quit(),
             Menu::new("Edit").item("Copy", "copy").key("c").enabled(self.selected.is_some()).item("Select All", "select-all").key("a").separator().item("Find…", "find").key("f"),
@@ -893,7 +1150,7 @@ impl Logs {
 /// The window's title for what it reads.
 fn title_of(source: Option<&std::path::Path>) -> String {
     match source {
-        Some(path) => format!("{} — {TITLE}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+        Some(path) => format!("{} — {TITLE}", path.file_name().map(olo_kit::files::display_basename).unwrap_or_default()),
         None => TITLE.into(),
     }
 }
@@ -916,6 +1173,14 @@ impl View for Logs {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
+            Msg::ScreenLogs(logs) => {
+                self.screen_logs_pending = false;
+                self.screen_logs.0 = Some(Instant::now());
+                if self.screen_logs.1 != logs {
+                    self.screen_logs.1 = logs;
+                    cx.invalidate();
+                }
+            }
             Msg::Read(generation, update) => {
                 if generation != self.generation.load(Ordering::SeqCst) {
                     return;
@@ -1010,7 +1275,7 @@ impl View for Logs {
         if self.detail_clock != clock_key() {
             self.show_detail(cx);
         }
-        let bar = MenuBar::of(self, cx, |v, _| v.menus());
+        let bar = MenuBar::of(self, cx, |v, cx| v.menus(cx));
 
         // The search and the filters' menus: in one row when there's
         // room, else the menus under the search (the kit's search header).
@@ -1096,7 +1361,7 @@ fn print(args: &[String]) -> i32 {
     // (Nothing from before what is asked for is read: `--since 10m` of a
     // journal of gigabytes read all of it first, a minute before a line.)
     let from = q.since.from(&now);
-    let mut printer = Printer { out: std::io::stdout().lock(), query: q, now, json, follow, lines: Vec::new(), gone: 0, loaded: false };
+    let mut printer = Printer::new(std::io::stdout().lock(), q, now, json, follow);
     let mut status = 0;
     let mut on = |u: Update| match u {
         Update::Failed(why) => {
@@ -1120,7 +1385,11 @@ fn print(args: &[String]) -> i32 {
 /// until a look finds nothing more: what is there already isn't kept
 /// waiting for the whole journal to be read (a script that followed saw
 /// nothing for a minute, BUG-13), and what has gone out is let go of (a
-/// follower's memory doesn't grow with the journal).
+/// follower's memory doesn't grow with the journal). A continuation that
+/// comes once its line has gone out (a log file's last line, ended only
+/// when the file is replaced; a frame of a process that wrote a line
+/// before another's) is written still, as its own line; one that makes a
+/// line its words kept back match writes that line whole then.
 struct Printer<W: std::io::Write> {
     out: W,
     query: Query,
@@ -1131,9 +1400,106 @@ struct Printer<W: std::io::Write> {
     lines: Vec<Line>,
     gone: usize,
     loaded: bool,
+    /// Lines let go of, following, for what may still continue them.
+    recent: Recent,
+}
+
+/// What `--print --follow` keeps of the lines it let go of, for what may
+/// still continue them: each process's last line, the one the journal
+/// joins its continuations to ([`model::Builder`]; a log file's lines are
+/// all process 0's, so its last), if it was written or only its words
+/// kept it back. Bounded as the journal's builder is: no more than 4097
+/// processes besides process 0, no line kept back past `LONGEST`, and
+/// those kept back no more than `WITHHELD` all told.
+#[derive(Default)]
+struct Recent {
+    /// By index.
+    lines: std::collections::HashMap<usize, Kept>,
+    /// Each process's last line's index, up to 4097 processes (cleared
+    /// past 4096 before the next, as the builder's), process 0's apart,
+    /// which the journal never continues and a log file's lines all are.
+    latest: std::collections::HashMap<u32, usize>,
+    zero: Option<usize>,
+    /// The bytes of the messages of the lines kept back.
+    withheld: usize,
+}
+
+/// The most `--print --follow` keeps of the lines only their words keep
+/// back, all told: past it, the longest is let go of first.
+const WITHHELD: usize = 16 << 20;
+
+/// A line `--print --follow` let go of, as [`Recent`] keeps it.
+enum Kept {
+    /// Written: its time, program, pid and level, for what continues it
+    /// (its message isn't kept).
+    Written(Line),
+    /// Kept back by its words alone: the line, and which of the words it
+    /// has ([`Query::words_of`]).
+    Withheld(Line, Vec<bool>),
+}
+
+impl Recent {
+    /// Line `index`, of process `pid`, is that process's last: `kept`, if
+    /// what continues it can still be written.
+    fn keep(&mut self, index: usize, pid: u32, kept: Option<Kept>) {
+        let old = if pid == 0 {
+            self.zero.replace(index)
+        } else {
+            if self.latest.len() > 4096 {
+                let gone: Vec<usize> = self.latest.drain().map(|(_, i)| i).collect();
+                for i in gone {
+                    self.forget(i);
+                }
+            }
+            self.latest.insert(pid, index)
+        };
+        if let Some(old) = old {
+            self.forget(old);
+        }
+        if let Some(kept) = kept {
+            if let Kept::Withheld(l, _) = &kept {
+                self.withheld += l.message.len();
+            }
+            self.lines.insert(index, kept);
+            self.trim();
+        }
+    }
+
+    /// Lets go of line `i`.
+    fn forget(&mut self, i: usize) {
+        if let Some(Kept::Withheld(l, _)) = self.lines.remove(&i) {
+            self.withheld -= l.message.len();
+        }
+    }
+
+    /// Lets go of the longest lines kept back while those hold more than
+    /// `WITHHELD`.
+    fn trim(&mut self) {
+        while self.withheld > WITHHELD {
+            let longest = self.lines.iter().filter_map(|(&i, k)| if let Kept::Withheld(l, _) = k { Some((l.message.len(), i)) } else { None }).max();
+            let Some((_, i)) = longest else { break };
+            self.forget(i);
+        }
+    }
+
+    /// How many bytes of messages it holds.
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.lines.values().map(|(Kept::Written(l) | Kept::Withheld(l, _))| l.message.len()).sum()
+    }
+}
+
+/// `l` as `--print` writes it (`--json`'s, else text), with `midnight`
+/// the start of today.
+fn printed(l: &Line, json: bool, midnight: u64) -> String {
+    if json { json_line(l, &l.message) } else { line_text(l, model::format_time(l.time, midnight)) }
 }
 
 impl<W: std::io::Write> Printer<W> {
+    fn new(out: W, query: Query, now: Now, json: bool, follow: bool) -> Printer<W> {
+        Printer { out, query, now, json, follow, lines: Vec::new(), gone: 0, loaded: false, recent: Recent::default() }
+    }
+
     /// False once nothing reads what is written (or the journal failed).
     fn take(&mut self, update: Update) -> bool {
         match update {
@@ -1143,6 +1509,8 @@ impl<W: std::io::Write> Printer<W> {
                     if let Some(l) = i.checked_sub(self.gone).and_then(|i| self.lines.get_mut(i)) {
                         l.message.push('\n');
                         l.message.push_str(&text);
+                    } else if !self.write_more(i, &text) {
+                        return false;
                     }
                 }
                 self.lines.extend(new);
@@ -1165,22 +1533,77 @@ impl<W: std::io::Write> Printer<W> {
     /// Writes the first `count` lines it holds (those the query lets
     /// through) and lets go of them.
     fn write(&mut self, count: usize) -> bool {
-        for l in self.lines.drain(..count) {
-            if !self.query.matches(&l, &self.now) {
-                continue;
-            }
-            let text = if self.json {
-                serde_json::json!({ "time": iso_time(l.time), "program": &*l.program, "pid": l.pid, "level": l.level, "message": l.message }).to_string()
-            } else {
-                line_text(&l, model::format_time(l.time, self.now.midnight))
-            };
-            if writeln!(self.out, "{text}").is_err() {
+        for (k, mut l) in self.lines.drain(..count).enumerate() {
+            let written = self.query.matches(&l, &self.now);
+            if written && writeln!(self.out, "{}", printed(&l, self.json, self.now.midnight)).is_err() {
                 return false;
+            }
+            if self.follow {
+                let (index, pid) = (self.gone + k, l.pid);
+                let kept = if written {
+                    l.message = String::new();
+                    Some(Kept::Written(l))
+                } else if l.message.len() <= reader::LONGEST && self.query.passes_filters(&l, &self.now) {
+                    self.query.words_of(&l).map(|met| Kept::Withheld(l, met))
+                } else {
+                    None
+                };
+                self.recent.keep(index, pid, kept);
             }
         }
         self.gone += count;
         self.out.flush().is_ok()
     }
+
+    /// Writes `text`, which continues line `i`, gone already. Where that
+    /// line was written: as it would have gone out with it, on a line of
+    /// its own, and in JSON as that line's time, program, pid and level
+    /// with `text` as the message, unless `text` has a word the query
+    /// leaves out. Where only the line's words kept it back: the line
+    /// whole, once with `text` they let it through, though `text` takes
+    /// it past `LONGEST` (what is kept back is bounded, not what goes
+    /// out), and let go of then; it is let go of without being written
+    /// when `text` has a word the query leaves out, or would make it
+    /// longer than `LONGEST`, or those kept back past `WITHHELD`.
+    fn write_more(&mut self, i: usize, text: &str) -> bool {
+        let out = match self.recent.lines.get_mut(&i) {
+            None => return true,
+            Some(Kept::Written(l)) => {
+                if self.query.leaves_out(text) {
+                    return true;
+                }
+                if self.json { json_line(l, text) } else { text.to_owned() }
+            }
+            Some(Kept::Withheld(l, met)) => {
+                let all = self.query.more_words(met, &l.message, text);
+                if all.is_none() || (all == Some(false) && l.message.len() + 1 + text.len() > reader::LONGEST) {
+                    self.recent.forget(i);
+                    return true;
+                }
+                if all == Some(false) {
+                    l.message.push('\n');
+                    l.message.push_str(text);
+                    self.recent.withheld += 1 + text.len();
+                    self.recent.trim();
+                    return true;
+                }
+                self.recent.withheld -= l.message.len();
+                l.message.push('\n');
+                l.message.push_str(text);
+                let out = printed(l, self.json, self.now.midnight);
+                l.message = String::new();
+                let written = Kept::Written(l.clone());
+                self.recent.lines.insert(i, written);
+                out
+            }
+        };
+        writeln!(self.out, "{out}").is_ok() && self.out.flush().is_ok()
+    }
+}
+
+/// `l` as a line of `--print --json`, with `message` as its message.
+fn json_line(l: &Line, message: &str) -> String {
+    serde_json::json!({ "time": iso_time(l.time), "program": &*l.program, "pid": l.pid, "level": l.level, "message": message }).to_string()
 }
 
 fn usage() -> i32 {
@@ -1248,6 +1671,226 @@ mod test_language;
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Condvar, Mutex, OnceLock, mpsc};
+
+    type ScanGate = (mpsc::Sender<()>, Mutex<bool>, Condvar);
+    static SCAN_GATE: OnceLock<ScanGate> = OnceLock::new();
+
+    pub(super) fn hold_log_scan() {
+        let Some((entered, released, wake)) = SCAN_GATE.get() else { return };
+        let _ = entered.send(());
+        drop(wake.wait_while(released.lock().unwrap(), |released| !*released).unwrap());
+    }
+
+    #[test]
+    fn recorder_fix1_log_discovery_leaves_the_window_looper_free() {
+        use std::time::Duration;
+        const CHILD: &str = "OLO_LOGS_SCAN_TEST_DIR";
+        let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let log = root.join("source.log");
+            std::fs::write(&log, "hello\n").unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::recorder_fix1_log_discovery_leaves_the_window_looper_free", "--nocapture"])
+                .current_dir(&root)
+                .env(CHILD, &root)
+                .env("XDG_RUNTIME_DIR", &root)
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("OLO_LANGUAGE", "en")
+                .output()
+                .unwrap();
+            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stderr));
+            return;
+        };
+        assert_eq!(std::env::current_dir().unwrap(), root);
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
+        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        let _lint = olo_kit::lint::Lint::new();
+        let (entered, scans) = mpsc::channel();
+        SCAN_GATE.set((entered, Mutex::new(false), Condvar::new())).unwrap();
+        let window = olo_kit::open_window(super::WindowOptions::new("Logs", 800.0, 520.0), move |cx| super::Logs::new(super::Settings::default(), Some(root.join("source.log")), cx));
+        scans.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (sent, completed) = mpsc::channel();
+        window.update(move |view, cx| {
+            let _ = view.menus(cx);
+            let _ = view.menus(cx);
+            sent.send(()).unwrap();
+        });
+        let responsive = completed.recv_timeout(Duration::from_secs(1)).is_ok();
+        let duplicate = scans.try_recv().is_ok();
+        let (_, released, wake) = SCAN_GATE.get().unwrap();
+        *released.lock().unwrap() = true;
+        wake.notify_all();
+        assert!(responsive && !duplicate, "log discovery blocked the window or started again while pending");
+    }
+    #[test]
+    fn screen_menu_lists_program_recorder_and_legacy_logs() {
+        crate::test_language::in_language("en", || {
+            let fixture = tempfile::tempdir().unwrap();
+            let runtime = fixture.path().join("olo-screens");
+            let logs = [("qa", "logs/qa.log"), ("qa · Recorder", "logs/recorders/qa.log"), ("qa · editor", "logs/programs/qa/editor.log"), ("legacy", "logs/legacy.log"), ("older", "older.log")];
+            for (_, file) in logs {
+                let path = runtime.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, []).unwrap();
+            }
+            std::os::unix::fs::symlink("qa", runtime.join("logs/programs/alias")).unwrap();
+            std::os::unix::fs::symlink("qa.log", runtime.join("logs/alias.log")).unwrap();
+            std::fs::create_dir(runtime.join("logs/not-a-file.log")).unwrap();
+            let listed: std::collections::BTreeMap<_, _> = super::screen_log_labels(&super::screen_logs_in(&runtime)).into_iter().map(|(label, path)| (label, path.clone())).collect();
+            let expected = logs.into_iter().map(|(name, file)| (name.to_owned(), runtime.join(file))).collect();
+            assert_eq!(listed, expected);
+        });
+    }
+
+    #[test]
+    fn recorder_fix1_menu_labels_are_single_line_and_distinct() {
+        crate::test_language::in_language("en", || {
+            use super::Command;
+            let directory = tempfile::tempdir().unwrap();
+            let runtime = directory.path().join("olo-screens");
+            let files = [
+                ("qa (logs/qa.log)", "logs/qa.log"),
+                ("qa (qa.log)", "qa.log"),
+                ("qa · chrome", "logs/programs/qa/chrome.log"),
+                ("qa · Recorder (logs/recorders/qa.log)", "logs/recorders/qa.log"),
+                ("qa · Recorder (logs/programs/qa/Recorder.log)", "logs/programs/qa/Recorder.log"),
+                ("qa · foo bar (logs/programs/qa/foo\\nbar.log)", "logs/programs/qa/foo\nbar.log"),
+                ("qa · foo bar (logs/programs/qa/foo bar.log)", "logs/programs/qa/foo bar.log"),
+                ("legacy copy", "logs/legacy\r\ncopy.log"),
+            ];
+            for (_, file) in files {
+                let path = runtime.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, []).unwrap();
+            }
+            let logs = super::screen_logs_in(&runtime);
+            let source = runtime.join("qa.log");
+            let menu = super::screen_logs_menu(&logs, Some(&source));
+            let expected: std::collections::BTreeMap<_, _> = files.into_iter().map(|(label, file)| (label.to_owned(), runtime.join(file))).collect();
+            let mut listed = std::collections::BTreeMap::new();
+            for item in menu.items {
+                let olo_kit::menu::MenuItem::Action(action) = item else {
+                    panic!("only log actions are expected");
+                };
+                let Some(Command::File(path)) = Command::parse(&action.command) else {
+                    panic!("not a file command");
+                };
+                assert_eq!(action.checked, path == source);
+                assert!(listed.insert(action.label.to_string(), path).is_none());
+            }
+            assert_eq!(listed, expected);
+        });
+    }
+
+    #[test]
+    fn recorder_fix2_menu_commands_keep_raw_path_bytes() {
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::path::PathBuf;
+        crate::test_language::in_language("en", || {
+            let directory = tempfile::tempdir().unwrap();
+            let runtime = directory.path().join(std::ffi::OsStr::from_bytes(b"root-\xff"));
+            let logs = runtime.join("logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            let files = [
+                ("qa", logs.join("qa.log")),
+                ("old-� (logs/old-\\xFE.log)", logs.join(std::ffi::OsStr::from_bytes(b"old-\xfe.log"))),
+                ("old-� (logs/old-\\xFF.log)", logs.join(std::ffi::OsStr::from_bytes(b"old-\xff.log"))),
+            ];
+            for (_, path) in &files {
+                std::fs::write(path, []).unwrap();
+            }
+            let source = &files[1].1;
+            let menu = super::screen_logs_menu(&super::screen_logs_in(&runtime), Some(source));
+            let mut listed = std::collections::BTreeMap::new();
+            for item in menu.items {
+                let olo_kit::menu::MenuItem::Action(action) = item else { panic!("expected a log action") };
+                let Some(super::Command::File(path)) = super::Command::parse(&action.command) else { panic!("expected a file command") };
+                assert_eq!(action.checked, path == *source);
+                assert!(listed.insert(action.label.to_string(), path).is_none());
+            }
+            let expected = files.into_iter().map(|(label, path)| (label.to_owned(), path)).collect();
+            assert_eq!(listed, expected);
+            assert_eq!(super::Command::parse("file-hex:72656c61746976652fff"), Some(super::Command::File(PathBuf::from(std::ffi::OsStr::from_bytes(b"relative/\xff")))));
+            assert_eq!(super::Command::parse("file:hex:abc"), Some(super::Command::File("hex:abc".into())));
+            for malformed in ["file-hex:", "file-hex:0", "file-hex:gg", "file-hex:00"] {
+                assert_eq!(super::Command::parse(malformed), None);
+            }
+        });
+    }
+
+    #[test]
+    fn recorder_fix2_multiline_program_filters_paint_and_match() {
+        use std::time::{Duration, Instant};
+        const CHILD: &str = "OLO_LOGS_PROGRAM_FIXTURE";
+        let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let program_dir = root.join("olo-screens/logs/programs/qa");
+            std::fs::create_dir_all(&program_dir).unwrap();
+            std::fs::write(program_dir.join("foo\nbar.log"), "test log contents\n").unwrap();
+            olo_kit::lint::own_program_with("tests::recorder_fix2_multiline_program_filters_paint_and_match", |command| {
+                command
+                    .current_dir(&root)
+                    .env(CHILD, &root)
+                    .env("HOME", &root)
+                    .env("XDG_RUNTIME_DIR", &root)
+                    .env("XDG_CONFIG_HOME", root.join("config"))
+                    .env("OLO_LANGUAGE", "en")
+                    .env_remove("WAYLAND_DISPLAY")
+                    .env_remove("WAYLAND_SOCKET")
+                    .env_remove("OLO_SOCKET");
+            })
+            .unwrap();
+            return;
+        };
+        assert_eq!(std::env::current_dir().unwrap(), root);
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
+        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        let _lint = olo_kit::lint::Lint::new();
+        let path = root.join("olo-screens/logs/programs/qa/foo\nbar.log");
+        let window =
+            olo_kit::open_window(super::WindowOptions::new("Logs", 800.0, 520.0), move |cx| super::Logs::new(super::Settings { search: "since:all".into(), live: false, query: None }, Some(path), cx));
+        let until = Instant::now() + Duration::from_secs(10);
+        while !olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("test log contents"))) {
+            assert!(Instant::now() < until, "the fixture log never appeared");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (sent, done) = mpsc::channel();
+        window.update(move |view, cx| {
+            view.selected = Some(view.view[0]);
+            assert!(view.do_command("only-program", cx));
+            sent.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        olo_kit::lint::settle(&window);
+        let (sent, done) = mpsc::channel();
+        window.update(move |view, cx| {
+            assert!(!view.settings.search.contains(['\r', '\n']));
+            assert!(view.settings.search.contains("foo bar"));
+            assert_eq!(view.view, [0]);
+            view.set_search("since:all".into(), cx);
+            view.query_changed(cx);
+            let facets = view.facets(cx);
+            let program = facets[0].values.iter().find(|value| value.label == "foo bar").unwrap();
+            let mut text = view.settings.search.clone();
+            super::search::set_filter(&mut text, super::model::KEYS, "program", &[&program.value]);
+            view.search.update(cx, |field, cx| field.choose(text, cx));
+            sent.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        olo_kit::lint::settle(&window);
+        let (sent, done) = mpsc::channel();
+        window.update(move |view, _| {
+            assert!(!view.settings.search.contains(['\r', '\n']));
+            assert!(view.settings.search.contains("foo bar"));
+            assert_eq!(view.view, [0]);
+            sent.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
     #[test]
     fn local_panels_print_keeps_the_same_bytes_after_a_language_change() {
         use super::{Level, Line, Now, Printer, Query};
@@ -1255,7 +1898,8 @@ mod tests {
             let report = |json| {
                 let line = Line { time: 1_794_669_660_007_000, program: "olo-tracker".into(), pid: 7, level: Level::Warning, message: "Amber".into(), olo: true, boot: [0; 16] };
                 let now = Now { time: 1_794_710_000_000_000, midnight: 1_794_700_800_000_000, boot: None };
-                let mut printer = Printer { out: Vec::new(), query: Query::from_text("since:all"), now, json, follow: false, lines: vec![line], gone: 0, loaded: false };
+                let mut printer = Printer::new(Vec::new(), Query::from_text("since:all"), now, json, false);
+                printer.lines.push(line);
                 assert!(printer.write(1));
                 printer.out
             };
@@ -1296,7 +1940,7 @@ mod tests {
         use super::{Level, Line, Now, Printer, Query, Since, Update};
         let line = |time: u64, message: &str| Line { time, program: "olo-app-server".into(), pid: 7, level: Level::Warning, message: message.to_owned(), olo: true, boot: [0; 16] };
         let now = Now { time: 100_000_000, midnight: 0, boot: None };
-        let printer = |follow: bool| Printer { out: Vec::new(), query: Query::from_text("since:10s level:warning"), now, json: false, follow, lines: Vec::new(), gone: 0, loaded: false };
+        let printer = |follow: bool| Printer::new(Vec::new(), Query::from_text("since:10s level:warning"), now, false, follow);
         let written = |p: &Printer<Vec<u8>>| String::from_utf8(p.out.clone()).unwrap().lines().map(|l| l.rsplit("Warning: ").next().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(Since::parse("10s"), Some(Since::Seconds(10)));
 
@@ -1322,6 +1966,254 @@ mod tests {
         assert_eq!(written(&once), Vec::<String>::new(), "read once: nothing until all is read");
         assert!(once.take(Update::Loaded));
         assert_eq!(written(&once), ["a frame dropped", "    at render.rs:12", "a second"]);
+    }
+
+    /// `--print --follow`: a continuation that comes once its line has
+    /// gone out (a log file's last line, ended only when the file is
+    /// replaced; a frame of a process that wrote a line before another
+    /// did) is written still, as its own line, as it would have gone out
+    /// with it, and in JSON with its line's time, program, pid and level,
+    /// unless it has a word the query leaves out (`-tail`). A line only its
+    /// words kept back is written whole once a continuation lets it
+    /// through (`tail`), what follows as above. It was dropped; then it was
+    /// written whatever the query left out; then a process's frame that
+    /// came after another's line was dropped, and so was a line it let
+    /// through.
+    #[test]
+    fn a_continuation_that_comes_after_its_line_went_out_is_written_still() {
+        use super::{Level, Line, Now, Printer, Query, Update};
+        let now = Now { time: 100_000_000, midnight: 0, boot: None };
+        let line = |pid: u32, time: u64, message: &str| Line { time, program: "agent-olo-chrome".into(), pid, level: Level::Warning, message: message.into(), olo: true, boot: [0; 16] };
+        // What each query writes: in JSON each message and its process; as
+        // text each line, a line's first after its process and level.
+        type Case<'a> = (&'a str, &'a [(&'a str, u32)], &'a [&'a str]);
+        let cases: [Case; 2] = [
+            ("-tail", &[("one", 7), ("two", 8), ("#2 more", 7)], &["[7] Warning: one", "[8] Warning: two", "#2 more"]),
+            ("tail", &[("one\n#1 tail", 7), ("#2 more", 7)], &["[7] Warning: one", "#1 tail", "#2 more"]),
+        ];
+        let mut wrong = Vec::new();
+        for (search, want, text) in cases {
+            for json in [false, true] {
+                let mut p = Printer::new(Vec::new(), Query::from_text(&format!("since:all {search}")), now, json, true);
+                assert!(p.take(Update::Lines { new: vec![line(7, 95_000_000, "one"), line(8, 96_000_000, "two")], more: Vec::new() }));
+                assert!(p.take(Update::Loaded));
+                assert!(p.take(Update::Lines { new: Vec::new(), more: Vec::new() }));
+                assert!(p.take(Update::Lines { new: Vec::new(), more: vec![(0, "#1 tail".into())] }));
+                assert!(p.take(Update::Lines { new: Vec::new(), more: vec![(0, "#2 more".into())] }));
+                let out = String::from_utf8(p.out).unwrap();
+                let right = if json {
+                    let v: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+                    // (The first process's, each with its line's time, program and level.)
+                    let firsts: Vec<_> = v.iter().filter(|o| o["pid"] == 7).map(|o| (&o["time"], &o["program"], &o["level"])).collect();
+                    v.len() == want.len() && v.iter().zip(want).all(|(o, (m, pid))| o["message"] == *m && o["pid"] == *pid) && firsts.windows(2).all(|w| w[0] == w[1])
+                } else {
+                    let out: Vec<&str> = out.lines().collect();
+                    out.len() == text.len() && out.iter().zip(text).all(|(o, t)| if t.starts_with('[') { o.ends_with(&format!(" agent-olo-chrome{t}")) } else { o == t })
+                };
+                if !right {
+                    wrong.push(format!("{search}, JSON {json}: {out}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `--print --follow --find`: a line only its words keep back is kept
+    /// within bounds while frames come for it. A thousand frames, then one
+    /// with the word: the line written whole, every frame in it, though
+    /// that frame takes it past `LONGEST`. A word the search leaves out,
+    /// or frames past `LONGEST`: the line let go of, nothing more of it
+    /// kept, nor written once the word comes. Lines kept back by twenty
+    /// other processes, of a million bytes each: no more than `WITHHELD`
+    /// kept, the longest let go of first, so the first line still comes.
+    /// A line written keeps no message. Such a line was kept, and matched
+    /// again whole at each frame, for ever.
+    #[test]
+    fn a_line_its_words_keep_back_is_kept_within_bounds() {
+        use super::{Level, Line, Now, Printer, Query, Update, WITHHELD, reader::LONGEST};
+        let now = Now { time: 100_000_000, midnight: 0, boot: None };
+        let line = |pid: u32, message: String| Line { time: 95_000_000, program: "agent-olo-chrome".into(), pid, level: Level::Warning, message, olo: true, boot: [0; 16] };
+        // (Following, its line "start" gone out unwritten.)
+        let started = || {
+            let mut p = Printer::new(Vec::new(), Query::from_text("since:all needle -never"), now, false, true);
+            assert!(p.take(Update::Lines { new: vec![line(7, "start".into())], more: Vec::new() }));
+            assert!(p.take(Update::Loaded));
+            assert!(p.take(Update::Lines { new: Vec::new(), more: Vec::new() }));
+            p
+        };
+        // (Each in a look of its own; the most held of lines kept back.)
+        let more = |p: &mut Printer<Vec<u8>>, texts: Vec<String>| {
+            texts.into_iter().fold(0, |most, t| {
+                assert!(p.take(Update::Lines { new: Vec::new(), more: vec![(0, t)] }));
+                most.max(p.recent.held())
+            })
+        };
+        let frames = |n: usize, long: usize| (0..n).map(|k| format!("  frame {k}{}", ".".repeat(long))).collect::<Vec<_>>();
+        let mut wrong = Vec::new();
+
+        let mut p = started();
+        more(&mut p, frames(1000, 0));
+        more(&mut p, vec!["  a needle".into()]);
+        let out = String::from_utf8(p.out.clone()).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        if !(lines.len() == 1002 && lines[0].ends_with("[7] Warning: start") && lines[1000] == "  frame 999" && lines[1001] == "  a needle" && p.recent.held() == 0) {
+            wrong.push(format!("the word after 1000 frames: {} lines, the last {:?}, {} bytes held", lines.len(), lines.last(), p.recent.held()));
+        }
+        let mut p = started();
+        more(&mut p, frames(1000, 1000));
+        more(&mut p, vec![format!("  a needle{}", ".".repeat(64 << 10))]);
+        let out = String::from_utf8(p.out.clone()).unwrap();
+        if !(out.lines().count() == 1002 && out.len() > LONGEST && p.recent.held() == 0) {
+            wrong.push(format!("the word past LONGEST: {} lines, {} bytes written, {} held", out.lines().count(), out.len(), p.recent.held()));
+        }
+        for (case, before) in [("a word left out", vec!["  never".to_owned()]), ("frames past LONGEST", frames(1100, 1000))] {
+            let mut p = started();
+            let most = more(&mut p, before);
+            more(&mut p, vec!["  a needle".into()]);
+            if !(p.out.is_empty() && p.recent.held() == 0 && most <= LONGEST) {
+                wrong.push(format!("{case}: {} bytes written, {} held, {most} at most", p.out.len(), p.recent.held()));
+            }
+        }
+        let mut p = started();
+        assert!(p.take(Update::Lines { new: (101..=120).map(|pid| line(pid, ".".repeat(1_000_000))).collect(), more: Vec::new() }));
+        assert!(p.take(Update::Lines { new: Vec::new(), more: Vec::new() }));
+        let held = p.recent.held();
+        more(&mut p, vec!["  a needle".into()]);
+        let out = String::from_utf8(p.out.clone()).unwrap();
+        if !(held <= WITHHELD && out.lines().count() == 2 && out.ends_with("start\n  a needle\n")) {
+            wrong.push(format!("twenty more of a million bytes: {held} held, written {:?}", out.lines().map(|l| l.len()).collect::<Vec<_>>()));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `--print --follow --file LOG` of a line with no line break, given in
+    /// pieces of `LONGEST`, each starting with a space: each piece goes
+    /// out as a line of its own, the newest held as ever, none taken for a
+    /// frame of the piece before. A line of `LONGEST` exactly, given as a
+    /// piece, still takes the frame after its line break (`--print
+    /// --file`). The pieces were joined into one line, which waited for a
+    /// look that found nothing more; then the frame came as a line.
+    #[test]
+    fn a_line_cut_in_pieces_goes_out_a_piece_at_a_time() {
+        use super::reader::{self, LONGEST};
+        use super::{Now, Printer, Query, Update};
+        let dir = tempfile::tempdir().unwrap();
+        let pieces = format!(" {}", ".".repeat(LONGEST - 1)).repeat(3);
+        let exact = format!("head{}\n  needle\n", ".".repeat(LONGEST - 4));
+        let mut wrong = Vec::new();
+        for (case, text, follow) in [("pieces starting with a space", pieces, true), ("a frame after a line of LONGEST", exact, false)] {
+            let path = dir.path().join(format!("agent-olo-chrome-{follow}.log"));
+            std::fs::write(&path, text).unwrap();
+            let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), false, follow);
+            // (Up to the end of what is there.)
+            reader::run_file(&path, follow, &mut |u| {
+                let loaded = matches!(u, Update::Loaded);
+                p.take(u) && !loaded
+            });
+            let out = String::from_utf8(p.out).unwrap();
+            let lines: Vec<&str> = out.lines().collect();
+            let right = if follow { lines.len() == 2 && lines.iter().all(|l| l.len() > LONGEST - 1) } else { lines.len() == 2 && lines[0].contains(": head.") && lines[1] == "  needle" };
+            if !right {
+                wrong.push(format!("{case}: {:?}", lines.iter().map(|l| if l.len() > 60 { format!("{}… ({} bytes)", &l[..40], l.len()) } else { l.to_string() }).collect::<Vec<_>>()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `--print --follow` of the journal: a frame of the 4096th process
+    /// to write, after a line of process 0 (which the journal never
+    /// continues) and one of a 4097th process, is joined to its line by
+    /// the journal ([`super::model::Builder`]) and written. It was dropped,
+    /// process 0 counted with the others.
+    #[test]
+    fn a_continuation_after_4096_processes_still_comes() {
+        use super::journal::{Entry, Field};
+        use super::model::{Builder, Built};
+        use super::{Now, Printer, Query, Update};
+        let entry = |pid: u32, message: &str| Entry {
+            realtime: 1_000_000 + u64::from(pid),
+            fields: vec![(Field::Message, message.into()), (Field::Pid, pid.to_string().into()), (Field::Comm, "agent".into()), (Field::Priority, "6".into())],
+            ..Default::default()
+        };
+        let mut builder = Builder::default();
+        let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), false, true);
+        for e in (0..=4097).map(|pid| entry(pid, &format!("line {pid}"))).chain([entry(4096, "    frame")]) {
+            let update = match builder.add(&e) {
+                Some(Built::New(l)) => Update::Lines { new: vec![l], more: Vec::new() },
+                Some(Built::Continues { index, text }) => Update::Lines { new: Vec::new(), more: vec![(index, text)] },
+                None => continue,
+            };
+            assert!(p.take(update));
+            // (Each looked at by itself, process 4097's line written.)
+            assert!(p.take(Update::Lines { new: Vec::new(), more: Vec::new() }));
+        }
+        let out = String::from_utf8(p.out).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(lines.len() == 4099 && lines[4097].ends_with("agent[4097] Info: line 4097") && lines[4098] == "    frame", "{:?}", &lines[lines.len().saturating_sub(3)..]);
+    }
+
+    /// `olo-logs --print --file LOG`, read once: every line, the last too
+    /// though no line break ends it, each on a line of its own, its
+    /// program's name on one line though the file's holds a line break.
+    /// The last line was dropped, and a name's line break wrote a line of
+    /// its own.
+    #[test]
+    fn a_log_printed_once_gives_every_line_each_on_one_line() {
+        use super::{Now, Printer, Query, reader};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent\nINFO forged.log");
+        std::fs::write(&path, "one\nlast").unwrap();
+        let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), false, false);
+        reader::run_file(&path, false, &mut |u| p.take(u));
+        let out = String::from_utf8(p.out).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(lines.len() == 2 && lines[0].ends_with(" agent INFO forged Info: one") && lines[1].ends_with(" agent INFO forged Info: last"), "{out}");
+    }
+
+    /// `olo-logs --print --file LOG` whose read fails (EIO, as
+    /// `/proc/self/mem` gives where nothing is mapped) fails, with exit
+    /// status 1. The failure was read as the file's end, and a script was
+    /// told all of it was there.
+    #[test]
+    fn print_fails_on_a_log_that_cant_be_read() {
+        assert_eq!(super::print(&["--print", "--file", "/proc/self/mem"].map(String::from)), 1);
+    }
+
+    /// `olo-logs --print --follow --json --file LOG`, through the reader:
+    /// a log's last line, not yet ended, comes once the log is replaced
+    /// whole, after the line it continues went out at a quiet look, and
+    /// before the new file's line. It was dropped.
+    #[test]
+    fn a_followed_log_files_last_line_comes_when_it_is_replaced() {
+        use super::{Now, Printer, Query, reader};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent-olo-chrome.log");
+        std::fs::write(&path, "one\n#1 tail").unwrap();
+        let fresh = dir.path().join("fresh.log");
+        let messages =
+            |out: &[u8]| -> Vec<String> { String::from_utf8_lossy(out).lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["message"].as_str().unwrap().to_owned()).collect() };
+        let (done, finished) = std::sync::mpsc::channel();
+        // (Past the hang guard, the reader ends at its next update.)
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = stop.clone();
+        std::thread::spawn(move || {
+            let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), true, true);
+            let mut replaced = false;
+            reader::run_file(&path, true, &mut |u| {
+                let more = p.take(u);
+                let said = messages(&p.out);
+                if !replaced && said == ["one"] {
+                    std::fs::write(&fresh, "fresh\n").unwrap();
+                    std::fs::rename(&fresh, &path).unwrap();
+                    replaced = true;
+                }
+                more && !said.iter().any(|m| m == "fresh") && !stopped.load(std::sync::atomic::Ordering::Relaxed)
+            });
+            let _ = done.send(messages(&p.out));
+        });
+        let said = finished.recv_timeout(std::time::Duration::from_secs(75)).ok();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(said, Some(["one", "#1 tail", "fresh"].map(String::from).to_vec()));
     }
 
     #[test]
@@ -1398,6 +2290,136 @@ mod tests {
         assert_eq!((lines[1].level, lines[2].message.as_str()), (super::Level::Error, "two"));
     }
 
+    /// The folder of a test that opens a window, run alone in a process
+    /// of its own: in its own process (`case` unset), the test makes it
+    /// (with `log`, its name and text, a folder for the settings Logs
+    /// keeps, which `XDG_CONFIG_HOME` names, and a mark), runs itself
+    /// again there with `env` too, and is given None; in that process, the
+    /// folder, checked first. Where `case` names a folder it didn't make
+    /// (set by chance), it fails, nothing touched.
+    fn run_alone(case: &str, test: &str, log: (&str, &str), env: &[(&str, &str)]) -> Option<std::path::PathBuf> {
+        const MARK: &str = "olo-logs-test";
+        if let Some(dir) = std::env::var_os(case).map(std::path::PathBuf::from) {
+            let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from);
+            let ours = std::fs::read_to_string(dir.join(MARK)).is_ok_and(|m| m == test) && config == Some(dir.join("config")) && std::fs::read_to_string(dir.join(log.0)).is_ok_and(|t| t == log.1);
+            assert!(ours, "{case} names {dir:?}, which this test didn't make");
+            return Some(dir);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(log.0), log.1).unwrap();
+        std::fs::create_dir(dir.path().join("config")).unwrap();
+        std::fs::write(dir.path().join(MARK), test).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("tests::{test}"), "--nocapture", "--test-threads", "1"])
+            .env(case, dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && said.contains("1 passed"), "{test}: {said}");
+        None
+    }
+
+    /// More text for a line in the window (a backtrace's frame, a log's last
+    /// line ended later) judges its row by the search again: it comes in
+    /// (`tail`) or goes (`-tail`), counted in the warnings, and the
+    /// selection stays on the line it was on, which Copy copies; a selected
+    /// line that goes is no longer selected, the pane under the list
+    /// emptied, and where one row of those selected is left, it is the
+    /// line shown there and copied. A line that grows twice is judged by
+    /// what came the second time too, the words found the first time
+    /// kept, and what is kept of them is one line's for each process, up
+    /// to 4097: a line and its frame a thousand times from one process,
+    /// then from 5000 others, then the word for the last. The row stayed
+    /// as it was; after Select All, the one left wasn't shown; what was
+    /// kept grew with every line that grew. Run alone, in a process of
+    /// its own, with a folder of its own for the settings Logs keeps.
+    #[test]
+    fn a_continuation_moves_its_row_into_or_out_of_a_search() {
+        use super::{Level, Line, Msg, Update, View as _};
+        let Some(dir) = run_alone("OLO_LOGS_TEST_CONTINUATION_SEARCH", "a_continuation_moves_its_row_into_or_out_of_a_search", ("agent.log", ""), &[]) else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let log = dir.join("agent.log");
+        let line = |message: &&str| Line { time: 1, program: "agent".into(), pid: 0, level: Level::Warning, message: (*message).into(), olo: true, boot: [0; 16] };
+        // The search, its lines, the row selected (None: Select All) and
+        // what comes for lines, each a read of its own; then the rows, the
+        // warnings, the line selected (none: "") and the rows selected,
+        // the anchor and the cursor.
+        type Case<'a> = (&'a str, [&'a str; 3], Option<usize>, &'a [(usize, &'a str)], (usize, usize, &'a str, &'a [usize], Option<usize>, Option<usize>));
+        let cases: [Case; 6] = [
+            ("tail", ["first tail", "one", "last tail"], Some(1), &[(1, "#1 tail")], (3, 3, "last tail", &[2], Some(2), Some(2))),
+            ("-tail", ["first", "one", "last"], Some(2), &[(1, "#1 tail")], (2, 2, "last", &[1], Some(1), Some(1))),
+            ("-tail", ["first", "one", "last"], Some(1), &[(1, "#1 tail")], (2, 2, "", &[], None, None)),
+            ("-tail", ["first", "one", "last"], None, &[(0, "#0 tail"), (1, "#1 tail")], (1, 1, "last", &[0], None, None)),
+            ("tail", ["first tail", "one", "last tail"], Some(1), &[(1, "#1 more"), (1, "#1 tail")], (3, 3, "last tail", &[2], Some(2), Some(2))),
+            ("-tail", ["first", "one", "last"], Some(2), &[(1, "#1 tail"), (1, "#1 more")], (2, 2, "last", &[1], Some(1), Some(1))),
+        ];
+        let mut wrong = Vec::new();
+        for (search, messages, row, grown, (rows, warnings, chosen, at, at_anchor, at_cursor)) in cases {
+            let (settings, log) = (super::Settings { search: format!("since:all {search}"), ..super::Settings::default() }, log.clone());
+            let window = olo_kit::open_window(super::WindowOptions::new("Logs", 1100.0, 520.0), move |cx| super::Logs::new(settings, Some(log), cx));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let lines: Vec<Line> = messages.iter().map(line).collect();
+            let more: Vec<(usize, String)> = grown.iter().map(|&(i, t)| (i, t.to_owned())).collect();
+            window.update(move |logs, cx| {
+                let generation = logs.generation.load(std::sync::atomic::Ordering::SeqCst);
+                logs.message(Msg::Read(generation, Update::Lines { new: lines, more: Vec::new() }), cx);
+                match row {
+                    Some(row) => {
+                        logs.list.state_mut().select(row);
+                        logs.message(Msg::Selected, cx);
+                    }
+                    None => logs.message(Msg::Command("select-all".into()), cx),
+                }
+                for m in more {
+                    logs.message(Msg::Read(generation, Update::Lines { new: Vec::new(), more: vec![m] }), cx);
+                }
+                let state = logs.list.state();
+                let rows_selected = (state.selected.iter().copied().collect::<Vec<_>>(), state.anchor, state.cursor);
+                let _ = tx.send((logs.view.len(), logs.warnings, logs.selected_text(), logs.detail.read(cx).text().to_owned(), rows_selected));
+            });
+            let got = rx.recv_timeout(std::time::Duration::from_secs(75));
+            window.close();
+            let Ok((shown, counted, copied, detail, (selected, anchor, cursor))) = got else {
+                wrong.push(format!("{search}, row {row:?}, {grown:?}: no answer"));
+                continue;
+            };
+            let says = |text: &str, after: &str| if chosen.is_empty() { text.is_empty() } else { text.ends_with(&format!("{after}{chosen}")) };
+            let right = shown == rows && counted == warnings && says(&copied, ": ") && says(&detail, "\n\n") && selected == at && (anchor, cursor) == (at_anchor, at_cursor);
+            if !right {
+                let selection = format!("rows selected {selected:?}, anchor {anchor:?}, cursor {cursor:?}");
+                wrong.push(format!("{search}, row {row:?}, {grown:?}: rows {shown}, warnings {counted}, copied {copied:?}, detail {detail:?}, {selection}"));
+            }
+        }
+        let settings = super::Settings { search: "since:all needle".into(), ..super::Settings::default() };
+        let window = olo_kit::open_window(super::WindowOptions::new("Logs", 1100.0, 520.0), move |cx| super::Logs::new(settings, Some(log), cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |logs, cx| {
+            let generation = logs.generation.load(std::sync::atomic::Ordering::SeqCst);
+            let mut kept = Vec::new();
+            for (k, pid) in std::iter::repeat_n(0, 1000).chain(1..=5000).enumerate() {
+                let line = Line { time: 1, program: "agent".into(), pid, level: Level::Warning, message: "head".into(), olo: true, boot: [0; 16] };
+                logs.message(Msg::Read(generation, Update::Lines { new: vec![line], more: Vec::new() }), cx);
+                logs.message(Msg::Read(generation, Update::Lines { new: Vec::new(), more: vec![(k, "  frame".into())] }), cx);
+                if k == 999 {
+                    kept.push(logs.words_met.len());
+                }
+            }
+            kept.push(logs.words_met.len());
+            let rows = logs.view.len();
+            logs.message(Msg::Read(generation, Update::Lines { new: Vec::new(), more: vec![(5999, "  a needle".into())] }), cx);
+            let _ = tx.send((kept, rows, logs.view.clone()));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(75));
+        window.close();
+        match got {
+            Ok((kept, 0, view)) if kept.len() == 2 && kept[0] == 1 && kept[1] <= 4097 && view == [5999] => {}
+            got => wrong.push(format!("6000 lines and frames: kept for each, rows before the word, rows after: {got:?}")),
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// The bar's filters read in the person's language: Program's name and what it says
     /// with nothing chosen, and what the level and the time say (Fault: every filter in the
     /// bar was English in every language, the bar's Live and the list around it German.)
@@ -1406,21 +2428,8 @@ mod tests {
     #[test]
     fn the_bar_reads_in_german() {
         use std::time::{Duration, Instant};
-        const CASE: &str = "OLO_LOGS_TEST_BAR_IN_GERMAN";
-        let Some(dir) = std::env::var_os(CASE).map(std::path::PathBuf::from) else {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("olo-pool.log"), "2026-12-09T10:00:00Z  INFO olo: ready\n2026-12-09T10:00:01Z  WARN olo: an account paused\n").unwrap();
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tests::the_bar_reads_in_german", "--nocapture", "--test-threads", "1"])
-                .env(CASE, dir.path())
-                .env("OLO_LANGUAGE", "de")
-                .env("XDG_CONFIG_HOME", dir.path().join("config"))
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "in German: {said}");
-            return;
-        };
+        let log = ("olo-pool.log", "2026-12-09T10:00:00Z  INFO olo: ready\n2026-12-09T10:00:01Z  WARN olo: an account paused\n");
+        let Some(dir) = run_alone("OLO_LOGS_TEST_BAR_IN_GERMAN", "the_bar_reads_in_german", log, &[("OLO_LANGUAGE", "de")]) else { return };
         let _lint = olo_kit::lint::Lint::new();
         assert_eq!(olo_kit::words::tr("Program"), "Programm", "not in German: no German catalog in Olo's data?");
         let log = dir.join("olo-pool.log");

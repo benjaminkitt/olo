@@ -1690,25 +1690,53 @@ fn gone(stream: &UnixStream) -> bool {
 /// `people`: the daemon's own socket, where a push stream or a keys channel may be opened
 /// instead.
 pub fn serve_rpc(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Principal, people: bool) {
-    serve_counted(engine, stream, principal, people, None);
+    serve_counted(engine, stream, principal, people, None, false);
 }
 
 /// [`serve_rpc`] of a connection to the people's socket, its asks counted in service by
 /// `ask` ([`Asks`]), taken as the connection was.
 pub fn serve_peoples(engine: &Arc<ArmadaEngine>, stream: UnixStream, ask: Ask) {
-    serve_counted(engine, stream, Principal::Operator, true, Some(ask));
+    serve_counted(engine, stream, Principal::Operator, true, Some(ask), false);
 }
 
-fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Principal, people: bool, mut ask: Option<Ask>) {
+/// [`serve_peoples`], additionally permitting a trusted local bridge process (`Whose::Other`)
+/// to enter persistent `BRIDGE_RPC` mode when `may_bridge` is true.
+pub fn serve_peoples_with_bridge(engine: &Arc<ArmadaEngine>, stream: UnixStream, ask: Ask, may_bridge: bool) {
+    serve_counted(engine, stream, Principal::Operator, true, Some(ask), may_bridge);
+}
+
+fn validate_bridge_identity(ident: &olo_armada_proto::UserIdentity) -> bool {
+    if olo_armada_proto::said_in_line(&ident.handle, 128).is_none() {
+        return false;
+    }
+    if ident.display_name.len() > 256 || ident.email.len() > 256 {
+        return false;
+    }
+    if ident.display_name.chars().any(char::is_control) || ident.email.chars().any(char::is_control) {
+        return false;
+    }
+    match &ident.auth_level {
+        olo_armada_proto::AuthLevel::VerifiedKey { fingerprint } => !fingerprint.trim().is_empty() && fingerprint.len() <= 256 && !fingerprint.chars().any(char::is_control),
+        olo_armada_proto::AuthLevel::ClaimedHandle { handle, email } => handle == &ident.handle && email == &ident.email,
+        olo_armada_proto::AuthLevel::LocalPeer { .. } => false,
+    }
+}
+
+fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Principal, people: bool, mut ask: Option<Ask>, may_bridge: bool) {
     let Ok(read) = stream.try_clone() else { return };
     let mut reader = BufReader::new(read);
     let mut out = stream;
+    let mut bridge_identity: Option<olo_armada_proto::UserIdentity> = None;
+    let mut first_line = true;
+    let cached_cred = peer_cred(&out);
     while let Some(line) = read_line_bounded(&mut reader, MAX_REQUEST_LINE) {
         let text = String::from_utf8_lossy(&line);
         let trimmed = text.trim();
         if trimmed.is_empty() {
             continue;
         }
+        let is_first_line = first_line;
+        first_line = false;
         // (An ask whose asker has gone before it was read is not acted on. One made as the
         // daemon handed itself over waits on the people's socket for the next build, which
         // reads it once its state is taken up; where that took longer than its asker waits
@@ -1720,98 +1748,144 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
         if let Some(ask) = ask.as_mut() {
             ask.busy();
         }
-        // (Anything but a request is something that lasts, or nothing: not counted from now.)
-        if !trimmed.starts_with('{') {
-            drop(ask.take());
-        }
-        if let Some(revision) = trimmed.strip_prefix("MCP_PIPE ") {
-            if !people && olo_armada_proto::is_full_id(revision) {
-                let caller = CallerContext { principal, ..Default::default() };
-                let _ = engine.mcp_pipe(caller, revision, reader, out);
+        // Persistent bridge RPC mode: accept a single `BRIDGE_RPC <UserIdentity>` handshake
+        // strictly on the first line from a trusted non-agent operator peer of the same UID,
+        // then serve raw JSON-line RPC envelopes stamped with that verified identity while
+        // refusing any further protocol-upgrade headers.
+        if bridge_identity.is_none()
+            && let Some(rest) = trimmed.strip_prefix(olo_armada_proto::bridge::BRIDGE_RPC_HEADER).and_then(|s| s.strip_prefix(' '))
+        {
+            let allowed = is_first_line && people && matches!(principal, Principal::Operator) && may_bridge && peer_of_mine(&out).is_some();
+            let parsed = if allowed { serde_json::from_str::<olo_armada_proto::UserIdentity>(rest).ok().filter(validate_bridge_identity) } else { None };
+            if let Some(ident) = parsed {
+                if out.write_all(b"OK\n").is_err() || out.flush().is_err() {
+                    return;
+                }
+                bridge_identity = Some(ident);
+                // Mark idle immediately so a quiet persistent bridge never blocks hot-upgrade.
+                if let Some(ask) = ask.as_mut() {
+                    ask.idle();
+                }
+                continue;
+            }
+            let refused = RpcReply::err(0, "forbidden", "BRIDGE_RPC refused");
+            if let Ok(mut json) = serde_json::to_string(&refused) {
+                json.push('\n');
+                let _ = out.write_all(json.as_bytes());
+                let _ = out.flush();
             }
             return;
         }
-        if let Some(header) = trimmed.strip_prefix(olo_armada_proto::helm_preview::HELM_PREVIEW_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
-            if people && matches!(principal, Principal::Operator) && let Ok(user) = serde_json::from_str(header) {
-                // The first Watch may already be buffered behind the header.
-                engine.preview_socket(user, reader);
+        if bridge_identity.is_none() {
+            // (Anything but a request is something that lasts, or nothing: not counted from now.)
+            if !trimmed.starts_with('{') {
+                drop(ask.take());
             }
-            return;
-        }
-        if let Some(header) = trimmed.strip_prefix(olo_armada_proto::helm::HEADER).and_then(|rest| rest.strip_prefix(' ')) {
-            if people && matches!(principal, Principal::Operator) && reader.buffer().is_empty() {
-                engine.serve_helm(header, out);
+            if let Some(revision) = trimmed.strip_prefix("MCP_PIPE ") {
+                if !people && olo_armada_proto::is_full_id(revision) {
+                    let caller = CallerContext { principal, ..Default::default() };
+                    let _ = engine.mcp_pipe(caller, revision, reader, out);
+                }
+                return;
             }
-            return;
-        }
-        if people && trimmed == "SUBSCRIBE_PUSH" {
-            engine.serve_push_stream(out);
-            return;
-        }
-        // (A person watching an agent's screen: the helper's command run in its run, on
-        // this connection. Asked once, with nothing sent after it until it is answered.)
-        let once = trimmed.strip_prefix(SCREEN_ONCE_HEADER).and_then(|rest| rest.strip_prefix(' '));
-        if let Some(asked) = once.or_else(|| trimmed.strip_prefix(SCREEN_HEADER).and_then(|rest| rest.strip_prefix(' '))) {
-            if people && reader.buffer().is_empty() {
-                engine.screen_relay(asked, out, once.is_some());
+            if let Some(header) = trimmed.strip_prefix(olo_armada_proto::helm_preview::HELM_PREVIEW_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+                if people
+                    && matches!(principal, Principal::Operator)
+                    && let Ok(user) = serde_json::from_str(header)
+                {
+                    // The first Watch may already be buffered behind the header.
+                    engine.preview_socket(user, reader);
+                }
+                return;
             }
-            return;
-        }
-        // (A slot's places or a lock, held for as long as this connection is open; a job's
-        // log, read or followed: `holds`.)
-        if let Some(said) = trimmed.strip_prefix(olo_armada_proto::holds::HOLD_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
-            crate::holds::serve_hold(engine, said, out, &principal);
-            return;
-        }
-        if let Some(said) = trimmed.strip_prefix(olo_armada_proto::job_log::JOB_LOG_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
-            crate::holds::serve_log(engine, said, out, &principal);
-            return;
-        }
-        // (A file's bytes, one way or the other: `files`.)
-        if let Some(header) = trimmed.strip_prefix(olo_armada_proto::files::FILES_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
-            crate::engine::files::serve(engine, header, reader, out, &principal, people);
-            return;
-        }
-        // (A person's app here: who is here while it is open, pushes as a push stream's.
-        // An agent's socket opens none: an agent asks who is here, `oa who`.)
-        if let Some(header) = trimmed.strip_prefix(olo_armada_proto::presence::PRESENT_HEADER).filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
-            if people {
-                engine.serve_presence(header.trim_start(), reader, out);
-            } else {
-                let refused = RpcReply::err(0, "forbidden", "a presence channel is a person’s alone: an agent asks who is here with `oa who`");
-                let _ = serde_json::to_string(&refused).map(|json| out.write_all(format!("{json}\n").as_bytes()));
+            if let Some(header) = trimmed.strip_prefix(olo_armada_proto::helm::HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+                if people && matches!(principal, Principal::Operator) && reader.buffer().is_empty() {
+                    engine.serve_helm(header, out);
+                }
+                return;
             }
-            return;
-        }
-        if let Some(line) = trimmed.strip_prefix(olo_armada_proto::account_login::HEADER).and_then(|s| s.strip_prefix(' ')) {
-            if people && matches!(principal, Principal::Operator) && peer_of_mine(&out).is_some() {
-                engine.private_login(line, reader, out);
+            if people && trimmed == "SUBSCRIBE_PUSH" {
+                engine.serve_push_stream(out);
+                return;
             }
-            return;
-        }
-        if let Some(header) = trimmed.strip_prefix("PORT ") {
-            if people && matches!(principal, Principal::Operator) {
-                engine.serve_port(header, reader, out);
-            } else {
-                let _ = out.write_all(b"ERR Only a person's app may open a port.\n");
+            // (A person watching an agent's screen: the helper's command run in its run, on
+            // this connection. Asked once, with nothing sent after it until it is answered.)
+            let once = trimmed.strip_prefix(SCREEN_ONCE_HEADER).and_then(|rest| rest.strip_prefix(' '));
+            if let Some(asked) = once.or_else(|| trimmed.strip_prefix(SCREEN_HEADER).and_then(|rest| rest.strip_prefix(' '))) {
+                if people && reader.buffer().is_empty() {
+                    engine.screen_relay(asked, out, once.is_some());
+                }
+                return;
             }
-            return;
-        }
-        // (A person's file manager over the host's home: `home_files`.)
-        if let Some(header) = trimmed.strip_prefix(olo_armada_proto::folders::FOLDERS_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
-            crate::engine::home_files::serve(engine, header, reader, out, &principal, people);
-            return;
-        }
-        if let Some(writer) = trimmed.strip_prefix(olo_armada_proto::keys::KEYS_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
-            if people && olo_armada_proto::keys::writer_ok(writer) {
-                engine.keys.serve(writer, out, reader);
+            // (A slot's places or a lock, held for as long as this connection is open; a job's
+            // log, read or followed: `holds`.)
+            if let Some(said) = trimmed.strip_prefix(olo_armada_proto::holds::HOLD_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+                crate::holds::serve_hold(engine, said, out, &principal);
+                return;
             }
-            return;
+            if let Some(said) = trimmed.strip_prefix(olo_armada_proto::job_log::JOB_LOG_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+                crate::holds::serve_log(engine, said, out, &principal);
+                return;
+            }
+            // (A file's bytes, one way or the other: `files`.)
+            if let Some(header) = trimmed.strip_prefix(olo_armada_proto::files::FILES_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+                crate::engine::files::serve(engine, header, reader, out, &principal, people);
+                return;
+            }
+            // (A person's app here: who is here while it is open, pushes as a push stream's.
+            // An agent's socket opens none: an agent asks who is here, `oa who`.)
+            if let Some(header) = trimmed.strip_prefix(olo_armada_proto::presence::PRESENT_HEADER).filter(|rest| rest.is_empty() || rest.starts_with(' ')) {
+                if people {
+                    engine.serve_presence(header.trim_start(), reader, out);
+                } else {
+                    let refused = RpcReply::err(0, "forbidden", "a presence channel is a person’s alone: an agent asks who is here with `oa who`");
+                    let _ = serde_json::to_string(&refused).map(|json| out.write_all(format!("{json}\n").as_bytes()));
+                }
+                return;
+            }
+            if let Some(line) = trimmed.strip_prefix(olo_armada_proto::account_login::HEADER).and_then(|s| s.strip_prefix(' ')) {
+                if people && matches!(principal, Principal::Operator) && peer_of_mine(&out).is_some() {
+                    engine.private_login(line, reader, out);
+                }
+                return;
+            }
+            if let Some(header) = trimmed.strip_prefix("PORT ") {
+                if people && matches!(principal, Principal::Operator) {
+                    engine.serve_port(header, reader, out);
+                } else {
+                    let _ = out.write_all(b"ERR Only a person's app may open a port.\n");
+                }
+                return;
+            }
+            // (A person's file manager over the host's home: `home_files`.)
+            if let Some(header) = trimmed.strip_prefix(olo_armada_proto::folders::FOLDERS_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+                crate::engine::home_files::serve(engine, header, reader, out, &principal, people);
+                return;
+            }
+            if let Some(writer) = trimmed.strip_prefix(olo_armada_proto::keys::KEYS_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+                if people && olo_armada_proto::keys::writer_ok(writer) {
+                    engine.keys.serve(writer, out, reader);
+                }
+                return;
+            }
+        } else if !trimmed.starts_with('{') {
+            let reply = RpcReply::err(0, "invalid_json", "malformed RPC envelope: expected JSON object");
+            if let Ok(mut json) = serde_json::to_string(&reply) {
+                json.push('\n');
+                let written = out.write_all(json.as_bytes()).is_ok();
+                engine.request_answered(written);
+                if let Some(ask) = ask.as_mut() {
+                    ask.idle();
+                }
+                if !written {
+                    break;
+                }
+            }
+            continue;
         }
-        // (What its sender reads: a build from before levels is sent nothing it would fail on.)
-        let wire = olo_armada_proto::wire_of(trimmed);
-        let reply = match serde_json::from_str::<RpcEnvelope>(trimmed) {
-            Ok(mut env) => {
+        // Parse the RPC envelope and its `"wire"` level in a single JSON pass.
+        let reply = match RpcEnvelope::from_line(trimmed) {
+            Ok((mut env, wire)) => {
                 if waits(&env.request)
                     && let Some(ask) = ask.as_mut()
                 {
@@ -1832,28 +1906,31 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
                     olo_armada_proto::Request::SlotAcquire { .. } | olo_armada_proto::Request::AgentHook { .. } | olo_armada_proto::Request::Wait { .. } => peer_pidfd(&out),
                     _ => None,
                 };
-                let cred = peer_cred(&out);
+                if let Some(ident) = &bridge_identity {
+                    env.caller.user = Some(ident.clone());
+                }
                 env.caller = CallerContext {
                     principal: principal.clone(),
                     wire: Some(wire),
                     asker,
-                    peer_pid: cred.map(|c| c.0),
-                    peer_uid: cred.map(|c| c.1),
-                    verified_from_socket: cred.is_some(),
+                    peer_pid: cached_cred.map(|c| c.0),
+                    peer_uid: cached_cred.map(|c| c.1),
+                    verified_from_socket: cached_cred.is_some(),
                     ..env.caller
                 };
                 engine.handle(env).for_wire(wire)
             }
             Err(e) => RpcReply::err(0, "invalid_json", format!("malformed RPC envelope: {e}")),
         };
-        let Ok(json) = serde_json::to_string(&reply) else {
+        let Ok(mut json) = serde_json::to_string(&reply) else {
             engine.request_answered(false);
             if let Some(ask) = ask.as_mut() {
                 ask.idle();
             }
             continue;
         };
-        let written = out.write_all(format!("{json}\n").as_bytes()).is_ok();
+        json.push('\n');
+        let written = out.write_all(json.as_bytes()).is_ok();
         // (What a hook's answer handed over is given once it is written, and put back where
         // it wasn't: a hook past its time has gone, its words never read.)
         engine.request_answered(written);

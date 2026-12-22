@@ -261,6 +261,11 @@ fn supervised(case: &str) {
 #[test]
 fn a_retained_passwords_can_check_again_after_upgrade() {
     if let Ok(role) = env::var(CASE) {
+        // (Only in a copy of this binary the test made, under one of the
+        // names it gave it: a test runner that inherited the variable
+        // stops here, before anything is touched.)
+        let copy = env::current_exe().ok().and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned));
+        assert!(matches!(copy.as_deref(), Some("olo-session" | "olo-app-server" | "olo-passwords" | "other")), "{copy:?}: not a child this test started");
         std::thread::spawn(|| {
             std::thread::sleep(HANG_GUARD);
             eprintln!("hang guard waiting for private children");

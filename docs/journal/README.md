@@ -4,6 +4,20 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-21
+
+### Agent Screen logs
+
+*04:29* — Log Viewer lists each screen's startup, program and recorder logs in its File menu. When names match, their paths distinguish the entries.
+
+![Agent Screen logs](2026-12-21/042919-agent-screen-logs.png)
+
+### Armada: Providers says why a sign-in mode change didn’t start
+
+*00:44* — Switching Antigravity to Account Pool did nothing on agy 1.6.1, and Providers said nothing. The daemon now asks agy for its version. When a confirmed change fails before it starts, Providers keeps the cause and the time under the table, the row reads “Mode unchanged”, and the tab counts it until the next preview (issue #211).
+
+![Armada: Providers says why a sign-in mode change didn’t start](2026-12-21/004416-armada-providers-says-why-a-sign-in-mode-change-.png)
+
 ## 2026-12-20
 
 ### Tracker labels for filenames with line breaks

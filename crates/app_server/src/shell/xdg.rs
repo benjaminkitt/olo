@@ -168,6 +168,12 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.screen_fill_surface_gone(surface.wl_surface());
+        // A program that is not Olo's, asked to close its windows as the
+        // session ends, agrees once its last has gone (looked at once it
+        // has left the lists).
+        if self.session_ends.on() {
+            self.handle.insert_idle(|state| state.session_end_windows_changed());
+        }
         // Held for its parent, it goes without being placed; held for it,
         // its windows are placed now, with or without a parent
         // (`layout::release_held`), not left out of sight for good.

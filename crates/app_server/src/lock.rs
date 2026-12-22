@@ -300,7 +300,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let program = olo_xdg::find_program(name).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, format!("{name} is not installed")))?;
         let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
         let gone = Arc::new(AtomicBool::new(false));
-        let client_state = ClientState { gone: Some(gone.clone()), ..ClientState::default() };
+        let client_state = ClientState { gone: Some(gone.clone()), program: Some(name.to_owned()), ..ClientState::default() };
         let client = self.display_handle.insert_client(ours, Arc::new(client_state)).map_err(|e| std::io::Error::other(e.to_string()))?;
         let fd = theirs.as_raw_fd();
         let mut cmd = std::process::Command::new(program);

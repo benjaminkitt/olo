@@ -99,6 +99,10 @@ pub struct Note {
     pub resident: bool,
     /// Not kept in the history once gone.
     pub transient: bool,
+    /// No close box, and nobody puts it away: its sender takes it down,
+    /// or it goes with its sender (`hint::NO_CLOSE`, only with
+    /// `transient`).
+    pub no_close: bool,
     /// None: silent.
     pub sound: Option<Sound>,
     pub category: Option<String>,
@@ -117,12 +121,37 @@ pub struct Note {
     /// (`x-olo-runs`): for an action's key, arguments for its app's own
     /// program (for a click, `show`).
     pub runs: Vec<(String, Vec<String>)>,
+    /// Deskbar's notice that the session is ending, its sender checked to
+    /// be the Deskbar installed beside this service (`Service::deskbar`):
+    /// shown whatever Do Not Disturb, banners off or a quiet screen share
+    /// say, with no sound, and never kept. Nothing a note says of itself
+    /// makes one.
+    pub own: bool,
 }
 
 impl Note {
     /// What action `key` does once the note is no longer open at its app.
     pub fn runs_for(&self, key: &str) -> Option<&[String]> {
         runs_for(&self.runs, &self.show, key)
+    }
+
+    /// Whether the note goes with its sender. One that says how far a
+    /// job has come (a progress note, not kept) has nobody to finish it
+    /// or take it down now, and one that stays until its job ends would
+    /// stay for good (Slack's download as it goes, its Chrome quit). One
+    /// with no close box goes too: nobody could put it away.
+    pub fn unfinished(&self) -> bool {
+        self.transient && (self.kind == Kind::Progress || self.no_close)
+    }
+
+    /// Its sender has gone: its buttons can't do anything now, but for
+    /// those that run something of their own (`x-olo-runs`: Screenshot's
+    /// Copy and Delete, its picture saved and its program gone); a click
+    /// on it shows what it's about.
+    pub fn no_longer_open(&mut self) {
+        let (runs, show) = (&self.runs, &self.show);
+        self.actions.retain(|(k, _)| k != "default" && runs_for(runs, show, k).is_some());
+        self.reply = None;
     }
 }
 
@@ -282,6 +311,16 @@ struct Service {
     /// took the other's place in turn, and a new note came each time).
     tags: olo_sync::Mutex<HashMap<(Option<String>, String, String), u32>>,
     to_ui: Box<dyn Fn(In) + Send + Sync>,
+    /// The bus the service is on (None: the session's), for `checks`.
+    address: Option<String>,
+    /// A connection of its own for asking the bus who a sender is,
+    /// opened the first time it's needed: the service's own is busy
+    /// answering the note, and a call on it from here never returned.
+    checks: olo_sync::Mutex<Option<zbus::blocking::Connection>>,
+    /// Whether each sender is Deskbar, once asked, while it is followed
+    /// (`senders`; forgotten as it leaves the bus, its unique name never
+    /// given again).
+    deskbars: Deskbars,
 }
 
 /// What we can do, for GetCapabilities.
@@ -307,42 +346,7 @@ impl Service {
         hints: HashMap<String, OwnedValue>,
         expire_timeout: i32,
     ) -> u32 {
-        let tag = ["x-canonical-private-synchronous", "synchronous", "x-dunst-stack-tag"]
-            .iter()
-            .find_map(|k| hints.get(*k).and_then(|v| String::try_from(v.try_clone().ok()?).ok()))
-            .filter(|t| !t.is_empty());
-        let sender = header.sender().map(|s| s.to_string());
-        // (Followed from now, before anything else: one that leaves while
-        // its note is read is heard leaving.)
-        if let Some(s) = &sender {
-            self.senders.lock().unwrap().insert(s.clone());
-        }
-        let mut owners = self.owners.lock().unwrap();
-        // (Only the sender's own note, live now, is its to replace; any
-        // other number, another's, one nobody owns, one a stale replace
-        // names that is the next to come, gets a number of its own. Before,
-        // a connection naming a number took that note over.)
-        let mut id = if replaces_id != 0 && owners.may(replaces_id, sender.as_deref()) { replaces_id } else { 0 };
-        let key = tag.map(|t| (sender.clone(), app_name.clone(), t));
-        if id == 0
-            && let Some(k) = &key
-        {
-            id = self.tags.lock().unwrap().get(k).copied().filter(|&t| owners.may(t, sender.as_deref())).unwrap_or(0);
-        }
-        let replaces = id != 0;
-        if id == 0 {
-            id = self.next.fetch_add(1, Ordering::Relaxed);
-        }
-        let generation = owners.claim(id, sender.clone());
-        drop(owners);
-        if let Some(k) = key {
-            self.tags.lock().unwrap().insert(k, id);
-        }
-        let mut note = note(id, replaces, app_name, app_icon, summary, body, actions, &hints, expire_timeout);
-        note.sender = sender;
-        note.generation = generation;
-        (self.to_ui)(In::Show(Box::new(note)));
-        id
+        self.notify_from(header.sender().map(|s| s.to_string()), app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout)
     }
 
     /// Closes note `id` if it's the asker's (another's, or one nobody owns
@@ -355,6 +359,250 @@ impl Service {
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
         ("Olo", "Olo", env!("CARGO_PKG_VERSION"), "1.2")
+    }
+}
+
+impl Service {
+    /// A note from `sender` (its unique name on the bus), as `Notify`
+    /// gives it.
+    #[allow(clippy::too_many_arguments)]
+    fn notify_from(
+        &self,
+        sender: Option<String>,
+        app_name: String,
+        replaces_id: u32,
+        app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: HashMap<String, OwnedValue>,
+        expire_timeout: i32,
+    ) -> u32 {
+        let tag = ["x-canonical-private-synchronous", "synchronous", "x-dunst-stack-tag"]
+            .iter()
+            .find_map(|k| hints.get(*k).and_then(|v| String::try_from(v.try_clone().ok()?).ok()))
+            .filter(|t| !t.is_empty());
+        // (Followed from now, before anything else: one that leaves while
+        // its note is read is heard leaving. One that left before its first
+        // note was read was never heard: the bus is asked if it's there, at
+        // each of its notes until the bus has said it is.)
+        let asks = sender.as_ref().is_some_and(|s| !*self.senders.lock().unwrap().entry(s.clone()).or_insert(false));
+        let on_bus = match &sender {
+            Some(s) if asks => self.on_bus(s),
+            _ => OnBus::Present,
+        };
+        let key = tag.map(|t| (sender.clone(), app_name.clone(), t));
+        // (Its number is chosen once its sender is known to be there.)
+        let mut note = note(0, false, app_name, app_icon, summary, body, actions, &hints, expire_timeout);
+        // (Only a note shaped as Deskbar's session notice is asked about:
+        // no other note costs the bus a call.)
+        if note.no_close && note.look.answers && sender.as_deref().is_some_and(|s| self.deskbar(s)) {
+            note.own = true;
+            note.sound = None;
+        }
+        // (The bus couldn't say if its sender is there: one gone already
+        // would leave a note nobody could put away. Deskbar's notice keeps
+        // its own: the bus said who sent it.)
+        if on_bus == OnBus::Unknown && !note.own {
+            note.no_close = false;
+        }
+        // (Under the senders' lock, as their leaving is told: the UI hears
+        // of the note before its sender's leaving, or as a note whose
+        // sender has gone. Before, a note read as its sender left was
+        // claimed for it after its notes were let go of, and one with no
+        // close box stayed with nobody to take it down.)
+        let mut senders = self.senders.lock().unwrap();
+        match sender {
+            Some(s) if on_bus == OnBus::Gone || !senders.contains_key(&s) => {
+                senders.remove(&s);
+                self.deskbars.lock().unwrap().remove(&s);
+                // (Its notes are nobody's now, as its leaving would have
+                // made them (`follow_senders`): those it sent while the bus
+                // couldn't say it was there too. This one has a number of
+                // its own, nobody's: nothing of it is told.)
+                self.owners.lock().unwrap().gone(&s);
+                note.id = self.next.fetch_add(1, Ordering::Relaxed);
+                let id = note.id;
+                if !note.unfinished() {
+                    note.no_longer_open();
+                    note.sender = Some(s.clone());
+                    (self.to_ui)(In::Show(Box::new(note)));
+                }
+                // (What the UI keeps of it: no longer open at its app.)
+                (self.to_ui)(In::SenderGone(s));
+                id
+            }
+            sender => {
+                if on_bus == OnBus::Present
+                    && let Some(s) = &sender
+                {
+                    senders.insert(s.clone(), true);
+                }
+                // (Its number chosen and claimed under the one lock, as a
+                // close lets go of a number (`told_to`): a note it replaces
+                // whose close is already on its way gives this one a number
+                // of its own. Only the sender's own note, live now, is its
+                // to replace; any other number, another's, one nobody owns,
+                // one a stale replace names that is the next to come, gets
+                // a number of its own. Before, a connection naming a number
+                // took that note over.)
+                let mut owners = self.owners.lock().unwrap();
+                let mut id = if replaces_id != 0 && owners.may(replaces_id, sender.as_deref()) { replaces_id } else { 0 };
+                let mut tags = self.tags.lock().unwrap();
+                if id == 0
+                    && let Some(k) = &key
+                {
+                    id = tags.get(k).copied().filter(|&t| owners.may(t, sender.as_deref())).unwrap_or(0);
+                }
+                note.replaces = id != 0;
+                if id == 0 {
+                    id = self.next.fetch_add(1, Ordering::Relaxed);
+                }
+                if let Some(k) = key {
+                    tags.insert(k, id);
+                }
+                drop(tags);
+                note.id = id;
+                note.generation = owners.claim(id, sender.clone());
+                drop(owners);
+                note.sender = sender;
+                (self.to_ui)(In::Show(Box::new(note)));
+                id
+            }
+        }
+    }
+
+    /// Whether `sender` is the Deskbar installed beside this service, by
+    /// what the bus knows of its connection (its user, and its process
+    /// held by a pidfd), never by what a note says: any program can set
+    /// a hint. Asked once a sender.
+    fn deskbar(&self, sender: &str) -> bool {
+        if let Some(known) = self.deskbars.lock().unwrap().get(sender) {
+            return *known;
+        }
+        // (A check the bus couldn't answer is kept for nobody: the next
+        // such note asks again.)
+        let Some(is) = self.ask_deskbar(sender) else { return false };
+        // (Kept only while the sender is followed, under the same lock as
+        // its leaving: it is forgotten as it goes, never kept after.)
+        let senders = self.senders.lock().unwrap();
+        if senders.contains_key(sender) {
+            self.deskbars.lock().unwrap().insert(sender.to_owned(), is);
+        }
+        is
+    }
+
+    /// The connection on which the bus is asked about a note's sender,
+    /// made at the first asking.
+    fn checks(&self) -> olo_sync::MutexGuard<'_, Option<zbus::blocking::Connection>> {
+        let mut checks = self.checks.lock().unwrap();
+        if checks.is_none() {
+            let builder = match &self.address {
+                Some(a) => zbus::blocking::connection::Builder::address(a.as_str()),
+                None => zbus::blocking::connection::Builder::session(),
+            };
+            *checks = builder.and_then(|b| b.method_timeout(CALL_TIMEOUT).build()).inspect_err(|e| tracing::warn!("notifications: no connection to ask the bus who sent a note: {e}")).ok();
+        }
+        checks
+    }
+
+    /// Whether `sender` is on the bus still. A connection the call broke
+    /// on is let go of, and the next asking connects again.
+    fn on_bus(&self, sender: &str) -> OnBus {
+        let Ok(name) = zbus::names::BusName::try_from(sender) else { return OnBus::Unknown };
+        let mut checks = self.checks();
+        let Some(conn) = checks.as_ref() else { return OnBus::Unknown };
+        match zbus::blocking::fdo::DBusProxy::new(conn).map_err(zbus::fdo::Error::ZBus).and_then(|bus| bus.name_has_owner(name)) {
+            Ok(true) => OnBus::Present,
+            Ok(false) => OnBus::Gone,
+            Err(e) => {
+                tracing::info!(sender, "notifications: the bus didn't say if a note's sender is there: {e}");
+                if broken(&e) {
+                    *checks = None;
+                }
+                OnBus::Unknown
+            }
+        }
+    }
+
+    /// Whether `sender` is Deskbar, as the bus says (None: it couldn't be
+    /// asked, or didn't answer).
+    fn ask_deskbar(&self, sender: &str) -> Option<bool> {
+        let name = zbus::names::BusName::try_from(sender).ok()?;
+        let mut checks = self.checks();
+        let conn = checks.as_ref()?;
+        let creds = match zbus::blocking::fdo::DBusProxy::new(conn).map_err(zbus::fdo::Error::ZBus).and_then(|bus| bus.get_connection_credentials(name)) {
+            Ok(creds) => creds,
+            Err(e) => {
+                tracing::info!(sender, "notifications: the bus didn't say who sent a note: {e}");
+                // (Let go of, as in `on_bus`; the bus's own answer, a
+                // sender gone, says nothing of the connection.)
+                if broken(&e) {
+                    *checks = None;
+                }
+                return None;
+            }
+        };
+        // SAFETY: getuid has no preconditions.
+        let me = unsafe { libc::getuid() };
+        // (A bus that gives no pidfd says nothing for sure: the number
+        // alone could name another process by now.)
+        let Some(pidfd) = creds.process_fd().filter(|_| creds.unix_user_id() == Some(me)) else { return Some(false) };
+        is_deskbar(pidfd)
+    }
+}
+
+/// What the bus says of a note's sender.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum OnBus {
+    Present,
+    Gone,
+    /// The bus couldn't be asked, or gave no answer.
+    Unknown,
+}
+
+/// Whether a call failed on its connection (broken, or no answer in
+/// time) rather than with the bus's own error reply.
+fn broken(e: &zbus::fdo::Error) -> bool {
+    matches!(e, zbus::fdo::Error::ZBus(e) if !matches!(e, zbus::Error::MethodError(..)))
+}
+
+/// Whether the process `pidfd` holds is the Deskbar beside this service.
+/// Its number is read from the pidfd, its program from that number, and
+/// then the pidfd must still be of a live process: the number was its
+/// own while the program was read, not another's it was given since.
+/// None where this computer couldn't say for a moment (no file could be
+/// opened): the next note asks again.
+fn is_deskbar(pidfd: &zbus::zvariant::OwnedFd) -> Option<bool> {
+    use std::os::fd::{AsFd, AsRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    let fd = pidfd.as_fd();
+    // (Our own descriptor's: a failure to read it is ours.)
+    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd())).ok()?;
+    // (Ended, or in another namespace: not the Deskbar beside us.)
+    let Some(pid) = info.lines().find_map(|l| l.strip_prefix("Pid:")).and_then(|p| p.trim().parse::<i32>().ok()).filter(|p| *p > 0) else { return Some(false) };
+    let theirs = match std::fs::read_link(format!("/proc/{pid}/exe")) {
+        Ok(path) => path,
+        // (Gone, or a program not ours to read: not Deskbar.)
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) || e.raw_os_error() == Some(libc::ESRCH) => return Some(false),
+        Err(_) => return None,
+    };
+    // (Beside this service, as `passwords_link::sibling` has it: the
+    // installed copy may have been replaced by an upgrade since it ran.)
+    let mine = std::env::current_exe().ok()?;
+    let name = theirs.file_name().map(|n| n.as_bytes()).unwrap_or_default();
+    let name = name.strip_suffix(b" (deleted)").unwrap_or(name);
+    if theirs.parent() != mine.parent() || name != b"olo-deskbar" {
+        return Some(false);
+    }
+    let mut poll = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one pollfd, valid for the call; a timeout of 0 never waits.
+    match unsafe { libc::poll(&mut poll, 1, 0) } {
+        // (Still running: the number was its own.)
+        0 => Some(true),
+        // (Readable: the process has ended.)
+        1 => Some(false),
+        _ => None,
     }
 }
 
@@ -541,7 +789,9 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
         .map(|s| s.strip_prefix("file://").map(str::to_owned).unwrap_or(s))
         .find(|s| !s.is_empty())
         .or_else(|| desktop_entry.as_deref().and_then(olo_xdg::icon_for_app));
-    let mut actions: Vec<(String, String)> = actions.chunks(2).filter_map(|p| Some((p.first()?.clone(), p.get(1)?.clone()))).collect();
+    // (Each label on one line: a line break in one made its button two
+    // lines high.)
+    let mut actions: Vec<(String, String)> = actions.chunks(2).filter_map(|p| Some((p.first()?.clone(), olo_kit::style::one_line(p.get(1)?).into_owned()))).collect();
     // KDE's inline reply: an action named so, answered with text.
     let reply = actions.iter().position(|(k, _)| k == "inline-reply").map(|i| {
         let (_, label) = actions.remove(i);
@@ -610,6 +860,7 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
     }
     let look = NoteLook {
         shown_only: flag(hint::SHOWN_ONLY),
+        answers: flag(hint::ANSWERS),
         accent: text(hint::ACCENT).as_deref().and_then(olo_protocol::notifications::parse_color),
         subtitle: text(hint::SUBTITLE),
         badge: text(hint::BADGE),
@@ -657,6 +908,7 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
         timeout,
         resident: flag("resident"),
         transient: flag("transient"),
+        no_close: flag("transient") && flag(hint::NO_CLOSE),
         sound,
         category,
         reply,
@@ -665,6 +917,7 @@ pub fn note(id: u32, replaces: bool, app_name: String, app_icon: String, summary
         via: None,
         show: hint(olo_protocol::notifications::hint::SHOW).and_then(words).unwrap_or_default(),
         runs: Vec::new(),
+        own: false,
     };
     note.runs = hint(hint::RUNS).map(|v| runs(v, &note.actions)).unwrap_or_default();
     // (What a click does, said there: what shows what it's about.)
@@ -872,12 +1125,30 @@ pub struct Bus {
     signals: std::sync::mpsc::Sender<BusSignal>,
 }
 
-/// Where a signal about note `id` goes: to its sender alone (None: a note
-/// nobody owns now is told to nobody: another app hearing "Delete chosen"
-/// on a number it also knows acted on its own file).
-#[cfg(test)]
-fn addressee(owners: &SharedOwners, id: u32) -> Option<String> {
-    owners.lock().unwrap().of(id).map(|(s, _)| s.to_owned())
+/// Where signal `sig` goes: to its note's sender alone. A note nobody
+/// owns now is told to nobody (another app hearing "Delete chosen" on a
+/// number it also knows acted on its own file), and so is a close of a
+/// generation that isn't the note's now, its sender having sent it again
+/// since: that one went with the replacing, and lets go of nothing. A
+/// close lets go of the note's number here, under the lock it is found
+/// under, before its signal goes: a note sent meanwhile to replace it
+/// gets a number of its own (`Service::notify_from`). Before, the number
+/// was let go of after the signal, and a replacement in between took it
+/// again, which the sender, told of the close, then forgot.
+fn told_to(owners: &SharedOwners, sig: &BusSignal) -> Option<String> {
+    let (id, closes) = match sig {
+        BusSignal::Closed(id, generation, _) => (*id, Some(*generation)),
+        BusSignal::Action(id, _) | BusSignal::ActivationToken(id, _) | BusSignal::Replied(id, _) => (*id, None),
+    };
+    let mut owners = owners.lock().unwrap();
+    let (to, now) = owners.of(id).map(|(s, g)| (s.to_owned(), g))?;
+    if closes.is_some_and(|generation| generation.is_some_and(|g| g != now)) {
+        return None;
+    }
+    if closes.is_some() {
+        owners.retire(id, now);
+    }
+    Some(to)
 }
 
 impl Bus {
@@ -899,7 +1170,17 @@ impl Bus {
         let ui = to_ui.clone();
         let senders: Senders = Default::default();
         let owners: SharedOwners = Default::default();
-        let service = Service { next: next.clone(), senders: senders.clone(), owners: owners.clone(), tags: Default::default(), to_ui: Box::new(move |m| ui(m)) };
+        let deskbars: Deskbars = Default::default();
+        let service = Service {
+            next: next.clone(),
+            senders: senders.clone(),
+            owners: owners.clone(),
+            tags: Default::default(),
+            to_ui: Box::new(move |m| ui(m)),
+            address: address.map(str::to_owned),
+            checks: Default::default(),
+            deskbars: deskbars.clone(),
+        };
         let gtk: crate::gtk::Shared = Default::default();
         let ui = to_ui.clone();
         let gtk_service = crate::gtk::Service { next, registry: gtk.clone(), to_ui: Box::new(move |m| ui(m)) };
@@ -907,8 +1188,10 @@ impl Bus {
         let controls = Controls::new(snapshot, archived, to_ui);
         let conn = builder.serve_at(PATH, service)?.serve_at(crate::gtk::PATH, gtk_service)?.serve_at(CONTROL_PATH, controls)?.build()?;
         // Senders followed before the name is ours: one that sends and
-        // leaves at once is heard leaving.
-        follow_senders(&conn, senders, owners.clone(), to_ui_gone);
+        // leaves at once is heard leaving. Not followed, the service isn't
+        // served (its start tries again): a note with no close box would
+        // stay when its sender left unheard.
+        follow_senders(&conn, senders, deskbars, owners.clone(), to_ui_gone)?;
         // (The builder's `name` counts "someone else has it" as success.)
         let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
         match conn.request_name_with_flags(NAME, flags)? {
@@ -926,19 +1209,7 @@ impl Bus {
         let sig_owners = owners.clone();
         let _ = std::thread::Builder::new().name("notes-signals".into()).spawn(move || {
             for sig in rx {
-                // (Each to the note's own sender alone; a note nobody owns
-                // now is told to nobody. A close of a generation that isn't
-                // the note's now, its sender having sent it again since, is
-                // told to nobody and lets go of nothing: it went with the
-                // replacing.)
-                let (id, closes) = match &sig {
-                    BusSignal::Closed(id, generation, _) => (*id, Some(*generation)),
-                    BusSignal::Action(id, _) | BusSignal::ActivationToken(id, _) | BusSignal::Replied(id, _) => (*id, None),
-                };
-                let Some((to, now)) = sig_owners.lock().unwrap().of(id).map(|(s, g)| (s.to_owned(), g)) else { continue };
-                if closes.is_some_and(|generation| generation.is_some_and(|g| g != now)) {
-                    continue;
-                }
+                let Some(to) = told_to(&sig_owners, &sig) else { continue };
                 let to = Some(to.as_str());
                 let _ = match sig {
                     BusSignal::Closed(id, _, reason) => sig_conn.emit_signal(to, PATH, NAME, "NotificationClosed", &(id, reason as u32)),
@@ -946,9 +1217,6 @@ impl Bus {
                     BusSignal::ActivationToken(id, token) => sig_conn.emit_signal(to, PATH, NAME, "ActivationToken", &(id, token)),
                     BusSignal::Replied(id, text) => sig_conn.emit_signal(to, PATH, NAME, "NotificationReplied", &(id, text)),
                 };
-                if closes.is_some() {
-                    sig_owners.lock().unwrap().retire(id, now);
-                }
             }
         });
         Ok(Bus { conn, gtk, signals })
@@ -997,20 +1265,31 @@ impl Bus {
     }
 }
 
-/// The connections that have sent notifications, by unique name.
-type Senders = std::sync::Arc<olo_sync::Mutex<std::collections::HashSet<String>>>;
+/// The connections that have sent notifications, by unique name, and
+/// whether the bus has said each is there (`Service::notify_from`).
+type Senders = std::sync::Arc<olo_sync::Mutex<HashMap<String, bool>>>;
+
+/// Whether each sender is Deskbar (`Service::deskbar`), by unique name.
+type Deskbars = std::sync::Arc<olo_sync::Mutex<HashMap<String, bool>>>;
 
 /// Tell the UI of each connection that leaves the bus having sent
 /// notifications (asleep between them; any other leaving is passed over
 /// here): what it sent stops being open at its app.
-fn follow_senders(conn: &zbus::blocking::Connection, senders: Senders, owners: SharedOwners, to_ui: std::sync::Arc<dyn Fn(In) + Send + Sync>) {
-    let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(conn) else { return };
+fn follow_senders(conn: &zbus::blocking::Connection, senders: Senders, deskbars: Deskbars, owners: SharedOwners, to_ui: std::sync::Arc<dyn Fn(In) + Send + Sync>) -> zbus::Result<()> {
+    let dbus = zbus::blocking::fdo::DBusProxy::new(conn)?;
     // (Only names left without an owner: a connection gone.)
-    let Ok(changes) = dbus.receive_name_owner_changed_with_args(&[(2, "")]) else { return };
-    let _ = std::thread::Builder::new().name("notes-senders".into()).spawn(move || {
+    let changes = dbus.receive_name_owner_changed_with_args(&[(2, "")])?;
+    let followed = std::thread::Builder::new().name("notes-senders".into()).spawn(move || {
         for c in changes {
             let Ok(args) = c.args() else { continue };
-            if args.new_owner().is_none() && args.name().starts_with(':') && senders.lock().unwrap().remove(args.name().as_str()) {
+            if args.new_owner().is_some() || !args.name().starts_with(':') {
+                continue;
+            }
+            // (Under the senders' lock, as `Service::deskbar` keeps its
+            // answers and `Service::notify` tells of a note.)
+            let mut senders = senders.lock().unwrap();
+            deskbars.lock().unwrap().remove(args.name().as_str());
+            if senders.remove(args.name().as_str()).is_some() {
                 // (Its notes are nobody's now: a later connection given its
                 // number, or one naming theirs, takes none of them over.)
                 owners.lock().unwrap().gone(args.name().as_str());
@@ -1018,6 +1297,8 @@ fn follow_senders(conn: &zbus::blocking::Connection, senders: Senders, owners: S
             }
         }
     });
+    followed.map_err(|e| zbus::Error::Failure(format!("no thread to follow senders: {e}")))?;
+    Ok(())
 }
 
 /// Bounded timeout for CLI calls so a stalled service never hangs indefinitely.
@@ -1075,6 +1356,21 @@ mod tests {
         assert!(with(&[("category", text("call.incoming")), ("urgency", OwnedValue::from(2u8))], -1) == (Kind::Important, true, true));
         assert!(with(&[("category", text("call.incoming"))], -1) == (Kind::Important, false, false));
         assert!(with(&[("urgency", OwnedValue::from(0u8))], -1) == (Kind::Information, false, false));
+    }
+
+    /// A note without a close box (`x-olo-no-close`: the session's notice
+    /// while Log Out waits) is one that goes with its sender: without
+    /// `transient` the hint is ignored, so no program can leave a banner
+    /// up that nobody can close.
+    #[test]
+    fn no_close_box_only_on_a_note_that_goes_with_its_sender() {
+        let flag = |pairs: &[&str]| {
+            let hints: HashMap<String, OwnedValue> = pairs.iter().map(|k| ((*k).to_owned(), OwnedValue::from(true))).collect();
+            note(9, false, "Olo".into(), "".into(), "Logging Out".into(), "".into(), vec![], &hints, 0).no_close
+        };
+        assert!(flag(&[hint::NO_CLOSE, "transient"]));
+        assert!(!flag(&[hint::NO_CLOSE]), "a note kept in the history had no close box");
+        assert!(!flag(&["transient"]));
     }
 
     #[test]
@@ -1245,7 +1541,130 @@ mod tests {
         assert_eq!((owners.of(5).is_some(), owners.of(6).map(|(s, _)| s)), (false, Some(":1.20")));
         assert!(!owners.may(5, Some(":1.20")), "its sender gone, it's nobody's to take");
         let shared: SharedOwners = std::sync::Arc::new(olo_sync::Mutex::new(owners));
-        assert_eq!((addressee(&shared, 6).as_deref(), addressee(&shared, 5)), (Some(":1.20"), None));
+        let action = |id| BusSignal::Action(id, "default".into());
+        assert_eq!((told_to(&shared, &action(6)).as_deref(), told_to(&shared, &action(5))), (Some(":1.20"), None));
+    }
+
+    /// A service on a bus that isn't there, so the bus can't be asked
+    /// about a note's sender, and what it tells the UI.
+    fn without_bus() -> (Service, std::sync::mpsc::Receiver<In>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let service = Service {
+            next: std::sync::Arc::new(AtomicU32::new(1)),
+            senders: Default::default(),
+            owners: Default::default(),
+            tags: Default::default(),
+            to_ui: Box::new(move |m| {
+                let _ = tx.send(m);
+            }),
+            address: Some(format!("unix:path={}", dir.path().join("no-bus").display())),
+            checks: Default::default(),
+            deskbars: Default::default(),
+        };
+        (service, rx, dir)
+    }
+
+    /// A note from a sender the bus can't say is there (its connection
+    /// broken or stuck) that would have no close box gets one: its sender
+    /// may have gone before it was read, and then nothing would take it
+    /// down. Before, the bus's silence was taken to mean the sender was
+    /// there, and such a note stayed on screen for good.
+    #[test]
+    fn a_note_whose_sender_the_bus_cant_vouch_for_has_a_close_box() {
+        let (service, ui, _dir) = without_bus();
+        let hints: HashMap<String, OwnedValue> = [hint::NO_CLOSE, "transient"].into_iter().map(|k| (k.to_owned(), OwnedValue::from(true))).collect();
+        let id = service.notify_from(Some(":1.42".into()), "Files".into(), 0, "".into(), "Copying".into(), "".into(), vec![], hints, 0);
+        let Ok(In::Show(note)) = ui.try_recv() else { panic!("the note wasn't shown") };
+        assert_eq!((note.id, note.sender.as_deref()), (id, Some(":1.42")));
+        assert!(!note.no_close, "a note whose sender the bus couldn't vouch for had no close box");
+    }
+
+    /// A note shaped as Deskbar's session notice from a sender the bus
+    /// can't be asked about is no word on who sent it: the next such note
+    /// asks again. Before, the failure was kept as "not Deskbar" for as
+    /// long as the sender stayed, and Deskbar's notice went unseen under
+    /// Do Not Disturb at every act after.
+    #[test]
+    fn a_deskbar_check_the_bus_couldnt_answer_is_asked_again() {
+        let (service, ui, _dir) = without_bus();
+        let hints: HashMap<String, OwnedValue> = [hint::NO_CLOSE, "transient", hint::ANSWERS].into_iter().map(|k| (k.to_owned(), OwnedValue::from(true))).collect();
+        service.notify_from(Some(":1.7".into()), "Deskbar".into(), 0, "".into(), "Logging out…".into(), "".into(), vec![], hints, 0);
+        let Ok(In::Show(note)) = ui.try_recv() else { panic!("the note wasn't shown") };
+        assert!(!note.own);
+        assert!(service.deskbars.lock().unwrap().get(":1.7").is_none(), "a check the bus couldn't answer was kept as the sender's answer");
+    }
+
+    /// A Deskbar check this computer can't make for a moment (no file can
+    /// be opened, `EMFILE`) says nothing of who sent the note, and nothing
+    /// is kept: the next such note asks again. Before, it was kept as "not
+    /// Deskbar" for as long as the sender stayed, and Deskbar's notice
+    /// went unseen under Do Not Disturb at every act after. (In a process
+    /// of its own, the test program started again for this test alone:
+    /// the limit is the whole process's.)
+    #[test]
+    fn a_deskbar_check_that_cant_open_a_file_is_asked_again() {
+        use std::os::fd::FromRawFd as _;
+        const CHILD: &str = "OLO_TEST_DESKBAR_CHECK";
+        const ARGS: [&str; 4] = ["--exact", "server::tests::a_deskbar_check_that_cant_open_a_file_is_asked_again", "--nocapture", "--test-threads=1"];
+        const RAN: &str = "the Deskbar check ran in a process of its own";
+        // (The child only as this test starts it: a value it inherited,
+        // or this test run with others, never lowers the limit they share.)
+        let started_here = std::env::var(CHILD).is_ok_and(|v| v == std::os::unix::process::parent_id().to_string());
+        if !(started_here && std::env::args().skip(1).eq(ARGS)) {
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args(ARGS).env(CHILD, std::process::id().to_string()).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "the check failed in its own process: {said}{}", String::from_utf8_lossy(&out.stderr));
+            // (`--exact` that matches nothing passes too.)
+            assert!(said.contains(RAN) && said.contains(" 1 passed;"), "the check didn't run in its own process: {said}");
+            return;
+        }
+        // SAFETY: pidfd_open of this process, with no flags.
+        let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, libc::getpid(), 0) };
+        assert!(raw >= 0, "no pidfd: {}", std::io::Error::last_os_error());
+        // SAFETY: the descriptor just opened, this test's alone.
+        let pidfd = zbus::zvariant::OwnedFd::from(unsafe { std::os::fd::OwnedFd::from_raw_fd(raw as i32) });
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: one rlimit, valid for the call.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        // (The soft limit put at the lowest descriptor free now, so the next
+        // open fails; the hard limit as it was, so it can be put back.)
+        // SAFETY: F_DUPFD of a descriptor this test holds, closed at once.
+        let free = unsafe { libc::fcntl(raw as i32, libc::F_DUPFD, 0) };
+        assert!(free >= 0);
+        // SAFETY: the descriptor just made.
+        unsafe { libc::close(free) };
+        let low = libc::rlimit { rlim_cur: free as libc::rlim_t, rlim_max: limit.rlim_max };
+        // SAFETY: one rlimit, valid for the call; only the soft limit lowered.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
+        let starved = is_deskbar(&pidfd);
+        // SAFETY: as above; the soft limit put back under the same hard one.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        assert_eq!(starved, None, "a check that couldn't open a file was kept as an answer");
+        assert_eq!(is_deskbar(&pidfd), Some(false), "the test program was taken for Deskbar");
+        println!("{RAN}");
+    }
+
+    /// A sender's note replaced, by its number or by its tag, after its
+    /// close was decided and before the close is told: the replacement
+    /// gets a number of its own. Before, the number was let go of only
+    /// once the close had been told, and a replacement in between took
+    /// it again: its sender, told of the close, forgot the new note, and
+    /// its buttons then reached nobody.
+    #[test]
+    fn a_note_replaced_as_its_close_is_told_gets_a_number_of_its_own() {
+        let (service, ui, _dir) = without_bus();
+        let hints = |tagged: bool| -> HashMap<String, OwnedValue> { if tagged { [("x-canonical-private-synchronous".to_owned(), s("volume"))].into_iter().collect() } else { HashMap::new() } };
+        let send = |replaces, tagged| service.notify_from(Some(":1.10".into()), "Sound".into(), replaces, "".into(), "Volume".into(), "".into(), vec![], hints(tagged), -1);
+        for tagged in [false, true] {
+            let first = send(0, tagged);
+            let Ok(In::Show(note)) = ui.try_recv() else { panic!("the note wasn't shown") };
+            let close = BusSignal::Closed(first, Some(note.generation), Reason::Expired);
+            assert_eq!(told_to(&service.owners, &close).as_deref(), Some(":1.10"), "its close wasn't told to its sender");
+            let again = send(if tagged { 0 } else { first }, tagged);
+            assert_ne!(again, first, "a replacement took the number of a note whose close was on its way (tagged: {tagged})");
+            let _ = ui.try_recv();
+        }
     }
 
     /// A file hint is a whole path, or a file:// URI of this computer's, read once; anything else is no file.

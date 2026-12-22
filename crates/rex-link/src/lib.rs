@@ -41,6 +41,45 @@ use std::time::{Duration, Instant};
 pub mod agents;
 pub mod screen_wire;
 
+fn screen_session_executable(cmdline: &[u8]) -> Option<&[u8]> {
+    let arg0 = cmdline.split(|&byte| byte == 0).next()?;
+    let name = arg0.rsplit(|&byte| byte == b'/').next()?;
+    matches!(name, b"olo-session" | b"tabula-session").then_some(name)
+}
+
+/// Whether the process command names an Olo or pre-rename session.
+pub fn is_screen_session_command(cmdline: &[u8]) -> bool {
+    screen_session_executable(cmdline).is_some()
+}
+
+/// Screen name from the session's original environment.
+pub fn screen_session_name<'a>(cmdline: &[u8], environ: &'a [u8]) -> Option<&'a [u8]> {
+    session_environment(cmdline, environ, b"OLO_SCREEN=", b"TABULA_SCREEN=")
+}
+
+/// Settings file named in the session's original environment.
+pub fn screen_session_settings<'a>(cmdline: &[u8], environ: &'a [u8]) -> Option<&'a [u8]> {
+    session_environment(cmdline, environ, b"OLO_APP_SERVER_SETTINGS=", b"TABULA_APP_SERVER_SETTINGS=")
+}
+
+fn session_environment<'a>(cmdline: &[u8], environ: &'a [u8], current: &[u8], previous: &[u8]) -> Option<&'a [u8]> {
+    let executable = screen_session_executable(cmdline)?;
+    let field = |key: &[u8]| environ.split(|&byte| byte == 0).find_map(|field| field.strip_prefix(key));
+    if executable == b"tabula-session" { field(previous).or_else(|| field(current)) } else { field(current).or_else(|| field(previous)) }
+}
+
+#[cfg(test)]
+#[test]
+fn recorder_fix1_session_environment_uses_the_executable_own_spelling() {
+    let env = b"TABULA_SCREEN=old\0OLO_SCREEN=new\0TABULA_APP_SERVER_SETTINGS=/old\0OLO_APP_SERVER_SETTINGS=/new\0";
+    assert_eq!(screen_session_name(b"/bin/tabula-session\0", env), Some(b"old".as_slice()));
+    assert_eq!(screen_session_settings(b"/bin/tabula-session\0", env), Some(b"/old".as_slice()));
+    assert_eq!(screen_session_name(b"/bin/olo-session\0", env), Some(b"new".as_slice()));
+    assert_eq!(screen_session_settings(b"/bin/olo-session\0", env), Some(b"/new".as_slice()));
+    assert_eq!(screen_session_name(b"tabula-session\0", b"OLO_SCREEN=qa\0"), Some(b"qa".as_slice()));
+    assert_eq!(screen_session_settings(b"tabula-session\0", b"OLO_APP_SERVER_SETTINGS=/qa\0"), Some(b"/qa".as_slice()));
+}
+
 /// What this helper does, counted: the app reads it from [`HEADER`] and
 /// asks of the helper only what its number says it does. 1: what is
 /// typed is kept in order. 2: and how a terminal reads is said

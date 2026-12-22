@@ -123,6 +123,16 @@ impl From<String> for FrameError {
     }
 }
 
+fn try_import_buffer<T>(import: impl FnOnce() -> Result<T, String>) -> Result<T, FrameError> {
+    import().map_err(FrameError::allocation)
+}
+
+#[cfg(feature = "buffer-import-fixture")]
+#[doc(hidden)]
+pub fn fixture_first_buffer_import() -> Result<Option<LiveFrame>, FrameError> {
+    try_import_buffer(|| Err("fixture failed to import the first buffer".to_owned()))
+}
+
 impl std::fmt::Display for FrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -245,7 +255,7 @@ impl Live {
         }
         while self.bufs.len() < BUFFERS {
             let bo = self.capture.allocate(w, h, &self.modifiers).map_err(FrameError::allocation)?;
-            let wl = self.capture.import(&bo).map_err(FrameError::allocation)?;
+            let wl = try_import_buffer(|| self.capture.import(&bo))?;
             let mut planes = Vec::new();
             for plane in 0..bo.plane_count() as i32 {
                 let fd = bo.fd_for_plane(plane).map_err(FrameError::allocation)?;

@@ -300,12 +300,14 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
                     details.push_str(&format!("\nWindow {} {:?} focused={} content={size}", window.id, window.title, window.focused));
                 }
                 let program = Path::new(&chrome).file_name().unwrap().to_string_lossy();
-                for file in ["form.log".to_owned(), format!("form-{program}.log")] {
-                    let path = rt.join("olo-screens/logs").join(&file);
-                    let log = std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_else(|e| e.to_string());
+                let logs = rt.join("olo-screens/logs");
+                let program_log = logs.join("programs/form").join(format!("{program}.log"));
+                let program_log = if program_log.is_file() { program_log } else { logs.join(format!("form-{program}.log")) };
+                for path in [logs.join("form.log"), program_log] {
+                    let log = std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_else(|e| e.to_string());
                     let mut tail: Vec<_> = log.lines().rev().take(20).collect();
                     tail.reverse();
-                    details.push_str(&format!("\n{file}\n{}", tail.join("\n")));
+                    details.push_str(&format!("\n{}\n{}", path.display(), tail.join("\n")));
                 }
                 panic!("{details}");
             }

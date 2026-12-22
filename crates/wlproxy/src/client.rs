@@ -213,6 +213,7 @@ pub struct Client {
     old_server: i32,
     pub down_since: Option<Instant>,
     pub last_try: Option<Instant>,
+    pub(crate) reconnect: Option<crate::reconnect::Pending>,
     /// Moved to another app_server (an agent screen's, or from one to the
     /// person's): its socket for proxied programs. None: the proxy's own.
     pub away: Option<std::path::PathBuf>,
@@ -306,6 +307,11 @@ type Res<T = ()> = Result<T, String>;
 
 impl Client {
     #[cfg(test)]
+    pub(crate) fn fixture_ending(&mut self) {
+        self.errored = true;
+    }
+
+    #[cfg(test)]
     pub fn fixture_toplevel(&mut self, present: bool) {
         use wayland_client::Proxy as _;
         use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
@@ -337,6 +343,7 @@ impl Client {
             old_server: 0,
             down_since: Some(Instant::now()),
             last_try: None,
+            reconnect: None,
             away: None,
             away_gone: None,
             errored: false,
@@ -396,16 +403,12 @@ impl Client {
     /// everything is replayed on that one, as after a restart. Refused
     /// while a replay is under way.
     pub fn move_to(&mut self, to: Option<std::path::PathBuf>) -> Res {
-        if !matches!(self.phase, Phase::Live | Phase::Down) {
-            return Err("it is being replayed; try again in a moment".into());
-        }
-        if self.errored {
-            return Err("its connection is ending".into());
-        }
+        self.check_move()?;
         if self.away == to {
             return Ok(());
         }
         self.away = to;
+        self.reconnect = None;
         self.away_gone = None;
         if self.phase == Phase::Live {
             self.lost();
@@ -413,6 +416,16 @@ impl Client {
         // (At once, not after the usual pause.)
         self.last_try = None;
         self.down_since = Some(Instant::now());
+        Ok(())
+    }
+
+    pub fn check_move(&self) -> Res {
+        if !matches!(self.phase, Phase::Live | Phase::Down) {
+            return Err("it is being replayed; try again in a moment".into());
+        }
+        if self.errored {
+            return Err("its connection is ending".into());
+        }
         Ok(())
     }
 
@@ -1364,6 +1377,7 @@ impl Client {
     /// for the next app_server; false if it must end too.
     pub fn lost(&mut self) -> bool {
         self.up = None;
+        self.reconnect = None;
         if self.errored {
             return false;
         }

@@ -34,8 +34,43 @@ pub(super) enum Event {
     Request(u64, Command),
     Clear(u64, Command, Mode),
     Listed(u64, Instant, Option<Snapshot>),
-    Answer(u64, Result<Option<Preview>, &'static str>),
+    Answer(u64, Result<Option<Preview>, Refused>),
     Refresh,
+}
+
+/// Why the host refused a command: in a sentence of the app's, or for
+/// a cause the app words with the program's name.
+#[derive(Clone)]
+pub(super) enum Refused {
+    Said(&'static str),
+    Mode(CliKind, ModeCause),
+}
+
+/// A mode change that changed nothing, and why.
+pub(super) fn mode_unchanged(cli: CliKind, cause: &ModeCause) -> String {
+    format!("{} {}", tr("The sign-in mode didn’t change."), mode_cause(cli, cause))
+}
+
+/// `p`'s mode change that didn't start, as its line says it: the sentence with its time,
+/// and the time alone.
+fn mode_said(cli: CliKind, p: &Program) -> Option<(String, String)> {
+    let failure = p.mode_failure.as_ref()?;
+    let at = time(failure.at);
+    Some((format!("{} {at}", mode_unchanged(cli, &failure.cause)), at))
+}
+
+/// Why a mode change changed nothing, by itself: for beside the words “Mode unchanged”.
+fn mode_cause(cli: CliKind, cause: &ModeCause) -> String {
+    let name = cli.display_name();
+    let number = |[a, b, c]: [u32; 3]| format!("{a}.{b}.{c}");
+    match *cause {
+        ModeCause::Version => olo_kit::tr!("Armada couldn’t read the {0} version on this host.", name),
+        ModeCause::Older { needs, has } => olo_kit::tr!("{0} needs {1} {2} or later. This host has {3}.", tr(mode_name(Mode::AccountPool)), name, number(needs), number(has)),
+        ModeCause::Missing => olo_kit::tr!("Armada couldn’t find {0} on this host.", name),
+        ModeCause::TokenManager => tr("Token Manager isn’t ready on this host.").into(),
+        ModeCause::Busy => tr("Another change was in progress.").into(),
+        ModeCause::Other => tr("Preview the change again.").into(),
+    }
 }
 
 pub(super) fn event(e: Event) -> Msg {
@@ -74,6 +109,15 @@ pub(super) fn phase(p: &Program) -> String {
     }
 }
 
+/// A mode change that didn't start, as a paragraph that wraps: `said`, which ends with
+/// its time `at`, the sentence in `ink` and the time in the secondary ink.
+pub(super) fn mode_line(said: &str, at: &str, ink: Hsla, p: &olo_theme::Palette) -> olo_kit::Element {
+    let font = style::ui_font(FontWeight::NORMAL);
+    let run = |len, color| olo_kit::TextRun { len, font: font.clone(), color, background_color: None, underline: None, strikethrough: None, size: None };
+    let runs = vec![run(said.len() - at.len(), ink), run(at.len(), style::secondary_text(p))];
+    div().w_full().line_height(olo_kit::relative(style::LINE_HEIGHT)).text_size(px(style::SMALL_SIZE)).child(olo_kit::styled_text(said.to_owned(), runs))
+}
+
 pub(super) fn time(ms: i64) -> String {
     olo_kit::when::date_and_time(ms.div_euclid(1000), chrono::Utc::now().timestamp(), olo_kit::when::twenty_four_hour())
 }
@@ -86,14 +130,20 @@ fn read(conn: Arc<ArmadaConn>) -> Option<Snapshot> {
     Some(s)
 }
 
-fn execute(conn: Arc<ArmadaConn>, command: &Command) -> Result<Option<Preview>, &'static str> {
-    let unknown = "Couldn’t verify the account change. Refresh Providers and try again.";
-    let reply = conn.call_reply(Request::ProviderAccounts(command.clone())).map_err(|_| unknown)?;
+fn execute(conn: Arc<ArmadaConn>, command: &Command) -> Result<Option<Preview>, Refused> {
+    let unknown = Refused::Said("Couldn’t verify the account change. Refresh Providers and try again.");
+    let Ok(reply) = conn.call_reply(Request::ProviderAccounts(command.clone())) else { return Err(unknown) };
     if !reply.ok {
+        // A mode preview stopped for a cause the host names.
+        if let Command::Mode { cli, .. } = command
+            && let Some(cause) = reply.error_code.as_deref().and_then(ModeCause::from_refusal_code)
+        {
+            return Err(Refused::Mode(*cli, cause));
+        }
         return Err(match reply.error_code.as_deref() {
-            Some("busy") => "Another change is in progress. Check Providers before trying again.",
-            Some("incomplete") => "Check the required sign-ins and resolve any conflicts before continuing.",
-            Some("denied") => "Only a verified operator can manage accounts.",
+            Some("busy") => Refused::Said("Another change is in progress. Check Providers before trying again."),
+            Some("incomplete") => Refused::Said("Check the required sign-ins and resolve any conflicts before continuing."),
+            Some("denied") => Refused::Said("Only a verified operator can manage accounts."),
             _ => unknown,
         });
     }
@@ -119,6 +169,13 @@ impl ArmadaApp {
 
     pub(super) fn account_program(&self, cli: CliKind) -> Option<&Program> {
         self.accounts.programs.iter().find(|p| p.cli == cli)
+    }
+
+    /// `cli`'s mode change that didn't start, as its fault's sentence
+    /// under the Providers table, the program's name first.
+    pub(super) fn mode_unchanged(&self, cli: CliKind) -> Option<String> {
+        let failure = self.account_program(cli)?.mode_failure.as_ref()?;
+        Some(format!("{} · {}", cli.display_name(), mode_unchanged(cli, &failure.cause)))
     }
 
     pub(super) fn forget_accounts(&mut self, cx: &mut Cx<Self>) {
@@ -194,7 +251,7 @@ impl ArmadaApp {
             }
             Event::Details(cli) => {
                 if let Some(row) = self.account_program(cli) {
-                    crate::account_dialog::details(row, self.picked_account(row));
+                    let _ = crate::account_dialog::details(row, self.picked_account(row));
                 }
             }
             Event::Add(cli) => {
@@ -231,13 +288,24 @@ impl ArmadaApp {
                     }
                     Ok(None) => self.list_accounts(cx),
                     Err(why) => {
-                        self.say(tr(why).into(), true, cx);
+                        let said = match why {
+                            Refused::Said(why) => tr(why).into(),
+                            Refused::Mode(cli, cause) => mode_unchanged(cli, &cause),
+                        };
+                        self.say(said, true, cx);
                         self.list_accounts(cx);
                     }
                 }
             }
         }
         cx.invalidate();
+    }
+
+    /// A test's click on the account list's row `row` of `cli`'s page.
+    #[cfg(test)]
+    pub(super) fn pick_account(&mut self, cli: CliKind, row: usize, cx: &mut Cx<Self>) {
+        self.accounts.list.select_row(row);
+        self.account_event(Event::Select(cli), cx);
     }
 
     fn picked_account<'a>(&self, p: &'a Program) -> Option<&'a Account> {
@@ -417,8 +485,39 @@ impl ArmadaApp {
         field
     }
 
-    pub(super) fn account_page(&self, cli: CliKind, programs: Element, width: f32, height: f32, cx: &mut Cx<Self>) -> Element {
+    /// The least height `cli`'s account page is drawn tall in, `width` across under a
+    /// programs' section `section` high: the sum of what the tall form draws, with one whole
+    /// row in its list. Under it the page is short, all of it: the Providers tab draws the
+    /// Program menu for the table by the same answer.
+    pub(super) fn account_page_tall_from(&self, cli: CliKind, width: f32, section: f32) -> f32 {
         let row = self.account_program(cli);
+        let under = |part: f32| m::SPACING + part;
+        let reason = row.and_then(why).is_some();
+        // (The heading's row is as tall as what is beside its words: the count is a plain
+        // `StringView`, a control's height, and a reason is set to a label's.)
+        let counted = !reason && row.is_some_and(|p| !p.accounts.is_empty());
+        let mut sum = section + under(m::CONTROL_HEIGHT) + under(if counted { m::CONTROL_HEIGHT } else { m::LABEL_ROW });
+        // (Under 430 points the reason has a line of its own.)
+        if reason && width < 430. {
+            sum += under(m::CONTROL_HEIGHT);
+        }
+        if let Some((said, _)) = row.and_then(|p| mode_said(cli, p)) {
+            sum += under(crate::providers::said_height(&said, width) - m::TIGHT);
+        }
+        // (The summary of the account chosen is counted with none chosen too, so choosing
+        // one never changes the page's form.)
+        sum + under(olo_kit::widgets::list_height(1, m::LIST_ROW, true)) + under(m::CONTROL_HEIGHT) + under(m::CONTROL_HEIGHT)
+    }
+
+    /// `cli`'s account page under `programs`, `tall` or short as [`Self::account_page_tall_from`]
+    /// says of `height`.
+    pub(super) fn account_page(&self, cli: CliKind, programs: Element, width: f32, height: f32, tall: bool, cx: &mut Cx<Self>) -> Element {
+        let row = self.account_program(cli);
+        // (A mode change that didn't start is said on a line of its own under the heading,
+        // wrapped and whole. The page lays the rest out in the height that leaves.)
+        let failure = row.and_then(|p| mode_said(cli, p));
+        let page_h = height;
+        let height = height - failure.as_ref().map_or(0., |(said, _)| crate::providers::said_height(said, width) - m::TIGHT + m::SPACING);
         let mut top = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).flex_shrink_0();
         let field = self.account_mode_field(cli, width, cx);
         let add = row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Add)));
@@ -428,7 +527,10 @@ impl ArmadaApp {
             && !row.is_some_and(|p| matches!(p.phase, Phase::SigningIn))).on_click(cx.msg(event(Event::Add(cli))));
         top = top.child(field).child(div().flex_1().min_w_0());
         if add && beside { top = top.child(add_button()); }
-        let short = height < 330.;
+        let short = !tall;
+        // (A short page has no room for that line, so it draws none and its list keeps
+        // the page's whole height.)
+        let failure = failure.filter(|_| !short);
         let mut page = div().size_full().flex().flex_col().gap(px(if short { m::TIGHT } else { m::SPACING })).child(programs).child(top);
         let Some(row) = row else {
             let line = if self.accounts.failed { "Couldn’t load accounts." } else { "Checking accounts…" };
@@ -437,17 +539,26 @@ impl ArmadaApp {
         let visit = self.connect_generation;
         let selected = self.picked_account(row);
         let empty = matches!(row.reason, Some(Reason::NoAccount)) && row.accounts.is_empty() && height >= 530.;
+        // (The short page's heading says the failed change where the program's row in the
+        // table reads “Mode unchanged”: those words, then the cause alone. A fault of the
+        // page's own keeps the heading, and the failed change comes back with the room.)
+        let unchanged = row.mode_failure.as_ref().filter(|_| short && !self.accounts.sending && self.reads_mode_unchanged(cli)).map(|f| mode_cause(cli, &f.cause));
         let status = if self.accounts.sending {
             tr("Checking change…").into()
+        } else if unchanged.is_some() {
+            tr("Mode unchanged").into()
         } else if !short && (matches!(row.phase, Phase::Ready) || row.fault || empty) {
             olo_kit::tr!("{} accounts", cli.display_name())
         } else {
             phase(row)
         };
         let mut progress = StringView::new(status).bold(true).height(m::LABEL_ROW);
-        if short && row.fault { let p = theme::palette(); progress = progress.color(warning_ink_on(p.panel_background, &p)); }
+        if short && (row.fault || unchanged.is_some()) {
+            let p = theme::palette();
+            progress = progress.color(warning_ink_on(p.panel_background, &p));
+        }
         let mut heading = div().w_full().flex_shrink_0().flex().flex_row().gap(px(m::SPACING)).items_center().child(progress);
-        let info = if empty { None } else { why(row) };
+        let info = if empty { None } else { unchanged.or_else(|| why(row)) };
         if let Some(text) = info.as_ref().filter(|_| width >= 430. || short) {
             heading = heading.child(div().flex_1().min_w_0().child(StringView::new(text.clone()).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW).dim(true).cut_words(true)));
         } else if info.is_none() && !row.accounts.is_empty() {
@@ -455,9 +566,13 @@ impl ArmadaApp {
         }
         page = page.child(heading);
         if width < 430. && !short && let Some(text) = info { page = page.child(StringView::new(text).small(true).dim(true).cut_words(true)); }
+        if let Some((said, at)) = &failure {
+            let p = theme::palette();
+            page = page.child(div().w_full().flex_shrink_0().child(mode_line(said, at, warning_ink_on(p.panel_background, &p), &p)));
+        }
         let room = width - 4. - olo_kit::widgets::SCROLL_BAR;
         if empty {
-            let well = armada_empty_well("token-pool", "No accounts yet", "Add an account to sign in on this host.", height < 560.);
+            let well = armada_empty_well("token-pool", "No accounts yet", "Add an account to sign in on this host.", page_h < 560.);
             page = page.child(div().w_full().flex_1().min_h_0().child(well));
         } else if !row.accounts.is_empty() {
             let status = if room >= 430. { 144. } else { 107. };
@@ -485,9 +600,10 @@ impl ArmadaApp {
                 }).on_select(cx.msg(event(Event::Select(cli)))).on_open(cx.msg(event(Event::Details(cli))));
             let list = if short { list.no_header() } else { list };
             let well = div().w_full().flex_1().min_h_0();
-            // Leave the extra space outside the list when only one full row fits.
+            // Leave the extra space outside the list when only one full row fits. (Only a
+            // short page is that low, and it draws no line for a failed change.)
             let controls = 3. * m::CONTROL_HEIGHT + m::LABEL_ROW + 4. * m::TIGHT;
-            page = if height < controls + olo_kit::widgets::list_height(2, m::LIST_ROW, false) {
+            page = if page_h < controls + olo_kit::widgets::list_height(2, m::LIST_ROW, false) {
                 let one = olo_kit::widgets::list_height(1, m::LIST_ROW, false);
                 page.child(well.flex().flex_col().justify_center().child(div().w_full().h(px(one)).child(list)))
             } else {

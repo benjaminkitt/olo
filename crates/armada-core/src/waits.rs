@@ -429,8 +429,30 @@ impl ArmadaEngine {
     fn wait_members(&self, tree: &str, whom: &Whom) -> Vec<StoredAgent> {
         match whom {
             Whom::Named(ids) => ids.iter().filter_map(|id| self.db.get_agent_by_id(id).ok()).collect(),
-            Whom::Below(me) => self.db.list_stored_agents(Some(tree)).unwrap_or_default().into_iter().filter(|a| self.is_below(tree, &a.manifest.handle, me)).collect(),
-            Whom::All => self.db.list_stored_agents(Some(tree)).unwrap_or_default().into_iter().filter(|a| !self.is_persons_terminal(tree, &a.manifest.handle)).collect(),
+            Whom::Below(me) => {
+                let agents = self.db.list_stored_agents(Some(tree)).unwrap_or_default();
+                let parents: HashMap<&str, Option<&str>> = agents.iter().map(|a| (a.manifest.handle.as_str(), a.manifest.parent_handle.as_deref())).collect();
+                let is_below_mem = |handle: &str| {
+                    let mut at = handle;
+                    for _ in 0..64 {
+                        match parents.get(at).copied().flatten() {
+                            Some(p) if p == me => return true,
+                            Some(p) => at = p,
+                            None => return false,
+                        }
+                    }
+                    false
+                };
+                let matching: HashSet<String> = agents.iter().filter(|a| is_below_mem(&a.manifest.handle)).map(|a| a.manifest.handle.clone()).collect();
+                agents.into_iter().filter(|a| matching.contains(&a.manifest.handle)).collect()
+            }
+            Whom::All => self
+                .db
+                .list_stored_agents(Some(tree))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|a| !(a.lineage.opened_by_person || self.ptys.get(tree, &a.manifest.handle).is_some_and(|p| p.personal)))
+                .collect(),
         }
     }
 

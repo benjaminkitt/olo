@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="olo_session_end_v1">
+  <copyright>
+    Copyright (c) 2026 the authors of Olo. MIT License (the LICENSE file
+    at the root of Olo's repository).
+  </copyright>
+
+  <description summary="asking each program before the session ends">
+    Olo's own protocol. Log Out, Restart and Shut Down ask each of Olo's
+    programs in turn, the front one first, before the session ends. A
+    program with unsaved work asks the person about it and answers when
+    the person has. The session ends only when every program has agreed.
+
+    A client that binds this global is asked with the ending event and
+    answers with agreed or refused. A client that doesn't bind it is not
+    asked: one of Olo's programs from before this protocol ends as it did
+    before, and a program that is not Olo's is asked to close its windows
+    with xdg_toplevel.close, after every Olo program has agreed.
+
+    The global is offered only on app_server's direct socket, to Olo's
+    own programs.
+  </description>
+
+  <interface name="olo_session_end_manager_v1" version="1">
+    <description summary="hears that the session is about to end">
+      Binding it tells app_server that the client answers when the
+      session is about to end. Each act has a serial, which every event
+      and request of the act carries. A request with a serial that is not
+      the current act's is ignored.
+    </description>
+
+    <enum name="why">
+      <description summary="what ends the session"/>
+      <entry name="log_out" value="0" summary="the person logs out"/>
+      <entry name="restart" value="1" summary="the computer restarts"/>
+      <entry name="shut_down" value="2" summary="the computer shuts down"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        The client is no longer asked. A client that destroys the manager
+        while it is being asked stops the act, as a client that ends then
+        does.
+      </description>
+    </request>
+
+    <event name="ending">
+      <description summary="the session is about to end">
+        It is the client's turn: it says asking if it shows the person a
+        question, and agreed or refused when it has the answer. A client
+        with nothing to ask agrees at once. Sent again with the same
+        serial to a client that has agreed, as a last check before the
+        session ends: the client agrees at once if nothing changed since,
+        and asks again if something did.
+      </description>
+      <arg name="serial" type="uint" summary="the act"/>
+      <arg name="why" type="uint" enum="why" summary="what ends the session"/>
+    </event>
+
+    <event name="cancelled">
+      <description summary="the act stopped">
+        The person cancelled, or a program refused or stopped before it
+        answered. Nothing ends: the client forgets what it was told to
+        discard and carries on as before the act.
+      </description>
+      <arg name="serial" type="uint" summary="the act"/>
+    </event>
+
+    <event name="ended">
+      <description summary="the session ends now">
+        Every program agreed. When the connection to app_server goes
+        after this event, the client ends rather than wait to reconnect.
+      </description>
+      <arg name="serial" type="uint" summary="the act"/>
+    </event>
+
+    <request name="asking">
+      <description summary="the person is being asked">
+        The client shows the person a question about its unsaved work.
+        app_server waits for the answer however long it takes, and the
+        session's notice names the client.
+      </description>
+      <arg name="serial" type="uint" summary="the act"/>
+    </request>
+
+    <request name="agreed">
+      <description summary="the client may end">
+        Nothing unsaved is left that the person wants kept.
+      </description>
+      <arg name="serial" type="uint" summary="the act"/>
+    </request>
+
+    <request name="refused">
+      <description summary="the act stops">
+        The person cancelled, or a save failed. Every client is sent
+        cancelled.
+      </description>
+      <arg name="serial" type="uint" summary="the act"/>
+    </request>
+
+    <request name="withdrew">
+      <description summary="the client's agreement no longer holds">
+        The client agreed, and then something changed in it (the person
+        typed in a document). It is asked again, right after the client
+        being asked now.
+      </description>
+      <arg name="serial" type="uint" summary="the act"/>
+    </request>
+  </interface>
+</protocol>

@@ -564,15 +564,18 @@ impl ArmadaEngine {
 
     /// A person typed in `key`'s agent's terminal: [`Self::auto_answer_typed`] over the box
     /// standing, its view pushed where that changed what it shows. (`dispatch`'s, out of its
-    /// frame.)
+    /// frame.) Uses in-memory standing-approval and countdown tracking so steady-state
+    /// keystrokes execute zero SQLite queries.
     #[inline(never)]
     pub(super) fn auto_answer_person_typed(&self, key: &(String, String)) {
-        let Ok(ag) = self.db.get_agent(&key.0, &key.1) else { return };
-        let standing = match &ag.state {
-            olo_armada_proto::AgentState::WaitingApproval(b) => Some(b.approval_id.as_str()),
-            _ => None,
-        };
-        if self.auto_answer_typed(key, standing) {
+        let standing = self.db.standing_approval(&key.0, &key.1);
+        let has_active_countdown = self.auto_answers.lock().unwrap_or_else(|e| e.into_inner()).get(key).is_some_and(|all| all.iter().any(|c| !c.stopped));
+        if standing.is_none() && !has_active_countdown {
+            return;
+        }
+        if self.auto_answer_typed(key, standing.as_deref())
+            && let Ok(ag) = self.db.get_agent(&key.0, &key.1)
+        {
             self.broadcast(olo_armada_proto::ServerPush::AgentUpdated(self.view_of(&ag)));
         }
     }

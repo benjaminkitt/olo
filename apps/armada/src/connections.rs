@@ -183,6 +183,12 @@ impl Connections {
         Arc::ptr_eq(live.payload.conn.calls(), link).then_some(&mut live.recolouring)
     }
 
+    /// How many dials have begun.
+    #[cfg(test)]
+    pub(super) fn dials(&self) -> u64 {
+        self.next
+    }
+
     #[cfg(test)]
     pub(super) fn generation(&self, id: &str) -> Option<u64> {
         self.hosts.get(id).map(|h| h.generation)
@@ -556,7 +562,7 @@ impl ArmadaApp {
                 .config
                 .hosts
                 .iter()
-                .filter(|host| (host.is_local() || self.online) && self.connections.hosts.get(&host.id).is_some_and(|s| matches!(s.state, State::Queued)))
+                .filter(|host| (host.is_local() || (self.network_known && self.online)) && self.connections.hosts.get(&host.id).is_some_and(|s| matches!(s.state, State::Queued)))
                 .min_by_key(|host| (Some(host.id.as_str()) != chosen, !host.is_local()));
             let Some(host) = next.cloned() else { break };
             #[cfg(test)]
@@ -1124,6 +1130,15 @@ impl ArmadaApp {
             Ok(()) if again => self.probe_host(id, cx),
             Ok(()) => {}
         }
+    }
+
+    /// What the network is as the window opens: the remote hosts that waited to know are
+    /// dialed if there is a way out. Nothing changed, so no host is probed and no dial is
+    /// marked as begun on another network.
+    pub(super) fn network_read(&mut self, online: bool, cx: &mut Cx<Self>) {
+        self.network_known = true;
+        self.online = online;
+        self.pump(cx);
     }
 
     pub(super) fn network_changed(&mut self, online: bool, cx: &mut Cx<Self>) {

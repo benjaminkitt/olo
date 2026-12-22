@@ -2,6 +2,8 @@
 //! its own home, bus and display, even when the parent runs other tests.
 
 use std::{
+    collections::BTreeMap,
+    ffi::OsString,
     fs,
     process::Command,
     sync::{Arc, Mutex, mpsc},
@@ -13,6 +15,19 @@ use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const HANG_GUARD: Duration = Duration::from_secs(75);
+
+/// The hang guard of a migration child, fed by [`begin`] as each step
+/// begins: none at all comes past [`HANG_GUARD`] only when a step hangs.
+/// (Each step derives several Argon2 keys, slow on a loaded computer: one
+/// guard for the whole run stalled past it while no step had.)
+static GUARD: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
+
+/// Says the migration child begins `name`, feeding its hang guard.
+fn begin(name: impl Into<String>) {
+    if let Some(guard) = &*GUARD.lock().unwrap_or_else(|e| e.into_inner()) {
+        let _ = guard.send(name.into());
+    }
+}
 const SERVICE: &str = "org.freedesktop.secrets";
 const ROOT: &str = "/org/freedesktop/secrets";
 const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
@@ -109,37 +124,60 @@ fn a_bad_copy_or_a_failed_retirement_is_retried() {
     with_service("vault::migration_tests::a_bad_copy_or_a_failed_retirement_is_retried", failures);
 }
 
+/// The whole environment of the child [`with_service`] runs its test in,
+/// in `dir`.
+fn child_env(dir: &Path) -> BTreeMap<OsString, OsString> {
+    let bus = format!("unix:path={}/bus", dir.display());
+    let folder = |key: &str| (OsString::from(key), dir.as_os_str().to_owned());
+    [folder("MIGRATION_CHILD"), folder("HOME"), folder("TMPDIR"), folder("XDG_RUNTIME_DIR"), folder("XDG_CONFIG_HOME")]
+        .into_iter()
+        .chain([("DBUS_SESSION_BUS_ADDRESS", bus.as_str()), ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"), ("WAYLAND_DISPLAY", "test-display")].map(|(k, v)| (k.into(), v.into())))
+        .collect()
+}
+
+/// Lets the hang guard go once the child's run is over, returned or
+/// unwound: declared before all it made, it is dropped after them.
+struct Released;
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        GUARD.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
 fn with_service(test: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
     let Some(dir) = std::env::var_os("MIGRATION_CHILD") else {
-        let dir = crate::test_dir::TestDir::new("migrate");
-        let bus = format!("unix:path={}/bus", dir.display());
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--nocapture"])
-            .env_clear()
-            .env("MIGRATION_CHILD", &*dir)
-            .env("HOME", &*dir)
-            .env("TMPDIR", &*dir)
-            .env("XDG_RUNTIME_DIR", &*dir)
-            .env("XDG_CONFIG_HOME", &*dir)
-            .env("DBUS_SESSION_BUS_ADDRESS", bus)
-            .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
-            .env("WAYLAND_DISPLAY", "test-display")
-            .status()
-            .unwrap();
+        let scratch = crate::test_dir::TestDir::new("migrate");
+        // (As the child finds its working folder: through any link.)
+        let dir = scratch.canonicalize().unwrap();
+        let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env_clear().envs(child_env(&dir)).current_dir(&dir).status().unwrap();
         assert!(child.success());
         assert!(dir.join("finished").is_file(), "the migration child ran no test");
         return;
     };
-    let (_done, guard) = mpsc::channel::<()>();
+    // Only a child this test started goes on, before it arms anything: a
+    // test runner that inherited MIGRATION_CHILD isn't one.
+    let dir = PathBuf::from(dir);
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let started = args == ["--exact", test, "--nocapture"] && std::env::vars_os().collect::<BTreeMap<_, _>>() == child_env(&dir) && std::env::current_dir().is_ok_and(|cwd| cwd == dir);
+    assert!(started, "{dir:?}: not a child this test started");
+    let (fed, guard) = mpsc::channel::<String>();
+    *GUARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(fed);
+    let _released = Released;
     std::thread::spawn(move || {
-        if matches!(guard.recv_timeout(HANG_GUARD), Err(mpsc::RecvTimeoutError::Timeout)) {
-            eprintln!("private migration child stalled");
-            std::process::exit(1);
+        let mut at = "the start".to_owned();
+        loop {
+            match guard.recv_timeout(HANG_GUARD) {
+                Ok(step) => at = step,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    eprintln!("private migration child stalled at {at}");
+                    std::process::exit(1);
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
         }
     });
-    let dir = PathBuf::from(dir);
     let address = format!("unix:path={}/bus", dir.display());
-    assert_eq!(std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(), address);
     let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
     let _bus = smol::spawn(async move { bus.run().await.unwrap() });
     let state = Arc::new(Mutex::new(State::default()));
@@ -158,6 +196,7 @@ fn with_service(test: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
     let scratch = crate::test_dir::TestDir::new("stores-");
     run(&scratch, &state, &service);
     fs::write(dir.join("finished"), []).unwrap();
+    begin("letting the stores, the service and the bus go");
 }
 
 fn old_store(dir: &Path, state: &Mutex<State>) -> PathBuf {
@@ -191,7 +230,7 @@ fn interruptions(dir: &Path, state: &Mutex<State>, _: &Connection) {
     let before = ["Decoded", "Marked", "Attachment", "FilesReady", "Written", "Verified"];
     let after = ["Switched", "Reopened", "Removed", "BeforeDelete", "Deleted", "Finished"];
     for step in before.into_iter().chain(after) {
-        eprintln!("interrupt at {step}");
+        begin(format!("an interruption at {step}"));
         let file = old_store(&dir.join(step), state);
         let old = fs::read(&file).unwrap();
         STOP.set(Some((step, false)));
@@ -242,6 +281,7 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
     let blob = olo_login_key::vault_key(b"sam", [5; 16]);
     let next = olo_login_key::vault_key(b"ana", [5; 16]);
     for step in ["Attachment", "Written"] {
+        begin(format!("a bad copy at {step}"));
         let file = old_store(&dir.join(format!("corrupt-{step}")), state);
         let original = fs::read(&file).unwrap();
         STOP.set(Some((step, true)));
@@ -252,6 +292,7 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
         assert_eq!(Vault::open_at(file.clone(), None).unwrap().file("ana").unwrap().as_slice(), b"notes");
         assert_eq!(Vault::verified(file, &blob, None).unwrap().data.next_rev, 13);
     }
+    begin("a damaged copy");
     let file = old_store(&dir.join("switched"), state);
     STOP.set(Some(("Switched", false)));
     assert!(Vault::verified(file.clone(), &blob, None).is_err());
@@ -266,6 +307,7 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
     fs::write(&file, installed).unwrap();
     assert_eq!(Vault::verified(file, &blob, None).unwrap().data.next_rev, 13);
 
+    begin("a failed retirement");
     let file = old_store(&dir.join("retry"), state);
     state.lock().unwrap().fail_delete = true;
     assert!(Vault::verified(file.clone(), &blob, None).unwrap().cleanup_pending());

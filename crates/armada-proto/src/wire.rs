@@ -2158,6 +2158,7 @@ pub enum Request {
     PtyInput {
         tree_id: String,
         handle: String,
+        #[serde(deserialize_with = "deserialize_pty_bytes")]
         bytes: Vec<u8>,
         /// Who types (a name of the client's own making, one for as long as it runs) and
         /// which of its writes this is, counted from 1: a write sent again because its
@@ -2511,9 +2512,15 @@ pub struct RpcEnvelope {
 /// ([`crate::activity::ActivityKind::People`]): one below it is sent none (it would list
 /// each as an item it can't say, and count them).
 /// Level 4 can read Persistent and Ultra in an agent list, manifest or push.
-pub const WIRE_LEVEL: u32 = 4;
+/// Level 5 accepts base64-encoded bytes on `PtyInput::bytes` and `home_upload::Entry::path`
+/// in addition to legacy JSON integer arrays.
+pub const WIRE_LEVEL: u32 = 5;
 
 pub const ASTRA_EFFORTS_WIRE: u32 = 4;
+
+/// The least wire level whose daemon accepts base64 byte strings on `PtyInput::bytes`
+/// and `home_upload::Entry::path`.
+pub const COMPACT_BYTES_WIRE: u32 = 5;
 
 // The old enum rejects the whole reply on an unknown effort. Change only
 // the outgoing copy. The stored entry and the running agent keep their level.
@@ -2538,12 +2545,88 @@ impl RpcEnvelope {
     }
 
     /// This envelope as sent for a reader of wire `level` (a bridge passes on its client's).
+    /// Serializes directly without building an intermediate `serde_json::Value` DOM.
     pub fn line_at(&self, level: u32) -> Result<String, serde_json::Error> {
-        let mut said = serde_json::to_value(self)?;
-        if let Some(fields) = said.as_object_mut() {
-            fields.insert("wire".into(), level.into());
+        #[derive(Serialize)]
+        struct WireEnvelope<'a> {
+            id: u64,
+            caller: &'a CallerContext,
+            request: &'a Request,
+            wire: u32,
         }
-        serde_json::to_string(&said)
+        serde_json::to_string(&WireEnvelope { id: self.id, caller: &self.caller, request: &self.request, wire: level })
+    }
+
+    /// Serializes this envelope for a daemon known to speak `daemon_wire`: when `daemon_wire`
+    /// is at least [`COMPACT_BYTES_WIRE`], `Request::PtyInput::bytes` is encoded as a base64
+    /// string instead of a JSON integer array.
+    pub fn line_for_daemon(&self, client_wire: u32, daemon_wire: u32) -> Result<String, serde_json::Error> {
+        if daemon_wire >= COMPACT_BYTES_WIRE
+            && let Request::PtyInput { tree_id, handle, bytes, writer, seq, typed, pty_id, keys } = &self.request
+        {
+            use base64::Engine as _;
+
+            #[derive(Serialize)]
+            struct CompactPtyInput<'a> {
+                tree_id: &'a str,
+                handle: &'a str,
+                bytes: String,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                writer: Option<&'a str>,
+                seq: u64,
+                typed: bool,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                pty_id: Option<&'a str>,
+                #[serde(skip_serializing_if = "<[PtyKey]>::is_empty")]
+                keys: &'a [PtyKey],
+            }
+            #[derive(Serialize)]
+            struct CompactReq<'a> {
+                method: &'static str,
+                params: CompactPtyInput<'a>,
+            }
+            #[derive(Serialize)]
+            struct CompactEnv<'a> {
+                id: u64,
+                caller: &'a CallerContext,
+                request: CompactReq<'a>,
+                wire: u32,
+            }
+            return serde_json::to_string(&CompactEnv {
+                id: self.id,
+                caller: &self.caller,
+                request: CompactReq {
+                    method: "pty_input",
+                    params: CompactPtyInput {
+                        tree_id,
+                        handle,
+                        bytes: base64::engine::general_purpose::STANDARD.encode(bytes),
+                        writer: writer.as_deref(),
+                        seq: *seq,
+                        typed: *typed,
+                        pty_id: pty_id.as_deref(),
+                        keys,
+                    },
+                },
+                wire: client_wire,
+            });
+        }
+        self.line_at(client_wire)
+    }
+
+    /// Parses an incoming envelope line and its `"wire"` level in a single JSON pass.
+    pub fn from_line(line: &str) -> Result<(Self, u32), serde_json::Error> {
+        #[derive(Deserialize)]
+        struct Incoming {
+            id: u64,
+            #[serde(default)]
+            caller: CallerContext,
+            request: Request,
+            #[serde(default)]
+            wire: u32,
+        }
+        let parsed: Incoming = serde_json::from_str(line)?;
+        Ok((Self { id: parsed.id, caller: parsed.caller, request: parsed.request }, parsed.wire))
     }
 }
 
@@ -2555,6 +2638,19 @@ pub fn wire_of(line: &str) -> u32 {
         wire: u32,
     }
     serde_json::from_str::<Said>(line).map_or(0, |said| said.wire)
+}
+
+/// How long the daemon may take to answer the JSON RPC envelope on `line`.
+/// Matches [`Request::answered_within`] without full JSON parsing on ordinary calls.
+pub fn answered_within_line(line: &str) -> std::time::Duration {
+    if !line.contains("\"wait\"") && !line.contains("\"pin_source\"") && !line.contains("\"agent_harness_change\"") && !line.contains("\\u") {
+        return std::time::Duration::from_secs(130);
+    }
+    #[derive(Deserialize)]
+    struct Peek {
+        request: Request,
+    }
+    serde_json::from_str::<Peek>(line).map_or(std::time::Duration::from_secs(130), |p| p.request.answered_within())
 }
 
 /// RPC response payload (`olo-armadad` → `olo-armada` / `oa`).
@@ -2994,8 +3090,8 @@ impl ServerPush {
     }
 }
 
-/// Reads `ServerPush::PtyOutput::bytes` as either a base64 string (compact wire form) or
-/// a JSON array of byte integers (legacy form).
+/// Reads `ServerPush::PtyOutput::bytes` or `Request::PtyInput::bytes` as either a base64
+/// string (compact wire form) or a JSON array of byte integers (legacy form).
 fn deserialize_pty_bytes<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -3082,5 +3178,102 @@ mod pty_output_wire_tests {
             }
             other => panic!("unexpected decoded legacy variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn pty_input_dual_accepts_compact_base64_and_legacy_array_and_single_pass_from_line() {
+        let raw_bytes: Vec<u8> = (0u8..=255).collect();
+        let env = RpcEnvelope {
+            id: 77,
+            caller: CallerContext::default(),
+            request: Request::PtyInput {
+                tree_id: "site".into(),
+                handle: "lead".into(),
+                bytes: raw_bytes.clone(),
+                writer: Some("w1".into()),
+                seq: 12,
+                typed: true,
+                pty_id: Some("pty-9".into()),
+                keys: Vec::new(),
+            },
+        };
+        let compact = env.line_for_daemon(WIRE_LEVEL, COMPACT_BYTES_WIRE).expect("compact line");
+        let compact_val: serde_json::Value = serde_json::from_str(&compact).expect("compact json");
+        assert!(compact_val["request"]["params"]["bytes"].is_string(), "compact PtyInput must encode bytes as base64 string: {compact}");
+        let (parsed_compact, wire_compact) = RpcEnvelope::from_line(&compact).expect("parse compact");
+        assert_eq!(wire_compact, WIRE_LEVEL);
+        assert_eq!(parsed_compact.id, 77);
+        match parsed_compact.request {
+            Request::PtyInput { bytes, seq, pty_id, .. } => {
+                assert_eq!(bytes, raw_bytes);
+                assert_eq!(seq, 12);
+                assert_eq!(pty_id.as_deref(), Some("pty-9"));
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+
+        let legacy = env.line_for_daemon(4, 4).expect("legacy line");
+        let legacy_val: serde_json::Value = serde_json::from_str(&legacy).expect("legacy json");
+        assert!(legacy_val["request"]["params"]["bytes"].is_array(), "older daemon must receive legacy byte array: {legacy}");
+        assert!(compact.len() < legacy.len(), "base64 compact encoding must shrink payload ({} vs {})", compact.len(), legacy.len());
+        let (parsed_legacy, wire_legacy) = RpcEnvelope::from_line(&legacy).expect("parse legacy");
+        assert_eq!(wire_legacy, 4);
+        match parsed_legacy.request {
+            Request::PtyInput { bytes, .. } => assert_eq!(bytes, raw_bytes),
+            other => panic!("unexpected legacy request: {other:?}"),
+        }
+
+        // Envelope without `"wire"` parses with level 0.
+        let no_wire = serde_json::to_string(&env).expect("plain envelope");
+        let (_, wire_zero) = RpcEnvelope::from_line(&no_wire).expect("parse without wire");
+        assert_eq!(wire_zero, 0);
+    }
+
+    #[test]
+    fn answered_within_line_matches_request_answered_within() {
+        let preview_of = |source_cli: CliKind, target_cli: CliKind| crate::harness_change::HarnessPreview {
+            agent_id: "aid".into(),
+            source: crate::harness_change::HarnessSettings { cli: source_cli, model: None, effort: None },
+            source_reported_model: None,
+            target: crate::harness_change::HarnessSettings { cli: target_cli, model: None, effort: None },
+            running: false,
+            restart_now: false,
+            auto_approve_off: false,
+            token_pool_off: false,
+            account_connectors_off: false,
+            account_connectors_always: false,
+            removed: Default::default(),
+        };
+        let cases = [
+            Request::DaemonStatus,
+            Request::Wait { tree_id: "t".into(), handles: vec!["a".into()], waits_for: Vec::new(), timeout_secs: 0, peek: false },
+            Request::Wait { tree_id: "t".into(), handles: vec!["a".into()], waits_for: Vec::new(), timeout_secs: 300, peek: false },
+            Request::Wait { tree_id: "t".into(), handles: vec!["a".into()], waits_for: Vec::new(), timeout_secs: 300, peek: true },
+            Request::PinSource { tree_id: "t".into(), name: "p".into(), ask: crate::pin_source::SourceAsk::Run },
+            Request::PinSource { tree_id: "t".into(), name: "p".into(), ask: crate::pin_source::SourceAsk::Pause },
+            Request::AgentHarnessChange {
+                tree_id: "t".into(),
+                handle: "a".into(),
+                choice: crate::harness_change::HarnessChoice { cli: CliKind::Codex, model: None, effort: Default::default() },
+                confirmed: preview_of(CliKind::Claude, CliKind::Codex),
+                restart_now: false,
+            },
+            Request::AgentHarnessChange {
+                tree_id: "t".into(),
+                handle: "a".into(),
+                choice: crate::harness_change::HarnessChoice { cli: CliKind::Codex, model: None, effort: Default::default() },
+                confirmed: preview_of(CliKind::Codex, CliKind::Codex),
+                restart_now: false,
+            },
+        ];
+        for req in cases {
+            let expected = req.answered_within();
+            let env = RpcEnvelope { id: 1, caller: CallerContext::default(), request: req };
+            let line = env.line_at(WIRE_LEVEL).expect("serialize envelope");
+            assert_eq!(answered_within_line(&line), expected, "mismatch for {line}");
+        }
+        // Unicode-escaped method names still parse via the slow path.
+        let escaped = r#"{"id":1,"caller":{},"request":{"method":"w\u0061it","params":{"tree_id":"t","handles":["a"],"timeout_secs":300,"peek":false}}}"#;
+        assert_eq!(answered_within_line(escaped), std::time::Duration::from_secs(330));
     }
 }

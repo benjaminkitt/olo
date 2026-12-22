@@ -116,8 +116,12 @@ def started(name, env, dest):
                 screen.picture(w["id"], dest / f"agent-{name}-failure.png")
                 nodes = screen.page(w["id"])
                 print([(n["role"], n.get("name"), n.get("value")) for n in nodes][:50])
-        for log in (Path(env["XDG_RUNTIME_DIR"]) / "olo-screens/logs").glob(f"{name}*.log"):
-            print(log.name, log.read_text(errors="replace")[-600:])
+        logs = Path(env["XDG_RUNTIME_DIR"]) / "olo-screens/logs"
+        current = list((logs / "programs" / name).glob("*.log"))
+        current.extend([logs / f"{name}.log", logs / "recorders" / f"{name}.log"])
+        for log in dict.fromkeys([*current, *logs.glob(f"{name}*.log")]):
+            if log.is_file():
+                print(log.name, log.read_text(errors="replace")[-600:])
         raise
     finally:
         screen.run("stop")
@@ -159,7 +163,10 @@ def exercise(screen, server, dest, count):
     message = screen.action(first, "click", "Button", "Recheck", reject=True)
     assert "did not confirm" in message, message
     screen.control(first, "Confirmed once")
-    log = Path(screen.env["XDG_RUNTIME_DIR"]) / "olo-screens/logs" / f"{screen.name}-olo-browser.log"
+    logs = Path(screen.env["XDG_RUNTIME_DIR"]) / "olo-screens/logs"
+    log = logs / "programs" / screen.name / "olo-browser.log"
+    if not log.is_file():
+        log = logs / f"{screen.name}-olo-browser.log"
     trace = log.read_text(errors="replace")
     assert "web " in trace, "The Browser log had no page commands to check"
     assert "Astrid" not in trace, "A command trace included the field value"
