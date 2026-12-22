@@ -8,6 +8,7 @@
 
 mod engine;
 
+use std::collections::{BTreeSet, btree_map::Entry};
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -116,6 +117,8 @@ enum Event {
     Settings,
     Engine(u64),
     EngineExited(u64, String),
+    /// The program's file was replaced: start again as the new version.
+    Upgrade,
     Quit,
 }
 
@@ -137,17 +140,34 @@ struct RunningEngine {
 /// back to come to show.
 const RESET_RETRY: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(32));
 
+/// How long the service, asked to quit, waits for its microphone's mute
+/// ([`Mutes`]). olo-session gives its programs 3 seconds in all.
+const QUIT_WITHIN: Duration = Duration::from_millis(2500);
+
+/// The pause before a mute is written again meanwhile, each time.
+const QUIT_RETRY: Duration = Duration::from_millis(500);
+
+/// When a service asked to quit is ended by its signal thread, because its
+/// loop still waits for a sound server that does not answer: before
+/// olo-session ends it (`shutdown` in crates/session/src/lib.rs, 3 seconds).
+const ENDED_AFTER: Duration = Duration::from_millis(2750);
+const _: () = assert!(QUIT_WITHIN.as_millis() < ENDED_AFTER.as_millis() && ENDED_AFTER.as_millis() < 3000);
+
 fn service() -> ExitCode {
-    // Olo's audio tier, before any thread starts (they inherit it,
-    // PipeWire's too; its own are made realtime besides).
+    let (tx, rx) = mpsc::channel();
+    // First: every other thread has to inherit what this blocks.
+    signals::watch(tx.clone());
+    // (In the file again before anything here waits for an answer.)
+    let mut names = Names::load();
+    let mut mutes = Mutes::after(&names.all, Instant::now());
+    // Olo's audio tier, before the threads that need it start (they inherit
+    // it, PipeWire's too; its own are made realtime besides).
     if let Err(e) = olo_system::priority::raise_self(olo_protocol::performance::AUDIO_NICE) {
         tracing::info!("voice: can't raise its priority: {e}");
     }
     // (Its sound thread is realtime while anything records: no page of
     // it waited for.)
     olo_system::realtime::keep_in_memory("the voice service");
-    let (tx, rx) = mpsc::channel();
-    on_signals(tx.clone());
     std::thread::Builder::new()
         .name("devices".into())
         .spawn({
@@ -172,7 +192,12 @@ fn service() -> ExitCode {
     let mut next_engine = 0;
     let mut retry_at: Option<Instant> = None;
     let mut state = State { pid: std::process::id(), ..State::default() };
-    let mut mutes = Mutes::default();
+    // The default input, as the device list last had it or as set here.
+    let mut default_in: Option<String>;
+    // Asked to start again as the new version, and whether olo-session was
+    // told that this waits; asked to quit, and by when.
+    let (mut upgrade, mut upgrade_waits) = (false, false);
+    let mut quit_by: Option<Instant> = None;
     // The output the microphone can hear, as the device list last had it.
     // With the microphone and its label it is the route a running engine
     // keeps while the list is away.
@@ -180,10 +205,11 @@ fn service() -> ExitCode {
 
     loop {
         // Until the first of: an engine to start again, a reset or a mute
-        // to write again, and (while something records) the figures to say.
+        // to write again, the time to quit by, and (while something records)
+        // the figures to say.
         let reset_at = engine.as_ref().and_then(|e| e.reset_retry).map(|(at, _)| at);
-        let mute_at = mutes.wake_at(devices.as_ref().filter(|_| state.running), microphone.as_deref());
-        let wait = [retry_at, reset_at, mute_at].into_iter().flatten().map(|t| t.saturating_duration_since(Instant::now())).chain(state.active.then_some(Duration::from_secs(2))).min();
+        let mute_at = mutes.wake_at(devices.as_ref(), state.running, microphone.as_deref());
+        let wait = [retry_at, reset_at, mute_at, quit_by].into_iter().flatten().map(|t| t.saturating_duration_since(Instant::now())).chain(state.active.then_some(Duration::from_secs(2))).min();
         let event = match wait {
             Some(wait) => match rx.recv_timeout(wait) {
                 Ok(event) => Some(event),
@@ -192,6 +218,7 @@ fn service() -> ExitCode {
             },
             None => Some(rx.recv().unwrap_or(Event::Quit)),
         };
+        let mut stop = false;
         match event {
             Some(Event::Devices(d)) => {
                 if devices.is_none() || d.is_none() {
@@ -216,10 +243,21 @@ fn service() -> ExitCode {
             }
             Some(Event::Engine(_) | Event::EngineExited(..)) => continue,
             None => {}
-            Some(Event::Quit) => break,
+            Some(Event::Upgrade) => upgrade = true,
+            Some(Event::Quit) => stop = true,
         }
+        if (stop || signals::stop_asked()) && quit_by.is_none() {
+            let now = Instant::now();
+            quit_by = Some(now + QUIT_WITHIN);
+            mutes.quit(now);
+        }
+        // Turned off, or to start again or quit: the source goes once its
+        // microphone's mute is settled (`Mutes`). No engine is started
+        // meanwhile, and one that runs goes on.
+        let leaving = !settings.enabled || upgrade || quit_by.is_some();
+        mutes.leave(leaving, Instant::now());
 
-        let default_in = devices.as_ref().and_then(|d| d.default_device(Kind::Input)).map(|x| x.name.clone());
+        default_in = devices.as_ref().and_then(|d| d.default_device(Kind::Input)).map(|x| x.name.clone());
         if let Some(d) = &devices {
             let real = |n: &str| n != NODE && d.inputs.iter().any(|i| i.name == n);
             // The person (or something) chose a microphone: that's the one.
@@ -234,13 +272,15 @@ fn service() -> ExitCode {
             speakers = d.default_device(Kind::Output).filter(|o| !o.private).map(|o| o.name.clone());
         }
         state.boost_db = state.microphone.as_deref().map_or(0.0, |m| boosts.of(m));
+        // (None, once the names the last service left are read.)
+        mutes.join(&names.late(), microphone.as_deref(), Instant::now());
 
-        if !settings.enabled || (devices.is_some() && microphone.is_none()) {
+        if devices.is_some() && microphone.is_none() {
             give_back(engine.take(), &default_in, &microphone);
-            mutes.stopped();
+            mutes.unplugged();
             retry_at = None;
             state.error = settings.enabled.then(|| "no microphone".into());
-        } else if let Some(microphone) = microphone.as_ref().filter(|_| devices.is_some() || engine.is_some()) {
+        } else if let Some(microphone) = microphone.as_ref().filter(|_| engine.is_some() || (devices.is_some() && !leaving)) {
             // (Without a device list an engine is not started, but one that
             // runs takes a change of settings or boost on the route it has.
             // It waited for the list, which the Pulse server's loss keeps
@@ -249,7 +289,8 @@ fn service() -> ExitCode {
                 microphone: microphone.clone(),
                 label: state.microphone_label.clone().unwrap_or_default(),
                 speakers: speakers.clone().filter(|_| settings.echo_cancellation),
-                settings,
+                // (Turned off, one that waits to go has nothing to change.)
+                settings: Settings { enabled: true, ..settings },
                 boost_db: state.boost_db,
             };
             match &mut engine {
@@ -275,11 +316,18 @@ fn service() -> ExitCode {
             }
         } else if engine.is_none() {
             retry_at = None;
-            state.error = Some("no sound server".into());
+            state.error = (!leaving).then(|| "no sound server".into());
         }
 
-        if let Some(RunningEngine { engine, config, last_frames, reset_volume: reset_pending, reset_retry, .. }) = &mut engine {
-            use std::sync::atomic::Ordering::Relaxed;
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut read = || audio::devices_raw().map_err(|e| tracing::warn!("voice: can't read the devices' mutes: {e}")).ok();
+        let mut write = |name: &str, muted: bool| {
+            if muted && name != NODE {
+                names.add(name);
+            }
+            audio::set_device_muted(Kind::Input, name, muted).map_err(|e| tracing::warn!("voice: {name}'s mute: {e}")).is_ok()
+        };
+        if let Some(RunningEngine { engine, config, reset_volume: reset_pending, reset_retry, .. }) = &mut engine {
             state.running = engine.stats.ready.load(Relaxed);
             // (Asked for, and while something records, the speakers' monitor
             // linked too.)
@@ -291,19 +339,17 @@ fn service() -> ExitCode {
             let listed = devices.as_ref().filter(|_| state.running);
             if let Some(d) = listed {
                 // Ours, once it's there, is where recordings come from.
-                if d.inputs.iter().any(|i| i.name == NODE)
-                    && default_in.as_deref() != Some(NODE)
-                    && let Err(e) = audio::set_default(Kind::Input, NODE)
-                {
-                    tracing::warn!("voice: can't make the processed microphone the default: {e}");
+                if d.inputs.iter().any(|i| i.name == NODE) && default_in.as_deref() != Some(NODE) {
+                    match audio::set_default(Kind::Input, NODE) {
+                        Ok(()) => default_in = Some(NODE.to_owned()),
+                        Err(e) => tracing::warn!("voice: can't make the processed microphone the default: {e}"),
+                    }
                 }
             }
-            let mut read = || audio::devices_raw().map_err(|e| tracing::warn!("voice: can't read the devices' mutes: {e}")).ok();
-            let mut write = |name: &str, muted: bool| audio::set_device_muted(Kind::Input, name, muted).map_err(|e| tracing::warn!("voice: {name}'s mute: {e}")).is_ok();
             // Just made: to 100%, by the reset below. (With no list too,
             // which `Mutes` has to know of.)
             if let Some(m) = &microphone
-                && mutes.pass(listed, m, &mut Instant::now, &mut read, &mut write)
+                && mutes.pass(devices.as_ref(), state.running, m, &mut Instant::now, &mut read, &mut write)
             {
                 *reset_pending = true;
             }
@@ -330,6 +376,20 @@ fn service() -> ExitCode {
                 Some(_) => {}
                 None => *reset_retry = None,
             }
+        } else {
+            state.running = false;
+            if let Some(m) = &microphone {
+                mutes.pass(devices.as_ref(), false, m, &mut Instant::now, &mut read, &mut write);
+            }
+        }
+        names.keep(&mutes);
+        let settled = mutes.settled(devices.as_ref(), state.running, microphone.as_deref());
+        if !settings.enabled && (settled || engine.is_none()) {
+            give_back(engine.take(), &default_in, &microphone);
+            mutes.stopped();
+        }
+
+        if let Some(RunningEngine { engine, last_frames, .. }) = &mut engine {
             state.dropouts = engine.stats.dropouts.load(Relaxed);
             state.latency_ms = (engine.stats.latency_samples.load(Relaxed) as u64 * 1000 / 48_000) as u32;
             let now = (engine.stats.frames.load(Relaxed), engine.stats.frame_ns.load(Relaxed));
@@ -352,10 +412,45 @@ fn service() -> ExitCode {
         }
         state.speech_db = microphone.as_ref().and_then(|m| heard.get(m)).copied();
         let _ = state.save();
+
+        if let Some(by) = quit_by {
+            if !settled && Instant::now() < by {
+                continue;
+            }
+            if !settled {
+                tracing::warn!("voice: quitting with the microphone's mute not settled");
+            }
+            break;
+        }
+        if upgrade && !settled && engine.is_some() {
+            if !std::mem::replace(&mut upgrade_waits, true) {
+                tracing::info!("voice: upgraded: the new version waits for the microphone's mute");
+                olo_kit_base::restore::mark_waiting(true);
+            }
+        } else if std::mem::take(&mut upgrade) {
+            // (With no engine nothing is kept muted by waiting: the new
+            // version knows what is not settled.)
+            if std::mem::take(&mut upgrade_waits) {
+                olo_kit_base::restore::mark_waiting(false);
+            }
+            let unsettled = names.handed();
+            let failed = signals::unless_stopped(|| {
+                tracing::info!("voice: upgraded: starting again as the new version");
+                olo_kit_base::restore::exec_new_version_with(&[(UNSETTLED, unsettled)])
+            });
+            if let Some(e) = failed {
+                tracing::warn!("voice: couldn't start the new version: {e}");
+            }
+            // (It stays: the read it was to leave by counts no more.)
+            mutes.leave(!settings.enabled, Instant::now());
+            retry_at = engine.is_none().then(Instant::now);
+        }
     }
 
     // Leaving: the microphone goes back to being the default itself.
-    let default_in = devices.as_ref().and_then(|d| d.default_device(Kind::Input)).map(|x| x.name.clone());
+    if upgrade_waits {
+        olo_kit_base::restore::mark_waiting(false);
+    }
     give_back(engine.take(), &default_in, &microphone);
     let _ = std::fs::remove_file(State::path());
     ExitCode::SUCCESS
@@ -370,8 +465,10 @@ struct Guard {
     /// by no read: it is written again.
     taken: bool,
     /// The write before that one was never read back and may still come to
-    /// show. A read proves nothing of the device until the pause is over.
-    doubt: bool,
+    /// show, until then: a read begun sooner proves nothing of the device.
+    /// ([`RESET_RETRY`]'s first pause from the return of the first write
+    /// since that the server took, however soon the service is to quit.)
+    doubt: Option<Instant>,
     /// The pause's end, counted from the write's return: when a mute not
     /// read back is written again, when an unmute not read back counts for
     /// a mute, and when a device in doubt is read again.
@@ -381,8 +478,12 @@ struct Guard {
 
 /// Whether the source and `microphone` are muted, as `d` has them.
 fn muted(d: &Devices, microphone: &str) -> Option<[bool; 2]> {
-    let of = |name: &str| d.inputs.iter().find(|i| i.name == name).map(|i| i.volume.muted);
-    Some([of(NODE)?, of(microphone)?])
+    Some([listed(d, NODE)?, listed(d, microphone)?])
+}
+
+/// Whether the input `name` is muted, as `d` has it.
+fn listed(d: &Devices, name: &str) -> Option<bool> {
+    d.inputs.iter().find(|i| i.name == name).map(|i| i.volume.muted)
 }
 
 /// The processed source's mute is its microphone's, both ways (Ben,
@@ -414,21 +515,27 @@ fn muted(d: &Devices, microphone: &str) -> Option<[bool; 2]> {
 /// - A device the service wrote has a [`Guard`] until a read shows it as
 ///   written. Until then nothing is read from it: only a device with no
 ///   guard that reads otherwise than decided was changed by someone. A
-///   guard is kept by the device's name, when another microphone is chosen
+///   guard is kept by the device's name, when another microphone is chosen,
 ///   and when the engine stops, so a microphone taken up again is not
-///   trusted while a write to it is unsettled: both are muted.
+///   trusted while a write to it is unsettled: both are muted. A mute's is
+///   kept while the microphone is unplugged too, and for the service that
+///   starts next ([`Names`]).
 /// - A write the server did not take confirms nothing. A mute is written
 ///   again after a pause ([`RESET_RETRY`]), whatever the read shows.
 /// - An unmute is written once, in the pass that decides it, and by no
 ///   timer: a write that failed may have reached the device all the same,
 ///   and a second one could undo a mute made since. Not taken, both are
 ///   muted in that pass. Not read back by a read begun after its pause,
-///   both are muted then.
+///   which a quit does not shorten, both are muted then.
 /// - A decision that turns while a write for the last one is unsettled
 ///   (the microphone unmuted and muted again at once) writes that device
 ///   again and puts it in doubt: it may read as now decided and, a moment
 ///   later, as the late write left it. It is confirmed only by a read
-///   begun after its pause.
+///   begun two seconds after its write, also when the service is to quit.
+///   So is a mute the last service left unsettled: whatever it wrote
+///   before that can still come to show.
+/// - Of two mutes the microphone's is written first. Its name is then kept
+///   ([`Names`]) before a call the sound server may not answer.
 /// - The service reads again by itself when a guard's pause is over, and
 ///   after a pause while its read and the watcher's list do not agree or
 ///   a read failed. A list that comes to agree ends that pause. With no
@@ -438,10 +545,25 @@ fn muted(d: &Devices, microphone: &str) -> Option<[bool; 2]> {
 ///   those it last read, if the microphone is not decided yet, or if a
 ///   retry is due. A settled pair that comes back unchanged brings no read.
 /// - A read that lacks the source or the microphone decides nothing, but it
-///   can end the other's guard. What was last read is forgotten then, so
+///   can end the other's guard, and one with the microphone alone has its
+///   unsettled mute written again. What was last read is forgotten then, so
 ///   the next change of the list brings a read.
 /// - What was decided for a microphone ends when another is chosen, read
 ///   or not. The first taken up again is followed anew.
+/// - With no source (its engine ended by itself, or voice processing is
+///   off) the service still writes the microphone's unsettled mute, after
+///   the same pauses, until a read shows it.
+/// - A microphone back after there was none has its unmute's guard only
+///   within its pause, as one that was away beside another.
+/// - The source goes only once its microphone is settled. Until then the
+///   source alone is muted, and with it gone apps record from the
+///   microphone, whether or not the service makes that the default:
+///   WirePlumber does. Turned off, asked to quit or to start again as a new
+///   version, the service reads the devices once more, with no device list
+///   too, and keeps its source until no write to the microphone is
+///   unsettled. It does not wait for a microphone that read lacks, nor,
+///   with no list and nothing unsettled, for a sound server that did not
+///   answer it. To quit it waits [`QUIT_WITHIN`] at most.
 ///
 /// In doubt the microphone stays muted.
 #[derive(Debug, Default)]
@@ -465,6 +587,24 @@ struct Mutes {
     again: Option<Instant>,
     /// Why the last read settled nothing, and the pause after it.
     unsettled: Option<(Unsettled, Duration)>,
+    /// Whether the service is to leave, and what it has read since.
+    leaving: Option<Leaving>,
+    /// It is to quit, which leaves little time: a shorter pause.
+    quitting: bool,
+    /// No microphone was left at the last look.
+    away: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Leaving {
+    /// Nothing yet: the source can have been muted since the last read.
+    Asked,
+    /// Nothing: the sound server did not answer.
+    Failed,
+    /// The source and the microphone.
+    Read,
+    /// A list without the microphone.
+    Gone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -476,7 +616,125 @@ enum Unsettled {
     Disagrees,
 }
 
+/// The names of the microphones whose mute is not settled ([`Mutes`]), for
+/// the service that starts next, in a file of its own beside its state. The
+/// file is there only while it has a name to keep.
+struct Names {
+    path: std::path::PathBuf,
+    all: BTreeSet<String>,
+    /// Those the file has: not all of them while it cannot be written. None
+    /// while that is not known: it is then written, or removed, whatever is
+    /// in it.
+    kept: Option<BTreeSet<String>>,
+    /// While the file may have names the last service left and it cannot be
+    /// read: the microphones this service has decided for since. The file is
+    /// not touched until it is read.
+    unread: Option<BTreeSet<String>>,
+}
+
+/// The same, handed to the new version at an upgrade, as `(all, unread)`: the
+/// file may not have taken the names (a full disk).
+const UNSETTLED: &str = "OLO_VOICE_UNSETTLED_MUTES";
+
+impl Names {
+    /// Those the last service left: what it handed over, or else the
+    /// file's. (A name in the file alone was settled since, and could not
+    /// be removed, unless the last service had not read the file either.)
+    fn load() -> Names {
+        let path = State::path().with_file_name("olo-voice-mutes.json");
+        let handed = std::env::var(UNSETTLED).ok().and_then(|handed| serde_json::from_str(&handed).ok());
+        let (all, unread) = handed.unwrap_or_else(|| (BTreeSet::new(), Some(BTreeSet::new())));
+        let mut names = Names { path, all, kept: None, unread };
+        names.late();
+        names.write();
+        names
+    }
+
+    /// Those of the last service that are new to this one: the file's, at
+    /// the first pass that can read it. Not a microphone decided for by
+    /// then: the person has seen how it was and could change it, so what
+    /// the file says of it is out of date.
+    fn late(&mut self) -> BTreeSet<String> {
+        let Some(decided) = &self.unread else { return BTreeSet::new() };
+        self.kept = match std::fs::read(&self.path) {
+            // (Not a list of names: there are none to keep.)
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
+            Err(e) => {
+                tracing::warn!("voice: {}: {e}", self.path.display());
+                return BTreeSet::new();
+            }
+        };
+        let late = &self.kept.clone().unwrap_or_default() - decided;
+        self.all.extend(late.iter().cloned());
+        self.unread = None;
+        self.write();
+        late
+    }
+
+    /// At a pass's end.
+    fn keep(&mut self, mutes: &Mutes) {
+        self.all = mutes.names();
+        if let Some(decided) = &mut self.unread {
+            decided.extend(mutes.decided().map(str::to_owned));
+        }
+        self.write();
+    }
+
+    /// `name` too, before its mute is written: the service can be ended
+    /// while it waits for the sound server's answer.
+    fn add(&mut self, name: &str) {
+        self.all.insert(name.to_owned());
+        self.write();
+    }
+
+    /// For the new version ([`UNSETTLED`]).
+    fn handed(&self) -> String {
+        serde_json::to_string(&(&self.all, &self.unread)).unwrap_or_default()
+    }
+
+    fn write(&mut self) {
+        if self.unread.is_some() || self.kept.as_ref() == Some(&self.all) {
+            return;
+        }
+        let written = if self.all.is_empty() {
+            std::fs::remove_file(&self.path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        } else {
+            serde_json::to_vec(&self.all).map_err(Into::into).and_then(|bytes| olo_kit_base::store::write_private(&self.path, &bytes))
+        };
+        match written {
+            Ok(()) => self.kept = Some(self.all.clone()),
+            // (Tried again at the next pass.)
+            Err(e) => tracing::warn!("voice: {}: {e}", self.path.display()),
+        }
+    }
+}
+
 impl Mutes {
+    /// Those of a service that starts, with the microphones the last one
+    /// left with a write that was not settled.
+    fn after(names: &BTreeSet<String>, now: Instant) -> Mutes {
+        let mut mutes = Mutes::default();
+        mutes.join(names, None, now);
+        mutes
+    }
+
+    /// The microphones of the last service too: with a mute the sound server
+    /// did not take, as far as this one knows, and in doubt. One this service
+    /// has written since stays as it is. The `microphone` in use is read and
+    /// muted at once, however long reads that failed have put the next off.
+    fn join(&mut self, names: &BTreeSet<String>, microphone: Option<&str>, now: Instant) {
+        let guard = Guard { wanted: true, taken: false, doubt: Some(now), until: now, pause: RESET_RETRY.0 };
+        for name in names {
+            if let Entry::Vacant(new) = self.guards.entry(name.clone()) {
+                new.insert(guard);
+                if microphone == Some(name.as_str()) {
+                    self.again = Some(now);
+                }
+            }
+        }
+    }
+
     /// A pass of the service with the watcher's list `hint`, if there is
     /// one. Whether the source is followed for the first time: just made,
     /// it is then put to 100% as after a recording, and so not under an app
@@ -487,7 +745,17 @@ impl Mutes {
     /// returned, where the next pause starts: a sound server slow to answer
     /// does not use a pause up. `read` reads the devices, and `write` mutes
     /// or unmutes one by name and says whether the sound server took it.
-    fn pass(&mut self, hint: Option<&Devices>, microphone: &str, now: &mut dyn FnMut() -> Instant, read: &mut dyn FnMut() -> Option<Devices>, write: &mut dyn FnMut(&str, bool) -> bool) -> bool {
+    /// With no `source` running, one in the list is an old one. With one,
+    /// a service that is to leave reads whatever the list has.
+    fn pass(
+        &mut self,
+        hint: Option<&Devices>,
+        source: bool,
+        microphone: &str,
+        now: &mut dyn FnMut() -> Instant,
+        read: &mut dyn FnMut() -> Option<Devices>,
+        write: &mut dyn FnMut(&str, bool) -> bool,
+    ) -> bool {
         // Another microphone: what was decided for the last one ends here,
         // before anything can fail. Kept until a read of the new one, it
         // outlived every read that failed, and the source unmuted for the
@@ -497,12 +765,19 @@ impl Mutes {
             *followed = (microphone.to_owned(), None);
             self.read = None;
         }
-        let Some(hinted) = hint.and_then(|d| muted(d, microphone)) else {
-            // (What is decided waits as it is, its pauses too.)
-            self.asked = None;
-            return false;
-        };
         let before = now();
+        if std::mem::take(&mut self.away) {
+            self.guards.retain(|_, guard| guard.wanted || before < guard.until);
+        }
+        let hinted = hint.filter(|_| source).and_then(|d| muted(d, microphone));
+        let asked = hinted.map(|mutes| (microphone.to_owned(), mutes));
+        let news = asked.is_some() && asked != self.asked;
+        self.asked = asked;
+        if hinted.is_none() && !(source && self.leaving.is_some()) {
+            // (What is decided waits as it is, its pauses too.)
+            self.alone(hint, microphone, now, read, write);
+            return false;
+        }
         let was = self.followed.as_ref().and_then(|(_, muted)| *muted);
         // Read: when its time has come, or for a microphone not followed
         // yet or mutes other than the service last read, if the watcher's
@@ -510,16 +785,12 @@ impl Mutes {
         // last read: a list that went back to what was read and changed
         // again is news.)
         let due = self.again.is_some_and(|at| before >= at);
-        let news = self.asked.as_ref().is_none_or(|(asked, mutes)| asked != microphone || *mutes != hinted);
-        if news {
-            self.asked = Some((microphone.to_owned(), hinted));
-        }
         let pair = [NODE, microphone];
-        if !due && !(news && (was.is_none() || self.read != Some(hinted))) {
+        if !due && !(news && (was.is_none() || self.read != hinted)) {
             // The list has come to what the service read: only the guards
             // are left to wait for. (None of their times is past: `again`
             // was the earliest of them all, and it is not due.)
-            if self.read == Some(hinted) && matches!(self.unsettled, Some((Unsettled::Disagrees, _))) {
+            if hinted.is_some() && self.read == hinted && matches!(self.unsettled, Some((Unsettled::Disagrees, _))) {
                 self.unsettled = None;
                 self.again = self.pauses(pair).min();
             }
@@ -527,29 +798,26 @@ impl Mutes {
         }
         let devices = read();
         if let Some(d) = &devices {
-            // A guard goes when the device reads as written: of a write
-            // the sound server took, and after the pause if it is in
-            // doubt. A device that is away keeps its guard through the
-            // pause, and the two followed keep theirs until they are back.
-            self.guards.retain(|name, guard| match d.inputs.iter().find(|i| &i.name == name) {
-                Some(input) => !(guard.taken && guard.wanted == input.volume.muted && (!guard.doubt || before >= guard.until)),
-                None => name == NODE || name == microphone || before < guard.until,
-            });
+            self.confirm(d, microphone, before);
         }
         let Some(listed) = devices.as_ref().and_then(|d| muted(d, microphone)) else {
+            // (A read that lacked one of them may have ended the other's
+            // guard, and a change of that one is then someone's.)
+            if let Some(d) = &devices {
+                self.read = None;
+                self.write_alone(d, microphone, before, now, write);
+            } else {
+                self.left(Leaving::Failed);
+            }
             // A guard's pause that ends sooner keeps its time, also when it
             // ended during this read, which began too early for it. (One
             // over before the read waits for the retry: the service would
             // read again without end.)
             let retry = now() + self.unsettle(Unsettled::Failed);
             self.again = self.pauses(pair).filter(|until| *until > before).chain([retry]).min();
-            // (A read that lacked one of them may have ended the other's
-            // guard, and a change of that one is then someone's.)
-            if devices.is_some() {
-                self.read = None;
-            }
             return false;
         };
+        self.left(Leaving::Read);
         let guarded = pair.map(|name| self.guards.contains_key(name));
         let mut muted = match was {
             // The source just made (WirePlumber puts nothing of its own
@@ -567,10 +835,10 @@ impl Mutes {
             Some(muted) => muted,
         };
         let read = [(NODE, listed[0]), (microphone, listed[1])];
-        if !self.write(read, muted, was != Some(muted), before, now, write) && !muted {
+        if !self.write(&read, muted, was != Some(muted), before, now, write) && !muted {
             // (An unmute the sound server did not take.)
             muted = true;
-            self.write(read, muted, true, before, now, write);
+            self.write(&read, muted, true, before, now, write);
         }
         if was != Some(muted) {
             tracing::info!("voice: the source and {microphone}: {}", if muted { "muted" } else { "not muted" });
@@ -578,7 +846,7 @@ impl Mutes {
         let first = self.followed.is_none();
         self.followed = Some((microphone.to_owned(), Some(muted)));
         self.read = Some(listed);
-        let retry = if hinted == listed {
+        let retry = if hinted.is_none_or(|hinted| hinted == listed) {
             self.unsettled = None;
             None
         } else {
@@ -586,6 +854,110 @@ impl Mutes {
         };
         self.again = self.pauses(pair).chain(retry).min();
         first
+    }
+
+    /// With no source in the list: the microphone's own unsettled write,
+    /// if it has one, once its pause is over. It waits for a list with the
+    /// microphone, but to quit there is no time to.
+    fn alone(&mut self, hint: Option<&Devices>, microphone: &str, now: &mut dyn FnMut() -> Instant, read: &mut dyn FnMut() -> Option<Devices>, write: &mut dyn FnMut(&str, bool) -> bool) {
+        let before = now();
+        let Some(guard) = self.guards.get(microphone).copied().filter(|guard| before >= guard.until) else { return };
+        if !hint.map_or(self.quitting, |d| listed(d, microphone).is_some()) {
+            return;
+        }
+        // (Read anew when the source is back.)
+        self.read = None;
+        let devices = read();
+        if let Some(d) = &devices {
+            self.confirm(d, microphone, before);
+        }
+        match devices.filter(|d| listed(d, microphone).is_some()) {
+            Some(d) => self.write_alone(&d, microphone, before, now, write),
+            // (The read failed, or lacked it: the guard waits on.)
+            None => {
+                let pause = (guard.pause * 2).min(self.pause().1);
+                self.guards.insert(microphone.to_owned(), Guard { until: now() + pause, pause, ..guard });
+            }
+        }
+    }
+
+    /// The microphone muted again, without its source: if its write is still
+    /// unsettled after the read `d`, begun at `before`, and its pause was
+    /// over then. An unmute that did not show ends as a mute, as ever.
+    fn write_alone(&mut self, d: &Devices, microphone: &str, before: Instant, now: &mut dyn FnMut() -> Instant, write: &mut dyn FnMut(&str, bool) -> bool) {
+        let Some(muted) = listed(d, microphone) else { return };
+        if let Some(guard) = self.guards.get(microphone).copied().filter(|guard| before >= guard.until) {
+            self.write(&[(microphone, muted)], true, !guard.wanted, before, now, write);
+        }
+    }
+
+    /// What a read begun at `before` shows of the writes. A guard goes when
+    /// its device reads as written: of a write the sound server took, and
+    /// once the one before can show no more if it is in doubt. A device that
+    /// is away keeps the guard of a mute until it is back, and that of an
+    /// unmute through its pause (the two followed keep theirs).
+    fn confirm(&mut self, d: &Devices, microphone: &str, before: Instant) {
+        self.guards.retain(|name, guard| match listed(d, name) {
+            Some(muted) => !(guard.taken && guard.wanted == muted && guard.doubt.is_none_or(|over| before >= over)),
+            None => guard.wanted || name == NODE || name == microphone || before < guard.until,
+        });
+        if listed(d, microphone).is_none() {
+            self.left(Leaving::Gone);
+        }
+    }
+
+    /// What the service, if it is to leave, has read since it was.
+    fn left(&mut self, read: Leaving) {
+        self.leaving = self.leaving.map(|_| read);
+    }
+
+    /// Whether the service is to leave: turned off, or asked to quit or to
+    /// start again. Turned on again first, it stays.
+    fn leave(&mut self, leaving: bool, now: Instant) {
+        if !leaving {
+            self.leaving = None;
+        } else if self.leaving.is_none() {
+            (self.leaving, self.again) = (Some(Leaving::Asked), Some(now));
+        }
+    }
+
+    /// Asked to quit: a mute the sound server did not take is written again
+    /// at once, and from then on after a short pause.
+    fn quit(&mut self, now: Instant) {
+        self.quitting = true;
+        (self.leaving, self.again) = (Some(Leaving::Asked), Some(now));
+        for guard in self.guards.values_mut().filter(|guard| guard.wanted) {
+            guard.until = guard.until.min(if guard.taken { now + QUIT_RETRY } else { now });
+        }
+    }
+
+    /// Whether the source can go: no write to its microphone is unsettled,
+    /// nor any to come for a mute not read yet, or the microphone is away. A
+    /// read that failed is made again only while there is a device list.
+    fn settled(&self, hint: Option<&Devices>, source: bool, microphone: Option<&str>) -> bool {
+        let Some(microphone) = microphone.filter(|_| self.leaving != Some(Leaving::Gone)) else { return true };
+        let to_read = match self.leaving {
+            Some(Leaving::Asked) => source,
+            Some(Leaving::Failed) => source && hint.is_some(),
+            _ => false,
+        };
+        !to_read && !self.guards.contains_key(microphone)
+    }
+
+    /// The microphone the source is as, once that is decided.
+    fn decided(&self) -> Option<&str> {
+        self.followed.as_ref().filter(|(_, muted)| muted.is_some()).map(|(name, _)| name.as_str())
+    }
+
+    /// The microphones with a mute that is not settled.
+    fn names(&self) -> BTreeSet<String> {
+        self.guards.iter().filter(|(name, guard)| *name != NODE && guard.wanted).map(|(name, _)| name.clone()).collect()
+    }
+
+    /// The first pause and the longest, of a mute and of a read that settled
+    /// nothing.
+    fn pause(&self) -> (Duration, Duration) {
+        if self.quitting { (QUIT_RETRY, QUIT_RETRY) } else { RESET_RETRY }
     }
 
     /// When the pauses of the pair's guards end.
@@ -596,19 +968,25 @@ impl Mutes {
     /// The pause after a read that settled nothing: twice the last one
     /// while the reason stays the same.
     fn unsettle(&mut self, why: Unsettled) -> Duration {
-        let pause = self.unsettled.filter(|(was, _)| *was == why).map_or(RESET_RETRY.0, |(_, pause)| (pause * 2).min(RESET_RETRY.1));
+        let (first, longest) = self.pause();
+        let pause = self.unsettled.filter(|(was, _)| *was == why).map_or(first, |(_, pause)| (pause * 2).min(longest));
         self.unsettled = Some((why, pause));
         pause
     }
 
-    /// `muted` written to each of the pair that needs it, the pair as it
-    /// was `read`: whether the sound server took every write. With the
+    /// `muted` written to each device that needs it, of those as they were
+    /// `read`: whether the sound server took every write. With the
     /// decision `turned`, a device with a guard is written again whatever
     /// was read of it, and is in doubt. Otherwise a guard whose pause is
     /// over is written again, and a device with no guard is written when it
-    /// reads otherwise.
-    fn write(&mut self, read: [(&str, bool); 2], muted: bool, turned: bool, before: Instant, now: &mut dyn FnMut() -> Instant, write: &mut dyn FnMut(&str, bool) -> bool) -> bool {
+    /// reads otherwise. Of two mutes the microphone's comes first.
+    fn write(&mut self, read: &[(&str, bool)], muted: bool, turned: bool, before: Instant, now: &mut dyn FnMut() -> Instant, write: &mut dyn FnMut(&str, bool) -> bool) -> bool {
         let mut all = true;
+        // (To quit there is less time for a mute's next try, and as long as
+        // ever for an unmute to show.)
+        let (first, longest) = if muted { self.pause() } else { RESET_RETRY };
+        let mut read = read.to_vec();
+        read.sort_by_key(|(name, _)| (*name == NODE) == muted);
         for (name, listed) in read {
             let guard = self.guards.get(name).copied();
             match guard {
@@ -621,8 +999,16 @@ impl Mutes {
             // (Written again and not taken, or after a write that was
             // taken and did not show: twice the pause.)
             let again = guard.filter(|guard| !turned && (guard.taken || !taken));
-            let pause = again.map_or(RESET_RETRY.0, |guard| (guard.pause * 2).min(RESET_RETRY.1));
-            self.guards.insert(name.to_owned(), Guard { wanted: muted, taken, doubt: guard.is_some_and(|guard| turned || guard.doubt), until: now() + pause, pause });
+            let pause = again.map_or(first, |guard| (guard.pause * 2).min(longest));
+            let at = now();
+            let doubt = match guard {
+                Some(guard) if turned || (guard.doubt.is_some() && !guard.taken) => Some(at + RESET_RETRY.0),
+                guard => guard.and_then(|guard| guard.doubt),
+            };
+            // (Read again no later than a doubt is over: to quit, there may
+            // be no time for another pause.)
+            let until = doubt.filter(|over| taken && *over > at).map_or(at + pause, |over| over.min(at + pause));
+            self.guards.insert(name.to_owned(), Guard { wanted: muted, taken, doubt, until, pause });
         }
         all
     }
@@ -634,13 +1020,28 @@ impl Mutes {
         (self.followed, self.read, self.asked, self.again, self.unsettled) = (None, None, None, None, None);
     }
 
+    /// No microphone is left. One that comes back has its mutes to settle,
+    /// and an unmute whose pause is not over ([`Mutes::pass`]).
+    fn unplugged(&mut self) {
+        self.stopped();
+        self.away = true;
+    }
+
     /// When the service wakes itself to read the mutes again, and only
     /// while [`Mutes::pass`] would read: with a device list that has the
-    /// source and the microphone. Otherwise the time waits, and one already
-    /// past would wake the service without end.
-    fn wake_at(&self, hint: Option<&Devices>, microphone: Option<&str>) -> Option<Instant> {
-        muted(hint?, microphone?)?;
-        self.again
+    /// source and the microphone, or the microphone alone with a write that
+    /// is not settled, and with any or none for a service that is to leave.
+    /// Otherwise the time waits, and one already past would wake the service
+    /// without end.
+    fn wake_at(&self, hint: Option<&Devices>, source: bool, microphone: Option<&str>) -> Option<Instant> {
+        let microphone = microphone?;
+        if source && (self.leaving.is_some() || hint.is_some_and(|d| muted(d, microphone).is_some())) {
+            return self.again;
+        }
+        if !hint.map_or(self.quitting, |d| listed(d, microphone).is_some()) {
+            return None;
+        }
+        self.guards.get(microphone).map(|guard| guard.until)
     }
 }
 
@@ -693,50 +1094,132 @@ fn give_back(engine: Option<RunningEngine>, default_in: &Option<String>, microph
 
 /// SIGTERM and SIGINT: leave tidily (the microphone given back). SIGURG,
 /// after an upgrade (olo-session sends it to the programs it replaced):
-/// start again as the new version.
-fn on_signals(tx: mpsc::Sender<Event>) {
-    static FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-    extern "C" fn on_signal(sig: libc::c_int) {
-        let fd = FD.load(std::sync::atomic::Ordering::Relaxed);
-        if fd >= 0 {
-            let b = sig as u8;
-            // SAFETY: write(2) is async-signal-safe.
-            unsafe { libc::write(fd, [b].as_ptr().cast(), 1) };
-        }
+/// start again as the new version. Both are the service's loop to do, once
+/// its microphone is settled. One that waits for a sound server that does
+/// not answer is ended here, before olo-session does.
+///
+/// None of them has a handler, which could hold a stop in a thread that an
+/// exec ends. They are blocked in every thread: the kernel holds one until
+/// the thread here reads it, under a lock the exec takes too.
+mod signals {
+    use std::io::Read as _;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    use super::{ENDED_AFTER, Event, mpsc};
+
+    /// Whether a stop was read. Signals are read, and the new version
+    /// started, only with this held.
+    static STOP: Mutex<bool> = Mutex::new(false);
+
+    fn stop() -> MutexGuard<'static, bool> {
+        STOP.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    let mut fds = [0; 2];
-    // SAFETY: a pipe and signal handlers that only write to it.
-    unsafe {
-        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
-            return;
-        }
-        FD.store(fds[1], std::sync::atomic::Ordering::Relaxed);
-        for sig in [libc::SIGURG, libc::SIGTERM, libc::SIGINT] {
-            libc::signal(sig, on_signal as *const () as libc::sighandler_t);
-        }
-    }
-    let read = fds[0];
-    std::thread::Builder::new()
-        .name("signals".into())
-        .spawn(move || {
-            loop {
-                let mut b = [0u8; 1];
-                // SAFETY: reading one byte into our buffer.
-                if unsafe { libc::read(read, b.as_mut_ptr().cast(), 1) } != 1 {
-                    return;
-                }
-                if b[0] as i32 != libc::SIGURG {
-                    let _ = tx.send(Event::Quit);
-                    continue;
-                }
-                let exe = std::fs::read_link("/proc/self/exe").unwrap_or_default();
-                let Some(path) = exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) else { continue };
-                tracing::info!("voice: upgraded: starting again as the new version");
-                let e = olo_kit_base::exec_self(std::process::Command::new(path).args(std::env::args_os().skip(1)));
-                tracing::warn!("voice: couldn't start the new version: {e}");
+
+    fn ours() -> libc::sigset_t {
+        // SAFETY: the set is emptied before anything is added to it.
+        unsafe {
+            let mut set = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGURG] {
+                libc::sigaddset(&mut set, sig);
             }
-        })
-        .expect("thread");
+            set
+        }
+    }
+
+    /// What the calling thread blocks, and those it starts from now on.
+    /// Comes back with what it was.
+    fn mask(how: libc::c_int, set: &libc::sigset_t) -> libc::sigset_t {
+        let mut before = ours();
+        // SAFETY: two whole sets.
+        unsafe { libc::pthread_sigmask(how, set, &mut before) };
+        before
+    }
+
+    /// A stop that was `read`, or that waits to be.
+    fn asked(read: bool) -> bool {
+        // SAFETY: sigpending fills the set, which is empty if it cannot.
+        let pending = unsafe {
+            let mut set = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigpending(&mut set);
+            set
+        };
+        // SAFETY: a whole set.
+        read || [libc::SIGTERM, libc::SIGINT].iter().any(|sig| unsafe { libc::sigismember(&pending, *sig) } == 1)
+    }
+
+    /// Whether the service was asked to stop.
+    pub fn stop_asked() -> bool {
+        asked(*stop())
+    }
+
+    /// `exec`, which comes back only if it failed, unless the service was
+    /// asked to stop. The new version starts with no signal blocked. A stop
+    /// asked for from here on ends the process, whichever version it is.
+    pub fn unless_stopped<T>(exec: impl FnOnce() -> T) -> Option<T> {
+        let stop = stop();
+        if asked(*stop) {
+            return None;
+        }
+        let before = mask(libc::SIG_UNBLOCK, &ours());
+        let failed = exec();
+        mask(libc::SIG_SETMASK, &before);
+        Some(failed)
+    }
+
+    /// Before any other thread is started.
+    pub fn watch(tx: mpsc::Sender<Event>) {
+        mask(libc::SIG_BLOCK, &ours());
+        // SAFETY: a whole set. The descriptor is new, and this file's own.
+        let mut signals = unsafe {
+            let fd = libc::signalfd(-1, &ours(), libc::SFD_CLOEXEC | libc::SFD_NONBLOCK);
+            if fd < 0 {
+                tracing::warn!("voice: can't wait for signals: {}", std::io::Error::last_os_error());
+                mask(libc::SIG_UNBLOCK, &ours());
+                return;
+            }
+            std::fs::File::from_raw_fd(fd)
+        };
+        std::thread::Builder::new()
+            .name("signals".into())
+            .spawn(move || {
+                loop {
+                    let mut ready = libc::pollfd { fd: signals.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                    // SAFETY: one descriptor, which is open.
+                    unsafe { libc::poll(&mut ready, 1, -1) };
+                    let mut upgraded = false;
+                    let stopped = {
+                        let mut stop = stop();
+                        // (All there are: a stop beside an upgrade too.)
+                        let mut info = [0u8; size_of::<libc::signalfd_siginfo>()];
+                        while signals.read_exact(&mut info).is_ok() {
+                            // (It begins with the signal's number.)
+                            let urgent = info.starts_with(&libc::SIGURG.to_ne_bytes());
+                            upgraded |= urgent;
+                            *stop |= !urgent;
+                        }
+                        *stop
+                    };
+                    if stopped {
+                        let _ = tx.send(Event::Quit);
+                        std::thread::sleep(ENDED_AFTER);
+                        // (No word of it in the log: whoever reads that may
+                        // not answer either.)
+                        // SAFETY: ends the process. (Not `exit`, which would
+                        // run PipeWire's own end while its thread waits.)
+                        unsafe { libc::_exit(0) };
+                    }
+                    // (A path that is not UTF-8 could not be started again:
+                    // olo-session ends the old version later.)
+                    if upgraded && std::fs::read_link("/proc/self/exe").is_ok_and(|exe| exe.to_str().is_some_and(|exe| exe.ends_with(" (deleted)"))) {
+                        let _ = tx.send(Event::Upgrade);
+                    }
+                }
+            })
+            .expect("thread");
+    }
 }
 
 #[cfg(test)]
@@ -773,8 +1256,13 @@ mod tests {
     /// The same with any lists, or none. Also whether the pass said that
     /// the source was just made.
     fn given(mutes: &mut Mutes, microphone: &str, hint: Option<&Devices>, read: Option<Devices>, at: Instant, taken: bool) -> (bool, Vec<(String, bool)>) {
+        with(mutes, true, microphone, hint, read, at, taken)
+    }
+
+    /// The same with the service's `source` running or not.
+    fn with(mutes: &mut Mutes, source: bool, microphone: &str, hint: Option<&Devices>, read: Option<Devices>, at: Instant, taken: bool) -> (bool, Vec<(String, bool)>) {
         let mut written = Vec::new();
-        let made = mutes.pass(hint, microphone, &mut || at, &mut || read.clone(), &mut |name, muted| {
+        let made = mutes.pass(hint, source, microphone, &mut || at, &mut || read.clone(), &mut |name, muted| {
             written.push((if name == NODE { "source" } else { name }.to_owned(), muted));
             taken
         });
@@ -788,11 +1276,11 @@ mod tests {
 
     /// A pass that must neither read the devices nor write to one.
     fn rests(mutes: &mut Mutes, hint: &Devices, at: Instant) {
-        mutes.pass(Some(hint), "mic", &mut || at, &mut || panic!("the devices read"), &mut |name, muted| panic!("{name} written {muted}"));
+        mutes.pass(Some(hint), true, "mic", &mut || at, &mut || panic!("the devices read"), &mut |name, muted| panic!("{name} written {muted}"));
     }
 
     fn wakes(mutes: &Mutes, hint: (bool, bool)) -> Option<Instant> {
-        mutes.wake_at(Some(&list(hint.0, hint.1)), Some("mic"))
+        mutes.wake_at(Some(&list(hint.0, hint.1)), true, Some("mic"))
     }
 
     /// Reads for the list `hint` that fail from `t` on, each when the pause
@@ -813,7 +1301,7 @@ mod tests {
     }
 
     fn muted_both() -> Vec<(String, bool)> {
-        vec![("source".to_owned(), true), ("mic".to_owned(), true)]
+        vec![("mic".to_owned(), true), ("source".to_owned(), true)]
     }
 
     const NOTHING: Vec<(String, bool)> = Vec::new();
@@ -985,16 +1473,27 @@ mod tests {
         assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
         assert_eq!(both(&mut m, "mic", (true, false), t, false), wrote("mic", true));
         let mut read = || Some(without("mic", list(true, false)));
-        assert!(!m.pass(Some(&list(true, false)), "headset", &mut || t, &mut read, &mut |name, muted| panic!("{name} written {muted}")));
+        assert!(!m.pass(Some(&list(true, false)), true, "headset", &mut || t, &mut read, &mut |name, muted| panic!("{name} written {muted}")));
         assert_eq!(both(&mut m, "mic", (true, false), t, true), wrote("mic", true));
-        // Gone for longer than its pause, it is a microphone like any
-        // other when it comes back: its own mute is the source's.
+        // Unplugged for longer than its pause, it still has its mute to be
+        // written when it is back, by a service started again too.
+        for started_again in [false, true] {
+            let (t, mut m) = (Instant::now(), Mutes::default());
+            assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
+            assert_eq!(both(&mut m, "mic", (true, false), t, false), wrote("mic", true));
+            assert_eq!(given(&mut m, "headset", Some(&list(true, false)), Some(without("mic", list(true, false))), t + PAUSE, true).1, NOTHING);
+            if started_again {
+                m = Mutes::after(&m.names(), t + PAUSE);
+            }
+            assert_eq!(both(&mut m, "mic", (false, false), t + PAUSE, true), muted_both(), "started again: {started_again}");
+        }
+        // An unmute ends there: its own mute is the source's.
         let (t, mut m) = (Instant::now(), Mutes::default());
-        assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
-        assert_eq!(both(&mut m, "mic", (true, false), t, false), wrote("mic", true));
-        let mut read = || Some(without("mic", list(true, false)));
-        assert!(!m.pass(Some(&list(true, false)), "headset", &mut || t + PAUSE, &mut read, &mut |name, muted| panic!("{name} written {muted}")));
-        assert_eq!(both(&mut m, "mic", (true, false), t + PAUSE, true), wrote("source", false));
+        assert_eq!(both(&mut m, "mic", (true, true), t, true), NOTHING);
+        assert_eq!(both(&mut m, "mic", (false, true), t, true), wrote("mic", false));
+        assert!(m.names().is_empty(), "an unmute kept for the next service");
+        assert_eq!(given(&mut m, "airpods", Some(&list(false, true)), Some(without("mic", list(false, true))), t + PAUSE, true).1, NOTHING);
+        assert_eq!(both(&mut m, "mic", (false, true), t + PAUSE, true), wrote("source", true));
     }
 
     /// What was decided for a microphone outlived the choice of another
@@ -1050,9 +1549,9 @@ mod tests {
 
         // A slow read, begun before that time and back after it, was too
         // early for the mute: the next is due at once. Failing too, that one
-        // has its pause.
+        // has its pause. One with the microphone alone has its mute written.
         let changed = list(false, false);
-        for (case, read) in [("it failed", None), ("it lacked the source", Some(without(NODE, changed.clone())))] {
+        for (case, read, written, pause) in [("it failed", None, NOTHING, PAUSE * 2), ("it lacked the source", Some(without(NODE, changed.clone())), wrote("mic", true), PAUSE)] {
             let (t, mut m) = (Instant::now(), Mutes::default());
             assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
             assert_eq!(both(&mut m, "mic", (true, false), t, false), wrote("mic", true));
@@ -1061,10 +1560,10 @@ mod tests {
                 clock.set(t + Duration::from_millis(2100));
                 read.clone()
             };
-            m.pass(Some(&changed), "mic", &mut || clock.get(), &mut slow, &mut |name, muted| panic!("{name} written {muted}"));
+            m.pass(Some(&changed), true, "mic", &mut || clock.get(), &mut slow, &mut |name, muted| panic!("{name} written {muted}"));
             assert_eq!(wakes(&m, (false, false)), Some(t + PAUSE), "{case}");
-            assert_eq!(given(&mut m, "mic", Some(&changed), read.clone(), clock.get(), true), (false, NOTHING));
-            assert_eq!(wakes(&m, (false, false)), Some(clock.get() + PAUSE * 2), "{case}");
+            assert_eq!(given(&mut m, "mic", Some(&changed), read.clone(), clock.get(), true), (false, written));
+            assert_eq!(wakes(&m, (false, false)), Some(clock.get() + pause), "{case}");
         }
     }
 
@@ -1080,7 +1579,7 @@ mod tests {
             let end = failing(&mut m, (true, false), t);
             // (Meanwhile nothing is read, and nothing wakes the service.)
             assert_eq!(given(&mut m, "mic", gap.as_ref(), Some(list(true, false)), end - PAUSE * 2, true), (false, NOTHING), "{case}");
-            assert_eq!(m.wake_at(gap.as_ref(), Some("mic")), None, "{case}");
+            assert_eq!(m.wake_at(gap.as_ref(), true, Some("mic")), None, "{case}");
             assert_eq!(both(&mut m, "mic", (true, false), end - PAUSE, true), wrote("mic", true), "{case}");
         }
     }
@@ -1123,6 +1622,270 @@ mod tests {
         assert_eq!(both(&mut m, "mic", (false, false), t, true), muted_both());
     }
 
+    /// The engine ended by itself, or was turned off, with the microphone's
+    /// mute not taken. Nothing wrote that mute until a source was there
+    /// again, and turned off, never: apps recorded from the microphone.
+    /// Written again after the same pauses, it wakes the service for no
+    /// time already past, and for none once it shows.
+    #[test]
+    fn a_microphones_mute_is_written_again_with_no_source() {
+        let (t, mut m) = (Instant::now(), Mutes::default());
+        assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
+        assert_eq!(both(&mut m, "mic", (true, false), t, false), wrote("mic", true));
+        m.stopped();
+        // (The list can still have the source that went.)
+        for left in [without(NODE, list(true, false)), list(true, false)] {
+            assert_eq!(m.wake_at(Some(&left), false, Some("mic")), Some(t + PAUSE));
+            assert_eq!(with(&mut m, false, "mic", Some(&left), None, t, true).1, NOTHING);
+        }
+        let left = without(NODE, list(true, false));
+        for (after, read, taken, written, wake) in [
+            (1, Some(false), false, wrote("mic", true), Some(3)),
+            // A read that fails.
+            (3, None, true, NOTHING, Some(7)),
+            (7, Some(false), true, wrote("mic", true), Some(8)),
+            (8, Some(true), true, NOTHING, None),
+        ] {
+            let read = read.map(|mic| without(NODE, list(true, mic)));
+            assert_eq!(with(&mut m, false, "mic", Some(&left), read, t + PAUSE * after, taken).1, written, "after {after} pauses");
+            assert_eq!(m.wake_at(Some(&left), false, Some("mic")), wake.map(|at| t + PAUSE * at), "after {after} pauses");
+        }
+    }
+
+    /// Turned off, quitting or upgraded, the service took its source away
+    /// with the microphone's mute not written yet, not taken or not even
+    /// read, and apps recorded from the microphone. It leaves after a read
+    /// begun since it was asked to, with no write to the microphone left
+    /// unsettled. A microphone that is unplugged holds nothing up.
+    #[test]
+    fn the_source_goes_once_its_microphone_is_settled() {
+        let (still, muted) = (list(false, false), list(true, false));
+        let lacks = |name: &str| Some(without(name, muted.clone()));
+        // The source was muted right before, which the watcher's list does
+        // not have yet. What the read gave, the write of the microphone's
+        // mute taken or not, and whether the service can leave.
+        for (case, read, taken, leaves) in [
+            ("nothing to settle", Some(still.clone()), true, true),
+            ("its mute just written", Some(muted.clone()), true, false),
+            ("its mute not taken", Some(muted.clone()), false, false),
+            ("the read failed", None, true, false),
+            ("the read lacked the source", lacks(NODE), true, false),
+            ("the read lacked the microphone", lacks("mic"), true, true),
+        ] {
+            let (t, mut m) = (Instant::now(), Mutes::default());
+            assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
+            m.leave(true, t);
+            assert!(!m.settled(Some(&still), true, Some("mic")), "{case}: before a read");
+            given(&mut m, "mic", Some(&still), read, t, taken);
+            assert_eq!(m.settled(Some(&still), true, Some("mic")), leaves, "{case}");
+            if !leaves {
+                // Read again, written if need be, and read back.
+                both(&mut m, "mic", (true, false), t + PAUSE, true);
+                both(&mut m, "mic", (true, true), t + PAUSE, true);
+                assert!(m.settled(Some(&list(true, true)), true, Some("mic")), "{case}: then settled");
+            }
+        }
+
+        // With no device list it reads all the same, also when the source
+        // is not among the devices yet.
+        let (t, mut m) = (Instant::now(), Mutes::default());
+        assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
+        m.leave(true, t);
+        for (after, read, written, leaves) in [(0, lacks(NODE), NOTHING, false), (1, Some(muted.clone()), wrote("mic", true), false), (2, Some(list(true, true)), NOTHING, true)] {
+            assert!(!m.settled(None, true, Some("mic")), "after {after} pauses, before the read");
+            assert_eq!(m.wake_at(None, true, Some("mic")), Some(t + PAUSE * after));
+            assert_eq!(given(&mut m, "mic", None, read, t + PAUSE * after, true).1, written);
+            assert_eq!(m.settled(None, true, Some("mic")), leaves, "after {after} pauses");
+        }
+
+        // When that read fails too, the sound server is away: only a write
+        // to the microphone holds the service up, and it is made again.
+        for taken in [None, Some(false)] {
+            let (t, mut m) = (Instant::now(), Mutes::default());
+            assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
+            if let Some(taken) = taken {
+                assert_eq!(both(&mut m, "mic", (true, false), t, taken), wrote("mic", true));
+            }
+            m.leave(true, t);
+            assert!(!m.settled(None, true, Some("mic")), "before a read");
+            assert_eq!(given(&mut m, "mic", None, None, t, true).1, NOTHING);
+            assert_eq!(m.settled(None, true, Some("mic")), taken.is_none());
+            assert!(!m.settled(Some(&still), true, Some("mic")), "the list back, and nothing read");
+            assert_eq!(m.wake_at(None, true, Some("mic")), Some(t + PAUSE));
+            assert_eq!(given(&mut m, "mic", None, Some(muted.clone()), t + PAUSE, false).1, wrote("mic", true));
+            // Unplugged, it holds nothing up, and its mute is kept.
+            given(&mut m, "mic", Some(&muted), lacks("mic"), t + PAUSE * 8, true);
+            assert!(m.settled(Some(&muted), true, Some("mic")));
+            assert!(m.names().contains("mic"));
+        }
+    }
+
+    /// Asked to quit, the service has 2.5 seconds: a mute that was to wait
+    /// 2 to 32 seconds is written at once, and again every half second.
+    #[test]
+    fn a_service_that_quits_writes_its_mute_at_once() {
+        let (t, mut m) = (Instant::now(), Mutes::default());
+        assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
+        assert_eq!(both(&mut m, "mic", (true, false), t, false), wrote("mic", true));
+        m.quit(t);
+        for i in 0..4 {
+            let at = t + QUIT_RETRY * i;
+            assert_eq!(both(&mut m, "mic", (true, false), at, false), wrote("mic", true));
+            assert_eq!(wakes(&m, (true, false)), Some(at + QUIT_RETRY));
+            assert!(!m.settled(Some(&list(true, false)), true, Some("mic")));
+        }
+    }
+
+    /// A person unmuted the source and muted it again right before the
+    /// service was asked to quit, or right after. Half a second later the
+    /// microphone still read as muted, which counted as settled. The service
+    /// left, and then its first unmute showed, on the microphone alone.
+    #[test]
+    fn a_service_that_quits_waits_for_an_unmute_still_to_show() {
+        for quits_first in [false, true] {
+            let (t, mut m) = (Instant::now(), Mutes::default());
+            assert_eq!(both(&mut m, "mic", (true, true), t, true), NOTHING);
+            if quits_first {
+                m.quit(t);
+            }
+            assert_eq!(both(&mut m, "mic", (false, true), t, true), wrote("mic", false));
+            assert_eq!(both(&mut m, "mic", (true, true), t, true), wrote("mic", true));
+            if !quits_first {
+                m.quit(t);
+            }
+            assert_eq!(both(&mut m, "mic", (true, true), t, true), NOTHING);
+            // Woken by itself each time. The unmute shows at the second.
+            let mut woken = Vec::new();
+            while !m.settled(Some(&list(true, true)), true, Some("mic")) {
+                let at = wakes(&m, (true, true)).unwrap();
+                woken.push(at - t);
+                both(&mut m, "mic", (true, woken.len() != 2), at, true);
+            }
+            assert_eq!(woken, [1, 2, 3, 4].map(|i| QUIT_RETRY * i), "quits first: {quits_first}");
+        }
+    }
+
+    /// A person's unmute that took more than half a second to show, made
+    /// while the service was quitting, was taken for lost: both were muted.
+    #[test]
+    fn an_unmute_made_while_the_service_quits_has_its_time_to_show() {
+        let (t, mut m) = (Instant::now(), Mutes::default());
+        assert_eq!(both(&mut m, "mic", (true, true), t, true), NOTHING);
+        m.quit(t);
+        assert_eq!(both(&mut m, "mic", (false, true), t, true), wrote("mic", false));
+        let at = t + QUIT_RETRY;
+        assert_eq!(both(&mut m, "mic", (false, true), at, true), NOTHING);
+        assert_eq!(wakes(&m, (false, true)), Some(t + PAUSE));
+        assert!(!m.settled(Some(&list(false, true)), true, Some("mic")));
+        assert_eq!(both(&mut m, "mic", (false, false), at + QUIT_RETRY / 2, true), NOTHING);
+        assert!(m.settled(Some(&list(false, false)), true, Some("mic")));
+    }
+
+    /// The sound server had the microphone and not the source, which the
+    /// engine said was there. A service that was to leave read that again
+    /// and again, and never wrote the microphone's mute.
+    #[test]
+    fn a_microphones_mute_is_written_again_while_the_source_is_not_read() {
+        let secs = Duration::from_secs_f32;
+        for (quits, expected) in [
+            (true, [(secs(0.0), wrote("mic", true)), (secs(0.5), wrote("mic", true)), (secs(1.0), wrote("mic", true))]),
+            (false, [(secs(0.0), NOTHING), (secs(2.0), wrote("mic", true)), (secs(6.0), wrote("mic", true))]),
+        ] {
+            let (t, mut m) = (Instant::now(), Mutes::default());
+            assert_eq!(both(&mut m, "mic", (false, false), t, true), NOTHING);
+            assert_eq!(both(&mut m, "mic", (true, false), t, false), wrote("mic", true));
+            if quits {
+                m.quit(t);
+            } else {
+                m.leave(true, t);
+            }
+            // The service wakes itself each time. The third write is taken.
+            let written = [false, false, true].map(|taken| {
+                let at = m.wake_at(None, true, Some("mic")).unwrap();
+                let written = given(&mut m, "mic", None, Some(without(NODE, list(true, false))), at, taken).1;
+                assert!(!m.settled(None, true, Some("mic")));
+                (at - t, written)
+            });
+            assert_eq!(written, expected, "quits: {quits}");
+            let at = m.wake_at(None, true, Some("mic")).unwrap();
+            assert_eq!(given(&mut m, "mic", None, Some(list(true, true)), at, true).1, NOTHING);
+            assert!(m.settled(None, true, Some("mic")));
+        }
+    }
+
+    /// The last service's unmute of the microphone had not shown when it
+    /// muted it again and ended. The next one wrote the mute, read it once
+    /// and was sure of it, and when the unmute showed, took it for
+    /// someone's: both were open.
+    #[test]
+    fn a_mute_of_the_last_service_is_in_doubt() {
+        let t = Instant::now();
+        let mut m = Mutes::after(&["mic".to_owned()].into(), t);
+        // Before its source is there.
+        let alone = without(NODE, list(false, false));
+        assert_eq!(with(&mut m, false, "mic", Some(&alone), Some(alone.clone()), t, true).1, wrote("mic", true));
+        let made = t + PAUSE / 4;
+        assert_eq!(both(&mut m, "mic", (false, true), made, true), muted_both());
+        assert_eq!(both(&mut m, "mic", (true, true), t + PAUSE / 2, true), NOTHING);
+        // The unmute shows.
+        assert_eq!(both(&mut m, "mic", (true, false), t + PAUSE * 3 / 4, true), NOTHING);
+        assert!(m.names().contains("mic"));
+        assert_eq!(wakes(&m, (true, false)), Some(made + PAUSE));
+        assert_eq!(both(&mut m, "mic", (true, false), made + PAUSE, true), wrote("mic", true));
+    }
+
+    /// The names the last service left could be read at last, after reads
+    /// of the devices had failed until the pause was the longest. The mute
+    /// of the microphone in use waited for that pause to end, and the person
+    /// was heard for up to 32 seconds more. Another microphone's leaves the
+    /// pause as it is, and a read that fails now has its own.
+    #[test]
+    fn a_name_read_late_does_not_wait_for_the_next_read() {
+        let names = |name: &str| BTreeSet::from([name.to_owned()]);
+        for fails in [false, true] {
+            let (t, mut m) = (Instant::now(), Mutes::default());
+            let end = failing(&mut m, (false, false), t);
+            let at = end - PAUSE * 8;
+            m.join(&names("unplugged"), Some("mic"), at);
+            rests(&mut m, &list(false, false), at);
+            assert_eq!(wakes(&m, (false, false)), Some(end));
+            m.join(&names("mic"), Some("mic"), at);
+            if !fails {
+                assert_eq!(both(&mut m, "mic", (false, false), at, true), muted_both());
+                continue;
+            }
+            assert_eq!(pass(&mut m, "mic", (false, false), None, at, true), NOTHING);
+            assert_eq!(wakes(&m, (false, false)), Some(at + RESET_RETRY.1));
+            // (Known by now.)
+            m.join(&names("mic"), Some("mic"), at + PAUSE);
+            rests(&mut m, &list(false, false), at + PAUSE);
+        }
+    }
+
+    /// The last microphone was unplugged right after its unmute was written,
+    /// and that was forgotten at once. Back before the unmute showed, it was
+    /// taken for muted, and the unmute then for someone's: the source was
+    /// opened. Away for longer than the pause, it is a microphone like any
+    /// other.
+    #[test]
+    fn an_unmute_is_not_forgotten_with_the_last_microphone() {
+        let unplugged = |t| {
+            let mut m = Mutes::default();
+            assert_eq!(both(&mut m, "mic", (true, true), t, true), NOTHING);
+            assert_eq!(both(&mut m, "mic", (false, true), t, true), wrote("mic", false));
+            m.unplugged();
+            m
+        };
+        let t = Instant::now();
+        let (mut m, back) = (unplugged(t), t + PAUSE / 2);
+        assert_eq!(both(&mut m, "mic", (false, true), back, true), muted_both());
+        assert_eq!(both(&mut m, "mic", (true, false), back, true), NOTHING);
+        assert_eq!(both(&mut m, "mic", (true, true), back + PAUSE, true), NOTHING);
+        assert_eq!(wakes(&m, (true, true)), None);
+
+        assert_eq!(both(&mut unplugged(t), "mic", (false, true), t + PAUSE, true), wrote("source", true));
+    }
+
     /// A pause counts from a write's return, and is over only for a read
     /// begun after its end. A sound server that took 2.5 seconds over the
     /// unmute left none of it, and a read begun before the end and answered
@@ -1135,7 +1898,7 @@ mod tests {
         let clock = std::cell::Cell::new(t);
         let slow = Duration::from_millis(2500);
         let mut written = NOTHING;
-        m.pass(Some(&list(true, false)), "mic", &mut || clock.get(), &mut || Some(list(true, false)), &mut |name, muted| {
+        m.pass(Some(&list(true, false)), true, "mic", &mut || clock.get(), &mut || Some(list(true, false)), &mut |name, muted| {
             written.push((name.to_owned(), muted));
             clock.set(clock.get() + slow);
             true
@@ -1150,7 +1913,7 @@ mod tests {
             clock.set(clock.get() + slow);
             Some(list(true, false))
         };
-        m.pass(Some(&list(true, true)), "mic", &mut || clock.get(), &mut read, &mut |name, muted| panic!("{name} written {muted}"));
+        m.pass(Some(&list(true, true)), true, "mic", &mut || clock.get(), &mut read, &mut |name, muted| panic!("{name} written {muted}"));
         assert_eq!(both(&mut m, "mic", (true, false), clock.get(), true), muted_both());
     }
 
@@ -1224,11 +1987,11 @@ mod tests {
         let (t, mut m) = (Instant::now(), Mutes::default());
         assert_eq!(both(&mut m, "mic", (false, true), t, false), wrote("source", true));
         let all = list(false, true);
-        assert_eq!(m.wake_at(Some(&all), Some("mic")), Some(t + PAUSE));
-        assert_eq!(m.wake_at(None, Some("mic")), None);
-        assert_eq!(m.wake_at(Some(&all), None), None);
-        assert_eq!(m.wake_at(Some(&without(NODE, all.clone())), Some("mic")), None);
-        assert_eq!(m.wake_at(Some(&without("mic", all.clone())), Some("mic")), None);
+        assert_eq!(m.wake_at(Some(&all), true, Some("mic")), Some(t + PAUSE));
+        assert_eq!(m.wake_at(None, true, Some("mic")), None);
+        assert_eq!(m.wake_at(Some(&all), true, None), None);
+        assert_eq!(m.wake_at(Some(&without(NODE, all.clone())), true, Some("mic")), None);
+        assert_eq!(m.wake_at(Some(&without("mic", all.clone())), true, Some("mic")), None);
         rests(&mut m, &without(NODE, all), t + PAUSE);
     }
 }

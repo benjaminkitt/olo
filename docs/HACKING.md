@@ -25996,8 +25996,9 @@ one are always told apart:
   one it listens to, and it is the default again. Device lists
   (`olo_system::audio::devices`, `watch_devices`) leave its source out
   and show that microphone as the default; `devices_raw` has both.
-  Turned off, stopped or quitting, the microphone is the default itself
-  again; if it crashes, WirePlumber falls back to the microphone.
+  Turned off or quitting, the microphone is the default itself again,
+  once its own mute is settled (below); if the service crashes,
+  WirePlumber falls back to the microphone.
 - **Its mute is the microphone's** (`main.rs`, `Mutes`), both ways:
   muted on the source (an app, the microphone key), the microphone is
   too; on the microphone (Olo's controls, which show the microphone in
@@ -26024,28 +26025,86 @@ one are always told apart:
     read.
   - A mute not read back is written again after 2 seconds, then 4, up
     to 32 (`RESET_RETRY`), the service waking itself for it
-    (`Mutes::wake_at`). That time is kept while the device list, the
-    source or the microphone is away, and the service does not wake
-    for it then.
+    (`Mutes::wake_at`). That time is kept while the device list or the
+    microphone is away, and the service does not wake for it then,
+    unless it is to leave (below).
   - An unmute is written once, in the pass that decides it, and by no
     timer: a write that failed may have reached the device all the
     same, so a second unmute can undo a mute made since. In doubt the
     microphone stays muted. When an unmute's write fails, both are
     muted in the same pass. When no read begun 2 seconds after the
     write's return shows the unmute, both are muted then, and the
-    person unmutes again.
+    person unmutes again. A quit does not shorten those 2 seconds.
   - The decision can turn while a write for the last one is unsettled
     (the microphone unmuted and muted again at once). A read may then
     show the device as now decided and, a moment later, as that late
     write left it. Such a device is in doubt (`Guard::doubt`): it is
     written again with the new decision, and it is confirmed only by a
-    read begun after its pause.
+    read begun 2 seconds after that write's return, also when the
+    service is to quit. A mute the last service left unsettled (below)
+    is in doubt too: what that one wrote before can still show.
+  - Of two mutes the microphone's is written first, so that its name is
+    kept (below) before a call the sound server may not answer.
   - Guards are kept by the device's name, through a change of
     microphone and an engine that stops. A microphone taken up again
     while a write to it is unsettled is not trusted: both are muted. A
-    microphone that is away keeps its guard through the pause. A
-    microphone left behind with a mute the server did not take stays
-    as it is until it is taken up again.
+    microphone that is away keeps the guard of a mute until it is back,
+    and that of an unmute through the pause. A microphone left behind
+    with a mute the server did not take stays as it is until it is
+    taken up again.
+  - The source goes only once its microphone is settled. While the
+    sound server has not taken the microphone's mute, the source alone
+    is muted, and when the source goes, apps go on from the microphone
+    and hear the person. (WirePlumber moves them there by itself, so
+    leaving the default alone would not help.) Turned off, asked to
+    quit (SIGTERM) or to start again as the new version (SIGURG), the
+    service reads the devices once more, for a mute no list has shown
+    yet, and keeps its source until no write to the microphone is
+    unsettled (`Mutes::settled`). With nothing unsettled that is one
+    read. It is made with no device list too (the watcher makes its
+    connection again only after 3 seconds). It does not wait for a
+    microphone the read lacks, nor for a sound server that does not
+    answer it while there is no list, unless a write is unsettled.
+    Turned on again meanwhile, it goes on as it was.
+  - Turned off, it waits as long as the microphone's mute takes. So
+    does an upgrade, which tells olo-session with
+    `restore::mark_waiting`. To quit it waits 2.5 seconds at most
+    (`QUIT_WITHIN`; olo-session gives its programs 3), writing the mute
+    every half second. A service whose loop waits for a sound server
+    that does not answer is ended by its signal thread a quarter of a
+    second later (`ENDED_AFTER`), with no word of it in the log, whose
+    reader may not answer either. The microphone is then left not muted
+    until the service starts again. A quit asked for during an upgrade
+    comes first.
+  - The signals have no handler. One held up in a thread while the
+    service became its new version would lose the quit it was for. They
+    are blocked in every thread and read from a signalfd, under a lock
+    the exec takes too (`signals`). Right before the exec they are
+    unblocked: a quit from then on ends the process, old or new.
+  - With no source (its engine ended by itself, or voice processing is
+    off), and when a read lacks it, the service still writes the
+    microphone's unsettled mute, after the same pauses, until a read
+    shows it.
+  - `olo-voice-mutes.json`, beside the state, keeps the names of the
+    microphones whose mute is not settled for the service that starts
+    next, which mutes them (`Names`). A name is added before its mute
+    is written, and the file is removed with the last one. An unmute is
+    never kept there. The file is in the session's runtime folder: it
+    outlasts a restart, a crash and an upgrade, not a logout or a
+    reboot. An upgrade also hands the names to the new version itself
+    (`OLO_VOICE_UNSETTLED_MUTES`), for a file that could not be written.
+    They go before the file's, which is then not read: the service
+    writes it, or removes it, whatever is in it, before it asks the
+    sound server for anything.
+  - With nothing handed on, a file that cannot be read is left as it is,
+    and read again at the start of each pass (`Names::unread`). Until
+    then the service's own names are in memory alone, and are lost if it
+    quits or crashes. An upgrade hands them on, and that the file was
+    not read. Once it can be read, the microphones in it are muted as at
+    a start. The one in use is muted at once, also while the service
+    waits to read the devices again after reads that failed. One the
+    service has decided for since is not muted: the person has seen how
+    it was and could change it.
   - What was decided for a microphone ends when another is chosen,
     before the service has read the new one. The first is followed anew
     when it is taken up again: its own mute is the source's, whatever
@@ -26288,8 +26347,9 @@ one are always told apart:
   and restarts it if it exits; an upgrade installs the new `olo-voice`
   and sends SIGURG, on which it starts again as the new version (the
   source comes back, the default stays); SIGTERM gives the microphone
-  back. The supervisor never lowers it and keeps it in the audio tier
-  (above). Olo Doctor checks its sound is realtime.
+  back. Both wait for the microphone's mute (above). The supervisor
+  never lowers it and keeps it in the audio tier (above). Olo Doctor
+  checks its sound is realtime.
 - **Testing**: in `tools/dev/pw-sandbox`, never the person's sound
   server: `OLO_VOICE_DIR=DIR` keeps its settings and state apart, and
   `pw-cat --playback --target talk speech.wav` talks into the made-up
