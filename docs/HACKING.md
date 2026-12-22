@@ -26050,11 +26050,18 @@ one are always told apart:
 
 - **Which microphone**: whatever becomes the default input that isn't
   its own (Preferences, Deskbar, AirPods' choice, any program) is the
-  one it listens to, and it is the default again. Device lists
+  one it listens to, and it is the default again. It writes that again
+  after 2 seconds, then after pauses that double up to 32, while its
+  device list still names another (`take_default`). It asks the sound
+  server first then: a microphone chosen since that list stays, and the
+  next list has the service listen to it. Once asked to quit, the
+  service no longer makes its source the default or puts the source's
+  volume back: it reads the mute first (below). Device lists
   (`olo_system::audio::devices`, `watch_devices`) leave its source out
   and show that microphone as the default; `devices_raw` has both.
   Turned off or quitting, the microphone is the default itself again,
-  once its own mute is settled (below); if the service crashes,
+  once its own mute is settled (below), unless the sound server names
+  another one by then (`give_back`); if the service crashes,
   WirePlumber falls back to the microphone.
 - **Its mute is the microphone's** (`main.rs`, `Mutes`), both ways:
   muted on the source (an app, the microphone key), the microphone is

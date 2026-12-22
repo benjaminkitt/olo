@@ -131,12 +131,15 @@ struct RunningEngine {
     /// After a reset whose write failed: when it is next tried, and the
     /// pause that led there.
     reset_retry: Option<(Instant, Duration)>,
+    /// The same after a write of the default ([`take_default`]).
+    default_retry: Option<(Instant, Duration)>,
 }
 
-/// The pause before a reset whose write failed is tried again, and before
-/// a mute the service has not read back is written again ([`Mutes`]). It
-/// doubles at each failure, up to the longest. The first is also how long
-/// an unmute has to show, and a write of the service's that was never read
+/// The pause before a reset whose write failed is tried again, before the
+/// source is made the default again ([`take_default`]), and before a mute
+/// the service has not read back is written again ([`Mutes`]). It doubles
+/// at each failure, up to the longest. The first is also how long an
+/// unmute has to show, and a write of the service's that was never read
 /// back to come to show.
 const RESET_RETRY: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(32));
 
@@ -192,7 +195,7 @@ fn service() -> ExitCode {
     let mut next_engine = 0;
     let mut retry_at: Option<Instant> = None;
     let mut state = State { pid: std::process::id(), ..State::default() };
-    // The default input, as the device list last had it or as set here.
+    // The default input, as the device list last had it.
     let mut default_in: Option<String>;
     // Asked to start again as the new version, and whether olo-session was
     // told that this waits; asked to quit, and by when.
@@ -204,12 +207,14 @@ fn service() -> ExitCode {
     let mut speakers: Option<String> = None;
 
     loop {
-        // Until the first of: an engine to start again, a reset or a mute
-        // to write again, the time to quit by, and (while something records)
-        // the figures to say.
+        // Until the first of: an engine to start again, a reset, the
+        // default or a mute to write again, the time to quit by, and (while
+        // something records) the figures to say.
         let reset_at = engine.as_ref().and_then(|e| e.reset_retry).map(|(at, _)| at);
+        let default_at = engine.as_ref().and_then(|e| e.default_retry).map(|(at, _)| at);
         let mute_at = mutes.wake_at(devices.as_ref(), state.running, microphone.as_deref());
-        let wait = [retry_at, reset_at, mute_at, quit_by].into_iter().flatten().map(|t| t.saturating_duration_since(Instant::now())).chain(state.active.then_some(Duration::from_secs(2))).min();
+        let wait =
+            [retry_at, reset_at, default_at, mute_at, quit_by].into_iter().flatten().map(|t| t.saturating_duration_since(Instant::now())).chain(state.active.then_some(Duration::from_secs(2))).min();
         let event = match wait {
             Some(wait) => match rx.recv_timeout(wait) {
                 Ok(event) => Some(event),
@@ -229,6 +234,10 @@ fn service() -> ExitCode {
                         e.reset_retry = None;
                     }
                 }
+                // (Each list says anew what the default is.)
+                if let Some(e) = &mut engine {
+                    e.default_retry = None;
+                }
                 devices = d;
             }
             Some(Event::Settings) => (settings, boosts) = (Settings::load(), Boosts::load()),
@@ -246,10 +255,8 @@ fn service() -> ExitCode {
             Some(Event::Upgrade) => upgrade = true,
             Some(Event::Quit) => stop = true,
         }
-        if (stop || signals::stop_asked()) && quit_by.is_none() {
-            let now = Instant::now();
-            quit_by = Some(now + QUIT_WITHIN);
-            mutes.quit(now);
+        if stop || signals::stop_asked() {
+            quit(&mut quit_by, &mut mutes);
         }
         // Turned off, or to start again or quit: the source goes once its
         // microphone's mute is settled (`Mutes`). No engine is started
@@ -306,7 +313,7 @@ fn service() -> ExitCode {
                         };
                         let _ = tx.send(event);
                     });
-                    engine = Some(RunningEngine { id, engine: started, config: want, last_frames: (0, 0), reset_volume: false, reset_retry: None });
+                    engine = Some(RunningEngine { id, engine: started, config: want, last_frames: (0, 0), reset_volume: false, reset_retry: None, default_retry: None });
                 }
                 Some(e) if e.config != want => {
                     e.engine.reconfigure(want.clone());
@@ -327,7 +334,7 @@ fn service() -> ExitCode {
             }
             audio::set_device_muted(Kind::Input, name, muted).map_err(|e| tracing::warn!("voice: {name}'s mute: {e}")).is_ok()
         };
-        if let Some(RunningEngine { engine, config, reset_volume: reset_pending, reset_retry, .. }) = &mut engine {
+        if let Some(RunningEngine { engine, config, reset_volume: reset_pending, reset_retry, default_retry, .. }) = &mut engine {
             state.running = engine.stats.ready.load(Relaxed);
             // (Asked for, and while something records, the speakers' monitor
             // linked too.)
@@ -337,14 +344,29 @@ fn service() -> ExitCode {
             state.active = engine.stats.active.load(Relaxed);
             *reset_pending = !state.active && (was || *reset_pending);
             let listed = devices.as_ref().filter(|_| state.running);
-            if let Some(d) = listed {
-                // Ours, once it's there, is where recordings come from.
-                if d.inputs.iter().any(|i| i.name == NODE) && default_in.as_deref() != Some(NODE) {
-                    match audio::set_default(Kind::Input, NODE) {
-                        Ok(()) => default_in = Some(NODE.to_owned()),
-                        Err(e) => tracing::warn!("voice: can't make the processed microphone the default: {e}"),
-                    }
+            // Ours, once it's there, is where recordings come from. (Not
+            // for a service asked to quit, which gives the default back: a
+            // call to a slow sound server can take all the time it has, and
+            // a mute it has not read yet would be lost. It can be asked to at
+            // any time, so each of these two sees to that first.)
+            let look = || {
+                if signals::stop_asked() {
+                    return None;
                 }
+                audio::devices_raw().map_err(|e| tracing::warn!("voice: can't read which microphone is the default: {e}")).ok()
+            };
+            let write_default = || {
+                if signals::stop_asked() {
+                    return;
+                }
+                if let Err(e) = audio::set_default(Kind::Input, NODE) {
+                    tracing::warn!("voice: can't make the processed microphone the default: {e}");
+                }
+            };
+            take_default(listed.filter(|_| quit_by.is_none()), default_retry, &mut Instant::now, look, write_default);
+            // (Asked to quit during those calls: the mute is read now.)
+            if signals::stop_asked() {
+                quit(&mut quit_by, &mut mutes);
             }
             // Just made: to 100%, by the reset below. (With no list too,
             // which `Mutes` has to know of.)
@@ -361,17 +383,15 @@ fn service() -> ExitCode {
             // when the list has it. A write that failed is tried again by
             // itself after a pause: the list says nothing more of a source
             // nothing changes, and the reset stayed until the next
-            // recording, which began at the last app's gain.
-            let due = *reset_pending && !engine.stats.active.load(Relaxed);
+            // recording, which began at the last app's gain. No reset once
+            // asked to quit: the source goes, and its mute needs the time.
+            let due = *reset_pending && !engine.stats.active.load(Relaxed) && !signals::stop_asked();
             match listed.filter(|d| due && d.inputs.iter().any(|i| i.name == NODE)) {
                 Some(d) if reset_retry.is_none_or(|(at, _)| Instant::now() >= at) => match reset_volume(d, || engine.stats.active.load(Relaxed)) {
                     Reset::Written => (*reset_pending, *reset_retry) = (false, None),
                     // (The next pass sees the recording, which ends the reset.)
                     Reset::Recording => *reset_retry = None,
-                    Reset::Failed => {
-                        let pause = reset_retry.map_or(RESET_RETRY.0, |(_, pause)| (pause * 2).min(RESET_RETRY.1));
-                        *reset_retry = Some((Instant::now() + pause, pause));
-                    }
+                    Reset::Failed => *reset_retry = Some(later(*reset_retry, Instant::now())),
                 },
                 Some(_) => {}
                 None => *reset_retry = None,
@@ -1074,6 +1094,49 @@ fn reset_volume(d: &Devices, recording: impl FnOnce() -> bool) -> Reset {
     }
 }
 
+/// Asked to quit: the microphone's mute is read again. It has
+/// [`QUIT_WITHIN`] to be settled, from the first call of this.
+fn quit(by: &mut Option<Instant>, mutes: &mut Mutes) {
+    if by.is_none() {
+        let now = Instant::now();
+        *by = Some(now + QUIT_WITHIN);
+        mutes.quit(now);
+    }
+}
+
+/// When to try again what was tried `now`, and the pause that leads there,
+/// after the `last` one.
+fn later(last: Option<(Instant, Duration)>, now: Instant) -> (Instant, Duration) {
+    let pause = last.map_or(RESET_RETRY.0, |(_, pause)| (pause * 2).min(RESET_RETRY.1));
+    (now + pause, pause)
+}
+
+/// Makes the service's source the default input, while the device list
+/// (`listed`) has it and names another. One write is not enough: it can
+/// fail, and the microphone can be chosen again just after it, which leaves
+/// the list as it was, so that the watcher gives no new one. `retry` is when
+/// it is tried again. There is none once the list names the source, or
+/// while nothing can be said of it.
+///
+/// The list can be old by then: the watcher takes a moment to give one, and
+/// a write over a microphone chosen in it would lose the choice. So the
+/// service looks first, and writes only where the default is still the one
+/// listed. For any other a list is on its way.
+fn take_default(listed: Option<&Devices>, retry: &mut Option<(Instant, Duration)>, now: &mut impl FnMut() -> Instant, look: impl FnOnce() -> Option<Devices>, write: impl FnOnce()) {
+    let default = |d: &Devices| d.default_device(Kind::Input).map(|i| i.name.clone());
+    let Some(listed) = listed.filter(|d| d.inputs.iter().any(|i| i.name == NODE)).map(default).filter(|name| name.as_deref() != Some(NODE)) else {
+        *retry = None;
+        return;
+    };
+    if retry.is_some_and(|(at, _)| now() < at) {
+        return;
+    }
+    if retry.is_none() || look().is_some_and(|d| default(&d) == listed) {
+        write();
+    }
+    *retry = Some(later(*retry, now()));
+}
+
 /// How a reset of the source's volume went ([`reset_volume`]).
 enum Reset {
     Written,
@@ -1082,10 +1145,15 @@ enum Reset {
     Failed,
 }
 
-/// Stop processing; if ours was the default, the microphone is again.
+/// Stop processing; the microphone is the default again, unless the person
+/// chose another since, which stays. (Asked of the sound server: the list
+/// can be older than that choice. It can be older than the service's own
+/// write too, and so can the answer, so the microphone is made the default
+/// where the answer names it already.)
 fn give_back(engine: Option<RunningEngine>, default_in: &Option<String>, microphone: &Option<String>) {
-    if default_in.as_deref() == Some(NODE)
+    if (engine.is_some() || default_in.as_deref() == Some(NODE))
         && let Some(m) = microphone
+        && audio::devices_raw().is_ok_and(|d| d.default_device(Kind::Input).is_none_or(|i| i.name == NODE || i.name == *m))
     {
         let _ = audio::set_default(Kind::Input, m);
     }
@@ -1993,5 +2061,48 @@ mod tests {
         assert_eq!(m.wake_at(Some(&without(NODE, all.clone())), true, Some("mic")), None);
         assert_eq!(m.wake_at(Some(&without("mic", all.clone())), true, Some("mic")), None);
         rests(&mut m, &without(NODE, all), t + PAUSE);
+    }
+
+    /// The source was made the default once, and apps went on with the
+    /// microphone itself when that did not hold. Written again by a list
+    /// that was old, it went over a microphone chosen since.
+    #[test]
+    fn the_default_is_written_again_until_the_list_names_the_source() {
+        let naming = |default: &str| {
+            let mut list = list(false, false);
+            list.inputs.iter_mut().for_each(|i| i.is_default = i.name == default);
+            list
+        };
+        // Whether the pass looked, whether it wrote, and when it is tried
+        // again.
+        let mut retry = None;
+        let mut pass = |listed: Option<&Devices>, live: Option<Devices>, at: Instant| {
+            let (mut looked, mut written) = (false, false);
+            let look = || {
+                looked = true;
+                live
+            };
+            take_default(listed, &mut retry, &mut || at, look, || written = true);
+            (looked, written, retry.map(|(at, _)| at))
+        };
+        let (mic, start) = (naming("mic"), Instant::now());
+        // A new list is taken at its word.
+        assert_eq!(pass(Some(&mic), None, start), (false, true, Some(start + PAUSE)));
+        let mut at = start + PAUSE;
+        // Later ones look: at another microphone, at the source (the list
+        // that says so is not here, and may never come), in vain, and at
+        // the one listed, which alone is written over.
+        let looks = [(Some(naming("airpods")), false), (Some(naming(NODE)), false), (None, false), (Some(mic.clone()), true), (Some(mic.clone()), true)];
+        for ((live, written), pause) in looks.into_iter().zip([2, 4, 8, 16, 16].map(|times| PAUSE * times)) {
+            assert_eq!(pass(Some(&mic), live, at), (true, written, Some(at + pause)));
+            assert_eq!(pass(Some(&mic), Some(mic.clone()), at + pause / 2), (false, false, Some(at + pause)));
+            at += pause;
+        }
+        // Nothing to write, and nothing to wake for. The next time begins
+        // with the first pause.
+        for nothing in [Some(naming(NODE)), Some(without(NODE, mic.clone())), None] {
+            assert_eq!(pass(nothing.as_ref(), None, at), (false, false, None));
+            assert_eq!(pass(Some(&mic), None, at), (false, true, Some(at + PAUSE)));
+        }
     }
 }

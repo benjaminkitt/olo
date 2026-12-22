@@ -33,6 +33,9 @@ const ECHO: &str = "olo_voice.echo_reference";
 /// Ends a test that is broken, and judges nothing. (A busy disk can hold up
 /// the service and the sound server for several seconds.)
 const HANG_GUARD: Duration = Duration::from_secs(60);
+/// How long the service waits for a mute when asked to quit, its own
+/// `QUIT_WITHIN`.
+const QUIT_WITHIN: Duration = Duration::from_millis(2500);
 const PIPEWIRE: &str = r#"
 context.properties = { core.daemon = true core.name = pipewire-0 default.clock.rate = 48000 }
 context.spa-libs = {
@@ -86,6 +89,16 @@ impl Process {
     fn signal(&self, signal: libc::c_int) {
         // SAFETY: the PID belongs to this unreaped child process.
         assert_eq!(unsafe { libc::kill(self.0.id() as libc::pid_t, signal) }, 0);
+    }
+
+    /// Waits until the service has read `signal`, which it was sent. It is
+    /// blocked in every thread, and pending until then.
+    fn taken(&self, signal: libc::c_int) {
+        wait_for("the service to read its signal", || {
+            let status = fs::read_to_string(format!("/proc/{}/status", self.0.id())).unwrap();
+            let pending = status.lines().find_map(|line| line.strip_prefix("ShdPnd:")).unwrap();
+            u64::from_str_radix(pending.trim(), 16).unwrap() & (1 << (signal - 1)) == 0
+        });
     }
 
     /// Stopped until what this gives back is dropped: a test that fails
@@ -250,6 +263,13 @@ impl Sandbox {
         program
     }
 
+    /// `script` as a program to put there.
+    fn script(&self, script: &str) -> PathBuf {
+        let path = self.path().join("script");
+        fs::OpenOptions::new().write(true).create_new(true).mode(0o755).open(&path).unwrap().write_all(script.as_bytes()).unwrap();
+        path
+    }
+
     /// The service as an upgrade starts it, handed the names of the
     /// microphones whose mute is not settled. While the last one could not
     /// read the file, that is `unread`, with the microphones it had decided
@@ -275,15 +295,38 @@ impl Sandbox {
 
     /// `names` in that file, in place of what is there.
     fn keep(&self, names: &[&str]) {
+        fs::rename(self.prepared(names), self.kept_names()).unwrap();
+    }
+
+    /// `names` in a file beside that one, `names.new`.
+    fn prepared(&self, names: &[&str]) -> PathBuf {
         let new = self.path().join("names.new");
         fs::write(&new, serde_json::json!(names).to_string()).unwrap();
-        fs::rename(new, self.kept_names()).unwrap();
+        new
     }
 
     /// In its place one that cannot be read, by root neither: a link to
     /// itself. It can be removed or replaced like any other.
     fn keep_unreadable(&self) {
         std::os::unix::fs::symlink("olo-voice-mutes.json", self.kept_names()).unwrap();
+    }
+
+    /// In its place a pipe: the service waits where it reads it next.
+    fn keep_waiting(&self) {
+        let new = self.path().join("names.new");
+        pipe(&new);
+        fs::rename(new, self.kept_names()).unwrap();
+    }
+
+    /// Waits until it does. It goes on when this is dropped, with no names.
+    fn names_awaited(&self) -> fs::File {
+        let mut end = None;
+        wait_for("the service to read the names", || {
+            // (Refused while nothing reads.)
+            end = fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(self.kept_names()).ok();
+            end.is_some()
+        });
+        end.unwrap()
     }
 
     /// Whether that is still there.
@@ -346,6 +389,16 @@ impl Sandbox {
             return None;
         }
         String::from_utf8_lossy(&out.stdout).lines().find_map(|line| line.trim().trim_start_matches("* ").strip_prefix("node.name = ").map(|name| name.trim_matches('"').to_owned()))
+    }
+
+    /// Waits until the default source is the one last asked for: the Pulse
+    /// server answers a write before WirePlumber has acted on it.
+    fn default_settled(&self) {
+        wait_for("the default source to be the one asked for", || {
+            let status = String::from_utf8(self.wpctl(&["status"]).stdout).unwrap();
+            let asked = status.split_once("Default Configured Devices:").unwrap().1.lines().find_map(|line| line.split_once("Audio/Source").map(|(_, name)| name.trim().to_owned()));
+            asked.is_some() && asked == self.default_source()
+        });
     }
 
     fn volume(&self, node: &str) -> Option<f32> {
@@ -436,14 +489,18 @@ impl Calls {
     }
 
     fn next_by(&self, deadline: Instant, what: &str) -> UnixStream {
+        self.next_unless(deadline, what, || false).unwrap()
+    }
+
+    /// None once `over`, with no call left.
+    fn next_unless(&self, deadline: Instant, what: &str, mut over: impl FnMut() -> bool) -> Option<UnixStream> {
         let mut call = None;
         wait_until(deadline, what, || {
+            let ended = over();
             call = self.gate.accept().ok().map(|(stream, _)| stream);
-            call.is_some()
+            call.is_some() || ended
         });
-        let call = call.unwrap();
-        call.set_nonblocking(false).unwrap();
-        call
+        call.inspect(|call| call.set_nonblocking(false).unwrap())
     }
 
     /// The service's next call that mutes or unmutes a source, held at
@@ -460,15 +517,23 @@ impl Calls {
 
     /// The same whichever source it is, and muted or not: which, it says.
     fn next_muting(&self, what: &str) -> (Held, (String, bool)) {
-        let deadline = Instant::now() + HANG_GUARD;
+        self.next_asking(what, source_mute)
+    }
+
+    /// The same for the request that `asks` knows, with what it says of it.
+    fn next_asking<T: Send + 'static>(&self, what: &str, asks: fn(&[u8]) -> Option<T>) -> (Held, T) {
+        self.next_asking_by(Instant::now() + HANG_GUARD, what, asks, || false).unwrap()
+    }
+
+    /// None when it is `over` before the service asked for that.
+    fn next_asking_by<T: Send + 'static>(&self, deadline: Instant, what: &str, asks: fn(&[u8]) -> Option<T>, mut over: impl FnMut() -> bool) -> Option<(Held, T)> {
         loop {
             // (A wait looks at the clock only when it has to wait. A
             // service that calls without end is always ready.)
             assert!(Instant::now() < deadline, "timed out waiting for {what}: the service made only other calls");
-            let call = self.next_by(deadline, what);
+            let call = self.next_unless(deadline, what, &mut over)?;
             let server = UnixStream::connect(&self.aside).unwrap();
-            // (Nothing listens to how the answers ended.)
-            drop(relay(server.try_clone().unwrap(), call.try_clone().unwrap()));
+            let answered = relay(server.try_clone().unwrap(), call.try_clone().unwrap());
             let (mut from, mut to) = (call.try_clone().unwrap(), server.try_clone().unwrap());
             let (say, said) = mpsc::channel();
             std::thread::spawn(move || {
@@ -481,7 +546,7 @@ impl Calls {
                         Err(_) => break None,
                     }
                     let Ok(payload) = rest(&mut from, &mut descriptor) else { break None };
-                    if let Some(asked) = source_mute(&payload) {
+                    if let Some(asked) = asks(&payload) {
                         break Some(asked);
                     }
                     if to.write_all(&descriptor).and_then(|()| to.write_all(&payload)).is_err() {
@@ -502,7 +567,7 @@ impl Calls {
                 ended.is_some()
             });
             if let Some(asked) = ended.flatten() {
-                return (Held { call, server }, asked);
+                return Some((Held { call, server, answered: Some(answered) }, asked));
             }
         }
     }
@@ -526,6 +591,25 @@ impl Calls {
 struct Held {
     call: UnixStream,
     server: UnixStream,
+    /// How the answers end, those before the request among them.
+    answered: Option<Receiver<Result<usize, String>>>,
+}
+
+impl Held {
+    /// The request, by its `number`, answered as done.
+    fn done(mut self, number: [u8; 5]) {
+        self.call.write_all(&message(&[&[b'L', 0, 0, 0, 2], &number[..]].concat())).unwrap();
+    }
+
+    /// The `request` of a look ([`Asked::Look`]) passed on to the server
+    /// after all, and the rest of it. It must be asked and answered to its
+    /// end: four requests, and the two before them (who it is, its name).
+    fn look(mut self, request: &[u8]) {
+        self.server.write_all(&message(request)).unwrap();
+        let asked = relay(self.call.try_clone().unwrap(), self.server.try_clone().unwrap());
+        let ended = Passed { asked, answered: self.answered.take().unwrap() }.results();
+        assert_eq!(ended, (Ok(3), Ok(6)), "what a look asked after its first request, and was answered in all");
+    }
 }
 
 impl Drop for Held {
@@ -551,6 +635,11 @@ struct Following {
     cut: bool,
     /// The device watcher asked again to be told of changes, in vain.
     refused: bool,
+    /// What a connection asks waits while this is locked. Each has the one
+    /// that was here when it was made ([`Watcher::holding`]).
+    passing: Arc<Mutex<()>>,
+    /// How often the devices were asked for (command 20 comes first).
+    asked: usize,
 }
 
 impl Watcher {
@@ -564,6 +653,29 @@ impl Watcher {
         for call in following.calls.drain(..) {
             let _ = call.shutdown(Shutdown::Both);
         }
+    }
+
+    /// While `meanwhile` runs, what the service asks on the connections it
+    /// has waits, the device watcher's: it learns of no change until then.
+    /// Its later calls are passed on as before.
+    fn holding(&self, meanwhile: impl FnOnce()) {
+        let passing = std::mem::take(&mut self.following.lock().unwrap().passing);
+        let _held = passing.lock().unwrap();
+        meanwhile();
+    }
+
+    /// Waits until the service was given a new list, made after this began.
+    /// Each `change` to a device has the device watcher ask for one. It gives
+    /// that before it asks again, unless the service has the same already:
+    /// what it asks first can be for news from before. So it has to ask
+    /// three times.
+    fn told(&self, change: impl Fn()) {
+        let asked = || self.following.lock().unwrap().asked;
+        let before = asked();
+        wait_for("the device watcher to ask three times", || {
+            change();
+            asked() >= before + 3
+        });
     }
 
     /// Waits until the service knows that it has no list: the device watcher
@@ -587,12 +699,13 @@ impl Drop for Watcher {
 /// to be told of changes (command 35) while that is cut, and the answers.
 fn follow(mut call: UnixStream, mut server: UnixStream, following: &Mutex<Following>) {
     let answers = relay(server.try_clone().unwrap(), call.try_clone().unwrap());
-    {
+    let passing = {
         let mut following = following.lock().unwrap();
         if !following.cut {
             following.calls.push(call.try_clone().unwrap());
         }
-    }
+        following.passing.clone()
+    };
     let mut descriptor = [0u8; 20];
     while call.read_exact(&mut descriptor[..1]).is_ok() {
         let Ok(payload) = rest(&mut call, &mut descriptor) else { break };
@@ -603,6 +716,10 @@ fn follow(mut call: UnixStream, mut server: UnixStream, following: &Mutex<Follow
                 break;
             }
         }
+        if payload.starts_with(&[b'L', 0, 0, 0, 20]) {
+            following.lock().unwrap().asked += 1;
+        }
+        drop(passing.lock());
         if server.write_all(&descriptor).and_then(|()| server.write_all(&payload)).is_err() {
             break;
         }
@@ -610,6 +727,13 @@ fn follow(mut call: UnixStream, mut server: UnixStream, following: &Mutex<Follow
     let _ = server.shutdown(Shutdown::Both);
     let _ = call.shutdown(Shutdown::Both);
     let _ = answers.recv();
+}
+
+/// A pipe with a name.
+fn pipe(path: &Path) {
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the name is a string that ends in a zero.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "mkfifo: {}", std::io::Error::last_os_error());
 }
 
 /// A log that is not read: once it is full, a program that writes to it
@@ -622,9 +746,7 @@ struct Unread {
 impl Unread {
     fn new(sandbox: &Sandbox) -> Self {
         let path = sandbox.path().join("log");
-        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: the name is a string that ends in a zero.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "mkfifo: {}", std::io::Error::last_os_error());
+        pipe(&path);
         let reader = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&path).unwrap();
         Self { path, _reader: reader }
     }
@@ -701,6 +823,46 @@ fn source_mute(payload: &[u8]) -> Option<(String, bool)> {
         Some((String::from_utf8_lossy(&named[..end]).into_owned(), muted))
     };
     Some(named().unwrap_or_else(|| (format!("not understood: {request:?}"), false)))
+}
+
+/// The source a Pulse request makes the default (command 45), and the
+/// request's number as it is written there ([`Held::done`]).
+fn new_default(payload: &[u8]) -> Option<(String, [u8; 5])> {
+    let (number, name) = payload.strip_prefix(&[b'L', 0, 0, 0, 45])?.split_first_chunk()?;
+    let name = name.strip_prefix(b"t")?.strip_suffix(&[0])?;
+    Some((String::from_utf8_lossy(name).into_owned(), *number))
+}
+
+/// What the service asks of the sound server in a call ([`asks`]).
+#[derive(Debug, PartialEq)]
+enum Asked {
+    /// The devices, by this request and three more.
+    Look(Vec<u8>),
+    Default(String),
+    Mute(String, bool),
+    /// A source's volume, whichever it is.
+    Volume,
+}
+
+fn asks(payload: &[u8]) -> Option<Asked> {
+    if payload.starts_with(&[b'L', 0, 0, 0, 20]) { Some(Asked::Look(payload.to_vec())) } else { writes(payload) }
+}
+
+/// The same without the looks.
+fn writes(payload: &[u8]) -> Option<Asked> {
+    if payload.starts_with(&[b'L', 0, 0, 0, 38]) {
+        return Some(Asked::Volume);
+    }
+    new_default(payload).map(|(name, _)| Asked::Default(name)).or_else(|| source_mute(payload).map(|(name, muted)| Asked::Mute(name, muted)))
+}
+
+/// `payload` as a Pulse message.
+fn message(payload: &[u8]) -> Vec<u8> {
+    let mut message = (payload.len() as u32).to_be_bytes().to_vec();
+    message.extend([0xff; 4]);
+    message.extend([0; 12]);
+    message.extend(payload);
+    message
 }
 
 /// The rest of a Pulse message whose first byte has come: the rest of its
@@ -796,6 +958,35 @@ impl Drop for Graph {
 }
 
 impl Graph {
+    /// The microphone `name` made the default, as Preferences does it.
+    fn choose(&self, sandbox: &Sandbox, name: &str) {
+        assert!(sandbox.wpctl(&["set-default", &self.node(name).unwrap().to_string()]).status.success());
+        wait_for("the microphone chosen", || sandbox.default_source().as_deref() == Some(name));
+    }
+
+    /// "mic" chosen while the service runs, and the write by which it makes
+    /// its source the default again, held, with the request's number. Its
+    /// later calls come to the test.
+    fn default_taken(&self, sandbox: &Sandbox) -> (Calls, Held, [u8; 5]) {
+        self.wait("the processed source and microphone", || self.node(NODE).is_some() && self.node("mic").is_some() && sandbox.status().running);
+        let source = self.node(NODE).unwrap().to_string();
+        wait_for("the default processed source at full volume, not muted", || {
+            sandbox.default_source().as_deref() == Some(NODE) && sandbox.volume(&source) == Some(1.0) && sandbox.muted(&source) == Some(false)
+        });
+        let calls = sandbox.pulse_calls();
+        self.choose(sandbox, "mic");
+        let (write, (name, number)) = calls.next_asking("the source made the default", new_default);
+        assert_eq!(name, NODE);
+        (calls, write, number)
+    }
+
+    /// The source muted, as an app does it.
+    fn mute(&self, sandbox: &Sandbox) {
+        let source = self.node(NODE).unwrap().to_string();
+        assert!(sandbox.wpctl(&["set-mute", &source, "1"]).status.success());
+        wait_for("the source muted", || sandbox.muted(&source) == Some(true));
+    }
+
     fn connect(sandbox: &Sandbox) -> Self {
         pw::init();
         let loop_ = pw::main_loop::MainLoopRc::new(None).unwrap();
@@ -1329,18 +1520,263 @@ fn keeps_the_gain_of_an_app_that_began_recording_while_the_reset_was_written() {
     assert_eq!((asked, answered, sandbox.volume(&source)), (Ok(2), Ok(2), Some(0.40)), "asked, answered, and the recording app's gain");
 }
 
-/// The test above counts on [`relay`] to say that a call asked two things
+/// The service, listening to "mic", with another microphone there, "usb".
+/// The device watcher's connections are the test's to hold.
+fn with_another_microphone(sandbox: &Sandbox, graph: &Graph) -> (Process, Watcher, impl Sized + use<>) {
+    let usb = graph.stream_with("usb", properties! { "media.class" => "Audio/Source" }, Direction::Output, |stream, _| drop(stream.dequeue_buffer()));
+    graph.wait("the two microphones", || graph.node("mic").is_some() && graph.node("usb").is_some());
+    graph.choose(sandbox, "mic");
+    let watcher = sandbox.watcher();
+    (sandbox.voice(), watcher, usb)
+}
+
+/// The service made its source the default once, and took that for done.
+/// The microphone chosen again just then leaves the device list as the
+/// service had it, so it was told nothing, and a write that failed was not
+/// made again either. Apps recorded the microphone itself, not processed,
+/// while the service said that it ran.
+#[test]
+#[ignore = "live: answers calls to a private Pulse server in its place"]
+fn makes_its_source_the_default_again_after_a_write_that_did_not_hold() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let _voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    let (calls, failed, _) = graph.default_taken(&sandbox);
+    drop(failed);
+    let (lost, (name, number)) = calls.next_asking("that again, after a write that failed", new_default);
+    assert_eq!(name, NODE);
+    // (The server never has this one. The list stays as it was, as it does
+    // when the microphone is chosen again before the service has a new one.)
+    lost.done(number);
+    drop(calls);
+    wait_for("the source the default, after a write that was undone", || sandbox.default_source().as_deref() == Some(NODE));
+}
+
+/// A microphone chosen just before the service wrote the default again was
+/// lost: it wrote its source over it by the list it had, the next list
+/// named the source, and the service went on with the microphone before.
+#[test]
+#[ignore = "live: holds the device watcher of a service on a private graph"]
+fn a_microphone_chosen_before_a_timed_write_is_followed() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let graph = Graph::connect(&sandbox);
+    let (_voice, watcher, _usb) = with_another_microphone(&sandbox, &graph);
+    let (calls, failed, _) = graph.default_taken(&sandbox);
+    drop(failed);
+    watcher.holding(|| {
+        graph.choose(&sandbox, "usb");
+        // (Whether it writes or looks first, all of it, on the devices as
+        // they are now.)
+        let call = calls.next("the service's next call, the pause over");
+        let _ = calls.pass(call).results();
+        sandbox.default_settled();
+    });
+    wait_for("the service to follow the microphone chosen", || sandbox.status().microphone.as_deref() == Some("usb") && sandbox.default_source().as_deref() == Some(NODE));
+}
+
+/// Turned off just after another microphone was chosen, the service made
+/// the one before it the default, by the list it had. The choice was lost
+/// with nothing left that could take it up.
+#[test]
+#[ignore = "live: holds the device watcher of a service on a private graph"]
+fn turned_off_before_its_list_came_leaves_the_microphone_chosen_since() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let graph = Graph::connect(&sandbox);
+    let (_voice, watcher, _usb) = with_another_microphone(&sandbox, &graph);
+    let (calls, failed, _) = graph.default_taken(&sandbox);
+    drop(failed);
+    watcher.holding(|| {
+        graph.choose(&sandbox, "usb");
+        drop(calls);
+        sandbox.set("enabled=off");
+        graph.wait("the source gone", || graph.node(NODE).is_none());
+        sandbox.default_settled();
+    });
+    assert_eq!(sandbox.default_source().as_deref(), Some("usb"));
+}
+
+/// The other way round: the write was taken a moment ago, and neither the
+/// list nor the sound server says so yet (WirePlumber has to act on it). A
+/// service that went by either would leave the default with a source that
+/// is gone.
+#[test]
+#[ignore = "live: answers a service on a private graph in the server's place"]
+fn turned_off_just_after_its_write_gives_the_microphone_back() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let _voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    let (calls, write, number) = graph.default_taken(&sandbox);
+    write.done(number);
+    sandbox.set("enabled=off");
+    // (Until it reads that it is turned off, a new list or the end of a
+    // pause has it make its source the default again: taken too.)
+    let deadline = Instant::now() + HANG_GUARD;
+    loop {
+        let (write, (name, number)) = calls.next_asking_by(deadline, "the microphone given back", new_default, || false).unwrap();
+        if name == "mic" {
+            break;
+        }
+        assert_eq!(name, NODE);
+        write.done(number);
+    }
+}
+
+/// The `voice` service, asked to quit in the middle of a pass, looks at the
+/// devices once and writes the microphone's mute, both in that pass and
+/// before anything else. It writes that again when it fails. `goes_on` lets
+/// go of what the service waits in.
+fn quits_muting_first(sandbox: &Sandbox, voice: &mut Process, calls: &Calls, goes_on: impl FnOnce()) {
+    let (pass, asked_to) = (sandbox.state_revision(), Instant::now());
+    voice.signal(libc::SIGTERM);
+    voice.taken(libc::SIGTERM);
+    goes_on();
+    let mut ended = || voice.0.try_wait().unwrap().is_some();
+    for (step, asks) in [("look", asks as fn(&[u8]) -> Option<Asked>), ("mute", asks), ("second mute", writes)] {
+        let Some((call, asked)) = calls.next_asking_by(Instant::now() + HANG_GUARD, "what the service asks next, to quit", asks, &mut ended) else {
+            // (The disk these tests use can hold up a file the service saves
+            // until its timer ends it. A person's is in memory. A service
+            // that failed says so by its status, and one that left by itself
+            // has removed its state.)
+            let status = voice.0.wait().unwrap();
+            assert_eq!(status.code(), Some(0), "the service failed: {status}");
+            assert!(sandbox.path().join("olo-voice.json").exists(), "the service left without the mute");
+            eprintln!("held up by the disk: no {step}, and this run shows nothing of it");
+            return;
+        };
+        if step == "look" {
+            let Asked::Look(request) = &asked else { panic!("asked before the look: {asked:?}") };
+            call.look(request);
+            continue;
+        }
+        // (Held up until its own time to quit is over, it gives the default
+        // back, and leaves the mute to the next service by that name.)
+        let late = step == "second mute" && asked == Asked::Default("mic".into()) && asked_to.elapsed() >= QUIT_WITHIN;
+        if !late {
+            assert_eq!(asked, Asked::Mute("mic".into(), true), "the {step}");
+        }
+        assert_eq!(sandbox.names(), Some(vec!["mic".into()]));
+        if step == "mute" {
+            // (Said at a pass's end.)
+            assert_eq!(sandbox.state_revision(), pass, "the mute came a pass late");
+        }
+        if late {
+            eprintln!("held up by the disk: no time left for a second mute, and this run shows nothing of it");
+            return;
+        }
+    }
+}
+
+/// Asked to quit, the service first made its source the default, when its
+/// list named the microphone. A sound server slow to answer that took all
+/// the time the service has. It ended without the read that shows a mute
+/// made just before, which was lost: no name was kept for the next one.
+#[test]
+#[ignore = "live: holds a call to a private Pulse server while the service quits"]
+fn a_mute_is_read_before_a_service_quits() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let watcher = sandbox.watcher();
+    let mut voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    let (calls, write, _) = graph.default_taken(&sandbox);
+    let mic = graph.node("mic").unwrap().to_string();
+    // (A new list, which is answered at once: it names the microphone.)
+    watcher.told(|| assert!(sandbox.wpctl(&["set-volume", &mic, "1%-"]).status.success()));
+    watcher.holding(|| {
+        graph.mute(&sandbox);
+        quits_muting_first(&sandbox, &mut voice, &calls, || drop(write));
+    });
+}
+
+/// The same mute was lost to a write that a look led to: asked to quit while
+/// it looked, the service went on and made its source the default.
+#[test]
+#[ignore = "live: holds a call to a private Pulse server while the service quits"]
+fn a_service_asked_to_quit_while_it_looks_writes_no_default() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let mut voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    let (calls, write, _) = graph.default_taken(&sandbox);
+    drop(write);
+    // (A new list has it write without a look. That fails too, and the pause
+    // begins again.)
+    let deadline = Instant::now() + HANG_GUARD;
+    let (look, request) = loop {
+        if let (look, Asked::Look(request)) = calls.next_asking_by(deadline, "the service's look, the pause over", asks, || false).unwrap() {
+            break (look, request);
+        }
+    };
+    graph.mute(&sandbox);
+    quits_muting_first(&sandbox, &mut voice, &calls, || look.look(&request));
+}
+
+/// Asked to quit earlier in such a pass, the service began to look all the
+/// same. It then read the devices twice before the mute, and a sound server
+/// can take seconds for each.
+#[test]
+#[ignore = "live: holds a file the service reads while it quits"]
+fn a_service_asked_to_quit_before_it_looks_does_not_look() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    sandbox.keep_unreadable();
+    let mut voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    let (calls, write, _) = graph.default_taken(&sandbox);
+    // (Once it says the boost, it has done with whatever came before: the
+    // next pass is for the end of its pause, to look. The names could not be
+    // read so far, so each pass tries again, and before that.)
+    drop(write);
+    sandbox.boost("mic", 3.0);
+    let deadline = Instant::now() + HANG_GUARD;
+    while calls.next_asking_by(deadline, "the service to say the boost", writes, || sandbox.status().boost_db == 3.0).is_some() {}
+    sandbox.keep_waiting();
+    let names = sandbox.names_awaited();
+    graph.mute(&sandbox);
+    quits_muting_first(&sandbox, &mut voice, &calls, || drop(names));
+}
+
+/// Asked to quit during a write of the default, the service went on to put
+/// back the volume of a source nothing recorded from any more. That could
+/// take the time to read the same mute.
+#[test]
+#[ignore = "live: holds a call to a private Pulse server while the service quits"]
+fn a_mute_is_read_before_a_service_that_quits_resets_the_volume() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let watcher = sandbox.watcher();
+    let mut voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    graph.wait("the processed source", || graph.node(NODE).is_some() && sandbox.status().running);
+    let source = graph.node(NODE).unwrap().to_string();
+    wait_for("the default processed source at full volume", || sandbox.default_source().as_deref() == Some(NODE) && sandbox.volume(&source) == Some(1.0));
+    let reader = graph.stream("test-reader", NODE, Direction::Input, |stream, _| drop(stream.dequeue_buffer()));
+    graph.wait("the recording", || sandbox.status().active);
+    let (calls, write, _) = graph.default_taken(&sandbox);
+    let mic = graph.node("mic").unwrap().to_string();
+    // The service is in that write until it fails. Its next pass is for the
+    // new list that comes meanwhile, and writes the default at once. The
+    // recording has ended by then, so the volume is to be put back too. The
+    // mute is not in that list.
+    watcher.told(|| assert!(sandbox.wpctl(&["set-volume", &mic, "1%-"]).status.success()));
+    drop(reader);
+    graph.wait("the recording's end", || graph.links(NODE, "test-reader").is_empty());
+    graph.mute(&sandbox);
+    drop(write);
+    let (write, (name, _)) = calls.next_asking("the source made the default for the new list", new_default);
+    assert_eq!(name, NODE);
+    quits_muting_first(&sandbox, &mut voice, &calls, || drop(write));
+}
+
+/// A test above counts on [`relay`] to say that a call asked two things
 /// and ended. A relay that took a call cut short for one that ended would
 /// let that test pass with the reset written.
 #[test]
 fn a_relay_tells_a_call_cut_short_from_one_that_ended() {
-    fn message(payload: &[u8]) -> Vec<u8> {
-        let mut message = (payload.len() as u32).to_be_bytes().to_vec();
-        message.extend([0xff; 4]);
-        message.extend([0; 12]);
-        message.extend(payload);
-        message
-    }
     // The asking end, the server's end, and how the relay between them ended.
     fn ends() -> (UnixStream, UnixStream, Receiver<Result<usize, String>>) {
         let ((asking, from), (to, server)) = (UnixStream::pair().unwrap(), UnixStream::pair().unwrap());
@@ -1817,9 +2253,8 @@ fn the_program_an_upgrade_starts_can_be_stopped() {
     let graph = Graph::connect(&sandbox);
     graph.wait("the processed source", || graph.node(NODE).is_some() && sandbox.status().running);
 
-    let (script, started) = (sandbox.path().join("script"), sandbox.path().join("started"));
-    fs::OpenOptions::new().write(true).create_new(true).mode(0o755).open(&script).unwrap().write_all(b"#!/bin/sh\n: > \"$XDG_RUNTIME_DIR/started\"\nexec sleep 60\n").unwrap();
-    sandbox.program(&script);
+    let started = sandbox.path().join("started");
+    sandbox.program(&sandbox.script("#!/bin/sh\n: > \"$XDG_RUNTIME_DIR/started\"\nexec sleep 60\n"));
     voice.signal(libc::SIGURG);
     wait_for("the program to start", || started.exists());
     voice.signal(libc::SIGTERM);
@@ -2008,7 +2443,8 @@ fn an_unread_file_is_handed_on_with_what_was_decided() {
     let sandbox = Sandbox::new("calls");
     let _server = sandbox.server();
     sandbox.keep_unreadable();
-    let voice = sandbox.voice_from(&sandbox.program(Path::new(VOICE)));
+    let program = sandbox.program(Path::new(VOICE));
+    let voice = Process(sandbox.command(program).arg("--service").env("REAL_VOICE", VOICE).spawn().expect("start the voice service"));
     let graph = Graph::connect(&sandbox);
     graph.wait("the processed source and microphone", || graph.node(NODE).is_some() && graph.node("mic").is_some() && sandbox.status().running);
     let source = graph.node(NODE).unwrap().to_string();
@@ -2016,14 +2452,11 @@ fn an_unread_file_is_handed_on_with_what_was_decided() {
         sandbox.default_source().as_deref() == Some(NODE) && sandbox.volume(&source) == Some(1.0) && sandbox.muted(&source) == Some(false)
     });
 
-    // (The old version has tried the file for the last time when it makes
-    // this read, and the new one reads it before it has read a device.)
-    sandbox.program(Path::new(VOICE));
-    let calls = sandbox.pulse_calls();
+    // (The file can be read once the old version is gone, and before the
+    // new one has begun: only what was handed on tells it of the microphone.)
+    sandbox.prepared(&["mic", "unplugged"]);
+    sandbox.program(&sandbox.script("#!/bin/sh\nmv -T -- \"$XDG_RUNTIME_DIR/names.new\" \"$XDG_RUNTIME_DIR/olo-voice-mutes.json\" && exec \"$REAL_VOICE\" \"$@\"\n"));
     voice.signal(libc::SIGURG);
-    let read = calls.next("the read to leave by");
-    sandbox.keep(&["mic", "unplugged"]);
-    let _read = calls.pass(read);
     graph.wait("the new version's source", || graph.objects.borrow().processed_sources == 2 && graph.node(NODE).is_some() && sandbox.status().running);
     let (source, mic) = (graph.node(NODE).unwrap().to_string(), graph.node("mic").unwrap().to_string());
     wait_for("the default processed source", || sandbox.default_source().as_deref() == Some(NODE));
