@@ -66,6 +66,7 @@ mod remove_agent;
 mod saving;
 mod screens_host;
 mod screens_tab;
+mod scrollback;
 mod settings_notice;
 mod shell;
 mod shortcuts;
@@ -673,6 +674,7 @@ enum Msg {
     Files(crate::transfers::FilesMsg),
     /// Agent ▸ Remove Agent…, and what comes of it.
     Remove(crate::remove_agent::RemoveMsg),
+    Scrollback(crate::scrollback::ScrollbackMsg),
     OpenSheet(InlineSheet),
     CloseSheet,
     SubmitSheet,
@@ -926,6 +928,8 @@ struct ArmadaApp {
     open_remove: bool,
     /// Remove Agent's alert, while it is open: what it is about and says.
     removing: Option<crate::remove_agent::RemoveAlert>,
+    /// The alert asking whether the host is to keep fewer lines of scrollback, while open.
+    lowering: Option<crate::scrollback::LowerAlert>,
     agents: Vec<AgentView>,
     selected_agent: Option<String>,
     board: Vec<BoardEntry>,
@@ -1377,6 +1381,7 @@ impl ArmadaApp {
             open_conversation: false,
             open_remove: false,
             removing: None,
+            lowering: None,
             agents: Vec::new(),
             selected_agent: saved.as_ref().and_then(|s| s.agent_handle.clone()),
             board: Vec::new(),
@@ -2761,7 +2766,7 @@ impl ArmadaApp {
         self.other_live.clear();
         self.board = snap.board;
         self.jobs = snap.jobs;
-        self.jobs_listed();
+        self.jobs_listed(cx);
         if host_too {
             self.slots = snap.slots;
             self.locks = snap.locks;
@@ -3180,7 +3185,7 @@ impl ArmadaApp {
     /// [`Msg::Attached`].
     fn attach(&mut self, n: u64, agent: &AgentView, cx: &mut Cx<Self>) {
         let Some(conn) = self.conn.clone() else {
-            let _ = self.term_sync.answered(n, term_sync::Answer::Failed);
+            let _ = self.term_sync.answered(n, term_sync::Answer::Failed, false);
             self.abandon_pending_terminal(cx);
             return;
         };
@@ -3302,10 +3307,11 @@ impl ArmadaApp {
                 }
                 term_sync::Do::Apply(term_sync::Change::Out(bytes)) => self.terminal.update(cx, |t, cx| t.write_vt(&bytes, cx)),
                 term_sync::Do::Apply(term_sync::Change::Size(cols, rows)) => self.terminal.update(cx, |t, cx| t.resize_copy(cols, rows, cx)),
+                term_sync::Do::Apply(term_sync::Change::Lines(lines)) => self.terminal.update(cx, |t, cx| t.set_scrollback_lines(lines, cx)),
                 term_sync::Do::Attach(n) => match self.current_agent() {
                     Some(agent) => self.attach(n, &agent, cx),
                     None => {
-                        let _ = self.term_sync.answered(n, term_sync::Answer::Failed);
+                        let _ = self.term_sync.answered(n, term_sync::Answer::Failed, false);
                     }
                 },
             }
@@ -3876,7 +3882,9 @@ impl ArmadaApp {
                 .item("Always Dark", "term.scheme:dark")
                 .checked(look.scheme_choice == SchemeChoice::Dark)
                 .separator()
-                .submenu(colors);
+                .submenu(colors)
+                .separator()
+                .submenu(self.scrollback_menu());
             view_menu = view_menu.separator().submenu(terminal_menu);
         }
 
@@ -5529,6 +5537,7 @@ impl View for ArmadaApp {
             "term.scheme:auto" => self.message(Msg::TerminalLook(TerminalLook::Scheme(olo_rex_term::settings::SchemeChoice::Auto)), cx),
             "term.scheme:light" => self.message(Msg::TerminalLook(TerminalLook::Scheme(olo_rex_term::settings::SchemeChoice::Light)), cx),
             "term.scheme:dark" => self.message(Msg::TerminalLook(TerminalLook::Scheme(olo_rex_term::settings::SchemeChoice::Dark)), cx),
+            scrollback if self.scrollback_command(scrollback, cx) => {}
             colors if colors.starts_with("term.colors:") => {
                 let id = colors.trim_start_matches("term.colors:");
                 self.message(Msg::TerminalLook(TerminalLook::Colors((!id.is_empty()).then(|| id.to_owned()))), cx);
@@ -7004,6 +7013,11 @@ impl ArmadaApp {
             Msg::Attached(from, n, _, _, _, _) if !self.still_connected_by(&from) || !self.term_sync.asking(n) => {}
             Msg::Attached(_, n, tree, handle, answer, over) => {
                 self.refresh_visited_project(cx);
+                // (Ended, as the answer or the agent's record says, whichever came first: the
+                // answer is the run's last screen.)
+                let ended = over.is_some()
+                    || self.agents.iter().any(|a| a.tree_id == tree && a.handle == handle && !a.state.is_live())
+                    || matches!(&answer, AttachAnswer::Snapshot { pty_id, .. } if self.run_over(pty_id));
                 // (Known before the answer is taken: its last screen is shown, and nothing
                 // held for it is sent.)
                 if let Some(pty) = over {
@@ -7044,7 +7058,7 @@ impl ArmadaApp {
                 {
                     self.terminal.update(cx, |t, _| t.end_visit());
                 }
-                let dos = self.term_sync.answered(n, answer);
+                let dos = self.term_sync.answered(n, answer, ended);
                 if denied && !self.term_sync.denied() && let Some(agent) = self.current_agent_ref() {
                     let lock = self.terminal_lock(agent);
                     self.terminal.update(cx, |t, cx| t.set_lock(lock, cx));
@@ -7064,7 +7078,8 @@ impl ArmadaApp {
                 // (What was held for a run that is over is let go, with the clipboard's text
                 // still asked for it.)
                 let run = self.term_sync.attached_pty().filter(|pty| !self.run_over(pty)).map(str::to_owned);
-                let held = self.terminal.update(cx, |t, cx| t.finish_picture(&dos, run.as_deref(), cx));
+                let waiting = self.term_sync.waiting();
+                let held = self.terminal.update(cx, |t, cx| t.finish_picture(&dos, run.as_deref(), waiting, cx));
                 self.apply_term(dos, cx);
                 self.mark_run(cx);
                 if let Some(mut keys) = held && self.terminal.update(cx, |t, _| keys.encode(t)) {
@@ -7206,9 +7221,10 @@ impl ArmadaApp {
             Msg::StatusLoaded(from, ..) if !self.still_connected_by(&from) => {}
             Msg::StatusLoaded(_, asked, loaded) => {
                 self.status_asking = false;
-                if let Some((status, trees)) = loaded.map(|b| *b) {
+                if let Some((mut status, trees)) = loaded.map(|b| *b) {
                     self.call_trouble = None;
                     let capable = self.account_capable();
+                    self.scrollback_as_pushed(&mut status, asked);
                     self.status = Some(status);
                     // (The status line shows the new live count whether or not its list is taken.)
                     cx.invalidate();
@@ -7315,6 +7331,10 @@ impl ArmadaApp {
                     let job_id = olo_armada_proto::job_of(&handle).unwrap_or_default().to_owned();
                     self.jobs_pane.job_changed(&tree_id, &job_id, Some(&pty_id), Some(seq), term_sync::Change::Size(cols, rows), cx);
                 }
+                ServerPush::PtyScrollback { tree_id, handle, pty_id, seq, lines } if olo_armada_proto::job_of(&handle).is_some() => {
+                    let job_id = olo_armada_proto::job_of(&handle).unwrap_or_default().to_owned();
+                    self.jobs_pane.job_changed(&tree_id, &job_id, Some(&pty_id), Some(seq), term_sync::Change::Lines(lines), cx);
+                }
                 // (Of the agent shown, by its tree too: two trees may each have a "lead".)
                 // (In its order among the host's changes of the screen, from the one after
                 // the copy's: `term_sync`.)
@@ -7328,6 +7348,11 @@ impl ArmadaApp {
                 ServerPush::PtyResized { tree_id, handle, pty_id, seq, cols, rows } => {
                     if self.selected_agent.as_deref() == Some(handle.as_str()) && self.active_tree.as_deref() == Some(tree_id.as_str()) {
                         self.terminal_push(Some(&pty_id), Some(seq), term_sync::Change::Size(cols, rows), cx);
+                    }
+                }
+                ServerPush::PtyScrollback { tree_id, handle, pty_id, seq, lines } => {
+                    if self.selected_agent.as_deref() == Some(handle.as_str()) && self.active_tree.as_deref() == Some(tree_id.as_str()) {
+                        self.terminal_push(Some(&pty_id), Some(seq), term_sync::Change::Lines(lines), cx);
                     }
                 }
                 ServerPush::AgentUpdated(view) => {
@@ -7553,6 +7578,7 @@ impl ArmadaApp {
                     }
                     cx.invalidate();
                 }
+                ServerPush::ScrollbackChanged { lines } => self.scrollback_changed(lines, cx),
             },
             Msg::PtyColors { .. } | Msg::Terminal(_) if self.term_sync.denied() => {}
             Msg::PtyBytes(bytes, typed) => {
@@ -7882,7 +7908,7 @@ impl ArmadaApp {
                 if self.active_tree.as_deref() == Some(tree_id.as_str()) {
                     if let Some(jobs) = jobs {
                         self.jobs = jobs;
-                        self.jobs_listed();
+                        self.jobs_listed(cx);
                     }
                     if let Some(slots) = slots {
                         self.slots = slots;
@@ -7903,6 +7929,7 @@ impl ArmadaApp {
             Msg::Screens(msg) => self.screens_message(msg, cx),
             Msg::Files(msg) => self.files_message(msg, cx),
             Msg::Remove(msg) => self.remove_message(msg, cx),
+            Msg::Scrollback(msg) => self.scrollback_message(msg, cx),
             Msg::OpenSheet(sheet) => {
                 self.sheet = sheet;
                 if matches!(sheet, InlineSheet::FillScreenVault) {
@@ -17963,6 +17990,12 @@ mod heard_while_listed {
             panic!("job {name}'s terminal wasn't shown");
         };
         assert!(shown("j1", "migrate"), "a job's terminal was shown unlocked");
+        // (It can be unlocked once its screen is in.)
+        let until = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| app.jobs_pane.live_terminal("t", "j1", "pty-job:j1").is_none()) {
+            assert!(std::time::Instant::now() < until, "the job's terminal wasn't shown live");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         // (The question's Unlock: what its alert sends the pane.)
         ask(&window, |app, cx| app.jobs_pane.output.update(cx, |t, cx| t.message(crate::terminal_view::TermMsg::Command("unlocked".into()), cx)));
         assert!(matches!(ask(&window, |app, cx| app.jobs_pane.output.read(cx).lock().clone()), Lock::Unlocked(_)), "the person's Unlock didn't unlock it");
@@ -18477,7 +18510,7 @@ mod command_keys {
             app.terminal.update(cx, |t, cx| t.set_lock(lock, cx));
             app.term_sync.show_agent(app.host_key(), None, &app.agents[0]);
             let n = app.term_sync.ask().unwrap();
-            let dos = app.term_sync.answered(n, term_sync::Answer::Snapshot { pty_id: "shell".into(), seq: None, bytes: vec![] });
+            let dos = app.term_sync.answered(n, term_sync::Answer::Snapshot { pty_id: "shell".into(), seq: None, bytes: vec![] }, false);
             app.apply_term(dos, cx);
             cx.invalidate();
         });
@@ -19048,7 +19081,7 @@ mod terminal_typing_and_status_tests {
         let after = MockRpcController::new();
         slot.set(Some((local_conn(&next, after.clone()), "test-host".into())));
         let ask = copy.ask().unwrap();
-        copy.answered(ask, term_sync::Answer::Snapshot { pty_id: "pty-1".into(), seq: Some(4), bytes: Vec::new() });
+        copy.answered(ask, term_sync::Answer::Snapshot { pty_id: "pty-1".into(), seq: Some(4), bytes: Vec::new() }, false);
         tx.send(PtyWrite { revoked: Some(copy.input()), ..key_write(b'c', 3) }).unwrap();
         wait_acked(&heard, 3);
         assert_eq!(after.bytes_on_stream(1), b"c");

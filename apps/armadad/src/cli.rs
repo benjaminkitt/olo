@@ -66,6 +66,16 @@ DAEMON & IDENTITY:
   oa daemon start [--state-dir DIR] [--sock P]   Run olo-armadad in foreground
   oa daemon hold --until MS [--reason TEXT]      Hold daemon upgrades until epoch ms
   oa daemon unhold                               Clear daemon upgrade hold
+  oa daemon scrollback [LINES] [--yes]           How many lines of history every terminal on this host
+                                                 keeps (10,000 unless a person set it); with LINES, a
+                                                 person sets it, from 10,000 to 50,000 (an agent is
+                                                 refused). Fewer lines than now removes the older lines
+                                                 of every terminal at once, so it needs --yes. A
+                                                 terminal's history also stops at 128 MiB, so a terminal
+                                                 wider than about 300 columns can keep fewer than
+                                                 50,000 lines. Each terminal that fills 50,000 lines
+                                                 uses about 33 MiB at 80 columns and about 82 MiB at
+                                                 200 columns
   oa daemon setup-host [--user U] [--pubkey K] [--dry-run]
                                                  Provision olo-agent-armada user + systemd (no sudo)
   oa path-limits remove                          Take the folder limits (path_acl) `oa status` names
@@ -653,6 +663,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         match clean.get(1).map(String::as_str) {
             Some("start") => return run_daemon_cmd(&clean[2..]),
             Some("setup-host") => return run_setup_host_cmd(&clean[2..]),
+            Some("scrollback") => return crate::scrollback_cmd::run(&clean[2..], json_out),
             _ => {}
         }
     }
@@ -1864,7 +1875,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Ok(Request::DaemonHold { until_epoch_ms: Some(until), reason: flag_val(args, "--reason") })
             }
             Some("unhold") => Ok(Request::DaemonHold { until_epoch_ms: None, reason: None }),
-            _ => Err("usage: oa daemon start|status|hold|unhold|setup-host".into()),
+            _ => Err("usage: oa daemon start|status|hold|unhold|scrollback|setup-host".into()),
         },
         Some("project") => {
             const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOUR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOUR|none";
@@ -3096,6 +3107,9 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             }
             if let Some(waits) = st.waits_held {
                 println!("  waits held: {waits} (oa wait)");
+            }
+            if let Some(lines) = st.scrollback_lines {
+                println!("  scrollback: {} lines per terminal (oa daemon scrollback)", crate::scrollback_cmd::thousands(lines));
             }
             if let Some(until) = st.upgrade_hold_until
                 && until > now_ms()

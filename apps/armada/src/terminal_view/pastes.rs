@@ -77,11 +77,13 @@ impl TerminalView {
         }
     }
 
+    /// The place of a paste asked for now. A job's terminal that nothing reads gives it none:
+    /// kept till its next whole copy, the text went to a screen the person hadn't seen.
     pub(crate) fn reserve_paste(&mut self) -> Ticket {
         self.check_paste_time();
         self.pastes.next += 1;
         let ticket = Ticket { visit: self.pastes.visit, number: self.pastes.next };
-        if !self.pastes.push(Part::Waiting(ticket, self.redraw_now())) {
+        if !self.unlocked_unread() && !self.pastes.push(Part::Waiting(ticket, self.redraw_now())) {
             self.expire_paste();
         }
         ticket

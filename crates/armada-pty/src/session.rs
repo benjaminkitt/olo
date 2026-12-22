@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,9 @@ pub enum PtyEvent {
     Output { pty_id: String, tree_id: String, handle: String, seq: u64, bytes: Vec<u8> },
     /// Its screen made `cols` × `rows` (change number `seq`), before its program was told.
     Resized { pty_id: String, tree_id: String, handle: String, seq: u64, cols: u16, rows: u16 },
+    /// It keeps `lines` lines of history from here (change number `seq`): fewer than it
+    /// held, and its oldest went there ([`PtyManager::set_scrollback`]).
+    Scrollback { pty_id: String, tree_id: String, handle: String, seq: u64, lines: u32 },
     Exited { pty_id: String, tree_id: String, handle: String, code: i32 },
     /// Its program copied something (OSC 52): kept in the terminal's one slot, the newest
     /// only, for a person's app to take by `id` ([`PtySession::copied`]); its size; whether
@@ -165,7 +168,8 @@ enum Input {
 
 /// A terminal's screen and history as a `GHOSTSNP` snapshot ([`PtySession::snapshot`]):
 /// its size, and the number of the last change of the screen it holds (`seq`): every change
-/// after it is told with a higher one ([`PtyEvent::Output`], [`PtyEvent::Resized`]).
+/// after it is told with a higher one ([`PtyEvent::Output`], [`PtyEvent::Resized`],
+/// [`PtyEvent::Scrollback`]).
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub bytes: Vec<u8>,
@@ -246,9 +250,9 @@ pub struct PtySession {
     /// Its program's end claimed by this build to tell ([`Self::claim_end`]): an end not
     /// claimed is handed to the next build with the terminal ([`Self::hold_for_handoff`]).
     end_claimed: AtomicBool,
-    /// The number of the last change of its screen: what its program wrote, a resize.
-    /// Changed only under the screen's lock, where each change is made and passed on, so
-    /// the numbers' order is the screen's and every listener's.
+    /// The number of the last change of its screen: what its program wrote, a resize, a
+    /// change of the lines it keeps. Changed only under the screen's lock, where each change
+    /// is made and passed on, so the numbers' order is the screen's and every listener's.
     seq: Arc<AtomicU64>,
     human_input: Arc<AtomicU64>,
     /// Snapshots asked while the screen was in the middle of a sequence: taken by the
@@ -285,20 +289,41 @@ pub struct PtySession {
     /// words, then its Return ([`Self::write_message_and_submit_looking`]); `u64::MAX` till
     /// its words have been.
     typed_drawn: Arc<AtomicU64>,
+    /// The host's setting of its scrollback it keeps ([`PtyManager::scrollback`]'s packed
+    /// form: which setting, and its lines), read and written under the screen's lock: the
+    /// lines it was made with, as no setting yet, till it is given one.
+    scrollback_set: AtomicU64,
 }
 
 impl PtySession {
     /// Spawn a new PTY session and start its reader + ordered writer threads.
     pub fn spawn(tree_id: String, handle: String, cfg: &PtySpawnConfig, on_event: Option<mpsc::Sender<PtyEvent>>) -> Result<Arc<Self>, PtyError> {
         let pty = Arc::new(SpawnedPty::spawn(cfg)?);
-        Self::from_spawned(new_id(), cfg.run, cfg.personal, tree_id, handle, pty, cfg.cols, cfg.rows, Some((8, 16)), (None, 0), on_event, None, cfg.job.clone(), Lifetime::default())
+        Self::from_spawned(
+            new_id(),
+            cfg.run,
+            cfg.personal,
+            tree_id,
+            handle,
+            pty,
+            cfg.cols,
+            cfg.rows,
+            Some((8, 16)),
+            (None, 0),
+            on_event,
+            None,
+            cfg.job.clone(),
+            Lifetime::default(),
+            olo_rex_vt::DEFAULT_SCROLLBACK_LINES,
+        )
     }
 
-    /// Adopt an inherited PTY across a `SIGURG` hot-upgrade.
+    /// Adopt an inherited PTY across a `SIGURG` hot-upgrade, keeping `lines` lines of its
+    /// history from now on (its screen kept what the build before allowed).
     ///
     /// # Safety
     /// `entry.master_fd` must be a valid inherited PTY master descriptor.
-    pub unsafe fn adopt(entry: &HandoffEntry, on_event: Option<mpsc::Sender<PtyEvent>>, job: Option<Arc<JobTerm>>) -> Result<Arc<Self>, PtyError> {
+    pub unsafe fn adopt(entry: &HandoffEntry, on_event: Option<mpsc::Sender<PtyEvent>>, job: Option<Arc<JobTerm>>, lines: usize) -> Result<Arc<Self>, PtyError> {
         let pty = Arc::new(unsafe { SpawnedPty::adopt(entry.master_fd, entry.pid as libc::pid_t, (entry.started_ns > 0).then_some(entry.started_ns)) });
         // (Its screen as the build before left it; a blank one where that can't be read.)
         let screen = entry.screen.as_ref().and_then(|file| {
@@ -321,6 +346,7 @@ impl PtySession {
             entry.ended,
             job,
             Lifetime::default(),
+            lines,
         )?;
         *sess.input_seen.lock().unwrap_or_else(|e| e.into_inner()) = entry.input_seen.clone();
         Ok(sess)
@@ -345,6 +371,8 @@ impl PtySession {
         ended: Option<crate::pty::HandedEnd>,
         job: Option<Arc<JobTerm>>,
         lifetime: Lifetime,
+        // (How many lines of its history it keeps: the host's choice.)
+        lines: usize,
     ) -> Result<Arc<Self>, PtyError> {
         // (From its fork, on the forking thread, or its start as the build before said it:
         // taken before a start waited its turn there, a shell that failed at once after a
@@ -357,6 +385,7 @@ impl PtySession {
         // (A copy by kitty's protocol no larger than one kept: the terminal holds it as it
         // comes, 64 MiB by its own default.)
         term.limit_copies(PTY_COPY_MOST);
+        term.set_scrollback_lines(lines).map_err(|e| PtyError::Io(io::Error::other(e.to_string())))?;
         let term = Arc::new(Mutex::new(preview::Screen::new(term)));
         let typist = Arc::new(Mutex::new((None, 0)));
         let copy: Arc<Mutex<Option<Kept>>> = Arc::new(Mutex::new(None));
@@ -727,6 +756,7 @@ impl PtySession {
             lived,
             drawn,
             typed_drawn,
+            scrollback_set: AtomicU64::new(u64::from(u32::try_from(lines).unwrap_or(u32::MAX))),
         }))
     }
 
@@ -1109,6 +1139,30 @@ impl PtySession {
         let bytes = t.encode_snapshot().map_err(|e| io::Error::other(e.to_string()))?;
         let (cols, rows) = t.size();
         Ok(Snapshot { bytes, cols, rows, seq: self.seq.load(Ordering::Acquire) })
+    }
+
+    /// Keeps the host's setting `at` of its scrollback from now on (packed: which setting,
+    /// and its lines), where it is a later setting than the one it keeps: fewer lines than it
+    /// holds, and the oldest go at once. Two settings reaching it in either order (a change's
+    /// sweep, and its own registration's) leave it on the later. Another number of lines is
+    /// a change of its screen, numbered and passed on with the screen held as what its
+    /// program writes is: every copy lets go of the same lines at the same place. (Told by
+    /// the host's one push, sent past output still on its way, a copy trimmed before it
+    /// wrote that output kept lines the host had let go.)
+    fn keep_scrollback(&self, at: u64) {
+        let Ok(mut t) = self.term.lock() else { return };
+        let kept = self.scrollback_set.load(Ordering::Relaxed);
+        if at >> 32 <= kept >> 32 {
+            return;
+        }
+        self.scrollback_set.store(at, Ordering::Relaxed);
+        let lines = lines_set(at);
+        if lines != lines_set(kept) && t.set_scrollback_lines(lines).is_ok() {
+            let seq = self.seq.fetch_add(1, Ordering::AcqRel) + 1;
+            t.changed();
+            let lines = u32::try_from(lines).unwrap_or(u32::MAX);
+            broadcast(&self.subscribers, PtyEvent::Scrollback { pty_id: self.pty_id.clone(), tree_id: self.tree_id.clone(), handle: self.handle.clone(), seq, lines });
+        }
     }
 
     /// Plain text of the terminal screen + scrollback tail (zero external polling!).
@@ -1551,6 +1605,43 @@ pub struct PtyManager {
     /// ([`PtyManager::wait_tabled`]): a hand-over prepared meanwhile left that terminal out,
     /// and it closed with the exec, its run hung up.
     untabled: UntabledCount,
+    /// How many lines of history each terminal keeps ([`PtyManager::set_scrollback`]): the
+    /// host's one choice, for every terminal started or taken up here. Its low 32 bits are
+    /// the lines, its high ones how many times it has been set ([`PtySession::keep_scrollback`]).
+    scrollback: AtomicU64,
+    /// How many lines of history every terminal keeps: a change's number once the sweep
+    /// has given it to them all ([`PtyManager::scrollback_kept`]).
+    scrollback_kept: AtomicUsize,
+    /// Held while a change of [`Self::scrollback`] is given to every terminal, one change at
+    /// a time. It takes the tables' locks, one at a time; nothing holding a table's lock
+    /// takes it.
+    sweep: Mutex<()>,
+    /// What a test runs between a terminal's being given the host's setting and its table's
+    /// lock taken, once.
+    #[cfg(test)]
+    registering: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What a test runs with a terminal once it is in its table, the table's lock let go: as
+    /// the terminal is first seen there, once.
+    #[cfg(test)]
+    tabled_hook: Mutex<Option<SeenTabled>>,
+    /// What a test runs as a change of the host's scrollback is given to the terminals, with
+    /// what a read of the host's number gets then, once.
+    #[cfg(test)]
+    sweeping: Mutex<Option<Sweeping>>,
+}
+
+/// What a test runs with a terminal as it is first seen in its table ([`PtyManager::seen_tabled`]).
+#[cfg(test)]
+type SeenTabled = Box<dyn FnOnce(&Arc<PtySession>) + Send>;
+
+/// What a test runs as a change is given to the terminals, with what a read of the host's
+/// number gets then ([`PtyManager::sweeping`]).
+#[cfg(test)]
+type Sweeping = Box<dyn FnOnce(usize) + Send>;
+
+/// The lines of a setting of [`PtyManager::scrollback`].
+fn lines_set(at: u64) -> usize {
+    (at & u64::from(u32::MAX)) as usize
 }
 
 impl Default for PtyManager {
@@ -1564,6 +1655,15 @@ impl Default for PtyManager {
             asked: Mutex::new(asked),
             joined: (Mutex::new(0), Condvar::new()),
             untabled: Arc::new((Mutex::new(0), Condvar::new())),
+            scrollback: AtomicU64::new(olo_rex_vt::DEFAULT_SCROLLBACK_LINES as u64),
+            scrollback_kept: AtomicUsize::new(olo_rex_vt::DEFAULT_SCROLLBACK_LINES),
+            sweep: Mutex::new(()),
+            #[cfg(test)]
+            registering: Mutex::new(None),
+            #[cfg(test)]
+            tabled_hook: Mutex::new(None),
+            #[cfg(test)]
+            sweeping: Mutex::new(None),
         }
     }
 }
@@ -1587,6 +1687,90 @@ impl Drop for Untabled {
 impl PtyManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// How many lines of history the host's newest setting keeps: what a terminal started or
+    /// taken up here is made with. What a read of the host gets is [`Self::scrollback_kept`].
+    pub fn scrollback(&self) -> usize {
+        lines_set(self.scrollback.load(Ordering::Acquire))
+    }
+
+    /// Every terminal, those running now and those started or taken up after, keeps
+    /// `lines` lines of history: fewer than one holds, and its oldest go at once. A terminal
+    /// going in its table meanwhile is given it before it goes there
+    /// ([`Self::keeping_newest`]) where this sweep doesn't find it. A read of the host's
+    /// number gets it once every terminal keeps it ([`Self::scrollback_kept`]).
+    pub fn set_scrollback(&self, lines: usize) {
+        let _one = self.sweep.lock().unwrap_or_else(|e| e.into_inner());
+        let set = (self.scrollback.load(Ordering::Acquire) >> 32) + 1;
+        let at = set << 32 | u64::from(u32::try_from(lines).unwrap_or(u32::MAX));
+        self.scrollback.store(at, Ordering::Release);
+        #[cfg(test)]
+        self.sweeping();
+        let agents: Vec<Arc<PtySession>> = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        for sess in agents.iter().chain(&self.job_all()) {
+            sess.keep_scrollback(at);
+        }
+        self.scrollback_kept.store(lines_set(at), Ordering::Release);
+    }
+
+    /// How many lines of history every terminal keeps: the number of the last change once it
+    /// has been given to them all, what a read of the host gets. (Read as the change began,
+    /// it was a number that the terminals still to come in the sweep didn't keep.)
+    pub fn scrollback_kept(&self) -> usize {
+        self.scrollback_kept.load(Ordering::Acquire)
+    }
+
+    /// The host's setting, as a registration reads it ([`Self::keeping_newest`]).
+    fn tabled(&self) -> u64 {
+        self.scrollback.load(Ordering::Acquire)
+    }
+
+    /// The lock `lock` takes of a terminal's table, taken once `sess` keeps the host's newest
+    /// setting of its scrollback: given it before the lock (no terminal's lock is taken under
+    /// a table's), and again where a change stored another meanwhile. Put in its table under
+    /// that lock, the terminal is found there by the sweep of any change after, and is never
+    /// found there on an older setting. (Given it only before, it missed a change made
+    /// between then and its going in, whose sweep didn't find it, and kept the older number
+    /// for good.)
+    fn keeping_newest<G>(&self, sess: &PtySession, lock: impl Fn() -> G) -> G {
+        loop {
+            let at = self.tabled();
+            sess.keep_scrollback(at);
+            #[cfg(test)]
+            self.registering();
+            let table = lock();
+            if self.tabled() == at {
+                return table;
+            }
+        }
+    }
+
+    /// What a test runs between a terminal's making and its going in its table.
+    #[cfg(test)]
+    fn registering(&self) {
+        let run = self.registering.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(run) = run {
+            run();
+        }
+    }
+
+    /// What a test runs as a change is given to the terminals ([`Self::set_scrollback`]).
+    #[cfg(test)]
+    fn sweeping(&self) {
+        let run = self.sweeping.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(run) = run {
+            run(self.scrollback_kept());
+        }
+    }
+
+    /// What a test runs with `sess`, in its table now and its lock let go.
+    #[cfg(test)]
+    fn seen_tabled(&self, sess: &Arc<PtySession>) {
+        let run = self.tabled_hook.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(run) = run {
+            run(sess);
+        }
     }
 
     /// From now on every process this manager starts is forked by the calling thread, which
@@ -1700,9 +1884,25 @@ impl PtyManager {
     }
 
     fn register(&self, key: (String, String), cfg: &PtySpawnConfig, on_event: Option<mpsc::Sender<PtyEvent>>, pty: SpawnedPty, id: String, lifetime: Lifetime) -> Result<Arc<PtySession>, PtyError> {
-        let sess = PtySession::from_spawned(id, cfg.run, cfg.personal, key.0.clone(), key.1.clone(), Arc::new(pty), cfg.cols, cfg.rows, Some((8, 16)), (None, 0), on_event, None, None, lifetime.clone())
-            .inspect_err(|_| lifetime.reader_done(false))?;
-        let mut sessions = self.sessions.lock().unwrap();
+        let sess = PtySession::from_spawned(
+            id,
+            cfg.run,
+            cfg.personal,
+            key.0.clone(),
+            key.1.clone(),
+            Arc::new(pty),
+            cfg.cols,
+            cfg.rows,
+            Some((8, 16)),
+            (None, 0),
+            on_event,
+            None,
+            None,
+            lifetime.clone(),
+            self.scrollback(),
+        )
+        .inspect_err(|_| lifetime.reader_done(false))?;
+        let mut sessions = self.keeping_newest(&sess, || self.sessions.lock().unwrap());
         // (One started meanwhile: this one ended whole, its group with it, not kept.)
         if let Some(running) = sessions.get(&key).filter(|s| s.is_alive()) {
             let pid = running.pid;
@@ -1713,6 +1913,8 @@ impl PtyManager {
         }
         let old = sessions.insert(key, sess.clone());
         drop(sessions);
+        #[cfg(test)]
+        self.seen_tabled(&sess);
         if let Some(old) = old {
             old.lifetime.finish(TerminalEnd::Replaced);
         }
@@ -1781,8 +1983,9 @@ impl PtyManager {
             None,
             cfg.job.clone(),
             Lifetime::default(),
+            self.scrollback(),
         )?;
-        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job_id.to_owned(), sess.clone());
+        self.table_job(job_id, &sess);
         Ok(sess)
     }
 
@@ -1820,9 +2023,17 @@ impl PtyManager {
     /// # Safety
     /// `job.entry.master_fd` must be a valid PTY master descriptor inherited from that build.
     pub unsafe fn adopt_job(&self, job: &JobHandoff, term: Arc<JobTerm>, on_event: Option<mpsc::Sender<PtyEvent>>) -> Result<Arc<PtySession>, PtyError> {
-        let sess = unsafe { PtySession::adopt(&job.entry, on_event, Some(term)) }?;
-        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.job_id.clone(), sess.clone());
+        let sess = unsafe { PtySession::adopt(&job.entry, on_event, Some(term), self.scrollback()) }?;
+        self.table_job(&job.job_id, &sess);
         Ok(sess)
+    }
+
+    /// `sess`, job `job_id`'s terminal, put in the jobs' table once it keeps the host's newest
+    /// setting of its scrollback ([`Self::keeping_newest`]).
+    fn table_job(&self, job_id: &str, sess: &Arc<PtySession>) {
+        self.keeping_newest(sess, || self.jobs.lock().unwrap_or_else(|e| e.into_inner())).insert(job_id.to_owned(), sess.clone());
+        #[cfg(test)]
+        self.seen_tabled(sess);
     }
 
     pub fn get(&self, tree_id: &str, handle: &str) -> Option<Arc<PtySession>> {
@@ -1963,9 +2174,11 @@ impl PtyManager {
     pub unsafe fn adopt_all(&self, entries: &[HandoffEntry], on_event: Option<mpsc::Sender<PtyEvent>>) -> usize {
         let mut count = 0;
         for e in entries {
-            if let Ok(sess) = unsafe { PtySession::adopt(e, on_event.clone(), None) } {
+            if let Ok(sess) = unsafe { PtySession::adopt(e, on_event.clone(), None, self.scrollback()) } {
                 let key = (e.tree_id.clone(), e.handle.clone());
-                let old = self.sessions.lock().unwrap_or_else(|p| p.into_inner()).insert(key, sess);
+                let old = self.keeping_newest(&sess, || self.sessions.lock().unwrap_or_else(|p| p.into_inner())).insert(key, sess.clone());
+                #[cfg(test)]
+                self.seen_tabled(&sess);
                 if let Some(old) = old {
                     old.lifetime.finish(TerminalEnd::Replaced);
                 }
@@ -2248,7 +2461,7 @@ mod tests {
         // The next build's side, in this process: the descriptor as it would be inherited.
         entries[0].master_fd = unsafe { libc::dup(entries[0].master_fd) };
         let (heard, hears) = mpsc::channel();
-        let new = unsafe { PtySession::adopt(&entries[0], Some(heard), None) }.expect("adopt");
+        let new = unsafe { PtySession::adopt(&entries[0], Some(heard), None, olo_rex_vt::DEFAULT_SCROLLBACK_LINES) }.expect("adopt");
         assert!(new.plain_text(100).contains("shown-before"), "its screen was not kept:\n{}", new.plain_text(100));
         assert!(shows(&new, "meanwhile-1"), "what was written during the hand-over was lost:\n{}", new.plain_text(100));
         // (A client's numbered write, taken before the hand-over and sent again after it
@@ -2268,6 +2481,101 @@ mod tests {
         assert_eq!(first, Some(entries[0].seq + 1), "the next build numbered its changes again from the start");
 
         new.terminate(Duration::from_millis(300));
+    }
+
+    /// A terminal taken up from a build before this one keeps the host's scrollback, though
+    /// its screen came with that build's limit (a single page of the library's, about a
+    /// thousand lines), and a change on the host reaches it while it runs: an update that
+    /// left the terminals it took up at one page kept an agent's history short till its
+    /// next start. The library keeps whole pages, so the counts are bounds.
+    #[test]
+    fn a_terminal_taken_up_keeps_the_hosts_scrollback_and_follows_a_change() {
+        let dir = super::scratch::TestDir::make("olo-pty-scrollback-", "", usize::MAX, None);
+        let before = PtyManager::new();
+        let cfg = run_of("echo shown-before; read go; seq 1 20000; echo all-written; sleep 30");
+        let old = before.spawn("t1".into(), "w1".into(), &cfg, None).expect("spawn pty");
+        let hang_guard = Instant::now() + Duration::from_secs(60);
+        while !old.plain_text(5).contains("shown-before") && Instant::now() < hang_guard {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut entries = before.prepare_all_handoffs(&dir);
+        assert_eq!(entries.len(), 1);
+        // (Its screen as a build before #210 wrote it: the library's own limits.)
+        let file = entries[0].screen.clone().expect("its screen, written");
+        let (screen, _) = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(std::fs::read(&file).unwrap(), false, None).unwrap();
+        for option in [olo_rex_vt::ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, olo_rex_vt::ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES] {
+            // SAFETY: a null value restores the library's default, on a terminal this test owns.
+            unsafe { olo_rex_vt::ffi::ghostty_terminal_set(screen.raw(), option, std::ptr::null()) };
+        }
+        std::fs::write(&file, screen.encode_snapshot().unwrap()).unwrap();
+
+        let next = PtyManager::new();
+        next.set_scrollback(25_000);
+        // SAFETY: a copy of a descriptor this test holds, given to the session that takes it.
+        entries[0].master_fd = unsafe { libc::dup(entries[0].master_fd) };
+        assert_eq!(unsafe { next.adopt_all(&entries, None) }, 1);
+        let new = next.get("t1", "w1").expect("taken up");
+        new.write_input(b"go\n".to_vec()).unwrap();
+        while !new.plain_text(5).contains("all-written") && Instant::now() < hang_guard {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let kept = |sess: &PtySession| sess.plain_text(0).lines().map(|line| line.trim().to_owned()).collect::<Vec<_>>();
+        let lines = kept(&new);
+        assert!(lines.iter().any(|line| line == "all-written"), "its program's output never came (hang guard)");
+        assert!(lines.iter().any(|line| line == "1"), "a terminal taken up kept the build before's limit: {} lines", lines.len());
+
+        next.set_scrollback(10_000);
+        let lines = kept(&new);
+        assert!(lines.len() <= 10_000 + 30, "lowered to 10,000, it kept {} lines", lines.len());
+        assert!(!lines.iter().any(|line| line == "1"), "lowered, its oldest line stayed");
+        assert!(lines.iter().any(|line| line == "20000"), "lowered, its newest lines went too");
+        new.terminate(Duration::from_millis(300));
+        old.terminate(Duration::from_millis(300));
+    }
+
+    /// A terminal started for an agent, and one for a job, while the host's scrollback is
+    /// raised to 25,000 between its making (at 10,000) and its going in its table: its first
+    /// snapshot there, as an attach would take it the moment it can be found, keeps the new
+    /// number. (It kept the number it was made with: the change's sweep hadn't found it.)
+    /// The library keeps whole pages, so the first of 20,000 lines is the test.
+    #[test]
+    fn a_terminal_registered_as_the_number_changes_keeps_the_new_one() {
+        let cfg = run_of("sleep 30");
+        let raised_meanwhile = |manager: &Arc<PtyManager>, first: &Arc<Mutex<Option<Vec<u8>>>>| {
+            let to = Arc::downgrade(manager);
+            *manager.registering.lock().unwrap() = Some(Box::new(move || to.upgrade().expect("the manager").set_scrollback(25_000)));
+            let first = first.clone();
+            *manager.tabled_hook.lock().unwrap() = Some(Box::new(move |sess| *first.lock().unwrap() = Some(sess.snapshot(Duration::ZERO).expect("its first snapshot").bytes)));
+        };
+        let (agents, jobs) = (Arc::new(PtyManager::new()), Arc::new(PtyManager::new()));
+        let (agent_first, job_first) = (Arc::default(), Arc::default());
+        raised_meanwhile(&agents, &agent_first);
+        raised_meanwhile(&jobs, &job_first);
+        let _agent = Live(agents.spawn("t1".into(), "w1".into(), &cfg, None).expect("spawn the agent's pty"));
+        let _job = Live(jobs.job_spawn("j1", "t1".into(), &cfg, None).expect("spawn the job's pty"));
+        for (first, what) in [(&agent_first, "agent"), (&job_first, "job")] {
+            let bytes = first.lock().unwrap().take().unwrap_or_else(|| panic!("the {what}'s terminal was never seen in its table"));
+            let (mut copy, _) = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(bytes, false, None).expect("decode its snapshot");
+            let lines: String = (1..=20_000).map(|n| format!("{n}\r\n")).collect();
+            copy.vt_write(lines.as_bytes());
+            let kept = copy.format(FormatKind::Plain, false, true).unwrap_or_default();
+            assert!(kept.lines().any(|line| line.trim() == "1"), "the {what}'s first snapshot kept the number from before the change: {} lines", kept.lines().count());
+        }
+    }
+
+    /// A read of the host's number while a change is given to its terminals gets the number
+    /// from before, and the new one once every terminal keeps it. (It got the new one as the
+    /// change began, while terminals still to come in the sweep kept the old one.)
+    #[test]
+    fn a_change_is_read_once_every_terminal_keeps_it() {
+        let manager = PtyManager::new();
+        manager.set_scrollback(10_000);
+        let read = Arc::new(Mutex::new(None));
+        let during = read.clone();
+        *manager.sweeping.lock().unwrap() = Some(Box::new(move |lines| *during.lock().unwrap() = Some(lines)));
+        manager.set_scrollback(25_000);
+        assert_eq!(*read.lock().unwrap(), Some(10_000), "read during the change");
+        assert_eq!(manager.scrollback_kept(), 25_000, "read after it");
     }
 
     /// `argv` as a terminal's program, 100 × 30, in /var/tmp.

@@ -129,7 +129,8 @@ impl Picker<'_> {
         }
         loop {
             let left = self.deadline.checked_duration_since(Instant::now())?;
-            if !matches!(self.redraws.recv_timeout(left).ok()?, PtyEvent::Output { .. }) {
+            // (A change of the host's scrollback gives the same screen a new number.)
+            if !matches!(self.redraws.recv_timeout(left).ok()?, PtyEvent::Output { .. } | PtyEvent::Scrollback { .. }) {
                 return None;
             }
             let drawn = self.session.input_screen()?;

@@ -6172,6 +6172,14 @@ Alle stappen zijn uitgevoerd, maar dit ontbreekt nog: {}.
 Every step ran.
 Alle stappen zijn uitgevoerd.
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Elke terminal op deze computer bewaart alleen zijn nieuwste {n} regel. Oudere regels worden verwijderd voor iedereen die hem gebruikt.
+other: Elke terminal op deze computer bewaart alleen zijn nieuwste {n} regels. Oudere regels worden verwijderd voor iedereen die hem gebruikt.
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Elke terminal op deze host bewaart alleen zijn nieuwste {n} regel. Oudere regels worden verwijderd voor iedereen die hem gebruikt.
+other: Elke terminal op deze host bewaart alleen zijn nieuwste {n} regels. Oudere regels worden verwijderd voor iedereen die hem gebruikt.
+
 Every week
 Elke week
 
@@ -7715,6 +7723,16 @@ INI
 Its menu needs you: slow response
 Het menu heeft u nodig: trage reactie
 
+Keep less scrollback on this computer?
+Minder terugrolbuffer bewaren op deze computer?
+
+Keep less scrollback on {}?
+Minder terugrolbuffer bewaren op {}?
+
+Keep {n} Lines
+one: {n} regel bewaren
+other: {n} regels bewaren
+
 Leftovers
 Restanten
 
@@ -8595,6 +8613,17 @@ Automatisch draaien in tabletmodus
 Saving which Chrome to start…
 Chrome-keuze opslaan…
 
+Scrollback on This Host
+Terugrolbuffer op deze host
+
+Scrollback on this computer is now {n} lines.
+one: De terugrolbuffer op deze computer is nu {n} regel.
+other: De terugrolbuffer op deze computer is nu {n} regels.
+
+Scrollback on {} is now {n} lines.
+one: De terugrolbuffer op {} is nu {n} regel.
+other: De terugrolbuffer op {} is nu {n} regels.
+
 Setting up the Vault service…
 Kluisdienst wordt ingesteld…
 
@@ -8618,6 +8647,9 @@ De kluisdienst en de bijbehorende wachtwoorden en sleutels blijven op deze host 
 
 The camera stopped as the video started.
 De camera stopte toen de video begon.
+
+The host answered something else.
+De host antwoordde iets anders.
 
 The photo couldn’t be saved: {}
 De foto kon niet worden bewaard: {}
@@ -8742,6 +8774,10 @@ er was geen microfoon
 
 Update the Service
 Dienst bijwerken
+
+{n} Lines
+one: {n} regel
+other: {n} regels
 
 {n} interrupted downloads
 one: {n} onderbroken download
@@ -25092,6 +25128,10 @@ nog {}
 
 {} sessions with {} are back on {}.
 {} sessies met {} zijn weer op {}.
+
+{} set scrollback on this host to {n} lines.
+one: {} heeft de terugrolbuffer op deze host ingesteld op {n} regel.
+other: {} heeft de terugrolbuffer op deze host ingesteld op {n} regels.
 
 {} shared with this screen
 {} gedeeld met dit scherm

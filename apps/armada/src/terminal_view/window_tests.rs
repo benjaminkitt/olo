@@ -167,8 +167,8 @@ fn typing_during_attach_belongs_only_to_the_screen_seen() {
             let mut sync = TermSync::default();
             sync.show(Some(("lab".into(), "agent".into())));
             let n = sync.ask().unwrap();
-            let dos = sync.answered(n, reply);
-            t.finish_picture(&dos, sync.attached_pty(), cx)
+            let dos = sync.answered(n, reply, false);
+            t.finish_picture(&dos, sync.attached_pty(), sync.waiting(), cx)
         };
         let snapshot = |target: &str| Answer::Snapshot { pty_id: target.into(), seq: Some(43), bytes: vec![] };
         for target in ["new", "original"] {

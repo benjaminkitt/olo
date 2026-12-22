@@ -42515,7 +42515,14 @@ remote Rex workspaces (Rex API rev 19), alongside Terminal.
   `tools/build-ghostty-vt.sh`): lossless `GHOSTSNP` snapshot decoding,
   incremental `RenderState` dirty-row extraction, Kitty graphics,
   selection, search, OSC 133/7501, and Ghostty/`.itermcolors` theme
-  importers.
+  importers. A terminal from `GhosttyTerminal::new` keeps 10,000 lines
+  of history (`DEFAULT_SCROLLBACK_LINES`) and at most 128 MiB of it
+  (`limits::HISTORY_BYTES`), whichever comes first; the library's own
+  default, 10,000 bytes, is a single page, about a thousand lines at 80
+  columns. `set_scrollback_lines` changes the count; the library keeps
+  whole pages, so it is about that many lines, and fewer than a
+  terminal holds removes the oldest at once. A snapshot carries its
+  terminal's limits, so a client that decodes one keeps the sender's.
 - **`crates/rex` (`olo-rex-client` + `olo-rex-glance`)** speaks Rex API
   rev 19 (`rex.control.v1`, `rex.data.terminal.v1`, `rex.data.bytes.v1`,
   `rex.data.tcp.v1`) over local Unix sockets, HTTP/HTTPS/Tailscale, and
@@ -48622,6 +48629,44 @@ touching it:
   telemetry, `SIGURG` hot-upgrade FD handoff, strictly ordered FIFO
   input queue, and in-process `olo-rex-vt` `GhosttyTerminal` lossless
   `GHOSTSNP` binary snapshots.
+- **Scrollback is the host's (`crates/armada-core/src/scrollback.rs`,
+  `apps/armada/src/scrollback.rs`).** One number for the host says how
+  many lines of history every terminal the daemon keeps holds: 10,000
+  where nobody has chosen, from 10,000 to 50,000 as a person sets it
+  (View ▸ Terminal ▸ Scrollback on This Host, or `oa daemon scrollback
+  N`). The daemon refuses an agent's request. The daemon keeps the
+  number in its store (`scrollback_lines`), gives it to the
+  `PtyManager` before any terminal starts or is taken up from the
+  build before (`set_scrollback`), and says it in `DaemonStatus`. A
+  change reaches every running terminal at once and every app through
+  `ServerPush::ScrollbackChanged`, and each project's People gets an
+  item. Fewer lines removes the older lines of every terminal for
+  everyone, so the daemon refuses it (`scrollback_lowers`) unless the
+  request says the person was asked (`lower`): the app asks first in
+  an alert, and `oa` asks for `--yes`. A raise refused as fewer
+  (another person raised the host further meanwhile) opens the same
+  alert. The daemon makes one change at a time (`scrollback_change`),
+  from its check of what the host keeps to its push, so the pushes
+  leave in the order of the changes. A read of the host shows a change
+  only once every terminal keeps it (`scrollback_kept`). The app keeps
+  a pushed number over any answer or read asked before the push: the
+  number is what its menu shows. The app's copies of the terminals
+  don't follow that push, which can pass output still on its way.
+  Each terminal gives the change a number among its own, as it does a
+  size (`PtySession::keep_scrollback`, under the screen's lock), and
+  `ServerPush::PtyScrollback` tells it in that place. A copy keeps the
+  lines its snapshot's terminal kept, and `TermSync` applies the
+  changes numbered after it in order, so the copy lets go of the lines
+  its host does. An app from before that push meets a missing number
+  at the next output and asks for the terminal again. A terminal goes
+  into the `PtyManager`'s tables only once it keeps the newest setting
+  (each setting is numbered), so nothing attaches to it on an older
+  one. Each terminal's history also stops at 128 MiB, so a terminal 400
+  columns wide keeps about 38,700 lines at 50,000. A full 50,000 lines
+  takes about 33 MiB at 80 columns and 82 MiB at 200 (measured on a
+  release build). On a daemon too old to say its number, as with no
+  host connected, the submenu is off: every item in it is, and the
+  update bar says the host needs an update.
 - **Core engine & 4 supported harnesses (`crates/armada-core`):**
   SQLite WAL owner-only store (`0700`/`0600`), native support for
   **`claude`**, **`codex`**, **`agy`** (Antigravity), and **`pi`** (plus
@@ -55600,16 +55645,18 @@ in it is a fixture, a demo or a painted stand-in):
   C, request 56: "sometimes it doesn't redraw properly … until i resize
   it"). The host numbers each change to a terminal's screen under the
   screen's lock (`PtySession::seq`): what its program wrote
-  (`PtyOutput`'s `seq`, with the terminal's `pty_id`) and each resize,
-  pushed in its place among them (`PtyResized`). An attach answers a
+  (`PtyOutput`'s `seq`, with the terminal's `pty_id`), and each resize
+  and change of the lines it keeps, pushed in its place among them
+  (`PtyResized`, `PtyScrollback`). An attach answers a
   snapshot and the number of the last change in it (`PtyAttached`'s
   `seq`); asked while the screen is in the middle of a sequence (a
   program's write split between two reads, which libghostty's encoder
   refuses), it is taken when the sequence ends, the attach waiting up to
   `SNAPSHOT_WAIT` (1 s) on its worker, then refused (`snapshot_err`); a
   program that ended in the middle of one has the sequence cut (CAN). The
-  app's `term_sync::TermSync` applies consecutive writes and resizes
-  as they arrive, even during a repeat attach. An attach worker decodes
+  app's `term_sync::TermSync` applies consecutive writes, resizes and
+  changes of the scrollback's lines as they arrive, even during a repeat
+  attach. An attach worker decodes
   the agent's snapshot. If the copy already includes that change, the
   pane keeps its screen and scroll position. Until it has a base, or
   after a gap, it keeps up to 8 MiB of changes. It installs a snapshot
@@ -55683,8 +55730,9 @@ in it is a fixture, a demo or a painted stand-in):
     least 20 ms), and zlib compression on far hosts.
   - Apps set `Presenting::scoped_pty = true` on their presence channel.
     For scoped channels, `Engine::to_agent_viewers` sends agent
-    `PtyOutput` and `PtyResized` only to channels attached to that agent
-    via `Request::PtyAttach { present: Some(conn), view_seq }` (detached
+    `PtyOutput`, `PtyResized` and `PtyScrollback` only to channels
+    attached to that agent via
+    `Request::PtyAttach { present: Some(conn), view_seq }` (detached
     via `Request::PtyDetach { present, view_seq }` on agent switch or
     disconnect). Each agent attach/detach increments the window's
     monotonic `view_seq`, and `AgentViewers` ignores any request with
@@ -56046,17 +56094,26 @@ in it is a fixture, a demo or a painted stand-in):
   unlocks it by their own act (Unlock Terminal… on the Output heading,
   in the pull-down and the terminal's menu, asked first), and what they
   type goes the way an agent's terminal's does, in order, written to
-  that terminal or nowhere. An ended job's, one with no terminal, one
-  waiting its turn, or one whose terminal the host wouldn't attach (an
-  older daemon's job never has one) shows its kept output, with no lock
-  to unlock: a key pressed in it says why nothing reads what is typed
+  that terminal or nowhere. It can be unlocked and typed into only while
+  the window holds a complete copy of it (`job_terminal_target`): Unlock
+  Terminal… is greyed before the first copy and from a missing change
+  until the next one, though a terminal already unlocked can always be
+  locked again. Paste in its menu is greyed through that gap, and a paste
+  asked for in the gap is dropped (`TerminalView::reserve_paste`). An
+  ended job's, one with no terminal, one waiting its turn, or one whose
+  terminal the host wouldn't attach (an older daemon's job never has one)
+  shows its kept output, with no lock to unlock: a key pressed in it
+  says why nothing reads what is typed
   (`Lock::Ended`, `was_live` false). One shown live whose job ends as it
   is shown stays as it stood, its lock greyed with that as its tip and
-  its menu item greyed (`was_live` true). A job that may be waiting for an answer is "Asking" in the list
-  and on its head, a warning's mark, and `status:asking` finds it. The
-  kept output is read on a worker
-  by the job log's road at its last 10,000 lines (`KEPT_LINES`, within
-  the daemon's 4 MiB), written into a terminal there and handed to the
+  its menu item greyed (`was_live` true), from the job's record or the
+  host's word that the terminal ended (`PtyExited`, or an attach
+  answered `ended`), whichever comes first (`mark_job_run`). An older
+  listing that still says it runs changes nothing. A job that may be
+  waiting for an answer is "Asking" in the list and on its head, a
+  warning's mark, and `status:asking` finds it. The kept output is read
+  on a worker by the job log's road at its last 10,000 lines
+  (`KEPT_LINES`, within the daemon's 4 MiB), written into a terminal there and handed to the
   view whole (`TerminalView::show_built`), so a log tens of megabytes
   long never holds the window; a running job's is followed, a read at a
   time (64 KiB at most) through `write_vt`, drawn by the terminal alone,

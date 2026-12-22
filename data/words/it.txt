@@ -6172,6 +6172,14 @@ Tutti i passaggi sono stati eseguiti, ma manca ancora: {}.
 Every step ran.
 Tutti i passaggi sono stati eseguiti.
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Ogni terminale su questo computer terrà solo {n} riga, la più recente. Le righe più vecchie vengono rimosse per tutti quelli che lo usano.
+other: Ogni terminale su questo computer terrà solo le sue {n} righe più recenti. Le righe più vecchie vengono rimosse per tutti quelli che lo usano.
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Ogni terminale su questo host terrà solo {n} riga, la più recente. Le righe più vecchie vengono rimosse per tutti quelli che lo usano.
+other: Ogni terminale su questo host terrà solo le sue {n} righe più recenti. Le righe più vecchie vengono rimosse per tutti quelli che lo usano.
+
 Every week
 Ogni settimana
 
@@ -7715,6 +7723,16 @@ INI
 Its menu needs you: slow response
 Il suo menu ha bisogno di te: risposta lenta
 
+Keep less scrollback on this computer?
+Tenere meno cronologia del terminale su questo computer?
+
+Keep less scrollback on {}?
+Tenere meno cronologia del terminale su {}?
+
+Keep {n} Lines
+one: Tieni {n} riga
+other: Tieni {n} righe
+
 Leftovers
 Residui
 
@@ -8595,6 +8613,17 @@ Ruota automaticamente in modalità tablet
 Saving which Chrome to start…
 Salvataggio della scelta di Chrome…
 
+Scrollback on This Host
+Cronologia del terminale su questo host
+
+Scrollback on this computer is now {n} lines.
+one: La cronologia del terminale su questo computer ora è di {n} riga.
+other: La cronologia del terminale su questo computer ora è di {n} righe.
+
+Scrollback on {} is now {n} lines.
+one: La cronologia del terminale su {} ora è di {n} riga.
+other: La cronologia del terminale su {} ora è di {n} righe.
+
 Setting up the Vault service…
 Configurazione del servizio cassaforte…
 
@@ -8618,6 +8647,9 @@ Il servizio della cassaforte, le password e le chiavi restano su questo host.
 
 The camera stopped as the video started.
 La fotocamera si è fermata all’inizio del video.
+
+The host answered something else.
+L’host ha risposto qualcos’altro.
 
 The photo couldn’t be saved: {}
 Impossibile salvare la foto: {}
@@ -8742,6 +8774,10 @@ non c’era un microfono
 
 Update the Service
 Aggiorna il servizio
+
+{n} Lines
+one: {n} riga
+other: {n} righe
 
 {n} interrupted downloads
 one: {n} download interrotto
@@ -25092,6 +25128,10 @@ Selezione: {}, {}
 
 {} sessions with {} are back on {}.
 {} sessioni con {} sono di nuovo su {}.
+
+{} set scrollback on this host to {n} lines.
+one: {} ha impostato la cronologia del terminale di questo host a {n} riga.
+other: {} ha impostato la cronologia del terminale di questo host a {n} righe.
 
 {} shared with this screen
 {} condivisi con questo schermo

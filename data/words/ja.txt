@@ -6136,6 +6136,12 @@ Every step ran, and it still needs: {}.
 Every step ran.
 すべての手順を実行しました。
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+other: このコンピューターのすべてのターミナルは最新の {n} 行だけを残します。それより古い行は、使っている全員から削除されます。
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+other: このホストのすべてのターミナルは最新の {n} 行だけを残します。それより古い行は、使っている全員から削除されます。
+
 Every week
 毎週
 
@@ -7672,6 +7678,15 @@ INI
 Its menu needs you: slow response
 メニューがあなたを待っています：応答が遅れています
 
+Keep less scrollback on this computer?
+このコンピューターのスクロール履歴を減らしますか？
+
+Keep less scrollback on {}?
+{} のスクロール履歴を減らしますか？
+
+Keep {n} Lines
+other: {n} 行を残す
+
 Leftovers
 残りファイル
 
@@ -8548,6 +8563,15 @@ Rotate automatically in tablet mode
 Saving which Chrome to start…
 起動するChromeの選択を保存しています…
 
+Scrollback on This Host
+このホストのスクロール履歴
+
+Scrollback on this computer is now {n} lines.
+other: このコンピューターのスクロール履歴が {n} 行になりました。
+
+Scrollback on {} is now {n} lines.
+other: {} のスクロール履歴が {n} 行になりました。
+
 Setting up the Vault service…
 保管庫サービスを設定中…
 
@@ -8571,6 +8595,9 @@ The Vault service and its passwords and keys stay on this host.
 
 The camera stopped as the video started.
 ビデオの開始時にカメラが止まりました。
+
+The host answered something else.
+ホストは別のものを返しました。
 
 The photo couldn’t be saved: {}
 写真を保存できませんでした: {}
@@ -8694,6 +8721,9 @@ there was no microphone
 
 Update the Service
 サービスを更新
+
+{n} Lines
+other: {n} 行
 
 {n} interrupted downloads
 other: 中断されたダウンロード{n}件
@@ -24852,6 +24882,9 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 
 {} sessions with {} are back on {}.
 {}個のセッション（{}）が{}に戻りました。
+
+{} set scrollback on this host to {n} lines.
+other: {} がこのホストのスクロール履歴を {n} 行に設定しました。
 
 {} shared with this screen
 この画面と{}件共有中

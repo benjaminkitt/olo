@@ -25,6 +25,8 @@ pub(crate) struct Pushed {
     providers: u64,
     screens: u64,
     trees: u64,
+    /// The host's scrollback ([`ServerPush::ScrollbackChanged`]).
+    scrollback: u64,
     /// Of the project shown, since it was chosen: its board, pins and vault, its jobs and
     /// slots asked for again, and each of its agents, by id.
     board: u64,
@@ -51,6 +53,7 @@ impl Pushed {
             ServerPush::ProvidersUpdated(_) => self.providers = n,
             ServerPush::ScreensUpdated(_) => self.screens = n,
             ServerPush::TreesUpdated(_) => self.trees = n,
+            ServerPush::ScrollbackChanged { .. } => self.scrollback = n,
             ServerPush::BoardUpdated { tree_id, .. } if ours(tree_id) => self.board = n,
             ServerPush::PinsUpdated { tree_id, .. } if ours(tree_id) => self.pins = n,
             ServerPush::VaultUpdated(vault) if ours(&vault.tree_id) => self.vault = n,
@@ -68,6 +71,11 @@ impl Pushed {
     /// Whether the host's projects were pushed since a request asked at `asked`.
     pub(crate) fn trees_since(&self, asked: u64) -> bool {
         self.trees > asked
+    }
+
+    /// Whether the host's scrollback was pushed since a request asked at `asked`.
+    pub(crate) fn scrollback_since(&self, asked: u64) -> bool {
+        self.scrollback > asked
     }
 
     /// The project's jobs, slots and locks asked for again, for the push just applied (a job or a
@@ -112,6 +120,9 @@ impl ArmadaApp {
         }
         if since(pushed.screens) {
             listed.screens.clone_from(&self.screens);
+        }
+        if let Some(status) = &mut listed.status {
+            self.scrollback_as_pushed(status, asked);
         }
         if listed.active_tree.is_none() || listed.active_tree != self.active_tree {
             return true;

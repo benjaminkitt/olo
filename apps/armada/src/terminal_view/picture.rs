@@ -104,17 +104,18 @@ impl TerminalView {
         self.pastes.leave();
     }
 
-    /// Whether the app knows the run attached has ended. As it ends, the text asked of the
-    /// clipboard for it and the keys queued behind that text are let go, and what was drawn
-    /// ahead of an echo is taken away: nothing typed reaches the run, and its last screen
-    /// shows only what it wrote.
-    pub(crate) fn set_run_over(&mut self, over: bool, cx: &mut Cx<Self>) {
-        if over && !self.run_over {
+    /// Whether nothing reads what is typed here now, as the app knows: the run attached has
+    /// ended, or a job's terminal has no complete copy here. As that comes, the text asked of
+    /// the clipboard for it and the keys queued behind that text are let go, a question about
+    /// unlocking it is too, and what was drawn ahead of an echo is taken away: its screen
+    /// shows only what its program wrote. True where that changed.
+    pub(crate) fn set_nothing_reads(&mut self, nothing: bool, cx: &mut Cx<Self>) -> bool {
+        if nothing && !self.nothing_reads {
             self.end_visit();
             self.forget_predictions();
             cx.invalidate();
         }
-        self.run_over = over;
+        std::mem::replace(&mut self.nothing_reads, nothing) != nothing
     }
 
     pub(crate) fn abandon_attach(&mut self, cx: &mut Cx<Self>) -> bool {
@@ -149,11 +150,18 @@ impl TerminalView {
 
     // A busy PTY may have printed many lines since the picture. Only a
     // different run changes the destination. Inspect the deadline here
-    // and on input so a quiet pane never needs a timer.
-    pub(crate) fn finish_picture(&mut self, dos: &[crate::term_sync::Do], pty: Option<&str>, cx: &mut Cx<Self>) -> Option<Held> {
+    // and on input so a quiet pane never needs a timer. While an attach
+    // asked again by itself is `waiting` (a change after the snapshot is
+    // missing), what was typed stays held for the same run, its deadline
+    // from its first key.
+    pub(crate) fn finish_picture(&mut self, dos: &[crate::term_sync::Do], pty: Option<&str>, waiting: bool, cx: &mut Cx<Self>) -> Option<Held> {
+        let loaded = matches!(dos.first(), Some(crate::term_sync::Do::Load { .. }));
+        if !loaded && waiting {
+            return None;
+        }
         let allowed = self.may_send(Sent::Typed);
         let held = self.held.take()?;
-        if !matches!(dos.first(), Some(crate::term_sync::Do::Load { .. })) {
+        if !loaded {
             if self.blank {
                 self.empty(cx);
             } else {

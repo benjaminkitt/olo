@@ -6172,6 +6172,14 @@ Todas as etapas foram concluídas, mas ainda falta: {}.
 Every step ran.
 Todas as etapas foram concluídas.
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Cada terminal deste computador vai manter só {n} linha, a mais recente. As linhas mais antigas são removidas para todos que o usam.
+other: Cada terminal deste computador vai manter só as suas {n} linhas mais recentes. As linhas mais antigas são removidas para todos que o usam.
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Cada terminal deste host vai manter só {n} linha, a mais recente. As linhas mais antigas são removidas para todos que o usam.
+other: Cada terminal deste host vai manter só as suas {n} linhas mais recentes. As linhas mais antigas são removidas para todos que o usam.
+
 Every week
 Toda semana
 
@@ -7715,6 +7723,16 @@ INI
 Its menu needs you: slow response
 O menu precisa de você: resposta lenta
 
+Keep less scrollback on this computer?
+Manter menos histórico de rolagem neste computador?
+
+Keep less scrollback on {}?
+Manter menos histórico de rolagem em {}?
+
+Keep {n} Lines
+one: Manter {n} linha
+other: Manter {n} linhas
+
 Leftovers
 Restos
 
@@ -8595,6 +8613,17 @@ Girar automaticamente no modo tablet
 Saving which Chrome to start…
 Salvando a escolha do Chrome…
 
+Scrollback on This Host
+Histórico de rolagem neste host
+
+Scrollback on this computer is now {n} lines.
+one: O histórico de rolagem deste computador agora é de {n} linha.
+other: O histórico de rolagem deste computador agora é de {n} linhas.
+
+Scrollback on {} is now {n} lines.
+one: O histórico de rolagem de {} agora é de {n} linha.
+other: O histórico de rolagem de {} agora é de {n} linhas.
+
 Setting up the Vault service…
 Configurando o serviço do cofre…
 
@@ -8618,6 +8647,9 @@ O serviço do cofre, suas senhas e chaves permanecem neste host.
 
 The camera stopped as the video started.
 A câmera parou quando o vídeo começava.
+
+The host answered something else.
+O host respondeu outra coisa.
 
 The photo couldn’t be saved: {}
 Não foi possível salvar a foto: {}
@@ -8742,6 +8774,10 @@ não havia microfone
 
 Update the Service
 Atualizar o serviço
+
+{n} Lines
+one: {n} linha
+other: {n} linhas
 
 {n} interrupted downloads
 one: {n} download interrompido
@@ -25092,6 +25128,10 @@ Seleção: {}, {}
 
 {} sessions with {} are back on {}.
 {} sessões com {} voltaram a {}.
+
+{} set scrollback on this host to {n} lines.
+one: {} definiu o histórico de rolagem deste host em {n} linha.
+other: {} definiu o histórico de rolagem deste host em {n} linhas.
 
 {} shared with this screen
 {} compartilhados com esta tela

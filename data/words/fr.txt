@@ -6172,6 +6172,14 @@ Toutes les étapes ont été exécutées, mais il manque encore : {}.
 Every step ran.
 Toutes les étapes ont été exécutées.
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Chaque terminal de cet ordinateur ne gardera que {n} ligne, la plus récente. Les lignes plus anciennes sont supprimées pour tous ceux qui l’utilisent.
+other: Chaque terminal de cet ordinateur ne gardera que ses {n} lignes les plus récentes. Les lignes plus anciennes sont supprimées pour tous ceux qui l’utilisent.
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Chaque terminal de cet hôte ne gardera que {n} ligne, la plus récente. Les lignes plus anciennes sont supprimées pour tous ceux qui l’utilisent.
+other: Chaque terminal de cet hôte ne gardera que ses {n} lignes les plus récentes. Les lignes plus anciennes sont supprimées pour tous ceux qui l’utilisent.
+
 Every week
 Toutes les semaines
 
@@ -7715,6 +7723,16 @@ INI
 Its menu needs you: slow response
 Son menu a besoin de vous : réponse lente
 
+Keep less scrollback on this computer?
+Garder moins d’historique de défilement sur cet ordinateur ?
+
+Keep less scrollback on {}?
+Garder moins d’historique de défilement sur {} ?
+
+Keep {n} Lines
+one: Garder {n} ligne
+other: Garder {n} lignes
+
 Leftovers
 Restes
 
@@ -8595,6 +8613,17 @@ Faire pivoter automatiquement en mode tablette
 Saving which Chrome to start…
 Enregistrement du choix de Chrome…
 
+Scrollback on This Host
+Historique de défilement de cet hôte
+
+Scrollback on this computer is now {n} lines.
+one: L’historique de défilement de cet ordinateur est maintenant de {n} ligne.
+other: L’historique de défilement de cet ordinateur est maintenant de {n} lignes.
+
+Scrollback on {} is now {n} lines.
+one: L’historique de défilement de {} est maintenant de {n} ligne.
+other: L’historique de défilement de {} est maintenant de {n} lignes.
+
 Setting up the Vault service…
 Configuration du service du coffre…
 
@@ -8618,6 +8647,9 @@ Le service du coffre, ses mots de passe et ses clés restent sur cet hôte.
 
 The camera stopped as the video started.
 La caméra s’est arrêtée au début de la vidéo.
+
+The host answered something else.
+L’hôte a répondu autre chose.
 
 The photo couldn’t be saved: {}
 La photo n’a pas pu être enregistrée : {}
@@ -8742,6 +8774,10 @@ il n’y avait pas de micro
 
 Update the Service
 Mettre à jour le service
+
+{n} Lines
+one: {n} ligne
+other: {n} lignes
 
 {n} interrupted downloads
 one: {n} téléchargement interrompu
@@ -25092,6 +25128,10 @@ Sélection : {}, {}
 
 {} sessions with {} are back on {}.
 {} sessions avec {} sont de retour sur {}.
+
+{} set scrollback on this host to {n} lines.
+one: {} a réglé l’historique de défilement de cet hôte sur {n} ligne.
+other: {} a réglé l’historique de défilement de cet hôte sur {n} lignes.
 
 {} shared with this screen
 {} partagé avec cet écran

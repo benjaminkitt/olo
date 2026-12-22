@@ -6172,6 +6172,14 @@ Every step ran, and it still needs: {}.
 Every step ran.
 सभी चरण पूरे हुए।
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: इस कंप्यूटर का हर टर्मिनल अपनी सबसे नई {n} पंक्ति ही रखेगा। पुरानी पंक्तियाँ इसे इस्तेमाल करने वाले सभी लोगों के लिए हट जाती हैं।
+other: इस कंप्यूटर का हर टर्मिनल अपनी सबसे नई {n} पंक्तियाँ ही रखेगा। पुरानी पंक्तियाँ इसे इस्तेमाल करने वाले सभी लोगों के लिए हट जाती हैं।
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: इस होस्ट का हर टर्मिनल अपनी सबसे नई {n} पंक्ति ही रखेगा। पुरानी पंक्तियाँ इसे इस्तेमाल करने वाले सभी लोगों के लिए हट जाती हैं।
+other: इस होस्ट का हर टर्मिनल अपनी सबसे नई {n} पंक्तियाँ ही रखेगा। पुरानी पंक्तियाँ इसे इस्तेमाल करने वाले सभी लोगों के लिए हट जाती हैं।
+
 Every week
 हर हफ़्ते
 
@@ -7715,6 +7723,16 @@ INI
 Its menu needs you: slow response
 इसके मेनू को आपकी ज़रूरत है: धीमा जवाब
 
+Keep less scrollback on this computer?
+इस कंप्यूटर पर कम स्क्रॉल इतिहास रखें?
+
+Keep less scrollback on {}?
+{} पर कम स्क्रॉल इतिहास रखें?
+
+Keep {n} Lines
+one: {n} पंक्ति रखें
+other: {n} पंक्तियाँ रखें
+
 Leftovers
 बचा हुआ
 
@@ -8595,6 +8613,17 @@ Rotate automatically in tablet mode
 Saving which Chrome to start…
 Chrome का चुनाव सहेजा जा रहा है…
 
+Scrollback on This Host
+इस होस्ट का स्क्रॉल इतिहास
+
+Scrollback on this computer is now {n} lines.
+one: इस कंप्यूटर पर स्क्रॉल इतिहास अब {n} पंक्ति का है।
+other: इस कंप्यूटर पर स्क्रॉल इतिहास अब {n} पंक्तियों का है।
+
+Scrollback on {} is now {n} lines.
+one: {} पर स्क्रॉल इतिहास अब {n} पंक्ति का है।
+other: {} पर स्क्रॉल इतिहास अब {n} पंक्तियों का है।
+
 Setting up the Vault service…
 तिजोरी सेवा सेट अप हो रही है…
 
@@ -8618,6 +8647,9 @@ The Vault service and its passwords and keys stay on this host.
 
 The camera stopped as the video started.
 वीडियो शुरू होते ही कैमरा रुक गया।
+
+The host answered something else.
+होस्ट ने कुछ और जवाब दिया।
 
 The photo couldn’t be saved: {}
 फ़ोटो सहेजी नहीं जा सकी: {}
@@ -8742,6 +8774,10 @@ there was no microphone
 
 Update the Service
 सेवा अपडेट करें
+
+{n} Lines
+one: {n} पंक्ति
+other: {n} पंक्तियाँ
 
 {n} interrupted downloads
 one: {n} रुकी हुई डाउनलोड
@@ -25090,6 +25126,10 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 
 {} sessions with {} are back on {}.
 {1} वाले {0} सत्र फिर से {2} पर हैं।
+
+{} set scrollback on this host to {n} lines.
+one: {} ने इस होस्ट का स्क्रॉल इतिहास {n} पंक्ति पर सेट किया।
+other: {} ने इस होस्ट का स्क्रॉल इतिहास {n} पंक्तियों पर सेट किया।
 
 {} shared with this screen
 इस स्क्रीन से {} साझा

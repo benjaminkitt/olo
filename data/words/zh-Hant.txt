@@ -6136,6 +6136,12 @@ Every step ran, and it still needs: {}.
 Every step ran.
 所有步驟均已執行。
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+other: 這台電腦上的每個終端將只保留最新的 {n} 行。較舊的行會對所有使用它的人刪除。
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+other: 此主機上的每個終端將只保留最新的 {n} 行。較舊的行會對所有使用它的人刪除。
+
 Every week
 每週
 
@@ -7672,6 +7678,15 @@ INI
 Its menu needs you: slow response
 其選單需要您：回應緩慢
 
+Keep less scrollback on this computer?
+要減少這台電腦上的回溯緩衝區嗎？
+
+Keep less scrollback on {}?
+要減少 {} 上的回溯緩衝區嗎？
+
+Keep {n} Lines
+other: 保留 {n} 行
+
 Leftovers
 殘留檔案
 
@@ -8548,6 +8563,15 @@ Rotate automatically in tablet mode
 Saving which Chrome to start…
 正在儲存要啟動的 Chrome 版本…
 
+Scrollback on This Host
+此主機的回溯緩衝區
+
+Scrollback on this computer is now {n} lines.
+other: 這台電腦的回溯緩衝區現在為 {n} 行。
+
+Scrollback on {} is now {n} lines.
+other: {} 的回溯緩衝區現在為 {n} 行。
+
 Setting up the Vault service…
 正在設定保險庫服務…
 
@@ -8571,6 +8595,9 @@ The Vault service and its passwords and keys stay on this host.
 
 The camera stopped as the video started.
 影片開始時相機停止了。
+
+The host answered something else.
+主機回答了別的內容。
 
 The photo couldn’t be saved: {}
 無法儲存照片：{}
@@ -8694,6 +8721,9 @@ there was no microphone
 
 Update the Service
 更新服務
+
+{n} Lines
+other: {n} 行
 
 {n} interrupted downloads
 other: {n} 個中斷的下載
@@ -24852,6 +24882,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 
 {} sessions with {} are back on {}.
 {} 個工作階段（{}）已回到 {}。
+
+{} set scrollback on this host to {n} lines.
+other: {} 將此主機的回溯緩衝區設為 {n} 行。
 
 {} shared with this screen
 與此螢幕共享的有 {}

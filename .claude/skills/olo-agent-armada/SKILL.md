@@ -1187,7 +1187,12 @@ oa daemon setup-host --pubkey "ssh-ed25519 AAAA..."
 oa daemon hold --until <EPOCH_MS> --reason "landing batch 4"
 oa daemon unhold
 oa status --json
+
+# How many lines of history every terminal on this host keeps (10,000 unless a person set it)
+oa daemon scrollback
 ```
+
+Only people can change the host's scrollback, with `oa daemon scrollback N` (10,000 to 50,000) or the app's View ▸ Terminal ▸ Scrollback on This Host. The daemon refuses an agent's request. Lowering it removes older lines from every terminal on the host, so it needs `--yes`.
 
 ## Multi-User Connections (`op://`)
 Operators connect from `Olo Agent Armada` (on Olo Desktop or any Linux Wayland x86_64 desktop) by adding a host (`olo-agent-armada@host`), pasting an `op://VAULT/ITEM` SSH key reference (resolved in memory via `op`, never written to disk), and entering their handle and email. The client bootstraps a post-quantum **CNSA 2.0 QUIC** tunnel (ML-DSA-87 SHA-384 pinned) over SSH. Shared team keys record claimed handles; optional per-user keys show as `verified key` in audit logs and in each person's tip in the app, where everyone connected is shown on the agent they have in front of them (and `oa who` gives it to agents).

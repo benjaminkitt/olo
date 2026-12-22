@@ -154,7 +154,9 @@ unsafe impl Send for OwnedTerminal {}
 unsafe impl Sync for OwnedTerminal {}
 
 impl GhosttyTerminal {
-    /// Create a grid of up to 262,144 cells with at most 4096 on either axis.
+    /// Create a grid of up to 262,144 cells with at most 4096 on either axis. It keeps
+    /// [`limits::DEFAULT_SCROLLBACK_LINES`] lines of history, not the library's own 10,000
+    /// bytes (a single page, about a thousand lines at 80 columns).
     pub fn new(cols: u16, rows: u16) -> Result<Self, VtError> {
         limits::grid(cols, rows)?;
         crate::sys::init()?;
@@ -163,7 +165,21 @@ impl GhosttyTerminal {
         // SAFETY: the grid is bounded, raw is writable, and shared keeps the
         // allocator alive until the last native terminal or decoder is freed.
         check(unsafe { ffi::ghostty_terminal_new(shared.budget.raw(), &mut raw, cols, rows) })?;
-        Self::owned(raw, shared)
+        let mut terminal = Self::owned(raw, shared)?;
+        terminal.set_scrollback_lines(limits::DEFAULT_SCROLLBACK_LINES)?;
+        Ok(terminal)
+    }
+
+    /// Keep at most `lines` lines of history, and at most [`limits::HISTORY_BYTES`] of it,
+    /// whichever comes first. The library keeps whole pages, so it is about that many
+    /// lines: a page holds a few hundred. Fewer than it has now: the oldest go at once.
+    pub fn set_scrollback_lines(&mut self, lines: usize) -> Result<(), VtError> {
+        let _access = self.shared().change();
+        // SAFETY: each option copies one size_t from a live local, under the terminal's lock.
+        unsafe {
+            check(ffi::ghostty_terminal_set(self.raw(), ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, ptr::from_ref(&limits::HISTORY_BYTES).cast::<c_void>()))?;
+            check(ffi::ghostty_terminal_set(self.raw(), ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, ptr::from_ref(&lines).cast::<c_void>()))
+        }
     }
 
     // Called only on successful native construction, with the originating allocator.

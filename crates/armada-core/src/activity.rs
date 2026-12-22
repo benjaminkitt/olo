@@ -1738,6 +1738,7 @@ fn action_words(p: &serde_json::Value, handle: String) -> Option<ActivityWording
             Some(accent) => W::ChangedAccent { name: name()?, accent },
             None => W::RemovedAccent { name: name()? },
         },
+        "scrollback" => W::SetScrollback { lines: u32::try_from(p["lines"].as_u64()?).ok()? },
         "changed" if p["from_manifest"] == true => W::AppliedManifest { name: name()? },
         "made_lead" => W::MadeLead { handle, fork: p["from_fork"].as_bool()? },
         "resumed" => W::Resumed { handle },

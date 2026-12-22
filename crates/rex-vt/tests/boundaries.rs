@@ -373,3 +373,59 @@ fn a_programs_copy_is_taken_up_to_its_bound_and_a_read_is_never_answered() {
     assert_eq!(arrives(&mut t, most), Some(true), "a copy of the most kept didn't arrive whole");
     assert_eq!(arrives(&mut t, most + 1), Some(false), "a copy past the most kept wasn't said too long");
 }
+
+/// The lines of `t`'s history and screen, as plain text.
+fn kept_lines(t: &GhosttyTerminal) -> Vec<String> {
+    t.format(FormatKind::Plain, false, true).unwrap().lines().map(|line| line.trim().to_owned()).collect()
+}
+
+/// `n` numbered lines, from 1, as a program prints them.
+fn numbered(t: &mut GhosttyTerminal, n: usize) {
+    let text: String = (1..=n).map(|i| format!("line {i}\r\n")).collect();
+    t.vt_write(text.as_bytes());
+}
+
+/// A new terminal keeps 10,000 lines of history: the library's own default, 10,000 bytes,
+/// is a single page, so Olo Agent Armada's and Olo Rex Client's terminals kept about the
+/// last thousand lines of an agent's work at 80 columns. The library keeps whole pages, so
+/// the counts are bounds.
+#[test]
+fn a_new_terminal_keeps_ten_thousand_lines() {
+    let mut t = GhosttyTerminal::new(80, 24).unwrap();
+    numbered(&mut t, 9_000);
+    let kept = kept_lines(&t);
+    assert_eq!(kept.first().map(String::as_str), Some("line 1"), "9,000 lines didn't all stay: {} kept", kept.len());
+
+    let mut t = GhosttyTerminal::new(80, 24).unwrap();
+    numbered(&mut t, 12_000);
+    let kept = kept_lines(&t);
+    assert!(kept.len() <= DEFAULT_SCROLLBACK_LINES + 24, "more than 10,000 lines were kept: {}", kept.len());
+    assert!(kept.len() >= 9_000, "far fewer than 10,000 lines were kept: {}", kept.len());
+    assert!(!kept.iter().any(|line| line == "line 1"), "the oldest line stayed past 10,000");
+    assert_eq!(kept.iter().rev().find(|line| !line.is_empty()).map(String::as_str), Some("line 12000"));
+}
+
+/// A snapshot carries its terminal's limits, so a client that decodes one keeps the host's
+/// history whatever its own default: an older client (Olo Agent Armada's or Olo Rex Client's,
+/// with the library's one page) attached to a new host reads 10,000 lines back, and a
+/// client attached to one that keeps more reads more.
+#[test]
+fn a_snapshot_gives_its_reader_the_hosts_history() {
+    for (limit, fed) in [(None, 12_000), (Some(25_000), 20_000)] {
+        let mut host = GhosttyTerminal::new(80, 24).unwrap();
+        if let Some(lines) = limit {
+            host.set_scrollback_lines(lines).unwrap();
+        }
+        numbered(&mut host, fed);
+        let snapshot = host.encode_snapshot().unwrap();
+        let read = try_decode_snapshot_prefix(&snapshot, true, None).unwrap().expect("a whole snapshot").terminal;
+        let kept = kept_lines(&read);
+        assert_eq!(kept.iter().rev().find(|line| !line.is_empty()).map(String::as_str), Some(format!("line {fed}").as_str()));
+        if limit.is_some() {
+            assert_eq!(kept.first().map(String::as_str), Some("line 1"), "a host keeping 25,000 lines gave back {} of 20,000", kept.len());
+        } else {
+            assert!(kept.len() <= DEFAULT_SCROLLBACK_LINES + 24 && kept.len() >= 9_000, "{} lines read back of a host keeping 10,000", kept.len());
+            assert!(!kept.iter().any(|line| line == "line 1"), "the oldest line stayed past 10,000");
+        }
+    }
+}

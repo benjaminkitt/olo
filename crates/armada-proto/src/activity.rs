@@ -215,6 +215,10 @@ pub enum ActivityWording {
     Elevated { handle: String, minutes: u64, until: i64 },
     ResetElevation { handle: String, until: i64 },
     EndedElevation { handle: String },
+    /// How many lines of history every terminal on the host keeps, set.
+    SetScrollback {
+        lines: u32,
+    },
     #[serde(other)]
     Unknown,
 }

@@ -587,9 +587,10 @@ const ENDED_KEPT: usize = 64;
 impl ArmadaApp {
     /// The host connected to said that its terminal `pty_id` ended: by a push
     /// (`ServerPush::PtyExited`) or in the answer to an attach. Where it is the terminal
-    /// attached here, the view is told ([`Self::mark_run`]); another run's input is left
-    /// alone. An older host's push names no terminal and is never passed here: it may be of
-    /// a run before the one attached, or come before any attach.
+    /// attached here, or the job's shown live, its view is told ([`Self::mark_run`],
+    /// [`Self::mark_job_run`]); another run's input is left alone. An older host's push names
+    /// no terminal and is never passed here: it may be of a run before the one attached, or
+    /// come before any attach.
     pub(crate) fn pty_ended(&mut self, pty_id: String, cx: &mut Cx<Self>) {
         let ended = (self.host_key(), pty_id);
         if !self.ended_ptys.contains(&ended) {
@@ -599,6 +600,9 @@ impl ArmadaApp {
             self.ended_ptys.push_back(ended);
         }
         self.mark_run(cx);
+        self.mark_job_run(cx);
+        // (The Output heading's lock is drawn by this view.)
+        cx.invalidate();
     }
 
     /// Whether the run `pty` has ended: the host said so by its id, or an agent listed with
@@ -613,7 +617,7 @@ impl ArmadaApp {
     /// that text and what it drew of typing ahead of the echo.
     pub(crate) fn mark_run(&mut self, cx: &mut Cx<Self>) {
         let over = self.term_sync.attached_pty().is_some_and(|pty| self.run_over(pty));
-        self.terminal.update(cx, |t, cx| t.set_run_over(over, cx));
+        self.terminal.update(cx, |t, cx| t.set_nothing_reads(over, cx));
     }
 
     /// Whether the host connected to said that its terminal `pty` ended. Nothing says
