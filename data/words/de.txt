@@ -20170,6 +20170,12 @@ Aktualisieren Sie Olo auf diesem Computer, um Dateien an einen Pin anzuhängen.
 Update Olo on this computer to change these here.
 Aktualisieren Sie Olo auf diesem Computer, um dies hier zu ändern.
 
+Update Olo on this computer to manage servers for Antigravity.
+Aktualisieren Sie Olo auf diesem Computer, um Server für Antigravity zu verwalten.
+
+Update Olo on this computer to manage servers for Pi.
+Aktualisieren Sie Olo auf diesem Computer, um Server für Pi zu verwalten.
+
 Update Olo on this computer to place pins.
 Aktualisieren Sie Olo auf diesem Computer, um Pins zu platzieren.
 
@@ -20184,6 +20190,12 @@ Aktualisieren Sie Olo auf {}, um Dateien an einen Pin anzuhängen.
 
 Update Olo on {} to change these here.
 Aktualisieren Sie Olo auf {}, um dies hier zu ändern.
+
+Update Olo on {} to manage servers for Antigravity.
+Aktualisieren Sie Olo auf {}, um Server für Antigravity zu verwalten.
+
+Update Olo on {} to manage servers for Pi.
+Aktualisieren Sie Olo auf {}, um Server für Pi zu verwalten.
 
 Update Olo on {} to place pins.
 Aktualisieren Sie Olo auf {}, um Pins zu platzieren.
@@ -31921,6 +31933,12 @@ Keine MCP-Server
 No skills
 Keine Skills
 
+Couldn’t read the MCP servers
+Die MCP-Server konnten nicht gelesen werden
+
+Couldn’t read the skills
+Die Skills konnten nicht gelesen werden
+
 Antigravity · Read only
 Antigravity · Nur lesen
 
@@ -31944,6 +31962,9 @@ Anmeldung nötig
 
 No sign-in
 Keine Anmeldung
+
+Terminal sign-in
+Anmeldung im Terminal
 
 Timed out
 Zeit abgelaufen
@@ -32014,8 +32035,8 @@ Wählen Sie ein freigegebenes Tresorfeld.
 Choose the folder on the host that contains SKILL.md.
 Wählen Sie den Ordner mit SKILL.md auf dem Host.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code kann sich hier nicht anmelden. Prüfen Sie OAuth im angemeldeten Programm.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Nur Codex meldet sich hier an. Andere Programme melden sich im Terminal des jeweiligen Agenten an.
 
 Enter arguments as a JSON array of strings.
 Geben Sie die Argumente als JSON-Array aus Zeichenketten ein.

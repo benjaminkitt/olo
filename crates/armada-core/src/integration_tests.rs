@@ -1,11 +1,22 @@
 mod managed_integration_tests {
     use super::*;
+    use crate::engine::integrations::Launch;
     use olo_armada_proto::integrations::*;
     use std::{
         fs,
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
+        os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+        path::Path,
     };
+
+    /// A folder whose path a program's settings can name, and a stand-in's list of its
+    /// arguments, one a line: `/var/tmp`'s where the tests' own folder isn't UTF-8 or has a
+    /// line break in its path.
+    fn utf8_dir() -> TestDir {
+        let odd = super::super::scratch::root().to_str().is_none_or(|path| path.contains(['\n', '\r']));
+        TestDir::make("", "olo-mcp-", 81 - "/run/olo-armada".len(), odd.then(|| "/var/tmp".into()))
+    }
 
     fn request(change: Mcp) -> Request {
         Request::Mcp { tree_id: "website".into(), scope: Scope::Project, change }
@@ -32,13 +43,13 @@ mod managed_integration_tests {
         assert!(matches!(&rows.managed[0].transport, Transport::Http { url: saved, .. } if saved == url));
         assert!(rows.managed[0].harnesses.is_empty());
         let mut args = vec!["codex".into()];
-        eng.managed_servers(&eng.db.get_agent("website", "qa").unwrap(), &dir.join("unused"), &mut args).unwrap();
+        eng.managed_servers(&eng.db.get_agent("website", "qa").unwrap(), &Launch::only(&dir.join("unused")), &mut args).unwrap();
         assert_eq!(args, ["codex"]);
     }
 
     #[test]
     fn project_configs_keep_unrelated_account_servers_off_and_their_grants_separate() {
-        let (eng, dir) = two_projects();
+        let (eng, dir) = two_projects_in(utf8_dir());
         let cli = CallerContext::operator();
         let url = "https://issues.example/mcp";
         let server = || Transport::Http { url: url.into(), auth: Auth::OAuth };
@@ -92,7 +103,7 @@ mod managed_integration_tests {
         }
         assert_eq!(servers.values().filter(|t| t.get("url").and_then(toml::Value::as_str) == Some(url)).count(), 2);
         assert!(flags.contains(&"features.apps=false".to_owned()) && flags.contains(&"features.plugins=false".to_owned()));
-        let launch = |tree, handle, args: &mut Vec<String>| eng.managed_servers(&eng.db.get_agent(tree, handle).unwrap(), &dir.join("unused"), args).unwrap();
+        let launch = |tree, handle, args: &mut Vec<String>| eng.managed_servers(&eng.db.get_agent(tree, handle).unwrap(), &Launch::only(&dir.join("unused")), args).unwrap();
         let mut empty = vec!["codex".into(), "-c".into(), "mcp_servers={}".into()];
         launch("website", "qa", &mut empty);
         let table: toml::Table = empty[2].parse().unwrap();
@@ -425,7 +436,8 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
 
     #[test]
     fn a_probe_never_calls_a_tool_or_reports_a_servers_echo_of_a_vault_field() {
-        let (eng, dir) = two_projects();
+        let (eng, _home) = two_projects();
+        let dir = utf8_dir();
         eng.db.update_tree("website", |t| t.root_cwd = dir.display().to_string()).unwrap();
         let who = CallerContext::operator();
         const SECRET: &str = "fictional-secret-value";
@@ -463,7 +475,7 @@ printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"%s"}]}}\n' "$DEMO"
         *eng.agent_init.lock().unwrap() = Some(dir.join("fake"));
         let mut argv = vec!["codex".into()];
         let agent = eng.db.update_agent("website", "qa", |a| a.manifest.cwd = dir.display().to_string()).unwrap();
-        eng.managed_servers(&agent, &dir.join("socket"), &mut argv).unwrap();
+        eng.managed_servers(&agent, &Launch::only(&dir.join("socket")), &mut argv).unwrap();
         assert!(!argv.join(" ").contains(SECRET));
         assert!(argv.join(" ").contains("mcp-pipe"));
         // Use the revision from the actual launch, on the run's RPC path.
@@ -496,7 +508,346 @@ printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"%s"}]}}\n' "$DEMO"
         assert!(ask(&eng, &who, Request::VaultRemove { tree_id: "website".into(), item_id: item }).ok);
         assert!(connect("website", "qa").is_empty());
         assert!(!ask(&eng, &who, request(Mcp::Test { name: "stdio".into() })).ok);
-        let (_, why) = eng.managed_servers(&agent, &dir.join("socket"), &mut argv).unwrap_err();
+        let (_, why) = eng.managed_servers(&agent, &Launch::only(&dir.join("socket")), &mut argv).unwrap_err();
         assert!(why.contains("“http”") && !why.contains(SECRET));
+    }
+
+    /// An app from before Antigravity and Pi could be ticked shows only Claude Code and
+    /// Codex, so its edit of a server keeps the programs it couldn't show. A current app's
+    /// edit sets them all.
+    #[test]
+    fn an_older_apps_edit_keeps_a_servers_antigravity_and_pi() {
+        let (eng, _dir) = two_projects();
+        let current = CallerContext { wire: Some(olo_armada_proto::WIRE_LEVEL), ..CallerContext::operator() };
+        let older = CallerContext { wire: Some(olo_armada_proto::MCP_PROGRAMS_WIRE - 1), ..CallerContext::operator() };
+        let http = Transport::Http { url: "https://docs.example/mcp".into(), auth: Auth::None };
+        let all = vec![CliKind::Claude, CliKind::Codex, CliKind::Antigravity, CliKind::Pi];
+        assert!(ask(&eng, &current, request(Mcp::Add { name: "docs".into(), transport: http.clone(), harnesses: all })).ok);
+        let edit = |who: &CallerContext, harnesses| {
+            assert!(ask(&eng, who, request(Mcp::Edit { name: "docs".into(), transport: http.clone(), harnesses })).ok);
+            let Some(ResponseData::McpServers(rows)) = ask(&eng, who, request(Mcp::Show { name: "docs".into() })).data else { panic!() };
+            rows.managed[0].harnesses.clone()
+        };
+        assert_eq!(edit(&older, vec![CliKind::Codex]), [CliKind::Codex, CliKind::Antigravity, CliKind::Pi]);
+        assert_eq!(edit(&current, vec![CliKind::Pi]), [CliKind::Pi]);
+    }
+
+    /// Enabling or disabling a server for something that isn't one of the four programs is
+    /// refused whole: the server keeps its programs, and its revision, which a sign-in or a
+    /// running bridge of another program holds.
+    #[test]
+    fn a_change_that_names_no_program_leaves_the_server_as_it_was() {
+        let (eng, _dir) = two_projects();
+        let who = CallerContext::operator();
+        let transport = Transport::Http { url: "https://docs.example/mcp".into(), auth: Auth::None };
+        let both = vec![CliKind::Codex, CliKind::Pi];
+        assert!(ask(&eng, &who, request(Mcp::Add { name: "docs".into(), transport, harnesses: both.clone() })).ok);
+        let read = || {
+            let Some(ResponseData::McpServers(rows)) = ask(&eng, &who, request(Mcp::Show { name: "docs".into() })).data else { panic!() };
+            (rows.managed[0].harnesses.clone(), rows.managed[0].revision.clone())
+        };
+        let before = read();
+        assert_eq!(before.0, both);
+        for harnesses in [vec![CliKind::Command], vec![CliKind::Pi, CliKind::Command]] {
+            for change in [Mcp::Disable { name: "docs".into(), harnesses: harnesses.clone() }, Mcp::Enable { name: "docs".into(), harnesses }] {
+                let said = format!("{change:?}");
+                assert!(!ask(&eng, &who, request(change)).ok, "{said}");
+                assert_eq!(read(), before, "{said}");
+            }
+        }
+    }
+
+    /// The word after `flag` each time it stands in `argv`.
+    fn given(argv: &[String], flag: &str) -> Vec<String> {
+        argv.windows(2).filter(|pair| pair[0] == flag).map(|pair| pair[1].clone()).collect()
+    }
+
+    /// `handle` of project `site`, started in `work` with [`started_argv`], stopped and
+    /// started again: this start's argv.
+    fn started_again(eng: &Arc<ArmadaEngine>, handle: &str, work: &Path) -> Vec<String> {
+        let who = CallerContext::operator();
+        assert!(ask(eng, &who, Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false }).ok);
+        let env = work.join(format!("{handle}.env"));
+        fs::remove_file(&env).unwrap();
+        let started = ask(eng, &who, Request::AgentStart { tree_id: "site".into(), handle: handle.into() });
+        assert!(started.ok, "{:?}", started.error);
+        until("it never started again", 75, &|| fs::read_to_string(&env).is_ok_and(|e| e.contains("OLO_ARMADA_AGENT=")));
+        fs::read_to_string(work.join(format!("{handle}.argv"))).unwrap().lines().map(str::to_owned).collect()
+    }
+
+    /// `ag`, an Antigravity with one managed server, started in the folder given: its argv.
+    fn antigravity_with_a_server() -> (Arc<ArmadaEngine>, TestDir, PathBuf, Vec<String>) {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let work = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), vec![]);
+        fake_harness(&eng, &dir, CliKind::Antigravity);
+        let change = Mcp::Add { name: "docs".into(), transport: Transport::Http { url: "https://docs.example/mcp".into(), auth: Auth::None }, harnesses: vec![CliKind::Antigravity] };
+        assert!(ask(&eng, &CallerContext::operator(), Request::Mcp { tree_id: "site".into(), scope: Scope::Project, change }).ok);
+        let argv = started_argv(&eng, "ag", CliKind::Antigravity, &work, |_| {});
+        (eng, dir, work, argv)
+    }
+
+    /// Antigravity gets its servers and its skills at one start, each in a folder of the
+    /// run's, by one file of settings that trusts the servers' alone beside the agent's own.
+    /// Both go with the run.
+    #[test]
+    fn antigravity_gets_its_servers_and_its_skills_at_one_start() {
+        let (eng, _dir, work, _) = antigravity_with_a_server();
+        let who = CallerContext::operator();
+        let source = work.join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Read the draft").unwrap();
+        let change = Skill::Import { name: "notes".into(), source: source.display().to_string(), harnesses: vec![CliKind::Antigravity], preview: false };
+        assert!(ask(&eng, &who, Request::Skill { tree_id: "site".into(), scope: Scope::Project, change }).ok);
+        let argv = started_again(&eng, "ag", &work);
+        let folders: Vec<PathBuf> = given(&argv, "--add-dir").into_iter().map(PathBuf::from).collect();
+        let [_rules, servers, skills] = &folders[..] else { panic!("{folders:?}") };
+        assert!(fs::read_to_string(servers.join(".agents/plugins/olo-armada-mcp/mcp_config.json")).unwrap().contains("https://docs.example/mcp"));
+        assert_eq!(fs::read_to_string(skills.join(".agents/skills/notes/SKILL.md")).unwrap(), "Read the draft");
+        let settings = given(&argv, "--settings");
+        assert_eq!(settings.len(), 1);
+        let said: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings[0]).unwrap()).unwrap();
+        assert_eq!(said, serde_json::json!({ "trustedWorkspaces": [work, servers] }));
+        assert!(ask(&eng, &who, Request::AgentStop { tree_id: "site".into(), handle: "ag".into(), tree_subtree: false }).ok);
+        until("the run's folders are still there", 75, &|| !servers.exists() && !skills.exists());
+    }
+
+    /// An agent may keep plugins of its own in its rules folder, one with the name of
+    /// Armada's too. Starts with and without servers go ahead and leave them as they were.
+    #[test]
+    fn a_plugin_in_the_rules_folder_is_never_armadas_to_change() {
+        let (eng, _dir, work, argv) = antigravity_with_a_server();
+        let theirs = PathBuf::from(&given(&argv, "--add-dir")[0]).join(".agents/plugins/olo-armada-mcp");
+        fs::create_dir_all(&theirs).unwrap();
+        let files = [".olo-armada", "plugin.json", "mcp_config.json", "keep"].map(|name| theirs.join(name));
+        for file in &files {
+            fs::write(file, if file.ends_with(".olo-armada") { "" } else { "theirs" }).unwrap();
+        }
+        let read = || files.each_ref().map(|file| fs::read_to_string(file).ok());
+        let before = read();
+        for servers in [true, false] {
+            if !servers {
+                let change = Mcp::Disable { name: "docs".into(), harnesses: vec![CliKind::Antigravity] };
+                assert!(ask(&eng, &CallerContext::operator(), Request::Mcp { tree_id: "site".into(), scope: Scope::Project, change }).ok);
+            }
+            assert_eq!(given(&started_again(&eng, "ag", &work), "--add-dir").len(), 1 + usize::from(servers));
+            assert_eq!(read(), before, "servers: {servers}");
+            assert_eq!(fs::read_dir(&theirs).unwrap().count(), files.len(), "servers: {servers}");
+        }
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "ag".into(), tree_subtree: false }).ok);
+    }
+
+    /// The switch for the account's MCP servers says it changes nothing for Pi, and nothing
+    /// is what it changes: a later harness doesn't take up what was asked of Pi. The rest of
+    /// the same request is done.
+    #[test]
+    fn a_switch_that_changes_nothing_for_pi_is_not_kept_for_the_harness_after_it() {
+        use olo_armada_proto::harness_change::{HarnessChoice, HarnessEffort};
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let work = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), vec![]);
+        fake_harness(&eng, &dir, CliKind::Codex);
+        fake_harness(&eng, &dir, CliKind::Pi);
+        project(&eng, "site");
+        let who = person("kim");
+        for (handle, was, next) in [("a", false, CliKind::Claude), ("b", false, CliKind::Codex), ("c", true, CliKind::Claude)] {
+            let mut m = AgentManifest::minimal("site", handle, CliKind::Pi, work.to_string_lossy());
+            m.policy.allow_token_pool = false;
+            m.policy.account_mcp = was;
+            m.flags = if was { vec![] } else { vec!["--no-mcp".into()] };
+            assert!(ask(&eng, &who, Request::AgentUpsert { manifest: m, start_now: false }).ok);
+            let switch = Request::AgentSetAssist {
+                tree_id: "site".into(),
+                handle: handle.into(),
+                auto_approve: None,
+                keep_going: Some(true),
+                full_permissions: None,
+                keep_going_message: None,
+                account_mcp: Some(!was),
+            };
+            let Some(ResponseData::Verb(answer)) = ask(&eng, &who, switch).data else { panic!("{handle}") };
+            assert!(!answer.applied && answer.message.contains("changes nothing"), "{}", answer.message);
+            let kept = || eng.db.get_agent("site", handle).unwrap().manifest.policy;
+            assert_eq!((kept().account_mcp, kept().keep_going), (was, true), "{handle}");
+            let told: Vec<String> =
+                [EventKind::PersonActed, EventKind::DaemonNotice].into_iter().flat_map(|kind| events_of(&eng, kind)).filter(|e| e.handle.as_deref() == Some(handle)).map(|e| e.summary).collect();
+            assert!(told.iter().any(|line| line.contains("Keep It Going")) && !told.iter().any(|line| line.contains("MCP")), "{told:?}");
+            let choice = HarnessChoice { cli: next, model: Some("test-model".into()), effort: HarnessEffort::Keep };
+            let reply = ask(&eng, &who, Request::AgentHarnessPreview { tree_id: "site".into(), handle: handle.into(), choice: choice.clone() });
+            let Some(ResponseData::HarnessPreview(confirmed)) = reply.data else { panic!("{reply:?}") };
+            let changed = ask(&eng, &who, Request::AgentHarnessChange { tree_id: "site".into(), handle: handle.into(), choice, confirmed, restart_now: false });
+            assert!(changed.ok, "{:?}", changed.error);
+            assert_eq!((eng.db.get_agent("site", handle).unwrap().manifest.cli, kept().account_mcp), (next, was), "{handle}");
+            assert!(ask(&eng, &who, Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false }).ok);
+        }
+    }
+
+    /// Pi's own folder is a path a person gave, so it may have a line break in its name. What
+    /// Armada says of it stays one line, and the file read is the one in that folder.
+    #[test]
+    fn a_line_break_in_pis_folder_never_breaks_a_line_said_of_it() {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let work = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), vec![]);
+        fake_harness(&eng, &dir, CliKind::Pi);
+        let folder = dir.join("pi\nnext\u{2028}");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("mcp.json"), r#"{"mcpServers":{"github":{}}}"#).unwrap();
+        started_argv(&eng, "pi", CliKind::Pi, &work, |m| m.flags = vec!["--agent-dir".into(), folder.to_str().unwrap().into()]);
+        let started = events_of(&eng, EventKind::AgentStarted).into_iter().rfind(|e| e.handle.as_deref() == Some("pi")).unwrap().summary;
+        let switch =
+            Request::AgentSetAssist { tree_id: "site".into(), handle: "pi".into(), auto_approve: None, keep_going: None, full_permissions: None, keep_going_message: None, account_mcp: Some(true) };
+        let Some(ResponseData::Verb(answer)) = ask(&eng, &CallerContext::operator(), switch).data else { panic!() };
+        // (Its last two names: the folder of the test's own above them may have some too.)
+        for said in [&started, &answer.message] {
+            assert!(said.contains(r"/pi\nnext\u{2028}/mcp.json") && !said.contains(['\n', '\u{2028}']), "{said:?}");
+        }
+        assert!(started.contains("whatever its switch says: github"), "{started:?}");
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "pi".into(), tree_subtree: false }).ok);
+    }
+
+    /// Pi with a flag that keeps it from every MCP server is never said to run the account's:
+    /// not as it starts, not in the list of agents, and the switch's answer names the flag.
+    #[test]
+    fn a_pi_whose_flags_turn_mcp_off_is_not_said_to_run_the_accounts_servers() {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let work = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), vec![]);
+        fake_harness(&eng, &dir, CliKind::Pi);
+        *eng.agent_init.lock().unwrap() = Some(write_fake_script(&dir, "agent-init", "#!/bin/sh\nwhile test \"$1\" != --; do shift; done\nshift\nexec \"$@\"\n"));
+        fs::create_dir_all(dir.join("home/.pi/agent")).unwrap();
+        fs::write(dir.join("home/.pi/agent/mcp.json"), r#"{"mcpServers":{"github":{"url":"https://github.example/mcp"}}}"#).unwrap();
+        started_argv(&eng, "pi", CliKind::Pi, &work, |m| {
+            m.flags = vec!["--no-mcp".into()];
+            m.env_strip.push("PI_CODING_AGENT_DIR".into());
+        });
+        let said = events_of(&eng, EventKind::AgentStarted).into_iter().rfind(|e| e.handle.as_deref() == Some("pi")).unwrap().summary;
+        assert!(!said.contains("MCP servers"), "{said}");
+        for (flags, off) in [(&["--no-mcp"][..], Some("--no-mcp")), (&["--no-extensions"], Some("--no-extensions")), (&["-ne"], Some("-ne")), (&["--", "--no-mcp"], None)] {
+            let agent = eng.db.update_agent("site", "pi", |a| {
+                a.manifest.flags = flags.iter().map(|f| (*f).to_owned()).collect();
+                a.manifest.policy.account_mcp = true;
+            });
+            let view = eng.view_of(&agent.unwrap());
+            assert_eq!((view.account_mcp, view.account_mcp_always), (off.is_none(), off.is_none()), "{flags:?}");
+            let switch = Request::AgentSetAssist {
+                tree_id: "site".into(),
+                handle: "pi".into(),
+                auto_approve: None,
+                keep_going: None,
+                full_permissions: None,
+                keep_going_message: None,
+                account_mcp: Some(true),
+            };
+            let Some(ResponseData::Verb(answer)) = ask(&eng, &CallerContext::operator(), switch).data else { panic!("{flags:?}") };
+            match off {
+                Some(flag) => assert_eq!(answer.message, format!("the account's MCP servers switch changes nothing for `pi`: its {flag} flag keeps Pi from every MCP server")),
+                None => assert!(answer.message.contains("~/.pi/agent/mcp.json"), "{}", answer.message),
+            }
+        }
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "pi".into(), tree_subtree: false }).ok);
+    }
+
+    /// Antigravity and Pi start with the servers ticked for them, by files of the start's
+    /// own, private and in its run's folder: Antigravity's a plugin in a folder trusted for
+    /// that run alone, gone with it, Pi's an extension. Neither file holds a Vault value, and
+    /// the account's own configuration is never written. Servers turned off for Antigravity
+    /// leave its next start with no plugin. Flags that would hide the servers are refused in
+    /// words, and so is a start that finds something in its files' place, which stays. Pi's
+    /// start says which of the account's own servers it runs whatever its switch says.
+    #[test]
+    fn antigravity_and_pi_start_with_their_managed_servers_and_the_accounts_files_untouched() {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let work = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), vec![]);
+        fake_harness(&eng, &dir, CliKind::Antigravity);
+        fake_harness(&eng, &dir, CliKind::Pi);
+        // (Every run is started through the daemon's program: this one runs what follows `--`.)
+        *eng.agent_init.lock().unwrap() = Some(write_fake_script(&dir, "agent-init", "#!/bin/sh\nwhile test \"$1\" != --; do shift; done\nshift\nexec \"$@\"\n"));
+        let who = CallerContext::operator();
+        const SECRET: &str = "fictional-secret-value";
+        let item = vault_add(&eng, &who, "site", "Demo", vec![vault_field("token", SECRET)]).unwrap();
+        let binding = Binding { item_id: item, field: "token".into(), by_project: Default::default() };
+        let send = |change| ask(&eng, &who, Request::Mcp { tree_id: "site".into(), scope: Scope::Project, change });
+        let all = vec![CliKind::Claude, CliKind::Codex, CliKind::Antigravity, CliKind::Pi];
+        let url = "https://docs.example/mcp";
+        let stdio = Transport::Stdio { command: "/bin/sh".into(), args: vec![], env_bindings: BTreeMap::from([("TOKEN".into(), binding)]) };
+        for (name, transport) in [("notes", stdio), ("docs", Transport::Http { url: url.into(), auth: Auth::None })] {
+            let reply = send(Mcp::Add { name: name.into(), transport, harnesses: all.clone() });
+            assert!(reply.ok, "{:?}", reply.error);
+        }
+        let both = |servers: &serde_json::Map<String, serde_json::Value>| {
+            servers.len() == 2
+                && servers.iter().any(|(k, v)| k.starts_with("olo_docs_") && *v == serde_json::json!({ "url": url }))
+                && servers.iter().any(|(k, v)| k.starts_with("olo_notes_") && v["args"][0] == "mcp-pipe")
+        };
+        let after = |argv: &[String], flag: &str| argv[argv.iter().position(|a| a == flag).unwrap_or_else(|| panic!("no {flag}: {argv:?}")) + 1].clone();
+
+        let argv = started_argv(&eng, "ag", CliKind::Antigravity, &work, |_| {});
+        let added = given(&argv, "--add-dir");
+        assert_eq!(added.len(), 2, "{argv:?}");
+        let plugin = Path::new(&added[1]).join(".agents/plugins/olo-armada-mcp");
+        let config = fs::read_to_string(plugin.join("mcp_config.json")).unwrap();
+        assert!(!config.contains(SECRET));
+        let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+        assert!(both(config["mcpServers"].as_object().unwrap()), "{config}");
+        assert_eq!(fs::read_to_string(plugin.join("plugin.json")).unwrap(), r#"{"name":"olo-armada-mcp"}"#);
+        let trusted = |argv: &[String]| serde_json::from_str::<serde_json::Value>(&fs::read_to_string(after(argv, "--settings")).unwrap()).unwrap()["trustedWorkspaces"].clone();
+        assert_eq!(trusted(&argv), serde_json::json!([work.to_string_lossy(), added[1]]));
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert!(plugin.ancestors().take(4).all(|dir| mode(dir) == 0o700));
+        assert!(["plugin.json", "mcp_config.json"].iter().all(|name| mode(&plugin.join(name)) == 0o600));
+        let again = given(&started_again(&eng, "ag", &work), "--add-dir");
+        assert!(again[0] == added[0] && again[1] != added[1], "{again:?}");
+        assert!(Path::new(&again[1]).join(".agents/plugins/olo-armada-mcp/mcp_config.json").is_file() && !Path::new(&added[1]).exists());
+
+        fs::create_dir_all(dir.join("home/.pi/agent")).unwrap();
+        fs::write(dir.join("home/.pi/agent/mcp.json"), r#"{"mcpServers":{"github":{"url":"https://github.example/mcp"}}}"#).unwrap();
+        let argv = started_argv(&eng, "pi", CliKind::Pi, &work, |m| m.env_strip.push("PI_CODING_AGENT_DIR".into()));
+        let script = fs::read_to_string(after(&argv, "--extension")).unwrap();
+        assert!(!script.contains(SECRET) && script.contains("pi.registerMcpServer(name, config)"), "{script}");
+        let servers = script.lines().find_map(|l| l.strip_prefix("const servers = ")).unwrap().trim_end_matches(';');
+        assert!(both(serde_json::from_str::<serde_json::Value>(servers).unwrap().as_object().unwrap()), "{servers}");
+        let said = events_of(&eng, EventKind::AgentStarted).into_iter().rfind(|e| e.handle.as_deref() == Some("pi")).unwrap().summary;
+        assert!(said.contains("Pi runs the MCP servers the account's ~/.pi/agent/mcp.json names, whatever its switch says: github"), "{said}");
+        assert_eq!(fs::read_to_string(dir.join("home/.pi/agent/mcp.json")).unwrap(), r#"{"mcpServers":{"github":{"url":"https://github.example/mcp"}}}"#);
+        assert!(!dir.join("home/.gemini").exists());
+
+        let pi = eng.db.get_agent("site", "pi").unwrap();
+        for flag in ["--no-mcp", "--no-extensions", "-ne"] {
+            let (_, why) = eng.managed_servers(&pi, &Launch::only(&dir), &mut vec!["pi".into(), flag.into()]).unwrap_err();
+            assert_eq!(why, format!("This Pi agent’s {flag} flag keeps it from its MCP servers. Remove the flag, or clear Pi for those servers in MCPs & Skills."));
+        }
+        let ag = eng.db.update_agent("site", "ag", |a| a.manifest.flags = vec!["--settings".into(), "/srv/its-own.json".into()]).unwrap();
+        let (_, why) = eng.managed_servers(&ag, &Launch::only(&dir), &mut vec!["agy".into()]).unwrap_err();
+        assert_eq!(why, "This Antigravity agent’s --settings flag keeps it from its MCP servers. Remove the flag, or clear Antigravity for those servers in MCPs & Skills.");
+        let ag = eng.db.update_agent("site", "ag", |a| a.manifest.flags.clear()).unwrap();
+        // (A path that isn't UTF-8 can't go in a program's settings: refused, never misspelt.)
+        let (odd, taken) = (dir.join(std::ffi::OsStr::from_bytes(b"odd-\xff")), dir.join("taken"));
+        fs::create_dir(&odd).unwrap();
+        fs::create_dir(&taken).unwrap();
+        fs::write(taken.join("mcp"), "theirs").unwrap();
+        fs::write(taken.join("olo-armada-mcp.mjs"), "theirs").unwrap();
+        let here = dir.as_path();
+        for (agent, socket, run, said) in [
+            (&ag, here, odd.as_path(), "Antigravity wouldn’t load its MCP servers"),
+            (&ag, here, taken.as_path(), "Antigravity wouldn’t load its MCP servers"),
+            (&pi, here, odd.as_path(), "Pi can’t get its MCP servers"),
+            (&pi, here, taken.as_path(), "Pi can’t get its MCP servers"),
+            (&pi, odd.as_path(), taken.as_path(), "The MCP relay is unavailable"),
+        ] {
+            let mut argv = vec!["program".to_owned()];
+            let (_, why) = eng.managed_servers(agent, &Launch { socket, run }, &mut argv).unwrap_err();
+            assert!(why.contains(said), "{why}");
+            assert!(argv.len() == 1 && fs::read_dir(&odd).unwrap().next().is_none(), "{said}: {argv:?}");
+        }
+        assert!(["mcp", "olo-armada-mcp.mjs"].iter().all(|name| fs::read_to_string(taken.join(name)).unwrap() == "theirs"));
+
+        for name in ["notes", "docs"] {
+            assert!(send(Mcp::Disable { name: name.into(), harnesses: vec![CliKind::Antigravity] }).ok);
+        }
+        let argv = started_again(&eng, "ag", &work);
+        assert_eq!(given(&argv, "--add-dir"), added[..1]);
+        assert!(!Path::new(&again[1]).exists());
+        assert_eq!(trusted(&argv), serde_json::json!([work.to_string_lossy()]));
+        for handle in ["ag", "pi"] {
+            assert!(ask(&eng, &who, Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false }).ok);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

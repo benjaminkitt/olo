@@ -20344,6 +20344,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 Обновите Olo на этом компьютере, чтобы менять это здесь.
 
+Update Olo on this computer to manage servers for Antigravity.
+Обновите Olo на этом компьютере, чтобы управлять серверами Antigravity.
+
+Update Olo on this computer to manage servers for Pi.
+Обновите Olo на этом компьютере, чтобы управлять серверами Pi.
+
 Update Olo on this computer to place pins.
 Обновите Olo на этом компьютере, чтобы размещать закрепы.
 
@@ -20358,6 +20364,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 Обновите Olo на {}, чтобы менять это здесь.
+
+Update Olo on {} to manage servers for Antigravity.
+Обновите Olo на {}, чтобы управлять серверами Antigravity.
+
+Update Olo on {} to manage servers for Pi.
+Обновите Olo на {}, чтобы управлять серверами Pi.
 
 Update Olo on {} to place pins.
 Обновите Olo на {}, чтобы размещать пины.
@@ -32512,6 +32524,12 @@ No MCP servers
 No skills
 Нет навыков
 
+Couldn’t read the MCP servers
+Не удалось прочитать серверы MCP
+
+Couldn’t read the skills
+Не удалось прочитать навыки
+
 Antigravity · Read only
 Antigravity · Только чтение
 
@@ -32535,6 +32553,9 @@ Needs Sign-In
 
 No sign-in
 Вход недоступен
+
+Terminal sign-in
+Вход в терминале
 
 Timed out
 Время истекло
@@ -32605,8 +32626,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 Выберите на узле папку с файлом SKILL.md.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Войти через Claude Code здесь нельзя. Проверьте OAuth в программе, где вы вошли.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Здесь входит только Codex. Другие программы входят в терминале каждого агента.
 
 Enter arguments as a JSON array of strings.
 Введите аргументы в виде массива строк JSON.

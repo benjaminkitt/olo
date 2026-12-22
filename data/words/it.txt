@@ -20170,6 +20170,12 @@ Aggiorna Olo su questo computer per allegare file a una nota.
 Update Olo on this computer to change these here.
 Aggiorna Olo su questo computer per modificarle qui.
 
+Update Olo on this computer to manage servers for Antigravity.
+Aggiorna Olo su questo computer per gestire i server di Antigravity.
+
+Update Olo on this computer to manage servers for Pi.
+Aggiorna Olo su questo computer per gestire i server di Pi.
+
 Update Olo on this computer to place pins.
 Aggiorna Olo su questo computer per posizionare le note.
 
@@ -20184,6 +20190,12 @@ Aggiorna Olo su {} per allegare file a un pin.
 
 Update Olo on {} to change these here.
 Aggiorna Olo su {} per modificarle qui.
+
+Update Olo on {} to manage servers for Antigravity.
+Aggiorna Olo su {} per gestire i server di Antigravity.
+
+Update Olo on {} to manage servers for Pi.
+Aggiorna Olo su {} per gestire i server di Pi.
 
 Update Olo on {} to place pins.
 Aggiorna Olo su {} per posizionare i pin.
@@ -31926,6 +31938,12 @@ Nessun server MCP
 No skills
 Nessuna skill
 
+Couldn’t read the MCP servers
+Impossibile leggere i server MCP
+
+Couldn’t read the skills
+Impossibile leggere le skill
+
 Antigravity · Read only
 Antigravity · Sola lettura
 
@@ -31949,6 +31967,9 @@ Accesso richiesto
 
 No sign-in
 Accesso non disponibile
+
+Terminal sign-in
+Accesso dal terminale
 
 Timed out
 Tempo scaduto
@@ -32019,8 +32040,8 @@ Scegli un campo condiviso della cassaforte.
 Choose the folder on the host that contains SKILL.md.
 Scegli la cartella sull’host che contiene SKILL.md.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code non può accedere da qui. Prova OAuth nel programma connesso.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Solo Codex accede da qui. Gli altri programmi accedono dal terminale di ciascun agente.
 
 Enter arguments as a JSON array of strings.
 Inserisci gli argomenti come array JSON di stringhe.

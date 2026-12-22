@@ -472,7 +472,8 @@ pub struct AgentView {
     pub delivers_natively: bool,
     /// Whether it was given the account's own MCP connectors (Slack, Calendar, the
     /// account's servers) at its start: a person's switch alone, off by default
-    /// ([`crate::types::AgentPolicy::account_mcp`]).
+    /// ([`crate::types::AgentPolicy::account_mcp`]). False, as `account_mcp_always` is, for
+    /// a Pi whose own flags (`--no-mcp`, `--no-extensions`) keep it from every MCP server.
     #[serde(default)]
     pub account_mcp: bool,
     /// Whether its harness runs the account's own MCP servers whatever `account_mcp` says,

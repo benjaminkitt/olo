@@ -50409,10 +50409,15 @@ typed road is what is left where none is open
   standard input to `oa mcp finish TREE NAME`. Use `oa mcp cancel TREE
   NAME` to close it. Editing or removing the server cancels sign-in.
   The process expires after five minutes. Codex owns
-  its credentials. Claude Code 2.1.346 accepted the server at launch
-  but its login command couldn't see it. Antigravity 1.5.30 lists the
-  host's servers. Armada reads their names only. Pi has no managed MCP
-  support. Leave account connectors under their existing switch.
+  its credentials. Claude Code's `claude mcp login` can't see a server
+  given at launch. A person signs in from `/mcp` in the agent's terminal
+  (2.1.347 offered it there, in an empty home with `--strict-mcp-config`
+  and a local server that asked for OAuth). Antigravity 1.6.1 and Pi
+  1.10.0 keep their own OAuth tokens and sign in from the agent's
+  terminal (Pi: `/mcp login NAME`). The MCPs window says that only
+  Codex signs in there. Armada still lists Antigravity's account servers
+  by name, read only. Leave account connectors under their existing
+  switch.
 
   In Armada, open MCPs & Skills after Vault. The View menu and
   `olo-armada --tab mcps` or `--tab skills` open the same lists. A
@@ -50432,6 +50437,42 @@ typed road is what is left where none is open
   The start supplies one Codex `mcp_servers` table. Two overrides lost
   the account's disables in a private probe. Claude Code receives a
   single JSON configuration with its existing connector policy.
+  Antigravity refuses MCP keys in `--settings` (1.6.1), so each start
+  with a server writes a plugin in the run's own folder and adds
+  `RUN/mcp` with a second `--add-dir`, after the rules folder's:
+  `RUN/mcp/.agents/plugins/olo-armada-mcp/{plugin.json,mcp_config.json}`,
+  folders 0700 and files 0600. `RUN` is new for every start and removed
+  with the run, so there is no earlier plugin to find or replace. Each
+  folder and file is created new, and a name that is already taken
+  refuses the start. A start with no server writes nothing and adds no
+  folder. The agent may keep plugins of its own in its rules folder,
+  which outlasts its runs: Armada puts no servers there.
+  Antigravity loads a workspace's plugins only from a trusted folder,
+  so the run's own `agy-settings.json` trusts `RUN/mcp` beside the
+  agent's folder, and not the rules folder. A resume adds the new run's
+  folder in place of the ended one's (checked signed in, 1.6.2). The
+  conversation's record names every run folder it was given, and what a
+  person is told of it leaves them out (`folders_named`).
+  A manifest that gives its own `--settings` can't be trusted this way
+  and is refused in words while a server applies. So is a start whose
+  run folder or socket has a path that isn't UTF-8, because these files
+  could only misspell it.
+  Pi 1.10.0 reads only the account's `mcp.json` and a trusted
+  project's, so each start writes `olo-armada-mcp.mjs` (0600) in the
+  run's own folder and passes `--extension FILE`. The extension calls
+  `pi.registerMcpServer` for each server, for that session alone (Pi
+  0.99 or later; an older Pi says why). Pi keeps its default `codemode`
+  exposure. A manifest with `--no-mcp` or `--no-extensions` is refused
+  in words while a server applies: Pi connects servers by a built-in
+  extension, and without it ours registers servers that never connect.
+  Neither file holds a Vault value: a stdio or Vault header server goes
+  through the run bridge, as for Codex and Claude Code. An app from
+  before wire level 6 (`MCP_PROGRAMS_WIRE`) shows only Claude Code and
+  Codex, so its Edit keeps a server's Antigravity and Pi. An app reads
+  `Servers::support` and greys a program an older daemon doesn't
+  manage, with a tip to update Olo on that host. Add Server… waits until
+  one list of the current read has come: before that the app doesn't
+  know which programs the daemon manages.
   A Vault binding names an item and a field for each selected project.
   For example, use `--env API_KEY=website=ITEM1:token,shop=ITEM2:key`.
   Global servers cannot bind Vault fields. A shared server shows its
@@ -50526,18 +50567,30 @@ typed road is what is left where none is open
   are held off by --strict-mcp-config and its environment alone".
   Antigravity 1.5.25 has no switch for one start (its `--settings`
   refuses every MCP key as unknown) and gets the account's servers
-  whatever the switch says: its view says so (`account_mcp_always`),
-  `oa agent assist … --account-mcp` answers that it changes nothing
-  for it (the rest of what was asked is done), and its start's notice
-  names the servers its `~/.gemini/config/mcp_config.json` names (read,
-  never written). `oa list` marks each agent `[ACCOUNT MCP]` where the
-  switch is on, `[ACCOUNT MCP: ALWAYS]` where its harness has none. On is a person's
-  alone: an agent's `--account-mcp on`, its lead's included, is refused
-  in words, and a manifest an agent sends can't switch it on; off is
-  anyone's above the agent. A running agent takes it at its next start,
-  and a notice says so. A fork keeps its source's switch when a person
-  makes it; an agent's fork of one switched on starts with them off,
-  and `oa fork` answers so ("with the account's MCP connectors off").
+  whatever the switch says. Pi has read the account's
+  `~/.pi/agent/mcp.json` since 0.99 (or `mcp.json` in the folder its
+  `--agent-dir` flag names, else the `PI_CODING_AGENT_DIR` its run is
+  given: `harness::pi_folder`), and its only switch,
+  `--no-mcp`, turns off Armada's servers too, so it gets the account's
+  servers the same way. For both, the view says so
+  (`account_mcp_always`), `oa agent assist … --account-mcp` answers
+  that it changes nothing for it and keeps the switch as it was, on or
+  off, so a later harness doesn't take it up (the rest of what was asked
+  is done), and its start's notice names the servers that file names
+  (read, never written). Changing an agent's harness to Pi no longer turns
+  its switch off (`HarnessChangePreview::account_connectors_off` is
+  always false). `oa list` marks each agent `[ACCOUNT MCP]` where the
+  switch is on, `[ACCOUNT MCP: ALWAYS]` where its harness has none. A Pi
+  whose own flags have `--no-mcp`, `--no-extensions` or `-ne` runs no
+  MCP server at all (`harness::mcp_kept_off_by`): its start names none,
+  `oa list` marks neither, and the switch's answer names the flag. On is
+  a person's alone: an agent's `--account-mcp on`, its lead's included,
+  is refused in words, and a manifest an agent sends can't switch it on;
+  off is anyone's above the agent. A running agent takes it at its next
+  start, and a notice says so. A fork keeps its source's switch when a
+  person makes it; an agent's fork of one switched on starts with them
+  off, and `oa fork` answers so ("with the account's MCP connectors
+  off").
 - **A tool's box over a blank look** stands for 2 s
   (`BOX_KEPT_BLANK`): Claude Code drawing it again showed one blank
   frame, which was told `agent_idle` and raised the same box again
@@ -53863,7 +53916,15 @@ in it is a fixture, a demo or a painted stand-in):
   (`OLO_ARMADA_AGENTS_ROOT` at the re-exec, taken out of the environment
   as the daemon starts) where it is no login's and is private, else
   `olo-armada` under a runtime folder the daemon was given that is no
-  login's (a service's `RuntimeDirectory`), else `STATE/run`. Each
+  login's (a service's `RuntimeDirectory`), else `STATE/run`. A root
+  given by a relative path (`STATE/run` with `--state-dir state`) is made
+  absolute, its links left as they are, because agents are given paths
+  in it and work in folders of their own (`Endpoints::new`; an older
+  build's runs, `Endpoints::adopt`). So is Antigravity's rules folder
+  (`rules_folder`). The state folder itself stays as it was given. Skill
+  rows, Codex's links and Claude's bundles hold paths in it that are
+  compared as text, so another spelling of it drops the skills or
+  refuses the start. Each
   socket is held to its bound where it is made, against a socket path's
   107 bytes. An agent starts where its own fit
   (`endpoints::longest_socket_path`: `e/RUN/d.sock` and `k.sock`, the

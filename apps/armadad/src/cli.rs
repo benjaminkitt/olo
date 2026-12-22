@@ -484,12 +484,14 @@ PROVIDERS, SKILLS, TOKEN MANAGER & DIRECT ACCOUNT SIGN-IN:
                                                  On edit or assign, TREE selects the current entry.
                                                  For shared fields use PROJECT=ITEM_ID:FIELD,PROJECT=ITEM_ID:FIELD.
   oa mcp show|remove|test TREE NAME [--host]     Test reads the tool list without calling a tool.
-  oa mcp add|edit TREE NAME --harnesses claude,codex [--host]
+  oa mcp add|edit TREE NAME --harnesses LIST [--host]
+                                                 LIST is any of claude,codex,agy,pi.
                                                  Give --url URL [--auth none|oauth | --header NAME=ITEM_ID:FIELD]
                                                  or --command PROGRAM [--env KEY=ITEM_ID:FIELD]... [-- ARGS...].
                                                  Edit replaces the settings. Never put secrets in arguments or URLs.
   oa mcp enable|disable TREE NAME --harnesses LIST [--host]
   oa mcp sign-in TREE NAME --harness codex [--host]
+                                                 Only Codex signs in here. Other programs sign in at each agent's terminal.
   oa mcp finish|cancel TREE NAME [--host]        Finish reads the callback URL from standard input.
   oa skill list TREE [--host]                    List imported skills for the project or globally.
   oa skill show|remove|reload TREE NAME [--host] Reload reports when agents can use the installed files.

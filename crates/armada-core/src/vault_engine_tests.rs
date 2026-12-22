@@ -38,7 +38,7 @@ mod vault_service_tests {
         assert!(!call(Mcp::Test { name:"local".into() }).ok);
         let agent = eng.db.get_agent("website","qa").unwrap();
         let mut args = vec!["codex".into()];
-        assert!(eng.managed_servers(&agent,&dir.join("unused"),&mut args).is_err());
+        assert!(eng.managed_servers(&agent,&crate::engine::integrations::Launch::only(&dir.join("unused")),&mut args).is_err());
         assert_eq!(args,["codex"]);
     }
 

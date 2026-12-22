@@ -745,11 +745,16 @@ fn holds(hay: &[u8], needle: &[u8]) -> bool {
 /// give none of their own: its own folder trusted for that run alone. Antigravity takes
 /// them key by key over the account's, so the run's trusted folders are the agent's own
 /// alone, and nothing is saved (proven, 1.5.26). Where its flags give settings of their
-/// own, none are added, and Antigravity asks as it would.
-pub fn agy_run_settings(flags: &[String], cwd: &str) -> Option<String> {
-    let end = flags.iter().position(|f| f == "--").unwrap_or(flags.len());
-    let own = flags[..end].iter().any(|f| f == "--settings" || f.starts_with("--settings="));
-    (!own).then(|| serde_json::json!({ "trustedWorkspaces": [cwd] }).to_string())
+/// own, none are added, and Antigravity asks as it would. `servers`, the folder of the run's
+/// that Armada put its MCP servers in, is trusted beside it: Antigravity loads a workspace's
+/// plugins only from a source it trusts.
+pub fn agy_run_settings(flags: &[String], cwd: &str, servers: Option<&str>) -> Option<String> {
+    (!agy_flags_give_settings(flags)).then(|| serde_json::json!({ "trustedWorkspaces": std::iter::once(cwd).chain(servers).collect::<Vec<_>>() }).to_string())
+}
+
+/// Whether an Antigravity manifest's own flags give `--settings`, before any `--`.
+pub fn agy_flags_give_settings(flags: &[String]) -> bool {
+    flags.iter().take_while(|f| *f != "--").any(|f| f == "--settings" || f.starts_with("--settings="))
 }
 
 /// Codex's last message where it is an error ("■ …", its rows wrapped under it joined),
@@ -2684,23 +2689,104 @@ pub fn ends_itself_on_sigterm(cli: CliKind) -> Option<&'static str> {
 
 /// Whether a person's switch for the account's own MCP servers and connectors
 /// (`AgentPolicy::account_mcp`) keeps them from a start of `cli`'s: Claude Code's by its
-/// flags, setting and environment, Codex's by its `-c` flags; a command and Pi run none of
-/// the account's. Antigravity has no switch for one start: it runs the servers its own
-/// configuration names whatever the switch says ([`antigravity_account_servers`]).
+/// flags, setting and environment, Codex's by its `-c` flags; a command runs none of the
+/// account's. Antigravity and Pi have no switch for one start: each runs the servers its
+/// own configuration names whatever the switch says ([`account_servers`]), unless Pi's
+/// flags keep it from all of them ([`pi_flag_against_mcp`]). Pi has read
+/// `~/.pi/agent/mcp.json` since 0.99.
 pub fn account_mcp_switch(cli: CliKind) -> bool {
-    !matches!(cli, CliKind::Antigravity)
+    !matches!(cli, CliKind::Antigravity | CliKind::Pi)
 }
 
-/// The MCP servers the account's own Antigravity configuration names, by name: read
-/// (`~/.gemini/config/mcp_config.json`, its `mcpServers`), never written. None where it
-/// names none, or can't be read.
-pub fn antigravity_account_servers(home: &std::path::Path) -> Vec<String> {
-    let path = home.join(".gemini/config/mcp_config.json");
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    let Ok(serde_json::Value::Object(config)) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+/// Among Pi's `args`, the flag that keeps it from every MCP server, the account's and
+/// Armada's alike. (Pi 1.10.0 connects servers by a built-in extension. Without it, the
+/// servers Armada's extension registers never connect.)
+pub fn pi_flag_against_mcp(args: &[String]) -> Option<&str> {
+    args.iter().take_while(|a| *a != "--").map(String::as_str).find(|a| matches!(*a, "--no-mcp" | "--no-extensions" | "-ne"))
+}
+
+/// [`pi_flag_against_mcp`] of `manifest`'s own flags, where it is Pi's.
+pub fn mcp_kept_off_by(manifest: &AgentManifest) -> Option<&str> {
+    pi_flag_against_mcp(&manifest.flags).filter(|_| manifest.cli == CliKind::Pi)
+}
+
+/// Whether `manifest`'s harness runs the account's own MCP servers whatever its switch says.
+pub fn account_mcp_always(manifest: &AgentManifest) -> bool {
+    !account_mcp_switch(manifest.cli) && mcp_kept_off_by(manifest).is_none()
+}
+
+/// The server names in an `mcpServers` file, sorted: read, never written. None where it
+/// names none, or can't be read. A start waits for this, so a FIFO is never waited on, and
+/// a file past 1 MiB isn't read. (A link is followed: people keep their settings by links.)
+fn server_names(path: &std::path::Path) -> Vec<String> {
+    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
+    const MOST: u64 = 1 << 20;
+    let read = || {
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC).open(path).ok()?;
+        file.metadata().ok().filter(|m| m.is_file())?;
+        let mut text = Vec::new();
+        file.take(MOST + 1).read_to_end(&mut text).ok()?;
+        (text.len() as u64 <= MOST).then_some(text)
+    };
+    let Some(Ok(serde_json::Value::Object(config))) = read().map(|text| serde_json::from_slice(&text)) else { return Vec::new() };
     let mut names: Vec<String> = config.get("mcpServers").and_then(serde_json::Value::as_object).into_iter().flat_map(|servers| servers.keys().cloned()).collect();
     names.sort();
     names
+}
+
+/// The MCP servers the account's own Antigravity configuration names
+/// (`~/.gemini/config/mcp_config.json`).
+pub fn antigravity_account_servers(home: &std::path::Path) -> Vec<String> {
+    server_names(&home.join(".gemini/config/mcp_config.json"))
+}
+
+/// The folder `manifest`'s Pi keeps its settings in, where that isn't `~/.pi/agent`, found
+/// as Pi 1.10.0 finds it: its last `--agent-dir`, else `PI_CODING_AGENT_DIR` as its run is
+/// given it (its manifest's, else the daemon's own, `inherited`, and neither where the
+/// manifest strips it). `~` is the home, and a relative one is in the agent's folder.
+fn pi_folder(manifest: &AgentManifest, home: &Path, inherited: Option<String>) -> Option<PathBuf> {
+    const NAME: &str = "PI_CODING_AGENT_DIR";
+    let flags: Vec<&String> = manifest.flags.iter().take_while(|a| *a != "--").collect();
+    let flag = flags.windows(2).rfind(|pair| pair[0] == "--agent-dir").map(|pair| pair[1].clone());
+    let given = || manifest.env.get(NAME).cloned().or(inherited).filter(|_| !manifest.env_strip.iter().any(|k| k == NAME));
+    let dir = flag.or_else(given).filter(|dir| !dir.is_empty())?;
+    Some(match dir.strip_prefix('~') {
+        Some("") => home.to_owned(),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => Path::new(&manifest.cwd).join(dir),
+    })
+}
+
+/// For a harness with no switch ([`account_mcp_switch`]), the file of the account's own
+/// MCP servers, and that file as a person reads it: on one line, a character that would
+/// break it, or turn or hide its text, written as its escape (`\n`).
+pub fn account_servers_file(manifest: &AgentManifest, home: &Path) -> Option<(PathBuf, String)> {
+    match manifest.cli {
+        CliKind::Antigravity => Some((home.join(".gemini/config/mcp_config.json"), "~/.gemini/config/mcp_config.json".into())),
+        CliKind::Pi => Some(match pi_folder(manifest, home, std::env::var("PI_CODING_AGENT_DIR").ok()) {
+            Some(dir) => {
+                let file = dir.join("mcp.json");
+                let mut shown = String::new();
+                for c in file.to_string_lossy().chars() {
+                    if crate::engine::hooks::unseen(c) || matches!(c, '\u{2028}' | '\u{2029}') {
+                        shown.extend(c.escape_debug());
+                    } else {
+                        shown.push(c);
+                    }
+                }
+                (file, shown)
+            }
+            None => (home.join(".pi/agent/mcp.json"), "~/.pi/agent/mcp.json".into()),
+        }),
+        CliKind::Claude | CliKind::Codex | CliKind::Command => None,
+    }
+}
+
+/// The account's own MCP servers that `manifest`'s harness runs whatever its switch says:
+/// [`account_servers_file`] as a person reads it, and the servers it names.
+pub fn account_servers(manifest: &AgentManifest, home: &Path) -> Option<(String, Vec<String>)> {
+    let (file, shown) = account_servers_file(manifest, home).filter(|_| account_mcp_always(manifest))?;
+    Some((shown, server_names(&file)))
 }
 
 /// The bottom rows of `screen` kept with a box, for its events.
@@ -3234,6 +3320,60 @@ mod tests {
         kept.sort();
         assert_eq!(kept, [format!("{{\"cwd\":\"{cwd}\",\"turn\":2}}\n"), format!("{{\"cwd\":\"{cwd}\",\"turn\":3}}\n")]);
         assert_eq!(fs::read_to_string(&before).unwrap(), "kept before\n");
+    }
+
+    /// The account's `mcp.json` is read as an agent starts: a FIFO in its place never holds
+    /// the start, and a file too long to be one isn't read. A link is followed.
+    #[test]
+    fn an_accounts_mcp_file_that_is_no_plain_file_never_holds_a_start() {
+        let base = crate::engine::tests::short_test_dir("mcp-file");
+        let file = base.join(".pi/agent/mcp.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut manifest = AgentManifest::minimal("t", "pi", CliKind::Pi, "/srv/orchard");
+        manifest.env_strip.push("PI_CODING_AGENT_DIR".into());
+        let names = || account_servers(&manifest, &base).unwrap().1;
+        let servers = r#"{"mcpServers":{"github":{}}}"#;
+        fs::write(base.join("kept"), servers).unwrap();
+        std::os::unix::fs::symlink(base.join("kept"), &file).unwrap();
+        assert_eq!(names(), ["github"]);
+        fs::write(base.join("kept"), format!("{servers}{}", " ".repeat(1 << 20))).unwrap();
+        assert!(names().is_empty());
+        fs::remove_file(&file).unwrap();
+        let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str())).unwrap();
+        // SAFETY: a NUL-terminated path in this test's own folder.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let (done, read) = std::sync::mpsc::channel();
+        let (manifest, home) = (manifest.clone(), base.to_path_buf());
+        std::thread::spawn(move || done.send(account_servers(&manifest, &home).unwrap().1));
+        assert!(read.recv_timeout(std::time::Duration::from_secs(75)).expect("the FIFO was waited on").is_empty());
+    }
+
+    /// Pi's folder is the one Pi 1.10.0 itself takes, by its flag, its run's environment and
+    /// its home, so a start names the servers Pi runs.
+    #[test]
+    fn pis_folder_is_the_one_pi_takes() {
+        let home = Path::new("/home/dana");
+        let found = |flags: &[&str], given: Option<&str>, strip: bool, inherited: Option<&str>| {
+            let mut m = AgentManifest::minimal("t", "pi", CliKind::Pi, "/srv/orchard");
+            m.flags = flags.iter().map(|f| (*f).to_owned()).collect();
+            m.env.extend(given.map(|dir| ("PI_CODING_AGENT_DIR".to_owned(), dir.to_owned())));
+            m.env_strip.extend(strip.then(|| "PI_CODING_AGENT_DIR".to_owned()));
+            pi_folder(&m, home, inherited.map(str::to_owned)).map(|dir| dir.to_string_lossy().into_owned())
+        };
+        for (got, expected) in [
+            (found(&[], None, false, None), None),
+            (found(&[], Some(""), false, Some("/daemon")), None),
+            (found(&[], Some("/given"), false, Some("/daemon")), Some("/given")),
+            (found(&[], Some("own"), false, None), Some("/srv/orchard/own")),
+            (found(&[], Some("~/own"), false, None), Some("/home/dana/own")),
+            (found(&[], Some("~"), false, None), Some("/home/dana")),
+            (found(&[], None, false, Some("/daemon")), Some("/daemon")),
+            (found(&[], Some("/given"), true, Some("/daemon")), None),
+            (found(&["--agent-dir", "/first", "--agent-dir", "~/last"], Some("/given"), true, None), Some("/home/dana/last")),
+            (found(&["--", "--agent-dir", "/words"], None, false, None), None),
+        ] {
+            assert_eq!(got.as_deref(), expected);
+        }
     }
 
     #[test]

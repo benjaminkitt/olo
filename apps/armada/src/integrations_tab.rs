@@ -55,11 +55,32 @@ pub(super) enum Task {
     Inspect,
 }
 
-#[derive(Default)]
 pub(super) struct Catalog {
     entries: Vec<Entry>,
+    /// Whether any list of this read came: with none, nothing is known of the servers here.
+    listed: bool,
     codex_login: bool,
+    /// For each of [`CLIENTS`], what a daemon from before it managed that program's servers
+    /// says in its place: Antigravity's were the host's own, and Pi had none.
+    unmanaged: Unmanaged,
     errors: Vec<String>,
+}
+
+pub(super) type Unmanaged = [Option<&'static str>; 4];
+
+/// [`Catalog::unmanaged`], from what a daemon says of each program's servers.
+fn unmanaged(support: &std::collections::BTreeMap<String, Support>) -> Unmanaged {
+    let mut said = Unmanaged::default();
+    for (i, key) in ["claude", "codex", "agy", "pi"].into_iter().enumerate() {
+        said[i] = match support.get(key) {
+            Some(Support::Managed { .. }) => None,
+            Some(Support::HostReadOnly) => Some("Host only"),
+            Some(Support::Unsupported) => Some("Unsupported"),
+            // (Every daemon has managed Claude Code's and Codex's.)
+            None => (i >= 2).then_some("Unsupported"),
+        };
+    }
+    said
 }
 
 #[derive(Clone)]
@@ -106,7 +127,7 @@ impl Entry {
         matches!(self, Self::Managed(_) | Self::Skill(Installed { origin: Origin::Imported { .. }, .. }))
     }
 
-    fn state(&self, program: Option<CliKind>) -> &'static str {
+    fn state(&self, program: Option<CliKind>, unmanaged: &Unmanaged) -> &'static str {
         match self {
             Self::Account(_) => {
                 if program.is_none() || program == Some(CliKind::Antigravity) {
@@ -117,19 +138,21 @@ impl Entry {
             }
             Self::Managed(s) => {
                 if let Some(cli) = program {
-                    match cli {
-                        CliKind::Pi => return "Unsupported",
-                        CliKind::Antigravity => return "Host only",
-                        _ if !s.harnesses.contains(&cli) => return "Off",
-                        CliKind::Claude if oauth(s) => return "No sign-in",
-                        _ => {}
+                    if let Some(said) = CLIENTS.iter().position(|c| *c == cli).and_then(|i| unmanaged[i]) {
+                        return said;
+                    }
+                    if !s.harnesses.contains(&cli) {
+                        return "Off";
+                    }
+                    if cli != CliKind::Codex && oauth(s) {
+                        return "Terminal sign-in";
                     }
                 }
                 if s.harnesses.is_empty() {
                     return "Off";
                 }
                 if oauth(s) && !s.harnesses.contains(&CliKind::Codex) {
-                    return "No sign-in";
+                    return "Terminal sign-in";
                 }
                 status_label(&s.status)
             }
@@ -150,7 +173,7 @@ impl Entry {
         }
     }
 
-    fn column(&self, title: &str, project: &str) -> String {
+    fn column(&self, title: &str, project: &str, unmanaged: &Unmanaged) -> String {
         match title {
             "Server" | "Skill" => self.name().to_owned(),
             "Scope" if self.projects().len() > 1 => olo_kit::tr!("Projects ({})", self.projects().len()),
@@ -167,7 +190,7 @@ impl Entry {
                 _ => "Antigravity",
             }
             .to_owned(),
-            _ => tr(self.state(CLIENTS.into_iter().find(|cli| cli.display_name() == title))).into(),
+            _ => tr(self.state(CLIENTS.into_iter().find(|cli| cli.display_name() == title), unmanaged)).into(),
         }
     }
 }
@@ -203,6 +226,13 @@ fn skill_data(reply: ResponseData) -> Result<Skills, String> {
     }
 }
 
+impl Default for Catalog {
+    /// Nothing read yet: only the programs every daemon manages are taken as managed.
+    fn default() -> Self {
+        Self { entries: vec![], listed: false, codex_login: false, unmanaged: unmanaged(&Default::default()), errors: vec![] }
+    }
+}
+
 impl Catalog {
     fn read(conn: &ArmadaConn, tree: &str, skills: bool) -> Self {
         let mut result = Self::default();
@@ -213,11 +243,14 @@ impl Catalog {
             let call = if skills { skill_request(tree, scope, Skill::List) } else { request(tree, scope, Mcp::List) };
             match conn.call(call) {
                 Ok(ResponseData::McpServers(data)) if !skills => {
+                    result.listed = true;
                     result.codex_login |= matches!(data.support.get("codex"), Some(Support::Managed { browser_sign_in: true }));
+                    result.unmanaged = unmanaged(&data.support);
                     result.entries.extend(data.managed.into_iter().filter(|s| s.scope == scope).map(Entry::Managed));
                     result.entries.extend(data.antigravity_read_only.into_iter().map(Entry::Account));
                 }
                 Ok(ResponseData::ManagedSkills(data)) if skills => {
+                    result.listed = true;
                     result.entries.extend(data.skills.into_iter().filter(|s| s.scope == scope && matches!(s.origin, Origin::Imported { .. })).map(Entry::Skill))
                 }
                 Err(e) => result.errors.push(format!("{} · {}", tr(if scope == Scope::Host { "Global" } else { "Project" }), e)),
@@ -279,6 +312,12 @@ impl Pane {
 
     pub(super) fn skills(&self) -> bool {
         self.at.is_some_and(|i| self.places[i].skills)
+    }
+
+    /// Whether a server or a skill can be added. A server waits for a list of this read to
+    /// come: before one, nothing says which programs the daemon manages.
+    fn can_add(&self) -> bool {
+        self.at.is_some() && !self.reading && (self.skills() || self.catalog.listed)
     }
 
     fn choice(&self) -> Option<&Choice> {
@@ -486,6 +525,45 @@ fn bar() -> Element {
     div().flex().flex_row().w_full().gap(px(m::SPACING)).items_center().flex_shrink_0().into_element()
 }
 
+/// The programs' check boxes, in [`CLIENTS`]' order: one row where all of them fit in
+/// `room`, else rows of two, the second column's boxes aligned. Never three and one.
+fn program_boxes(boxes: Vec<(&'static str, CheckBox)>, room: f32) -> Element {
+    let widths: Vec<f32> = boxes.iter().map(|(label, _)| olo_kit::widgets::check_box_width(label)).collect();
+    if boxes.len() <= 2 || widths.iter().sum::<f32>() + m::SPACING * (widths.len() - 1) as f32 <= room {
+        return boxes.into_iter().fold(bar(), |row, (_, check)| row.child(check));
+    }
+    let first = widths.iter().step_by(2).copied().fold(0.0, f32::max);
+    let mut rows = div().flex().flex_col().w_full().gap(px(m::TIGHT)).flex_shrink_0();
+    let mut boxes = boxes.into_iter().map(|(_, check)| check);
+    while let Some(left) = boxes.next() {
+        rows = rows.child(boxes.next().into_iter().fold(bar().child(div().w(px(first)).flex_shrink_0().child(left)), |row, right| row.child(right)));
+    }
+    rows.into_element()
+}
+
+/// Why a program's box can't be ticked on a host whose daemon doesn't manage its servers.
+fn update_to_manage(host: &HostName, cli: CliKind) -> String {
+    match (host.in_sentence(), cli) {
+        (None, CliKind::Pi) => tr("Update Olo on this computer to manage servers for Pi.").to_owned(),
+        (None, _) => tr("Update Olo on this computer to manage servers for Antigravity.").to_owned(),
+        (Some(host), CliKind::Pi) => olo_kit::tr!("Update Olo on {} to manage servers for Pi.", host),
+        (Some(host), _) => olo_kit::tr!("Update Olo on {} to manage servers for Antigravity.", host),
+    }
+}
+
+/// A server's state for a program as a cell shows it: a mark beside it, or, for a sign-in
+/// made at an agent's terminal, secondary ink.
+fn paint_state(cell: &mut Cell, g: &mut Painter, state: &'static str) {
+    let p = theme::palette();
+    if let Some(mark) = status_mark(state) {
+        board::paint_marked(cell, g, mark, tr(state), &p);
+    } else if state == "Terminal sign-in" && !cell.selected {
+        cell.text_with(g, tr(state), style::ui_font(FontWeight::NORMAL), style::secondary_text(&p));
+    } else {
+        cell.text(g, tr(state));
+    }
+}
+
 fn summary(server: &Server) -> String {
     match &server.transport {
         Transport::Http { url, auth } => {
@@ -534,7 +612,7 @@ fn missing_binding(s: &Server, vault: &VaultSnapshot) -> bool {
 fn status_mark(state: &str) -> Option<StatusMark> {
     match state {
         "Failed" | "Timed out" | "Unavailable" | "Conflict" | "Missing" => Some(StatusMark::Error),
-        "Needs Sign-In" | "No sign-in" => Some(StatusMark::Warning),
+        "Needs Sign-In" => Some(StatusMark::Warning),
         "Ready" | "Signed in" | "Installed" => Some(StatusMark::Healthy),
         _ => None,
     }
@@ -554,7 +632,7 @@ impl ArmadaApp {
         let kind_width = if skills { 94.0 } else { width("Antigravity") + 2.0 * m::CELL_INSET };
         let room = w - olo_kit::widgets::SCROLL_BAR - 4.0;
         let status_width = |cli| {
-            let longest = pane.visible.iter().map(|&i| pane.catalog.entries[i].state(cli)).collect::<BTreeSet<_>>().into_iter().map(|s| width(tr(s))).fold(0.0, f32::max);
+            let longest = pane.visible.iter().map(|&i| pane.catalog.entries[i].state(cli, &pane.catalog.unmanaged)).collect::<BTreeSet<_>>().into_iter().map(|s| width(tr(s))).fold(0.0, f32::max);
             (longest + 28.0).max(86.0)
         };
         let mut extra = vec![
@@ -581,7 +659,7 @@ impl ArmadaApp {
         columns.extend(extra.into_iter().map(|(_, c)| c));
         let list = &pane.list;
         let rows = pane.visible.len();
-        self.sorted(cx, id, list, &titles, rows, |row, title| sort_text(pane.catalog.entries[pane.visible[row]].column(title, project)));
+        self.sorted(cx, id, list, &titles, rows, |row, title| sort_text(pane.catalog.entries[pane.visible[row]].column(title, project, &pane.catalog.unmanaged)));
         let picked = pane.choice().and_then(|c| c.selected.as_ref());
         if let Some(i) = pane.visible.iter().position(|&i| Some(&pane.catalog.entries[i].key()) == picked) {
             if list.selected_row() != Some(i) {
@@ -598,13 +676,9 @@ impl ArmadaApp {
             let item = &pane.catalog.entries[index];
             let title = names[cell.column];
             if title == "Status" || CLIENTS.iter().any(|c| c.display_name() == title) {
-                let state = item.state(CLIENTS.into_iter().find(|cli| cli.display_name() == title));
-                let mark = status_mark(state);
-                if let Some(mark) = mark {
-                    return board::paint_marked(cell, g, mark, tr(state), &theme::palette());
-                }
+                return paint_state(cell, g, item.state(CLIENTS.into_iter().find(|cli| cli.display_name() == title), &pane.catalog.unmanaged));
             }
-            cell.text(g, item.column(title, &project));
+            cell.text(g, item.column(title, &project, &pane.catalog.unmanaged));
         })
         .row_height(30.0)
         .type_select(|app, row| {
@@ -613,10 +687,14 @@ impl ArmadaApp {
         })
         .on_select(cx.msg(Msg::Integrations(Action::Select)))
         .on_open(cx.msg_with(|_: &usize| Msg::Integrations(Action::Details)))
-        .empty_text(if pane.reading {
+        .empty_text(if pane.at.is_none() {
+            "Connecting to host…"
+        } else if pane.reading {
             "Reading…"
         } else if !pane.catalog.entries.is_empty() {
             "No matches"
+        } else if !pane.catalog.listed {
+            if skills { "Couldn’t read the skills" } else { "Couldn’t read the MCP servers" }
         } else if skills {
             "No skills"
         } else {
@@ -648,7 +726,7 @@ impl ArmadaApp {
             .enabled(pane.compact && pane.details)
             .separator()
             .item("Add Server…", "integrations.add")
-            .enabled(ready && !pane.skills())
+            .enabled(ready && !pane.skills() && pane.can_add())
             .item("Import Skill…", "integrations.import")
             .enabled(ready && pane.skills())
             .separator()
@@ -728,7 +806,7 @@ impl ArmadaApp {
         };
         let together = switch_room > switch + range_w + 160.0 + 2.0 * m::SPACING;
         let filter = div().flex_1().min_w_0().child(TextControl::new(cx, &pane.filter));
-        let add = action(cx, add, Task::Add).enabled(!pane.reading && pane.at.is_some());
+        let add = action(cx, add, Task::Add).enabled(pane.can_add());
         if together {
             page = page.child(head.child(range).child(filter).child(add));
         } else {
@@ -764,6 +842,18 @@ impl ArmadaApp {
         page.into_element()
     }
 
+    /// A server's box for `cli`, which turns it on or off for that program's next starts.
+    /// On a host whose daemon doesn't manage the program's servers, greyed, saying why.
+    fn program_toggle(&self, cx: &Cx<Self>, item: &Entry, server: &Server, cli: CliKind) -> CheckBox {
+        let unmanaged = &self.integrations.catalog.unmanaged;
+        let managed = CLIENTS.iter().position(|c| *c == cli).is_some_and(|i| unmanaged[i].is_none());
+        let check = CheckBox::new(cli.display_name(), managed && server.harnesses.contains(&cli)).enabled(managed);
+        if !managed {
+            return check.tip(update_to_manage(&self.connection_name(), cli));
+        }
+        check.tip(tr(item.state(Some(cli), unmanaged))).on_toggle(cx.msg_with(move |_: &bool| Msg::Integrations(Action::Open(Task::Toggle(cli)))))
+    }
+
     fn integration_details(&self, cx: &Cx<Self>, item: &Entry, project: &str, w: f32, h: f32, compact: bool) -> Element {
         let pane = &self.integrations;
         let mut page = div().size_full().flex().flex_col().gap(px(if h < 290.0 { m::TIGHT } else { m::STACK }));
@@ -797,7 +887,7 @@ impl ArmadaApp {
                 let info = if needs_field {
                     tr("Choose a shared Vault field.").to_owned()
                 } else if oauth(server) {
-                    tr("Claude Code can’t sign in here. Test OAuth in the signed-in program.").to_owned()
+                    tr("Only Codex signs in here. Other programs sign in at each agent’s terminal.").to_owned()
                 } else if server.tested_at.is_some() && w < 610.0 {
                     test_result(server)
                 } else {
@@ -821,37 +911,19 @@ impl ArmadaApp {
                         let cli = CLIENTS[cell.row];
                         match cell.column {
                             0 => cell.text(g, cli.display_name()),
-                            2 => {
-                                let state = entry.state(Some(cli));
-                                if let Some(mark) = status_mark(state) {
-                                    board::paint_marked(cell, g, mark, tr(state), &theme::palette());
-                                } else {
-                                    cell.text(g, tr(state));
-                                }
-                            }
+                            2 => paint_state(cell, g, entry.state(Some(cli), &app.integrations.catalog.unmanaged)),
                             3 if s.harnesses.contains(&cli) && !oauth(s) && s.tested_at.is_some() => cell.text(g, test_result(s)),
                             _ => {}
                         }
                     })
                     .row_height(row_h);
-                    for (i, cli) in [CliKind::Claude, CliKind::Codex].into_iter().enumerate() {
-                        let check = CheckBox::new(cli.display_name(), server.harnesses.contains(&cli))
-                            .mark_only()
-                            .tip(tr(item.state(Some(cli))))
-                            .on_toggle(cx.msg_with(move |_: &bool| Msg::Integrations(Action::Open(Task::Toggle(cli)))));
+                    for (i, cli) in CLIENTS.into_iter().enumerate() {
+                        let check = self.program_toggle(cx, item, server, cli).mark_only();
                         table = table.over_cell(i, 1, div().size_full().flex().items_center().px(px(m::CELL_INSET)).child(check));
                     }
                     page = page.child(div().w_full().h(px(olo_kit::widgets::list_height(CLIENTS.len(), row_h, true))).flex_shrink_0().child(table));
                 } else if h >= 170.0 {
-                    let mut options = bar();
-                    for cli in [CliKind::Claude, CliKind::Codex] {
-                        options = options.child(
-                            CheckBox::new(cli.display_name(), server.harnesses.contains(&cli))
-                                .tip(tr(item.state(Some(cli))))
-                                .on_toggle(cx.msg_with(move |_: &bool| Msg::Integrations(Action::Open(Task::Toggle(cli))))),
-                        );
-                    }
-                    page = page.child(options);
+                    page = page.child(program_boxes(CLIENTS.map(|cli| (cli.display_name(), self.program_toggle(cx, item, server, cli))).into(), w));
                 }
                 if oauth(server) {
                     footer = footer.child(action(cx, "Sign In…", Task::Login).enabled(pane.catalog.codex_login && server.harnesses.contains(&CliKind::Codex)));
@@ -866,7 +938,7 @@ impl ArmadaApp {
             Entry::Skill(s) => {
                 let source = match &s.origin {
                     Origin::Imported { source } => crate::projects::shown_path(source, self.host_home_ref()).into_owned(),
-                    _ => tr(item.state(None)).to_string(),
+                    _ => tr(item.state(None, &pane.catalog.unmanaged)).to_string(),
                 };
                 if h >= 184.0 || (h >= 122.0 && w >= 600.0) {
                     page = page.child(StringView::new(source).small(true).dim(true).cut(true).height(m::LABEL_ROW));
@@ -957,6 +1029,80 @@ mod tests {
             .expect("the selected server was tested");
         assert_eq!((tree_id.as_str(), scope, name.as_str()), ("", Scope::Host, "issues"));
         editor.close();
+        window.close();
+    }
+
+    /// Add Server… waits for a list to come, on the button and in the menu alike: with every
+    /// list failed, nothing says which programs the daemon manages, and an older one refuses
+    /// a server for Antigravity or Pi. The table says it couldn't be read, not that it is
+    /// empty. One scope's list is enough. Import Skill… waits for none.
+    #[test]
+    fn a_server_is_added_only_once_a_list_of_them_has_come() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("mcp-lists");
+        let sock = dir.join("d.sock");
+        let project_lists = Arc::new(AtomicBool::new(false));
+        let lists = project_lists.clone();
+        let _asked = serve(&sock, move |req| match req {
+            Request::Mcp { scope: Scope::Project, .. } if lists.load(Ordering::Relaxed) => {
+                Ok(ResponseData::McpServers(Servers { managed: vec![], support: Default::default(), antigravity_read_only: vec![], affected_projects: vec![] }))
+            }
+            Request::Mcp { .. } | Request::Skill { .. } => Err(("unavailable".into(), "The daemon is busy.".into())),
+            _ => Ok(ResponseData::Ok),
+        });
+        let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 1200.0, 720.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        // (While the host is still being reached, no list has been asked for, so none failed.)
+        ask(&window, |app, cx| {
+            (app.connecting, app.conn) = (true, None);
+            app.message(Msg::SelectTab(MainTab::Integrations.index()), cx);
+        });
+        let waiting = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        assert!(waiting.iter().any(|(line, ..)| line == tr("Connecting to host…")), "{waiting:?}");
+        ask(&window, move |app, cx| {
+            app.connecting = false;
+            app.conn = Some(conn);
+            app.status = Some(status(true));
+            app.trees = vec![project("t", "Orchard", 0)];
+            app.active_tree = Some("t".into());
+            app.message(Msg::SelectTab(MainTab::Integrations.index()), cx);
+        });
+        // (Once the lists have come or failed, whether the table's empty text is `words`. It is
+        // painted, not a control's, and read by its first words alone.)
+        let says = |words: &'static str| {
+            olo_kit::lint::until_drawn(&window, "the lists", |app, _| app.integrations.at.is_some() && !app.integrations.reading);
+            let start: String = tr(words).chars().take(28).collect();
+            olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines).iter().any(|(line, ..)| *line == start)
+        };
+        // (The button, the menu's item, and whether the command itself opens the dialog.)
+        let add = |button: &'static str, command: &'static str| {
+            let shown = olo_kit::lint::nodes(&window).iter().find(|n| n.name.as_deref() == Some(tr(button))).unwrap().enabled;
+            let (item, opened) = ask(&window, move |app, cx| {
+                let item = app.integration_actions(Menu::new("Actions")).entries("olo.armada").entries.iter().find(|row| row.command == command).unwrap().enabled;
+                app.integration_command(command, cx);
+                let opened = app.integrations.dialog.take();
+                (
+                    item,
+                    opened.is_some_and(|w| {
+                        w.close();
+                        true
+                    }),
+                )
+            });
+            (shown, item, opened)
+        };
+        assert!(says("Couldn’t read the MCP servers"));
+        assert_eq!(add("Add Server…", "integrations.add"), (false, false, false));
+        project_lists.store(true, Ordering::Relaxed);
+        ask(&window, |app, cx| app.message(Msg::Integrations(Action::Refresh), cx));
+        assert!(says("No MCP servers"));
+        assert_eq!(add("Add Server…", "integrations.add"), (true, true, true));
+        ask(&window, |app, cx| app.message(Msg::Integrations(Action::View(true)), cx));
+        assert!(says("Couldn’t read the skills"));
+        assert_eq!(add("Import Skill…", "integrations.import"), (true, true, true));
         window.close();
     }
 }

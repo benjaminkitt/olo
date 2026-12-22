@@ -20170,6 +20170,12 @@ Mettez Olo à jour sur cet ordinateur pour joindre des fichiers à une épingle.
 Update Olo on this computer to change these here.
 Mettez Olo à jour sur cet ordinateur pour modifier ces réglages ici.
 
+Update Olo on this computer to manage servers for Antigravity.
+Mettez Olo à jour sur cet ordinateur pour gérer les serveurs d’Antigravity.
+
+Update Olo on this computer to manage servers for Pi.
+Mettez Olo à jour sur cet ordinateur pour gérer les serveurs de Pi.
+
 Update Olo on this computer to place pins.
 Mettez Olo à jour sur cet ordinateur pour placer les épingles.
 
@@ -20184,6 +20190,12 @@ Mettez Olo à jour sur {} pour joindre des fichiers à une épingle.
 
 Update Olo on {} to change these here.
 Mettez Olo à jour sur {} pour modifier ces réglages ici.
+
+Update Olo on {} to manage servers for Antigravity.
+Mettez Olo à jour sur {} pour gérer les serveurs d’Antigravity.
+
+Update Olo on {} to manage servers for Pi.
+Mettez Olo à jour sur {} pour gérer les serveurs de Pi.
 
 Update Olo on {} to place pins.
 Mettez Olo à jour sur {} pour placer les épingles.
@@ -31925,6 +31937,12 @@ Aucun serveur MCP
 No skills
 Aucune compétence
 
+Couldn’t read the MCP servers
+Impossible de lire les serveurs MCP
+
+Couldn’t read the skills
+Impossible de lire les compétences
+
 Antigravity · Read only
 Antigravity · Lecture seule
 
@@ -31948,6 +31966,9 @@ Connexion requise
 
 No sign-in
 Connexion impossible
+
+Terminal sign-in
+Connexion au terminal
 
 Timed out
 Délai dépassé
@@ -32018,8 +32039,8 @@ Choisissez un champ partagé du coffre.
 Choose the folder on the host that contains SKILL.md.
 Choisissez le dossier de l’hôte contenant SKILL.md.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code ne peut pas se connecter ici. Testez OAuth dans le programme connecté.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Seul Codex se connecte ici. Les autres programmes se connectent dans le terminal de chaque agent.
 
 Enter arguments as a JSON array of strings.
 Saisissez les arguments dans un tableau JSON de chaînes.

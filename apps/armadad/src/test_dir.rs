@@ -9,6 +9,12 @@ impl TestDir {
     }
 
     pub(crate) fn within(kind: &str, limit: usize) -> Self {
-        Self::make("", &format!("oa-{kind}-"), limit, std::env::var_os("OLO_ARMADAD_TEST_TMPDIR"))
+        // (Tests give the daemon paths under it as text: a folder whose path isn't UTF-8 is
+        // passed over, as the tests' usual one is.)
+        let asked = std::env::var_os("OLO_ARMADAD_TEST_TMPDIR").filter(|dir| !dir.is_empty()).filter(|dir| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::canonicalize(dir).unwrap().to_str().is_some()
+        });
+        Self::make("", &format!("oa-{kind}-"), limit, asked)
     }
 }

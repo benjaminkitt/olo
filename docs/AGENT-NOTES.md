@@ -9844,6 +9844,36 @@ above is of the days before). What met:
   `~/.gemini/config/mcp_config.json` and plugins' folders, which
   nothing here writes. `agy mcp add` under a `HOME` of your own is how
   to try one.
+- **Antigravity 1.6.1 loads a workspace's MCP plugins only when signed
+  in and trusted (2026-12-21).** A plugin is a folder
+  `.agents/plugins/NAME/` with `plugin.json` (`{"name":"NAME"}`, the
+  folder's name) and `mcp_config.json`, under a workspace folder
+  (`--add-dir` counts) or `~/.gemini/config/plugins/`. Before sign-in
+  only the account's own `mcp_config.json` servers start; its log says
+  "Reloading plugin MCP servers to evict prior user after UserID
+  failed". "untrusted workspace source" means the folder isn't in
+  `trustedWorkspaces`. A remote server's address may be `url` or
+  `serverUrl` (both were called under a scratch `HOME`); its own hint
+  says `url`. With two `--add-dir` folders it loads the plugin of the
+  one that is trusted, and a conversation resumes with a new folder in
+  place of one that was deleted (1.6.2, 2026-12-22). Signed-in checks
+  belong in a scratch project, never this account's shared history.
+- **Pi 1.10.0 runs MCP servers itself (since 0.99, 2026-12-21).** It
+  reads `~/.pi/agent/mcp.json` (`PI_CODING_AGENT_DIR` moves it) always,
+  and a project's `.pi/mcp.json` once the project is trusted. An
+  extension's `pi.registerMcpServer(name, {command,args}|{url})` adds a
+  server for that session alone, saved nowhere, and `-e FILE` loads one
+  even with `--no-extensions`, but then Pi's own MCP extension isn't
+  loaded and no server connects ("registered, but no loaded extension
+  connects MCP servers"). `--no-mcp` turns all of them off. A
+  file's server of the same name wins over a registered one. `pi -p`
+  exits before servers start with no API key, so try one with `--mode
+  rpc --offline` and its standard input held open, under a
+  `PI_CODING_AGENT_DIR` of your own. `pi mcp login` sees only file
+  servers: a registered one signs in with `/mcp login NAME` in the
+  session, its tokens in `~/.pi/agent/mcp-auth.json`. Its folder is its
+  last `--agent-dir`, else `PI_CODING_AGENT_DIR`, else `~/.pi/agent`,
+  with a leading `~` expanded.
 - **`str::lines()` drops a last empty row.** A screen's text joined
   with `\n` whose bottom row is blank ends in `\n`, and `lines()`
   counts one row fewer than it holds: rows read again by that count

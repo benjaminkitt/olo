@@ -20083,6 +20083,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 ここで変更するには、このコンピューターの Olo を更新してください。
 
+Update Olo on this computer to manage servers for Antigravity.
+Antigravity のサーバーを管理するには、このコンピューターの Olo を更新してください。
+
+Update Olo on this computer to manage servers for Pi.
+Pi のサーバーを管理するには、このコンピューターの Olo を更新してください。
+
 Update Olo on this computer to place pins.
 ピンを配置するには、このコンピューターの Olo を更新してください。
 
@@ -20097,6 +20103,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 ここで変更するには、{}の Olo を更新してください。
+
+Update Olo on {} to manage servers for Antigravity.
+Antigravity のサーバーを管理するには、{}の Olo を更新してください。
+
+Update Olo on {} to manage servers for Pi.
+Pi のサーバーを管理するには、{}の Olo を更新してください。
 
 Update Olo on {} to place pins.
 ピンを配置するには、{}の Olo を更新してください。
@@ -31627,6 +31639,12 @@ MCPサーバーなし
 No skills
 スキルなし
 
+Couldn’t read the MCP servers
+MCPサーバーを読み込めませんでした
+
+Couldn’t read the skills
+スキルを読み込めませんでした
+
 Antigravity · Read only
 Antigravity · 読み取り専用
 
@@ -31650,6 +31668,9 @@ Needs Sign-In
 
 No sign-in
 ログイン不可
+
+Terminal sign-in
+ターミナルでログイン
 
 Timed out
 時間切れ
@@ -31720,8 +31741,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 ホストでSKILL.mdを含むフォルダーを選択してください。
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-ここではClaude Codeにログインできません。ログインしたアプリでOAuthをテストしてください。
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+ここでログインするのは Codex だけです。ほかのプログラムは各エージェントのターミナルでログインします。
 
 Enter arguments as a JSON array of strings.
 引数を文字列のJSON配列で入力してください。

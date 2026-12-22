@@ -291,15 +291,20 @@ pub fn hook_command(exe: Option<&std::path::Path>, harness: CliKind) -> String {
     format!("'{}' hook {}", program.replace('\'', r"'\''"), harness.as_str())
 }
 
+/// Whether `c` would move the cursor, or turn or hide the text round it: a control
+/// character, a bidirectional mark, a zero-width one.
+pub fn unseen(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// `text` as one line a person may be shown: every control character (an escape, a
 /// return, a tab), every mark that turns or hides text (bidirectional overrides,
 /// zero-width), as a space; spaces run together; at most `cap` characters, an ellipsis
 /// at the end of what was cut.
 pub fn one_line(text: &str, cap: usize) -> String {
-    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     let mut out = String::new();
     let mut count = 0;
-    for word in text.split(|c: char| c.is_whitespace() || hidden(c)).filter(|w| !w.is_empty()) {
+    for word in text.split(|c: char| c.is_whitespace() || unseen(c)).filter(|w| !w.is_empty()) {
         if !out.is_empty() {
             out.push(' ');
             count += 1;

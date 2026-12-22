@@ -7397,7 +7397,11 @@ impl ArmadaEngine {
                     ag.manifest.policy.keep_going_by = keep_going_by(&ag.manifest.policy, Some(&before), by.clone());
                 }
                 // (The account's connectors: from its next start, said so where it runs now.
-                // Only a person turns them on: see `access`.)
+                // Only a person turns them on: see `access`. A harness with no switch for them
+                // keeps what it had, on or off, and the answer says that nothing changes: a
+                // later harness would take what was saved here.)
+                let no_switch = account_mcp.is_some() && !crate::harness::account_mcp_switch(ag.manifest.cli);
+                let account_mcp = account_mcp.filter(|_| !no_switch);
                 let connectors_changed = account_mcp.is_some_and(|v| ag.manifest.policy.account_mcp != v);
                 if let Some(v) = account_mcp {
                     ag.manifest.policy.account_mcp = v;
@@ -7434,13 +7438,16 @@ impl ArmadaEngine {
                 if was.keep_going_message != now.keep_going_message {
                     self.person_acted(&tree_id, &handle, &actor, None, &format!("changed Keep It Going’s words for {handle}"), serde_json::json!({ "did": "set", "setting": "keep_going_message" }));
                 }
-                // (A harness with no switch for them: said, as the answer, and nothing it does
-                // changes. The rest of what was asked is done.)
-                let no_switch = (account_mcp.is_some() && !crate::harness::account_mcp_switch(ag.manifest.cli)).then(|| {
+                // (Said as the answer. The rest of what was asked is done.)
+                let no_switch = no_switch.then(|| {
+                    if let Some(flag) = crate::harness::mcp_kept_off_by(&ag.manifest) {
+                        return format!("the account's MCP servers switch changes nothing for `{handle}`: its {flag} flag keeps Pi from every MCP server");
+                    }
                     let name = crate::agy_auth::cli_display_name(ag.manifest.cli);
-                    format!("the account's MCP servers switch changes nothing for `{handle}`: {name} runs the servers its own configuration names (~/.gemini/config/mcp_config.json) whatever it says")
+                    let file = crate::harness::account_servers_file(&ag.manifest, &self.home_dir).map(|(_, shown)| shown).unwrap_or_default();
+                    format!("the account's MCP servers switch changes nothing for `{handle}`: {name} runs the servers its own configuration names ({file}) whatever it says")
                 });
-                if connectors_changed && no_switch.is_none() && self.ptys.get(&tree_id, &handle).is_some_and(|s| s.is_alive()) {
+                if connectors_changed && self.ptys.get(&tree_id, &handle).is_some_and(|s| s.is_alive()) {
                     let now = if ag.manifest.policy.account_mcp { "on" } else { "off" };
                     let _ = self.emit(
                         &tree_id,
@@ -8269,11 +8276,12 @@ impl ArmadaEngine {
         let mut codex_hooks_said: Option<String> = None;
         let mut codex_unhooked: Option<olo_armada_proto::CodexUnhooked> = None;
         let mut codex_asked: Option<(PathBuf, String)> = None;
-        // (What Antigravity runs of the account's whatever its switch says, said once a start.)
-        let account_servers_said = (!crate::harness::account_mcp_switch(stored.manifest.cli))
-            .then(|| crate::harness::antigravity_account_servers(&store.home))
-            .filter(|names| !names.is_empty())
-            .map(|names| format!("Antigravity runs the MCP servers the account's ~/.gemini/config/mcp_config.json names, whatever its switch says: {}", names.iter().map(|n| hooks::one_line(n, 40)).collect::<Vec<_>>().join(", ")));
+        // (The account's own servers that Antigravity or Pi runs whatever the switch says,
+        // named once in the start's notice.)
+        let account_servers_said = crate::harness::account_servers(&stored.manifest, &store.home).filter(|(_, names)| !names.is_empty()).map(|(file, names)| {
+            let name = crate::agy_auth::cli_display_name(stored.manifest.cli);
+            format!("{name} runs the MCP servers the account's {file} names, whatever its switch says: {}", names.iter().map(|n| hooks::one_line(n, 40)).collect::<Vec<_>>().join(", "))
+        });
         if stored.manifest.cli == CliKind::Claude {
             let exe = self.agent_init.lock().unwrap_or_else(|e| e.into_inner()).clone();
             // (Everything after the program: its flags wherever they stand.)
@@ -8413,18 +8421,6 @@ impl ArmadaEngine {
             let flag = codex_hooked.then(|| crate::codex_flag::BYPASS_HOOK_TRUST.to_owned());
             argv.splice(at..at, flag.into_iter().chain(settings.into_iter().flat_map(|setting| ["-c".to_owned(), setting])));
         }
-        // (Antigravity's own folder trusted for this run alone, by settings in the run's own
-        // folder, private, gone with the run; the account's settings never written.)
-        if stored.manifest.cli == CliKind::Antigravity
-            && let Some(settings) = crate::harness::agy_run_settings(&stored.manifest.flags, &stored.manifest.cwd)
-        {
-            let file = ep.run.join("agy-settings.json");
-            let written = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create(true).truncate(true), 0o600).open(&file).and_then(|mut f| std::io::Write::write_all(&mut f, settings.as_bytes()));
-            if written.is_ok() {
-                let at = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
-                argv.splice(at..at, ["--settings".to_owned(), file.to_string_lossy().into_owned()]);
-            }
-        }
         env.insert(ENV_TREE.into(), tree_id.to_owned());
         env.insert(ENV_AGENT.into(), handle.to_owned());
         let session_token = resume_id.clone().or_else(|| fresh_session_id.clone()).unwrap_or_else(new_id);
@@ -8459,9 +8455,30 @@ impl ArmadaEngine {
             return Err(("start_failed".into(), why));
         }
 
-        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv).and_then(|_| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &ep.run, &mut argv)) {
-            self.endpoints.retire_run(tree_id, handle, ep.spawn);
-            return Err(reason);
+        let socket = ep.daemon_socket();
+        let launch = integrations::Launch { socket: &socket, run: &ep.run };
+        let trusted = match self.managed_servers(&stored, &launch, &mut argv).and_then(|trusted| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &ep.run, &mut argv).map(|_| trusted)) {
+            Ok(trusted) => trusted,
+            Err(reason) => {
+                self.endpoints.retire_run(tree_id, handle, ep.spawn);
+                return Err(reason);
+            }
+        };
+        // (Antigravity's own folder trusted for this run alone, by settings in the run's own
+        // folder, private, gone with the run; the account's settings never written. The folder
+        // its MCP servers were put in too, where it got any.)
+        if stored.manifest.cli == CliKind::Antigravity
+            && let Some(settings) = crate::harness::agy_run_settings(&stored.manifest.flags, &stored.manifest.cwd, trusted.as_deref())
+        {
+            let file = ep.run.join(integrations::AGY_SETTINGS);
+            let written = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create_new(true), 0o600).open(&file).and_then(|mut f| std::io::Write::write_all(&mut f, settings.as_bytes()));
+            if let Some(file) = file.to_str().filter(|_| written.is_ok()) {
+                let at = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
+                argv.splice(at..at, ["--settings".to_owned(), file.to_owned()]);
+            } else if trusted.is_some() {
+                self.endpoints.retire_run(tree_id, handle, ep.spawn);
+                return Err(integrations::agy_settings_unwritten());
+            }
         }
         let mut cfg = PtySpawnConfig {
             argv,
@@ -8494,7 +8511,7 @@ impl ArmadaEngine {
         let spawn_ts = now_ms();
         let launched = if let Some(start) = reservation {
             held.outside_run(|| {
-                start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join("agy-settings.json")).map_err(refused)?;
+                start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join(integrations::AGY_SETTINGS)).map_err(refused)?;
                 let _lock = start.recheck(self, &stored).map_err(refused)?;
                 cancel.as_ref().unwrap().wait(None).map_err(|_| refused("The managed start was cancelled.".into()))?;
                 start.launch(self, handle, &cfg, pty_tx).map_err(|why| ("pty_spawn_failed".into(), why))
@@ -11255,6 +11272,8 @@ for i in range(0, len(args), 2):
     /// release's machine, its account's 128 inotify instances taken by the suite's tests.)
     /// Here the first is a run the build before handed over, taken up with every descriptor
     /// this process may have in use, as the first runs at an update are those taken up.
+    /// The build before named that run by a path from where the daemon runs, which names no
+    /// folder of the watch's until it is made whole.
     #[test]
     fn a_watch_of_the_runs_that_couldnt_be_made_is_made_at_the_next_runs_start() {
         use std::os::fd::{AsRawFd as _, IntoRawFd as _};
@@ -11270,7 +11289,9 @@ for i in range(0, len(args), 2):
         }
         // (Run a's folders and sockets as the build before left them, in this daemon's root.)
         let root = eng.endpoints.root().unwrap().to_path_buf();
-        let (sockets, run) = (root.join("e").join("00c0ffee00c0ffee"), root.join("r").join("00c0ffee00c0ffee"));
+        std::env::set_current_dir(root.parent().unwrap()).unwrap();
+        let given = std::path::Path::new(root.file_name().unwrap());
+        let (sockets, run) = (given.join("e").join("00c0ffee00c0ffee"), given.join("r").join("00c0ffee00c0ffee"));
         for folder in [&sockets, &run] {
             std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(folder).unwrap();
         }
@@ -13876,7 +13897,10 @@ for i in range(0, len(args), 2):
     }
 
     pub(super) fn test_engine() -> (Arc<ArmadaEngine>, TestDir) {
-        let dir = short_test_dir("et");
+        test_engine_in(short_test_dir("et"))
+    }
+
+    pub(super) fn test_engine_in(dir: TestDir) -> (Arc<ArmadaEngine>, TestDir) {
         // (A runtime folder of its own: its agents' sockets and screens in none of the
         // account's.)
         let run = dir.join("run");
@@ -16535,7 +16559,11 @@ for i in range(0, len(args), 2):
     /// A project and its agents (`lead`, `qa`, `b-2`), and another project (`shop`, its
     /// `clerk`), each agent with its sockets open.
     fn two_projects() -> (Arc<ArmadaEngine>, TestDir) {
-        let (eng, dir) = test_engine();
+        two_projects_in(short_test_dir("et"))
+    }
+
+    fn two_projects_in(dir: TestDir) -> (Arc<ArmadaEngine>, TestDir) {
+        let (eng, dir) = test_engine_in(dir);
         for (tree_id, handles) in [("website", &["lead", "qa", "b-2"][..]), ("shop", &["clerk"][..])] {
             let mut tree = TreeManifest { tree_id: tree_id.into(), name: tree_id.into(), root_cwd: "/var/tmp".into(), ..Default::default() };
             for (n, &handle) in handles.iter().enumerate() {

@@ -20170,6 +20170,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 इन्हें यहाँ बदलने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
+Update Olo on this computer to manage servers for Antigravity.
+Antigravity के सर्वर प्रबंधित करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Update Olo on this computer to manage servers for Pi.
+Pi के सर्वर प्रबंधित करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
 Update Olo on this computer to place pins.
 पिन रखने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
@@ -20184,6 +20190,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 इन्हें यहाँ बदलने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on {} to manage servers for Antigravity.
+Antigravity के सर्वर प्रबंधित करने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on {} to manage servers for Pi.
+Pi के सर्वर प्रबंधित करने के लिए {} पर Olo अपडेट करें।
 
 Update Olo on {} to place pins.
 पिन रखने के लिए {} पर Olo अपडेट करें।
@@ -31924,6 +31936,12 @@ No MCP servers
 No skills
 कोई कौशल नहीं
 
+Couldn’t read the MCP servers
+MCP सर्वर पढ़े नहीं जा सके
+
+Couldn’t read the skills
+कौशल पढ़े नहीं जा सके
+
 Antigravity · Read only
 Antigravity · केवल पढ़ें
 
@@ -31947,6 +31965,9 @@ Needs Sign-In
 
 No sign-in
 साइन इन नहीं
+
+Terminal sign-in
+टर्मिनल में साइन इन
 
 Timed out
 समय समाप्त
@@ -32017,8 +32038,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 होस्ट पर SKILL.md वाला फ़ोल्डर चुनें।
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code यहाँ साइन इन नहीं कर सकता। जिस प्रोग्राम में साइन इन किया है उसमें OAuth जाँचें।
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+यहाँ सिर्फ़ Codex साइन इन करता है। बाकी प्रोग्राम हर एजेंट के टर्मिनल में साइन इन करते हैं।
 
 Enter arguments as a JSON array of strings.
 आर्ग्युमेंट JSON स्ट्रिंग ऐरे के रूप में दर्ज करें।

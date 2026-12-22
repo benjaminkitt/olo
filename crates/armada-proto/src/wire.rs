@@ -2530,7 +2530,12 @@ pub struct RpcEnvelope {
 /// Level 4 can read Persistent and Ultra in an agent list, manifest or push.
 /// Level 5 accepts base64-encoded bytes on `PtyInput::bytes` and `home_upload::Entry::path`
 /// in addition to legacy JSON integer arrays.
-pub const WIRE_LEVEL: u32 = 5;
+/// Level 6 shows Antigravity and Pi for a managed MCP server ([`MCP_PROGRAMS_WIRE`]).
+pub const WIRE_LEVEL: u32 = 6;
+
+/// The least level of the wire whose MCP server edits name every program. A sender below
+/// it shows only Claude Code and Codex, so its edit keeps a server's Antigravity and Pi.
+pub const MCP_PROGRAMS_WIRE: u32 = 6;
 
 /// How many lines of history a host's terminals keep where nobody has chosen
 /// ([`Request::DaemonScrollback`]).

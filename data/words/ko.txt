@@ -20083,6 +20083,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 여기서 변경하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
+Update Olo on this computer to manage servers for Antigravity.
+Antigravity 서버를 관리하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Update Olo on this computer to manage servers for Pi.
+Pi 서버를 관리하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
 Update Olo on this computer to place pins.
 핀을 배치하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
@@ -20097,6 +20103,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 여기서 변경하려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on {} to manage servers for Antigravity.
+Antigravity 서버를 관리하려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on {} to manage servers for Pi.
+Pi 서버를 관리하려면 {}의 Olo를 업데이트하세요.
 
 Update Olo on {} to place pins.
 핀을 배치하려면 {}의 Olo를 업데이트하세요.
@@ -31627,6 +31639,12 @@ MCP 서버 없음
 No skills
 스킬 없음
 
+Couldn’t read the MCP servers
+MCP 서버를 읽을 수 없습니다
+
+Couldn’t read the skills
+스킬을 읽을 수 없습니다
+
 Antigravity · Read only
 Antigravity · 읽기 전용
 
@@ -31650,6 +31668,9 @@ Needs Sign-In
 
 No sign-in
 로그인 불가
+
+Terminal sign-in
+터미널에서 로그인
 
 Timed out
 시간 초과
@@ -31720,8 +31741,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 호스트에서 SKILL.md가 있는 폴더를 선택하세요.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-여기서는 Claude Code에 로그인할 수 없습니다. 로그인한 프로그램에서 OAuth를 테스트하세요.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+여기서는 Codex만 로그인합니다. 다른 프로그램은 각 에이전트의 터미널에서 로그인합니다.
 
 Enter arguments as a JSON array of strings.
 인수를 JSON 문자열 배열로 입력하세요.

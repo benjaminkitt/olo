@@ -26,6 +26,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-21
 
+### MCP servers for Antigravity and Pi
+
+*22:17* — Armada now gives a project's MCP servers to Antigravity and Pi as well as Claude Code and Codex. Each program has its own check box, and the Status column says where an OAuth server is signed in: Codex here, the others at the agent's terminal.
+
+![MCP servers for Antigravity and Pi](2026-12-21/221720-mcp-servers-for-antigravity-and-pi.png)
+
 ### Agents tree: one grid, and folds that say what they hide
 
 *20:31* — Every row in the Agents sidebar now keeps a latch slot, so names line up at each depth and the guides run unbroken. Agents come before terminals and screens, the lead first, then the rows that need someone. A folded row keeps its own state and line, and adds how many rows it hides with the worst of their marks. Where a row would be too deep for the sidebar's width, it stops at the last level that leaves its words room, and its name's tip gives the way to it. A Codex agent at its slow-response menu, or with a reply the provider withheld, now has a line of its own in warning ink.

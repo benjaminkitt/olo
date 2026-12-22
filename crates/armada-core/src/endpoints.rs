@@ -476,6 +476,9 @@ pub(crate) const SCREENS_DIR: &str = "olo-screens";
 /// folder: closed to writing.
 pub(crate) const SKILLS_DIR: &str = "skills";
 
+/// The folder of a run's that holds the MCP servers Antigravity is given (`mcp_launch`).
+pub(crate) const SERVERS_DIR: &str = "mcp";
+
 /// A run's folder removed with all in it. A folder closed to writing can't be emptied, so its
 /// skills' are opened to the account first, each by its descriptor: never through a link the
 /// agent left there, which `remove_dir_all` doesn't follow either. Where it can't be removed,

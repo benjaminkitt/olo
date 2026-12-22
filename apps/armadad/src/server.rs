@@ -413,6 +413,9 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // and requests never reached the account's pool through it.)
     let pool = olo_armada_core::pool::PoolAt::for_daemon(&home, &state_dir);
     tracing::info!(?pool, "Token Manager it asks");
+    // (Its state folder as it was given, not from `/`: skill rows, Codex's links and Claude's
+    // bundles hold paths in it, compared as words. What an agent is given is made whole where
+    // it is made: `Endpoints::new`, `ArmadaEngine::rules_folder`.)
     let engine = ArmadaEngine::open(state_dir.clone(), sock_path.clone(), home.clone(), user, handed_root.as_deref().filter(|_| taken.ours), temp, pool)
         .map_err(|e| format!("cannot open its state in {}: {e}", state_dir.display()))?;
     // (Every run starts under this program as its init, which ends all of it with it and is

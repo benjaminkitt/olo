@@ -1313,8 +1313,9 @@ impl Db {
             restart_pending: pid.is_some() && a.lineage.started_with.as_ref().is_some_and(|s| s.model != a.manifest.model || s.allow_token_pool != a.manifest.policy.allow_token_pool || s.entry_changed),
             // (The engine's word: it knows how its agents are started.)
             delivers_natively: false,
-            account_mcp: a.manifest.policy.account_mcp,
-            account_mcp_always: !crate::harness::account_mcp_switch(a.manifest.cli),
+            // (Neither where its own flags keep it from every MCP server.)
+            account_mcp: a.manifest.policy.account_mcp && crate::harness::mcp_kept_off_by(&a.manifest).is_none(),
+            account_mcp_always: crate::harness::account_mcp_always(&a.manifest),
             // (The engine's word: it holds the starts that wait.)
             start_waits: None,
             // (Said while the run they were refused in runs: its end, however it ends, ends

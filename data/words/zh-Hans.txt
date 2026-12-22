@@ -20083,6 +20083,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 在这台电脑上更新 Olo 即可在此更改这些设置。
 
+Update Olo on this computer to manage servers for Antigravity.
+在这台电脑上更新 Olo 即可管理 Antigravity 的服务器。
+
+Update Olo on this computer to manage servers for Pi.
+在这台电脑上更新 Olo 即可管理 Pi 的服务器。
+
 Update Olo on this computer to place pins.
 请更新此电脑上的 Olo 以放置置顶项。
 
@@ -20097,6 +20103,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 在 {} 上更新 Olo 即可在此更改这些设置。
+
+Update Olo on {} to manage servers for Antigravity.
+在 {} 上更新 Olo 即可管理 Antigravity 的服务器。
+
+Update Olo on {} to manage servers for Pi.
+在 {} 上更新 Olo 即可管理 Pi 的服务器。
 
 Update Olo on {} to place pins.
 在 {} 上更新 Olo 即可放置固定项。
@@ -31627,6 +31639,12 @@ No MCP servers
 No skills
 没有技能
 
+Couldn’t read the MCP servers
+无法读取 MCP 服务器
+
+Couldn’t read the skills
+无法读取技能
+
 Antigravity · Read only
 Antigravity · 只读
 
@@ -31650,6 +31668,9 @@ Needs Sign-In
 
 No sign-in
 无法登录
+
+Terminal sign-in
+在终端登录
 
 Timed out
 已超时
@@ -31720,8 +31741,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 请选择主机上包含 SKILL.md 的文件夹。
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-无法在此登录 Claude Code。请在已登录的程序中测试 OAuth。
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+只有 Codex 在这里登录。其他程序在各代理的终端中登录。
 
 Enter arguments as a JSON array of strings.
 请以 JSON 字符串数组的形式输入参数。

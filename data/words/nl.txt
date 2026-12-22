@@ -20170,6 +20170,12 @@ Werk Olo op deze computer bij om bestanden aan een pin toe te voegen.
 Update Olo on this computer to change these here.
 Werk Olo bij op deze computer om dit hier te wijzigen.
 
+Update Olo on this computer to manage servers for Antigravity.
+Werk Olo bij op deze computer om servers voor Antigravity te beheren.
+
+Update Olo on this computer to manage servers for Pi.
+Werk Olo bij op deze computer om servers voor Pi te beheren.
+
 Update Olo on this computer to place pins.
 Werk Olo op deze computer bij om pins te plaatsen.
 
@@ -20184,6 +20190,12 @@ Werk Olo bij op {} om bestanden aan een pin toe te voegen.
 
 Update Olo on {} to change these here.
 Werk Olo bij op {} om dit hier te wijzigen.
+
+Update Olo on {} to manage servers for Antigravity.
+Werk Olo bij op {} om servers voor Antigravity te beheren.
+
+Update Olo on {} to manage servers for Pi.
+Werk Olo bij op {} om servers voor Pi te beheren.
 
 Update Olo on {} to place pins.
 Werk Olo bij op {} om pins te plaatsen.
@@ -31921,6 +31933,12 @@ Geen MCP-servers
 No skills
 Geen skills
 
+Couldn’t read the MCP servers
+De MCP-servers konden niet worden gelezen
+
+Couldn’t read the skills
+De skills konden niet worden gelezen
+
 Antigravity · Read only
 Antigravity · Alleen-lezen
 
@@ -31944,6 +31962,9 @@ Aanmelden vereist
 
 No sign-in
 Geen aanmelding
+
+Terminal sign-in
+Aanmelden in terminal
 
 Timed out
 Time-out
@@ -32014,8 +32035,8 @@ Kies een gedeeld kluisveld.
 Choose the folder on the host that contains SKILL.md.
 Kies de map met SKILL.md op de host.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code kan hier niet aanmelden. Test OAuth in het aangemelde programma.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Alleen Codex meldt zich hier aan. Andere programma’s melden zich aan in de terminal van elke agent.
 
 Enter arguments as a JSON array of strings.
 Voer argumenten in als een JSON-array met tekenreeksen.
