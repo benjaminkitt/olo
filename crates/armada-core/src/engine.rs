@@ -8459,7 +8459,7 @@ impl ArmadaEngine {
             return Err(("start_failed".into(), why));
         }
 
-        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv).and_then(|_| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &mut argv)) {
+        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv).and_then(|_| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &ep.run, &mut argv)) {
             self.endpoints.retire_run(tree_id, handle, ep.spawn);
             return Err(reason);
         }
@@ -10507,6 +10507,28 @@ impl ArmadaEngine {
         );
     }
 
+    /// The folders a conversation's record names, in words: not those the daemon added to its
+    /// agent's workspace, which Antigravity's names with the agent's own. They are an agent's
+    /// rules folder (`STATE/agents/ID/rules`) and a run's of skills or servers
+    /// (`ROOT/r/RUN/skills`, `mcp`), told by its layout, since its root may have been another
+    /// daemon's or another build's.
+    fn folders_named(&self, folders: &[PathBuf]) -> String {
+        let agents = self.state_dir.join("agents");
+        let whole = std::path::absolute(&agents).ok();
+        let added = |folder: &std::path::Path| {
+            let mut up = folder.iter().rev().map(|name| name.to_str().unwrap_or_default());
+            let (last, id, above) = (up.next(), up.next().unwrap_or_default(), up.next());
+            let of_run = above == Some("r") && id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            match last {
+                Some("rules") => folder.ancestors().nth(2).is_some_and(|above| above == agents || Some(above) == whole.as_deref()),
+                Some("skills" | "mcp") => of_run,
+                _ => false,
+            }
+        };
+        let named: Vec<_> = folders.iter().filter(|f| !added(f)).map(|f| f.display().to_string()).collect();
+        if named.is_empty() { "another folder".into() } else { named.join(" and ") }
+    }
+
     /// The conversation `cid` that `stored` would resume, checked as its own by its harness's
     /// record ([`crate::conversations::owner`]): one naming other folders, never its own, is
     /// forgotten, said in its events and the audit with its id, record and the folders it
@@ -10526,10 +10548,6 @@ impl ArmadaEngine {
                 }
                 let said = serde_json::json!({ "conversation_id": cid, "record": record, "folders": folders, "cwd": cwd });
                 let _ = self.db.record_audit(caller.user.as_ref(), "resume_refused", &format!("{tree_id}/{handle}"), said.clone());
-                // (In words, the folders it was begun in: not the daemon's own an agent is
-                // started with, Antigravity's rules folder, which its record names first.)
-                let theirs: Vec<&PathBuf> = folders.iter().filter(|f| !f.starts_with(&self.state_dir)).collect();
-                let named = if theirs.is_empty() { folders.iter().collect() } else { theirs };
                 let _ = self.emit(
                     &tree_id,
                     Some(&stored.agent_id),
@@ -10537,7 +10555,7 @@ impl ArmadaEngine {
                     EventKind::DaemonNotice,
                     format!(
                         "{handle}'s recorded conversation {cid} is of {} by its record ({}), not of {cwd}: not resumed, and forgotten. It starts afresh.",
-                        named.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" and "),
+                        self.folders_named(&folders),
                         record.display()
                     ),
                     said,
@@ -10950,6 +10968,7 @@ pub(crate) mod tests {
     mod codex_restart_resume_tests;
     mod tree_restore;
     mod account_path;
+    mod rules_folder;
     use super::*;
     use olo_armada_proto::{AuthLevel, BoardSection, CliKind, Effort, InboxKind, PresenceEntry, TreeManifest, UserIdentity, UserProfile, WaitState};
 
@@ -11213,17 +11232,17 @@ for i in range(0, len(args), 2):
 
     /// Whether this is test `name` (of this module) run again in a process of its own; where
     /// it isn't, it is run so first, and must pass there. (For a test that changes what its
-    /// process has, which every other test there would meet.)
+    /// process has, which every other test there would meet: so the name in the environment
+    /// is not enough, and it must be this one's parent that ran it, for that test alone.)
     fn alone(name: &str) -> bool {
         const ALONE: &str = "OLO_ARMADA_TEST_ALONE";
-        if std::env::var_os(ALONE).is_some_and(|n| n == name) {
+        let test = format!("engine::tests::{name}");
+        let args = ["--exact", &test, "--nocapture", "--test-threads=1"];
+        let run_by = |parent: u32| format!("{parent} {name}");
+        if std::env::var_os(ALONE).is_some_and(|said| said == *run_by(std::os::unix::process::parent_id())) && std::env::args_os().skip(1).eq(args) {
             return true;
         }
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &format!("engine::tests::{name}"), "--nocapture", "--test-threads=1"])
-            .env(ALONE, name)
-            .output()
-            .unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(args).env(ALONE, run_by(std::process::id())).output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && said.contains("1 passed"), "in a process of its own:\n{said}{}", String::from_utf8_lossy(&out.stderr));
         false

@@ -763,7 +763,7 @@ pub(crate) fn managed_record(cli: CliKind, store: &Store, cwd: &str, id: &str) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::Duration;
 
@@ -816,7 +816,7 @@ mod tests {
     /// metadata as Antigravity 1.5.26 keeps it (read from a copy of a real record, started
     /// with `--add-dir`, 2026-12-08): each folder as field 1 of a field 1, then each again as
     /// a field 7, in the same order.
-    fn agy_conversation(agy: &Path, id: &str, folders: &[&Path], staging: &Path) {
+    pub(crate) fn agy_conversation(agy: &Path, id: &str, folders: &[&Path], staging: &Path) {
         fs::create_dir_all(staging).unwrap();
         let conn = rusqlite::Connection::open(staging.join("c.db")).unwrap();
         conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())).unwrap();

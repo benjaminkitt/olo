@@ -50325,18 +50325,51 @@ typed road is what is left where none is open
   `oa skill reload TREE NAME` reports when agents can use the revision.
   It sends no message and never restarts a running agent.
 
-  At launch, a project skill takes precedence over a global skill of
-  the same name. Claude Code receives `--plugin-dir` for each applicable
-  bundle. Pi receives `--skill` for each skill. Antigravity reads copies
-  inside the agent's existing rules folder via `--add-dir`. Codex reads
-  links in `CODEX_HOME/skills/olo-armada-managed`. Each start removes
-  stale links and excludes unselected skills through `skills.config`,
-  preserving the user's rules. A manual Codex session using the
-  same home can see the links because it runs without Armada's flags.
-  An old global import may also remain in a personal folder. Codex
-  can list both paths. Claude Code gives plugin skills the stable
-  prefixes `olo-armada-global` and `olo-armada-project`.
-  The account home, plugin policy and session history stay in place.
+  At launch, a project skill takes precedence over a global skill of the
+  same name. Claude Code receives `--plugin-dir` for each applicable
+  bundle. Pi receives `--skill` for each skill. Antigravity passes over
+  a link to a skill, so each run gets copies of its own in
+  `RUN/skills/.agents/skills`, given with `--add-dir RUN/skills`
+  (`skill_launch.rs`, `agy`). `RUN` is the run's runtime folder and is
+  removed when the run ends (`endpoints.rs`, `remove_run`). An added
+  folder is workspace to Antigravity, so the copies are closed to
+  writing (folders 0500, files 0400 or 0500): an agent that tries to
+  change one is told it can't, and doesn't lose the change with the run.
+  Armada writes no skill in the agent's rules folder, which the agent
+  may use for its own. Releases v2026.12.17 to v2026.12.20 kept the
+  copies there, in `.agents/skills`. They deleted that folder at each
+  start and left an empty `.olo-armada` in it. A start that finds that
+  empty file takes the folder over once (`retire`). First it reads every
+  saved revision of each skill that has a folder there, and checks it
+  against its digest. If one is damaged, the start is refused and
+  nothing in the folder changes, since a skill taken away could
+  otherwise stay in use. The start is also refused if
+  `STATE/skills/objects` can't be read, or if all of it is gone and a
+  skill's folder there holds a `SKILL.md`. Then it renames the
+  `SKILL.md` of every skill the agent is given now to
+  `SKILL.md.kept-ID`, and that of any other skill if a saved revision of
+  the same name has the same bytes. The agent may save a new `SKILL.md`
+  just before its rename. If the skill is no longer given and nothing
+  newer has that name, the file is put back. Otherwise it stays as
+  `SKILL.md.kept-ID`. The empty file is renamed last. Every rename is
+  checked right before and right after. If the agent has moved or
+  replaced the skill's folder, that skill is left alone. If it has moved
+  `.agents/skills`, or moved, replaced or written in the empty file, the
+  takeover stops there and the rest is the agent's own. A file renamed
+  at that moment gets its name back unless something newer has it.
+  Nothing is deleted. An edited copy of a skill taken away stays in use,
+  because it can't be told from the agent's own. So does the copy of a
+  removed skill if only the saved revision it came from is missing.
+  v2026.12.20 refuses to start an agent whose folder was taken over, and
+  deletes nothing. Codex reads links in
+  `CODEX_HOME/skills/olo-armada-managed`. Each start removes stale links
+  and excludes unselected skills through `skills.config`, preserving the
+  user's rules. A manual Codex session using the same home can see the
+  links because it runs without Armada's flags. An old global import may
+  also remain in a personal folder. Codex can list both paths. Claude
+  Code gives plugin skills the stable prefixes `olo-armada-global` and
+  `olo-armada-project`. The account home, plugin policy and session
+  history stay in place.
 
 - **The account's MCP connectors, off unless a person switches them
   on** (`AgentPolicy.account_mcp`, `oa agent assist … --account-mcp
@@ -54498,18 +54531,23 @@ in it is a fixture, a demo or a painted stand-in):
     a Codex home is `conversations::Store` (ARMADA-HOST-17).
   - *Antigravity:* `--add-dir STATE/agents/ID/rules`, whose `AGENTS.md`
     holds them. Antigravity 1.5.26 reads it at every start, a resume's
-    too, asks nothing of it (only its own folder's trust, as before)
-    and names it first among the folders in its record. A
-    conversation is the agent's where its record names the agent's own
-    folder, wherever it stands among them (`conversations::owner`): the
-    rules folder first is never taken for it, and a refused resume's
-    notice leaves the daemon's own folders out of what it names. The folder is
-    the agent's workspace for its run: it can write its rules there,
-    and what it changes lasts that run at most, as the daemon writes
-    them again at each start (a file of its own made and renamed over
-    them; a link or a folder put there replaced, never followed). One
-    an agent, `0700`, removed with prune. A later Antigravity that asks
-    about the added folder asks a person.
+    too, asks nothing of it (only its own folder's trust, as before) and
+    names it first among the folders in its record. A conversation is
+    the agent's where its record names the agent's own folder, wherever
+    it stands among them (`conversations::owner`): the rules folder
+    first is never taken for it. A notice of a refused conversation
+    leaves out that folder and those of a run (`RUN/skills`, `RUN/mcp`),
+    and says "another folder" where the record names no other
+    (`folders_named`). The audit has them all. The folder is the agent's
+    workspace for its run: it can write its rules there, and what it
+    changes lasts that run at most, as the daemon writes them again at
+    each start (a file of its own made and renamed over them; a link put
+    there replaced, never followed). A folder at `AGENTS.md` is moved
+    aside to `AGENTS.md.kept-ID` with what is in it, or removed if it is
+    empty. One an agent, `0700`, removed with prune. A later Antigravity
+    that asks about the added folder asks a person. If the folder's path
+    isn't UTF-8, it can't be given to the program. It isn't made then,
+    and the rules go with the first message (the fallback).
   - *Pi:* no flag takes them: the fallback.
   - *The fallback:* the rules under a line of their own ("[Rules from
     Olo Agent Armada, given with the first message of this run: they

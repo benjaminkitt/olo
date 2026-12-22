@@ -9767,6 +9767,14 @@ above is of the days before). What met:
   account trusts); a key it doesn't name is the account's. `hooks` is
   refused ("unknown setting"). It opens the account's newest
   conversation as it starts, whichever run made it.
+- **Antigravity 1.6.2 loads skills from a folder given with `--add-dir`
+  (2026-12-22).** It finds `FOLDER/.agents/skills/NAME/SKILL.md` with
+  only the working folder in `trustedWorkspaces`, and asks nothing about
+  the added one. It ignores a skill whose folder is a link. It loads a
+  `SKILL.md` of mode 0400 in folders of mode 0500. A conversation begun
+  with one added folder resumes after that folder is deleted, and finds
+  the skills in the one given then. Tried with `--no-server`, folders
+  under `$TMPDIR` and conversations deleted afterwards.
 - **Antigravity 1.5.25's `--settings` knows no MCP key.**
   `allowedMcpServers`, `mcpServers`, `mcpEnabled`, `mcpAllowlist`
   and `mcp` are refused ("unknown setting"); its servers live in
