@@ -1470,6 +1470,20 @@ Wait for the hang-up instead: `poll` asking for no events is told
 shuts its writing (`ArmadaEngine::serve_push_stream`). A test holding a
 copy of the socket (`try_clone`) across a push stands for the child.
 
+### A test that starts a process makes other tests' closes come late (2026-12-21)
+
+The watch crate's tests failed two runs in 250 under load, each hearing
+a change it hadn't made: a file's own write from before its watch began.
+Two of its tests start a copy of the test program to run alone, and
+`Command` started it from the test process's descriptor table: until its
+`exec` the child held every file the other tests had open, so a file
+written just then was closed, and a folder removed just then let go,
+only at that `exec`, after the other test's watch had begun. Start such
+a child from a thread whose table holds stdio alone:
+`close_range(3, ~0, CLOSE_RANGE_UNSHARE)` gives the thread a table of
+its own and copies nothing above 2 into it (`olo-watch`'s
+`tests::alone`). The note above is the same copy, seen from a socket.
+
 ### A test that blocks a runtime thread can hang the suite for good (2026-12-01)
 
 A test in `apps/rex` (`what_is_due_is_done_though_its_timer_is_set_again_as_it_starts`,

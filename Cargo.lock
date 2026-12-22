@@ -10120,6 +10120,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "olo-sync",
+ "tempfile",
  "tracing",
 ]
 

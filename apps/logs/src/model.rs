@@ -180,35 +180,43 @@ pub fn is_olo(program: &str) -> bool {
 const COMM_MAX: usize = 15;
 
 /// Who wrote `e`: its program's file name, else its process name (made
-/// whole again from a longer one seen, when cut), else its identifier.
-fn program_of(e: &Entry, full: &mut Vec<Arc<str>>) -> Arc<str> {
-    let base = |x: &str| x.rsplit('/').next().filter(|b| !b.is_empty()).map(str::to_owned);
+/// whole again from a longer one seen, when cut), else its identifier;
+/// on one line, as a log file's name is (a line break in one broke
+/// `--print`'s line for each line).
+fn program_of(e: &Entry, full: &mut Vec<(Box<str>, Arc<str>)>) -> Arc<str> {
+    // (Names are matched as they came and put on one line only to be
+    // shown: on one line, a "\r\n" is a space, as in another program's
+    // name, and a name of 16 bytes seemed whole.)
+    fn base(x: &str) -> Option<&str> {
+        x.rsplit('/').next().filter(|b| !b.is_empty())
+    }
+    let shown = |name: &str| -> Arc<str> { Arc::from(olo_kit::style::one_line(name)) };
     if let Some(exe) = e.get(Field::Exe).and_then(base) {
-        if let Some(known) = full.iter().find(|k| ***k == *exe) {
+        if let Some((_, known)) = full.iter().find(|(k, _)| **k == *exe) {
             return known.clone();
         }
-        let exe: Arc<str> = Arc::from(exe);
+        let name = shown(exe);
         if exe.len() > COMM_MAX {
-            full.push(exe.clone());
+            full.push((exe.into(), name.clone()));
         }
-        return exe;
+        return name;
     }
     if let Some(comm) = e.get(Field::Comm) {
         if comm.len() == COMM_MAX {
-            if let Some(known) = full.iter().find(|k| k.starts_with(comm)) {
+            if let Some((_, known)) = full.iter().find(|(k, _)| k.starts_with(comm)) {
                 return known.clone();
             }
             // A program that came and went before journald saw its file
             // (a screenshot): one of ours, installed beside us.
             if let Some(name) = installed().iter().find(|n| n.starts_with(comm)) {
-                let name: Arc<str> = Arc::from(name.as_str());
+                let name = (Box::from(name.as_str()), shown(name));
                 full.push(name.clone());
-                return name;
+                return name.1;
             }
         }
-        return Arc::from(comm);
+        return shown(comm);
     }
-    Arc::from(e.get(Field::Identifier).and_then(base).unwrap_or_else(|| "?".into()))
+    shown(e.get(Field::Identifier).and_then(base).unwrap_or("?"))
 }
 
 /// Olo's programs with names longer than a process name, from the
@@ -233,10 +241,12 @@ fn installed() -> &'static [String] {
 #[derive(Default)]
 pub struct Builder {
     /// The last line each process wrote: its index in all lines so far,
-    /// and when.
-    last: std::collections::HashMap<u32, (usize, u64)>,
-    /// Program names longer than a process name can be.
-    full: Vec<Arc<str>>,
+    /// when, and in which boot (a later boot's process can have its
+    /// number).
+    last: std::collections::HashMap<u32, (usize, u64, [u8; 16])>,
+    /// Program names longer than a process name can be, as they came and
+    /// as shown.
+    full: Vec<(Box<str>, Arc<str>)>,
     /// Lines made so far.
     pub count: usize,
 }
@@ -258,10 +268,11 @@ impl Builder {
         let pid = e.get(Field::Pid).and_then(|p| p.parse().ok()).unwrap_or(0);
         if pid != 0
             && continues(&text)
-            && let Some(&(index, at)) = self.last.get(&pid)
+            && let Some(&(index, at, boot)) = self.last.get(&pid)
+            && boot == e.boot
             && e.realtime.saturating_sub(at) < 2_000_000
         {
-            self.last.insert(pid, (index, e.realtime));
+            self.last.insert(pid, (index, e.realtime, boot));
             return Some(Built::Continues { index, text: text.trim_end().to_owned() });
         }
         let mut program = program_of(e, &mut self.full);
@@ -297,7 +308,7 @@ impl Builder {
             if self.last.len() > 4096 {
                 self.last.clear();
             }
-            self.last.insert(pid, (index, e.realtime));
+            self.last.insert(pid, (index, e.realtime, e.boot));
         }
         Some(Built::New(line))
     }
@@ -451,14 +462,23 @@ impl Since {
 pub struct Now {
     /// Microseconds since the epoch.
     pub time: u64,
+    /// When today began, and when it ends: the local midnights around
+    /// `time`, 23 or 25 hours apart on the days the clocks change.
     pub midnight: u64,
+    pub day_end: u64,
     pub boot: Option<[u8; 16]>,
 }
 
 impl Now {
     pub fn get() -> Now {
-        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
-        Now { time, midnight: local_midnight(time), boot: current_boot() }
+        Now::at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64))
+    }
+
+    /// Now as of `time` (microseconds since the epoch), in this zone.
+    pub fn at(time: u64) -> Now {
+        let midnight = local_midnight(time);
+        // (A day is 23 to 25 hours long, so 26 hours on is in the next.)
+        Now { time, midnight, day_end: local_midnight(midnight + 26 * 3_600_000_000), boot: current_boot() }
     }
 }
 
@@ -507,6 +527,9 @@ fn local_midnight(micros: u64) -> u64 {
         tm.tm_hour = 0;
         tm.tm_min = 0;
         tm.tm_sec = 0;
+        // Daylight time at midnight, not now's: copied from now, midnight
+        // came an hour off on the day the clocks changed.
+        tm.tm_isdst = -1;
         let m = libc::mktime(&mut tm);
         (m.max(0) as u64) * 1_000_000
     }
@@ -638,13 +661,15 @@ pub fn display_time(micros: u64, today: Option<olo_kit::widgets::month::Day>) ->
     if Some(day) == today { time } else { clock::with_time(&day.written(true, today.is_none()), &time) }
 }
 
-/// Keep the plain report's original timestamp format.
-pub fn format_time(micros: u64, midnight: u64) -> String {
+/// Keep the plain report's original timestamp format: the clock alone
+/// for a time in the day `today` (its midnight and its end), else with
+/// the date.
+pub fn format_time(micros: u64, (midnight, day_end): (u64, u64)) -> String {
     let secs = micros / 1_000_000;
     let tm = local_minute(secs / 60);
     let ms = (micros / 1000) % 1000;
     let clock = format!("{:02}:{:02}:{:02}.{ms:03}", tm.tm_hour, tm.tm_min, secs % 60);
-    if micros >= midnight && micros < midnight + 86_400_000_000 {
+    if (midnight..day_end).contains(&micros) {
         clock
     } else {
         const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -690,7 +715,7 @@ mod tests {
 
     #[test]
     fn queries() {
-        let now = Now { time: 100 * 60_000_000, midnight: 0, boot: Some([1; 16]) };
+        let now = Now { time: 100 * 60_000_000, midnight: 0, day_end: 86_400_000_000, boot: Some([1; 16]) };
         let line = |level, program: &str, olo, time, boot| Line { time, program: program.into(), pid: 1, level, message: "Hello World".into(), olo, boot };
         let q = Query::default();
         assert_eq!(Query::from_text(""), q);
@@ -725,7 +750,7 @@ mod tests {
     /// else a wrong start that left out lines asked for.
     #[test]
     fn a_since_longer_than_the_clock_has_run_is_all_of_it() {
-        let now = Now { time: 100 * 60_000_000, midnight: 0, boot: None };
+        let now = Now { time: 100 * 60_000_000, midnight: 0, day_end: 86_400_000_000, boot: None };
         let q = Query::from_text("since:100000000000000d program:all");
         let line = Line { time: 0, program: "chrome".into(), pid: 1, level: Level::Info, message: "first".into(), olo: false, boot: [0; 16] };
         assert_eq!((q.since.from(&now), q.matches(&line, &now)), (Some(0), true));
@@ -769,5 +794,57 @@ mod tests {
         assert_eq!((plain.time, plain.level), (7, Level::Info));
         assert_eq!(file_line("couldn't open the socket", &p, 7, [0; 16]).level, Level::Warning);
         assert!(continues_line("    at main.rs:3") && !continues_line("next"));
+    }
+
+    /// A process of a later boot that has the number of one in the boot
+    /// before, its clock behind that one's, starts a line of its own with
+    /// its first indented text. It was taken for more of the earlier
+    /// boot's last line (an earlier time is no time after it), and
+    /// `since:boot` hid it.
+    #[test]
+    fn a_process_of_a_later_boot_starts_a_line_of_its_own() {
+        let mut b = Builder::default();
+        let mut start = entry(1000 * 1_000_000, "7", "olo-app-serv", "start");
+        start.boot = [1; 16];
+        let mut frame = entry(999 * 1_000_000, "7", "olo-app-serv", "  frame");
+        frame.boot = [2; 16];
+        assert!(matches!(b.add(&start), Some(Built::New(_))));
+        match b.add(&frame) {
+            Some(Built::New(l)) => assert_eq!((l.message.as_str(), l.boot), ("  frame", [2; 16])),
+            _ => panic!("the later boot's text continued the earlier boot's line"),
+        }
+        let mut more = entry(999 * 1_000_000 + 1, "7", "olo-app-serv", "  more");
+        more.boot = [2; 16];
+        assert!(matches!(b.add(&more), Some(Built::Continues { index: 1, .. })), "its own boot's line goes on");
+    }
+
+    /// A journal entry's program, from its program's file, its process
+    /// name or its identifier, is on one line, as a log file's name is:
+    /// a line break in it broke `--print`'s line for each line, and the
+    /// Program menu's. A process name cut to 15 bytes is still known as
+    /// the program whose file name begins with it, the two matched as
+    /// they came: matched on one line, a "\r\n" matched another
+    /// program's space, and a file name of 16 bytes made 15 wasn't kept.
+    #[test]
+    fn a_journal_program_name_is_on_one_line() {
+        let with = |field: Field, value: &str| Entry { realtime: 1, fields: vec![(Field::Message, "hi".into()), (field, value.into())], ..Default::default() };
+        let mut b = Builder::default();
+        let programs: Vec<String> = [
+            with(Field::Exe, "/usr/bin/a\nb"),
+            with(Field::Comm, "c\rd"),
+            with(Field::Identifier, "e\nf"),
+            with(Field::Exe, "/usr/bin/olo-long-name\nxyz"),
+            with(Field::Comm, "olo-long-name\nx"),
+            with(Field::Exe, "/bin/1234567890123 QY"),
+            with(Field::Exe, "/usr/bin/1234567890123\r\nX"),
+            with(Field::Comm, "1234567890123\r\n"),
+        ]
+        .iter()
+        .map(|e| match b.add(e) {
+            Some(Built::New(l)) => l.program.to_string(),
+            _ => panic!("no line"),
+        })
+        .collect();
+        assert_eq!(programs, ["a b", "c d", "e f", "olo-long-name xyz", "olo-long-name xyz", "1234567890123 QY", "1234567890123 X", "1234567890123 X"]);
     }
 }

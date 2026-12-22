@@ -88,10 +88,31 @@ like pixel alignment is.
    `Timings::within` notes them).
 7. **Stay current without polling.** What is on screen reflects the system
    as it changes: follow files and folders with `olo_kit::watch` (inotify:
-   one thread per app, asleep until the kernel has an event; a burst
+   one thread per app, asleep until the kernel has an event, which a
+   call that panics leaves running for the app's other watches; a burst
    gathered for 25 ms and read whole at its end; a path followed whether
    it is a file or a folder, exists yet or not, is replaced by a rename or
-   swapped for another folder; the items that changed in a folder come
+   swapped for another folder (told apart by device and inode), or is a
+   link pointed at another file or whose file is made again (its folder
+   watched too, and while it names nothing, the nearest folder there on
+   the way to what it names; a folder whose entries are listed is listed
+   again when a link to it is pointed at another; a path is looked at
+   again once its watches are made, and watched again where that
+   differs or a watch isn't on the file its path names, each watch
+   made through the file opened for it (`/proc/self/fd`; by path where
+   no descriptor is free, and then made again at each change that
+   concerns it, adding to what a watch of the same file has), so a
+   link's file or folder changed meanwhile isn't missed;
+   `Watch::covers` says whether all a path needs is watched (a link's
+   file as well as its folder, and a folder itself, where a file that
+   can't be watched itself is heard from its folder), as the path's
+   followers were last told: they're told whenever it starts or stops
+   being covered, whether another program or another watch changed
+   it, and, for a path that's there, whenever the watch on it or on
+   the folder that hears it changes; a reader looks on a timer while
+   it isn't covered); a path is
+   watched as given, so a caller makes a relative one absolute first
+   (`std::path::absolute`); the items that changed in a folder come
    with it, so a caller passes over what isn't its business; what a
    change costs follows the change, not how much is followed: a folder
    that comes or goes has only the paths at and under it looked at
@@ -34485,8 +34506,12 @@ line: each session writes `NAME.log`, its recorder writes
 `programs/NAME/PROGRAM.log`; older flat logs still appear, the latest
 written first), File ▸ Open Log File… (⌘O) any other, and
 `olo-logs FILE` (or Tracker's Open With) opens one; File ▸ Journal goes
-back. The window then shows that file, titled by it, with the same
-search, filters and live tail (`reader::run_file`: only a regular
+back. A file is named as it was given, its bytes whether UTF-8 or not
+(a name that isn't is opened by a copy of its own beside the one
+running, whose launches are text), and a link stays a link, followed to
+the file it names next. The window then shows that file, titled by
+it, with the same search, filters and live tail
+(`reader::run_file`: only a regular
 file, opened without waiting, so a FIFO is refused rather than holding
 the reader; read whole, then followed as it grows, from the start again
 if it is cut short, as a screen started again under its name does, or
@@ -34516,9 +34541,13 @@ and their program is the file's name, on one line.
 Changing what is read restarts the reader with a new generation
 (`Logs::start`): the old one stops, what it already sent is dropped, and
 the list's kept cells (keyed by line) are keyed by the generation too.
-`olo-logs --print --file LOG` prints one for agents. With `--follow`,
-the newest line goes out at a look that finds nothing more, and a line
-that goes on with one already out (a log's last line, ended only when
+`olo-logs --print --file LOG` prints one for agents. A `--file` with
+no name after it is refused (exit 2), and a name given from the
+folder it's run in is made absolute first, so that a link named that
+way is followed as the window follows it. With `--follow`,
+the newest line goes out at a look that finds nothing more, or once it
+is past 1 MiB, and a line that goes on with one already out (a log's
+last line, ended only when
 it is replaced; a process's frame after another's line, as `Printer`
 keeps each process's last line) is written after it on a line of its
 own, in `--json` with that line's time, program, pid and level, unless
@@ -34551,7 +34580,14 @@ row still selected, if one is.
   one read on as it changes (`olo_kit::watch`: journald truncates the
   file to its own length after each write so that readers hear of it;
   every 30 s anyway, every ½ s without inotify); `Update::Lines` carries
-  new lines and more text for lines sent before.
+  new lines and more text for lines sent before. A file journald puts
+  in its place is read at once, what it holds already too; one not
+  there yet, or with its header cut short, is waited for, and one that
+  isn't a journal ends the read as below. A file that can't be read
+  is passed over when it's an older one; the one being written ends
+  the read with "The journal couldn't be read", after
+  what was read of it and a look that found nothing more (`--print`
+  exits 1).
 - model.rs: an entry as a line: the program (`_EXE`'s name, else
   `_COMM` made whole from a longer name seen, else the identifier;
   Chrome's lines, which Google's launcher passes through `cat`, as
@@ -34560,11 +34596,16 @@ row still selected, if one is.
   GLib's `-WARNING **` and panics recognised, and Olo's own stderr
   lines Info unless they say otherwise (the session's stream files all
   of stderr as warnings). Continuation lines (a pretty debug print, a
-  backtrace) join the line before from the same process. `Query`, made
+  backtrace) join the line before from the same process in the same
+  boot (a later boot's process can have its number). The program's
+  name is on one line, as a log file's is. `Query`, made
   from the search's text (`Query::from_text`, the kit's language,
   `olo_kit::search`): `since:` (10m, 2h, 1d, today, boot, all; since
-  startup if not said), `level:` (the least: debug, info, warning, error;
-  info if not said), `program:` (several, any of them, matched by their
+  startup if not said; today from local midnight, `Now::at`, a day of
+  23 or 25 hours when the clocks change, and `--print` writes the date
+  for a time outside it), `level:` (the least: debug, info, warning,
+  error; info if not said), `program:` (several, any of them,
+  matched by their
   start while one is typed; `all` for every program; none: Olo's),
   `-program:` (left out), `pid:`, and words, phrases and `-words` in the
   message or the program.
@@ -34588,8 +34629,26 @@ row still selected, if one is.
   there (`ListModel::at_end`); a new query is gone through 2 ms at a
   time between frames (a task yielding to them), and a sliding time
   ("Last 10 Minutes") is chosen again every five seconds only while
-  it's asked for. Loading 160,000 lines its worst frame is 3 ms
-  (egui's 34), a live line one frame of under 1 ms to 3 (egui drew
+  it's asked for, and Today when the day ends: at its midnight, or at
+  the first line read from past it (a computer asleep at midnight: the
+  looper's timers wait while it sleeps), its programs counted again.
+  Chosen again, the rows selected stay selected while their lines are
+  shown, the anchor and cursor too, selected or not. Once the lines are
+  gone through, the rows are matched to them in the same 2 ms slices,
+  and the set the list keeps is made in them only where a row moved;
+  where every row stays where it was, the selection isn't touched. A
+  change to the selection, or a row moved by a line's more text before
+  those matched, starts the matching again (one moved after them, as
+  at the end of a log written to, leaves them as they are), and a
+  selection replaced is dropped 4,096 rows a slice, so no slice does
+  more than its share (`Logs::filter_on`, `Merge`). The Program menu's
+  counts are kept with the time they were counted for (Today's with
+  its midnight) and counted again for another time, even one changed
+  back before the count is done. Select All turns on Copy and Show
+  in Context, and the pane below shows the first. The pane is made
+  only when it shows (a window under 480 points tall has none).
+  Loading 160,000 lines its worst frame is 3 ms (egui's 34), a live
+  line one frame of under 1 ms to 3 (egui drew
   three a line), and it holds 17 MB less. Show in Context
   (⌘K, or a line's context menu) shows every line around one
   (`program:all level:debug since:all`), and Back returns to the search
@@ -34606,8 +34665,9 @@ typed in the window's search and the others its filters (JSON lines:
 time in UTC, program, pid, level, message). Asked for a time
 (`--since` a span or `today`), it reads only the journal's files that
 can hold it (`Since::from`, `reader::run`'s `from`: a file ends before
-the next one's first entry), so the last ten minutes of a journal of
-gigabytes come at once, not after all of it. With `--follow` lines go
+the next one's first entry, or at it, the same microsecond), so the
+last ten minutes of a journal of gigabytes come at once, not after
+all of it. With `--follow` lines go
 out as they are read, the newest held back until a look finds nothing
 more (a line's continuations come after it), and what has gone out is
 let go of; without it nothing goes out until all is read, each line
