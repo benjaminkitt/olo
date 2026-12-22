@@ -2923,7 +2923,7 @@ mod tests {
             let counted = programs(logs, cx);
             logs.message(Msg::Command("select-all".into()), cx);
             let on: Vec<&str> = logs
-                .menus()
+                .menus(cx)
                 .iter()
                 .flat_map(|m| m.items.iter())
                 .filter_map(|item| match item {

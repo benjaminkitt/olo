@@ -3016,7 +3016,7 @@ mod tests {
         let mut entries = mgr.prepare_all_handoffs(&dir);
         assert_eq!(entries.len(), 1);
         entries[0].master_fd = unsafe { libc::dup(entries[0].master_fd) };
-        let adopted = unsafe { PtySession::adopt(&entries[0], None, None) }.expect("adopt pty");
+        let adopted = unsafe { PtySession::adopt(&entries[0], None, None, olo_rex_vt::DEFAULT_SCROLLBACK_LINES) }.expect("adopt pty");
 
         // Zero cell size on same cols/rows is a no-op and preserves existing kernel pixels.
         adopted.resize(80, 24, 0, 0).expect("resize with 0 cell px");
