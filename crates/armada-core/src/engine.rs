@@ -19721,11 +19721,16 @@ done
         let line = serde_json::json!({"type":"user","sessionId":"session","cwd":dir.to_str().unwrap(),
             "message":{"role":"user","content":"Paint the gate."}});
         std::fs::write(&path, format!("{line}\n")).unwrap();
-        let mut agent = eng.db.get_agent("t", "kim").unwrap();
-        agent.lineage.conversation_id = Some("session".into());
-        agent.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
-        agent.lineage.fresh_unconfirmed = false;
-        eng.db.save_agent(&mut agent).unwrap();
+        let agent = eng
+            .db
+            .update_agent("t", "kim", |a| {
+                a.lineage.conversation_id = Some("session".into());
+                // (With its run token, as a hook sets them: a look under way can't put the old one back.)
+                a.lineage.cli_session_id = Some("session".into());
+                a.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
+                a.lineage.fresh_unconfirmed = false;
+            })
+            .unwrap();
         eng.account_conversation(&agent);
         eng.before_restart(&agent).unwrap();
         eng.hold_clock();
@@ -20106,11 +20111,16 @@ open('reply','wb').write(s.makefile('rb').readline())
         let path = managed.join("projects").join(crate::harness::claude_project_key(dir.to_str().unwrap())).join("session.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "{\"sessionId\":\"session\"}\n").unwrap();
-        let mut agent = eng.db.get_agent("t","sam").unwrap();
-        agent.lineage.conversation_id = Some("session".into());
-        agent.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
-        agent.lineage.fresh_unconfirmed = false;
-        eng.db.save_agent(&mut agent).unwrap();
+        let agent = eng
+            .db
+            .update_agent("t", "sam", |a| {
+                a.lineage.conversation_id = Some("session".into());
+                // (With its run token, as a hook sets them: a look under way can't put the old one back.)
+                a.lineage.cli_session_id = Some("session".into());
+                a.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
+                a.lineage.fresh_unconfirmed = false;
+            })
+            .unwrap();
         eng.account_conversation(&agent);
         let failure = serde_json::json!({"hook_event_name":"StopFailure","session_id":"session",
             "error":"rate_limit","error_details":"You've hit your weekly limit"});
@@ -25687,11 +25697,8 @@ exec cat > "$PWD/keys""#;
         let record = eng.store_of(&manifest).agy_log(cid);
         std::fs::create_dir_all(record.parent().unwrap()).unwrap();
         std::fs::write(&record, "{\"type\":\"USER_INPUT\",\"content\":\"first\"}\n{\"type\":\"PLANNER_RESPONSE\",\"content\":\"ok\"}\n").unwrap();
-        until("its conversation recorded", 10, &|| {
-            let _ = eng.db.update_agent("site", "ag", |a| a.lineage.conversation_id = Some(cid.into()));
-            std::thread::sleep(Duration::from_millis(600));
-            eng.db.get_agent("site", "ag").unwrap().lineage.conversation_id.as_deref() == Some(cid)
-        });
+        // (With its run token, as a hook sets them: a look under way can't put the old one back.)
+        eng.db.update_agent("site", "ag", |a| (a.lineage.conversation_id, a.lineage.cli_session_id) = (Some(cid.into()), Some(cid.into()))).unwrap();
         std::fs::OpenOptions::new().append(true).open(&record).and_then(|mut f| std::io::Write::write_all(&mut f, b"{\"type\":\"USER_INPUT\",\"content\":\"third\"}\n")).unwrap();
         show(&work, 2, &screen);
         until("its line read a third time", 30, &|| matches!(state(), AgentState::QuotaExhausted { .. }));
@@ -25701,6 +25708,7 @@ exec cat > "$PWD/keys""#;
         until("idle past its reset", 30, &|| state() == AgentState::Idle);
         std::thread::sleep(Duration::from_millis(1500));
         assert_eq!(state(), AgentState::Idle, "its record's turn read as work past its reset");
+        assert_eq!(eng.db.get_agent("site", "ag").unwrap().lineage.conversation_id.as_deref(), Some(cid), "without its conversation, no record was read");
         assert!(ask(&eng, &lead, Request::SendKey { tree_id: "site".into(), handle: "ag".into(), key: "x".into() }).ok);
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "ag".into(), tree_subtree: false });
 
