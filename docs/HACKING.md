@@ -2162,8 +2162,18 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   the app's failure report stays up until it is read. A `refused`, the
   notice's Cancel (`Request::CancelEndSession`) or a program that stops
   while it is being asked (a crash, a reload, or destroying the manager
-  it was asked on, whatever other manager it holds) sends `cancelled` to every
-  program, and nothing closes. Cancel names its act
+  it was asked on while its question is up or while it holds another
+  manager) sends `cancelled` to every program, and nothing closes. A
+  program that quits stops nothing. From the moment its looper ends
+  (`Display::quit` in `crates/interface/src/display.rs`) the kit agrees
+  for it, both to an act that asked before and to one that asks as it
+  goes. Once its windows have gone the kit destroys the manager, so a
+  program that runs on for what it copied is never asked, and another
+  program's Cancel leaves what it copied there to paste. However soon a
+  program then ends, it stays connected until app_server has read that,
+  for 2 seconds at most (`stop_once_read`). app_server takes a manager
+  destroyed in its program's turn with no question up to mean that the
+  program has nothing to ask, and goes on with the line. Cancel names its act
   (`Request::CancelEndSession { serial }`), so a late Cancel or a late
   answer from logind never stops a later act. Once every program agrees, a log out sends
   `ended` to each (the kit then quits with its compositor rather than

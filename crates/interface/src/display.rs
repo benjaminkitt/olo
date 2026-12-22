@@ -311,13 +311,18 @@ impl OnDisplay {
     /// the program's: then it runs on, with no windows, until that's
     /// gone (taken off, `clipboard::withdraw`, or something else copied),
     /// so what was copied can still be pasted after the program quit.
-    /// Whether it runs on.
+    /// Whether it runs on. Either way app_server no longer asks it before
+    /// the session ends: its windows have gone.
     pub(crate) fn stop_or_linger(&mut self) -> bool {
         let lingers = match &*self.client {
             Client::Wayland(c) => LinuxClient::linger_for_clipboard(c),
             Client::Headless(_) => crate::app::test_linger(),
         };
-        if !lingers {
+        #[cfg(target_os = "linux")]
+        let stops_itself = crate::platform::session_end_let_go(!lingers);
+        #[cfg(not(target_os = "linux"))]
+        let stops_itself = false;
+        if !lingers && !stops_itself {
             self.stop();
         }
         lingers
@@ -572,6 +577,14 @@ impl Display {
         self.events.lock().unwrap_or_else(|e| e.into_inner()).set(to, |to, event| {
             to.send(event);
         });
+    }
+
+    /// The program has quit, its looper ended: nobody hears any more what
+    /// happens to it as a whole, and it agrees to the session's end.
+    pub(crate) fn quit(&self) {
+        self.set_events(None);
+        #[cfg(target_os = "linux")]
+        self.post(|_| crate::platform::session_end_quit());
     }
 
     fn tell(&self, event: DisplayEvent) {

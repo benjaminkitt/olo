@@ -891,7 +891,9 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
             looper.quit();
         }
     }
-    display.set_events(None);
+    // (From here the program holds up no log out: nothing is left in it to
+    // ask the person about.)
+    display.quit();
     // The program's looper has ended (its windows couldn't have refused
     // to close: then it kept running): what is listed for it is withdrawn
     // before any wait to linger for the clipboard.
@@ -918,7 +920,7 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
             })
         })
     });
-    if lingers.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(false) {
+    if lingers.recv_timeout(quit_limit()).unwrap_or(false) {
         let hook = BEFORE_LINGERING.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(hook) = hook {
             hook();
@@ -926,8 +928,23 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         TEST_LINGERING.store(true, Ordering::Release);
         display.wait_until_ended(None);
     } else {
-        display.wait_until_ended(Some(std::time::Duration::from_secs(2)));
+        display.wait_until_ended(Some(quit_limit()));
     }
+}
+
+/// How long a program that quits waits for app_server at each step: one
+/// that hangs keeps no program.
+pub(crate) fn quit_limit() -> std::time::Duration {
+    std::time::Duration::from_millis(QUIT_LIMIT_MS.load(Ordering::Relaxed))
+}
+
+static QUIT_LIMIT_MS: AtomicU64 = AtomicU64::new(2000);
+
+/// For tests only: another limit, so that what a program does as it quits
+/// can be tested on a computer too busy to answer it in 2 seconds.
+#[doc(hidden)]
+pub fn quit_limit_for_tests(limit: std::time::Duration) {
+    QUIT_LIMIT_MS.store(limit.as_millis() as u64, Ordering::Relaxed);
 }
 
 /// What to do once the program has quit, if it then runs on for what it

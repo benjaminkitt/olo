@@ -1015,6 +1015,24 @@ this reason. Keep the client's id in the object's data at bind
 (`SessionEndManager { client }` in `crates/app_server/src/session_end.rs`)
 and use that one in `destroyed`.
 
+### libwayland's server drops what a client sent just before it closed (2026-12-22, #162)
+
+`libwayland-server` ends a client as soon as its socket hangs up and
+reads none of the requests still waiting there (seen on 1.26.0: a
+request sent and then the socket closed, none read; the same request with
+the socket open, read). A program whose last request matters has to stay
+connected until app_server has read it: send a `wl_display.sync` after it
+and close once the callback is `done` (`stop_once_read` in
+`crates/interface/src/platform/linux/wayland/client.rs`).
+
+The display thread's loop can also sleep on a request that isn't sent
+yet. `calloop-wayland-source` watches the socket only for what comes in,
+and a flush that a full socket refuses (`WouldBlock`) is tried again only
+when something else wakes the loop. A request that must get there goes
+through `send_all` in the same file, which wakes the loop once there's
+room. A program with no file descriptor left can't watch for that, so
+`send_all` tries again every 20 ms there.
+
 ### Who sent a note, by its pidfd (2026-12-21, #162)
 
 The notifications service lets a note through Do Not Disturb only when

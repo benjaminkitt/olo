@@ -24,12 +24,15 @@
 //! [`KILL_AFTER`] later, and the line goes on. A program app_server
 //! started itself on a connection of its own (the lock screen, the
 //! screen saver) is never offered: its socket names app_server as the
-//! process at the other end. A program that ends while
-//! it is asked, any other way, stops the act ("{} stopped before it
-//! answered."). A program that agreed and then changed says `withdrew`
-//! and is asked again right after the one asked now. When the line is
-//! done, each Olo program that agreed is sent `ending` again as a last
-//! check, and agrees at once if nothing changed since.
+//! process at the other end. A program that ends while it is asked, any
+//! other way, stops the act ("{} stopped before it answered."). One that
+//! quits as its turn comes doesn't: it lets go of its manager before it
+//! goes, which says it has nothing to ask, and the line goes on.
+//!
+//! A program that agreed and then changed says `withdrew` and is asked
+//! again right after the one asked now. When the line is done, each Olo
+//! program that agreed is sent `ending` again as a last check, and agrees
+//! at once if nothing changed since.
 //!
 //! Then a log out sends `ended` to every Olo program and stops
 //! app_server. A restart or a shut down is told to Deskbar as
@@ -48,6 +51,7 @@
 use std::{
     collections::{HashSet, VecDeque},
     os::fd::OwnedFd,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -99,6 +103,8 @@ pub struct SessionEndGlobal;
 /// `destroyed` is given once its client has gone matches nothing).
 pub struct SessionEndManager {
     client: ClientId,
+    /// The client destroyed it: it didn't go with its connection.
+    let_go: AtomicBool,
 }
 
 /// The managers clients hold, and the act under way, on `AnvilState`.
@@ -296,7 +302,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             // (One of Olo's own from before the protocol ends with the
             // session, as it always has.)
-            let ours = client.get_data::<ClientState>().is_some_and(|s| !s.proxied && s.ours.load(std::sync::atomic::Ordering::Relaxed));
+            let ours = client.get_data::<ClientState>().is_some_and(|s| !s.proxied && s.ours.load(Ordering::Relaxed));
             if !ours && let Some(at) = front(&client.id()) {
                 others.push((at, client));
             }
@@ -548,7 +554,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 // (Sent before app_server's connections go: each program
                 // ends with them rather than start again to reconnect.)
                 let _ = self.display_handle.flush_clients();
-                self.running.store(false, std::sync::atomic::Ordering::SeqCst);
+                self.running.store(false, Ordering::SeqCst);
             }
             SessionEndWhy::Restart | SessionEndWhy::ShutDown => {
                 // (Deskbar itself: another program following the act asks
@@ -683,18 +689,28 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    /// Client `client`'s manager has gone (it ended, or let go of it).
-    /// Outside its turn it is met again: a manager it binds next is asked
-    /// as the line ends, as a program that came late is.
-    fn session_end_gone(&mut self, client: ClientId) {
+    /// Client `client`'s last manager has gone: it ended, or it let go of
+    /// it (`let_go`). Outside its turn it is met again: a manager it binds
+    /// next is asked as the line ends, as a program that came late is.
+    ///
+    /// A program asked on it that lets go of it with no question up has
+    /// nothing to ask, and the line goes on: a program quits so, and its
+    /// turn may have come as it did.
+    fn session_end_gone(&mut self, client: ClientId, let_go: bool) {
         let Some(act) = &mut self.session_ends.act else { return };
         act.agreed.retain(|c| c.id() != client);
         act.line.retain(|m| m.client.id() != client);
-        if !act.turn.as_ref().is_some_and(|t| t.member.client.id() == client) {
+        let turn = act.turn.as_ref().filter(|t| t.member.client.id() == client);
+        let nothing_to_ask = turn.is_some_and(|t| let_go && t.on.is_some() && !t.asking);
+        if turn.is_none() || nothing_to_ask {
             act.met.remove(&client);
-            return;
         }
-        self.session_end_left();
+        if nothing_to_ask {
+            info!(serial = act.serial, "session end: a program that quits has nothing to ask");
+            self.session_end_next();
+        } else if turn.is_some() {
+            self.session_end_left();
+        }
     }
 
     /// The program asked now let go of the manager it was asked on (or
@@ -734,7 +750,7 @@ fn process_of(pid: i32) -> Option<OwnedFd> {
 
 impl<B: Backend + 'static> GlobalDispatch2<OloSessionEndManagerV1, AnvilState<B>> for SessionEndGlobal {
     fn bind(&self, state: &mut AnvilState<B>, _dh: &DisplayHandle, client: &Client, resource: New<OloSessionEndManagerV1>, data_init: &mut DataInit<'_, AnvilState<B>>) {
-        let manager = data_init.init(resource, SessionEndManager { client: client.id() });
+        let manager = data_init.init(resource, SessionEndManager { client: client.id(), let_go: AtomicBool::new(false) });
         state.session_ends.managers.push(manager);
     }
 
@@ -748,6 +764,9 @@ impl<B: Backend + 'static> GlobalDispatch2<OloSessionEndManagerV1, AnvilState<B>
 
 impl<B: Backend + 'static> Dispatch2<OloSessionEndManagerV1, AnvilState<B>> for SessionEndManager {
     fn request(&self, state: &mut AnvilState<B>, client: &Client, _resource: &OloSessionEndManagerV1, request: manager::Request, _dh: &DisplayHandle, _data_init: &mut DataInit<'_, AnvilState<B>>) {
+        if matches!(request, manager::Request::Destroy) {
+            self.let_go.store(true, Ordering::Relaxed);
+        }
         state.session_end_request(client, request);
     }
 
@@ -758,7 +777,7 @@ impl<B: Backend + 'static> Dispatch2<OloSessionEndManagerV1, AnvilState<B>> for 
         // unless it holds another. The one its turn was asked on gone,
         // it has stopped there, whatever else it holds.)
         if state.session_ends.of(&self.client).is_none() {
-            state.session_end_gone(self.client.clone());
+            state.session_end_gone(self.client.clone(), self.let_go.load(Ordering::Relaxed));
         } else if state.session_ends.act.as_ref().and_then(|act| act.turn.as_ref()).is_some_and(|t| t.on.as_ref() == Some(&gone)) {
             state.session_end_left();
         }

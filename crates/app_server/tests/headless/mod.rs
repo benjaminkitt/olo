@@ -17,12 +17,15 @@ use wayland_client::EventQueue;
 
 use super::{Client, test_dir};
 
-const HANG_GUARD: Duration = Duration::from_secs(75);
+pub const HANG_GUARD: Duration = Duration::from_secs(75);
 
 pub struct Server {
     pub deadline: Instant,
     pub dir: TempDir,
     pub wayland: PathBuf,
+    /// app_server's process, this test's child.
+    #[allow(dead_code)] // One test holds it still.
+    pub pid: u32,
     ipc: PathBuf,
     stop: mpsc::Sender<()>,
     finished: mpsc::Receiver<()>,
@@ -93,6 +96,7 @@ impl Server {
             cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
         }
         let mut child = cmd.spawn().expect("spawn headless olo-app-server");
+        let pid = child.id();
         let stdout = child.stdout.take().unwrap();
         let (stop, stopping) = mpsc::channel();
         let (done, finished) = mpsc::channel();
@@ -119,7 +123,7 @@ impl Server {
             }
             let _ = done.send(());
         });
-        let server = Server { deadline, stop, finished, dir, wayland: runtime.join("wayland-1"), ipc: runtime.join("olo-wayland-1.sock") };
+        let server = Server { deadline, stop, finished, dir, pid, wayland: runtime.join("wayland-1"), ipc: runtime.join("olo-wayland-1.sock") };
         listening.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|error| {
             let reason = match error {
                 mpsc::RecvTimeoutError::Timeout => "hit the server hang guard waiting for the app_server IPC listener",

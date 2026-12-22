@@ -10,7 +10,7 @@ mod sight;
 mod window;
 
 pub(crate) use client::*;
-pub(crate) use client::{lock_session_on_display, session_end_answer, unlock_session_on_display};
+pub(crate) use client::{lock_session_on_display, session_end_answer, session_end_let_go, session_end_quit, unlock_session_on_display};
 pub use window::ImeInput;
 
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
