@@ -4288,7 +4288,7 @@ impl ArmadaEngine {
     fn daemon_status_for(&self, caller: &CallerContext) -> DaemonStatus {
         let mut status = self.daemon_status();
         if caller.include_token_pool {
-            status.token_pool = Some(self.cached_pool_switches());
+            status.token_pool = Some(self.pool_for_requests().switches());
         }
         if matches!(caller.principal, olo_armada_proto::Principal::Operator) {
             let probes = self.cached_status_probes();
@@ -9318,9 +9318,12 @@ impl ArmadaEngine {
         // (Read as asked: lingering turned off under a running daemon is said at the next.)
         let (sockets_in_logins, cut_off) = self.endpoints.standing();
         let rel = self.host_sync.release();
+        // (A hold that comes later then reaches each agent's row as the pool's files change,
+        // not at the next status.)
+        self.watch_account_files();
         DaemonStatus {
             account_pool_revision: Some(olo_armada_proto::ACCOUNT_POOL_REVISION),
-            account_holds: self.cached_account_holds().into_iter().filter(|h| self.report_hold(h)).collect(),
+            account_holds: self.account_holds().into_iter().filter(|h| self.report_hold(h)).collect(),
             wire: olo_armada_proto::WIRE_LEVEL,
             version: env!("CARGO_PKG_VERSION").into(),
             protocol_version: PROTOCOL_VERSION,

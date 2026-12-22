@@ -252,15 +252,19 @@ fn idle_monitor_writes_zero_sqlite_rows_and_overlays_live_resources() {
     m.flags = vec!["/bin/sh".into(), "-c".into(), "exec sleep 600".into()];
     assert!(engine.handle(RpcEnvelope { id: 2, caller: caller.clone(), request: Request::AgentUpsert { manifest: m, start_now: true } }).ok);
 
-    // Wait for initial transition out of Starting and first /proc sample.
-    let by = Instant::now() + Duration::from_secs(10);
+    // Wait for the agent's first state, the event that tells it and the first /proc sample.
+    // The event is the last write of its first look, a commit after the state's own: with
+    // the state alone seen, the counts below could be taken between the two. The event
+    // alone doesn't say that the state was saved.
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let by = Instant::now() + HANG_GUARD;
     loop {
         let reply = engine.handle(RpcEnvelope { id: 3, caller: caller.clone(), request: Request::AgentList { tree_id: Some(tid.clone()), tag: None, include_screens: false } });
         if let Some(ResponseData::Agents(agents)) = reply.data
             && let Some(a) = agents.first()
-            && a.state.is_live()
-            && !matches!(a.state, olo_armada_proto::AgentState::Starting)
+            && matches!(a.state, olo_armada_proto::AgentState::Working)
             && a.resources.proc_count >= 1
+            && engine.db.list_events_since(&tid, 0, &[EventKind::StateChanged], 0).unwrap().iter().any(|e| e.summary == "sleeper -> working")
         {
             break;
         }
@@ -269,11 +273,23 @@ fn idle_monitor_writes_zero_sqlite_rows_and_overlays_live_resources() {
     }
 
     // Observe both agents.updated_at and SQLite PRAGMA data_version on an independent read
-    // connection so any database write commit during the idle window is detected directly.
+    // connection so any database write commit while the monitor looks is detected directly.
     let ro = rusqlite::Connection::open_with_flags(state.join("armada.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let data_ver_before: i64 = ro.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap();
     let ts_before = engine.db.get_agent(&tid, "sleeper").unwrap().updated_at;
-    std::thread::sleep(Duration::from_millis(2000));
+    // Four looks begun since then are three whole ones, however busy the computer.
+    let look_began = || {
+        let reply = engine.handle(RpcEnvelope { id: 4, caller: caller.clone(), request: Request::DaemonStatus });
+        let Some(ResponseData::DaemonStatus(status)) = reply.data else { panic!("expected DaemonStatus") };
+        status.monitor_heartbeat_ms
+    };
+    let mut looks = std::collections::BTreeSet::from([look_began()]);
+    let by = Instant::now() + HANG_GUARD;
+    while looks.len() < 5 {
+        assert!(Instant::now() < by, "the monitor stopped looking: {looks:?}");
+        std::thread::sleep(Duration::from_millis(50));
+        looks.insert(look_began());
+    }
     let ts_after = engine.db.get_agent(&tid, "sleeper").unwrap().updated_at;
     let data_ver_after: i64 = ro.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap();
     assert_eq!(ts_before, ts_after, "idle agent should leave agents.updated_at unchanged");
