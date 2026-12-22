@@ -14,6 +14,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-21
 
+### Agents tree: one grid, and folds that say what they hide
+
+*20:31* — Every row in the Agents sidebar now keeps a latch slot, so names line up at each depth and the guides run unbroken. Agents come before terminals and screens, the lead first, then the rows that need someone. A folded row keeps its own state and line, and adds how many rows it hides with the worst of their marks. Where a row would be too deep for the sidebar's width, it stops at the last level that leaves its words room, and its name's tip gives the way to it. A Codex agent at its slow-response menu, or with a reply the provider withheld, now has a line of its own in warning ink.
+
+![Agents tree: one grid, and folds that say what they hide](2026-12-21/203111-agents-tree-one-grid-and-folds-that-say-what-the.png)
+
 ### Agent Screen logs
 
 *04:29* — Log Viewer lists each screen's startup, program and recorder logs in its File menu. When names match, their paths distinguish the entries.

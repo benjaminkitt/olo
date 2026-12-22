@@ -56887,15 +56887,22 @@ in it is a fixture, a demo or a painted stand-in):
     command or the pane's own control. In a quarter with room for only
     the screen or the list, choosing either row opens the screen alone.
     Show Screens returns to the list and keeps the row selected.
-  - *Tree folding:* Parent rows with visible children draw
-    `style::latch` at row start (leaf rows have no latch and no gap).
-    Clicking the latch folds or expands without stealing selection or
-    terminal focus; Option-click folds or expands the entire subtree;
-    `Left`/`Right` fold, expand, or move between parent and child;
-    `View ▸ Collapse All` and `Expand All` act on the active project.
-    Folded parents summarize hidden descendants (`"{n} agents, {n}
-    working, {n} need you · {n} stopped, hidden"`) and hoist warning or
-    error marks from hidden descendants. Folding over the selected agent
+  - *Tree folding:* Every row keeps the latch's slot (`LATCH_SLOT`)
+    before its mark, so the rows of one depth line up. A row with
+    visible children draws `style::latch` in it; a leaf leaves it empty.
+    Each level stands `TREE_INDENT` (16 points) in from the one above,
+    down to `deepest_level`: a row deeper than that is drawn at that
+    level, so its words keep 80 points in a narrow sidebar. Clicking the
+    latch folds or expands without stealing selection or terminal focus;
+    Option-click folds or expands the entire subtree; `Left`/`Right`
+    fold, expand, or move between parent and child; `View ▸ Collapse
+    All` and `Expand All` act on the active project.
+    A folded parent keeps its own mark, ink and line. At that line's end
+    come `+N`, how many its branch holds, and before it the worst
+    warning or error mark among them (`paint_fold_mark`); the line is
+    cut to make room. The whole summary (`"{n} agents, {n} working, {n}
+    need you · {n} stopped, hidden"`) follows the row's own line in its
+    tip and in its words to agents. Folding over the selected agent
     keeps it shown in the Agent tab and lights its folded parent row;
     jumping to a folded agent (`choose_agent`) unfolds its ancestors.
     Active search queries temporarily open folded branches containing

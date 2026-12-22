@@ -43,7 +43,10 @@ struct Place {
     to: Destination,
     search: String,
     stopped: bool,
-    folds: Vec<String>,
+    /// The agents folded there; none on a place gone to and not shown yet, which takes the
+    /// project's folds as they are.
+    #[serde(default)]
+    folds: Option<Vec<String>>,
     entries: Vec<String>,
     job_filter: String,
     activity_filter: Filter,
@@ -271,7 +274,7 @@ impl ArmadaApp {
             to,
             search: self.sidebar_query.clone(),
             stopped: self.sidebar_show_stopped,
-            folds,
+            folds: Some(folds),
             entries: self.selected_board_entries.clone(),
             job_filter: self.jobs_pane.query.clone(),
             activity_filter: self.activity.filter,
@@ -687,9 +690,15 @@ impl ArmadaApp {
         self.sidebar_query = p.search.clone();
         self.sidebar_search.update(cx, |s, cx| s.set_text(p.search, cx));
         self.sidebar_show_stopped = p.stopped;
-        self.sidebar_folds.insert(self.active_fold_key(), p.folds.into_iter().map(RowKey::Agent).collect());
         self.navigation.anchor = p.anchor;
         self.selected_agent = self.agents.iter().find(|a| Some(&a.agent_id) == d.agent.as_ref()).map(|a| a.handle.clone());
+        match (p.folds, self.selected_agent.clone()) {
+            (Some(folds), _) => {
+                self.sidebar_folds.insert(self.active_fold_key(), folds.into_iter().map(RowKey::Agent).collect());
+            }
+            (None, Some(handle)) => self.unfold_to(handle),
+            (None, None) => {}
+        }
 
         self.side_pane.show_rest();
         if let Some(view) = d.status {

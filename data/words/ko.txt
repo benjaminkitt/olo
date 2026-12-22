@@ -67,6 +67,9 @@ other: (그 밖에 {n}개도 거부되었습니다.)
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+other: +{n}
+
 +{n} more
 other: 외 {n}개
 
@@ -2352,6 +2355,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 자동 승인: {}초 후 허용
+
+Auto Approve: {}
+자동 승인: {}
 
 Auto approved
 자동 승인됨
@@ -7663,6 +7669,9 @@ TLS를 통한 IMAP은 포트 993을 씁니다.
 INI
 INI
 
+Its menu needs you: slow response
+메뉴가 기다리고 있습니다: 응답 지연
+
 Leftovers
 남은 파일
 
@@ -8526,6 +8535,12 @@ Removed the selected Vault items.
 
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 이 계정을 제거하면 이 호스트의 금고에 있는 암호와 키가 영구 삭제됩니다.
+
+Reply withheld
+응답 보류됨
+
+Reply withheld by the provider
+제공자가 응답을 보류함
 
 Rotate automatically in tablet mode
 태블릿 모드에서 자동으로 회전
@@ -27661,9 +27676,6 @@ Agent Details
 Agent Details…
 에이전트 세부 정보…
 
-Content filtered
-콘텐츠 필터링됨
-
 Context
 컨텍스트
 
@@ -32166,6 +32178,9 @@ Content filter
 
 Cut off
 연결 끊김
+
+Cut off: start it again
+끊김: 다시 시작하세요
 
 {} cut off at logout
 {}개 로그아웃 시 끊김

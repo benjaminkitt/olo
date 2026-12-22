@@ -20,6 +20,7 @@
 ({} by their size)
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
 *.swp, *~, .#*
++{n}
 +{n} more
 /etc/hosts can't be read: {}
 /etc/sudoers.d/olo-agent-armada removed
@@ -782,6 +783,7 @@ Auto Approve in “{}”
 Auto Approve turns off.
 Auto Approve {}’s boxes
 Auto Approve: Yes in {} s
+Auto Approve: {}
 Auto approved
 Auto mode refused {n} actions: {}
 Auto mode refused {n} commands: {}
@@ -2552,6 +2554,7 @@ ID
 IMAP
 IMAP over TLS is on port 993.
 INI
+Its menu needs you: slow response
 Leftovers
 IP Address: {}
 IP address:
@@ -2840,6 +2843,8 @@ Remove the olo-agent-armada account, its home and the Vault
 Remove {} Vault items?
 Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
+Reply withheld
+Reply withheld by the provider
 Rotate automatically in tablet mode
 Saving which Chrome to start…
 Setting up the Vault service…
@@ -9218,7 +9223,6 @@ No such forward in this project.
 Connect to the host first.
 Agent Details
 Agent Details…
-Content filtered
 Context
 Entry model
 Needs approval
@@ -10720,6 +10724,7 @@ Choose a conversation
 Choose a response
 Content filter
 Cut off
+Cut off: start it again
 {} cut off at logout
 {} disconnected
 Decision

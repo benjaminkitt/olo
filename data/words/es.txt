@@ -68,6 +68,10 @@ other: ({n} más también se rechazaron.)
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+one: +{n}
+other: +{n}
+
 +{n} more
 one: +{n} más
 other: +{n} más
@@ -2360,6 +2364,9 @@ Aprobar solo los cuadros de {}
 
 Auto Approve: Yes in {} s
 Aprobar solo: Sí en {} s
+
+Auto Approve: {}
+Aprobar solo: {}
 
 Auto approved
 Aprobación automática
@@ -7705,6 +7712,9 @@ IMAP sobre TLS usa el puerto 993.
 INI
 INI
 
+Its menu needs you: slow response
+Su menú te necesita: respuesta lenta
+
 Leftovers
 Restos
 
@@ -8572,6 +8582,12 @@ Se quitaron los elementos seleccionados de la bóveda.
 
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Si eliminas esta cuenta, las contraseñas y las claves de la bóveda de este host se borrarán de forma permanente.
+
+Reply withheld
+Respuesta retenida
+
+Reply withheld by the provider
+Respuesta retenida por el proveedor
 
 Rotate automatically in tablet mode
 Girar automáticamente en modo tableta
@@ -27930,9 +27946,6 @@ Detalles del agente
 Agent Details…
 Detalles del agente…
 
-Content filtered
-Contenido filtrado
-
 Context
 Contexto
 
@@ -32459,6 +32472,9 @@ Filtro de contenido
 
 Cut off
 Sin conexión
+
+Cut off: start it again
+Aislado: vuelve a iniciarlo
 
 {} cut off at logout
 {} caen al salir

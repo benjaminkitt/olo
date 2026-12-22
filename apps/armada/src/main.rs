@@ -993,6 +993,9 @@ struct ArmadaApp {
     side_inputs: Vec<crate::sidebar_filter::TreeRowInput>,
     /// Painted left edge of the sidebar tree's rows in window coordinates, for latch hit-testing.
     side_list_left: std::cell::Cell<f32>,
+    /// The deepest level the tree's rows are drawn at, as wide as the sidebar is
+    /// (`sidebar_filter::deepest_level`); a row deeper is drawn at this one.
+    side_deepest: usize,
     /// Count of stopped rows hidden across the active project while `sidebar_show_stopped` is off.
     side_hidden_stopped: usize,
     /// Count of hidden stopped rows that match the current search query.
@@ -1409,6 +1412,7 @@ impl ArmadaApp {
             side_rows: Vec::new(),
             side_inputs: Vec::new(),
             side_list_left: std::cell::Cell::new(0.0),
+            side_deepest: 0,
             side_hidden_stopped: 0,
             side_hidden_stopped_matching: 0,
             side_foldable_open: 0,
@@ -2453,9 +2457,23 @@ impl ArmadaApp {
         let command = |a: &&AgentView| a.tree_id == project.tree_id && a.cli == CliKind::Command;
         let top = |a: &&AgentView| command(a) && a.parent_handle.is_none() && !a.lineage.is_fork;
         let named = project.owner_role_handle.as_deref().and_then(|owner| self.agents.iter().filter(command).find(|a| a.handle == owner));
-        named
-            .or_else(|| self.agents.iter().filter(top).find(|a| a.role.as_deref() == Some("lead") || a.tags.iter().any(|t| t == "lead")))
-            .or_else(|| self.agents.iter().filter(top).find(|a| self.agents.iter().any(|c| c.tree_id == a.tree_id && c.parent_handle.as_deref() == Some(a.handle.as_str()))))
+        named.or_else(|| self.agents.iter().filter(top).find(|a| a.role.as_deref() == Some("lead") || a.tags.iter().any(|t| t == "lead"))).or_else(|| {
+            // (The parents gathered once: the tree asks at each build of its rows.)
+            let parents: BTreeSet<&str> = self.agents.iter().filter(|c| c.tree_id == project.tree_id).filter_map(|c| c.parent_handle.as_deref()).collect();
+            self.agents.iter().filter(top).find(|a| parents.contains(a.handle.as_str()))
+        })
+    }
+
+    /// Whose row is first among its siblings: the project's lead; else the agent the daemon
+    /// says leads it (the only one at the top, of no role), while it is here and can lead;
+    /// else the command that leads it.
+    fn first_in_tree(&self) -> Option<&AgentView> {
+        let said = || {
+            let project = self.shown_project()?;
+            let lead = project.lead.as_deref()?;
+            self.agents.iter().find(|a| a.tree_id == project.tree_id && a.handle == lead && a.cli != CliKind::Command && !a.lineage.read_only_fork)
+        };
+        self.project_lead().or_else(said).or_else(|| self.project_command_lead())
     }
 
     /// An old list can omit the project chosen or one with a folder still open.
@@ -2808,24 +2826,27 @@ impl ArmadaApp {
     /// The current project's agents, terminals, screens and file managers.
     fn build_side_inputs(&self, query: &olo_kit::search::Query) -> Vec<crate::sidebar_filter::TreeRowInput> {
         use crate::sidebar_filter::{
-            AttentionSeverity, RowKey, RowKind, TreeRowInput, agent_attention_severity, agent_is_stopped, agent_matches_query, file_manager_matches_query, screen_is_stopped, screen_matches_query,
+            AttentionSeverity, RowKey, RowKind, TreeRowInput, agent_is_stopped, agent_matches_query, file_manager_matches_query, screen_is_stopped, screen_matches_query,
         };
         let query_active = !query.is_empty();
+        let lead = self.first_in_tree().map(|a| a.handle.clone());
         let mut out = Vec::with_capacity(self.agents.len() + self.file_managers.len());
         for a in &self.agents {
             let kind = if a.role.as_deref() == Some(TERMINAL_ROLE) { RowKind::Terminal } else { RowKind::Agent };
             let is_stopped = agent_is_stopped(a);
+            let attention = crate::sidebar_filter::row_attention(a);
+            let (group, priority) = crate::sidebar_filter::sibling_rank(a, lead.as_deref());
             out.push(TreeRowInput {
                 key: RowKey::Agent(a.handle.clone()),
                 parent: a.parent_handle.as_ref().map(|p| RowKey::Agent(p.clone())),
                 kind,
                 is_stopped,
                 is_working: matches!(a.state, AgentState::Working),
-                needs_attention: a.needs_someone() || matches!(a.state, AgentState::QuotaExhausted { .. } | AgentState::ProviderCapacity { .. }),
-                attention_severity: agent_attention_severity(a),
+                needs_attention: attention != AttentionSeverity::None,
+                attention_severity: attention,
                 matches_query: !query_active || agent_matches_query(a, query),
-                group: 0,
-                priority: agent_priority(&a.state),
+                group,
+                priority,
                 sort_name: a.handle.clone(),
             });
         }
@@ -2846,7 +2867,7 @@ impl ArmadaApp {
                 needs_attention: false,
                 attention_severity: AttentionSeverity::None,
                 matches_query: !query_active || screen_matches_query(screen, Some(owner), query),
-                group: 1,
+                group: 2,
                 priority: u8::from(stopped),
                 sort_name: listed.name.clone(),
             });
@@ -2862,7 +2883,7 @@ impl ArmadaApp {
                 needs_attention: false,
                 attention_severity: crate::sidebar_filter::AttentionSeverity::None,
                 matches_query: !query_active || file_manager_matches_query(&name, &fm.place, query),
-                group: 1,
+                group: 2,
                 priority: idx.min(u8::MAX as usize) as u8,
                 sort_name: format!("{idx:06}"),
             });
@@ -2924,10 +2945,10 @@ impl ArmadaApp {
     /// Hierarchical agent tree ordering (roots first, children indented under parent;
     /// siblings with attention/problems float to the top of their sibling group).
     fn ordered_agents(&self) -> Vec<(AgentView, usize)> {
-        Self::sidebar_agents(&self.agents)
+        Self::sidebar_agents(&self.agents, self.first_in_tree().map(|a| a.handle.as_str()))
     }
 
-    fn sidebar_agents(agents: &[AgentView]) -> Vec<(AgentView, usize)> {
+    fn sidebar_agents(agents: &[AgentView], lead: Option<&str>) -> Vec<(AgentView, usize)> {
         let mut by_parent: HashMap<Option<String>, Vec<AgentView>> = HashMap::new();
         let handles: std::collections::HashSet<&str> = agents.iter().map(|a| a.handle.as_str()).collect();
         for a in agents {
@@ -2935,8 +2956,9 @@ impl ArmadaApp {
             by_parent.entry(parent_key).or_default().push(a.clone());
         }
         for list in by_parent.values_mut() {
-            // (Names in natural order, as everywhere in Olo: w2 before w10.)
-            list.sort_by(|a, b| agent_priority(&a.state).cmp(&agent_priority(&b.state)).then_with(|| olo_kit_base::files::natural_cmp(&a.handle, &b.handle)));
+            // (As the tree has them; names in natural order, as everywhere in Olo: w2 before w10.)
+            use crate::sidebar_filter::sibling_rank;
+            list.sort_by(|a, b| sibling_rank(a, lead).cmp(&sibling_rank(b, lead)).then_with(|| olo_kit_base::files::natural_cmp(&a.handle, &b.handle)));
         }
         fn walk(parent: Option<String>, depth: usize, map: &HashMap<Option<String>, Vec<AgentView>>, out: &mut Vec<(AgentView, usize)>) {
             if let Some(children) = map.get(&parent) {
@@ -3003,9 +3025,16 @@ impl ArmadaApp {
     /// agent shown is chosen here; the agent kept behind one (a project's list read again,
     /// a terminal ended) shows nothing, and is set as it is.
     pub(crate) fn choose_agent(&mut self, handle: String) {
-        // Unfold every ancestor of `handle` so jumping to an agent from Activity, Fleet,
-        // Show Lead, a launch, or the command palette reveals its row in the tree.
-        let key = crate::sidebar_filter::RowKey::Agent(handle.clone());
+        self.unfold_to(handle.clone());
+        self.reveal_side_selection |= self.selected_files.is_some() || self.selected_agent.as_ref() != Some(&handle);
+        self.selected_files = None;
+        self.selected_agent = Some(handle);
+    }
+
+    /// Every branch over agent `handle` unfolded, so that going to it from Activity, Fleet,
+    /// the Helm, Show Lead, a launch or the command palette shows its row in the tree.
+    pub(crate) fn unfold_to(&mut self, handle: String) {
+        let key = crate::sidebar_filter::RowKey::Agent(handle);
         let empty = olo_kit::search::Query::default();
         let inputs = self.build_side_inputs(&empty);
         let ancestors = crate::sidebar_filter::ancestors_of(&inputs, &key);
@@ -3017,9 +3046,6 @@ impl ArmadaApp {
                 }
             }
         }
-        self.reveal_side_selection |= self.selected_files.is_some() || self.selected_agent.as_ref() != Some(&handle);
-        self.selected_files = None;
-        self.selected_agent = Some(handle);
     }
 
     fn current_agent(&self) -> Option<AgentView> {
@@ -3887,8 +3913,8 @@ impl ArmadaApp {
     /// has as much: [`Self::body`]); its tools at its foot are `menus`' commands.
     fn build_sidebar(&mut self, cx: &mut Cx<Self>, width: f32, height: f32, tight_v: bool, foot: f32, menus: &[Menu]) -> Element {
         use crate::sidebar_filter::{
-            AttentionSeverity, LATCH_W, RowKey, SIDEBAR_KEYS, TREE_INSET, TREE_MARK, TREE_TEXT, agent_attention_severity, build_tree_view, fold_summary_fit, fold_summary_line, in_latch_hit_zone,
-            query_wants_stopped, sidebar_facets,
+            AttentionSeverity, RowKey, SIDEBAR_KEYS, TREE_MARK, TREE_TEXT, build_tree_view, deepest_level, fold_summary_line, in_latch_hit_zone, latch_centre, paint_tree_guides, paint_tree_name,
+            query_wants_stopped, sidebar_facets, tree_column, way_to,
         };
         use olo_kit::widgets::sidebar::{self, Sidebar};
         // Project the unified row-kind tree through stopped-row hiding, search, and folding.
@@ -3912,6 +3938,7 @@ impl ArmadaApp {
         let stopped_total = inputs.iter().filter(|row| row.is_stopped).count();
         self.side_inputs = inputs;
         self.side_rows = view.rows;
+        self.side_deepest = deepest_level(width);
         self.side_hidden_stopped = view.hidden_stopped;
         self.side_hidden_stopped_matching = view.hidden_stopped_matching;
         self.side_foldable_open = view.foldable_open;
@@ -4217,6 +4244,11 @@ impl ArmadaApp {
             let Some(row_meta) = this.side_rows.get(cell.row) else { return };
             let b = cell.bounds;
             this.side_list_left.set(f32::from(b.left()));
+            // (Its latch, its guides, its mark and its words all stand at the level it is
+            // drawn at. Deeper than that, the way to it is in its name's tip.)
+            let depth = row_meta.depth.min(this.side_deepest);
+            let at = cell.row;
+            let way = |name: &str| (row_meta.depth > depth).then(|| way_to(&this.side_rows, at, name));
             let handle = match &row_meta.key {
                 RowKey::Agent(handle) => handle,
                 RowKey::Files(id) => {
@@ -4227,61 +4259,49 @@ impl ArmadaApp {
                 }
                 RowKey::Screen(id) => {
                     if let Some(screen) = this.screens_pane.project_screen(id) {
-                        crate::screens_tab::paint_tree_screen(screen, row_meta.depth, row_meta.parent.as_ref().and_then(RowKey::as_agent), cell, g);
+                        let way = way(screen.title.as_deref().unwrap_or(&screen.name));
+                        crate::screens_tab::paint_tree_screen(screen, depth, way, row_meta.parent.as_ref().and_then(RowKey::as_agent), cell, g);
                     }
                     return;
                 }
             };
-            let depth = row_meta.depth;
             let Some(agent) = this.agents.iter().find(|a| &a.handle == handle) else { return };
             let p = theme::palette();
             let behind = sidebar::row_behind(&p, cell.selected, tree_keys);
-            let indent = (depth as f32) * 14.0;
-            let x0 = b.left() + px(TREE_INSET + indent);
-
-            // (The line to its parent runs down the parent's latch.)
-            if depth > 0 {
-                let gx = b.left() + px(TREE_INSET + TREE_MARK + (depth as f32 - 1.0) * 14.0);
-                style::vline(g, gx, b.top(), b.bottom(), shell::tree_guide(&p));
-            }
-
+            paint_tree_guides(g, b, depth, &p);
+            let x0 = b.left() + px(tree_column(depth));
             let y1 = b.top() + px(13.0);
-            // Disclosure latch only on rows with visible children; leaves keep zero gap.
-            let mark_x0 = if row_meta.has_children {
-                let latch_r = Bounds::centered_at(point(x0 + px(TREE_MARK), y1), size(px(10.0), px(10.0)));
+            // (Every row keeps its latch's slot, so a level's marks and names line up whether
+            // or not a row holds others; the latch is drawn only where it does.)
+            if row_meta.has_children {
+                let latch_r = Bounds::centered_at(point(b.left() + px(latch_centre(depth)), y1), size(px(10.0), px(10.0)));
                 let latch_ink = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
                 style::latch(g, latch_r, !row_meta.folded, latch_ink);
-                x0 + px(LATCH_W)
-            } else {
-                x0
-            };
+            }
 
-            let own_sev = agent_attention_severity(agent);
-            let hoisted_sev = row_meta.fold_summary.as_ref().map(|s| s.attention).unwrap_or(AttentionSeverity::None);
-            let st_mark = if hoisted_sev > own_sev {
-                match hoisted_sev {
-                    AttentionSeverity::Error => StatusMark::Error,
-                    AttentionSeverity::Warning => StatusMark::Warning,
-                    AttentionSeverity::None => agent_state_mark(agent),
-                }
-            } else if agent.cut_off.is_some() && agent.state.is_live() {
-                StatusMark::Error
-            } else {
-                agent_state_mark(agent)
-            };
-            paint_status_mark(g, point(mark_x0 + px(TREE_MARK), y1), 8.0, st_mark, behind);
+            // (Folded, a row keeps its own mark, ink and line: what its branch holds is the
+            // mark at its line's end.)
+            paint_status_mark(g, point(x0 + px(TREE_MARK), y1), 8.0, agent_state_mark(agent), behind);
 
-            let text_x = mark_x0 + px(TREE_TEXT);
+            let text_x = x0 + px(TREE_TEXT);
             let right = b.right() - px(m::WINDOW_INSET);
 
             // At the row's right, quietly: which program the agent is (a terminal's says so).
             // (Where the tree's agents run different programs, or it is a terminal: the
-            // same word down every row said nothing.)
+            // same word down every row said nothing. Drawn whole, and only where it leaves the
+            // name its own width, or 72 points of it: a deep row in a narrow sidebar keeps
+            // its name. Agents read it always.)
             let badge_text = if this.programs_differ() || agent.role.as_deref() == Some(TERMINAL_ROLE) { program_badge(agent) } else { "" };
             let badge_ink = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
-            // (On the name's own line: centred itself, the smaller word stood a pixel above it.)
-            let badge_bounds =
-                style::label_on_baseline(g, right, style::baseline_at(g, y1, style::PLAIN_SIZE), style::Align::Right, badge_text, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), badge_ink);
+            let badge_font = style::ui_font(FontWeight::NORMAL);
+            let name_w = style::text_width(agent.handle.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD));
+            let has_grant = agent.elevation.is_some() && elevation::active(agent, (this.elevation_clock)()).is_some();
+            let key_w = px(if has_grant { 18.0 } else { 0.0 });
+            let mut end = right - px(6.0);
+            if !badge_text.is_empty() && end - style::text_width(badge_text, style::SMALL_SIZE, badge_font.clone()) - key_w - text_x >= name_w.min(px(72.0)) {
+                // (On the name's own line: centred itself, the smaller word stood a pixel above it.)
+                end = style::label_on_baseline(g, right, style::baseline_at(g, y1, style::PLAIN_SIZE), style::Align::Right, badge_text, style::SMALL_SIZE, badge_font, badge_ink).left() - px(6.0);
+            }
 
             // (A failed row's name in error ink, selected or not, as its line is: selected, it
             // went to plain ink and the row seen read as another kind of row.)
@@ -4290,61 +4310,44 @@ impl ArmadaApp {
             // (Who else has its terminal in front of them, before the program's word: in the
             // room the name leaves, giving way before the name does.)
             let here = this.people.on_agent(&agent.tree_id, &agent.handle);
-            let mut end = badge_bounds.left() - px(6.0);
-            let has_grant = agent.elevation.is_some() && elevation::active(agent, (this.elevation_clock)()).is_some();
-            if has_grant && end - text_x > px(54.0) {
+            if has_grant {
                 let at = Bounds::centered_at(point(end - px(7.0), y1), size(px(14.0), px(14.0)));
                 icons::paint(g, at, "key");
-                end -= px(18.0);
+                end -= key_w;
             }
             let mut name_end = end;
             if !here.is_empty() {
-                let name_w = style::text_width(agent.handle.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD));
                 let room = f32::from(end - text_x - name_w) - m::TIGHT;
                 if let Some(shown) = olo_kit::person::stack(g, end, y1, style::Align::Right, olo_kit::person::MARK_ROW, here, room, behind) {
                     name_end = shown.left() - px(m::TIGHT);
                 }
             }
-            let name_max = (name_end - text_x).max(px(20.0));
-            style::label_fit(g, text_x, y1, style::Align::Left, agent.handle.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), name_color, name_max);
+            paint_tree_name(g, text_x, y1, &agent.handle, FontWeight::BOLD, name_color, name_end - text_x, way(&agent.handle));
 
             let y2 = b.top() + px(28.0);
-            let is_warn = matches!(
-                agent.state,
-                AgentState::WaitingApproval(_) | AgentState::WaitingQuestion(_) | AgentState::QueuedQuestion(_) | AgentState::ProviderCapacity { .. } | AgentState::QuotaExhausted { .. }
-            ) || hoisted_sev == AttentionSeverity::Warning;
-            let is_error = agent.account_hold.is_some() || failed || hoisted_sev == AttentionSeverity::Error;
-            let sub_max = (right - text_x).max(px(20.0));
-            // (Someone else typing to it, on its second line: what stops it, first. Folded,
-            // the row says what its subtree holds, dropping whole trailing segments when tight
-            // so attention counts are never cut mid-phrase; agents still get the full summary.)
+            // (The line's ink is what the row says of the agent, as its mark and its place are.)
+            let attention = crate::sidebar_filter::row_attention(agent);
+            let (is_warn, is_error) = (attention == AttentionSeverity::Warning, attention == AttentionSeverity::Error);
+            // (Folded: how many its branch holds, at its line's end, and a mark before them
+            // where one of them needs someone. The line gives way to it; it never goes.)
+            let sub_right = match &row_meta.fold_summary {
+                Some(summary) => paint_fold_mark(g, right, b.top() + px(28.0), summary, cell.selected, cell.text_color, behind, &p) - px(m::SPACING),
+                None => right,
+            };
+            let sub_max = (sub_right - text_x).max(px(0.0));
+            // (Someone else typing to it, on its second line: what stops it, first, and what
+            // Auto Approve is about to answer.)
             let (sub_drawn, sub_said, stands_in) = if let Some(hold) = &agent.account_hold {
                 (account_hold_action(hold).to_owned(), account_hold_line(hold), true)
-            } else if let Some(summary) = &row_meta.fold_summary {
-                (fold_summary_fit(summary, sub_max), fold_summary_line(summary), true)
             } else {
-                let typing = if is_warn || failed { None } else { people::typing_said(this.people.typing(&agent.tree_id, &agent.handle)) };
+                let typing = if attention != AttentionSeverity::None || crate::sidebar_filter::auto_approving(agent) { None } else { people::typing_said(this.people.typing(&agent.tree_id, &agent.handle)) };
                 let project_root = this.trees.iter().find(|t| t.tree_id == agent.tree_id).map(|t| t.root_cwd.as_str());
                 match typing {
                     Some(typing) => (typing.clone(), typing, true),
                     None => {
                         let (line, stands) = agent_line_in(agent, project_root);
-                        // Keep the deadline whole in a narrow sidebar. A menu that needs
-                        // an answer still comes first. The tip and the tree keep the full line.
                         let fits = |s: &str| style::text_width(s.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)) <= sub_max;
-                        let drawn = if let AgentState::QuotaExhausted { reset_at: Some(at), .. } = agent.state
-                            && !fits(&line)
-                        {
-                            if agent.state.limit_menu_stands() {
-                                olo_kit::tr!("Its menu needs you: out of quota").to_owned()
-                            } else {
-                                let when = olo_kit::when::ahead(at.div_euclid(1000), olo_kit::when::now(), olo_kit::when::twenty_four_hour());
-                                let until = olo_kit::tr!("Until {}", when);
-                                if fits(&until) { until } else if fits(&when) { when } else { olo_kit::tr!("Out of quota").to_owned() }
-                            }
-                        } else {
-                            line.clone()
-                        };
+                        let drawn = short_line(agent, &line, fits).unwrap_or_else(|| line.clone());
                         (drawn, line, stands)
                     }
                 }
@@ -4362,7 +4365,11 @@ impl ArmadaApp {
             let shown = style::fit_words(g, sub_drawn.into(), style::SMALL_SIZE, &font, sub_max);
             let shortened = shown.as_ref() != sub_said;
             let bounds = style::label(g, text_x, y2, style::Align::Left, shown, style::SMALL_SIZE, font, sub_color);
-            if shortened {
+            // (Folded, the tip has the row's own line whole and then what its branch holds.)
+            let folded_said = row_meta.fold_summary.as_ref().map(|summary| format!("{sub_said} · {}", fold_summary_line(summary)));
+            if let Some(said) = &folded_said {
+                g.note_cut(said.clone().into(), Bounds::from_corners(bounds.origin, point(right, bounds.bottom())));
+            } else if shortened {
                 g.note_cut(sub_said.clone().into(), bounds);
             }
 
@@ -4370,7 +4377,8 @@ impl ArmadaApp {
             let state = if stands_in { format!("{} · ", agent_state_word(agent)) } else { String::new() };
             let fold_tag = if row_meta.folded { " (folded)" } else { "" };
             let elevated = if has_grant { olo_kit::words::tr("Elevated") } else { "" };
-            cell.say(format!("{} {} {elevated} {state}{}{with}{fold_tag}", agent.handle, badge_text, sub_said));
+            let said = folded_said.unwrap_or(sub_said);
+            cell.say(format!("{} {} {elevated} {state}{said}{with}{fold_tag}", agent.handle, badge_text));
         })
         .no_header()
         .bare()
@@ -4388,7 +4396,7 @@ impl ArmadaApp {
         .on_press(cx.asks(|this: &mut Self, &(row, pos): &(usize, olo_kit::Point<Pixels>), cx| {
             if let Some(meta) = this.side_rows.get(row)
                 && meta.has_children
-                && in_latch_hit_zone(px(this.side_list_left.get()), pos.x, meta.depth)
+                && in_latch_hit_zone(px(this.side_list_left.get()), pos.x, meta.depth.min(this.side_deepest))
             {
                 let key = meta.key.clone();
                 let recursive = cx.modifiers().alt;
@@ -9224,6 +9232,16 @@ pub(crate) fn sort_text(text: impl AsRef<str>) -> olo_kit::widgets::SortKey {
 /// prompt is alive, not an agent turning a turn. Non-zero exit stays red; exit 0, stopped,
 /// done, and unknown stay grey.
 fn agent_state_mark(agent: &AgentView) -> StatusMark {
+    // (What the row says is an error is a red mark wherever the agent is shown: a hold on
+    // its account, or cut off from the daemon, as well as what its state says.)
+    if crate::sidebar_filter::row_attention(agent) == crate::sidebar_filter::AttentionSeverity::Error {
+        return StatusMark::Error;
+    }
+    // (Its box is about to be answered for it: work under way, as while a hook holds the
+    // request.)
+    if crate::sidebar_filter::auto_approving(agent) {
+        return StatusMark::Busy;
+    }
     if agent.role.as_deref() == Some(TERMINAL_ROLE) {
         return match &agent.state {
             AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. } => StatusMark::Error,
@@ -9242,9 +9260,9 @@ fn state_mark(state: &AgentState) -> StatusMark {
         // (Working turns, as Rex's Activity's does: an agent at work and
         // one at rest were the same green dot, told apart only by the
         // words under the name. Ben, request 58.)
-        AgentState::Working | AgentState::Starting | AgentState::Draining { .. } => StatusMark::Busy,
-        AgentState::Paused { .. }
-        | AgentState::WaitingApproval(_)
+        // (Pausing: its turn runs on until it says it has stopped.)
+        AgentState::Working | AgentState::Starting | AgentState::Draining { .. } | AgentState::Paused { acked: false } => StatusMark::Busy,
+        AgentState::WaitingApproval(_)
         | AgentState::WaitingQuestion(_)
         | AgentState::QueuedQuestion(_)
         | AgentState::SlowResponseMenu { .. }
@@ -9253,8 +9271,32 @@ fn state_mark(state: &AgentState) -> StatusMark {
         | AgentState::ContentFiltered { .. } => StatusMark::Warning,
         AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. } => StatusMark::Error,
         AgentState::Exited { code } if *code != 0 => StatusMark::Error,
-        AgentState::Stopped | AgentState::Done | AgentState::Exited { .. } | AgentState::Unknown { .. } => StatusMark::Off,
+        AgentState::Paused { acked: true } | AgentState::Stopped | AgentState::Done | AgentState::Exited { .. } | AgentState::Unknown { .. } => StatusMark::Off,
     }
+}
+
+/// A folded row's mark at its second line's end (`right`, its centre at `y`): how many its
+/// branch holds, "+N", and before it a warning or error mark where one of them needs someone,
+/// the figure then in that ink. Returns where the mark starts, for the line to end before it.
+#[allow(clippy::too_many_arguments)]
+fn paint_fold_mark(g: &mut Painter, right: Pixels, y: Pixels, summary: &crate::sidebar_filter::FoldSummary, selected: bool, selected_ink: Hsla, behind: Rgba, p: &olo_theme::Palette) -> Pixels {
+    use crate::sidebar_filter::AttentionSeverity;
+    let ink = match summary.attention {
+        AttentionSeverity::Error => style::c(olo_theme::readable(p.failure, behind, 4.5)),
+        AttentionSeverity::Warning => warning_ink_on(behind, p),
+        AttentionSeverity::None if selected => selected_ink.opacity(0.85),
+        AttentionSeverity::None => style::secondary_text(p),
+    };
+    let figure = olo_kit::words::count(summary.total as u64, "+{n}", "+{n}");
+    let drawn = style::label(g, right, y, style::Align::Right, figure, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), ink);
+    let mark = match summary.attention {
+        AttentionSeverity::Error => StatusMark::Error,
+        AttentionSeverity::Warning => StatusMark::Warning,
+        AttentionSeverity::None => return drawn.left(),
+    };
+    let centre = drawn.left() - px(4.0 + 4.0);
+    paint_status_mark(g, point(centre, y), 8.0, mark, behind);
+    centre - px(4.0)
 }
 
 /// Paint semantic status marks: green dot (healthy), the kit's turning ring (work seen
@@ -9901,18 +9943,6 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
     Ok(FullSnapshot { agents, board, jobs, vault, pins, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
 }
 
-fn agent_priority(state: &AgentState) -> u8 {
-    match state {
-        AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. } => 0,
-        AgentState::Exited { code } if *code != 0 => 0,
-        AgentState::WaitingApproval(_) | AgentState::WaitingQuestion(_) | AgentState::SlowResponseMenu { .. } => 1,
-        AgentState::ProviderCapacity { .. } | AgentState::QuotaExhausted { .. } => 2,
-        AgentState::Working => 3,
-        AgentState::Idle | AgentState::Starting => 4,
-        _ => 5,
-    }
-}
-
 /// The program key used by the sidebar filter. A terminal has its own key.
 fn program_word(agent: &AgentView) -> &'static str {
     if agent.role.as_deref() == Some(TERMINAL_ROLE) { "terminal" } else { cli_short(agent.cli) }
@@ -10016,18 +10046,36 @@ fn agent_subline_in(agent: &AgentView, project_root: Option<&str>) -> String {
 
 /// [`agent_subline_in`], and whether what it says stands in for the agent's state (what auto
 /// mode refused it, whom it waits for, its own note or wait): its row's words for an agent,
-/// and for a person who can't see its mark turn, then say the state as well.
+/// and for a person who can't see its mark turn, then say the state as well. A paused one's
+/// line says it is paused itself.
 pub(crate) fn agent_line_in(agent: &AgentView, project_root: Option<&str>) -> (String, bool) {
     if let Some(hold) = &agent.account_hold {
         return (account_hold_action(hold).to_owned(), true);
     }
-    agent_attention(agent).map_or_else(|| own_line_in(agent, project_root), |said| (said, false))
+    if let Some(said) = agent_attention(agent) {
+        return (said, false);
+    }
+    let (line, stands_in) = own_line_in(agent, project_root);
+    // (Paused, that is what it was doing, or waits for: that it is paused, first.)
+    if stands_in && matches!(agent.state, AgentState::Paused { .. }) {
+        return (format!("{} · {line}", state_word(&agent.state)), false);
+    }
+    (line, stands_in)
 }
 
 fn agent_attention(agent: &AgentView) -> Option<String> {
     // (Cut off from the daemon, before anything else it shows: what it does now goes nowhere.)
-    if agent.cut_off.is_some() && agent.state.is_live() {
+    if crate::sidebar_filter::cut_off_live(agent) {
         return Some(olo_kit::tr!("Cut off from the daemon: start it again").into());
+    }
+    // (Counting down over its box: what is about to be answered, never that it needs someone.
+    // A question names no tool: what its request asks for, before its first colon.)
+    if let Some(told) = agent.auto_answer.as_ref().filter(|_| crate::sidebar_filter::auto_approving(agent)) {
+        let tool = match &agent.state {
+            AgentState::WaitingApproval(b) => b.tool.as_deref(),
+            _ => told.words.split_once(':').map(|(tool, _)| tool.trim()).filter(|tool| !tool.is_empty()),
+        };
+        return Some(olo_kit::tr!("Auto Approve: {}", tool.unwrap_or(olo_kit::words::tr("command"))));
     }
     let said: String = match &agent.state {
         // (A folder to trust is no tool: said in words, never the daemon's name for it.)
@@ -10035,6 +10083,8 @@ fn agent_attention(agent: &AgentView) -> Option<String> {
         AgentState::WaitingApproval(b) => olo_kit::tr!("Approval: {}", b.tool.as_deref().unwrap_or(olo_kit::words::tr("command"))),
         AgentState::QueuedQuestion(_) => olo_kit::tr!("Asks a question").into(),
         AgentState::WaitingQuestion(q) => q.dialog.as_deref().and_then(question_label).unwrap_or_else(|| olo_kit::words::tr("Asks a question")).into(),
+        AgentState::SlowResponseMenu { .. } => olo_kit::tr!("Its menu needs you: slow response").to_owned(),
+        AgentState::ContentFiltered { .. } => olo_kit::tr!("Reply withheld by the provider").to_owned(),
         AgentState::ProviderCapacity { retry_after_secs: Some(seconds), .. } => olo_kit::tr!("Provider busy · retry {}s", seconds),
         AgentState::ProviderCapacity { retry_after_secs: None, .. } => olo_kit::tr!("Provider busy").to_owned(),
         // A narrow sidebar must still show that the menu needs attention.
@@ -10059,6 +10109,40 @@ fn agent_attention(agent: &AgentView) -> Option<String> {
         _ => return None,
     };
     Some(said)
+}
+
+/// A shorter form of `line`, what a row says of `agent`, where the row hasn't room for it
+/// whole (`fits`): the most of it that has. The tip and what agents read keep it whole. None
+/// where it fits or has no shorter form, and only a state with one is measured here.
+fn short_line(agent: &AgentView, line: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    // (Cut off, before any state it also has: the state's short form said when its quota
+    // comes back, and nothing of the cut.)
+    if crate::sidebar_filter::cut_off_live(agent) {
+        if fits(line) {
+            return None;
+        }
+        let short = olo_kit::tr!("Cut off: start it again");
+        return Some(if fits(short) { short.to_owned() } else { olo_kit::tr!("Cut off").to_owned() });
+    }
+    match agent.state {
+        // (A menu that needs an answer comes first; else the deadline, whole.)
+        AgentState::QuotaExhausted { reset_at: Some(at), .. } if !fits(line) => Some(if agent.state.limit_menu_stands() {
+            olo_kit::tr!("Its menu needs you: out of quota").to_owned()
+        } else {
+            let when = olo_kit::when::ahead(at.div_euclid(1000), olo_kit::when::now(), olo_kit::when::twenty_four_hour());
+            let until = olo_kit::tr!("Until {}", when);
+            if fits(&until) {
+                until
+            } else if fits(&when) {
+                when
+            } else {
+                olo_kit::tr!("Out of quota").to_owned()
+            }
+        }),
+        AgentState::SlowResponseMenu { .. } if !fits(line) => Some(olo_kit::tr!("Slow response").to_owned()),
+        AgentState::ContentFiltered { .. } if !fits(line) => Some(olo_kit::tr!("Reply withheld").to_owned()),
+        _ => None,
+    }
 }
 
 /// Last path segment of a terminal's working folder when it differs from `project_root`.
@@ -10562,7 +10646,7 @@ mod tree_rows {
     }
 
     /// a, b and c idle (in that order), `shown` shown; `pressed`'s row pressed where it is
-    /// drawn as `turns`, the daemon says, starts working (to the top, the shown agent's row
+    /// drawn as `turns`, the daemon says, asks a question (to the top, the shown agent's row
     /// moved by it). Who is shown after.
     fn press_as_news_arrives(window: &WindowHandle<ArmadaApp>, shown: &str, pressed: &str, turns: &str) -> Option<String> {
         let shown = shown.to_owned();
@@ -10579,7 +10663,8 @@ mod tree_rows {
             .unwrap_or_else(|| panic!("{pressed}'s row is drawn"));
         let at = point(px(row.x + 20.0), px(row.y + row.height / 2.0));
         ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
-        let news = agent(turns, AgentState::Working);
+        let asks = serde_json::from_value(serde_json::json!({ "kind": "waiting_question", "question_id": "q", "prompt": "Which?", "raised_at": 0 })).unwrap();
+        let news = agent(turns, asks);
         ask(window, move |app, cx| {
             cx.headless_button(at, MouseButton::Left, true).recv_timeout(WAIT).expect("the display thread queues the press");
             app.message(Msg::Push(Box::new(ServerPush::AgentUpdated(news))), cx);
@@ -12644,7 +12729,8 @@ mod tree_rows {
     /// A row's words, as an agent reads them (and a person who can't see its mark turn),
     /// say the agent's state whenever something else stands in its second line: its own
     /// note, whom `oa wait` holds it for, what auto mode refused it, someone typing to it.
-    /// Where the line says its state already, or says what stops it, nothing is added.
+    /// Where the line says its state already, or says what stops it, nothing is added. What
+    /// Auto Approve is about to answer is said over who types to it.
     #[test]
     fn a_rows_words_say_its_state_whatever_stands_in_its_second_line() {
         let _lint = olo_kit::lint::Lint::new();
@@ -12671,12 +12757,17 @@ mod tree_rows {
                 with("refused", AgentState::Working, serde_json::json!({ "refused": { "count": 1, "calls": [{ "at_ms": 0, "tool": "Bash", "call": "rm -rf build" }] } })),
                 agent("typed", AgentState::Idle),
                 agent("busy", AgentState::ProviderCapacity { provider: "anthropic".into(), retry_after_secs: Some(15), detail: String::new() }),
+                with(
+                    "asks",
+                    serde_json::from_value(serde_json::json!({ "kind": "waiting_approval", "approval_id": "ap", "tool": "Bash", "summary": "Run?", "choices": [], "raw_box": "", "raised_at": 0 })).unwrap(),
+                    serde_json::json!({ "auto_answer": { "approval_id": "ap", "request": 1, "words": "Bash: cargo test", "yes": true, "left_ms": 8_000 } }),
+                ),
             ];
             app.choose_agent("plain".into());
             app
         });
         ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::Present { conn: 1 })), cx));
-        ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::PresenceUpdated(vec![someone("sam", "Sam", &[(3, Some("typed"), true)])]))), cx));
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::PresenceUpdated(vec![someone("sam", "Sam", &[(3, Some("typed"), true), (4, Some("asks"), true)])]))), cx));
         ask(&window, |_, _| ());
         let nodes = olo_kit::lint::nodes(&window);
         let row_of = |handle: &str| nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.split(' ').next() == Some(handle))).and_then(|n| n.name.clone()).unwrap_or_default();
@@ -12684,9 +12775,82 @@ mod tree_rows {
         assert!(row_of("held").contains("working · Waiting for plain"), "{:?}", row_of("held"));
         assert!(row_of("refused").contains("working · Auto mode refused: rm -rf build"), "{:?}", row_of("refused"));
         assert!(row_of("typed").contains("idle · Sam is typing"), "{:?}", row_of("typed"));
+        assert!(row_of("asks").ends_with(" Auto Approve: Bash with Sam") && !row_of("asks").contains('·'), "{:?}", row_of("asks"));
+        let painted = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        assert!(painted.iter().any(|(line, ..)| line == "Auto Approve: Bash"), "{painted:?}");
         // (Said once where its line says it; nothing added to what stops one.)
         assert_eq!(row_of("plain").matches("working").count(), 1, "{:?}", row_of("plain"));
         assert!(row_of("busy").contains("Provider busy · retry 15s") && !row_of("busy").contains("capacity"), "{:?}", row_of("busy"));
+        window.close();
+    }
+
+    /// Cut off from the daemon is said before anything else an agent shows, however narrow
+    /// its row: when its quota comes back, its menu, a withheld reply or who types to it
+    /// stood in its place. Over its terminal, the same.
+    #[test]
+    fn cut_off_is_said_before_anything_else_an_agent_shows() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        config.user.handle = "zoe".into();
+        let saved: SavedWindowState =
+            serde_json::from_value(serde_json::json!({ "host_id": null, "tree_id": null, "agent_handle": null, "tab": "board", "sidebar_width": SIDEBAR_MIN, "sidebar_collapsed": false })).unwrap();
+        const HANDLES: [&str; 4] = ["quota", "slow", "withheld", "typed"];
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| {
+            let mut app = ArmadaApp::with_config(Some(saved), config, cx);
+            let user = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            let mut status = ordered_status();
+            status.presence_channel = true;
+            app.status = Some(status);
+            app.active_tree = Some("t".into());
+            app.trees = vec![TreeSummary {
+                tree_id: "t".into(),
+                name: "website".into(),
+                root_cwd: "/var/tmp".into(),
+                owner_role_handle: None,
+                lead: None,
+                total_agents: 4,
+                live_agents: 4,
+                attention_count: 0,
+                pins_wanting: 0,
+                accent: None,
+            }];
+            app.agents = HANDLES
+                .into_iter()
+                .zip([
+                    serde_json::json!({ "kind": "quota_exhausted", "provider": "anthropic", "account": null, "reset_at": 4_102_444_800_000_i64, "detail": "" }),
+                    serde_json::json!({ "kind": "slow_response_menu", "options": [], "raised_at": 0 }),
+                    serde_json::json!({ "kind": "content_filtered", "detail": "withheld" }),
+                    serde_json::json!({ "kind": "idle" }),
+                ])
+                .map(|(handle, state)| {
+                    let mut agent = agent(handle, serde_json::from_value(state).unwrap());
+                    agent.cut_off = Some("gone".into());
+                    agent
+                })
+                .collect();
+            app
+        });
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::Present { conn: 1 })), cx));
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::PresenceUpdated(vec![someone("sam", "Sam", &[(3, Some("typed"), true)])]))), cx));
+        ask(&window, |_, _| ());
+        let whole = olo_kit::words::tr("Cut off from the daemon: start it again");
+        let forms = [whole, olo_kit::words::tr("Cut off: start it again"), olo_kit::words::tr("Cut off")].map(|s| s.chars().take(28).collect::<String>());
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        let nodes = olo_kit::lint::nodes(&window);
+        for handle in HANDLES {
+            let row = nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.split(' ').next() == Some(handle))).expect("its row is drawn");
+            let second: Vec<_> = lines.iter().filter(|(_, at, size)| *size == style::SMALL_SIZE && (row.y + 20.0..row.y + row.height).contains(at)).map(|(words, ..)| words).collect();
+            assert!(second.iter().any(|words| forms.contains(words)), "{handle}'s second line: {second:?}");
+            ask(&window, move |app, cx| {
+                app.choose_agent(handle.into());
+                app.tab = MainTab::Agent;
+                cx.invalidate();
+            });
+            ask(&window, |_, _| ());
+            let head = olo_kit::lint::nodes(&window);
+            assert!(head.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(whole)), "{handle}'s head doesn't say it is cut off");
+        }
         window.close();
     }
 

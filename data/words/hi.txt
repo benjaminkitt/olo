@@ -68,6 +68,10 @@ other: ({n} और अनुरोध भी अस्वीकार हुए�
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+one: +{n}
+other: +{n}
+
 +{n} more
 one: +{n} और
 other: +{n} और
@@ -2360,6 +2364,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 अपने आप मंज़ूरी: {} सेकंड बाद हाँ
+
+Auto Approve: {}
+अपने आप मंज़ूरी: {}
 
 Auto approved
 अपने आप मंज़ूर हुआ
@@ -7705,6 +7712,9 @@ TLS पर IMAP पोर्ट 993 पर चलता है।
 INI
 INI
 
+Its menu needs you: slow response
+इसके मेनू को आपकी ज़रूरत है: धीमा जवाब
+
 Leftovers
 बचा हुआ
 
@@ -8572,6 +8582,12 @@ Removed the selected Vault items.
 
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 यह खाता हटाने पर इस होस्ट की तिजोरी के पासवर्ड और कुंजियाँ हमेशा के लिए मिट जाएँगे।
+
+Reply withheld
+जवाब रोका गया
+
+Reply withheld by the provider
+प्रदाता ने जवाब रोक लिया
 
 Rotate automatically in tablet mode
 टैबलेट मोड में अपने-आप घुमाएँ
@@ -27928,9 +27944,6 @@ Agent Details
 Agent Details…
 एजेंट का विवरण…
 
-Content filtered
-सामग्री फ़िल्टर हुई
-
 Context
 संदर्भ
 
@@ -32457,6 +32470,9 @@ Content filter
 
 Cut off
 संपर्क टूटा
+
+Cut off: start it again
+कटा हुआ: इसे फिर से शुरू करें
 
 {} cut off at logout
 {} लॉग आउट पर कटेंगे

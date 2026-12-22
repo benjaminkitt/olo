@@ -67,6 +67,9 @@ other: （ほかにも{n}件拒否されました。）
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+other: +{n}
+
 +{n} more
 other: ほか{n}件
 
@@ -2352,6 +2355,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 自動承認：{}秒後に「はい」
+
+Auto Approve: {}
+自動承認：{}
 
 Auto approved
 自動承認しました
@@ -7663,6 +7669,9 @@ TLS経由のIMAPはポート993です。
 INI
 INI
 
+Its menu needs you: slow response
+メニューがあなたを待っています：応答が遅れています
+
 Leftovers
 残りファイル
 
@@ -8526,6 +8535,12 @@ Removed the selected Vault items.
 
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 このアカウントを削除すると、このホストの保管庫にあるパスワードと鍵も完全に削除されます。
+
+Reply withheld
+応答が差し止められました
+
+Reply withheld by the provider
+プロバイダーが応答を差し止めました
 
 Rotate automatically in tablet mode
 タブレットモードで自動的に回転
@@ -27661,9 +27676,6 @@ Agent Details
 Agent Details…
 エージェントの詳細…
 
-Content filtered
-コンテンツをフィルタしました
-
 Context
 コンテキスト
 
@@ -32166,6 +32178,9 @@ Content filter
 
 Cut off
 接続が切れました
+
+Cut off: start it again
+切り離されました：再起動してください
 
 {} cut off at logout
 {} 件がログアウトで切断

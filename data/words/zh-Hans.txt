@@ -67,6 +67,9 @@ other: （另有 {n} 项也被拒绝。）
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+other: +{n}
+
 +{n} more
 other: 另有 {n} 项
 
@@ -2352,6 +2355,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 自动批准：{} 秒后同意
+
+Auto Approve: {}
+自动批准：{}
 
 Auto approved
 已自动批准
@@ -7663,6 +7669,9 @@ IMAP over TLS is on port 993.
 INI
 INI
 
+Its menu needs you: slow response
+其菜单需要您：响应缓慢
+
 Leftovers
 残留文件
 
@@ -8526,6 +8535,12 @@ Removed the selected Vault items.
 
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 移除此账户会永久删除此主机保险库中的密码和密钥。
+
+Reply withheld
+回复被扣留
+
+Reply withheld by the provider
+提供方扣留了回复
 
 Rotate automatically in tablet mode
 在平板模式下自动旋转
@@ -27661,9 +27676,6 @@ Agent Details
 Agent Details…
 智能体详情…
 
-Content filtered
-内容已过滤
-
 Context
 上下文
 
@@ -32166,6 +32178,9 @@ Content filter
 
 Cut off
 连接已断开
+
+Cut off: start it again
+已断开：请重新启动
 
 {} cut off at logout
 {} 个注销时断开

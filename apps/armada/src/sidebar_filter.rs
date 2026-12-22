@@ -27,9 +27,6 @@ use crate::{agent_line_in, agent_state_word, cli_short, program_word, state_word
 /// Filter keys recognised by the sidebar's query language.
 pub(crate) const SIDEBAR_KEYS: &[&str] = &["state", "harness", "tag"];
 
-/// Width reserved for the disclosure latch at the start of rows that have children.
-pub(crate) const LATCH_W: f32 = 14.0;
-
 /// Where a tree row's first column starts from the list's left edge: a
 /// latch or a state mark there is centred where a page's icon is in the
 /// kit's sidebar rows over the tree (a 16 point icon from the window's
@@ -39,6 +36,37 @@ pub(crate) const TREE_INSET: f32 = m::WINDOW_INSET + 3.0;
 pub(crate) const TREE_MARK: f32 = 5.0;
 /// From a column's start to the words beside its mark.
 pub(crate) const TREE_TEXT: f32 = 19.0;
+/// How far each level of the tree stands in from the one above: its own step, whatever a
+/// row holds.
+pub(crate) const TREE_INDENT: f32 = 16.0;
+/// From a row's latch's centre to its mark's. Every row keeps the latch's slot, a leaf's
+/// empty, so rows of one depth line up whether or not they hold others.
+pub(crate) const LATCH_SLOT: f32 = 12.0;
+
+/// Where the column of a row at `depth` starts, from the list's left: its mark is
+/// [`TREE_MARK`] in, its words [`TREE_TEXT`] in. A depth-0 row's mark and words stand where
+/// a page's icon and name do above the tree; its latch is in the gutter before them.
+pub(crate) fn tree_column(depth: usize) -> f32 {
+    TREE_INSET + depth as f32 * TREE_INDENT
+}
+
+/// The centre of the latch of a row at `depth`, from the list's left: where the guide of
+/// what is under that row runs too.
+pub(crate) fn latch_centre(depth: usize) -> f32 {
+    tree_column(depth) + TREE_MARK - LATCH_SLOT
+}
+
+/// The least width a row's words keep, however deep it is.
+const WORDS_LEAST: f32 = 80.0;
+
+/// The deepest level a sidebar `width` points wide draws at its own indent: one deeper and
+/// a row's words would have less than [`WORDS_LEAST`]. (The scroll bar's room is counted
+/// whether or not it shows, so no row moves as it comes and goes.)
+pub(crate) fn deepest_level(width: f32) -> usize {
+    const EDGE: f32 = 1.0;
+    let words = width - tree_column(0) - TREE_TEXT - m::WINDOW_INSET - olo_kit::widgets::SCROLL_BAR - EDGE;
+    ((words - WORDS_LEAST) / TREE_INDENT).floor().max(0.0) as usize
+}
 
 /// Width of the compact Filter menu button beside the search field.
 const FILTER_BTN_W: f32 = 32.0;
@@ -93,14 +121,32 @@ pub(crate) fn screen_is_stopped(screen: &HostScreen) -> bool {
     screen.state != HostScreenState::Running && !screen.controlled
 }
 
-/// Attention severity of a single agent/terminal row (used for both row styling and
-/// hoisting onto a folded parent).
-pub(crate) fn agent_attention_severity(agent: &AgentView) -> AttentionSeverity {
-    if matches!(agent.state, AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. })
-        || (agent.cut_off.is_some() && agent.state.is_live())
+/// Whether a live agent is cut off from the daemon: what it does now goes nowhere, so this
+/// is said before anything else it shows.
+pub(crate) fn cut_off_live(agent: &AgentView) -> bool {
+    agent.cut_off.is_some() && agent.state.is_live()
+}
+
+/// Whether Auto Approve counts down over the box or the question `agent` shows. Until the
+/// count stops it waits for nobody, as [`AgentView::needs_someone`] has it.
+pub(crate) fn auto_approving(agent: &AgentView) -> bool {
+    agent.auto_answer.is_some() && matches!(agent.state, AgentState::WaitingApproval(_) | AgentState::WaitingQuestion(_))
+}
+
+/// What an agent's row says of it: the one judgement its place among its siblings, its
+/// mark's colour, its second line's ink and a folded branch's mark all take. Error: what
+/// stopped it, or what it does goes nowhere. Warning: what waits for someone to move it.
+/// (Paused is a person's own doing: it neither floats nor turns its line amber.)
+pub(crate) fn row_attention(agent: &AgentView) -> AttentionSeverity {
+    if agent.account_hold.is_some()
+        || matches!(agent.state, AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. })
+        || cut_off_live(agent)
         || matches!(agent.state, AgentState::Exited { code } if code != 0)
     {
         return AttentionSeverity::Error;
+    }
+    if auto_approving(agent) {
+        return AttentionSeverity::None;
     }
     if matches!(
         agent.state,
@@ -110,10 +156,26 @@ pub(crate) fn agent_attention_severity(agent: &AgentView) -> AttentionSeverity {
             | AgentState::SlowResponseMenu { .. }
             | AgentState::ProviderCapacity { .. }
             | AgentState::QuotaExhausted { .. }
+            | AgentState::ContentFiltered { .. }
     ) {
         return AttentionSeverity::Warning;
     }
     AttentionSeverity::None
+}
+
+/// Where an agent or a terminal stands among its siblings, before its name: agents, then
+/// terminals; among them the project's lead first, then what needs someone. Nothing else
+/// moves a row, so a row keeps its place while it works, rests, folds or opens.
+pub(crate) fn sibling_rank(agent: &AgentView, lead: Option<&str>) -> (u8, u8) {
+    let group = u8::from(agent.role.as_deref() == Some(TERMINAL_ROLE));
+    let priority = if lead == Some(agent.handle.as_str()) {
+        0
+    } else if row_attention(agent) != AttentionSeverity::None {
+        1
+    } else {
+        2
+    };
+    (group, priority)
 }
 
 /// Whether `query` positively asks for stopped/exited states (e.g. `state:stopped` or
@@ -322,6 +384,25 @@ pub(crate) struct VisibleRow {
     pub fold_summary: Option<FoldSummary>,
 }
 
+/// Row `at` of `rows` named by the way to it, "lead › b-api › b-api-tests", `name` its own:
+/// what a row deeper than [`deepest_level`] has in a tip, its indent no longer saying it.
+pub(crate) fn way_to(rows: &[VisibleRow], at: usize, name: &str) -> String {
+    let mut names = vec![name];
+    let mut depth = rows[at].depth;
+    // (Each parent is the nearest row above it that stands less deep.)
+    for row in rows[..at].iter().rev() {
+        if depth == 0 {
+            break;
+        }
+        if row.depth < depth {
+            depth = row.depth;
+            names.extend(row.key.as_agent());
+        }
+    }
+    names.reverse();
+    names.join(" › ")
+}
+
 /// Result of projecting the project's tree through stopped-hiding, search, and folding.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TreeView {
@@ -523,15 +604,7 @@ pub(crate) fn build_tree_view(
             collect_summary(u, inputs, children_of, survives_stopped, survives_query, &mut s);
             s
         });
-        view.rows.push(VisibleRow {
-            key: inputs[u].key.clone(),
-            parent: parent_of[u].map(|p| inputs[p].key.clone()),
-            kind: inputs[u].kind,
-            depth,
-            has_children,
-            folded: is_folded,
-            fold_summary,
-        });
+        view.rows.push(VisibleRow { key: inputs[u].key.clone(), parent: parent_of[u].map(|p| inputs[p].key.clone()), kind: inputs[u].kind, depth, has_children, folded: is_folded, fold_summary });
         if !is_folded {
             for c in visible_children {
                 emit(c, depth + 1, inputs, parent_of, children_of, survives_stopped, survives_query, has_matching_desc, query_active, folded, view);
@@ -665,45 +738,6 @@ pub(crate) fn fold_summary_line(summary: &FoldSummary) -> String {
         out = format!("{out} · {hidden}");
     }
     out
-}
-
-/// Choose the richest whole-segment folded summary that fits within `max_w` without cutting
-/// mid-phrase (dropping trailing segments whole, and keeping attention counts ahead of
-/// working counts when narrow). Agents still receive the full [`fold_summary_line`].
-pub(crate) fn fold_summary_fit(summary: &FoldSummary, max_w: Pixels) -> String {
-    let head = fold_summary_head(summary);
-    let working = (summary.working > 0).then(|| olo_kit::words::count(summary.working as u64, "1 working", "{n} working"));
-    let needing = (summary.needing > 0).then(|| olo_kit::words::count(summary.needing as u64, "1 needs you", "{n} need you"));
-
-    let mut candidates: Vec<String> = Vec::with_capacity(5);
-    candidates.push(fold_summary_line(summary));
-    if summary.stopped_hidden > 0 {
-        let mut live_parts = vec![head.clone()];
-        if let Some(w) = &working {
-            live_parts.push(w.clone());
-        }
-        if let Some(n) = &needing {
-            live_parts.push(n.clone());
-        }
-        candidates.push(live_parts.join(", "));
-    }
-    if let (Some(_), Some(n)) = (&working, &needing) {
-        candidates.push(format!("{head}, {n}"));
-    }
-    if let Some(n) = &needing {
-        candidates.push(n.clone());
-    } else if let Some(w) = &working {
-        candidates.push(format!("{head}, {w}"));
-    }
-    candidates.push(head);
-
-    let font = style::ui_font(olo_kit::FontWeight::NORMAL);
-    for c in &candidates {
-        if style::text_width(c.clone(), style::SMALL_SIZE, font.clone()) <= max_w {
-            return c.clone();
-        }
-    }
-    candidates.pop().unwrap_or_default()
 }
 
 // ---- Shared Filter Control (used by Sidebar and Agent Screens) -------------
@@ -1014,13 +1048,37 @@ pub(crate) fn stopped_hidden_strip(hidden_stopped: usize, on_show: impl Fn(&Clic
         .into_element()
 }
 
+/// The guides down a tree row (`b`) drawn at `depth`: one at the latch of every level it is
+/// under, the row's whole height, so each branch's line runs unbroken to its last row.
+pub(crate) fn paint_tree_guides(g: &mut olo_kit::Painter, b: Bounds<Pixels>, depth: usize, p: &olo_theme::Palette) {
+    let ink = crate::shell::tree_guide(p);
+    for level in 0..depth {
+        style::vline(g, b.left() + px(latch_centre(level)), b.top(), b.bottom(), ink);
+    }
+}
+
+/// A tree row's name from `x`, cut at its end for `room`. Its whole is in a tip where it is
+/// cut; in its place, where the row stands deeper than it is drawn, the `way` to it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_tree_name(g: &mut olo_kit::Painter, x: Pixels, y: Pixels, name: &str, weight: olo_kit::FontWeight, ink: olo_kit::Hsla, room: Pixels, way: Option<String>) {
+    let font = style::ui_font(weight);
+    let room = room.max(px(0.0));
+    let Some(way) = way else {
+        style::label_fit(g, x, y, style::Align::Left, name.to_owned(), style::PLAIN_SIZE, font, ink, room);
+        return;
+    };
+    let shown = style::fit(g, name.to_owned().into(), style::PLAIN_SIZE, &font, room);
+    let at = style::label(g, x, y, style::Align::Left, shown, style::PLAIN_SIZE, font, ink);
+    g.note_cut(way.into(), at);
+}
+
 /// Whether `click_x` (relative to the list's left edge) falls in the disclosure latch hit
-/// zone for a row at `depth`.
+/// zone for a row drawn at `depth`.
 pub(crate) fn in_latch_hit_zone(row_left: Pixels, click_x: Pixels, depth: usize) -> bool {
-    let indent = (depth as f32) * 14.0;
-    let x0 = f32::from(row_left) + TREE_INSET + indent;
+    // (Round its latch, and ending a point before its mark.)
+    let centre = f32::from(row_left) + latch_centre(depth);
     let cx = f32::from(click_x);
-    cx >= x0 - 4.0 && cx <= x0 + LATCH_W + 2.0
+    cx >= centre - 9.0 && cx <= centre + 7.0
 }
 
 #[cfg(test)]
@@ -1064,43 +1122,61 @@ mod tests {
     }
 
     fn open_with_agents(agents: Vec<AgentView>, saved: Option<SavedWindowState>) -> WindowHandle<ArmadaApp> {
+        olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| app_with_agents(agents, saved, cx))
+    }
+
+    fn app_with_agents(agents: Vec<AgentView>, saved: Option<SavedWindowState>, cx: &mut Cx<ArmadaApp>) -> ArmadaApp {
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
-        olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| {
-            let mut app = ArmadaApp::with_config(saved, config, cx);
-            let user = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
-            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
-            app.status = Some(crate::projects::test_host::status(true));
-            app.ever_connected = true;
-            app.active_tree = Some("t".into());
-            app.trees = vec![
-                TreeSummary {
-                    tree_id: "t".into(),
-                    name: "Website".into(),
-                    root_cwd: "/var/tmp".into(),
-                    owner_role_handle: None,
-                    lead: Some("lead".into()),
-                    total_agents: agents.len(),
-                    live_agents: agents.iter().filter(|a| a.state.is_live()).count(),
-                    attention_count: 0,
-                    pins_wanting: 0,
-                    accent: None,
-                },
-                TreeSummary {
-                    tree_id: "p2".into(),
-                    name: "Billing".into(),
-                    root_cwd: "/var/tmp".into(),
-                    owner_role_handle: None,
-                    lead: Some("billing-lead".into()),
-                    total_agents: 2,
-                    live_agents: 1,
-                    attention_count: 0,
-                    pins_wanting: 0,
-                    accent: None,
-                },
-            ];
-            app.agents = agents;
-            app
-        })
+        let mut app = ArmadaApp::with_config(saved, config, cx);
+        let user = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+        app.status = Some(crate::projects::test_host::status(true));
+        app.ever_connected = true;
+        app.active_tree = Some("t".into());
+        app.trees = vec![
+            TreeSummary {
+                tree_id: "t".into(),
+                name: "Website".into(),
+                root_cwd: "/var/tmp".into(),
+                owner_role_handle: None,
+                lead: Some("lead".into()),
+                total_agents: agents.len(),
+                live_agents: agents.iter().filter(|a| a.state.is_live()).count(),
+                attention_count: 0,
+                pins_wanting: 0,
+                accent: None,
+            },
+            TreeSummary {
+                tree_id: "p2".into(),
+                name: "Billing".into(),
+                root_cwd: "/var/tmp".into(),
+                owner_role_handle: None,
+                lead: Some("billing-lead".into()),
+                total_agents: 2,
+                live_agents: 1,
+                attention_count: 0,
+                pins_wanting: 0,
+                accent: None,
+            },
+        ];
+        app.agents = agents;
+        app
+    }
+
+    /// The tree's row of `handle`, as agents read it.
+    fn row_of(window: &WindowHandle<ArmadaApp>, handle: &str) -> olo_kit_base::commands::UiNode {
+        ask(window, |_, _| ());
+        let named = format!("{handle} ");
+        olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with(&named))).unwrap_or_else(|| panic!("{handle}'s row isn't drawn"))
+    }
+
+    /// Presses the latch of `handle`'s row, drawn at `depth`.
+    fn press_latch(window: &WindowHandle<ArmadaApp>, handle: &str, depth: usize) {
+        let row = row_of(window, handle);
+        let at = point(px(row.x + latch_centre(depth)), px(row.y + 13.0));
+        ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        ask(window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
+        ask(window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
     }
 
     fn tree_row_handles(window: &WindowHandle<ArmadaApp>) -> Vec<String> {
@@ -1426,7 +1502,7 @@ mod tests {
             .into_iter()
             .find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("b-mid")))
             .expect("b-mid row must be drawn");
-        let latch_x = b_mid_row.x + TREE_INSET + 14.0 + TREE_MARK;
+        let latch_x = b_mid_row.x + latch_centre(1);
         let latch_y = b_mid_row.y + 13.0;
         let at = point(px(latch_x), px(latch_y));
         ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
@@ -1453,6 +1529,413 @@ mod tests {
         );
         assert_eq!(tree_row_handles(&restored), vec!["lead", "b-mid"], "fold kept across restart");
         restored.close();
+    }
+
+    /// Ben's tree (2026-12-21): a row keeps its place while agents work and rest and while a
+    /// branch folds or opens; what needs someone floats to the top of its siblings and goes
+    /// back once answered, its mark, its line's ink and its place saying the same of it; a
+    /// press on a latch folds that row at any depth; and a branch's guide runs down every row
+    /// under it, those under its last one too.
+    #[test]
+    fn the_tree_keeps_each_row_in_place_and_says_one_thing_of_it() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut lead = make_agent("lead", None, CliKind::Claude, AgentState::Idle);
+        lead.role = Some("lead".into());
+        let agents = vec![
+            make_terminal("term-1", AgentState::Working),
+            make_agent("zed", None, CliKind::Claude, AgentState::Working),
+            lead,
+            make_agent("a1", Some("lead"), CliKind::Claude, AgentState::Idle),
+            make_agent("a1-x", Some("a1"), CliKind::Claude, AgentState::Idle),
+            make_agent("a1-x-q", Some("a1-x"), CliKind::Claude, AgentState::Working),
+            make_agent("a1-y", Some("a1"), CliKind::Claude, AgentState::Idle),
+            make_agent("a2", Some("lead"), CliKind::Codex, AgentState::Working),
+            make_agent("a10", Some("lead"), CliKind::Codex, AgentState::Idle),
+            make_agent("a10-t", Some("a10"), CliKind::Codex, AgentState::Idle),
+            make_agent("a10-t-k", Some("a10-t"), CliKind::Codex, AgentState::Idle),
+        ];
+        // (Tall enough to draw every row: what is scrolled out of sight has no guides to read.)
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 900.0), move |cx| app_with_agents(agents, None, cx));
+        // (Stopped rows shown, as a person shows them: a failed agent is stopped, and floats
+        // only where it is drawn.)
+        ask(&window, |app, cx| {
+            app.sidebar_show_stopped = true;
+            cx.invalidate();
+        });
+        let calm = ["lead", "a1", "a1-x", "a1-x-q", "a1-y", "a2", "a10", "a10-t", "a10-t-k", "zed", "term-1"];
+        assert_eq!(tree_row_handles(&window), calm, "the lead first, each branch in name order, terminals last");
+        let fills = olo_kit::lint::drawn(&window, olo_kit::review::drawn_fills);
+        let ink = crate::shell::tree_guide(&olo_kit::theme::palette());
+        for (handle, depth) in calm.into_iter().zip([0, 1, 2, 3, 2, 1, 1, 2, 3, 0, 0]) {
+            let row = row_of(&window, handle);
+            let runs = |level: &usize| {
+                let x = row.x + latch_centre(*level);
+                fills.iter().any(|f| f.color == [ink.h, ink.s, ink.l, ink.a] && (f.rect.min.x - x).abs() <= 1.0 && f.rect.min.y <= row.y + 0.5 && f.rect.max.y >= row.y + row.height - 0.5)
+            };
+            assert_eq!((0..6).filter(runs).collect::<Vec<_>>(), (0..depth).collect::<Vec<_>>(), "{handle}: the guide of each level it is under runs its whole height");
+        }
+
+        let set = |handle: &'static str, change: Box<dyn FnOnce(&mut AgentView) + Send>| {
+            ask(&window, move |app, cx| {
+                change(app.agents.iter_mut().find(|a| a.handle == handle).unwrap());
+                cx.invalidate();
+            });
+        };
+        for (handle, state) in [("lead", AgentState::Working), ("a2", AgentState::Idle), ("term-1", AgentState::Idle), ("zed", AgentState::Idle), ("a1-y", AgentState::Working), ("a10", AgentState::Working)] {
+            set(handle, Box::new(move |a| a.state = state));
+            assert_eq!(tree_row_handles(&window), calm, "{handle} working or resting moved a row");
+        }
+
+        // What needs someone floats, its mark and its line saying what its place does;
+        // answered, it goes back. Paused is a person's own doing, and what Auto Approve
+        // counts down over waits for nobody: neither floats.
+        let tr = olo_kit::words::tr;
+        let state = |json: serde_json::Value| -> AgentState { serde_json::from_value(json).unwrap() };
+        let approval = move || state(serde_json::json!({"kind": "waiting_approval", "approval_id": "ap", "tool": "Bash", "summary": "Run?", "choices": [], "raw_box": "", "raised_at": 0}));
+        let question = move || state(serde_json::json!({"kind": "waiting_question", "question_id": "q", "prompt": "Which?", "raised_at": 0}));
+        let counting = |words: &str| Some(olo_armada_proto::AutoAnswer { approval_id: "ap".into(), request: Some(1), words: words.into(), yes: true, left_ms: 8_000 });
+        type Change = Box<dyn Fn(&mut AgentView) + Send + Sync>;
+        use AttentionSeverity as Says;
+        let needing: Vec<(&str, Change, Says, StatusMark, Option<String>)> = vec![
+            ("approval", Box::new(move |a| a.state = approval()), Says::Warning, StatusMark::Warning, Some(olo_kit::tr!("Approval: {}", "Bash"))),
+            ("question", Box::new(move |a| a.state = question()), Says::Warning, StatusMark::Warning, Some(tr("Asks a question").into())),
+            (
+                "queued",
+                Box::new(move |a| a.state = state(serde_json::json!({"kind": "queued_question", "question_id": "q", "prompt": "Which?", "raised_at": 0}))),
+                Says::Warning,
+                StatusMark::Warning,
+                None,
+            ),
+            (
+                "slow menu",
+                Box::new(move |a| a.state = state(serde_json::json!({"kind": "slow_response_menu", "options": [], "raised_at": 0}))),
+                Says::Warning,
+                StatusMark::Warning,
+                Some(tr("Its menu needs you: slow response").into()),
+            ),
+            (
+                "capacity",
+                Box::new(move |a| a.state = state(serde_json::json!({"kind": "provider_capacity", "provider": "anthropic", "retry_after_secs": null, "detail": ""}))),
+                Says::Warning,
+                StatusMark::Warning,
+                None,
+            ),
+            (
+                "quota",
+                Box::new(move |a| a.state = state(serde_json::json!({"kind": "quota_exhausted", "provider": "anthropic", "account": null, "reset_at": null, "detail": ""}))),
+                Says::Warning,
+                StatusMark::Warning,
+                None,
+            ),
+            (
+                "filtered",
+                Box::new(move |a| a.state = state(serde_json::json!({"kind": "content_filtered", "detail": "withheld"}))),
+                Says::Warning,
+                StatusMark::Warning,
+                Some(tr("Reply withheld by the provider").into()),
+            ),
+            (
+                "signed out",
+                Box::new(move |a| a.state = state(serde_json::json!({"kind": "auth_expired", "provider": "anthropic", "account": null, "detail": ""}))),
+                Says::Error,
+                StatusMark::Error,
+                None,
+            ),
+            ("resumed another", Box::new(move |a| a.state = state(serde_json::json!({"kind": "resume_mismatch", "expected": "a", "actual": "b"}))), Says::Error, StatusMark::Error, None),
+            ("failed", Box::new(|a| a.state = AgentState::Exited { code: 1 }), Says::Error, StatusMark::Error, None),
+            ("cut off", Box::new(|a| a.cut_off = Some("gone".into())), Says::Error, StatusMark::Error, Some(tr("Cut off from the daemon: start it again").into())),
+            (
+                "account held",
+                Box::new(|a| a.account_hold = Some(olo_armada_proto::AccountHold { programs: vec![CliKind::Codex], reason: olo_armada_proto::AccountReason::Missing, repair: None })),
+                Says::Error,
+                StatusMark::Error,
+                None,
+            ),
+            (
+                "paused",
+                Box::new(|a| (a.state, a.status_note) = (AgentState::Paused { acked: true }, Some("billing endpoints".into()))),
+                Says::None,
+                StatusMark::Off,
+                Some(format!("{} · billing endpoints", tr("paused"))),
+            ),
+            (
+                "pausing",
+                Box::new(|a| (a.state, a.status_note) = (AgentState::Paused { acked: false }, Some("billing endpoints".into()))),
+                Says::None,
+                StatusMark::Busy,
+                Some(format!("{} · billing endpoints", tr("pausing"))),
+            ),
+            (
+                "approval counted down",
+                Box::new(move |a| (a.state, a.auto_answer) = (approval(), counting("Bash: cargo test"))),
+                Says::None,
+                StatusMark::Busy,
+                Some(olo_kit::tr!("Auto Approve: {}", "Bash")),
+            ),
+            (
+                "question counted down",
+                Box::new(move |a| (a.state, a.auto_answer) = (question(), counting("ExitPlanMode: the plan"))),
+                Says::None,
+                StatusMark::Busy,
+                Some(olo_kit::tr!("Auto Approve: {}", "ExitPlanMode")),
+            ),
+            (
+                "counted down over no words",
+                Box::new(move |a| (a.state, a.auto_answer) = (question(), counting(""))),
+                Says::None,
+                StatusMark::Busy,
+                Some(olo_kit::tr!("Auto Approve: {}", tr("command"))),
+            ),
+            (
+                "counted down, cut off",
+                Box::new(move |a| (a.state, a.auto_answer, a.cut_off) = (approval(), counting("Bash: cargo test"), Some("gone".into()))),
+                Says::Error,
+                StatusMark::Error,
+                Some(tr("Cut off from the daemon: start it again").into()),
+            ),
+        ];
+        for (what, change, says, mark, said) in needing {
+            set("a10", Box::new(move |a| change(a)));
+            let a10 = ask(&window, |app, _| app.agents.iter().find(|a| a.handle == "a10").cloned().unwrap());
+            assert_eq!((row_attention(&a10), agent_state_mark(&a10)), (says, mark), "{what}: its place and its mark");
+            if let Some(said) = said {
+                assert_eq!(crate::agent_line_in(&a10, None), (said, false), "{what}: its line");
+            }
+            let floated = if says == Says::None { calm.to_vec() } else { vec!["lead", "a10", "a10-t", "a10-t-k", "a1", "a1-x", "a1-x-q", "a1-y", "a2", "zed", "term-1"] };
+            assert_eq!(tree_row_handles(&window), floated, "{what}");
+            set(
+                "a10",
+                Box::new(|a| {
+                    (a.state, a.cut_off, a.account_hold, a.auto_answer, a.status_note) = (AgentState::Idle, None, None, None, None);
+                }),
+            );
+            assert_eq!(tree_row_handles(&window), calm, "{what} answered goes back");
+        }
+
+        // Its countdown stopped, the box waits for a person: its row says so, and so does
+        // the row it is folded in.
+        let folded_in_lead = || {
+            press_latch(&window, "lead", 0);
+            let held = ask(&window, |app, _| app.side_rows[0].fold_summary.clone()).expect("the lead's row is folded");
+            press_latch(&window, "lead", 0);
+            (held.needing, held.attention)
+        };
+        set("a10", Box::new(move |a| (a.state, a.auto_answer) = (approval(), counting("Bash: cargo test"))));
+        let while_counting = row_of(&window, "a10").name.unwrap();
+        assert!(while_counting.contains(&olo_kit::tr!("Auto Approve: {}", "Bash")), "{while_counting:?}");
+        assert_eq!(folded_in_lead(), (0, Says::None), "nobody is needed while it counts down");
+        set("a10", Box::new(|a| a.auto_answer = None));
+        let stopped = row_of(&window, "a10").name.unwrap();
+        assert!(stopped.contains(&olo_kit::tr!("Approval: {}", "Bash")) && stopped != while_counting, "{stopped:?} after {while_counting:?}");
+        assert_eq!(folded_in_lead(), (1, Says::Warning), "its box waits for a person");
+        set("a10", Box::new(|a| a.state = AgentState::Idle));
+
+        // A latch at each depth folds its row and opens it again; folded, a row keeps its own
+        // line, what its branch holds said after it, and nothing above it moves.
+        set("a1-x-q", Box::new(|a| a.state = AgentState::Exited { code: 2 }));
+        let open_said = row_of(&window, "a1").name.unwrap();
+        for (handle, depth, shown) in [
+            ("a1-x", 2, vec!["lead", "a1", "a1-x", "a1-y", "a2", "a10", "a10-t", "a10-t-k", "zed", "term-1"]),
+            ("a1", 1, vec!["lead", "a1", "a2", "a10", "a10-t", "a10-t-k", "zed", "term-1"]),
+            ("lead", 0, vec!["lead", "zed", "term-1"]),
+        ] {
+            press_latch(&window, handle, depth);
+            assert_eq!(tree_row_handles(&window), shown, "the latch of {handle} folds it");
+        }
+        press_latch(&window, "lead", 0);
+        press_latch(&window, "a1", 1);
+        let folded = ask(&window, |app, _| app.side_rows.iter().find(|r| r.key.as_agent() == Some("a1-x")).and_then(|r| r.fold_summary.clone())).expect("a1-x stays folded");
+        assert_eq!((folded.total, folded.attention), (1, AttentionSeverity::Error), "the mark at its line's end says what is in it");
+        press_latch(&window, "a1", 1);
+        let folded_said = row_of(&window, "a1").name.unwrap();
+        assert!(folded_said.starts_with(open_said.trim_end()), "folded, a1 keeps its own line: {folded_said:?} after {open_said:?}");
+        assert!(folded_said.contains(&olo_kit::words::count(3, "1 agent", "{n} agents")), "and says what its branch holds after it: {folded_said:?}");
+        assert_eq!(tree_row_handles(&window), ["lead", "a1", "a2", "a10", "a10-t", "a10-t-k", "zed", "term-1"]);
+        window.close();
+    }
+
+    /// A tree deeper than its sidebar has room for, in the least width and in a wider one:
+    /// nothing on a row runs over anything else on it, at any scale; every latch is in the
+    /// list and folds its own row; and a row drawn less deep than it stands says in a tip
+    /// whose it is.
+    #[test]
+    fn a_tree_deeper_than_its_sidebar_keeps_each_rows_words_and_latch() {
+        const NAMES: [&str; 8] = ["api", "api-tests", "api-tests-load", "api-load-eu", "api-load-eu-1", "eu-1-report", "eu-1-report-csv", "eu-1-check"];
+        // (Two branches of eight levels, each row's words long and its program another's than
+        // its parent's; the last of each cut off.)
+        let agents = || -> Vec<AgentView> {
+            let mut all = vec![make_agent("lead", None, CliKind::Claude, AgentState::Idle)];
+            for branch in ["b", "z"] {
+                let mut parent = "lead".to_owned();
+                for (at, name) in NAMES.iter().enumerate() {
+                    let handle = format!("{branch}-{name}");
+                    let mut agent = make_agent(&handle, Some(&parent), [CliKind::Codex, CliKind::Command, CliKind::Claude][at % 3], AgentState::Idle);
+                    agent.status_note = Some("billing endpoints: 14 of 22 done".into());
+                    agent.cut_off = (at + 1 == NAMES.len()).then(|| "gone".into());
+                    all.push(agent);
+                    parent = handle;
+                }
+            }
+            all[0].role = Some("lead".into());
+            all
+        };
+        let options = WindowOptions::new("Olo Agent Armada", 1060.0, 900.0);
+        let mut lint = olo_kit::lint::Lint::new();
+        for (width, deepest) in [(204.0, 3), (244.0, 5)] {
+            // (The other branch folded at the deepest level drawn: its mark and "+N" beside
+            // its line.)
+            let build = move |cx: &mut Cx<ArmadaApp>| {
+                let saved = serde_json::json!({ "host_id": null, "tree_id": null, "agent_handle": null, "tab": "board", "sidebar_width": width, "sidebar_collapsed": false });
+                let mut app = app_with_agents(agents(), Some(serde_json::from_value(saved).unwrap()), cx);
+                app.sidebar_folds.insert(app.active_fold_key(), [RowKey::Agent(format!("z-{}", NAMES[deepest - 1]))].into());
+                app
+            };
+            let over: Vec<_> = lint.window(&options, build).into_iter().filter(|f| f.kind.starts_with("text-over")).collect();
+            olo_kit::lint::assert_clean(&format!("a deep tree in a sidebar {width} wide"), &over);
+
+            let window = olo_kit::open_window(options.clone(), build);
+            assert_eq!(ask(&window, |app, _| app.side_pane.width()), width);
+            let tips: Vec<String> = olo_kit::lint::drawn(&window, |cx| cx.cut_texts().into_iter().map(|(_, whole)| whole.to_string()).collect());
+            let mut way = "lead".to_owned();
+            for (at, name) in NAMES.iter().enumerate() {
+                way += &format!(" › b-{name}");
+                assert_eq!(tips.contains(&way), at + 1 > deepest, "{width} wide: {way:?} in {tips:?}");
+            }
+            for depth in (0..NAMES.len()).rev() {
+                let handle = depth.checked_sub(1).map_or("lead".to_owned(), |at| format!("b-{}", NAMES[at]));
+                let (row, drawn) = (row_of(&window, &handle), depth.min(deepest));
+                assert!(latch_centre(drawn) + 5.0 < row.width, "{width} wide: {handle}'s latch is outside the list");
+                press_latch(&window, &handle, drawn);
+                let shown = tree_row_handles(&window);
+                let under = if depth == 0 { None } else { Some(NAMES[depth]) };
+                assert!(shown.contains(&handle) && !under.is_some_and(|name| shown.contains(&format!("b-{name}"))), "{width} wide: the latch of {handle} folds it: {shown:?}");
+            }
+            assert_eq!(tree_row_handles(&window), ["lead"]);
+            window.close();
+        }
+    }
+
+    /// Fleet says of a ship what its row in the tree says, before the agent's own note: a
+    /// menu waiting for someone was hidden behind "14 of 22 done".
+    #[test]
+    fn fleet_says_what_an_agents_row_says_before_its_note() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut agents: Vec<AgentView> = [
+            ("slow", serde_json::json!({ "kind": "slow_response_menu", "options": [], "raised_at": 0 })),
+            ("held", serde_json::json!({ "kind": "paused", "acked": true })),
+            ("busy", serde_json::json!({ "kind": "working" })),
+        ]
+        .into_iter()
+        .map(|(handle, state)| make_agent(handle, Some("lead"), CliKind::Claude, serde_json::from_value(state).unwrap()))
+        .collect();
+        for agent in &mut agents {
+            agent.status_note = Some("14 of 22 done".into());
+        }
+        let mut lead = make_agent("lead", None, CliKind::Claude, AgentState::Idle);
+        lead.role = Some("lead".into());
+        agents.push(lead);
+        let window = open_with_agents(agents, None);
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Fleet;
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
+        let nodes = olo_kit::lint::nodes(&window);
+        for said in [format!("slow: {}", olo_kit::words::tr("Its menu needs you: slow response")), format!("held: {} · 14 of 22 done", olo_kit::words::tr("paused")), "busy: 14 of 22 done".to_owned()]
+        {
+            assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(&said)), "no ship says {said:?}: {:?}", nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>());
+        }
+        window.close();
+    }
+
+    /// A paused agent says so first, in its row and on its ship in Fleet, whatever else it
+    /// says in its state's place: whom it waits for, its wait, what auto mode refused it, its
+    /// own note. A row that read "Waiting for lead" gave no word that the agent goes on only
+    /// once it is resumed.
+    #[test]
+    fn a_paused_agent_says_so_before_what_stands_in_for_it() {
+        let _lint = olo_kit::lint::Lint::new();
+        let tr = olo_kit::words::tr;
+        let make = |handle: &str, state| make_agent(handle, Some("lead"), CliKind::Claude, state);
+        let paused = |handle: &str| make(handle, AgentState::Paused { acked: true });
+        let mut lead = make_agent("lead", None, CliKind::Claude, AgentState::Idle);
+        lead.role = Some("lead".into());
+        let (mut waits, mut held, mut refused, mut noted) = (paused("waits"), paused("held"), paused("refused"), paused("noted"));
+        waits.waiting_on = vec!["lead".into()];
+        held.wait_state = olo_armada_proto::WaitState::WaitingForLead;
+        refused.refused = serde_json::from_value(serde_json::json!({ "count": 1, "calls": [{ "at_ms": 0, "tool": "Bash", "call": "rm -rf build" }] })).unwrap();
+        noted.status_note = Some("14 of 22 done".into());
+        let said = [
+            ("waits", olo_kit::tr!("Waiting for {}", "lead").to_string()),
+            ("held", tr("waiting for lead").to_owned()),
+            ("refused", crate::refused_line(refused.refused.as_ref().unwrap())),
+            ("noted", "14 of 22 done".to_owned()),
+        ]
+        .map(|(handle, said)| (handle, format!("{} · {said}", tr("paused"))));
+        let window = open_with_agents(vec![lead, waits, held, refused, noted], None);
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Agent;
+            app.choose_agent("lead".into());
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
+        let nodes = olo_kit::lint::nodes(&window);
+        // (Each line's first 28 characters, cut to the sidebar's width with "…".)
+        let painted: Vec<String> = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines).into_iter().map(|(line, ..)| line).collect();
+        let mut wrong = Vec::new();
+        for (handle, said) in &said {
+            let row = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).find(|name| name.split(' ').next() == Some(*handle)).unwrap_or_else(|| panic!("no row {handle}"));
+            if !row.ends_with(said.as_str()) || row.matches(tr("paused")).count() != 1 {
+                wrong.push(format!("{handle}'s row, to an agent, isn't {said:?}: {row:?}"));
+            }
+            let least = tr("paused").chars().count() + 6;
+            if !painted.iter().map(|line| line.trim_end_matches('…')).any(|line| line.chars().count() >= least && said.starts_with(line)) {
+                wrong.push(format!("no line in the tree reads {said:?}: {painted:?}"));
+            }
+        }
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Fleet;
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
+        let nodes = olo_kit::lint::nodes(&window);
+        for (handle, said) in &said {
+            let ship = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()?.strip_prefix(&format!("{handle}: "))).next();
+            if ship != Some(said.as_str()) {
+                wrong.push(format!("{handle}'s ship in Fleet says {ship:?}, not {said:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        window.close();
+    }
+
+    /// Who leads the project is first in the tree, whatever its name: the agent the daemon
+    /// says leads it, before a command others hang from; that command where no agent does.
+    /// (Faults: the command stood among the others, by its name; then it stood over the agent
+    /// that leads.)
+    #[test]
+    fn who_leads_the_project_is_first_in_the_tree() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open_with_agents(
+            vec![
+                make_agent("alone", None, CliKind::Claude, AgentState::Idle),
+                make_agent("zz-run", None, CliKind::Command, AgentState::Idle),
+                make_agent("b-api", Some("zz-run"), CliKind::Claude, AgentState::Idle),
+            ],
+            None,
+        );
+        for (lead, order) in [(Some("alone"), ["alone", "zz-run", "b-api"]), (None, ["zz-run", "b-api", "alone"])] {
+            ask(&window, move |app, cx| {
+                app.trees[0].lead = lead.map(str::to_owned);
+                cx.invalidate();
+            });
+            assert_eq!(tree_row_handles(&window), order, "led by {lead:?}");
+            let stepped = ask(&window, |app, _| app.ordered_agents().into_iter().map(|(a, _)| a.handle).collect::<Vec<_>>());
+            assert_eq!(stepped, order, "and to the commands that step through them, led by {lead:?}");
+        }
+        window.close();
     }
 
     #[test]

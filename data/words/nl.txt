@@ -68,6 +68,10 @@ other: (Er zijn nog {n} verzoeken geweigerd.)
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+one: +{n}
+other: +{n}
+
 +{n} more
 one: +{n}
 other: +{n}
@@ -2360,6 +2364,9 @@ Vensters van {} automatisch goedkeuren
 
 Auto Approve: Yes in {} s
 Automatisch goedkeuren: Ja over {} s
+
+Auto Approve: {}
+Automatisch goedkeuren: {}
 
 Auto approved
 Automatisch goedgekeurd
@@ -7705,6 +7712,9 @@ IMAP over TLS gebruikt poort 993.
 INI
 INI
 
+Its menu needs you: slow response
+Het menu heeft u nodig: trage reactie
+
 Leftovers
 Restanten
 
@@ -8572,6 +8582,12 @@ De geselecteerde kluisitems zijn verwijderd.
 
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Als je dit account verwijdert, worden de wachtwoorden en sleutels in de kluis op deze host definitief gewist.
+
+Reply withheld
+Antwoord tegengehouden
+
+Reply withheld by the provider
+Antwoord tegengehouden door de aanbieder
 
 Rotate automatically in tablet mode
 Automatisch draaien in tabletmodus
@@ -27925,9 +27941,6 @@ Agentdetails
 Agent Details…
 Agentdetails…
 
-Content filtered
-Inhoud gefilterd
-
 Context
 Context
 
@@ -32454,6 +32467,9 @@ Inhoudsfilter
 
 Cut off
 Verbinding verbroken
+
+Cut off: start it again
+Afgesneden: start opnieuw
 
 {} cut off at logout
 {} weg bij afmelden

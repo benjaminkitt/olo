@@ -33,6 +33,8 @@ struct HostFixture {
     marks: mpsc::Receiver<()>,
     attach: Arc<Mutex<Option<mpsc::Receiver<ResponseData>>>>,
     private: mpsc::Receiver<&'static str>,
+    /// Project t's agents as it lists them, where a test says; else `a` and `c`.
+    agents: Arc<Mutex<Option<Vec<AgentView>>>>,
 }
 
 impl HostFixture {
@@ -64,6 +66,8 @@ impl HostFixture {
         let (record, private) = mpsc::channel();
         let attach = Arc::new(Mutex::new(None::<mpsc::Receiver<ResponseData>>));
         let replies = attach.clone();
+        let agents = Arc::new(Mutex::new(None::<Vec<AgentView>>));
+        let listed = agents.clone();
         let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let end = stopped.clone();
         std::thread::spawn(move || {
@@ -76,7 +80,7 @@ impl HostFixture {
                 let gate = gate.clone();
                 let preview = preview.clone();
                 let version = advertised.load(std::sync::atomic::Ordering::Acquire);
-                let replies = replies.clone();
+                let (replies, listed) = (replies.clone(), listed.clone());
                 let (tx, read, record) = (tx.clone(), read.clone(), record.clone());
                 std::thread::spawn(move || {
                     let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
@@ -147,6 +151,7 @@ impl HostFixture {
                                 }
                                 ResponseData::Pins(Vec::new())
                             }
+                            Request::AgentList { .. } if listed.lock().unwrap().is_some() => ResponseData::Agents(listed.lock().unwrap().clone().unwrap_or_default()),
                             Request::AgentList { .. } => {
                                 let mut agents = vec![working("a", id, 2), working("c", id, 2)];
                                 if version > 0 {
@@ -183,7 +188,7 @@ impl HostFixture {
                 });
             }
         });
-        Self { silent, version: capability, entry: local(id, path), listings, marks, private, previews, attach, stopped }
+        Self { silent, version: capability, entry: local(id, path), listings, marks, private, previews, attach, stopped, agents }
     }
 
     fn listing(&self, epoch: &str, lead: &str, note: &str) -> UnixStream {
@@ -1225,10 +1230,12 @@ fn a_full_watch_keeps_the_same_siblings_after_a_push_and_a_refresh() {
 /// Going from Helm to a project keeps Show Stopped as the person set it, and keeps the
 /// sidebar's search words when it goes back to the project they were typed in; another
 /// project starts with none. A stopped lead gone to with Show Stopped off, its handle
-/// matching the search, is listed as the agent chosen. (Every jump from Helm turned Show
-/// Stopped on and cleared the words.)
+/// matching the search, is listed as the agent chosen. The project's folds stay too, also
+/// after another project was shown, and going to an agent inside a folded branch opens that
+/// branch. (Every jump from Helm turned Show Stopped on and cleared the words; every one,
+/// and every project picked in the project menu, opened all the project's folds.)
 #[test]
-fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
+fn going_from_helm_keeps_show_stopped_the_projects_folds_and_its_own_search_words() {
     use helm::{Key, Link, Message};
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::TestDir::new("helm-keeps");
@@ -1253,10 +1260,10 @@ fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
     });
     // (Helm, then Open Project on `tree`'s row, its lead `lead`; once the visit is done,
     // the project shown, the search words and Show Stopped.)
-    let open = |tree: &'static str, lead: &'static str| {
+    let go = |tree: &'static str, link: Link| {
         ask(&window, move |app, cx| {
             app.command("helm", cx);
-            app.message(Msg::Helm(Message::Open(Key { host: "Office".into(), tree: tree.into(), link: Link::Project(Some(lead.into())) })), cx);
+            app.message(Msg::Helm(Message::Open(Key { host: "Office".into(), tree: tree.into(), link })), cx);
         });
         let until = std::time::Instant::now() + WAIT;
         loop {
@@ -1264,10 +1271,11 @@ fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
             if !busy && now.0.as_deref() == Some(tree) {
                 return now;
             }
-            assert!(std::time::Instant::now() < until, "Open Project never came to {tree}: {now:?}");
+            assert!(std::time::Instant::now() < until, "the jump never came to {tree}: {now:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     };
+    let open = |tree: &'static str, lead: &'static str| go(tree, Link::Project(Some(lead.into())));
     let at = |tree: &str, words: &str| (Some(tree.to_owned()), words.to_owned(), false);
     assert_eq!(open("t", "a"), at("t", "a"), "Open Project, back to the project the words were typed in");
     ask(&window, |app, cx| {
@@ -1280,6 +1288,51 @@ fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
     let listed = ask(&window, |app, _| (app.selected_agent.clone(), app.side_rows.iter().any(|r| r.key.as_agent() == Some("a"))));
     assert_eq!(listed, (Some("a".into()), true), "the stopped lead gone to, chosen and listed");
     assert_eq!(open("b", "lead"), at("b", ""), "Open Project, another project");
+
+    // (The project's c under its lead, cut off, and the lead's branch folded.)
+    let mut c = working("c", "Office", 2);
+    (c.parent_handle, c.cut_off) = (Some("a".into()), Some("The connection was lost.".into()));
+    let cut_off = Target::Agent { id: "c".into(), run: c.pty_id.clone(), reason: olo_armada_proto::helm::Reason::CutOff };
+    *host.agents.lock().unwrap() = Some(vec![working("a", "Office", 2), c]);
+    // (Waited for: a project shown again may show its last listing first, then this one.)
+    let rows_come = |want: &[&str], what: &str| {
+        let until = std::time::Instant::now() + WAIT;
+        loop {
+            let (under, rows) = ask(&window, |app, _| {
+                let under = app.agents.iter().any(|a| a.handle == "c" && a.parent_handle.is_some());
+                (under, app.side_rows.iter().filter_map(|r| r.key.as_agent().map(str::to_owned)).collect::<Vec<_>>())
+            });
+            if under && rows == want {
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{what}: {rows:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    open("t", "a");
+    rows_come(&["a", "c"], "c under its lead");
+    ask(&window, |app, cx| app.message(Msg::ToggleFold(crate::sidebar_filter::RowKey::Agent("a".into()), false), cx));
+    rows_come(&["a"], "the lead's branch folded");
+    open("b", "lead");
+    open("t", "a");
+    rows_come(&["a"], "the folds of the project gone back to");
+    // (Helm goes to a request while the project's row lists it.)
+    let asking = Project {
+        tree: "t".into(),
+        name: "Site".into(),
+        handles: vec!["a".into(), "c".into()],
+        lead: Some(Lead { id: "a".into(), handle: "a".into(), run: None, spawn: None, state: State::Working, note: "Testing".into() }),
+        requests: vec![Need { at: 1, by: None, text: "The connection was lost.".into(), target: cut_off.clone() }],
+        ..Default::default()
+    };
+    send(&mut listing, Frame { epoch: "office".into(), cursor: 2, host: None, projects: vec![asking], removed: vec![] });
+    let until = std::time::Instant::now() + WAIT;
+    while !ask(&window, |app, _| app.connections.helm("Office").is_some_and(|(book, _)| book.projects.iter().any(|p| p.tree == "t" && p.requests.iter().any(|r| matches!(r.target, Target::Agent { .. }))))) {
+        assert!(std::time::Instant::now() < until, "Helm never listed the request");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    go("t", Link::Request(cut_off));
+    rows_come(&["a", "c"], "the branch over the agent gone to");
     window.close();
 }
 

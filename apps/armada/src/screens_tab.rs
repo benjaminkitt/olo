@@ -560,14 +560,14 @@ fn screen_actions<'a>(screens: &[&'a HostScreen]) -> (Vec<&'a HostScreen>, Vec<&
     (stop, held, delete)
 }
 
-pub(crate) fn paint_tree_screen(screen: &HostScreen, depth: usize, owner: Option<&str>, cell: &mut Cell, g: &mut Painter) {
+pub(crate) fn paint_tree_screen(screen: &HostScreen, depth: usize, way: Option<String>, owner: Option<&str>, cell: &mut Cell, g: &mut Painter) {
     let p = theme::palette();
     let b = cell.bounds;
-    // (Its picture is 14 points wide round where an agent's mark is; the
-    // line to its agent runs down that agent's latch.)
-    use crate::sidebar_filter::{TREE_INSET, TREE_MARK, TREE_TEXT};
-    let mark = b.left() + px(TREE_INSET + TREE_MARK - 7.0 + depth as f32 * 14.0);
-    style::vline(g, mark - px(7.0), b.top(), b.bottom(), shell::tree_guide(&p));
+    // (Its picture is 14 points wide round where an agent's mark is, on the tree's grid; the
+    // lines of the branches it is in run past it.)
+    use crate::sidebar_filter::{TREE_MARK, TREE_TEXT, paint_tree_guides, paint_tree_name, tree_column};
+    paint_tree_guides(g, b, depth, &p);
+    let mark = b.left() + px(tree_column(depth) + TREE_MARK - 7.0);
 
     let y = b.top() + px(13.0);
     let (l, r, t, bottom) = (mark, mark + px(14.0), y - px(5.0), y + px(4.0));
@@ -584,9 +584,9 @@ pub(crate) fn paint_tree_screen(screen: &HostScreen, depth: usize, owner: Option
     let detail = if screen.width > 0 && screen.height > 0 { format!("{} · {state}", olo_kit::tr!("{} × {}", screen.width, screen.height)) } else { state.to_owned() };
     let title = screen.title.as_deref().unwrap_or(&screen.name);
     let text = mark + px(7.0 + TREE_TEXT - TREE_MARK);
-    let available = (b.right() - px(m::WINDOW_INSET) - text).max(px(1.0));
+    let available = b.right() - px(m::WINDOW_INSET) - text;
     let secondary = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
-    style::label_fit(g, text, y, style::Align::Left, title.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), if stopped { secondary } else { cell.text_color }, available);
+    paint_tree_name(g, text, y, title, FontWeight::NORMAL, if stopped { secondary } else { cell.text_color }, available, way);
     style::label_fit(g, text, b.top() + px(28.0), style::Align::Left, detail.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), secondary, available);
     cell.say(format!("{title} · {detail} · {}", owner.unwrap_or_default()));
 }

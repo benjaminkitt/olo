@@ -70,6 +70,12 @@ other: (Число других отклонённых запросов: {n}.)
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+one: +{n}
+few: +{n}
+many: +{n}
+other: +{n}
+
 +{n} more
 one: Ещё {n}
 few: Ещё {n}
@@ -2376,6 +2382,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 Автоодобрение: «Да» через {} с
+
+Auto Approve: {}
+Автоодобрение: {}
 
 Auto approved
 Одобрено автоматически
@@ -7789,6 +7798,9 @@ IMAP через TLS работает на порту 993.
 INI
 INI
 
+Its menu needs you: slow response
+Его меню ждёт вас: медленный ответ
+
 Leftovers
 Остатки
 
@@ -8664,6 +8676,12 @@ Removed the selected Vault items.
 
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 При удалении этой учётной записи все пароли и ключи из сейфа на этом хосте будут удалены навсегда.
+
+Reply withheld
+Ответ задержан
+
+Reply withheld by the provider
+Провайдер задержал ответ
 
 Rotate automatically in tablet mode
 Автоматически поворачивать в режиме планшета
@@ -28456,9 +28474,6 @@ Agent Details
 Agent Details…
 Сведения об агенте…
 
-Content filtered
-Содержимое отфильтровано
-
 Context
 Контекст
 
@@ -33033,6 +33048,9 @@ Content filter
 
 Cut off
 Связь потеряна
+
+Cut off: start it again
+Отрезан: перезапустите его
 
 {} cut off at logout
 {} уйдут при выходе
