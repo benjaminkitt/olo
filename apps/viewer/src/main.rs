@@ -2626,10 +2626,6 @@ impl View for Doc {
                 cx.invalidate();
             }
             DocMsg::Trimmed(..) => {}
-            DocMsg::ExportProgress(id, done) if self.video_edit.as_ref().is_some_and(|e| e.is(id)) => {
-                self.row_progress(done);
-                self.video_edit_message(DocMsg::ExportProgress(id, done), cx);
-            }
             m @ DocMsg::Exported(id, ..) => {
                 let ok = matches!(m, DocMsg::Exported(_, Ok(_), _));
                 self.video_edit_message(m, cx);

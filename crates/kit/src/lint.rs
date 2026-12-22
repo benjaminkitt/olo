@@ -264,14 +264,20 @@ pub fn own_program(test: &str) -> Option<String> {
 
 /// [`own_program`], the program set up by `setup` first (its own `HOME`,
 /// its own settings), for a test of what a process reads as it starts.
+/// `setup` gives it no arguments: the program is given the test's own.
 pub fn own_program_with(test: &str, setup: impl FnOnce(&mut std::process::Command)) -> Option<String> {
-    const CHILD: &str = "OLO_LINT_OWN_PROGRAM";
-    if std::env::var_os(CHILD).is_some() {
+    // (One that inherited OWN_PROGRAM, or runs other tests too, starts a
+    // program of its own like any other.)
+    if started_for(test, OWN_PROGRAM) {
         return None;
     }
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", test, "--nocapture"]).env(CHILD, "1").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    // (Set up first, so that what it clears or sets can't undo the
+    // program's marker, its arguments or its pipes.)
     setup(&mut command);
+    let given: Vec<_> = command.get_args().collect();
+    assert!(given.is_empty(), "{test}: its setup gave its program arguments ({given:?}); the program is given the test's own");
+    command.args(alone(test)).env(OWN_PROGRAM, program_marker(std::process::id(), test)).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut said = String::new();
     let followed = follow(command.spawn().unwrap(), HANG_GUARD, |line| {
         said.push_str(line);
@@ -284,6 +290,88 @@ pub fn own_program_with(test: &str, setup: impl FnOnce(&mut std::process::Comman
         }
         Err(Hung(waited)) => panic!("{test} hit the hang guard in its own program, waiting {waited}, after:\n{said}"),
     }
+}
+
+/// What tells a program [`own_program_with`] started for a test, by the
+/// process that started it and the test.
+const OWN_PROGRAM: &str = "OLO_LINT_OWN_PROGRAM";
+
+/// The mark in a state folder [`own_program_in_own_state`] made: the
+/// marker of the program it was made for.
+const STATE_MARK: &str = ".olo-test-state";
+
+/// The marker of the program started by process `parent` for `test`.
+fn program_marker(parent: u32, test: &str) -> String {
+    format!("{parent} {test}")
+}
+
+/// The arguments that have a test program run `test` alone.
+fn alone(test: &str) -> [&str; 3] {
+    ["--exact", test, "--nocapture"]
+}
+
+/// Whether this program's parent started it for `test`: the variable
+/// `marked` holds the parent's id and the test's name, and the program
+/// was given that test's arguments alone. (One that inherited `marked`
+/// wasn't.)
+fn started_for(test: &str, marked: &str) -> bool {
+    std::env::var(marked).is_ok_and(|marker| marker == program_marker(std::os::unix::process::parent_id(), test)) && std::env::args().skip(1).eq(alone(test))
+}
+
+/// This program's marker, when its parent started it for a test.
+fn own_program_marker() -> Option<String> {
+    let marker = std::env::var(OWN_PROGRAM).ok()?;
+    let (parent, _) = marker.split_once(' ')?;
+    (parent == std::os::unix::process::parent_id().to_string()).then_some(marker)
+}
+
+/// [`own_program_with`], the program given a state folder of its own
+/// (`XDG_STATE_HOME`, a whole path), made and marked for it and removed
+/// once it has ended: for a test that writes or prunes what an app keeps
+/// there, which reads it with [`own_state_dir`]. True in that program,
+/// where the test goes on, once its state folder is found to be the one
+/// made for it; refused otherwise.
+pub fn own_program_in_own_state(test: &str, setup: impl FnOnce(&mut std::process::Command)) -> bool {
+    struct Made(std::path::PathBuf);
+    impl Drop for Made {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let mut made = None;
+    let ours = own_program_with(test, |child| {
+        setup(child);
+        let mut name = [0u8; 8];
+        getrandom::fill(&mut name).expect("the system gave no random name");
+        // (A whole path: one relative to the working folder, from a
+        // relative `TMPDIR`, is no state folder to the program, which uses
+        // the account's instead.)
+        let name = format!("olo-test-state-{}", name.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let state = std::path::absolute(std::env::temp_dir().join(name)).expect("the test's state folder has no whole path");
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&state).expect("the test's state folder couldn't be made");
+        let state = made.insert(Made(state)).0.clone();
+        std::fs::write(state.join(STATE_MARK), program_marker(std::process::id(), test)).expect("the test's state folder couldn't be marked");
+        child.env("XDG_STATE_HOME", &state);
+    })
+    .is_none();
+    // (In the program started for the test, whatever it inherited: its
+    // state folder found to be the one made for it before it goes on.)
+    if ours {
+        own_state_dir();
+    }
+    ours
+}
+
+/// The state folder of a test [`own_program_in_own_state`] runs: Olo's
+/// folder in the `XDG_STATE_HOME` it made for this program. Any other
+/// (the account's own, or one this program inherited) is refused.
+pub fn own_state_dir() -> std::path::PathBuf {
+    let home = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from);
+    // (A relative one is never the program's: the account's is used.)
+    assert!(home.as_ref().is_some_and(|home| home.is_absolute()), "the state folder {home:?} isn't one made for the test, as it isn't a whole path (lint::own_program_in_own_state)");
+    let marked = home.as_ref().zip(own_program_marker()).is_some_and(|(home, marker)| std::fs::read_to_string(home.join(STATE_MARK)).is_ok_and(|mark| mark == marker));
+    assert!(marked, "the state folder {home:?} isn't one made for the test (lint::own_program_in_own_state)");
+    olo_xdg::state_dir()
 }
 
 /// The longest a test waits for each thing it hears from a program it
@@ -762,6 +850,159 @@ pub fn assert_clean(what: &str, found: &[Found]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether the test `test` set this program up: it started it marked
+    /// in `flag`, or [`own_program_with`] there started it in turn. Any
+    /// other sets the test up itself.
+    fn set_up_for(test: &str, flag: &str) -> bool {
+        started_for(test, flag) || started_for(test, OWN_PROGRAM)
+    }
+
+    /// A test run in a program of its own runs there, set up as asked,
+    /// whatever the test program inherited of the variable that marks
+    /// that program: an empty value, one a shell set for a whole run, or
+    /// the number of the program that started it (a shell's own, or 1
+    /// under a runner that is the system's first process). Before, any
+    /// value at all ran the test in the program that inherited it,
+    /// without its setup, and so did that number after the first fix: a
+    /// test of an app's receipts then wrote and pruned the account's own.
+    #[test]
+    fn a_test_runs_in_its_own_program_only_where_one_was_started_for_it() {
+        const TEST: &str = "lint::tests::a_test_runs_in_its_own_program_only_where_one_was_started_for_it";
+        const INHERITED: &str = "OLO_TEST_LINT_INHERITED";
+        const SET_UP: &str = "OLO_TEST_LINT_SET_UP";
+        if !set_up_for(TEST, INHERITED) {
+            for inherited in [String::new(), "1".into(), std::process::id().to_string()] {
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                // (Without what its own setup is to set: inherited, it would
+                // hide a program that wasn't set up.)
+                command.args(alone(TEST)).env(INHERITED, program_marker(std::process::id(), TEST)).env(OWN_PROGRAM, &inherited).env_remove(SET_UP);
+                command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+                let mut said = String::new();
+                let followed = follow(command.spawn().unwrap(), HANG_GUARD, |line| {
+                    said.push_str(line);
+                    said.push('\n');
+                });
+                let Ok(Followed { status, errors }) = followed else { panic!("the test program hit the hang guard with {inherited:?} inherited:\n{said}") };
+                assert!(status.success() && said.contains(" 1 passed;"), "with {inherited:?} inherited, the test failed:\n{said}\n{errors}");
+            }
+            return;
+        }
+        if own_program_with(TEST, |child| {
+            child.env(SET_UP, "1");
+        })
+        .is_some()
+        {
+            return;
+        }
+        assert_eq!(std::env::var(SET_UP).as_deref(), Ok("1"), "the test ran in a program that wasn't set up for it");
+    }
+
+    /// A setup that clears the program's environment still has the test
+    /// run there, once. Before, it cleared the mark the program was
+    /// known by too, and each program started another, without end.
+    #[test]
+    fn a_setup_that_clears_the_environment_still_runs_the_test_there() {
+        const TEST: &str = "lint::tests::a_setup_that_clears_the_environment_still_runs_the_test_there";
+        const SET_UP: &str = "OLO_TEST_LINT_CLEARED";
+        if own_program_with(TEST, |child| {
+            child.env_clear().env(SET_UP, "1");
+        })
+        .is_some()
+        {
+            return;
+        }
+        assert_eq!(std::env::var(SET_UP).as_deref(), Ok("1"), "the test ran in a program that wasn't set up for it");
+        assert!(std::env::var_os("HOME").is_none(), "the program's environment wasn't cleared");
+    }
+
+    /// A setup can't give the program arguments of its own: the test's
+    /// are fixed, and refused before any program starts. Before, the
+    /// program started with them didn't know itself for the test's, and
+    /// each started another, without end.
+    #[test]
+    fn a_setup_cannot_give_the_program_arguments() {
+        let refused = std::panic::catch_unwind(|| {
+            own_program_with("lint::tests::a_setup_cannot_give_the_program_arguments", |child| {
+                child.arg("--test-threads=1");
+            })
+        })
+        .expect_err("a setup that gave the program arguments was let through");
+        let said = refused.downcast_ref::<String>().map(String::as_str).or_else(|| refused.downcast_ref::<&str>().copied()).unwrap_or_default();
+        // (Refused before any program starts: a failure in a program it
+        // started comes wrapped in “failed in its own program”.)
+        assert!(said.contains("gave its program arguments") && !said.contains("in its own program"), "the setup's arguments weren't refused before a program started");
+    }
+
+    /// A test that writes in its state folder is refused one that isn't
+    /// its own, before it goes on, in the program started for it: an
+    /// inherited `XDG_STATE_HOME` is the account's. Before, a test that
+    /// wrote and pruned an app's receipts went on in whatever folder its
+    /// program was given, and so did one that asked for a folder of its
+    /// own but found its program already started.
+    #[test]
+    fn a_state_folder_not_made_for_the_test_is_refused() {
+        const TEST: &str = "lint::tests::a_state_folder_not_made_for_the_test_is_refused";
+        let unmarked = tempfile::tempdir().unwrap();
+        let state = unmarked.path().to_owned();
+        let ran = std::panic::catch_unwind(move || {
+            own_program_with(TEST, |child| {
+                child.env("XDG_STATE_HOME", &state);
+            })
+        });
+        match ran {
+            // (The program started for the test, with a state folder that
+            // isn't its own: refused here, as a test of an app's receipts
+            // asks for its own.)
+            Ok(None) => assert!(!own_program_in_own_state(TEST, |_| {}), "the test went on in a state folder that wasn't made for it"),
+            Ok(Some(_)) => panic!("the test went on in a state folder that wasn't made for it"),
+            Err(said) => {
+                let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+                assert!(said.contains("isn't one made for the test"), "the test failed otherwise than refused:\n{said}");
+            }
+        }
+    }
+
+    /// A test given a state folder of its own writes there, and nowhere
+    /// else, when the temporary folder it is made in is named relative to
+    /// the working folder (`TMPDIR=scratch`). Before, the folder's name
+    /// went to the program relative too, where the state folder's reader
+    /// ignores it and uses the account's own, and every test of an app's
+    /// notice recorded and pruned the account's receipts. (Run with a
+    /// home made for it, so that the account's is never touched.)
+    #[test]
+    fn a_relative_temporary_folder_keeps_the_tests_state_its_own() {
+        const TEST: &str = "lint::tests::a_relative_temporary_folder_keeps_the_tests_state_its_own";
+        const RELATIVE: &str = "OLO_TEST_LINT_RELATIVE_TMPDIR";
+        if !set_up_for(TEST, RELATIVE) {
+            let dir = tempfile::tempdir().unwrap();
+            let (home, scratch) = (dir.path().join("home"), dir.path().join("scratch"));
+            std::fs::create_dir(&home).unwrap();
+            std::fs::create_dir(&scratch).unwrap();
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.args(alone(TEST)).current_dir(dir.path()).env(RELATIVE, program_marker(std::process::id(), TEST));
+            command.env("HOME", &home).env("TMPDIR", "scratch").env_remove("XDG_STATE_HOME").env_remove(OWN_PROGRAM);
+            command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+            let mut said = String::new();
+            let followed = follow(command.spawn().unwrap(), HANG_GUARD, |line| {
+                said.push_str(line);
+                said.push('\n');
+            });
+            let Ok(Followed { status, errors }) = followed else { panic!("the test program hit the hang guard:\n{said}") };
+            assert!(status.success() && said.contains(" 1 passed;"), "the test failed:\n{said}\n{errors}");
+            assert!(!home.join(".local/state").exists(), "the test wrote in the account's state folder, not its own");
+            assert!(std::fs::read_dir(&scratch).unwrap().next().is_none(), "the test's state folder was left behind");
+            return;
+        }
+        assert!(std::env::temp_dir().is_relative(), "the test ran in a program that wasn't set up for it");
+        if !own_program_in_own_state(TEST, |_| {}) {
+            return;
+        }
+        // (Written as an app writes what it keeps.)
+        let app = olo_xdg::state_dir().join("made-up-app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("kept"), "kept").unwrap();
+    }
 
     fn shown(tab: &str, height: f32, lowest: f32, slack: f32) -> Shown {
         Shown { tab: Some(tab.into()), height, over: 0.0, slack, lowest }

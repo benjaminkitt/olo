@@ -891,7 +891,15 @@ How Olo keeps it (do the same):
   so a window whose worker is held sleeps. A test that needs a program
   of its own (one that ends, or whose output it reads) starts it with
   `lint::own_program(test)`, or `lint::own_program_with(test, setup)`
-  for one with its own `HOME` or settings. Its hang guard is for each
+  for one with its own `HOME` or settings. A setup gives the program no
+  arguments: it always gets the test's own. A test that writes or prunes
+  what an app keeps in its state folder (receipts) starts it with
+  `lint::own_program_in_own_state(test, setup)`, which makes and marks a
+  state folder for that program (by its whole path, also under a
+  relative `TMPDIR`) and lets the test go on there only once it has
+  found that folder to be the one it made, and finds the folder with
+  `lint::own_state_dir()`, which refuses any folder it didn't make, the
+  account's own among them. Its hang guard is for each
   thing heard from the program, never for the whole run: a line, its
   output and its errors closing, its end. The test writes a line as it
   goes. A test that starts another program follows it with
@@ -3488,9 +3496,13 @@ subtitle (from the name or its tags), and Viewer's video editor bar,
 draw a name the same way.
 
 The window is on a looper of its own and holds no document. The app
-gives `ask_to_save_all(ask, app)` a messenger to its own looper
-(`Messenger::new(app.looper().handle(), …)`), which outlives every
-window the question is about. Through it the app hears
+gives `ask_to_save_all(ask, app)` a messenger to its own message
+handler (`olo_kit::app_messenger(app.looper().handle(), …)`), or to a
+window that outlives every one the question is about. Each event takes
+one place in that queue, so a Quit sent once the question has gone comes
+after its answer. (Sent on through `proxy()`, an event takes two. Such a
+Quit could come between them, be taken for one with the question still
+up, and do nothing.) Through it the app hears
 `SaveAllEvent::Save(report)` for each row in turn, then
 `SaveAllEvent::Done(answer)`, and `SaveAllEvent::Closed` once the
 window has gone: at once after most answers, after a failure report's
@@ -3550,7 +3562,12 @@ each row as a Row named by the document, its value where it goes or how
 its save went ("Not saved: There isn’t enough room on the disk for
 “Notes.txt”."). Wording the question looks up the usual folders'
 names, which reads the disk, so the app calls `ask_to_save_all` from
-the worker that settled the new names, never from a looper. The failure
+the worker that settled the new names, never from a looper. An app that
+holds something for the question only while it is up (Viewer holds
+itself running) words it first, `WordedSaveAll::new(ask)` on that
+worker, and opens it after with `.open(app)`, which reads nothing: what
+it holds is taken between the two, never while the disk is read, and an
+act given up meanwhile (`Act::asking(turn)` false) asks nothing. The failure
 report opens scrolled to its top, where what failed is listed. The
 example `crates/kit/examples/saveall.rs` shows every state (`saveall
 SCENE`; its doc comment lists them).
@@ -3620,8 +3637,9 @@ notice that a run saved new files offers Show in Tracker, which
 relaunches the app with `--show-saved=RECEIPT`. `receipt::record(app,
 new_files, written)` keeps the files the run wrote, each with the
 identity it was written with, under the app's state folder
-(`<state>/APP/saved`, a random 64-hex name, the last 200 kept, each at
-most 1 MiB), and answers the receipt's name, or None when it couldn't be
+(`<state>/APP/saved`, a random 64-hex name, the last 200 kept by the
+disk's own clock, which may run ahead of the computer's, each at most
+1 MiB), and answers the receipt's name, or None when it couldn't be
 kept (the notice then has no action). `receipt::still_there(app,
 receipt)` reads it back and answers only the files still the ones
 written: a file replaced since, or a receipt name that isn't one, shows
@@ -19989,8 +20007,8 @@ Screens' Export Video uses too).
   (`saved::reserve_slot_in`), the file moved in with no replacing,
   copied only across file systems (`EXDEV`, into a file it makes
   exclusively), and nothing removed but what it made. Its program, about to end, waits a
-  moment for its notification to have been sent (`Notifier::sync`,
-  which says if it wasn't). What its notification says is made where
+  moment for its notification to have been sent, and a click on it as
+  it showed done (`Notifier::delivered`, which says if they weren't). What its notification says is made where
   the file is saved, so the clipboard, ready, only sends it.
   `olo-screenshot --after PATH [--picture]` (asked by Screenshot of
   itself before; a recorder started before an upgrade may still) tells
@@ -21086,8 +21104,12 @@ offer).
   question whose handle reaches the act only after that is stopped as it
   arrives (`Act::asked`), so its run ends the same way. Each identity is
   kept by the turn of the question that wrote it, and dropped as that
-  question closes without a notice. Tests:
-  `save_all::tests_seam`.
+  question closes without a notice. Viewer runs on with no window only
+  for what is still to come: a question from the moment it opens (it is
+  worded first, `WordedSaveAll`, and never opens for a Log Out given up
+  meanwhile), a notice until it is sent and a click on it as it showed
+  is the hub's, and a Show in Tracker until Tracker has been asked, each
+  of the last two 5 seconds at most. Tests: `save_all::tests_seam`.
 - Everything but PDF is `olo_preview::kit::PreviewView` (olo-preview's
   `kit` feature): pictures in the kit's `ImageView` (zoom ⌘= ⌘- ⌘0 ⌘9,
   pan), formatted documents in `RichView`, sheets in `TableView`, and
@@ -30021,15 +30043,34 @@ the app's `message_handler` as `NoteEvent::Action { id, key, token }`
 `NoteEvent::Closed`.
 A program without windows (a helper app_server starts) uses
 `Notifier::with_events(app, entry, |e: NoteEvent| …)` instead; the
-callback runs on the listener thread. Tracker's "Finished copying…" (jobs
-of 10 s or more; `OLO_TRACKER_NOTIFY_AFTER_MS` in debug builds) uses it.
+callback runs on a thread of the notifier's own, one event at a time,
+in the order the service sent them. Neither sending a note nor `sync`
+waits for it to return. Only `delivered` does (below). Tracker's
+"Finished copying…" (jobs of 10 s or more; `OLO_TRACKER_NOTIFY_AFTER_MS`
+in debug builds) uses it.
 A test of code that notifies gives it `Notifier::unconnected()`, which
 shows nothing and connects to no bus, so the test never reaches the
 account's session.
 A program about to end says `notes.sync(within)` first: it returns once
 what was asked before it has been sent (its last note would otherwise
 go unsent with it), and whether all of it was since it last asked
-(false with no bus, or a service that refused it). The notifier hears
+(false with no bus, or a service that refused it). It says nothing of
+what the user did with the notes. A program that must also act on a
+click before it ends (Viewer's and StyledEdit's Show in Tracker,
+Screenshot's actions) says `notes.delivered(within)` instead, which
+waits as well, sent or not, for the app's callback to have returned
+from what was on its way to it: never from within the callback. A click
+the service sent before its answer to a note, a close or a read is
+among it: one listener reads all that comes over the connection, in the
+order sent, and hands the sender its answers, each once it has dealt
+with what came before. With the bus gone before an answer, the sender
+goes on once the listener has read all there was, and `delivered` is
+false. It is false too, once, where something may have been missed
+(more signals about no note of the app's than are kept while a note is
+on its way). With `Notifier::new` the callback posts to the app's
+looper: the event is posted by then, and the app's `message` may still
+have to run. The close of a note the program closed itself isn't waited
+for, as Olo's service answers before the card goes. The notifier hears
 a signal (an action chosen, a note closed, a token) only from the
 service's own connection, the one that answered its last note: anyone
 on the bus may send one that says a Delete was chosen on a note of

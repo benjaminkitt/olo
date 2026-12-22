@@ -23,15 +23,16 @@
 //! `.runs(key, args)`, for a program that doesn't stay (Screenshot's
 //! saved picture: Open, Copy, Delete from the history an hour on).
 
-use olo_sync::Mutex;
+use olo_sync::{Condvar, Mutex};
 use std::{
     collections::HashMap,
+    num::NonZeroU32,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use olo_protocol::{CardSize, NoteLook, NoteStyle, notifications::hint};
@@ -41,6 +42,9 @@ use zbus::blocking::Connection;
 
 const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+/// The path and interface of the calls that every notifications service
+/// takes.
+const SERVICE: (&str, &str) = (PATH, NAME);
 
 /// One of ours (stable across updates).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -296,6 +300,8 @@ enum Ask {
 pub struct Notifier {
     to: mpsc::Sender<Ask>,
     next: Arc<AtomicU64>,
+    /// How far the app has been told what the user did.
+    told: Arc<Told>,
 }
 
 impl Notifier {
@@ -307,13 +313,16 @@ impl Notifier {
 
     /// For a program without windows (a helper the window server
     /// starts): what the user does comes to `events`, on a thread of the
-    /// notifier's.
+    /// notifier's, one at a time and in the order the service sent it.
+    /// Nothing else the notifier does waits for `events` to return, but
+    /// [`Notifier::delivered`].
     pub fn with_events(app: &str, desktop_entry: &str, events: impl Fn(NoteEvent) + Send + Sync + 'static) -> Notifier {
         let (to, from) = mpsc::channel();
         let (app, entry) = (app.to_owned(), desktop_entry.to_owned());
-        let events: Events = Arc::new(events);
-        let _ = std::thread::Builder::new().name("notify".into()).spawn(move || run(from, events, app, entry));
-        Notifier { to, next: Arc::new(AtomicU64::new(1)) }
+        let delivery = Delivery::new(Arc::new(events));
+        let told = delivery.told.clone();
+        let _ = std::thread::Builder::new().name("notify".into()).spawn(move || run(from, delivery, app, entry));
+        Notifier { to, next: Arc::new(AtomicU64::new(1)), told }
     }
 
     /// One whose notifications go nowhere, and which connects to no bus:
@@ -321,14 +330,21 @@ impl Notifier {
     /// account's session.
     pub fn unconnected() -> Notifier {
         let (to, _) = mpsc::channel();
-        Notifier { to, next: Arc::new(AtomicU64::new(1)) }
+        Notifier { to, next: Arc::new(AtomicU64::new(1)), told: Arc::default() }
     }
 
     /// Show `note`, or update the one `id` names; its id.
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
-        let id = id.unwrap_or_else(|| NoteId(self.next.fetch_add(1, Ordering::Relaxed)));
+        let id = id.unwrap_or_else(|| self.new_id());
         let _ = self.to.send(Ask::Show(id, Box::new(note)));
         id
+    }
+
+    /// An id no note has had, for a note shown later with it: what the
+    /// app's own listener can be told of before the note goes, so that
+    /// whatever is done with the note finds the app ready for it.
+    pub fn new_id(&self) -> NoteId {
+        NoteId(self.next.fetch_add(1, Ordering::Relaxed))
     }
 
     pub fn close(&self, id: NoteId) {
@@ -365,10 +381,36 @@ impl Notifier {
     /// notifications service (`within` at most): a program about to end,
     /// whose last note would go with it unsent. Whether all of it was
     /// (since the last `sync`): false with no bus to send it on, or a
-    /// service that refused it.
+    /// service that refused it. It says nothing of what the user did with
+    /// the notes: [`Notifier::delivered`] does.
     pub fn sync(&self, within: Duration) -> bool {
         let (done, sent) = mpsc::channel();
         self.to.send(Ask::Sync(done)).is_ok() && sent.recv_timeout(within).unwrap_or(false)
+    }
+
+    /// [`Notifier::sync`], and then, sent or not, waits until the app's
+    /// events callback has returned from everything that was on its way
+    /// to it (`within` in all, at most). For a program about to end: a
+    /// click on its last note as it went is then the app's.
+    ///
+    /// Whether all of it was sent, and everything the service said before
+    /// its answers was handed to the callback. With the bus gone before an
+    /// answer, false: what it had said of notes that had their number is
+    /// handed over all the same, and what it said of a number not yet
+    /// given to one isn't, as nothing tells whose that was. False, once,
+    /// where some was missed: there was more than is kept while a note is
+    /// on its way, or no thread could be started to tell the app.
+    ///
+    /// With [`Notifier::new`] the callback posts each event to the app's
+    /// looper: posted when this returns, its `message` perhaps still to
+    /// run. The close of a note this program closed isn't waited for:
+    /// Olo's service answers before the card goes. Never call this from
+    /// within the events callback, which would wait for its own return.
+    pub fn delivered(&self, within: Duration) -> bool {
+        let until = Instant::now() + within;
+        let sent = self.sync(within);
+        let told = self.told.all_handed_over(until);
+        sent && told
     }
 }
 
@@ -454,12 +496,157 @@ struct Ids {
     /// the last note sent. Only its signals are its: anyone on the bus
     /// may send one that says it's an action on a note of ours.
     service: Option<String>,
+    /// While a note is on its way, the number it had (0: a new note). The
+    /// service may send its signals for the note (a click as it shows, its
+    /// close) before its answer, the note's number there, reaches the app.
+    sending: Option<u32>,
+    /// What was read while a note was on its way and is still to be told,
+    /// in the order read: the app is told once the note has its number.
+    early: Vec<Early>,
+    /// How many of `early` were about no note of ours as they were read
+    /// ([`EARLY_KEPT`] at most).
+    unknown: usize,
 }
 
+/// How far the app has been told what the user did: the events queued
+/// for its callback, and those it has returned from.
+#[derive(Default)]
+struct Told {
+    count: Mutex<Count>,
+    changed: Condvar,
+    #[cfg(test)]
+    seams: tests_seam::Seams,
+}
+
+#[derive(Default)]
+struct Count {
+    queued: u64,
+    handed_over: u64,
+    /// The callback's thread has ended (a callback that panicked ends
+    /// it): nothing more will be handed over.
+    gone: bool,
+    /// Something the service said may never reach the callback, since
+    /// that was last asked.
+    missed: bool,
+}
+
+impl Told {
+    /// Waits, until `until` at most, for the callback to have returned
+    /// from every event queued for it so far: whether it has, and nothing
+    /// was missed since this was last asked.
+    fn all_handed_over(&self, until: Instant) -> bool {
+        let mut count = self.count.lock().unwrap();
+        let missed = std::mem::take(&mut count.missed);
+        let queued = count.queued;
+        #[cfg(test)]
+        if count.handed_over < queued {
+            self.seams.step(tests_seam::Step::Telling);
+        }
+        while count.handed_over < queued {
+            let left = until.saturating_duration_since(Instant::now());
+            if count.gone || left.is_zero() {
+                return false;
+            }
+            count = self.changed.wait_timeout(count, left).unwrap().0;
+        }
+        !missed
+    }
+
+    /// Something the service said may never reach the callback.
+    fn miss(&self) {
+        self.count.lock().unwrap().missed = true;
+    }
+}
+
+/// The app's events, handed to its callback on a thread of the
+/// notifier's (started with the first), in the order they were queued:
+/// no lock is held while the app's code runs, and nothing waits for it
+/// but [`Notifier::delivered`]. One for a notifier, whatever connection
+/// its listeners read: it ends, and lets go of the callback, once the
+/// notifier and every listener have gone.
+struct Delivery {
+    events: Events,
+    told: Arc<Told>,
+    to: Mutex<Option<mpsc::Sender<NoteEvent>>>,
+}
+
+impl Delivery {
+    fn new(events: Events) -> Arc<Delivery> {
+        Arc::new(Delivery { events, told: Arc::default(), to: Mutex::new(None) })
+    }
+
+    /// Queues `event` for the app's callback. (Pushed under the ids'
+    /// lock, by the listener and the sender alike: the queue's order is
+    /// the order they were decided in.)
+    fn push(&self, event: NoteEvent) {
+        let mut to = self.to.lock().unwrap();
+        if to.is_none() {
+            let (tx, rx) = mpsc::channel::<NoteEvent>();
+            let (events, told) = (self.events.clone(), self.told.clone());
+            let spawned = std::thread::Builder::new().name("notify-deliver".into()).spawn(move || {
+                // (However it ends, a wait for it ends too.)
+                struct Gone(Arc<Told>);
+                impl Drop for Gone {
+                    fn drop(&mut self) {
+                        self.0.count.lock().unwrap().gone = true;
+                        self.0.changed.notify_all();
+                    }
+                }
+                let _gone = Gone(told.clone());
+                for event in rx {
+                    events(event);
+                    told.count.lock().unwrap().handed_over += 1;
+                    told.changed.notify_all();
+                }
+            });
+            match spawned {
+                Ok(_) => *to = Some(tx),
+                Err(e) => {
+                    tracing::warn!("notifications: no thread to tell the app what the user did: {e}");
+                    self.told.miss();
+                    return;
+                }
+            }
+        }
+        // (Counted before it can be handed over.)
+        self.told.count.lock().unwrap().queued += 1;
+        if let Some(to) = to.as_ref() {
+            let _ = to.send(event);
+        }
+    }
+}
+
+/// What is kept until a note on its way has its number.
+enum Early {
+    /// What the user did with a note of ours, read behind something kept.
+    Event(NoteEvent),
+    /// A close of the note on its way, by the number and service it had:
+    /// of the card its update replaces, or of the note.
+    Closed { service: Option<String>, server: u32 },
+    /// A signal about no note of ours yet.
+    Signal { sender: Option<String>, server: u32, signal: Signal },
+}
+
+/// What a signal of the service's says of its note `server`.
+enum Signal {
+    Token(String),
+    Action(String),
+    Replied(String),
+    Closed,
+}
+
+/// The most signals about no note of ours yet kept while a note is on
+/// its way: a service sends a few for a note, and one past this is
+/// missed. (One about a note of ours is always kept.)
+const EARLY_KEPT: usize = 64;
+
 impl Ids {
-    /// `service` answered a note just sent: if it's another than before
-    /// (the service started again), the ids of the one before are no
-    /// longer anything's.
+    /// Note `id`'s number at the service, and that service's connection (0
+    /// and None: not sent, or forgotten).
+    fn known(&self, id: NoteId) -> (u32, Option<String>) {
+        (self.server.get(&id).copied().unwrap_or(0), self.service.clone())
+    }
+
     /// Note `id` sent, and `server` the service's number for it now. A
     /// number it had before is no longer anything's here: the service
     /// gave a new one where the one before was closing.
@@ -488,6 +675,9 @@ impl Ids {
         Some(id)
     }
 
+    /// `service` answered a note just sent: if it's another than before
+    /// (the service started again), the ids of the one before are no
+    /// longer anything's.
     fn answered_by(&mut self, service: Option<String>) {
         if service != self.service {
             self.server.clear();
@@ -500,6 +690,51 @@ impl Ids {
     /// Whether a signal from `sender` is the service's.
     fn is_service(&self, sender: Option<&str>) -> bool {
         sender.is_some() && sender == self.service.as_deref()
+    }
+
+    /// The service's `signal` of its note `server`, for the app: none
+    /// where it isn't a note of ours, or says nothing to the app yet (an
+    /// activation token waits for the click it comes with).
+    fn signal(&mut self, server: u32, signal: Signal) -> Option<NoteEvent> {
+        match signal {
+            Signal::Token(token) => {
+                if self.ours.contains_key(&server) {
+                    self.tokens.insert(server, token);
+                }
+                None
+            }
+            Signal::Action(key) => Some(NoteEvent::Action { id: *self.ours.get(&server)?, key, token: self.tokens.remove(&server) }),
+            Signal::Replied(text) => Some(NoteEvent::Replied { id: *self.ours.get(&server)?, text }),
+            Signal::Closed => Some(NoteEvent::Closed { id: self.closed(server)? }),
+        }
+    }
+
+    /// Note `id`, on its way, was `sent` (the service that has it now, and
+    /// its number there), or wasn't: what was kept meanwhile, for the app,
+    /// in the order read. A signal still about no note of ours is dropped.
+    fn settled(&mut self, id: NoteId, sent: Option<&(Option<String>, u32)>) -> Vec<NoteEvent> {
+        if let Some((service, server)) = sent {
+            self.answered_by(service.clone());
+            self.sent(id, *server);
+        }
+        self.sending = None;
+        self.unknown = 0;
+        let early = std::mem::take(&mut self.early);
+        let mut closed = false;
+        let told = early.into_iter().filter_map(|early| match early {
+            Early::Event(event) => Some(event),
+            // (The card replaced went, and the note has another.)
+            Early::Closed { service, server } if sent.is_some_and(|(by, number)| (by, *number) != (&service, server)) => None,
+            // (The note itself, told once. Its number may be forgotten
+            // already, its service gone.)
+            Early::Closed { server, .. } => {
+                self.closed(server);
+                (!std::mem::replace(&mut closed, true)).then_some(NoteEvent::Closed { id })
+            }
+            Early::Signal { sender, server, signal } if self.is_service(sender.as_deref()) => self.signal(server, signal),
+            Early::Signal { .. } => None,
+        });
+        told.collect()
     }
 }
 
@@ -582,12 +817,12 @@ fn args(note: &Note, entry: &str) -> (String, Vec<String>, HashMap<&'static str,
 
 type Events = Arc<dyn Fn(NoteEvent) + Send + Sync>;
 
-fn run(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String) {
-    serve(from, proxy, app, entry, Connection::session);
+fn run(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry: String) {
+    serve(from, delivery, app, entry, Connection::session);
 }
 
 /// Tests supply a private bus connection or a connection error.
-fn serve(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String, connect: impl Fn() -> zbus::Result<Connection>) {
+fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry: String, connect: impl Fn() -> zbus::Result<Connection>) {
     let mut subscription: Option<Arc<Subscription>> = None;
     let icon = crate::apps::OUR_APPS.iter().find(|(bin, _, _)| *bin == entry).map(|(_, _, icon)| icon.to_string()).unwrap_or_default();
     // Whether something asked since the last `sync` wasn't sent.
@@ -603,13 +838,13 @@ fn serve(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String, c
             subscription = connect()
                 .inspect_err(|e| tracing::info!("no session bus for notifications: {e}"))
                 .ok()
-                .and_then(|conn| Subscription::start(conn, proxy.clone()).inspect_err(|e| tracing::warn!("could not listen for notification actions: {e}")).ok());
+                .and_then(|conn| Subscription::start(conn, delivery.clone()).inspect_err(|e| tracing::warn!("could not listen for notification actions: {e}")).ok());
         }
         let Some(s) = &subscription else {
             unsent = true;
             continue;
         };
-        let (c, ids) = (&s.conn, &s.ids);
+        let ids = &s.ids;
         let r = match ask {
             Ask::Sync(_) => Ok(()),
             Ask::Show(id, note) => {
@@ -617,14 +852,23 @@ fn serve(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String, c
                 // own connection: one started again since knows nothing of
                 // its number (another app's note may have it now). Gone, the
                 // note is sent anew, to whichever service there is.
-                let (replaces, service) = known(ids, id);
+                // (Its number read and the note on its way at once: a close
+                // of that number between the two would be told as the
+                // note's, with its update about to show.)
+                let (replaces, service) = {
+                    let mut ids = ids.lock().unwrap();
+                    let known = ids.known(id);
+                    ids.sending = Some(known.0);
+                    known
+                };
+                #[cfg(test)]
+                s.delivery.told.seams.at(&tests_seam::Point::Chosen);
                 let (body, actions, hints, timeout) = args(&note, &entry);
                 let note_icon = note.icon.clone().unwrap_or_else(|| icon.clone());
                 let notify = |to: &str, replaces: u32| {
-                    c.call_method(Some(to), PATH, Some(NAME), "Notify", &(app.as_str(), replaces, note_icon.as_str(), note.summary.as_str(), body.as_str(), actions.clone(), hints.clone(), timeout))
-                        .and_then(|r| Ok((r.header().sender().map(|s| s.to_string()), r.body().deserialize::<u32>()?)))
+                    s.ask(to, SERVICE, "Notify", &(app.as_str(), replaces, note_icon.as_str(), note.summary.as_str(), body.as_str(), actions.clone(), hints.clone(), timeout))
                 };
-                let sent = match &service {
+                let answer = match &service {
                     Some(to) if replaces != 0 => match notify(to, replaces) {
                         Err(e) if no_such_peer(&e) => {
                             ids.lock().unwrap().answered_by(None);
@@ -634,25 +878,33 @@ fn serve(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String, c
                     },
                     _ => notify(NAME, 0),
                 };
-                sent.map(|(service, server)| {
-                    let mut ids = ids.lock().unwrap();
-                    ids.answered_by(service);
-                    ids.sent(id, server);
-                })
+                #[cfg(test)]
+                s.delivery.told.seams.at(&tests_seam::Point::Answered);
+                let sent = answer.and_then(|r| Ok((r.header().sender().map(|s| s.to_string()), r.body().deserialize::<u32>()?)));
+                // (Its number known, or nothing sent: what was kept
+                // meanwhile reaches the app before any read after.)
+                let mut ids = ids.lock().unwrap();
+                for event in ids.settled(id, sent.as_ref().ok()) {
+                    s.delivery.push(event);
+                }
+                drop(ids);
+                sent.map(|_| ())
             }
             // (The map let go before the call: the signals' thread uses it.
             // To the service that has the note: another's numbers aren't
             // this note's; gone, there's nothing to close.)
             Ask::Close(id) => match known(ids, id) {
-                (server, Some(to)) if server != 0 => forget_if_gone(ids, c.call_method(Some(to.as_str()), PATH, Some(NAME), "CloseNotification", &(server,)).map(|_| ())),
+                (server, Some(to)) if server != 0 => forget_if_gone(ids, s.ask(&to, SERVICE, "CloseNotification", &(server,)).map(|_| ())),
                 _ => Ok(()),
             },
             Ask::Seen(id) => match known(ids, id) {
                 (server, Some(to)) if server != 0 => {
                     // (Read first: closed, it's no longer open at its app,
-                    // but stays in the history, and must be read there.)
-                    let _ = c.call_method(Some(to.as_str()), olo_protocol::notifications::CONTROL_PATH, Some(olo_protocol::notifications::CONTROL), "SetRead", &(server, true));
-                    forget_if_gone(ids, c.call_method(Some(to.as_str()), PATH, Some(NAME), "CloseNotification", &(server,)).map(|_| ()))
+                    // but stays in the history, and must be read there.
+                    // Closed all the same by a service that isn't Olo's,
+                    // which refuses the first.)
+                    let _ = s.ask(&to, (olo_protocol::notifications::CONTROL_PATH, olo_protocol::notifications::CONTROL), "SetRead", &(server, true));
+                    forget_if_gone(ids, s.ask(&to, SERVICE, "CloseNotification", &(server,)).map(|_| ()))
                 }
                 _ => Ok(()),
             },
@@ -665,18 +917,14 @@ fn serve(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String, c
                     props.insert(olo_protocol::notifications::WAITS_PROPERTY, Value::from(serde_json::to_string(&w).unwrap_or_default()));
                 }
                 let uri = format!("application://{entry}.desktop");
-                c.emit_signal(None::<&str>, "/com/canonical/unity/launcherentry/olo", "com.canonical.Unity.LauncherEntry", "Update", &(uri.as_str(), props))
+                s.emit("/com/canonical/unity/launcherentry/olo", "com.canonical.Unity.LauncherEntry", "Update", &(uri.as_str(), props))
             }
         };
         if let Err(e) = r {
+            // (A refusal leaves the bus and subscription usable. One that
+            // went is stopped, and the next request gets fresh ids too.)
             unsent = true;
-            // A service error leaves the bus and subscription usable.
-            // On transport loss, the next request gets fresh IDs too.
-            if lost(&e) {
-                s.stop(Some(&e));
-            } else {
-                tracing::info!("notifications: {e}");
-            }
+            tracing::info!("notifications: {e}");
         }
     }
     if let Some(s) = subscription {
@@ -684,18 +932,9 @@ fn serve(from: mpsc::Receiver<Ask>, proxy: Events, app: String, entry: String, c
     }
 }
 
-/// Whether `error` says the connection itself is gone (the bus went, the
-/// socket broke), as against an answer that came over it (no such
-/// service, a call refused): only the first wants another connection.
-fn lost(error: &zbus::Error) -> bool {
-    matches!(error, zbus::Error::InputOutput(_))
-}
-
-/// Note `id`'s number at the service, and that service's connection (0
-/// and None: not sent, or forgotten).
+/// [`Ids::known`], the lock let go.
 fn known(ids: &Mutex<Ids>, id: NoteId) -> (u32, Option<String>) {
-    let ids = ids.lock().unwrap();
-    (ids.server.get(&id).copied().unwrap_or(0), ids.service.clone())
+    ids.lock().unwrap().known(id)
 }
 
 /// Whether `error` says the connection a call was addressed to isn't on
@@ -727,35 +966,139 @@ fn forget_if_gone(ids: &Mutex<Ids>, r: zbus::Result<()>) -> zbus::Result<()> {
 struct Subscription {
     conn: Connection,
     ids: Mutex<Ids>,
+    /// Where the app's events go.
+    delivery: Arc<Delivery>,
+    /// What the listener has for the sender.
+    read: Mutex<Read>,
+    read_more: Condvar,
     stopped: AtomicBool,
 }
 
+/// What a listener hands its sender. It reads all that comes over the
+/// connection, in the order sent, the answers to the sender's calls among
+/// it, so whoever has an answer from it knows that it has dealt with every
+/// signal the service sent before.
+#[derive(Default)]
+struct Read {
+    /// The call the sender waits on, by its serial number.
+    asked: Option<NonZeroU32>,
+    /// That call's answer, given or refused.
+    answer: Option<zbus::Message>,
+    /// The listener has read all it will.
+    ended: bool,
+}
+
 impl Subscription {
-    fn start(conn: Connection, proxy: Events) -> zbus::Result<Arc<Self>> {
+    fn start(conn: Connection, delivery: Arc<Delivery>) -> zbus::Result<Arc<Self>> {
         let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(NAME)?.path(PATH)?.build();
         zbus::blocking::fdo::DBusProxy::new(&conn)?.add_match_rule(rule.clone())?;
         let messages = zbus::blocking::MessageIterator::from(&conn);
-        let subscription = Arc::new(Self { conn, ids: Mutex::default(), stopped: AtomicBool::new(false) });
+        let subscription = Arc::new(Self { conn, ids: Mutex::default(), delivery, read: Mutex::default(), read_more: Condvar::new(), stopped: AtomicBool::new(false) });
         let reader = subscription.clone();
         std::thread::Builder::new().name("notify-events".into()).spawn(move || {
+            // (However it ends, its connection is done with, and a wait
+            // for it ends too.)
+            struct Ended(Arc<Subscription>);
+            impl Drop for Ended {
+                fn drop(&mut self) {
+                    self.0.stop(None);
+                    self.0.read.lock().unwrap().ended = true;
+                    self.0.read_more.notify_all();
+                }
+            }
+            let ended = Ended(reader);
+            let reader = &ended.0;
             for message in messages {
                 let msg = match message {
                     Ok(msg) => msg,
+                    // (Behind all that was read before the connection went.)
                     Err(e) => {
                         reader.stop(Some(&e));
-                        return;
+                        break;
                     }
                 };
+                #[cfg(test)]
+                if let Some(sender) = msg.header().sender() {
+                    reader.delivery.told.seams.at(&tests_seam::Point::Message(sender.to_string()));
+                }
                 // Direct messages and method replies also reach this
                 // iterator. Apply the same filter before checking the sender.
-                if rule.matches(&msg).unwrap_or(false)
-                    && let Some(event) = reader.event(&msg)
-                {
-                    proxy(event);
+                if rule.matches(&msg).unwrap_or(false) {
+                    reader.event(&msg);
                 }
+                reader.answered(msg);
             }
         })?;
         Ok(subscription)
+    }
+
+    /// The listener has dealt with `msg`: the sender's, if it is the
+    /// answer that the sender waits for.
+    fn answered(&self, msg: zbus::Message) {
+        use zbus::message::Type;
+        if !matches!(msg.message_type(), Type::MethodReturn | Type::Error) {
+            return;
+        }
+        let mut read = self.read.lock().unwrap();
+        if read.asked.is_some() && msg.header().reply_serial() == read.asked {
+            read.asked = None;
+            read.answer = Some(msg);
+            self.read_more.notify_all();
+        }
+    }
+
+    /// Calls `method` of the service, `at` its path and interface, and
+    /// waits for the answer from the listener: every signal the service
+    /// sent before it is then on its way to the app, or kept. The same of
+    /// all that was read where the connection went before an answer.
+    fn ask(&self, service: &str, at: (&str, &str), method: &str, args: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> zbus::Result<zbus::Message> {
+        let call = self.signed(zbus::Message::method_call(at.0, method)?.destination(service)?.interface(at.1)?)?.build(args)?;
+        // (Waited on before it goes: the listener may have its answer
+        // before `send` returns.)
+        self.read.lock().unwrap().asked = Some(call.primary_header().serial_num());
+        self.send(&call)?;
+        let answer = self.listened(|read| match read.answer.take() {
+            Some(answer) => Some(Ok(answer)),
+            None => read.ended.then(|| Err(zbus::Error::Failure(format!("the bus went before an answer to {method}")))),
+        })?;
+        if answer.message_type() == zbus::message::Type::Error { Err(answer.into()) } else { Ok(answer) }
+    }
+
+    /// Sends a signal of this program's, to whoever listens.
+    fn emit(&self, path: &str, interface: &str, signal: &str, args: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> zbus::Result<()> {
+        self.send(&self.signed(zbus::Message::signal(path, interface, signal)?)?.build(args)?)
+    }
+
+    /// `message`, with this connection's name on the bus as its sender.
+    fn signed<'a>(&'a self, message: zbus::message::Builder<'a>) -> zbus::Result<zbus::message::Builder<'a>> {
+        match self.conn.unique_name() {
+            Some(name) => message.sender(name),
+            None => Ok(message),
+        }
+    }
+
+    /// Sends `message`. A connection it can't be sent on is done with:
+    /// stopped, and the listener has read all that came over it before.
+    fn send(&self, message: &zbus::Message) -> zbus::Result<()> {
+        self.conn.send(message).inspect_err(|e| {
+            self.stop(Some(e));
+            self.listened(|read| read.ended.then(|| read.asked = None));
+        })
+    }
+
+    /// Waits until the listener has what `found` looks for. Whatever that
+    /// is, it has it once it has ended: it waits on nothing but the bus
+    /// and a few short locks, and [`stop`](Self::stop) ends it.
+    fn listened<T>(&self, found: impl Fn(&mut Read) -> Option<T>) -> T {
+        let mut read = self.read.lock().unwrap();
+        loop {
+            if let Some(found) = found(&mut read) {
+                return found;
+            }
+            #[cfg(test)]
+            self.delivery.told.seams.step(tests_seam::Step::Waiting);
+            read = self.read_more.wait(read).unwrap();
+        }
     }
 
     // Either the last notifier went away or the socket failed. Closing
@@ -773,35 +1116,51 @@ impl Subscription {
         }
     }
 
-    // Release the map before calling the app. The sender needs it too.
-    fn event(&self, msg: &zbus::Message) -> Option<NoteEvent> {
+    /// The service's signal `msg`: queued for the app if it is about a
+    /// note of ours, or kept while a note is on its way.
+    ///
+    /// What the user did with a note of ours is that note's as it is read:
+    /// the number may be nobody's once the note on its way is answered. It
+    /// goes behind what is kept, and straight to the app where nothing is,
+    /// however long the service takes to answer. Only a close of the very
+    /// note on its way waits for the answer, which says whether it was of
+    /// the note's update or of the number it had before.
+    fn event(&self, msg: &zbus::Message) {
         let header = msg.header();
-        let mut ids = self.ids.lock().unwrap();
-        if !ids.is_service(header.sender().map(|s| s.as_str())) {
-            return None;
-        }
-        match header.member()?.as_str() {
-            "ActivationToken" => {
-                let (server, token) = msg.body().deserialize::<(u32, String)>().ok()?;
-                if ids.ours.contains_key(&server) {
-                    ids.tokens.insert(server, token);
-                }
-                None
-            }
-            "ActionInvoked" => {
-                let (server, key) = msg.body().deserialize::<(u32, String)>().ok()?;
-                Some(NoteEvent::Action { id: *ids.ours.get(&server)?, key, token: ids.tokens.remove(&server) })
-            }
-            "NotificationReplied" => {
-                let (server, text) = msg.body().deserialize::<(u32, String)>().ok()?;
-                Some(NoteEvent::Replied { id: *ids.ours.get(&server)?, text })
-            }
-            "NotificationClosed" => {
-                let (server, _) = msg.body().deserialize::<(u32, u32)>().ok()?;
-                Some(NoteEvent::Closed { id: ids.closed(server)? })
-            }
+        let Some(member) = header.member() else { return };
+        let read = match member.as_str() {
+            "ActivationToken" => msg.body().deserialize::<(u32, String)>().ok().map(|(server, token)| (server, Signal::Token(token))),
+            "ActionInvoked" => msg.body().deserialize::<(u32, String)>().ok().map(|(server, key)| (server, Signal::Action(key))),
+            "NotificationReplied" => msg.body().deserialize::<(u32, String)>().ok().map(|(server, text)| (server, Signal::Replied(text))),
+            "NotificationClosed" => msg.body().deserialize::<(u32, u32)>().ok().map(|(server, _)| (server, Signal::Closed)),
             _ => None,
+        };
+        let Some((server, signal)) = read else { return };
+        let sender = header.sender().map(|s| s.as_str());
+        let mut ids = self.ids.lock().unwrap();
+        if ids.is_service(sender) && ids.ours.contains_key(&server) {
+            if matches!(signal, Signal::Closed) && ids.sending == Some(server) {
+                let service = ids.service.clone();
+                ids.early.push(Early::Closed { service, server });
+            } else if let Some(event) = ids.signal(server, signal) {
+                if ids.early.is_empty() {
+                    self.delivery.push(event);
+                } else {
+                    ids.early.push(Early::Event(event));
+                }
+            }
+            return;
         }
+        // (About no note of ours, with none on its way that it may be.)
+        if ids.sending.is_none() {
+            return;
+        }
+        if ids.unknown == EARLY_KEPT {
+            self.delivery.told.miss();
+            return;
+        }
+        ids.unknown += 1;
+        ids.early.push(Early::Signal { sender: sender.map(str::to_owned), server, signal });
     }
 }
 
@@ -827,16 +1186,10 @@ mod tests {
         assert!(ids.server.is_empty() && ids.ours.is_empty());
     }
 
-    /// Only a broken connection wants another: an answer from the bus
-    /// (nobody has that name, the call refused) came over a working one.
+    /// The service that had a note gone from the bus (started again): its numbers are forgotten, and the
+    /// note is sent anew to whichever service there is, never by a number another note may have now.
     #[test]
-    fn an_answer_from_the_bus_is_not_a_lost_connection() {
-        assert!(lost(&zbus::Error::InputOutput(Arc::new(std::io::Error::from(std::io::ErrorKind::BrokenPipe)))));
-        assert!(!lost(&zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown("org.freedesktop.Notifications".into())))));
-        assert!(!lost(&zbus::Error::Failure("refused".into())));
-        assert!(!lost(&zbus::Error::InvalidReply));
-        // The service that had a note gone from the bus (started again): its numbers are forgotten, and the
-        // note is sent anew to whichever service there is, never by a number another note may have now.
+    fn a_service_gone_from_the_bus_has_its_numbers_forgotten() {
         assert!(no_such_peer(&zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown(":1.42".into())))));
         assert!(no_such_peer(&zbus::Error::FDO(Box::new(zbus::fdo::Error::NameHasNoOwner(":1.42".into())))));
         assert!(!no_such_peer(&zbus::Error::Failure("refused".into())));
@@ -933,14 +1286,14 @@ mod tests {
     #[test]
     fn sync_is_answered_in_its_turn() {
         let (to, from) = mpsc::channel();
-        let events: Events = Arc::new(|_| {});
-        let thread = std::thread::spawn(move || run(from, events, "Screenshot".into(), "olo-screenshot".into()));
-        let notes = Notifier { to, next: Arc::new(AtomicU64::new(1)) };
+        let delivery = Delivery::new(Arc::new(|_| {}));
+        let thread = std::thread::spawn(move || run(from, delivery, "Screenshot".into(), "olo-screenshot".into()));
+        let notes = Notifier { to, next: Arc::new(AtomicU64::new(1)), told: Arc::default() };
         assert!(notes.sync(Duration::from_secs(5)), "sync said nothing");
         assert!(notes.sync(Duration::from_secs(5)));
         let (to, from) = mpsc::channel::<Ask>();
         drop(from);
-        assert!(!Notifier { to, next: Arc::new(AtomicU64::new(1)) }.sync(Duration::from_secs(5)));
+        assert!(!Notifier { to, next: Arc::new(AtomicU64::new(1)), told: Arc::default() }.sync(Duration::from_secs(5)));
         drop(notes);
         thread.join().unwrap();
     }
@@ -950,9 +1303,9 @@ mod tests {
     #[test]
     fn sync_says_a_note_went_unsent() {
         let (to, from) = mpsc::channel();
-        let events: Events = Arc::new(|_| {});
-        let thread = std::thread::spawn(move || serve(from, events, "Screenshot".into(), "olo-screenshot".into(), || Err(zbus::Error::Failure("no bus".into()))));
-        let notes = Notifier { to, next: Arc::new(AtomicU64::new(1)) };
+        let delivery = Delivery::new(Arc::new(|_| {}));
+        let thread = std::thread::spawn(move || serve(from, delivery, "Screenshot".into(), "olo-screenshot".into(), || Err(zbus::Error::Failure("no bus".into()))));
+        let notes = Notifier { to, next: Arc::new(AtomicU64::new(1)), told: Arc::default() };
         notes.show(None, Note::new("screenshot1.png"));
         assert!(!notes.sync(Duration::from_secs(5)), "an unsent note was said sent");
         assert!(notes.sync(Duration::from_secs(5)), "nothing asked since");
@@ -963,3 +1316,96 @@ mod tests {
 
 #[cfg(test)]
 mod bus;
+
+/// What a test sees of the listener and the sender, and holds.
+#[cfg(test)]
+mod tests_seam {
+    use std::sync::{Mutex, mpsc};
+
+    /// Ends a hold a test never let go of.
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
+    /// Where a test can hold one of a notifier's threads.
+    #[derive(PartialEq)]
+    pub enum Point {
+        /// The listener, at the next message from the sender named, with
+        /// every message before it handled.
+        Message(String),
+        /// The sender, with the number of the note it is about to update
+        /// read, before the update is sent.
+        Chosen,
+        /// The sender, with the service's answer to a note read by the
+        /// listener too, before the note has its number.
+        Answered,
+    }
+
+    /// A thread held at a [`Point`]: `reached` hears that it is there, and
+    /// it goes on once `go` is told, or dropped.
+    pub struct Held {
+        pub reached: mpsc::Receiver<()>,
+        pub go: mpsc::Sender<()>,
+    }
+
+    /// What a test hears of a program waiting for its notes, in the order
+    /// it happened.
+    #[derive(Debug, PartialEq)]
+    pub enum Step {
+        /// The sender waits for its listener: for an answer, or to have
+        /// read all there was once the bus went.
+        Waiting,
+        /// The program waits for its callback to have returned.
+        Telling,
+        /// The program's wait ended, and what it was told.
+        Delivered(bool),
+    }
+
+    /// The other end of a [`Held`]: the thread that comes to `point` says
+    /// so to `there`, and waits for `told`.
+    struct Hold {
+        point: Point,
+        there: mpsc::Sender<()>,
+        told: mpsc::Receiver<()>,
+    }
+
+    /// One notifier's holds, and who hears its steps.
+    #[derive(Default)]
+    pub struct Seams {
+        holds: Mutex<Vec<Hold>>,
+        steps: Mutex<Option<mpsc::Sender<Step>>>,
+    }
+
+    impl Seams {
+        /// The next thread to come to `point` held there.
+        pub fn hold(&self, point: Point) -> Held {
+            let (there, reached) = mpsc::channel();
+            let (go, told) = mpsc::channel();
+            self.holds.lock().unwrap().push(Hold { point, there, told });
+            Held { reached, go }
+        }
+
+        /// A thread is at `point`.
+        pub fn at(&self, point: &Point) {
+            let held = {
+                let mut holds = self.holds.lock().unwrap();
+                holds.iter().position(|held| held.point == *point).map(|n| holds.remove(n))
+            };
+            if let Some(held) = held {
+                let _ = held.there.send(());
+                let _ = held.told.recv_timeout(HANG_GUARD);
+            }
+        }
+
+        /// The steps from here on, and a way to add the test's own.
+        pub fn steps(&self) -> (mpsc::Sender<Step>, mpsc::Receiver<Step>) {
+            let (to, steps) = mpsc::channel();
+            *self.steps.lock().unwrap() = Some(to.clone());
+            (to, steps)
+        }
+
+        pub fn step(&self, step: Step) {
+            if let Some(to) = self.steps.lock().unwrap().as_ref() {
+                let _ = to.send(step);
+            }
+        }
+    }
+}

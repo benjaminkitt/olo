@@ -134,8 +134,9 @@ pub enum Do<T, R, P> {
     /// Two or more to ask about, in the app's order. The app settles each
     /// row's name (on a worker, where that reads the disk), gives the act
     /// its plans ([`Act::planned`]), opens the question with a messenger
-    /// that brings its events to [`Act::event`], and hands it over
-    /// ([`Act::asked`]).
+    /// that brings its events to [`Act::event`], each in one step
+    /// ([`crate::app_messenger`]: a Quit sent once the question has gone
+    /// then comes after its answer), and hands it over ([`Act::asked`]).
     Ask { turn: Turn, leaving: Leaving, rows: Vec<(u64, R)> },
     /// Every document of the act has closed: quit (`None`, for Quit), or
     /// close the act's other windows.
@@ -837,6 +838,13 @@ impl<T: Clone + PartialEq, R: Clone, P: Clone> Act<T, R, P> {
         {
             on.stage = Stage::Asked { plans, question: None };
         }
+    }
+
+    /// Whether the act of `turn` is on and its question, worded on a
+    /// worker, is still to open: asked before it opens, so that one
+    /// given up while it was worded never does.
+    pub fn asking(&self, turn: Turn) -> bool {
+        self.on.as_ref().is_some_and(|on| on.turn() == turn && matches!(on.stage, Stage::Asked { question: None, .. }))
     }
 
     /// The question is open. For an act that is over, it is halted as

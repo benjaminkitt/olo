@@ -76,6 +76,12 @@ impl Composer {
             field.insert(text, cx);
         });
     }
+
+    /// Its "save changes?", while it's up.
+    #[cfg(test)]
+    pub(crate) fn question_up(&self, cx: &Cx<Self>) -> Option<WindowHandle<Alert>> {
+        self.question.map(|question| question.handle(cx))
+    }
 }
 
 /// A test's hook for this worker, if one is set.
@@ -275,8 +281,8 @@ pub enum Said {
     /// and on the server (its copy there, and the old copies elsewhere
     /// still to let go of) or not (why).
     Saved(u64, u64, Result<Result<Uploaded, String>, Arc<std::io::Error>>),
-    /// The answer to "save changes?".
-    Closing(Option<Unsaved>),
+    /// The answer to "save changes?", asked at the revision given.
+    Closing(Option<Unsaved>, u64),
     /// What Save All's act asks.
     Act(Carried<ToComposer>),
     /// The answer to Save All's question about this one composer, asked
@@ -688,9 +694,9 @@ impl Composer {
                 question.with(cx, |cx| cx.activate_window());
                 return;
             }
-            let (name, send) = (self.name(cx), cx.messenger());
+            let (name, send, asked) = (self.name(cx), cx.messenger(), self.revision);
             self.question = olo_kit::widgets::ask_to_save(cx, "Mail", &name, Leaving::Closing, move |answer, _| {
-                send.send(Said::Closing(*answer));
+                send.send(Said::Closing(*answer, asked));
             });
             return;
         }
@@ -1158,13 +1164,16 @@ impl View for Composer {
                     }
                 }
             }
-            Said::Closing(answer) => {
+            Said::Closing(answer, asked) => {
                 self.question = None;
                 match answer {
                     Some(Unsaved::Save) => {
                         self.close_after = true;
                         self.save_draft(cx);
                     }
+                    // (Changed since it was asked, an attachment read
+                    // meanwhile: asked again, about the message as it is.)
+                    Some(Unsaved::DontSave) if asked != self.revision => self.close(cx),
                     Some(Unsaved::DontSave) => {
                         self.kept = self.revision;
                         self.closed(cx);

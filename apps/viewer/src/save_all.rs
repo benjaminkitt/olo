@@ -23,12 +23,12 @@ use std::{
 };
 
 use olo_kit::{
-    Cx, Messenger, WindowHandle, WindowId,
+    Cx, WindowHandle, WindowId,
     files::Identity,
     notify::{NoteEvent, NoteId, Notifier},
     save_all::{Count, Do, OneWord, ToWindow, Turn, receipt},
     save_folder,
-    widgets::{Goes, Kind, Leaving, Reason, Report, SaveAll, SaveAllEvent, SaveAllQuestion, Unsaved, UnsavedDoc, ask_to_save, ask_to_save_all},
+    widgets::{Goes, Kind, Leaving, Reason, Report, SaveAll, SaveAllEvent, SaveAllQuestion, Unsaved, UnsavedDoc, WordedSaveAll, ask_to_save},
 };
 use olo_preview::edit::{self, Op, Put, SaveWhy};
 
@@ -41,8 +41,16 @@ const ENTRY: &str = "olo-viewer";
 /// Its folder in the state folder, where its receipts are kept.
 const STATE: &str = "viewer";
 
-/// How long Viewer runs on for a notification on its way.
+/// How long Viewer runs on for a notification on its way, and for a
+/// Show in Tracker that Tracker hasn't answered, at most: a receipt
+/// folder or Tracker that stopped answering never holds it open for
+/// longer.
+#[cfg(not(test))]
 const NOTICE_WITHIN: Duration = Duration::from_secs(5);
+/// (A test holds the notice for as long as it needs, up to its hang
+/// guard.)
+#[cfg(test)]
+const NOTICE_WITHIN: Duration = Duration::from_secs(75);
 
 /// What a window is at, as the act compares it: the file it shows, the
 /// saves made of it, and its edits.
@@ -97,6 +105,7 @@ pub(crate) struct Plan {
 
 /// What a row's save made, worded on the worker that made it: where it
 /// went, as it was written.
+#[derive(Clone)]
 pub(crate) enum RowEnd {
     Saved(PathBuf, Option<Identity>),
     Failed(String),
@@ -107,10 +116,12 @@ pub(crate) enum RowEnd {
 pub(crate) enum ActHere {
     /// The act's question about this one window is up.
     Asking(Turn),
-    /// Its row being saved, for the question of `turn`; a video's by the
-    /// editor `export` names, which ends the row even once that editor
-    /// has gone.
-    Saving { turn: Turn, report: Report, plan: Plan, export: Option<u64> },
+    /// Its row being saved, for the question of `turn`.
+    Saving { turn: Turn, report: Report, plan: Plan },
+    /// Its row being exported by the video editor it names. The export's
+    /// worker has the row's report and ends it, even once that editor or
+    /// this window has gone.
+    Exporting(u64),
     /// Asked to close once the export of the editor it names ends, if
     /// nothing newer is unsaved.
     CloseAfter(Turn, u64),
@@ -125,14 +136,23 @@ pub(crate) enum ActWord {
     Kept(Turn, u64, bool),
     Plans(Turn, BTreeMap<u64, Plan>),
     Asked(Turn, WindowHandle<SaveAllQuestion>),
-    Question(Turn, SaveAllEvent),
+    /// What the question said. Its last word (done, or closed) comes with
+    /// the hold that keeps Viewer running while the question is up: the
+    /// question can outlive every document window (a video's export goes
+    /// on after its window), and its last word comes to the hub by way of
+    /// the app's looper, so the question's own window closing would
+    /// otherwise end Viewer before the run's new files were noticed.
+    Question(Turn, SaveAllEvent, Option<olo_kit::ExpectedWindow>),
+    /// The question for `.0` is worded and about to open: the hub sends
+    /// back the hold that keeps Viewer running while it is up, if the act
+    /// still waits for it, and drops the sender otherwise.
+    Opening(Turn, mpsc::Sender<olo_kit::ExpectedWindow>),
     /// A new file a row of the question for `.0` made, as it was
     /// written: what that run's notice may reveal.
     Wrote(Turn, PathBuf, Identity),
     /// The export a window was counted making has ended: whether it went
     /// through (a failed or cancelled one did not).
     Finished(u64, bool),
-    #[cfg_attr(test, allow(dead_code))]
     Note(NoteEvent),
     Noted(NoteId, String),
     /// Log Out, Restart or Shut Down asks, or its act stopped.
@@ -156,7 +176,7 @@ pub(crate) struct HubAct {
     pub(crate) written: Vec<(Turn, PathBuf, Identity)>,
     notes: Option<Notifier>,
     /// The notices shown while Viewer runs, with their receipts.
-    noted: Vec<(NoteId, String)>,
+    pub(crate) noted: Vec<(NoteId, String)>,
 }
 
 impl Hub {
@@ -219,12 +239,23 @@ impl Hub {
             ActWord::Finished(id, ok) => act.finished(id, ok),
             ActWord::Plans(turn, plans) => return act.planned(turn, plans),
             ActWord::Asked(turn, question) => return act.asked(turn, question),
-            ActWord::Question(turn, event) => {
+            ActWord::Opening(turn, hold) => {
+                if act.asking(turn) {
+                    let _ = hold.send(olo_kit::expect_window());
+                }
+                return;
+            }
+            ActWord::Question(turn, event, hold) => {
                 // (Its last word: what its run wrote and didn't say goes.)
                 if matches!(event, SaveAllEvent::Closed) {
                     self.save_all.written.retain(|(t, ..)| *t != turn);
                 }
-                act.event(turn, event)
+                // (Ended: Viewer runs on for its notice, if it has one,
+                // and for any window still open, once the question's hold
+                // goes.)
+                let said = act.event(turn, event);
+                self.carry_out(said);
+                return drop(hold);
             }
             // (A name the same run writes again is the file there now: a
             // row writes only at a name nothing holds, so the one before
@@ -309,6 +340,8 @@ impl Hub {
         std::thread::spawn(move || {
             let _ = ended.recv_timeout(NOTICE_WITHIN);
             drop(hold);
+            #[cfg(test)]
+            tests_seam::let_go();
         });
         std::thread::spawn(move || {
             // (No Show in Tracker when Tracker can be sent nothing of them.)
@@ -318,13 +351,20 @@ impl Hub {
                 let arg = format!("{}{receipt}", olo_protocol::notifications::SHOW_SAVED);
                 note = note.action("default", "Show in Tracker").shows([arg.clone()]).action("show", "Show in Tracker").runs("show", [arg]);
             }
-            let id = notes.show(None, note.clone());
+            // (The hub has the receipt before the notice goes: a click on
+            // the notice, or its close, comes after it.)
+            let id = notes.new_id();
             if let Some(receipt) = &receipt {
                 to_hub(ToHub::Act(ActWord::Noted(id, receipt.clone())));
             }
+            notes.show(Some(id), note.clone());
+            #[cfg(test)]
+            tests_seam::shown(id);
             #[cfg(test)]
             tests_seam::noted(note, receipt);
-            let _ = notes.sync(NOTICE_WITHIN);
+            // (A click on the notice as it showed is the hub's before
+            // Viewer may end.)
+            let _ = notes.delivered(NOTICE_WITHIN);
             drop(done);
         });
     }
@@ -335,8 +375,7 @@ impl Hub {
         match event {
             NoteEvent::Action { id, key, .. } if key == "default" || key == "show" => {
                 if let Some((_, receipt)) = self.save_all.noted.iter().find(|(n, _)| *n == id) {
-                    let receipt = receipt.clone();
-                    std::thread::spawn(move || show_saved(&receipt));
+                    show_saved_held(receipt.clone(), olo_kit::expect_window());
                 }
             }
             NoteEvent::Closed { id } => self.save_all.noted.retain(|(n, _)| *n != id),
@@ -355,17 +394,29 @@ impl Hub {
         // ends once it has gone, as one with no window does.)
         let hold = olo_kit::expect_window();
         match olo_protocol::notifications::saved_receipt(args) {
-            Some(receipt) => {
-                let receipt = receipt.to_owned();
-                std::thread::spawn(move || {
-                    show_saved(&receipt);
-                    drop(hold);
-                });
-            }
+            Some(receipt) => show_saved_held(receipt.to_owned(), hold),
             None => drop(hold),
         }
         true
     }
+}
+
+/// Reveals what `receipt` names, on a worker, with Viewer held running by
+/// `hold` until Tracker has been asked, `NOTICE_WITHIN` at most: a notice
+/// clicked as the last window goes, or a Viewer started for this alone,
+/// ends after, and never runs on for a Tracker that doesn't answer.
+fn show_saved_held(receipt: String, hold: olo_kit::ExpectedWindow) {
+    let (done, ended) = mpsc::channel::<()>();
+    #[cfg(test)]
+    tests_seam::timed(done.clone());
+    std::thread::spawn(move || {
+        let _ = ended.recv_timeout(NOTICE_WITHIN);
+        drop(hold);
+    });
+    std::thread::spawn(move || {
+        show_saved(&receipt);
+        let _ = done.send(());
+    });
 }
 
 /// Reveals what `receipt` still shows in Tracker, with one request, or
@@ -386,6 +437,8 @@ fn show_saved(receipt: &str) {
 /// new file's name free on the disk and given to no other row, then the
 /// question opened.
 fn settle(turn: Turn, leaving: Leaving, rows: Vec<(u64, Row)>, looper: Option<olo_kit::LooperHandle>) {
+    #[cfg(test)]
+    let _settled = tests_seam::Settled;
     // Every row's own file is promised first: no copy takes a name a row
     // saves in place.
     let mut promised: Vec<PathBuf> = rows.iter().map(|(_, r)| r.path.clone()).collect();
@@ -420,14 +473,48 @@ fn settle(turn: Turn, leaving: Leaving, rows: Vec<(u64, Row)>, looper: Option<ol
     let note = note(&rows);
     // (The plans reach the hub before the question can ask for a row.)
     to_hub(ToHub::Act(ActWord::Plans(turn, plans)));
-    let Some(looper) = looper else { return to_hub(ToHub::Act(ActWord::Question(turn, SaveAllEvent::Done(olo_kit::widgets::SaveAllAnswer::Cancelled)))) };
-    let app = Messenger::new(looper, move |_, event| to_hub(ToHub::Act(ActWord::Question(turn, event))));
-    let question = ask_to_save_all(SaveAll { app: "Viewer", leaving, kind: Kind::Files, docs, folder: None, note }, app);
+    let Some(looper) = looper else { return to_hub(ToHub::Act(ActWord::Question(turn, SaveAllEvent::Done(olo_kit::widgets::SaveAllAnswer::Cancelled), None))) };
+    // (Worded holding nothing: the usual folders' names are read from
+    // the disk, which may be slow to answer, and a Log Out given up
+    // meanwhile leaves Viewer free to end with its windows.)
+    #[cfg(test)]
+    tests_seam::wording();
+    let worded = WordedSaveAll::new(SaveAll { app: "Viewer", leaving, kind: Kind::Files, docs, folder: None, note });
+    // (Held from just before the question opens until the hub hears its
+    // last word, if the act still waits for it; given up meanwhile, or
+    // Viewer ending, nothing is asked.)
+    let (tx, held) = mpsc::channel();
+    to_hub(ToHub::Act(ActWord::Opening(turn, tx)));
+    let Ok(hold) = held.recv() else { return };
+    let hold = std::sync::Mutex::new(Some(hold));
+    let app = olo_kit::app_messenger(looper, move |event| {
+        let hold = if matches!(event, SaveAllEvent::Save(_)) { None } else { hold.lock().unwrap_or_else(|e| e.into_inner()).take() };
+        ToHub::Act(ActWord::Question(turn, event, hold))
+    });
+    let question = worded.open(app);
     #[cfg(test)]
     tests_seam::asked(turn, question.clone());
     to_hub(ToHub::Act(ActWord::Asked(turn, question)));
     #[cfg(test)]
     tests_seam::asked_told();
+}
+
+/// What a row of the question of `turn`, saved as `kind`, came to, told
+/// to the question by its `report`, on whichever thread has it. A new
+/// file it made is the notification's, and the hub hears of it first.
+pub(crate) fn end_row(turn: Turn, report: Report, kind: RowKind, end: RowEnd) {
+    match end {
+        RowEnd::Saved(at, identity) => {
+            if kind != RowKind::InPlace
+                && let Some(identity) = identity
+            {
+                to_hub(ToHub::Act(ActWord::Wrote(turn, at.clone(), identity)));
+            }
+            report.saved(at);
+        }
+        RowEnd::Failed(words) => report.failed_as(words),
+        RowEnd::Left => report.left(),
+    }
 }
 
 /// The name a picture's PNG copy starts from, “NAME copy.png”: the next
@@ -515,7 +602,7 @@ impl Doc {
     /// The act is over: what it asked and isn't done is let go. A row
     /// being saved finishes.
     pub(crate) fn act_over(&mut self) {
-        if !matches!(self.act, Some(ActHere::Saving { .. })) {
+        if !matches!(self.act, Some(ActHere::Saving { .. } | ActHere::Exporting(_))) {
             self.act = None;
         }
         self.count_owed = None;
@@ -552,7 +639,7 @@ impl Doc {
     /// write comes to is still said in that act's question.
     fn act_count(&mut self, turn: Turn, cx: &mut Cx<Self>) {
         if self.writes_pending() || self.copying.is_some() {
-            if !matches!(self.act, Some(ActHere::Saving { .. })) {
+            if !matches!(self.act, Some(ActHere::Saving { .. } | ActHere::Exporting(_))) {
                 self.act = None;
             }
             self.count_owed = Some(turn);
@@ -592,12 +679,14 @@ impl Doc {
     }
 
     /// Another file is shown now: what the act asked about the one before
-    /// is answered. A row being saved is left, a question about it or a
-    /// close waiting on it gives way to a count of this one, and a count
-    /// owed is made once this window is idle (`act_idle`).
+    /// is answered. A row being saved is left (a row being exported ends
+    /// as its export does), a question about it or a close waiting on it
+    /// gives way to a count of this one, and a count owed is made once
+    /// this window is idle (`act_idle`).
     pub(crate) fn act_document_changed(&mut self, cx: &mut Cx<Self>) {
         match self.act.take() {
             Some(ActHere::Saving { report, .. }) => report.left(),
+            Some(ActHere::Exporting(_)) => {}
             Some(ActHere::Asking(turn)) => {
                 self.act_put_away(cx);
                 self.act_one(turn, OneWord::Changed);
@@ -726,7 +815,7 @@ impl Doc {
         match id {
             Ok(id) => {
                 self.writing = Some(PendingSave { id, target: SaveTarget::Row });
-                self.act = Some(ActHere::Saving { turn, report, plan, export: None });
+                self.act = Some(ActHere::Saving { turn, report, plan });
                 // (An agreement to end the session given since is
                 // withdrawn now, the window drawn or not.)
                 self.check_watch(cx);
@@ -743,7 +832,9 @@ impl Doc {
 
     /// A row's write is done: `at`, as it was written.
     pub(crate) fn row_saved(&mut self, at: PathBuf, identity: Option<Identity>) {
-        self.row_ended(RowEnd::Saved(at, identity));
+        // (As in `row_failed`: only the row's own act is taken.)
+        let Some(ActHere::Saving { turn, report, plan }) = self.act.take_if(|a| matches!(a, ActHere::Saving { .. })) else { return };
+        end_row(turn, report, plan.kind, RowEnd::Saved(at, identity));
     }
 
     /// A row's write failed, for `why` (`reason` where nothing says why).
@@ -763,34 +854,6 @@ impl Doc {
             Some(SaveWhy::Unmade(words)) => report.failed_as(olo_kit::tr!("It couldn’t be written ({}).", words)),
             None => report.failed_as(olo_kit::tr!("It couldn’t be written ({}).", reason)),
         });
-    }
-
-    /// What a row's save came to, told to the question: a new file it
-    /// made is the notification's.
-    pub(crate) fn row_ended(&mut self, end: RowEnd) {
-        // (As in `row_failed`: only the row's own act is taken.)
-        let Some(ActHere::Saving { turn, report, plan, .. }) = self.act.take_if(|a| matches!(a, ActHere::Saving { .. })) else { return };
-        match end {
-            RowEnd::Saved(at, identity) => {
-                if plan.kind != RowKind::InPlace
-                    && let Some(identity) = identity
-                {
-                    to_hub(ToHub::Act(ActWord::Wrote(turn, at.clone(), identity)));
-                }
-                report.saved(at);
-            }
-            RowEnd::Failed(words) => report.failed_as(words),
-            RowEnd::Left => report.left(),
-        }
-    }
-
-    /// A row's export says how far it is.
-    pub(crate) fn row_progress(&self, done: f32) {
-        if let Some(ActHere::Saving { report, plan, .. }) = &self.act
-            && plan.kind == RowKind::Video
-        {
-            report.progress(done);
-        }
     }
 
     /// Closed at `token`: with its edits when `discard`, else only with
@@ -855,8 +918,22 @@ pub(crate) mod tests_seam {
     pub static ASKED_TOLD: Sink<()> = Mutex::new(None);
     pub static NOTED: Sink<(Note, Option<String>)> = Mutex::new(None);
     pub static REVEALED: Sink<Vec<PathBuf>> = Mutex::new(None);
+    /// Each notice's id, as it is shown, before the hub hears more of it
+    /// (held while a test holds it: [`hold_shown`]).
+    pub static SHOWN: Sink<olo_kit::notify::NoteId> = Mutex::new(None);
     /// What Viewer answered the session's end, as app_server hears it.
     pub static ANSWERED: Sink<olo_kit::SessionEndAnswer> = Mutex::new(None);
+    /// Told as a question is about to be worded, its rows' names found,
+    /// before the usual folders' names are read (held while a test holds
+    /// it: [`hold_wording`]).
+    pub static WORDING: Sink<()> = Mutex::new(None);
+    /// Told as the worker that settles a question's rows ends, whether
+    /// it asked or not.
+    pub static SETTLED: Sink<()> = Mutex::new(None);
+    /// Told as a Show in Tracker a test holds is reached ([`hold_reveal`]).
+    pub static REVEALING: Sink<()> = Mutex::new(None);
+    /// Told once a notice no longer keeps Viewer running.
+    pub static LET_GO: Sink<()> = Mutex::new(None);
 
     fn send<T>(sink: &Sink<T>, value: T) {
         if let Some(to) = sink.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -894,8 +971,82 @@ pub(crate) mod tests_seam {
         send(&ANSWERED, answer);
     }
 
+    /// A question is about to be worded: told to [`WORDING`], then held
+    /// while a test holds it.
+    pub fn wording() {
+        send(&WORDING, ());
+        let held = WORDING_HELD.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(go) = held {
+            let _ = go.recv();
+        }
+    }
+
+    static WORDING_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+
+    /// The next question held before it is worded (a usual folder on a
+    /// disk that is slow to answer), until the sender is told, or
+    /// dropped.
+    pub fn hold_wording() -> mpsc::Sender<()> {
+        let (go, held) = mpsc::channel();
+        *WORDING_HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(held);
+        go
+    }
+
+    /// Says [`SETTLED`] as the worker that settles a question's rows
+    /// ends.
+    pub struct Settled;
+
+    impl Drop for Settled {
+        fn drop(&mut self) {
+            send(&SETTLED, ());
+        }
+    }
+
+    /// The waits Viewer bounds by its clock ([`super::NOTICE_WITHIN`]),
+    /// each told its time is up by [`time_up`].
+    static TIMED: Mutex<Vec<mpsc::Sender<()>>> = Mutex::new(Vec::new());
+
+    /// A wait bounded by Viewer's clock, told by `up` when [`time_up`]
+    /// is said.
+    pub fn timed(up: mpsc::Sender<()>) {
+        TIMED.lock().unwrap_or_else(|e| e.into_inner()).push(up);
+    }
+
+    /// Every wait bounded by Viewer's clock so far ends as if its time
+    /// were up: what the clock would do, in a test that can't wait for
+    /// it. Each is told once, and none is kept after.
+    pub fn time_up() {
+        for up in std::mem::take(&mut *TIMED.lock().unwrap_or_else(|e| e.into_inner())) {
+            let _ = up.send(());
+        }
+    }
+
+    pub fn let_go() {
+        send(&LET_GO, ());
+    }
+
     pub fn noted(note: Note, receipt: Option<String>) {
         send(&NOTED, (note, receipt));
+    }
+
+    /// The notice `id` is shown: told to [`SHOWN`], then held while a
+    /// test holds it.
+    pub fn shown(id: olo_kit::notify::NoteId) {
+        send(&SHOWN, id);
+        let held = SHOWN_HELD.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(go) = held {
+            let _ = go.recv();
+        }
+    }
+
+    static SHOWN_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+
+    /// The next notice's worker held once it is shown, until the sender
+    /// is told, or dropped.
+    pub fn hold_shown() -> mpsc::Sender<()> {
+        let (go, held) = mpsc::channel();
+        *SHOWN_HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(held);
+        go
     }
 
     /// What Tracker is asked to show. Held first when a test holds it
@@ -905,6 +1056,7 @@ pub(crate) mod tests_seam {
     pub fn revealed(shown: Vec<PathBuf>) {
         let held = REVEAL_HELD.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(go) = held {
+            send(&REVEALING, ());
             let _ = go.recv();
         }
         send(&REVEALED, shown);

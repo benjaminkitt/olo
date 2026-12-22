@@ -18,16 +18,9 @@ use crate::{Panel, file_name, lock, save_all::tests_seam};
 /// its own (where the receipts of saved files are kept), in English, the
 /// words its tests look for. True in the child, where the test goes on.
 fn own_program(test: &str) -> bool {
-    const CHILD: &str = "OLO_TEST_STYLEDEDIT_OWN_PROGRAM";
-    if std::env::var_os(CHILD).is_some() {
-        return true;
-    }
-    let state = tempfile::tempdir().unwrap();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", &format!("tests::save_all_acts::{test}"), "--nocapture"]).env(CHILD, "1").env("XDG_STATE_HOME", state.path()).env("OLO_LANGUAGE", "en");
-    let (ran, out, err) = crate::pictures::tests::finish_child(command, test);
-    assert!(ran.success() && out.contains("1 passed"), "{test} failed in its own program:\n{out}\n{err}");
-    false
+    olo_kit::lint::own_program_in_own_state(&format!("tests::save_all_acts::{test}"), |child| {
+        child.env("OLO_LANGUAGE", "en");
+    })
 }
 
 /// StyledEdit running, and what a test hears of it.
@@ -1743,6 +1736,139 @@ fn the_notice_is_sent_before_styled_edit_quits() {
     app.quit_done();
 }
 
+/// A run that wrote at one name twice, the first file moved away before
+/// the second was written there, names in its receipt the file it wrote
+/// last, once however many of its rows give it. The receipt is kept
+/// beside as many as StyledEdit keeps, all written later by the clock's
+/// reckoning. Before, the receipt named the first file, which had gone,
+/// so Show in Tracker showed only the folder; and the receipt just
+/// written went as the oldest, so it showed nothing at all.
+#[test]
+fn a_runs_receipt_names_the_last_file_it_wrote_at_each_name() {
+    if !own_program("a_runs_receipt_names_the_last_file_it_wrote_at_each_name") {
+        return;
+    }
+    let app = App::start();
+    let receipts = olo_kit::lint::own_state_dir().join("styled-edit").join("saved");
+    std::fs::create_dir_all(&receipts).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
+    for n in 0..200 {
+        let receipt = std::fs::File::create(receipts.join(format!("{n:064x}"))).unwrap();
+        receipt.set_modified(later).unwrap();
+    }
+    new_document("Ideas");
+    new_document("Plans");
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    let (act, round) = hub(|hub| hub.act_run()).expect("Quit started no act");
+    let notes = app.dir.join("Notes.md");
+    let identity = |p: &Path| olo_kit::files::Identity::of(&std::fs::symlink_metadata(p).unwrap());
+    std::fs::write(&notes, "the run's first").unwrap();
+    let moved = identity(&notes);
+    std::fs::rename(&notes, app.dir.join("Moved.md")).unwrap();
+    std::fs::write(&notes, "the run's last").unwrap();
+    let last = identity(&notes);
+    to_hub(ToHub::RowFile(act, round, notes.clone(), moved));
+    to_hub(ToHub::RowFile(act, round, notes.clone(), last));
+    let new_files = vec![notes.clone(), notes.clone()];
+    to_hub(ToHub::SaveAll(act, round, olo_kit::widgets::SaveAllEvent::Done(olo_kit::widgets::SaveAllAnswer::Stopped { new_files })));
+    let (_, receipt) = app.notice();
+    let receipt = receipt.expect("the notice has no receipt");
+    assert!(tests_seam::receipt_at(&receipt).exists(), "the receipt just written went as the oldest");
+    assert_eq!(tests_seam::receipt(&receipt), [(app.dir.clone(), vec![notes.clone()])]);
+    assert_eq!(olo_kit::save_all::receipt::still_there("styled-edit", &receipt), [notes], "the receipt named a file the run wrote before its last");
+    press(&question, "Cancel");
+    to_hub(ToHub::Quit);
+    press(&app.question(), "Don’t Save");
+    app.quit_done();
+}
+
+/// A notice clicked as it shows, before StyledEdit has done anything
+/// more with it, reveals what the run saved, and one closed then leaves
+/// nothing of it kept. Before, the app heard of the notice's receipt
+/// only after the notice had gone out: the click found no receipt and
+/// revealed nothing, and the receipt came after the notice had closed
+/// and was kept for as long as StyledEdit ran.
+#[test]
+fn a_notice_clicked_as_it_shows_reveals_what_was_saved() {
+    if !own_program("a_notice_clicked_as_it_shows_reveals_what_was_saved") {
+        return;
+    }
+    let app = App::start();
+    let reveals = tests_seam::listen(&tests_seam::REVEALS);
+    let shown = tests_seam::listen(&tests_seam::SHOWN);
+    let (go, held) = mpsc::channel();
+    *lock(&tests_seam::SHOWN_HELD) = Some(held);
+    let windows = [new_document("Ideas"), new_document("Plans")];
+    let staying = opened(&app.file("Notes.md", "Notes"));
+    to_hub(ToHub::CloseAll(windows.iter().map(|w| w.id()).collect()));
+    press(&app.question(), "Save All");
+    let id = shown.recv_timeout(HANG_GUARD).expect("StyledEdit showed no notice");
+    to_hub(ToHub::Note(NoteEvent::Action { id, key: "default".into(), token: None }));
+    to_hub(ToHub::Note(NoteEvent::Closed { id }));
+    let _ = go.send(());
+    let (_, receipt) = app.notice();
+    assert!(receipt.is_some(), "the notice has no receipt");
+    assert!(hub(|hub| hub.notes_shown()).is_empty(), "the receipt of a notice that had closed was kept");
+    let mut revealed = reveals.recv_timeout(HANG_GUARD).expect("the click revealed nothing");
+    revealed.sort();
+    assert_eq!(revealed, [app.dir.join("Untitled 2.md"), app.dir.join("Untitled.md")]);
+    staying.close();
+    app.quit_done();
+}
+
+/// A notice clicked as StyledEdit's last window goes still has Tracker
+/// shown what was saved: StyledEdit runs on until it has asked. Before,
+/// the click's worker kept nothing running, and StyledEdit quit as the
+/// notice let it go, with Tracker not yet asked.
+#[test]
+fn a_notice_clicked_as_styled_edit_quits_still_shows_what_was_saved() {
+    if !own_program("a_notice_clicked_as_styled_edit_quits_still_shows_what_was_saved") {
+        return;
+    }
+    let app = App::start();
+    let reveals = tests_seam::listen(&tests_seam::REVEALS);
+    let revealing = tests_seam::listen(&tests_seam::REVEALING);
+    let shown = tests_seam::listen(&tests_seam::SHOWN);
+    let let_go = tests_seam::listen(&tests_seam::LET_GO);
+    let (shown_go, held) = mpsc::channel();
+    *lock(&tests_seam::SHOWN_HELD) = Some(held);
+    let windows = [new_document("Ideas"), new_document("Plans")];
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    press(&question, "Save All");
+    let id = shown.recv_timeout(HANG_GUARD).expect("StyledEdit showed no notice");
+    assert_eq!(app.act_ended(), "closed");
+    // (Every window gone: the notice alone keeps StyledEdit running.)
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while windows.iter().any(|w| w.is_open()) || question.is_open() {
+        assert!(std::time::Instant::now() < deadline, "Quit left a window open");
+        std::thread::yield_now();
+    }
+    let (reveal_go, held) = mpsc::channel();
+    *lock(&tests_seam::REVEAL_HELD) = Some(held);
+    to_hub(ToHub::Note(NoteEvent::Action { id, key: "default".into(), token: None }));
+    revealing.recv_timeout(HANG_GUARD).expect("the click asked Tracker nothing");
+    shown_go.send(()).unwrap();
+    let_go.recv_timeout(HANG_GUARD).expect("the notice never let StyledEdit go");
+    // (Were StyledEdit to quit now, its end would come before this.)
+    let (tx, hub_answered) = mpsc::channel();
+    to_hub(ToHub::Test(Box::new(move |_| {
+        let _ = tx.send(());
+    })));
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while hub_answered.try_recv().is_err() {
+        assert!(app.ended.try_recv().is_err(), "StyledEdit quit with Tracker not yet asked to show what it saved");
+        assert!(std::time::Instant::now() < deadline, "hit the hang guard waiting for the app");
+        std::thread::yield_now();
+    }
+    reveal_go.send(()).unwrap();
+    let mut revealed = reveals.recv_timeout(HANG_GUARD).expect("the click revealed nothing");
+    revealed.sort();
+    assert_eq!(revealed, [app.dir.join("Untitled 2.md"), app.dir.join("Untitled.md")]);
+    app.quit_done();
+}
+
 /// A clean window with Save As open closes on Quit, its panel with it,
 /// and StyledEdit quits.
 #[test]
@@ -1762,7 +1888,9 @@ fn a_clean_window_with_save_as_open_closes_on_quit() {
 
 /// An answer that reaches the app before it heard the question was
 /// asked still ends the act, and the next Quit asks again. Before, the
-/// act waited for the question, and every later Quit was dropped.
+/// act waited for the question, and every later Quit was dropped. A Quit
+/// as the question goes asks again too, though the app is busy just then.
+/// Before, that one did nothing.
 #[test]
 fn an_answer_before_the_question_is_heard_ends_the_act() {
     if !own_program("an_answer_before_the_question_is_heard_ends_the_act") {
@@ -1779,7 +1907,22 @@ fn an_answer_before_the_question_is_heard_ends_the_act() {
     told();
     to_hub(ToHub::Quit);
     let again = app.question();
+    let ((there, busy), (go, held)) = (mpsc::channel(), mpsc::channel::<()>());
+    to_hub(ToHub::Test(Box::new(move |_| {
+        let _ = there.send(());
+        let _ = held.recv_timeout(HANG_GUARD);
+    })));
+    busy.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the app to be busy");
     press(&again, "Cancel");
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while again.is_open() {
+        assert!(std::time::Instant::now() < deadline, "the question stayed up after Cancel");
+        std::thread::yield_now();
+    }
+    to_hub(ToHub::Quit);
+    drop(go);
+    assert_eq!(app.act_ended(), "ended");
+    press(&app.question(), "Cancel");
     assert_eq!(app.act_ended(), "ended");
     assert_eq!(documents().len(), 2);
     close_what_is_left();

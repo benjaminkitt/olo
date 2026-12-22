@@ -290,8 +290,16 @@ const NAMES_SAID: usize = 3;
 /// Naming one folder reads the usual folders from the disk ([`name`]):
 /// call it from a worker.
 pub fn note(new_files: &[PathBuf]) -> Note {
+    // (A file is said once, where it first comes, however many times the
+    // run wrote it: the same name in another folder is another file.)
+    let mut files: Vec<&PathBuf> = Vec::new();
+    for file in new_files {
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
     let mut folders: Vec<&Path> = Vec::new();
-    for dir in new_files.iter().filter_map(|f| f.parent()) {
+    for dir in files.iter().filter_map(|f| f.parent()) {
         if !folders.contains(&dir) {
             folders.push(dir);
         }
@@ -301,10 +309,10 @@ pub fn note(new_files: &[PathBuf]) -> Note {
         _ => count(folders.len() as u64, "Saved in 1 folder", "Saved in {n} folders"),
     };
     // A name's own spaces don't break: a line never ends inside one.
-    let said = |path: &PathBuf| notify::escape(&places::label(path).replace(' ', "\u{a0}"));
-    let mut names: Vec<String> = new_files.iter().take(NAMES_SAID).map(said).collect();
-    if new_files.len() > NAMES_SAID {
-        names.push(count((new_files.len() - NAMES_SAID) as u64, "and 1 more", "and {n} more"));
+    let said = |path: &&PathBuf| notify::escape(&places::label(path).replace(' ', "\u{a0}"));
+    let mut names: Vec<String> = files.iter().take(NAMES_SAID).map(said).collect();
+    if files.len() > NAMES_SAID {
+        names.push(count((files.len() - NAMES_SAID) as u64, "and 1 more", "and {n} more"));
     }
     Note::new(summary).body(names.join(", "))
 }
@@ -509,15 +517,21 @@ mod tests {
 
     /// Where Save All put its new files: the folder named when they are
     /// all in one, counted when they are in several, and at most three
-    /// names, each one never broken across a line.
+    /// names, each one never broken across a line. A file a run wrote
+    /// twice is one file, named and counted once, where it first came,
+    /// as Show in Tracker shows it; a file of the same name in another
+    /// folder is another. Before, the note named it twice.
     #[test]
     fn the_note_names_one_folder_or_counts_several() {
-        let one = note(&["/work/Untitled.md".into(), "/work/Untitled 2.md".into()]);
+        let one = note(&["/work/Untitled.md".into(), "/work/Untitled 2.md".into(), "/work/Untitled.md".into()]);
         assert_eq!(one.summary, "Saved in work");
         assert_eq!(one.body, "Untitled.md, Untitled\u{a0}2.md");
-        let files: Vec<PathBuf> = ["/work/a.md", "/notes/b.rtf", "/work/c.md", "/work/d.md", "/notes/e.rtf"].map(PathBuf::from).to_vec();
+        let files: Vec<PathBuf> = ["/work/a.md", "/notes/b.rtf", "/work/a.md", "/work/c.md", "/work/d.md", "/notes/e.rtf"].map(PathBuf::from).to_vec();
         let several = note(&files);
         assert_eq!(several.summary, "Saved in 2 folders");
         assert_eq!(several.body, "a.md, b.rtf, c.md, and 2 more");
+        let apart = note(&["/work/Notes.md".into(), "/notes/Notes.md".into()]);
+        assert_eq!(apart.summary, "Saved in 2 folders");
+        assert_eq!(apart.body, "Notes.md, Notes.md");
     }
 }

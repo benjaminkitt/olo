@@ -32,7 +32,7 @@ fn shows<V: olo_kit::View>(window: &WindowHandle<V>, text: &str) -> bool {
 }
 
 /// Presses the question's button named `name` as a person would.
-fn press(question: &WindowHandle<SaveAllQuestion>, name: &str) {
+fn press<V: olo_kit::View>(question: &WindowHandle<V>, name: &str) {
     olo_kit::lint::settle(question);
     let nodes = olo_kit::lint::nodes(question);
     let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no button named {name} in {:?}", shown(question)));
@@ -102,8 +102,18 @@ fn hold_work() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
 /// store of its own, in English. In that program: the case it runs.
 fn own_mail(test: &str, cases: &[&str]) -> Option<String> {
     const CASE: &str = "OLO_MAIL_SAVE_ALL_CASE";
-    if let Ok(case) = std::env::var(CASE) {
-        return Some(case);
+    let test = format!("tests::save_all::{test}");
+    let args = ["--exact", test.as_str(), "--nocapture"];
+    // (Only the Mail this program started for the case: CASE holds its
+    // parent's id and the case, and it was given those arguments alone.
+    // One that inherited CASE, or runs other tests too, starts a Mail of
+    // its own for each case like any other.)
+    let given = std::env::var(CASE).unwrap_or_default();
+    if let Some((parent, case)) = given.split_once(' ')
+        && parent == std::os::unix::process::parent_id().to_string()
+        && std::env::args().skip(1).eq(args)
+    {
+        return Some(case.to_owned());
     }
     let dir = crate::test_dir::new("mail-save-all-");
     let mut failed = Vec::new();
@@ -111,7 +121,7 @@ fn own_mail(test: &str, cases: &[&str]) -> Option<String> {
         let store = dir.path().join(format!("{name}-store"));
         std::fs::create_dir_all(store.join("drafts")).unwrap();
         let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", &format!("tests::save_all::{test}"), "--nocapture"])
+        cmd.args(args)
             .env_clear()
             .env("HOME", dir.path())
             .env("TMPDIR", dir.path())
@@ -119,7 +129,7 @@ fn own_mail(test: &str, cases: &[&str]) -> Option<String> {
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
             .env("OLO_MAIL_STORE", &store)
             .env("OLO_LANGUAGE", "en")
-            .env(CASE, name);
+            .env(CASE, format!("{} {name}", std::process::id()));
         let out = crate::tests::resident::run_bounded(&mut cmd);
         if !out.status.success() || !String::from_utf8_lossy(&out.stdout).contains("1 passed") {
             failed.push(format!("{name}: {}", String::from_utf8_lossy(&out.stderr)));
@@ -127,6 +137,38 @@ fn own_mail(test: &str, cases: &[&str]) -> Option<String> {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     None
+}
+
+/// A case of these tests runs in a Mail of its own, with its own store,
+/// home and temporary folder and in English, whatever the test program
+/// inherited of the variable that names a case. Before, an inherited
+/// value, an empty one too, ran the case in the program that inherited
+/// it: in its language (here German, where no button says “Don’t Save”),
+/// with its store and its temporary folder.
+#[test]
+fn a_case_runs_in_a_mail_of_its_own_whatever_was_inherited() {
+    let dir = crate::test_dir::new("mail-inherited-");
+    let store = dir.path().join("store");
+    std::fs::create_dir_all(store.join("drafts")).unwrap();
+    for inherited in ["", "close"] {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "tests::save_all::close_asks_again_when_an_attachment_lands_during_its_question", "--nocapture"])
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("TMPDIR", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("OLO_MAIL_STORE", &store)
+            .env("OLO_LANGUAGE", "de")
+            .env("OLO_MAIL_SAVE_ALL_CASE", inherited);
+        let out = crate::tests::resident::run_bounded(&mut cmd);
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "with {inherited:?} inherited, the case didn't run in a Mail of its own:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 /// Two composers with changes, by their subjects, from a stand-in
@@ -363,6 +405,50 @@ fn a_composer_sent_or_saved_after_dont_save_withdraws_at_once() {
     // (Sent within its hang guard, or the closure dropped unrun.)
     let answer = rx.recv().expect("the composer stopped answering");
     assert_eq!(answer, Ok(Withdrew), "{command} after Don’t Save left Mail's agreement standing until the composer drew");
+}
+
+/// A composer's Close asks again when the message changed while its
+/// question was up, a slow attachment landing meanwhile: Don’t Save
+/// then keeps the window open with the attachment, and asks about the
+/// message as it is now. Before, Don’t Save closed the composer, and
+/// the attachment that came after the question went with it, unasked.
+#[test]
+fn close_asks_again_when_an_attachment_lands_during_its_question() {
+    let Some(_) = own_mail("close_asks_again_when_an_attachment_lands_during_its_question", &["close"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    two_composers(&window);
+    let composer = composers(&window).remove(0);
+    let question_up = |composer: &WindowHandle<composer::Composer>| {
+        let (tx, rx) = mpsc::channel();
+        composer.update(move |c, cx| {
+            let _ = tx.send(c.question_up(cx));
+        });
+        rx.recv_timeout(HANG_GUARD).expect("the composer stopped answering")
+    };
+    composer.update(|c, cx| {
+        assert!(olo_kit::View::command(c, "close", cx), "the composer took no Close");
+    });
+    let question = question_up(&composer).expect("Close asked nothing");
+    let attachments = crate::test_dir::new("mail-attachment-");
+    let attachment = attachments.path().join("Tide tables.pdf");
+    std::fs::write(&attachment, b"%PDF-1.7").unwrap();
+    composer.messenger().send(composer::Said::Attached(vec![(attachment, Some(8))]));
+    press(&question, "Don’t Save");
+    // (The question is a window on the composer's own looper, so its
+    // handle can't say it has gone: the composer says which it has.)
+    let deadline = Instant::now() + HANG_GUARD;
+    let again = loop {
+        assert!(still_open(&composer), "Don’t Save closed the composer with an attachment added after it asked");
+        match question_up(&composer) {
+            Some(again) if again.id() != question.id() => break again,
+            _ => {
+                assert!(Instant::now() < deadline, "Close didn't ask again about the message as it is now");
+                std::thread::yield_now();
+            }
+        }
+    };
+    assert!(shows(&again, "Don’t Save"), "{:?}", shown(&again));
 }
 
 /// Quit while Close All's question is up brings that question forward

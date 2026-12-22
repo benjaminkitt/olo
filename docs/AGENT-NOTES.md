@@ -2232,7 +2232,9 @@ else it sends as it goes.
 - A row's destination (`→ Report 2.rtf`) and its reason are the row's
   value in the agents' tree, not its name: read both.
 - A test that quits StyledEdit runs in a program of its own
-  (`own_program`) with its own `XDG_STATE_HOME`, where the receipts go,
+  (`own_program`, by way of `lint::own_program_in_own_state`) with a
+  state folder made for it, where the receipts go (a fixture writes
+  there through `lint::own_state_dir()`),
   and chooses its own folder for new documents (`ToHub::FolderChosen`).
   A test build with no folder chosen uses an empty folder of the test
   process's own, never the account's Documents, so the untitled numbers
