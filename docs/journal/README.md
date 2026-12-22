@@ -26,13 +26,6 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Agent Screen logs](2026-12-21/042919-agent-screen-logs.png)
 
-### Armada: Providers says why a sign-in mode change didn’t start
-
-*00:44* — Switching Antigravity to Account Pool did nothing on agy 1.6.1, and Providers said nothing. The daemon now asks agy for its version. When a confirmed change fails before it starts, Providers keeps the cause and the time under the table, the row reads “Mode unchanged”, and the tab counts it until the next preview (issue #211).
-
-![Armada: Providers says why a sign-in mode change didn’t start](2026-12-21/004416-armada-providers-says-why-a-sign-in-mode-change-.png)
-## 2026-12-21
-
 ### Armada: Keeping less scrollback asks first
 
 *03:28* — Fewer lines removes the older lines of every terminal on the host for everyone who uses it, so Armada asks first. Cancel is the default. More lines takes effect at once.
@@ -44,6 +37,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *03:28* — View ▸ Terminal ▸ Scrollback on This Host sets how many lines of history every terminal on the host keeps: 10,000, 25,000 or 50,000. A number set with oa daemon scrollback, here 32,000, shows in its place by size. Before, a terminal kept about a thousand lines.
 
 ![Armada: Scrollback on This Host](2026-12-21/032846-armada-scrollback-on-this-host.png)
+
+### Armada: Providers says why a sign-in mode change didn’t start
+
+*00:44* — Switching Antigravity to Account Pool did nothing on agy 1.6.1, and Providers said nothing. The daemon now asks agy for its version. When a confirmed change fails before it starts, Providers keeps the cause and the time under the table, the row reads “Mode unchanged”, and the tab counts it until the next preview (issue #211).
+
+![Armada: Providers says why a sign-in mode change didn’t start](2026-12-21/004416-armada-providers-says-why-a-sign-in-mode-change-.png)
 
 ## 2026-12-20
 
