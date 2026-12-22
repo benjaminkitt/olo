@@ -16807,6 +16807,9 @@ Alguns arquivos não puderam ser rotulados para o SELinux: {}
 Some items are left out…
 Alguns itens ficaram de fora…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+Alguns itens ainda podem estar em “{}”, mas o Tracker não conseguiu ler essa pasta.
+
 Some of what changed takes effect only once the computer starts again.
 Algumas alterações só entram em vigor ao reiniciar o computador.
 

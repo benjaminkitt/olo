@@ -16939,6 +16939,9 @@ Some files couldn’t be labelled for SELinux: {}
 Some items are left out…
 Некоторые элементы пропущены…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+Некоторые элементы могут оставаться в «{}», но Tracker не смог прочитать эту папку.
+
 Some of what changed takes effect only once the computer starts again.
 Часть изменений вступит в силу после перезапуска компьютера.
 

@@ -16807,6 +16807,9 @@ Non è stato possibile etichettare alcuni file per SELinux: {}
 Some items are left out…
 Alcuni elementi sono esclusi…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+Alcuni elementi potrebbero essere ancora in “{}”, ma Tracker non è riuscito a leggere quella cartella.
+
 Some of what changed takes effect only once the computer starts again.
 Alcune modifiche avranno effetto solo dopo il riavvio del computer.
 

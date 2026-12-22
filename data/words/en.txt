@@ -5578,6 +5578,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 Some files couldn’t be labelled for SELinux: {}
 Some items are left out…
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
 Some of what changed takes effect only once the computer starts again.
 Some of what was inside was removed.
 Some room

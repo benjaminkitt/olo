@@ -17,11 +17,12 @@
 //! at its name with some or all of the source (after it).
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self as sfs, File},
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    os::unix::fs::{DirBuilderExt, MetadataExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -459,7 +460,7 @@ impl Worker<'_> {
             }
             // (Run by `archive` or `run_remote`.)
             Kind::Compress(_) | Kind::Extract | Kind::Delete => {}
-            Kind::EmptyTrash => out.stayed = self.empty_trash_at(&fs::trash_dir())?,
+            Kind::EmptyTrash => self.empty_trash_at(&fs::trash_dir(), &mut out.stayed)?,
         }
         Ok(())
     }
@@ -623,21 +624,27 @@ impl Worker<'_> {
     /// removed stays in the Trash with its record, and is said (returned
     /// here, for an alert); what can't even be put back stays in the stage
     /// it was moved to, named with where it is.
-    fn empty_trash_at(&self, trash: &Path) -> io::Result<Option<Leftovers>> {
-        self.empty_trash_at_with(trash, &mut |p, gone| self.remove(p, gone))
+    fn empty_trash_at(&self, trash: &Path, warning: &mut Option<Leftovers>) -> io::Result<()> {
+        self.empty_trash_at_with(trash, &mut |p, gone| self.remove(p, gone), warning)
     }
 
     /// `empty_trash_at`, its removal given (`remove` is the Worker's in
     /// life, and a test's to fail one item where it wants to): how many
     /// entries it removed, so an item that stopped part way is said so.
-    fn empty_trash_at_with(&self, trash: &Path, remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>) -> io::Result<Option<Leftovers>> {
-        self.empty_trash_swapping(trash, remove, &mut exchange)
+    fn empty_trash_at_with(&self, trash: &Path, remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>, warning: &mut Option<Leftovers>) -> io::Result<()> {
+        self.empty_trash_swapping(trash, remove, &mut exchange, warning)
     }
 
     /// `empty_trash_at_with`, the swap of two folders given too (`exchange`
     /// in life; a test's, for a file system that can't, or with something
     /// happening between the two).
-    fn empty_trash_swapping(&self, trash: &Path, remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>, swap: &mut dyn FnMut(&Path, &Path) -> io::Result<()>) -> io::Result<Option<Leftovers>> {
+    fn empty_trash_swapping(
+        &self,
+        trash: &Path,
+        remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>,
+        swap: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
+        warning: &mut Option<Leftovers>,
+    ) -> io::Result<()> {
         let (files, info) = (trash.join("files"), trash.join("info"));
         real_folders(&files, &info)?;
         sfs::create_dir_all(&files)?;
@@ -645,11 +652,24 @@ impl Worker<'_> {
         // (One emptying of a Trash at a time: a second waits its turn, and a
         // stage nobody holds the turn over is one cut short, `recover_trash`.)
         let _turn = trash_turn(trash, &mut || self.check())?;
+        let mut stages = trash_stages(trash)?;
+        let mut unrecovered = Unrecovered::default();
+        let protected = protected_records(&stages, &files, &info, &mut unrecovered);
+        if !unrecovered.is_empty() {
+            *warning = leftovers(&[], &unrecovered);
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        let sources = SwapSources { files: EntryIdentity::at(&files)?, info: EntryIdentity::at(&info)? };
         let stage = fs::unique(trash, EMPTYING);
+        // An empty stage retired above may have freed this name.
+        stages.retain(|previous| previous != &stage);
         let (old_files, old_info) = (stage.join("files"), stage.join("info"));
         sfs::create_dir_all(&old_files)?;
         sfs::create_dir_all(&old_info)?;
+        let mut stayed_in_trash = Vec::new();
+        let mut stayed = Vec::new();
         let began = std::time::SystemTime::now();
+        let mut journal = init_stage_journal(&stage, std::iter::once(StageEntry::SwapSources(sources)).chain(protected.iter().map(|(name, identity)| StageEntry::Protected(name.clone(), *identity))))?;
         // Both swapped, or neither: with one of them alone the items and
         // their records would be of different emptyings.
         let swapped = match swap(&files, &old_files) {
@@ -665,42 +685,68 @@ impl Worker<'_> {
             },
             Err(_) => false,
         };
-        if swapped {
+        let mut contents = StageContents { protected, ..Default::default() };
+        let mut restored = BTreeSet::new();
+        let staging = if swapped {
+            // The synced directory identities establish the completed
+            // swap during recovery without another journal write.
+            contents.swapped = true;
             // (What was put in the Trash between the two swaps has its item
             // in the Trash and its record in the stage: given back now.)
-            return_records(&old_files, &old_info, &files, &info, began);
+            return_records(&old_files, &old_info, &files, &info, began, &contents, &restored);
+            Ok(())
         } else {
             // A file system that can't swap two folders: each item moved
             // into the stage with its record, one by one, and emptied there
             // as any other. (Emptied where they stood, an item restored
             // meanwhile went on being emptied at home: the walk holds its
             // folder, wherever it is moved to.)
-            move_each(&files, &info, &old_files, &old_info);
-        }
+            if let Err(error) = journal_entry(&mut journal, &StageEntry::NoSwap) {
+                retire_empty_stage(&stage);
+                return Err(error);
+            }
+            let (entries, result) = move_each(trash, &stage, &mut stayed_in_trash, &mut stayed, &mut journal, &contents.protected, &mut || self.check());
+            contents.staged = Some(entries);
+            result
+        };
         // (What an emptying cut short left — a Stop, a crash, an item that
         // couldn't go back — is only ever put back into the Trash, never
         // emptied: this emptying deletes what it swapped out itself, what
         // the person saw when they confirmed, and nothing else. What still
         // can't be put back stays in its stage, untouched.)
-        let mut stages: Vec<PathBuf> = Vec::new();
-        for e in sfs::read_dir(trash)? {
-            let e = e?;
-            if is_stage(&e.file_name()) && e.path() != stage {
-                stages.push(e.path());
+        // (What couldn't be put back, by name, and the folder it is in.)
+        let mut blocked = BTreeSet::new();
+        let mut claims = MissingClaims::default();
+        let mut current_observed = Unrecovered::default();
+        collect_missing_claims(&stage, &contents, &mut claims, &mut current_observed);
+        if staging.is_ok() {
+            unrecovered.extend(recover_stages(&stages, &files, &info, &mut blocked, &mut restored, &mut claims, Some((&stage, &contents))).1);
+        } else {
+            for previous in &stages {
+                match read_stage_contents(previous) {
+                    Ok(contents) => {
+                        blocked.extend(blocked_protected_records(previous, &contents));
+                        collect_missing_claims(previous, &contents, &mut claims, &mut unrecovered);
+                    }
+                    Err(error) => keep_unverified_stage(previous, error, &mut unrecovered, &mut blocked, &mut claims),
+                }
             }
         }
-        // (What couldn't be put back, by name, and the folder it is in.)
-        let mut unrecovered: Vec<(OsString, PathBuf)> = Vec::new();
-        for e in &stages {
-            unrecovered.extend(put_back_stage(e, &files, &info).1);
-        }
+        claims.note_unreadable_folders(&unrecovered);
         // (This emptying's own stage: emptied, and what stayed goes back
         // with its record.)
-        let mut stayed: Vec<Stayed> = Vec::new();
-        let emptied = self.empty_in(&old_files, &old_info, remove, &mut stayed);
-        let (back, kept) = put_back(&old_files, &old_info, &files, &info);
-        return_records(&old_files, &old_info, &files, &info, began);
-        sweep_orphan_records(&old_files, &old_info);
+        let emptied = staging.and_then(|()| self.empty_in(&old_files, &old_info, remove, &mut stayed, &contents));
+        let (back, mut kept) = put_back(&stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All);
+        restored.extend(back.iter().map(|(_, name)| name.clone()));
+        if kept.unreadable.is_empty() {
+            if swapped {
+                return_records(&old_files, &old_info, &files, &info, began, &contents, &restored);
+            }
+            sweep_orphan_records(&old_files, &old_info, &contents, &mut kept);
+            close_stage(&stage);
+        }
+        current_observed.extend(kept);
+        current_observed.drop_missing_folders();
         // (What stayed is said under the name it has in the Trash now; what
         // isn't in the Trash — it couldn't be put back — isn't counted as
         // there, and is named with where it is.)
@@ -711,23 +757,24 @@ impl Worker<'_> {
             }
             None => false,
         });
-        unrecovered.extend(kept.into_iter().map(|(name, _)| (name, old_files.clone())));
-        close_stage(&stage);
-        if let Err(err) = emptied {
-            return Err(err);
-        }
-        Ok(leftovers(&stayed, &unrecovered))
+        stayed.extend(stayed_in_trash);
+        unrecovered.extend(current_observed);
+        *warning = leftovers(&stayed, &unrecovered);
+        emptied
     }
 
-    /// Delete everything in a Trash's `files`, and the `info` records of what
+    /// Delete the staged entries in a Trash's `files`, and the `info` records of what
     /// went; what can't be removed is left, with why, and said (`remove` is
     /// the removal: the Worker's, which makes the person's own folders
     /// writable, or a test's; what it removed says whether some of an item
     /// went before it stopped).
-    fn empty_in(&self, files: &Path, info: &Path, remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>, stayed: &mut Vec<Stayed>) -> io::Result<()> {
-        let mut items: Vec<PathBuf> = Vec::new();
+    fn empty_in(&self, files: &Path, info: &Path, remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>, stayed: &mut Vec<Stayed>, contents: &StageContents) -> io::Result<()> {
+        let mut items = Vec::new();
         for e in sfs::read_dir(files)? {
-            items.push(e?.path());
+            let e = e?;
+            if contents.can_remove(&e.path(), info) {
+                items.push(e.path());
+            }
         }
         for i in &items {
             // (Its count is the progress's, not a reason to stop — but a
@@ -742,15 +789,19 @@ impl Worker<'_> {
         }
         self.p.counting.store(false, Ordering::Relaxed);
         for i in &items {
+            if !contents.can_remove(i, info) {
+                continue;
+            }
             let mut gone = 0;
             match remove(i, &mut gone) {
                 Ok(()) => {
                     if let Some(name) = i.file_name() {
-                        let mut record = name.to_os_string();
-                        record.push(".trashinfo");
+                        let record = info.join(record_name(name));
                         // (A record that can't go with its item is left: the
                         // stage is kept, and the next emptying takes it up.)
-                        let _ = sfs::remove_file(info.join(record));
+                        if contents.owns_record(name, &record) {
+                            let _ = sfs::remove_file(record);
+                        }
                     }
                 }
                 Err(e) => {
@@ -1517,6 +1568,345 @@ struct Stayed {
     partial: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+struct EntryIdentity {
+    dev: u64,
+    ino: u64,
+}
+
+impl EntryIdentity {
+    fn at(path: &Path) -> io::Result<Self> {
+        #[cfg(test)]
+        if tests::IDENTITY_LOOKUP_ERROR.with_borrow(|failure| failure.as_deref() == Some(path)) {
+            return Err(io::Error::from_raw_os_error(libc::EACCES));
+        }
+        let metadata = sfs::symlink_metadata(path)?;
+        Ok(Self { dev: metadata.dev(), ino: metadata.ino() })
+    }
+
+    fn matches(self, path: &Path) -> bool {
+        Self::at(path).is_ok_and(|identity| identity == self)
+    }
+}
+
+/// An entry moved into a no-swap stage by this emptying.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct StagedItem {
+    item: EntryIdentity,
+    remove: bool,
+    record: Option<EntryIdentity>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct RestoringItem {
+    item: EntryIdentity,
+    record: EntryIdentity,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct SwapSources {
+    files: EntryIdentity,
+    info: EntryIdentity,
+}
+
+type StagedItems = BTreeMap<OsString, StagedItem>;
+type ProtectedRecords = BTreeMap<OsString, EntryIdentity>;
+
+/// A no-swap stage tracks each item and record by identity. A swap stage
+/// may also hold records belonging to earlier stages.
+#[derive(Default)]
+struct StageContents {
+    staged: Option<StagedItems>,
+    protected: ProtectedRecords,
+    restoring: BTreeMap<OsString, RestoringItem>,
+    swapped: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ClaimKind {
+    Exact(EntryIdentity),
+    NameOnly,
+}
+
+#[derive(Default)]
+struct ClaimCount {
+    exact: BTreeMap<EntryIdentity, usize>,
+    by_name: usize,
+}
+
+#[derive(Default)]
+struct MissingClaims {
+    names: BTreeMap<OsString, ClaimCount>,
+    unreadable_info: bool,
+    unreadable_files: bool,
+}
+
+impl MissingClaims {
+    fn add(&mut self, name: OsString, kind: ClaimKind) {
+        let count = self.names.entry(name).or_default();
+        match kind {
+            ClaimKind::Exact(record) => *count.exact.entry(record).or_default() += 1,
+            ClaimKind::NameOnly => count.by_name += 1,
+        }
+    }
+
+    fn allows(&self, name: &OsStr, kind: ClaimKind) -> bool {
+        self.names.get(name).is_none_or(|count| match kind {
+            ClaimKind::Exact(record) => count.exact.get(&record).is_none_or(|exact| *exact <= 1),
+            ClaimKind::NameOnly => count.exact.is_empty() && count.by_name <= 1,
+        })
+    }
+
+    fn release(&mut self, name: &OsStr, kind: ClaimKind) {
+        if let Some(count) = self.names.get_mut(name) {
+            match kind {
+                ClaimKind::Exact(record) => {
+                    if let Some(exact) = count.exact.get_mut(&record) {
+                        *exact = exact.saturating_sub(1);
+                        if *exact == 0 {
+                            count.exact.remove(&record);
+                        }
+                    }
+                }
+                ClaimKind::NameOnly => count.by_name = count.by_name.saturating_sub(1),
+            }
+            if count.exact.is_empty() && count.by_name == 0 {
+                self.names.remove(name);
+            }
+        }
+    }
+
+    fn note_unreadable_folders(&mut self, kept: &Unrecovered) {
+        self.unreadable_info |= kept.unreadable.keys().any(|dir| dir.file_name().is_some_and(|name| name == "info"));
+        self.unreadable_files |= kept.unreadable.keys().any(|dir| dir.file_name().is_some_and(|name| name == "files"));
+    }
+}
+
+impl StageContents {
+    fn claim_kind(&self, name: &OsStr) -> Option<ClaimKind> {
+        if self.protected.contains_key(name) {
+            return None;
+        }
+        if let Some(entries) = &self.staged {
+            return entries.get(name).and_then(|item| item.record).map(ClaimKind::Exact);
+        }
+        if let Some(restoring) = self.restoring.get(name) {
+            Some(ClaimKind::Exact(restoring.record))
+        } else if !self.swapped {
+            Some(ClaimKind::NameOnly)
+        } else {
+            None
+        }
+    }
+
+    fn can_remove(&self, path: &Path, info: &Path) -> bool {
+        let Some(name) = path.file_name() else { return false };
+        self.staged
+            .as_ref()
+            .is_none_or(|entries| entries.get(name).is_some_and(|item| item.remove && item.item.matches(path) && item.record.is_none_or(|record| record.matches(&info.join(record_name(name))))))
+    }
+
+    fn owns_record(&self, name: &OsStr, path: &Path) -> bool {
+        !self.protected.contains_key(name)
+            && self.staged.as_ref().is_none_or(|entries| entries.get(name).and_then(|item| item.record).is_some_and(|record| record.matches(path)))
+            && self
+                .restoring
+                .get(name)
+                .is_none_or(|restoring| restoring.record.matches(path) && path.parent().and_then(Path::parent).is_some_and(|stage| restoring.item.matches(&stage.join("files").join(name))))
+    }
+
+    /// If moving the record or rolling the item back fails, the record
+    /// stays in its stage for inspection, even across a later recovery.
+    fn note_restore(&mut self, stage: &Path, name: &OsStr, restoring: RestoringItem) -> io::Result<()> {
+        if self.restoring.get(name) == Some(&restoring) {
+            return Ok(());
+        }
+        let path = stage.join(STAGE_JOURNAL);
+        let mut options = sfs::OpenOptions::new();
+        options.read(true).append(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        let (mut file, created) = match options.clone().create_new(true).open(&path) {
+            Ok(file) => (file, true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (options.open(&path)?, false),
+            Err(error) => return Err(error),
+        };
+        let result = (|| {
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL));
+            }
+            if !created {
+                file.seek(SeekFrom::End(-1))?;
+                let mut last = [0];
+                file.read_exact(&mut last)?;
+                if last[0] != b'\n' {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+            }
+            journal_entry(&mut file, &StageEntry::Restoring(name.to_owned(), restoring))
+        })();
+        if created && result.is_err() {
+            drop(file);
+            sfs::remove_file(&path)?;
+        }
+        result?;
+        self.restoring.insert(name.to_owned(), restoring);
+        Ok(())
+    }
+}
+
+const STAGE_JOURNAL: &str = "entries";
+
+// OsString's serde representation preserves the raw Unix bytes.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum StageEntry {
+    SwapSources(SwapSources),
+    Protected(OsString, EntryIdentity),
+    NoSwap,
+    Item(OsString, StagedItem),
+    Restoring(OsString, RestoringItem),
+}
+
+fn journal_entry(file: &mut File, entry: &StageEntry) -> io::Result<()> {
+    let mut line = serde_json::to_vec(entry)?;
+    line.push(b'\n');
+    let previous = file.seek(SeekFrom::End(0))?;
+    let result = (|| {
+        #[cfg(test)]
+        if tests::journal_write_refused(entry) {
+            file.write_all(&line[..line.len() / 2])?;
+            return Err(io::Error::from_raw_os_error(libc::ENOSPC));
+        }
+        file.write_all(&line)?;
+        file.sync_data()
+    })();
+    if let Err(error) = result {
+        file.set_len(previous)?;
+        file.seek(SeekFrom::Start(previous))?;
+        file.sync_data()?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn init_stage_journal(stage: &Path, entries: impl IntoIterator<Item = StageEntry>) -> io::Result<File> {
+    let mut file = match sfs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(stage.join(STAGE_JOURNAL)) {
+        Ok(file) => file,
+        Err(error) => {
+            if error.kind() != io::ErrorKind::AlreadyExists {
+                retire_empty_stage(stage);
+            }
+            return Err(error);
+        }
+    };
+    for entry in entries {
+        if let Err(error) = journal_entry(&mut file, &entry) {
+            drop(file);
+            retire_empty_stage(stage);
+            return Err(error);
+        }
+    }
+    Ok(file)
+}
+
+fn read_stage_contents(stage: &Path) -> io::Result<StageContents> {
+    #[cfg(test)]
+    if tests::STAGE_JOURNAL_READ_ERROR.with_borrow(|failure| failure.as_deref() == Some(stage)) {
+        return Err(io::Error::from_raw_os_error(libc::EIO));
+    }
+    let mut file = match sfs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(stage.join(STAGE_JOURNAL)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(StageContents::default()),
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let mut contents = StageContents::default();
+    let mut sources = None;
+    let bytes = bytes.strip_suffix(b"\n").ok_or_else(|| io::Error::other("incomplete Trash stage journal"))?;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        match serde_json::from_slice(line)? {
+            StageEntry::SwapSources(observed) => sources = Some(observed),
+            StageEntry::Protected(name, identity) => {
+                olo_files::trash::check_name(&name)?;
+                contents.protected.insert(name, identity);
+            }
+            StageEntry::NoSwap => {
+                contents.staged = Some(StagedItems::new());
+            }
+            StageEntry::Item(name, item) => {
+                olo_files::trash::check_name(&name)?;
+                contents.staged.as_mut().ok_or_else(|| io::Error::other("stage item without a no-swap journal"))?.insert(name, item);
+            }
+            StageEntry::Restoring(name, restoring) => {
+                olo_files::trash::check_name(&name)?;
+                contents.restoring.insert(name, restoring);
+            }
+        }
+    }
+    if contents.staged.is_none()
+        && let Some(sources) = sources
+    {
+        let matches = |path: &Path, identity| match EntryIdentity::at(path) {
+            Ok(actual) => Ok(actual == identity),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        };
+        let swapped_files = matches(&stage.join("files"), sources.files)?;
+        let swapped_info = matches(&stage.join("info"), sources.info)?;
+        if swapped_info && !swapped_files {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        contents.swapped = swapped_files && swapped_info;
+    }
+    Ok(contents)
+}
+
+fn record_missing(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ENAMETOOLONG)
+}
+
+fn record_identity(path: &Path) -> io::Result<Option<EntryIdentity>> {
+    match EntryIdentity::at(path) {
+        Ok(identity) => Ok(Some(identity)),
+        Err(error) if record_missing(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Items left in a stage and folders whose contents could not be read.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Unrecovered {
+    pub items: Vec<(OsString, PathBuf)>,
+    pub unreadable: BTreeMap<PathBuf, String>,
+}
+
+impl Unrecovered {
+    fn item(&mut self, name: OsString, folder: &Path) {
+        self.items.push((name, folder.to_path_buf()));
+    }
+
+    fn unreadable(&mut self, folder: &Path, error: io::Error) {
+        self.unreadable.entry(folder.to_path_buf()).or_insert_with(|| error.to_string());
+    }
+
+    fn extend(&mut self, other: Unrecovered) {
+        self.items.extend(other.items);
+        for (folder, error) in other.unreadable {
+            self.unreadable.entry(folder).or_insert(error);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.unreadable.is_empty()
+    }
+
+    fn drop_missing_folders(&mut self) {
+        self.unreadable.retain(|folder, _| !sfs::symlink_metadata(folder).is_err_and(|error| error.kind() == io::ErrorKind::NotFound));
+    }
+}
+
 /// Why something couldn't be removed, as a person would say it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Why {
@@ -1543,7 +1933,7 @@ impl Why {
             Some(libc::EROFS) => Why::ReadOnlyDisk,
             _ => {
                 let said = e.to_string();
-                Why::Other(said.split(" (os error ").next().unwrap_or(&said).trim_end_matches('.').to_owned())
+                Why::Other(system_reason(&said).to_owned())
             }
         }
     }
@@ -1558,6 +1948,10 @@ impl Why {
             Why::Other(said) => olo_kit::tr!("The system’s reason: {}.", said).to_string(),
         }
     }
+}
+
+fn system_reason(said: &str) -> &str {
+    said.split(" (os error ").next().unwrap_or(said).trim_end_matches('.')
 }
 
 /// How many names an alert gives before "and N more".
@@ -1575,7 +1969,7 @@ fn named(names: &[String]) -> (String, usize) {
 /// stayed in the Trash (by the names it has there, counted as what is
 /// there), why in plain words (each reason once), whether some of what was
 /// inside went, and what couldn't be put back, with the folder it is in.
-fn leftovers(stayed: &[Stayed], unrecovered: &[(OsString, PathBuf)]) -> Option<Leftovers> {
+fn leftovers(stayed: &[Stayed], unrecovered: &Unrecovered) -> Option<Leftovers> {
     if stayed.is_empty() && unrecovered.is_empty() {
         return None;
     }
@@ -1601,13 +1995,23 @@ fn leftovers(stayed: &[Stayed], unrecovered: &[(OsString, PathBuf)]) -> Option<L
     if !rest.is_empty() {
         paragraphs.push(rest.join(" "));
     }
-    let show = unrecovered.first().map(|(_, dir)| dir.clone());
-    if let Some(dir) = &show {
+    let mut by_folder: BTreeMap<&Path, Vec<String>> = BTreeMap::new();
+    for (name, dir) in &unrecovered.items {
+        by_folder.entry(dir.as_path()).or_default().push(lossy(name));
+    }
+    let show = by_folder.keys().next().map(|dir| dir.to_path_buf()).or_else(|| unrecovered.unreadable.keys().next().and_then(|dir| dir.parent()).map(Path::to_path_buf));
+    for (dir, names) in by_folder {
         let place = fs::display_path(dir);
-        paragraphs.push(match named(&unrecovered.iter().map(|(n, _)| lossy(n)).collect::<Vec<_>>()) {
+        paragraphs.push(match named(&names) {
             (names, 0) => olo_kit::tr!("{} couldn’t be put back in the Trash. Look in “{}”.", names, place).to_string(),
             (names, more) => olo_kit::tr!("{} and {} more couldn’t be put back in the Trash. Look in “{}”.", names, more, place).to_string(),
         });
+    }
+    for (dir, error) in &unrecovered.unreadable {
+        let place = fs::display_path(dir);
+        let folder = olo_kit::tr!("Some items may still be in “{}”, but Tracker couldn’t read that folder.", place);
+        let reason = olo_kit::tr!("The system’s reason: {}.", system_reason(error));
+        paragraphs.push(format!("{folder} {reason}"));
     }
     Some(Leftovers { title: "Empty Trash", message: format!("{title}\n\n{}", paragraphs.join("\n\n")), show })
 }
@@ -1645,23 +2049,114 @@ fn real_folders(files: &Path, info: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn trash_rename(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(error) = tests::rename_refusal(from) {
+        return Err(io::Error::from_raw_os_error(error));
+    }
+    fs::rename_new(from, to)
+}
+
+fn stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
+    #[cfg(test)]
+    if let Some(error) = tests::STAGE_READ_ERROR.get() {
+        return Err(io::Error::from_raw_os_error(error));
+    }
+    sfs::read_dir(dir)
+}
+
 /// Each item in `files`, and its record in `info`, moved into a stage's
 /// (`old_files`, `old_info`): what an emptying does where the two folders
 /// can't be swapped. An item whose record can't go with it goes back: it
-/// stays in the Trash, whole and with its record, rather than be emptied
-/// apart from it.
-fn move_each(files: &Path, info: &Path, old_files: &Path, old_info: &Path) {
-    let Ok(entries) = sfs::read_dir(files) else { return };
-    for name in entries.flatten().map(|e| e.file_name()) {
+/// stays in the Trash with its record. If that move back also fails, the
+/// staged item is kept for recovery. Report refusals in both locations.
+fn move_each(
+    trash: &Path,
+    stage: &Path,
+    unstaged: &mut Vec<Stayed>,
+    staged: &mut Vec<Stayed>,
+    journal: &mut File,
+    protected: &ProtectedRecords,
+    check: &mut dyn FnMut() -> io::Result<()>,
+) -> (StagedItems, io::Result<()>) {
+    let (files, info) = (trash.join("files"), trash.join("info"));
+    let mut entries = StagedItems::new();
+    let names = sfs::read_dir(&files).and_then(|names| {
+        names
+            .map(|entry| {
+                check()?;
+                entry.map(|entry| entry.file_name())
+            })
+            .collect::<io::Result<Vec<_>>>()
+    });
+    let names = match names {
+        Ok(names) => names,
+        Err(error) => return (entries, Err(error)),
+    };
+    let (old_files, old_info) = (stage.join("files"), stage.join("info"));
+    for name in names {
+        if let Err(error) = check() {
+            return (entries, Err(error));
+        }
         let (from, to) = (files.join(&name), old_files.join(&name));
-        if fs::rename_new(&from, &to).is_err() {
+        let (record, old_record) = (info.join(record_name(&name)), old_info.join(record_name(&name)));
+        let observed = EntryIdentity::at(&from).and_then(|item| {
+            let record = if protected.contains_key(&name) { None } else { record_identity(&record)? };
+            Ok(StagedItem { item, remove: false, record })
+        });
+        let mut observed = match observed {
+            Ok(observed) => observed,
+            Err(error) => {
+                if EntryIdentity::at(&from).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                    continue;
+                }
+                unstaged.push(Stayed { name, why: Why::of(&error), partial: false });
+                continue;
+            }
+        };
+        // Record intent before renaming. Recovery checks the identities at
+        // the destination, even when the process did not finish staging.
+        if let Err(error) = journal_entry(journal, &StageEntry::Item(name.clone(), observed)) {
+            unstaged.push(Stayed { name, why: Why::of(&error), partial: false });
+            return (entries, Err(error));
+        }
+        if !observed.item.matches(&from) {
+            unstaged.push(Stayed { name, why: Why::of(&io::Error::from_raw_os_error(libc::ESTALE)), partial: false });
             continue;
         }
-        let (record, old_record) = (info.join(record_name(&name)), old_info.join(record_name(&name)));
-        if sfs::symlink_metadata(&record).is_ok() && fs::rename_new(&record, &old_record).is_err() {
-            let _ = fs::rename_new(&to, &from);
+        if let Err(error) = trash_rename(&from, &to) {
+            if error.kind() == io::ErrorKind::NotFound && sfs::symlink_metadata(&from).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                continue;
+            }
+            unstaged.push(Stayed { name, why: Why::of(&error), partial: false });
+            continue;
+        }
+        let moved_record = if !observed.item.matches(&to) {
+            Err(io::Error::from_raw_os_error(libc::ESTALE))
+        } else {
+            match observed.record {
+                Some(identity) if identity.matches(&record) => trash_rename(&record, &old_record),
+                Some(_) => Err(io::Error::from_raw_os_error(libc::ESTALE)),
+                None => Ok(()),
+            }
+        };
+        match moved_record {
+            Ok(()) => {
+                observed.remove = true;
+                entries.insert(name, observed);
+            }
+            Err(error) => {
+                let failure = Stayed { name, why: Why::of(&error), partial: false };
+                if observed.item.matches(&to) && trash_rename(&to, &from).is_ok() {
+                    unstaged.push(failure);
+                } else {
+                    entries.insert(failure.name.clone(), observed);
+                    staged.push(failure);
+                }
+            }
         }
     }
+    (entries, check())
 }
 
 /// Records in a stage's `old_info` given back to the Trash's `info`, where
@@ -1671,12 +2166,15 @@ fn move_each(files: &Path, info: &Path, old_files: &Path, old_info: &Path) {
 /// between an emptying's two swaps lands in the new `files` with its record
 /// in the old `info`: the record was deleted with the stage, and the item
 /// left in the Trash with nowhere to be put back to.
-fn return_records(old_files: &Path, old_info: &Path, files: &Path, info: &Path, since: std::time::SystemTime) {
+fn return_records(old_files: &Path, old_info: &Path, files: &Path, info: &Path, since: std::time::SystemTime, contents: &StageContents, restored: &BTreeSet<OsString>) {
     let Ok(entries) = sfs::read_dir(old_info) else { return };
     let since = since.checked_sub(std::time::Duration::from_secs(10)).unwrap_or(since);
     for e in entries.flatten() {
         let record = e.file_name();
         let Some(item) = Path::new(&record).file_stem().filter(|_| Path::new(&record).extension().is_some_and(|x| x == "trashinfo")) else { continue };
+        if contents.protected.contains_key(item) || contents.restoring.contains_key(item) || restored.contains(item) {
+            continue;
+        }
         if sfs::symlink_metadata(old_files.join(item)).is_ok() || sfs::symlink_metadata(files.join(item)).is_err() {
             continue;
         }
@@ -1684,8 +2182,195 @@ fn return_records(old_files: &Path, old_info: &Path, files: &Path, info: &Path, 
             continue;
         }
         // (Never over a record that is there: `rename_new`.)
-        let _ = fs::rename_new(&e.path(), &info.join(&record));
+        let _ = trash_rename(&e.path(), &info.join(&record));
     }
+}
+
+fn trash_stages(trash: &Path) -> io::Result<Vec<PathBuf>> {
+    sfs::read_dir(trash)?
+        .filter_map(|entry| match entry {
+            Ok(entry) if is_stage(&entry.file_name()) => Some(Ok(entry.path())),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect()
+}
+
+/// A record still in the Trash may belong to an older stage's item.
+fn protected_records(stages: &[PathBuf], live_files: &Path, info: &Path, kept: &mut Unrecovered) -> ProtectedRecords {
+    let mut protected = ProtectedRecords::new();
+    for stage in stages {
+        let files = stage.join("files");
+        let old_info = stage.join("info");
+        let contents = match read_stage_contents(stage) {
+            Ok(contents) => contents,
+            Err(error) => {
+                if retire_empty_stage(stage) {
+                    continue;
+                }
+                tracing::warn!(folder = ?stage, %error, "tracker: could not read a Trash stage journal");
+                kept.item(STAGE_JOURNAL.into(), stage);
+                continue;
+            }
+        };
+        match sfs::read_dir(&files) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            kept.unreadable(&files, error);
+                            continue;
+                        }
+                    };
+                    let name = entry.file_name();
+                    if contents.protected.contains_key(&name) {
+                        continue;
+                    }
+                    let expected = match &contents.staged {
+                        Some(items) => {
+                            let Some(item) = items.get(&name) else { continue };
+                            let Some(record) = item.record else { continue };
+                            Some((item.item, record))
+                        }
+                        None => match contents.restoring.get(&name) {
+                            Some(restoring) => Some((restoring.item, restoring.record)),
+                            None if contents.swapped => continue,
+                            None => None,
+                        },
+                    };
+                    if let Some((item, _)) = expected {
+                        match EntryIdentity::at(&entry.path()) {
+                            Ok(actual) if actual == item => {}
+                            Ok(_) => continue,
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                            Err(error) => {
+                                kept.unreadable(&files, error);
+                                continue;
+                            }
+                        }
+                    } else {
+                        // With no recorded identity, a live pair belongs
+                        // to the live item.
+                        match sfs::symlink_metadata(live_files.join(&name)) {
+                            Ok(_) => continue,
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                            Err(error) => {
+                                kept.unreadable(live_files, error);
+                                continue;
+                            }
+                        }
+                    }
+                    let record = record_name(&name);
+                    let staged_record = old_info.join(&record);
+                    match record_identity(&staged_record) {
+                        Ok(Some(_)) if contents.owns_record(&name, &staged_record) => {}
+                        Ok(_) => match record_identity(&info.join(&record)) {
+                            Ok(Some(identity)) if expected.is_none_or(|(_, record)| record == identity) => {
+                                protected.insert(name, identity);
+                            }
+                            Ok(_) => {}
+                            Err(error) => kept.unreadable(info, error),
+                        },
+                        Err(error) => kept.unreadable(&old_info, error),
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => kept.unreadable(&files, error),
+        }
+    }
+    protected
+}
+
+/// After a swap, return records belonging to an older stage before
+/// trying to restore its items. A refused return leaves the record here.
+fn restore_protected_records(stage: &Path, files: &Path, info: &Path, contents: &StageContents, blocked: &BTreeSet<OsString>, claims: &MissingClaims, exact_only: bool) {
+    if contents.staged.is_some() || claims.unreadable_files || (!exact_only && claims.unreadable_info) {
+        return;
+    }
+    for (name, identity) in &contents.protected {
+        let exact = claims.names.get(name).map(|count| &count.exact);
+        let selected = if exact_only { exact.and_then(|exact| exact.get(identity)) == Some(&1) } else { exact.is_none_or(BTreeMap::is_empty) };
+        if !selected || blocked.contains(name) {
+            continue;
+        }
+        let record = record_name(name);
+        let from = stage.join("info").join(&record);
+        if identity.matches(&from) && sfs::symlink_metadata(files.join(name)).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
+            let _ = trash_rename(&from, &info.join(record));
+        }
+    }
+}
+
+fn blocked_protected_records(stage: &Path, contents: &StageContents) -> BTreeSet<OsString> {
+    if contents.staged.is_some() {
+        return BTreeSet::new();
+    }
+    contents.protected.keys().filter(|name| !record_identity(&stage.join("info").join(record_name(name))).is_ok_and(|identity| identity.is_none())).cloned().collect()
+}
+
+/// Reserve the names of items whose records have yet to be reunited with
+/// them. A recorded identity has priority over a legacy name-only claim.
+fn collect_missing_claims(stage: &Path, contents: &StageContents, claims: &mut MissingClaims, kept: &mut Unrecovered) {
+    let (files, info) = (stage.join("files"), stage.join("info"));
+    let mut names = BTreeSet::new();
+    let mut incomplete = false;
+    match unverified_stage_entries(&files) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(entry) => {
+                        names.insert(entry.file_name());
+                    }
+                    Err(error) => {
+                        incomplete = true;
+                        kept.unreadable(&files, error);
+                    }
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => {
+            incomplete = true;
+            kept.unreadable(&files, error);
+        }
+    }
+    if incomplete {
+        claims.unreadable_files = true;
+        if let Some(staged) = &contents.staged {
+            names.extend(staged.keys().cloned());
+        }
+        names.extend(contents.restoring.keys().cloned());
+    }
+    for name in names {
+        let Some(kind) = contents.claim_kind(&name) else { continue };
+        let path = files.join(&name);
+        let expected = contents.staged.as_ref().and_then(|items| items.get(&name)).map(|item| item.item).or_else(|| contents.restoring.get(&name).map(|item| item.item));
+        if let Some(expected) = expected {
+            match EntryIdentity::at(&path) {
+                Ok(actual) if actual == expected => {}
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => kept.unreadable(&files, error),
+            }
+        }
+        let record = info.join(record_name(&name));
+        match record_identity(&record) {
+            Ok(Some(_)) if contents.owns_record(&name, &record) => continue,
+            Err(error) => kept.unreadable(&info, error),
+            Ok(_) => {}
+        }
+        claims.add(name, kind);
+    }
+    claims.note_unreadable_folders(kept);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestorePass {
+    All,
+    Exact,
+    Remaining,
 }
 
 /// Swap two paths, atomically (both stay there throughout).
@@ -1699,22 +2384,32 @@ fn exchange(a: &Path, b: &Path) -> io::Result<()> {
 
 /// An emptying cut short: what is left in `old_files` (and its records in
 /// `old_info`) back in the Trash, under names free there.
-fn put_back(old_files: &Path, old_info: &Path, files: &Path, info: &Path) -> (Vec<(std::ffi::OsString, std::ffi::OsString)>, Vec<(std::ffi::OsString, String)>) {
-    let mut back: Vec<(std::ffi::OsString, std::ffi::OsString)> = Vec::new();
-    let mut kept: Vec<(std::ffi::OsString, String)> = Vec::new();
-    let mut names: Vec<std::ffi::OsString> = Vec::new();
-    match sfs::read_dir(old_files) {
+fn put_back(
+    stage: &Path,
+    files: &Path,
+    info: &Path,
+    contents: &mut StageContents,
+    blocked: &BTreeSet<OsString>,
+    claims: &mut MissingClaims,
+    pass: RestorePass,
+) -> (Vec<(OsString, OsString)>, Unrecovered) {
+    let (old_files, old_info) = (stage.join("files"), stage.join("info"));
+    let (old_files, old_info) = (old_files.as_path(), old_info.as_path());
+    let mut back = Vec::new();
+    let mut kept = Unrecovered::default();
+    let mut names = Vec::new();
+    match stage_entries(old_files) {
         Ok(left) => {
-            for e in left {
-                match e {
-                    Ok(e) => names.push(e.file_name()),
-                    Err(e) => kept.push((std::ffi::OsString::new(), e.to_string())),
+            for entry in left {
+                match entry {
+                    Ok(entry) => names.push(entry.file_name()),
+                    Err(error) => kept.unreadable(old_files, error),
                 }
             }
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return (back, kept),
-        Err(e) => {
-            kept.push((std::ffi::OsString::new(), e.to_string()));
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return (back, kept),
+        Err(error) => {
+            kept.unreadable(old_files, error);
             return (back, kept);
         }
     }
@@ -1722,62 +2417,159 @@ fn put_back(old_files: &Path, old_info: &Path, files: &Path, info: &Path) -> (Ve
     for name in names {
         let from = old_files.join(&name);
         let from_record = old_info.join(record_name(&name));
-        let has_record = sfs::symlink_metadata(&from_record).is_ok();
-        let mut trouble = None;
-        let mut done = false;
-        // Its record still in the Trash's own `info`, and nothing there under
-        // its name: an emptying cut short between its two swaps (the items
-        // swapped out, their records not yet). It goes back under its own
-        // name, to its record. (Taken for a name in use, it came back as
-        // "name 2" with no record, and its record was left for nothing.)
-        if !has_record && sfs::symlink_metadata(info.join(record_name(&name))).is_ok() && sfs::symlink_metadata(files.join(&name)).is_err() {
-            match fs::rename_new(&from, &files.join(&name)) {
-                Ok(()) => {
-                    back.push((name.clone(), name));
+        let staged_item = contents.staged.as_ref().and_then(|entries| entries.get(&name)).copied();
+        let exact = staged_item.and_then(|item| item.record).is_some() || contents.restoring.contains_key(&name);
+        if pass != RestorePass::All && (pass == RestorePass::Exact) != exact {
+            continue;
+        }
+        if contents.staged.is_some() && !staged_item.is_some_and(|item| item.item.matches(&from)) {
+            kept.item(name, old_files);
+            continue;
+        }
+        let identity = match staged_item.map(|item| Ok(item.item)).unwrap_or_else(|| EntryIdentity::at(&from)) {
+            Ok(identity) => identity,
+            Err(_) => {
+                kept.item(name, old_files);
+                continue;
+            }
+        };
+        let restoring = contents.restoring.get(&name).copied();
+        if restoring.is_some_and(|expected| expected.item != identity) {
+            kept.item(name, old_files);
+            continue;
+        }
+        let protected = contents.protected.contains_key(&name);
+        let known_recordless = staged_item.is_some_and(|item| item.record.is_none());
+        let record = if protected || known_recordless {
+            None
+        } else {
+            match record_identity(&from_record) {
+                Ok(Some(record)) if staged_item.is_none_or(|item| item.record == Some(record)) && restoring.is_none_or(|expected| expected.record == record) => Some(record),
+                Ok(None) => None,
+                _ => {
+                    kept.item(name, old_files);
                     continue;
                 }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => {
-                    kept.push((name, e.to_string()));
+            }
+        };
+        let claim = if record.is_none() { contents.claim_kind(&name) } else { None };
+
+        // A record that is still in the Trash belongs to its original name.
+        // Restore to that name if it is free, otherwise keep the staged item.
+        if let Some(kind) = claim {
+            if matches!(kind, ClaimKind::NameOnly) && (blocked.contains(&name) || claims.unreadable_files || claims.unreadable_info) {
+                kept.item(name, old_files);
+                continue;
+            }
+            let may_claim = if staged_item.is_some() || restoring.is_some() {
+                true
+            } else {
+                // A live file with this name has its own record.
+                match sfs::symlink_metadata(files.join(&name)) {
+                    Ok(_) => false,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                    Err(_) => {
+                        kept.item(name, old_files);
+                        continue;
+                    }
+                }
+            };
+            if may_claim {
+                if !claims.allows(&name, kind) {
+                    kept.item(name, old_files);
                     continue;
+                }
+                let live_record = info.join(record_name(&name));
+                match record_identity(&live_record) {
+                    Ok(Some(actual)) if staged_item.and_then(|item| item.record).is_none_or(|expected| expected == actual) && restoring.is_none_or(|expected| expected.record == actual) => {
+                        if identity.matches(&from) && actual.matches(&live_record) && trash_rename(&from, &files.join(&name)).is_ok() {
+                            claims.release(&name, kind);
+                            back.push((name.clone(), name));
+                        } else {
+                            kept.item(name, old_files);
+                        }
+                        continue;
+                    }
+                    Ok(None) if staged_item.is_none_or(|item| item.record.is_none()) && restoring.is_none() => {}
+                    _ => {
+                        kept.item(name, old_files);
+                        continue;
+                    }
                 }
             }
         }
-        // (Its own name first, then 2, 3, …: a name is taken only where both
-        // it and its record are free, and moved without replacing anything.
-        // Each cut so that its record's name is a file name's most.)
+
+        // Its own name first, then numbered names. Move the item and its
+        // staged record together without replacing either destination.
+        let mut done = false;
         for attempt in 0..1000u32 {
             let target = fs::trash_name(&name, attempt + 1);
-            let (to, to_record) = (files.join(&target), info.join(record_name(&target)));
-            if sfs::symlink_metadata(&to).is_ok() || sfs::symlink_metadata(&to_record).is_ok() {
+            if claims.unreadable_info && (record.is_none() || target != name) {
+                break;
+            }
+            if blocked.contains(&target) || protected && target == name {
                 continue;
             }
-            match fs::rename_new(&from, &to) {
+            if claims.names.contains_key(&target) && !(target == name && claim.is_some_and(|kind| claims.allows(&name, kind))) {
+                continue;
+            }
+            let (to, to_record) = (files.join(&target), info.join(record_name(&target)));
+            match sfs::symlink_metadata(&to) {
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => break,
+            }
+            match record_identity(&to_record) {
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            if !identity.matches(&from) || record.is_some_and(|record| !record.matches(&from_record)) {
+                break;
+            }
+            if let Some(record) = record {
+                let restoring = RestoringItem { item: identity, record };
+                if contents.note_restore(stage, &name, restoring).is_err() {
+                    break;
+                }
+            }
+            if !identity.matches(&from) || record.is_some_and(|record| !record.matches(&from_record)) {
+                break;
+            }
+            match trash_rename(&from, &to) {
                 Ok(()) => {
-                    if has_record {
-                        match fs::rename_new(&from_record, &to_record) {
-                            Ok(()) => {}
-                            Err(e) => {
-                                // (The pair stays together in the stage.)
-                                let _ = sfs::rename(&to, &from);
-                                trouble = Some(e.to_string());
-                                break;
-                            }
+                    if !identity.matches(&to) {
+                        done = !identity.matches(&from);
+                        break;
+                    }
+                    if record.is_some_and(|record| !record.matches(&from_record) || trash_rename(&from_record, &to_record).is_err()) {
+                        // Try to put the item back beside its record. The
+                        // journal keeps the record if that move is refused.
+                        if identity.matches(&to) {
+                            let _ = trash_rename(&to, &from);
                         }
+                        if !identity.matches(&from) {
+                            if identity.matches(&to) {
+                                back.push((name.clone(), target));
+                            }
+                            // Only the record remains to be reported here.
+                            done = true;
+                        }
+                        break;
+                    }
+                    if let Some(kind) = claim {
+                        claims.release(&name, kind);
                     }
                     back.push((name.clone(), target));
                     done = true;
                     break;
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => {
-                    trouble = Some(e.to_string());
-                    break;
-                }
+                Err(_) => break,
             }
         }
         if !done {
-            kept.push((name, trouble.unwrap_or_else(|| "no free name".into())));
+            kept.item(name, old_files);
         }
     }
     (back, kept)
@@ -1795,30 +2587,88 @@ fn record_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
 /// Records in a stage's `info` whose item isn't in its `files`: the item
 /// went, its record couldn't, so the record goes now (and the stage can
 /// close). A record that names something still there is left alone.
-fn sweep_orphan_records(files: &Path, info: &Path) {
-    // (Not read: nothing swept — the stage simply doesn't close, and the
-    // next emptying takes it up.)
-    let Ok(entries) = sfs::read_dir(info) else { return };
+fn sweep_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
+    #[cfg(test)]
+    if tests::SWEEP_READ_ERROR.with_borrow_mut(|failure| {
+        if failure.as_deref() == Some(dir) {
+            failure.take();
+            true
+        } else {
+            false
+        }
+    }) {
+        return Err(io::Error::from_raw_os_error(libc::EIO));
+    }
+    sfs::read_dir(dir)
+}
+
+fn sweep_orphan_records(files: &Path, info: &Path, contents: &StageContents, kept: &mut Unrecovered) {
+    // A failed listing leaves records untouched. Cleanup can remove the
+    // stage only after verifying that both of its folders are empty.
+    let entries = match sweep_stage_entries(info) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => {
+            kept.unreadable(info, error);
+            return;
+        }
+    };
     for e in entries {
-        let Ok(e) = e else { return };
+        let e = match e {
+            Ok(e) => e,
+            Err(error) => {
+                kept.unreadable(info, error);
+                continue;
+            }
+        };
         let name = e.file_name();
-        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".trashinfo")) else { continue };
-        if sfs::symlink_metadata(files.join(stem)).is_err() {
-            let _ = sfs::remove_file(e.path());
+        let Some(stem) = Path::new(&name).file_stem().filter(|_| Path::new(&name).extension().is_some_and(|x| x == "trashinfo")) else {
+            kept.item(name, info);
+            continue;
+        };
+        if !contents.owns_record(stem, &e.path()) {
+            kept.item(name, info);
+            continue;
+        }
+        match sfs::symlink_metadata(files.join(stem)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !contents.owns_record(stem, &e.path()) || sfs::remove_file(e.path()).is_err() {
+                    kept.item(name, info);
+                }
+            }
+            Err(error) => kept.unreadable(files, error),
+            Ok(_) => {}
         }
     }
 }
 
 fn close_stage(stage: &Path) {
-    let _ = sfs::remove_dir(stage.join("files"));
-    let _ = sfs::remove_dir(stage.join("info"));
-    // (Its kept modes are of what was in `files`: gone with it.)
-    if sfs::symlink_metadata(stage.join("files")).is_err() {
-        let _ = sfs::remove_file(stage.join(MODES));
+    let (files, info) = (stage.join("files"), stage.join("info"));
+    let empty = |dir: &Path| match sfs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    if !empty(&files) || !empty(&info) {
+        return;
     }
-    let _ = sfs::remove_dir(stage);
+    let _ = sfs::remove_dir(&info);
+    let _ = sfs::remove_dir(&files);
+    if [&files, &info].iter().all(|dir| sfs::symlink_metadata(dir).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)) {
+        let _ = sfs::remove_file(stage.join(MODES));
+        let _ = sfs::remove_file(stage.join(STAGE_JOURNAL));
+        let _ = sfs::remove_dir(stage);
+    }
 }
 
+/// A journal that was never finished need not block recovery if the stage
+/// has no items or records. close_stage verifies both directories first.
+fn retire_empty_stage(stage: &Path) -> bool {
+    if !sfs::symlink_metadata(stage).is_ok_and(|metadata| metadata.is_dir()) {
+        return false;
+    }
+    close_stage(stage);
+    ["files", "info", STAGE_JOURNAL].iter().all(|name| sfs::symlink_metadata(stage.join(name)).is_err_and(|error| error.kind() == io::ErrorKind::NotFound))
+}
 /// One emptying of a Trash at a time, in whatever process: the turn is an
 /// exclusive lock on the Trash's own folder, let go when it is dropped — or
 /// when its process ends, however it ends, which is how a stage left by one
@@ -1844,23 +2694,26 @@ fn trash_turn(trash: &Path, wait: &mut dyn FnMut() -> io::Result<()>) -> io::Res
 /// — Tracker killed, the power gone, a logout — put back where the person
 /// sees it: each item with its record, each folder with its own mode. Done
 /// as Tracker starts (and by every emptying, for the stages before its
-/// own), never while an emptying runs: its stage is its own. How many
-/// items came back. (They stayed hidden — "0 items", Empty Trash greyed
-/// out — until something else was emptied: QA 032.)
-pub fn recover_trash(trash: &Path) -> usize {
-    let Ok(_turn) = trash_turn(trash, &mut || Err(io::ErrorKind::WouldBlock.into())) else { return 0 };
-    let Ok(entries) = sfs::read_dir(trash) else { return 0 };
+/// own), never while an emptying runs. Return how many items came back
+/// and the names and folders of those still in a stage.
+pub fn recover_trash(trash: &Path) -> (usize, Unrecovered) {
+    let Ok(_turn) = trash_turn(trash, &mut || Err(io::ErrorKind::WouldBlock.into())) else { return (0, Unrecovered::default()) };
+    let Ok(entries) = sfs::read_dir(trash) else { return (0, Unrecovered::default()) };
     let stages: Vec<PathBuf> = entries.flatten().filter(|e| is_stage(&e.file_name())).map(|e| e.path()).collect();
     if stages.is_empty() {
-        return 0;
+        return (0, Unrecovered::default());
     }
     let (files, info) = (trash.join("files"), trash.join("info"));
     if real_folders(&files, &info).is_err() {
-        return 0;
+        return (0, Unrecovered::default());
     }
     let _ = sfs::create_dir_all(&files);
     let _ = sfs::create_dir_all(&info);
-    stages.iter().map(|stage| put_back_stage(stage, &files, &info).0).sum()
+    recover_stages(&stages, &files, &info, &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None)
+}
+
+pub fn recovery_leftovers(unrecovered: &Unrecovered) -> Option<Leftovers> {
+    leftovers(&[], unrecovered)
 }
 
 /// A stage nobody is emptying, put back into the Trash: its folders' own
@@ -1868,13 +2721,104 @@ pub fn recover_trash(trash: &Path) -> usize {
 /// without replacing anything; a record whose item went before it could
 /// goes too, and the stage closes where it is empty. How many came back,
 /// and what couldn't, by name, with the folder it is in.
-fn put_back_stage(stage: &Path, files: &Path, info: &Path) -> (usize, Vec<(OsString, PathBuf)>) {
-    let (old_files, old_info) = (stage.join("files"), stage.join("info"));
-    restore_modes(stage);
-    let (back, kept) = put_back(&old_files, &old_info, files, info);
-    sweep_orphan_records(&old_files, &old_info);
-    close_stage(stage);
-    (back.len(), kept.into_iter().map(|(name, _)| (name, old_files.clone())).collect())
+fn recover_stages(
+    stages: &[PathBuf],
+    files: &Path,
+    info: &Path,
+    blocked: &mut BTreeSet<OsString>,
+    restored: &mut BTreeSet<OsString>,
+    claims: &mut MissingClaims,
+    current: Option<(&Path, &StageContents)>,
+) -> (usize, Unrecovered) {
+    let mut unrecovered = Unrecovered::default();
+    let mut verified = Vec::new();
+    for stage in stages {
+        match read_stage_contents(stage) {
+            Ok(contents) => {
+                let mut observed = Unrecovered::default();
+                collect_missing_claims(stage, &contents, claims, &mut observed);
+                verified.push((stage, contents, observed, Unrecovered::default()));
+            }
+            Err(error) => keep_unverified_stage(stage, error, &mut unrecovered, blocked, claims),
+        }
+    }
+    claims.note_unreadable_folders(&unrecovered);
+    for exact_only in [true, false] {
+        for (stage, contents) in current.into_iter().chain(verified.iter().map(|(stage, contents, _, _)| (stage.as_path(), contents))) {
+            restore_protected_records(stage, files, info, contents, blocked, claims, exact_only);
+        }
+    }
+    for (stage, contents) in current.into_iter().chain(verified.iter().map(|(stage, contents, _, _)| (stage.as_path(), contents))) {
+        blocked.extend(blocked_protected_records(stage, contents));
+    }
+    for (stage, contents, _, _) in &verified {
+        restore_modes(stage, contents);
+    }
+    let mut recovered = 0;
+    for pass in [RestorePass::Exact, RestorePass::Remaining] {
+        for (stage, contents, _, kept) in &mut verified {
+            if pass == RestorePass::Exact && contents.restoring.is_empty() && contents.staged.as_ref().is_none_or(|items| items.values().all(|item| item.record.is_none())) {
+                continue;
+            }
+            let (back, report) = put_back(stage, files, info, contents, blocked, claims, pass);
+            recovered += back.len();
+            restored.extend(back.into_iter().map(|(_, name)| name));
+            claims.note_unreadable_folders(&report);
+            kept.extend(report);
+        }
+    }
+    for (stage, contents, mut observed, mut kept) in verified {
+        if kept.unreadable.is_empty() {
+            sweep_orphan_records(&stage.join("files"), &stage.join("info"), &contents, &mut kept);
+            close_stage(stage);
+        }
+        observed.extend(kept);
+        observed.drop_missing_folders();
+        unrecovered.extend(observed);
+    }
+    (recovered, unrecovered)
+}
+
+fn keep_unverified_stage(stage: &Path, error: io::Error, kept: &mut Unrecovered, blocked: &mut BTreeSet<OsString>, claims: &mut MissingClaims) {
+    if retire_empty_stage(stage) {
+        return;
+    }
+    tracing::warn!(folder = ?stage, %error, "tracker: could not read a Trash stage journal");
+    kept.item(STAGE_JOURNAL.into(), stage);
+    for folder in ["files", "info"] {
+        let dir = stage.join(folder);
+        match unverified_stage_entries(&dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => {
+                            let name = entry.file_name();
+                            if folder == "files" {
+                                blocked.insert(name.clone());
+                            } else if folder == "info"
+                                && let Some(stem) = Path::new(&name).file_stem().filter(|_| Path::new(&name).extension().is_some_and(|ext| ext == "trashinfo"))
+                            {
+                                blocked.insert(stem.to_owned());
+                            }
+                            kept.item(name, &dir);
+                        }
+                        Err(error) => kept.unreadable(&dir, error),
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => kept.unreadable(&dir, error),
+        }
+    }
+    claims.note_unreadable_folders(kept);
+}
+
+fn unverified_stage_entries(dir: &Path) -> io::Result<sfs::ReadDir> {
+    #[cfg(test)]
+    if tests::STAGE_INFO_READ_ERROR.with_borrow(|failure| failure.as_deref() == Some(dir)) {
+        return Err(io::Error::from_raw_os_error(libc::EACCES));
+    }
+    sfs::read_dir(dir)
 }
 
 /// The file in a stage that keeps its folders' own modes.
@@ -1913,7 +2857,7 @@ fn note_mode(journal: &Path, root: &Path, folder: &Path, mode: u32) {
 /// deepest first — each is reached through the ones above it, which still
 /// have the bits the walk gave them. One that is gone, or isn't the
 /// person's own folder any more, is passed over.
-fn restore_modes(stage: &Path) {
+fn restore_modes(stage: &Path, contents: &StageContents) {
     use std::os::unix::ffi::OsStringExt as _;
     let Ok(text) = sfs::read(stage.join(MODES)) else { return };
     let root = stage.join("files");
@@ -1938,6 +2882,14 @@ fn restore_modes(stage: &Path) {
         // climbs out of it.)
         if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
             continue;
+        }
+        if let Some(std::path::Component::Normal(name)) = rel.components().next() {
+            let item = root.join(name);
+            if contents.staged.as_ref().is_some_and(|entries| !entries.get(name).is_some_and(|entry| entry.item.matches(&item)))
+                || contents.restoring.get(name).is_some_and(|restoring| !restoring.item.matches(&item))
+            {
+                continue;
+            }
         }
         if let Ok(own) = fs::OwnFolder::open(&root.join(rel)) {
             let _ = own.set_mode(mode);
@@ -1993,6 +2945,1516 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc;
+
+    #[derive(Clone, Copy)]
+    enum RenameRefusal {
+        All(i32),
+        Record { rollback: bool },
+        RecordWithContender,
+        RecordForItem,
+        RestoreRecordWithContender,
+        RestoreRecordAndRollbackRefused,
+        CancelDuringStaging { refuse: bool },
+        CurrentStageRollback,
+    }
+
+    #[derive(Clone, Copy)]
+    enum JournalWriteRefusal {
+        Item,
+        Restoring,
+    }
+
+    thread_local! {
+        static TRASH_RENAME_REFUSAL: std::cell::Cell<Option<RenameRefusal>> = const { std::cell::Cell::new(None) };
+        pub(super) static STAGE_READ_ERROR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+        pub(super) static IDENTITY_LOOKUP_ERROR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        pub(super) static STAGE_JOURNAL_READ_ERROR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        pub(super) static STAGE_INFO_READ_ERROR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        pub(super) static SWEEP_READ_ERROR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        static JOURNAL_WRITE_REFUSAL: std::cell::Cell<Option<JournalWriteRefusal>> = const { std::cell::Cell::new(None) };
+        static STAGE_CANCEL: std::cell::RefCell<Option<(Arc<AtomicBool>, usize)>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn rename_refusal(from: &Path) -> Option<i32> {
+        match TRASH_RENAME_REFUSAL.get()? {
+            RenameRefusal::All(error) => Some(error),
+            RenameRefusal::Record { rollback } => {
+                let record = from.extension().is_some_and(|e| e == "trashinfo");
+                let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
+                (record || rollback && staged).then_some(libc::EOPNOTSUPP)
+            }
+            RenameRefusal::RecordWithContender => {
+                if from.file_name().is_some_and(|n| n == "notes.trashinfo") {
+                    let file = from.parent().unwrap().parent().unwrap().join("files/notes");
+                    sfs::OpenOptions::new().create_new(true).write(true).open(file).unwrap().write_all(b"newer").unwrap();
+                    Some(libc::EOPNOTSUPP)
+                } else {
+                    None
+                }
+            }
+            RenameRefusal::RecordForItem => {
+                let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
+                from.file_name().is_some_and(|n| n == "retain.trashinfo" || staged && n == "retain").then_some(libc::EOPNOTSUPP)
+            }
+            RenameRefusal::RestoreRecordWithContender => {
+                if from.file_name().is_some_and(|name| name == "notes.trashinfo") {
+                    let peer = from.parent().unwrap().parent().unwrap().join("files/notes");
+                    sfs::OpenOptions::new().create_new(true).write(true).open(peer).unwrap().write_all(b"contender").unwrap();
+                    Some(libc::EOPNOTSUPP)
+                } else {
+                    None
+                }
+            }
+            RenameRefusal::RestoreRecordAndRollbackRefused => {
+                let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
+                (from.file_name().is_some_and(|name| name == "notes.trashinfo" || !staged && name == "notes")).then_some(libc::EACCES)
+            }
+            RenameRefusal::CancelDuringStaging { refuse } => {
+                let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
+                if !staged && from.parent().and_then(Path::file_name).is_some_and(|name| name == "files") {
+                    STAGE_CANCEL.with_borrow_mut(|control| {
+                        let (cancel, count) = control.as_mut().unwrap();
+                        *count += 1;
+                        cancel.store(true, Ordering::Relaxed);
+                    });
+                    return refuse.then_some(libc::EACCES);
+                }
+                None
+            }
+            RenameRefusal::CurrentStageRollback => {
+                let stage = from.parent().and_then(Path::parent).and_then(Path::file_name);
+                (from.file_name().is_some_and(|name| name == "notes.trashinfo" || name == "notes" && stage.is_some_and(|stage| stage == ".emptying 2"))).then_some(libc::EACCES)
+            }
+        }
+    }
+
+    pub(super) fn journal_write_refused(entry: &StageEntry) -> bool {
+        let refuse = matches!((JOURNAL_WRITE_REFUSAL.get(), entry), (Some(JournalWriteRefusal::Item), StageEntry::Item(..)) | (Some(JournalWriteRefusal::Restoring), StageEntry::Restoring(..)));
+        if refuse {
+            JOURNAL_WRITE_REFUSAL.set(None);
+        }
+        refuse
+    }
+
+    fn refusing_rename<T>(refusal: RenameRefusal, run: impl FnOnce() -> T) -> T {
+        struct Reset(Option<RenameRefusal>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TRASH_RENAME_REFUSAL.set(self.0);
+            }
+        }
+        let _reset = Reset(TRASH_RENAME_REFUSAL.replace(Some(refusal)));
+        run()
+    }
+
+    fn put_trash_fixture(trash: &Path, names: &[&str]) {
+        sfs::create_dir_all(trash.join("files")).unwrap();
+        sfs::create_dir_all(trash.join("info")).unwrap();
+        for name in names {
+            sfs::write(trash.join("files").join(name), name).unwrap();
+            sfs::write(trash.join("info").join(format!("{name}.trashinfo")), "[Trash Info]\nPath=/home/me/x\n").unwrap();
+        }
+    }
+
+    fn trash_warning(run: impl FnOnce(&mut Option<Leftovers>) -> io::Result<()>) -> io::Result<Option<Leftovers>> {
+        let mut warning = None;
+        run(&mut warning)?;
+        Ok(warning)
+    }
+
+    fn put_journaled_stage_item(stage: &Path, name: &str, text: &str, record: Option<EntryIdentity>) {
+        put_trash_fixture(stage, &[]);
+        let path = stage.join("files").join(name);
+        sfs::write(&path, text).unwrap();
+        let item = StagedItem { item: EntryIdentity::at(&path).unwrap(), remove: false, record };
+        let mut journal = sfs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(stage.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::NoSwap).unwrap();
+        journal_entry(&mut journal, &StageEntry::Item(name.into(), item)).unwrap();
+    }
+
+    fn put_protected_record_stage(stage: &Path, name: &str) -> EntryIdentity {
+        put_trash_fixture(stage, &[]);
+        let path = stage.join("info").join(record_name(OsStr::new(name)));
+        sfs::write(&path, "older record").unwrap();
+        let identity = EntryIdentity::at(&path).unwrap();
+        let mut journal = sfs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(stage.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::Protected(name.into(), identity)).unwrap();
+        identity
+    }
+
+    fn put_first_exchange_stage(trash: &Path, stage: &Path, text: &str) {
+        put_trash_fixture(trash, &[]);
+        put_trash_fixture(stage, &[]);
+        sfs::write(trash.join("files/notes"), text).unwrap();
+        let sources = SwapSources { files: EntryIdentity::at(&trash.join("files")).unwrap(), info: EntryIdentity::at(&trash.join("info")).unwrap() };
+        drop(init_stage_journal(stage, [StageEntry::SwapSources(sources)]).unwrap());
+        exchange(&trash.join("files"), &stage.join("files")).unwrap();
+    }
+
+    #[test]
+    fn no_replace_fix10_protected_returns_wait_for_the_claimant_inventory() {
+        let scratch = crate::test_dir::new("no-replace-incomplete-protected-order-");
+        let trash = scratch.path();
+        let first = trash.join(EMPTYING);
+        let held_first = trash.join(".emptying 2");
+        let held_exact = trash.join(".emptying 3");
+        let exact = trash.join(".emptying 4");
+        put_first_exchange_stage(trash, &first, "older item");
+        put_protected_record_stage(&held_first, "notes");
+        let identity = put_protected_record_stage(&held_exact, "notes");
+        sfs::write(held_exact.join("info/notes.trashinfo"), "exact record").unwrap();
+        put_journaled_stage_item(&exact, "notes", "exact item", Some(identity));
+        let stages = [first.clone(), held_first.clone(), held_exact.clone(), exact.clone()];
+        STAGE_JOURNAL_READ_ERROR.replace(Some(exact.clone()));
+        STAGE_INFO_READ_ERROR.replace(Some(exact.join("files")));
+        let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+        STAGE_JOURNAL_READ_ERROR.replace(None);
+        STAGE_INFO_READ_ERROR.replace(None);
+        assert_eq!(back, 0);
+        assert!(kept.unreadable.contains_key(&exact.join("files")));
+        assert!(!trash.join("info/notes.trashinfo").exists(), "do not publish a name-only protected record while the claimant inventory is incomplete");
+        assert_eq!(sfs::read_to_string(held_first.join("info/notes.trashinfo")).unwrap(), "older record");
+        assert_eq!(sfs::read_to_string(held_exact.join("info/notes.trashinfo")).unwrap(), "exact record");
+        let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+        assert_eq!(back, 1);
+        assert!(kept.items.contains(&("notes".into(), first.join("files"))));
+        assert!(kept.items.contains(&("notes.trashinfo".into(), held_first.join("info"))));
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "exact item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "exact record");
+    }
+
+    #[test]
+    fn no_replace_fix10_transient_sweep_error_does_not_report_removed_stage() {
+        let scratch = crate::test_dir::new("no-replace-sweep-closed-stage-");
+        let mut failures = Vec::new();
+        for startup in [false, true] {
+            let trash = scratch.path().join(startup.to_string());
+            let stage = trash.join(EMPTYING);
+            put_trash_fixture(&trash, &[]);
+            let warning = if startup {
+                let record = trash.join("info/notes.trashinfo");
+                sfs::write(&record, "exact record").unwrap();
+                put_journaled_stage_item(&stage, "notes", "exact item", Some(EntryIdentity::at(&record).unwrap()));
+                SWEEP_READ_ERROR.replace(Some(stage.join("info")));
+                let (back, kept) = recover_trash(&trash);
+                assert_eq!(back, 1);
+                assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "exact item");
+                assert_eq!(sfs::read_to_string(&record).unwrap(), "exact record");
+                recovery_leftovers(&kept)
+            } else {
+                put_trash_fixture(&trash, &["notes"]);
+                let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+                let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+                SWEEP_READ_ERROR.replace(Some(stage.join("info")));
+                let warning = trash_warning(|warning| w.empty_trash_at(&trash, warning)).unwrap();
+                assert!(!trash.join("files/notes").exists());
+                warning
+            };
+            assert!(SWEEP_READ_ERROR.replace(None).is_none(), "the sweep consumed the injected error");
+            assert!(!stage.exists());
+            if warning.is_some() {
+                failures.push(format!("startup {startup}: {warning:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix9_hidden_info_defers_name_only_record_claims() {
+        let scratch = crate::test_dir::new("no-replace-hidden-record-");
+        let trash = scratch.path();
+        let first = trash.join(EMPTYING);
+        put_first_exchange_stage(trash, &first, "older recorded item");
+        let held = trash.join(".emptying 2");
+        put_protected_record_stage(&held, "notes");
+        let live_record = trash.join("info/notes.trashinfo");
+        sfs::write(&live_record, "unrelated live record").unwrap();
+        STAGE_JOURNAL_READ_ERROR.replace(Some(held.clone()));
+        STAGE_INFO_READ_ERROR.replace(Some(held.join("info")));
+        let (back, kept) = recover_trash(trash);
+        STAGE_JOURNAL_READ_ERROR.replace(None);
+        STAGE_INFO_READ_ERROR.replace(None);
+        assert_eq!(back, 0);
+        assert!(kept.items.contains(&("notes".into(), first.join("files"))));
+        assert!(kept.unreadable.contains_key(&held.join("info")));
+        assert!(!trash.join("files/notes").exists());
+        assert_eq!(sfs::read_to_string(&live_record).unwrap(), "unrelated live record");
+        sfs::remove_file(&live_record).unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "older recorded item");
+        assert_eq!(sfs::read_to_string(&live_record).unwrap(), "older record");
+    }
+
+    #[test]
+    fn no_replace_fix9_protected_return_prefers_the_exact_owner_in_both_orders() {
+        let scratch = crate::test_dir::new("no-replace-exact-protected-order-");
+        let mut failures = Vec::new();
+        for reverse in [false, true] {
+            let trash = scratch.path().join(reverse.to_string());
+            let first = trash.join(EMPTYING);
+            let held_first = trash.join(".emptying 2");
+            let held_exact = trash.join(".emptying 3");
+            let exact = trash.join(".emptying 4");
+            put_first_exchange_stage(&trash, &first, "older item");
+            put_protected_record_stage(&held_first, "notes");
+            let identity = put_protected_record_stage(&held_exact, "notes");
+            sfs::write(held_exact.join("info/notes.trashinfo"), "exact record").unwrap();
+            put_journaled_stage_item(&exact, "notes", "exact item", Some(identity));
+            let stages = if reverse { vec![first.clone(), held_exact.clone(), held_first.clone(), exact.clone()] } else { vec![first.clone(), held_first.clone(), held_exact.clone(), exact.clone()] };
+            let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+            if back != 1
+                || sfs::read_to_string(trash.join("files/notes")).as_deref().ok() != Some("exact item")
+                || sfs::read_to_string(trash.join("info/notes.trashinfo")).as_deref().ok() != Some("exact record")
+                || !kept.items.contains(&("notes".into(), first.join("files")))
+                || !kept.items.contains(&("notes.trashinfo".into(), held_first.join("info")))
+            {
+                failures.push(format!("reverse {reverse}: back {back}, kept {kept:?}"));
+                continue;
+            }
+            assert!(!exact.exists() && !held_exact.exists());
+            assert_eq!(sfs::read_to_string(held_first.join("info/notes.trashinfo")).unwrap(), "older record");
+            sfs::remove_file(trash.join("files/notes")).unwrap();
+            sfs::remove_file(trash.join("info/notes.trashinfo")).unwrap();
+            let (back, kept) = recover_trash(&trash);
+            assert_eq!(back, 1);
+            assert!(kept.is_empty(), "{kept:?}");
+            assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "older item");
+            assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "older record");
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix9_current_swapped_protected_record_yields_to_exact_owner() {
+        let scratch = crate::test_dir::new("no-replace-current-protected-order-");
+        let trash = scratch.path();
+        let first = trash.join(EMPTYING);
+        let held = trash.join(".emptying 2");
+        let exact = trash.join(".emptying 3");
+        put_first_exchange_stage(trash, &first, "older item");
+        put_trash_fixture(trash, &["other"]);
+        sfs::write(trash.join("info/notes.trashinfo"), "older record").unwrap();
+        let identity = put_protected_record_stage(&held, "notes");
+        sfs::write(held.join("info/notes.trashinfo"), "exact record").unwrap();
+        put_journaled_stage_item(&exact, "notes", "exact item", Some(identity));
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let warning = trash_warning(|warning| w.empty_trash_at(trash, warning)).unwrap();
+        assert!(warning.is_some(), "older item and record remain staged");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "exact item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "exact record");
+        assert_eq!(sfs::read_to_string(first.join("files/notes")).unwrap(), "older item");
+        assert_eq!(sfs::read_to_string(trash.join(".emptying 4/info/notes.trashinfo")).unwrap(), "older record");
+        assert!(!trash.join("files/other").exists());
+        sfs::remove_file(trash.join("files/notes")).unwrap();
+        sfs::remove_file(trash.join("info/notes.trashinfo")).unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "older item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "older record");
+    }
+
+    #[test]
+    fn no_replace_fix9_transient_listing_error_does_not_report_closed_stage() {
+        let scratch = crate::test_dir::new("no-replace-recovered-stage-");
+        let trash = scratch.path();
+        let stage = trash.join(EMPTYING);
+        put_trash_fixture(trash, &[]);
+        let record = trash.join("info/notes.trashinfo");
+        sfs::write(&record, "exact record").unwrap();
+        put_journaled_stage_item(&stage, "notes", "exact item", Some(EntryIdentity::at(&record).unwrap()));
+        STAGE_INFO_READ_ERROR.replace(Some(stage.join("files")));
+        let (back, kept) = recover_trash(trash);
+        STAGE_INFO_READ_ERROR.replace(None);
+        assert_eq!(back, 1);
+        assert!(!stage.exists());
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "exact item");
+        assert_eq!(sfs::read_to_string(&record).unwrap(), "exact record");
+        assert!(kept.is_empty(), "{kept:?}");
+        assert!(recovery_leftovers(&kept).is_none());
+    }
+
+    #[test]
+    fn no_replace_fix7_exact_claim_wins_regardless_of_stage_order() {
+        let scratch = crate::test_dir::new("no-replace-exact-priority-");
+        let mut failures = Vec::new();
+        for reverse in [false, true] {
+            let trash = scratch.path().join(reverse.to_string());
+            let legacy = trash.join(EMPTYING);
+            let exact = trash.join(".emptying 2");
+            put_first_exchange_stage(&trash, &legacy, "legacy");
+            let record = trash.join("info/notes.trashinfo");
+            sfs::write(&record, "exact record").unwrap();
+            put_journaled_stage_item(&exact, "notes", "exact item", Some(EntryIdentity::at(&record).unwrap()));
+            let mut stages = vec![legacy, exact];
+            if reverse {
+                stages.reverse();
+            }
+            let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+            if back != 2
+                || !kept.is_empty()
+                || sfs::read_to_string(trash.join("files/notes")).as_deref().ok() != Some("exact item")
+                || sfs::read_to_string(trash.join("files/notes 2")).as_deref().ok() != Some("legacy")
+                || sfs::read_to_string(&record).as_deref().ok() != Some("exact record")
+            {
+                failures.push(format!("reverse {reverse}: back {back}, kept {kept:?}, files {:?}", entries(&trash.join("files"))));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix7_exact_claims_with_different_record_identities() {
+        let scratch = crate::test_dir::new("no-replace-exact-identities-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &[]);
+        let held = trash.join(".emptying 3");
+        let first_record = put_protected_record_stage(&held, "notes");
+        let live_record = trash.join("info/notes.trashinfo");
+        sfs::write(&live_record, "second record").unwrap();
+        let first = trash.join(EMPTYING);
+        let second = trash.join(".emptying 2");
+        put_journaled_stage_item(&first, "notes", "first item", Some(first_record));
+        put_journaled_stage_item(&second, "notes", "second item", Some(EntryIdentity::at(&live_record).unwrap()));
+        let (back, kept) =
+            recover_stages(&[first.clone(), second, held.clone()], &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+        assert_eq!(back, 1);
+        assert!(kept.items.contains(&("notes".into(), first.join("files"))));
+        assert!(kept.items.contains(&("notes.trashinfo".into(), held.join("info"))));
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "second item");
+        assert_eq!(sfs::read_to_string(&live_record).unwrap(), "second record");
+        sfs::remove_file(trash.join("files/notes")).unwrap();
+        sfs::remove_file(&live_record).unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "first item");
+        assert_eq!(sfs::read_to_string(&live_record).unwrap(), "older record");
+    }
+
+    #[test]
+    fn no_replace_fix8_unreadable_exact_stage_reserves_its_claim() {
+        let scratch = crate::test_dir::new("no-replace-unreadable-exact-");
+        let mut failures = Vec::new();
+        for reverse in [false, true] {
+            for listable in [false, true] {
+                let trash = scratch.path().join(format!("{reverse}-{listable}"));
+                let legacy = trash.join(EMPTYING);
+                let exact = trash.join(".emptying 2");
+                put_first_exchange_stage(&trash, &legacy, "legacy");
+                let record = trash.join("info/notes.trashinfo");
+                sfs::write(&record, "exact record").unwrap();
+                put_journaled_stage_item(&exact, "notes", "exact item", Some(EntryIdentity::at(&record).unwrap()));
+                let mut stages = vec![legacy.clone(), exact.clone()];
+                if reverse {
+                    stages.reverse();
+                }
+                STAGE_JOURNAL_READ_ERROR.replace(Some(exact.clone()));
+                if !listable {
+                    STAGE_INFO_READ_ERROR.replace(Some(exact.join("files")));
+                }
+                let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+                STAGE_JOURNAL_READ_ERROR.replace(None);
+                STAGE_INFO_READ_ERROR.replace(None);
+                if back != 0 || sfs::read_to_string(legacy.join("files/notes")).as_deref().ok() != Some("legacy") || !entries(&trash.join("files")).is_empty() {
+                    failures.push(format!("reverse {reverse}, listable {listable}: back {back}, kept {kept:?}"));
+                    continue;
+                }
+                let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+                assert_eq!(back, 2);
+                assert!(kept.is_empty(), "{kept:?}");
+                assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "exact item");
+                assert_eq!(sfs::read_to_string(trash.join("files/notes 2")).unwrap(), "legacy");
+                assert_eq!(sfs::read_to_string(&record).unwrap(), "exact record");
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix8_incomplete_first_exchange_listing_defers_name_only_claims() {
+        let scratch = crate::test_dir::new("no-replace-incomplete-claims-");
+        let trash = scratch.path();
+        let first = trash.join(EMPTYING);
+        let second = trash.join(".emptying 2");
+        put_first_exchange_stage(trash, &first, "first");
+        put_first_exchange_stage(trash, &second, "second");
+        sfs::write(trash.join("info/notes.trashinfo"), "ambiguous record").unwrap();
+        STAGE_INFO_READ_ERROR.replace(Some(second.join("files")));
+        let (back, kept) = recover_stages(&[first.clone(), second.clone()], &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+        STAGE_INFO_READ_ERROR.replace(None);
+        assert_eq!(back, 0);
+        assert!(kept.unreadable.contains_key(&second.join("files")));
+        assert_eq!(sfs::read_to_string(first.join("files/notes")).unwrap(), "first");
+        assert_eq!(sfs::read_to_string(second.join("files/notes")).unwrap(), "second");
+        assert!(entries(&trash.join("files")).is_empty());
+    }
+
+    #[test]
+    fn no_replace_fix8_mixed_stage_exact_items_do_not_prioritize_legacy_claims() {
+        let scratch = crate::test_dir::new("no-replace-mixed-claims-");
+        let mut failures = Vec::new();
+        for reverse in [false, true] {
+            let trash = scratch.path().join(reverse.to_string());
+            let legacy = trash.join(EMPTYING);
+            let exact = trash.join(".emptying 2");
+            put_first_exchange_stage(&trash, &legacy, "legacy");
+            let other = legacy.join("files/other");
+            let other_record = legacy.join("info/other.trashinfo");
+            sfs::write(&other, "unrelated item").unwrap();
+            sfs::write(&other_record, "unrelated record").unwrap();
+            let mut journal = sfs::OpenOptions::new().append(true).open(legacy.join(STAGE_JOURNAL)).unwrap();
+            journal_entry(&mut journal, &StageEntry::Restoring("other".into(), RestoringItem { item: EntryIdentity::at(&other).unwrap(), record: EntryIdentity::at(&other_record).unwrap() })).unwrap();
+            drop(journal);
+            let record = trash.join("info/notes.trashinfo");
+            sfs::write(&record, "exact record").unwrap();
+            put_journaled_stage_item(&exact, "notes", "exact item", Some(EntryIdentity::at(&record).unwrap()));
+            let mut stages = vec![legacy, exact];
+            if reverse {
+                stages.reverse();
+            }
+            let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+            if back != 3 || !kept.is_empty() || sfs::read_to_string(trash.join("files/notes 2")).as_deref().ok() != Some("legacy") {
+                failures.push(format!("reverse {reverse}: back {back}, kept {kept:?}"));
+            }
+            assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "exact item");
+            assert_eq!(sfs::read_to_string(&record).unwrap(), "exact record");
+            assert_eq!(sfs::read_to_string(trash.join("files/other")).unwrap(), "unrelated item");
+            assert_eq!(sfs::read_to_string(trash.join("info/other.trashinfo")).unwrap(), "unrelated record");
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix7_competing_name_only_claims_are_ambiguous() {
+        let scratch = crate::test_dir::new("no-replace-ambiguous-claims-");
+        let mut failures = Vec::new();
+        for reverse in [false, true] {
+            let trash = scratch.path().join(reverse.to_string());
+            let first = trash.join(EMPTYING);
+            let second = trash.join(".emptying 2");
+            put_first_exchange_stage(&trash, &first, "first");
+            put_first_exchange_stage(&trash, &second, "second");
+            let record = trash.join("info/notes.trashinfo");
+            sfs::write(&record, "ambiguous record").unwrap();
+            let mut stages = vec![first.clone(), second.clone()];
+            if reverse {
+                stages.reverse();
+            }
+            let (back, kept) = recover_stages(&stages, &trash.join("files"), &trash.join("info"), &mut BTreeSet::new(), &mut BTreeSet::new(), &mut MissingClaims::default(), None);
+            if back != 0
+                || kept.items.len() != 2
+                || !entries(&trash.join("files")).is_empty()
+                || sfs::read_to_string(first.join("files/notes")).as_deref().ok() != Some("first")
+                || sfs::read_to_string(second.join("files/notes")).as_deref().ok() != Some("second")
+            {
+                failures.push(format!("reverse {reverse}: back {back}, kept {kept:?}, files {:?}", entries(&trash.join("files"))));
+            }
+            assert_eq!(sfs::read_to_string(&record).unwrap(), "ambiguous record");
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix7_current_exact_claim_is_reserved_during_recovery() {
+        let scratch = crate::test_dir::new("no-replace-current-claim-");
+        let trash = scratch.path();
+        let legacy = trash.join(EMPTYING);
+        put_first_exchange_stage(trash, &legacy, "legacy");
+        sfs::write(trash.join("files/notes"), "exact item").unwrap();
+        sfs::write(trash.join("info/notes.trashinfo"), "exact record").unwrap();
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let warning = refusing_rename(RenameRefusal::CurrentStageRollback, || {
+            trash_warning(|warning| w.empty_trash_swapping(trash, &mut |path, gone| w.remove(path, gone), &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)), warning)).unwrap()
+        });
+        assert!(warning.is_some());
+        assert_eq!(sfs::read_to_string(legacy.join("files/notes")).as_deref().ok(), Some("legacy"));
+        assert_eq!(sfs::read_to_string(trash.join(".emptying 2/files/notes")).unwrap(), "exact item");
+        assert!(!trash.join("files/notes").exists());
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 2);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "exact item");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 2")).unwrap(), "legacy");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "exact record");
+    }
+
+    #[test]
+    fn no_replace_fix7_first_exchange_waits_for_blocked_record() {
+        let scratch = crate::test_dir::new("no-replace-first-blocked-");
+        let trash = scratch.path();
+        let first = trash.join(EMPTYING);
+        put_first_exchange_stage(trash, &first, "older recorded item");
+        let held = trash.join(".emptying 2");
+        put_protected_record_stage(&held, "notes");
+        sfs::write(trash.join("files/notes"), "live occupant").unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 0);
+        assert!(kept.items.contains(&("notes".into(), first.join("files"))));
+        assert!(kept.items.contains(&("notes.trashinfo".into(), held.join("info"))));
+        assert!(!trash.join("files/notes 2").exists());
+        sfs::remove_file(trash.join("files/notes")).unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "older recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "older record");
+    }
+
+    #[test]
+    fn no_replace_fix7_restore_journal_failure_preserves_prior_file_or_absence() {
+        let scratch = crate::test_dir::new("no-replace-restore-journal-failure-");
+        let mut failures = Vec::new();
+        for existing in [false, true] {
+            let trash = scratch.path().join(existing.to_string());
+            let stage = trash.join(EMPTYING);
+            put_trash_fixture(&stage, &["notes"]);
+            let journal = stage.join(STAGE_JOURNAL);
+            if existing {
+                let record = EntryIdentity::at(&stage.join("info/notes.trashinfo")).unwrap();
+                put_journaled_stage_item(&stage, "notes", "notes", Some(record));
+            }
+            let prior = sfs::read(&journal).ok();
+            JOURNAL_WRITE_REFUSAL.set(Some(JournalWriteRefusal::Restoring));
+            let (back, kept) = recover_trash(&trash);
+            assert_eq!(back, 0);
+            assert!(kept.items.contains(&("notes".into(), stage.join("files"))));
+            if sfs::read(&journal).ok() != prior {
+                failures.push(format!("existing {existing}: journal changed"));
+                continue;
+            }
+            let (back, kept) = recover_trash(&trash);
+            assert_eq!(back, 1);
+            assert!(kept.is_empty(), "{kept:?}");
+            assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
+            assert!(trash.join("info/notes.trashinfo").exists());
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix7_staging_journal_write_failure_preserves_readable_prefix() {
+        let scratch = crate::test_dir::new("no-replace-staging-journal-failure-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["one", "two", "three"]);
+        let stage = trash.join(EMPTYING);
+        put_trash_fixture(&stage, &[]);
+        let mut journal = init_stage_journal(&stage, [StageEntry::NoSwap]).unwrap();
+        let prior = sfs::read(stage.join(STAGE_JOURNAL)).unwrap();
+        JOURNAL_WRITE_REFUSAL.set(Some(JournalWriteRefusal::Item));
+        let mut unstaged = Vec::new();
+        let mut staged = Vec::new();
+        let (items, result) = move_each(trash, &stage, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
+        assert!(result.is_err(), "stop staging after a failed journal write");
+        assert!(items.is_empty());
+        assert_eq!(sfs::read(stage.join(STAGE_JOURNAL)).unwrap(), prior);
+        assert!(read_stage_contents(&stage).is_ok());
+        assert_eq!(entries(&trash.join("files")).len(), 3);
+        let (items, result) = move_each(trash, &stage, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
+        assert!(result.is_ok());
+        assert_eq!(items.len(), 3);
+        drop(journal);
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 3);
+        assert!(kept.is_empty(), "{kept:?}");
+    }
+
+    #[test]
+    fn no_replace_fix7_unreadable_stage_info_reserves_verified_missing_record_name() {
+        let scratch = crate::test_dir::new("no-replace-unreadable-info-reservation-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let held = trash.join(".emptying 2");
+        let identity = put_protected_record_stage(&held, "notes 2");
+        put_journaled_stage_item(&trash.join(EMPTYING), "notes 2", "older recorded item", Some(identity));
+        put_journaled_stage_item(&trash.join(".emptying 3"), "notes", "recordless", None);
+        STAGE_JOURNAL_READ_ERROR.replace(Some(held.clone()));
+        STAGE_INFO_READ_ERROR.replace(Some(held.join("info")));
+        let (back, kept) = recover_trash(trash);
+        STAGE_JOURNAL_READ_ERROR.replace(None);
+        STAGE_INFO_READ_ERROR.replace(None);
+        assert!(!trash.join("files/notes 2").exists(), "unreadable info must not lose the verified reserved name");
+        assert_eq!(back, 0);
+        assert!(kept.unreadable.contains_key(&held.join("info")));
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 2);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 2")).unwrap(), "older recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes 2.trashinfo")).unwrap(), "older record");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 3")).unwrap(), "recordless");
+    }
+
+    #[test]
+    fn no_replace_fix6_no_journal_write_after_swap() {
+        let scratch = crate::test_dir::new("no-replace-swap-journal-write-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let stage = trash.join(EMPTYING);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let before = std::cell::RefCell::new(None);
+        let mut swaps = 0;
+        let warning = trash_warning(|warning| {
+            w.empty_trash_swapping(
+                trash,
+                &mut |path, gone| {
+                    assert_eq!(sfs::read(stage.join(STAGE_JOURNAL)).unwrap(), *before.borrow().as_ref().unwrap(), "no write after swapping");
+                    w.remove(path, gone)
+                },
+                &mut |a, b| {
+                    exchange(a, b)?;
+                    swaps += 1;
+                    if swaps == 2 {
+                        before.replace(Some(sfs::read(stage.join(STAGE_JOURNAL)).unwrap()));
+                    }
+                    Ok(())
+                },
+                warning,
+            )
+        })
+        .unwrap();
+        assert!(warning.is_none(), "{warning:?}");
+        assert!(!stage.exists());
+    }
+
+    #[test]
+    fn no_replace_fix6_stopping_staging_respects_earlier_protected_name() {
+        let scratch = crate::test_dir::new("no-replace-stop-blocked-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &[]);
+        let long = "x".repeat(250);
+        let first = fs::trash_name(OsStr::new(&long), 1);
+        let second = fs::trash_name(OsStr::new(&long), 2);
+        let held = trash.join(".emptying 2");
+        let identity = put_protected_record_stage(&held, first.to_str().unwrap());
+        put_journaled_stage_item(&trash.join(EMPTYING), first.to_str().unwrap(), "older recorded item", Some(identity));
+        sfs::write(trash.join("files").join(&long), "recordless").unwrap();
+        let (p, cancel, wake) = (Progress::default(), Arc::new(AtomicBool::new(false)), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        STAGE_CANCEL.replace(Some((cancel.clone(), 0)));
+        let mut warning = None;
+        let result = refusing_rename(RenameRefusal::CancelDuringStaging { refuse: false }, || {
+            w.empty_trash_swapping(trash, &mut |_, _| panic!("Stop must precede removal"), &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)), &mut warning)
+        });
+        let (_, count) = STAGE_CANCEL.replace(None).unwrap();
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(count, 1);
+        assert!(!trash.join("files").join(&first).exists(), "the reserved name must be left free");
+        assert_eq!(sfs::read_to_string(trash.join("files").join(&second)).unwrap(), "recordless");
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files").join(&first)).unwrap(), "older recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info").join(record_name(&first))).unwrap(), "older record");
+    }
+
+    #[test]
+    fn no_replace_fix6_unreadable_journal_still_reserves_visible_record_name() {
+        let scratch = crate::test_dir::new("no-replace-unreadable-reservation-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let held = trash.join(".emptying 2");
+        let identity = put_protected_record_stage(&held, "notes 2");
+        put_journaled_stage_item(&trash.join(EMPTYING), "notes 2", "older recorded item", Some(identity));
+        put_journaled_stage_item(&trash.join(".emptying 3"), "notes", "recordless", None);
+        STAGE_JOURNAL_READ_ERROR.replace(Some(held.clone()));
+        let (back, kept) = recover_trash(trash);
+        STAGE_JOURNAL_READ_ERROR.replace(None);
+        assert_eq!(back, 1);
+        assert!(kept.items.contains(&("notes 2.trashinfo".into(), held.join("info"))));
+        assert!(!trash.join("files/notes 2").exists(), "the unreadable journal's visible record reserves this name");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 3")).unwrap(), "recordless");
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 2")).unwrap(), "older recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes 2.trashinfo")).unwrap(), "older record");
+    }
+
+    #[test]
+    fn no_replace_fix6_protected_record_waits_for_occupied_live_name() {
+        let scratch = crate::test_dir::new("no-replace-protected-live-name-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &[]);
+        sfs::write(trash.join("files/notes"), "unrelated live item").unwrap();
+        let held = trash.join(".emptying 2");
+        let identity = put_protected_record_stage(&held, "notes");
+        put_journaled_stage_item(&trash.join(EMPTYING), "notes", "older recorded item", Some(identity));
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 0);
+        assert!(!trash.join("info/notes.trashinfo").exists(), "do not attach a protected record to a live occupant");
+        assert!(kept.items.contains(&("notes.trashinfo".into(), held.join("info"))));
+        sfs::remove_file(trash.join("files/notes")).unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "older recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "older record");
+    }
+
+    #[test]
+    fn no_replace_fix6_interrupted_first_swap_does_not_claim_new_live_pair() {
+        let scratch = crate::test_dir::new("no-replace-one-swap-pair-");
+        let mut failures = Vec::new();
+        for startup in [false, true] {
+            let trash = scratch.path().join(startup.to_string());
+            put_trash_fixture(&trash, &[]);
+            sfs::write(trash.join("files/notes"), "older recordless").unwrap();
+            let stage = trash.join(EMPTYING);
+            put_trash_fixture(&stage, &[]);
+            let sources = SwapSources { files: EntryIdentity::at(&trash.join("files")).unwrap(), info: EntryIdentity::at(&trash.join("info")).unwrap() };
+            drop(init_stage_journal(&stage, [StageEntry::SwapSources(sources)]).unwrap());
+            exchange(&trash.join("files"), &stage.join("files")).unwrap();
+            sfs::write(trash.join("files/notes"), "new recorded item").unwrap();
+            sfs::write(trash.join("info/notes.trashinfo"), "new record").unwrap();
+            if startup {
+                let (back, kept) = recover_trash(&trash);
+                if back != 1 || !kept.is_empty() || sfs::read_to_string(trash.join("files/notes 2")).as_deref().ok() != Some("older recordless") {
+                    failures.push(format!("startup: back {back}, kept {kept:?}"));
+                    continue;
+                }
+            }
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            let warning = trash_warning(|warning| {
+                w.empty_trash_at_with(
+                    &trash,
+                    &mut |path, gone| {
+                        if path.file_name().is_some_and(|name| name == "notes") { Err(io::Error::from_raw_os_error(libc::EBUSY)) } else { w.remove(path, gone) }
+                    },
+                    warning,
+                )
+            })
+            .unwrap();
+            let (new, old) = if startup { ("notes", None) } else { ("notes 2", Some("notes")) };
+            if warning.is_none()
+                || sfs::read_to_string(trash.join("files").join(new)).as_deref().ok() != Some("new recorded item")
+                || sfs::read_to_string(trash.join("info").join(record_name(OsStr::new(new)))).as_deref().ok() != Some("new record")
+                || old
+                    .is_some_and(|old| sfs::read_to_string(trash.join("files").join(old)).as_deref().ok() != Some("older recordless") || trash.join("info").join(record_name(OsStr::new(old))).exists())
+            {
+                failures.push(format!("emptying, startup {startup}: {warning:?}, files {:?}, info {:?}", entries(&trash.join("files")), entries(&trash.join("info"))));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix5_recovered_item_does_not_receive_an_unrelated_orphan_record() {
+        let scratch = crate::test_dir::new("no-replace-orphan-record-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["other"]);
+        put_journaled_stage_item(&trash.join(EMPTYING), "notes", "older recordless", None);
+        sfs::write(trash.join("info/notes.trashinfo"), "unrelated fresh record").unwrap();
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let warning = trash_warning(|warning| w.empty_trash_at(trash, warning)).unwrap();
+        assert!(warning.is_none(), "{warning:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "older recordless");
+        assert!(!trash.join("info/notes.trashinfo").exists(), "never attach an unrelated record to the recovered item");
+        assert!(!trash.join("files/other").exists());
+    }
+
+    #[test]
+    fn no_replace_fix5_recordless_restore_skips_blocked_numbered_name() {
+        let scratch = crate::test_dir::new("no-replace-blocked-numbered-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let held = trash.join(".emptying 2");
+        put_trash_fixture(&held, &[]);
+        let record = held.join("info/notes 2.trashinfo");
+        sfs::write(&record, "older item's record").unwrap();
+        let record_id = EntryIdentity::at(&record).unwrap();
+        let mut journal = sfs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(held.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::Protected("notes 2".into(), record_id)).unwrap();
+        drop(journal);
+        put_journaled_stage_item(&trash.join(EMPTYING), "notes 2", "older recorded item", Some(record_id));
+        put_journaled_stage_item(&trash.join(".emptying 3"), "notes", "recordless", None);
+        let (back, kept) = refusing_rename(RenameRefusal::Record { rollback: false }, || recover_trash(trash));
+        assert_eq!(back, 1);
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 3")).as_deref().ok(), Some("recordless"));
+        assert!(!trash.join("files/notes 2").exists());
+        assert!(kept.items.contains(&("notes 2".into(), trash.join(".emptying/files"))));
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 2")).unwrap(), "older recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes 2.trashinfo")).unwrap(), "older item's record");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 3")).unwrap(), "recordless");
+        assert!(!trash.join("info/notes 3.trashinfo").exists());
+    }
+
+    #[test]
+    fn no_replace_fix5_unreadable_identity_blocks_emptying() {
+        let scratch = crate::test_dir::new("no-replace-unreadable-identity-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let live_record = trash.join("info/notes.trashinfo");
+        let original_record = sfs::read_to_string(&live_record).unwrap();
+        let stage = trash.join(EMPTYING);
+        put_journaled_stage_item(&stage, "notes", "older recorded item", Some(EntryIdentity::at(&live_record).unwrap()));
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        IDENTITY_LOOKUP_ERROR.replace(Some(stage.join("files/notes")));
+        let mut warning = None;
+        let result = w.empty_trash_at(trash, &mut warning);
+        IDENTITY_LOOKUP_ERROR.replace(None);
+        assert!(result.is_err(), "emptying must refuse when the stage item's identity cannot be read");
+        assert_eq!(sfs::read_to_string(&live_record).as_deref().ok(), Some(original_record.as_str()));
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
+        assert_eq!(sfs::read_to_string(stage.join("files/notes")).unwrap(), "older recorded item");
+        let warning = warning.unwrap();
+        assert!(warning.message.contains("Permission denied"));
+        assert!(warning.message.contains(&fs::display_path(&stage.join("files"))));
+    }
+
+    #[test]
+    fn no_replace_fix5_completed_swap_does_not_claim_a_new_live_record() {
+        let scratch = crate::test_dir::new("no-replace-swapped-recordless-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &[]);
+        sfs::write(trash.join("files/notes"), "old recordless").unwrap();
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let mut swaps = 0;
+        let mut warning = None;
+        let result = w.empty_trash_swapping(
+            trash,
+            &mut |_, _| {
+                cancel.store(true, Ordering::Relaxed);
+                Err(cancelled())
+            },
+            &mut |a, b| {
+                exchange(a, b)?;
+                swaps += 1;
+                if swaps == 2 {
+                    put_trash_fixture(trash, &["notes"]);
+                    sfs::write(trash.join("files/notes"), "new recorded item").unwrap();
+                    sfs::write(trash.join("info/notes.trashinfo"), "new record").unwrap();
+                }
+                Ok(())
+            },
+            &mut warning,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(sfs::read_to_string(trash.join("files/notes 2")).as_deref().ok(), Some("old recordless"));
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "new recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "new record");
+        assert!(!trash.join("info/notes 2.trashinfo").exists());
+        assert!(warning.is_none(), "{warning:?}");
+        cancel.store(false, Ordering::Relaxed);
+        let warning = trash_warning(|warning| {
+            w.empty_trash_at_with(
+                trash,
+                &mut |path, gone| {
+                    if path.file_name().is_some_and(|name| name == "notes") { Err(io::Error::from_raw_os_error(libc::EBUSY)) } else { w.remove(path, gone) }
+                },
+                warning,
+            )
+        })
+        .unwrap();
+        assert!(warning.is_some());
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "new recorded item");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "new record");
+        assert!(!trash.join("files/notes 2").exists());
+    }
+
+    #[test]
+    fn no_replace_fix5_recovery_distinguishes_one_and_two_swaps_without_completed_marker() {
+        let scratch = crate::test_dir::new("no-replace-swap-crash-");
+        for complete in [false, true] {
+            let trash = scratch.path().join(complete.to_string());
+            put_trash_fixture(&trash, &[]);
+            sfs::write(trash.join("files/notes"), "older").unwrap();
+            if !complete {
+                sfs::write(trash.join("info/notes.trashinfo"), "older record").unwrap();
+            }
+            let stage = trash.join(EMPTYING);
+            put_trash_fixture(&stage, &[]);
+            let sources = SwapSources { files: EntryIdentity::at(&trash.join("files")).unwrap(), info: EntryIdentity::at(&trash.join("info")).unwrap() };
+            let journal = init_stage_journal(&stage, [StageEntry::SwapSources(sources)]).unwrap();
+            exchange(&trash.join("files"), &stage.join("files")).unwrap();
+            if complete {
+                exchange(&trash.join("info"), &stage.join("info")).unwrap();
+                sfs::write(trash.join("files/notes"), "newer").unwrap();
+                sfs::write(trash.join("info/notes.trashinfo"), "newer record").unwrap();
+            }
+            drop(journal);
+            let (back, kept) = recover_trash(&trash);
+            assert_eq!(back, 1);
+            assert!(kept.is_empty(), "{kept:?}");
+            assert!(!stage.exists());
+            if complete {
+                assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "newer");
+                assert_eq!(sfs::read_to_string(trash.join("files/notes 2")).unwrap(), "older");
+                assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "newer record");
+                assert!(!trash.join("info/notes 2.trashinfo").exists());
+            } else {
+                assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "older");
+                assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "older record");
+            }
+        }
+    }
+
+    #[test]
+    fn no_replace_fix2_does_not_delete_foreign_stage_entries() {
+        let scratch = crate::test_dir::new("no-replace-foreign-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let left = trash_warning(|warning| {
+            w.empty_trash_swapping(
+                trash,
+                &mut |p, gone| w.remove(p, gone),
+                &mut |_, old_files| {
+                    sfs::write(old_files.join("notes"), "foreign").unwrap();
+                    sfs::write(old_files.parent().unwrap().join("info/notes.trashinfo"), "foreign record").unwrap();
+                    Err(io::Error::from_raw_os_error(libc::EINVAL))
+                },
+                warning,
+            )
+        })
+        .unwrap();
+        let stage = trash.join(EMPTYING);
+        assert_eq!(sfs::read_to_string(stage.join("files/notes")).unwrap(), "foreign");
+        assert_eq!(sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap(), "foreign record");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "[Trash Info]\nPath=/home/me/x\n");
+        assert!(left.is_some_and(|left| left.show == Some(stage.join("files")) && left.message.contains("notes")));
+    }
+
+    #[test]
+    fn no_replace_fix2_occupied_original_keeps_staged_item_with_live_record() {
+        let scratch = crate::test_dir::new("no-replace-record-peer-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let left = refusing_rename(RenameRefusal::RecordWithContender, || {
+            trash_warning(|warning| w.empty_trash_swapping(trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)), warning)).unwrap()
+        });
+        let stage = trash.join(EMPTYING).join("files");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "newer");
+        assert!(!trash.join("files/notes 2").exists(), "the staged item must keep its record");
+        assert_eq!(sfs::read_to_string(stage.join("notes")).unwrap(), "notes");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), "[Trash Info]\nPath=/home/me/x\n");
+        assert!(left.is_some_and(|left| left.show == Some(stage.clone())));
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 0);
+        assert_eq!(kept.items, [("notes".into(), stage)]);
+        assert!(!trash.join("files/notes 2").exists());
+    }
+
+    #[test]
+    fn no_replace_fix3_second_emptying_keeps_the_older_items_record() {
+        let scratch = crate::test_dir::new("no-replace-second-emptying-");
+        let mut failures = Vec::new();
+        for swapped in [false, true] {
+            let trash = scratch.path().join(swapped.to_string());
+            put_trash_fixture(&trash, &["notes"]);
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            refusing_rename(RenameRefusal::RecordWithContender, || {
+                trash_warning(|warning| w.empty_trash_swapping(&trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)), warning)).unwrap();
+            });
+            let stage = trash.join(EMPTYING);
+            assert_eq!(sfs::read_to_string(stage.join("files/notes")).unwrap(), "notes");
+            assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "newer");
+            let record = sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap();
+            let result = trash_warning(|warning| {
+                w.empty_trash_swapping(&trash, &mut |p, gone| w.remove(p, gone), &mut |a, b| if swapped { exchange(a, b) } else { Err(io::Error::from_raw_os_error(libc::EINVAL)) }, warning)
+            })
+            .unwrap();
+            if sfs::read_to_string(trash.join("files/notes")).as_deref().ok() != Some("notes")
+                || sfs::read_to_string(trash.join("info/notes.trashinfo")).as_deref().ok() != Some(record.as_str())
+                || trash.join("files/notes 2").exists()
+                || stage.exists()
+                || result.is_some()
+            {
+                failures.push(format!("swapped {swapped}: {result:?}, items {:?}, records {:?}", entries(&trash.join("files")), entries(&trash.join("info"))));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix3_staged_replacements_survive_emptying() {
+        let scratch = crate::test_dir::new("no-replace-stage-identity-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["one", "two"]);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let stage = trash.join(EMPTYING);
+        let mut replaced = None;
+        let report = trash_warning(|warning| {
+            w.empty_trash_swapping(
+                trash,
+                &mut |path, gone| {
+                    if replaced.is_none() {
+                        let first = path.file_name().unwrap();
+                        let second = if first == "one" { "two" } else { "one" };
+                        let second_file = stage.join("files").join(second);
+                        sfs::rename(&second_file, trash.join("saved-file")).unwrap();
+                        sfs::write(&second_file, "replacement item").unwrap();
+                        for name in [first, OsStr::new(second)] {
+                            let record = stage.join("info").join(record_name(name));
+                            sfs::rename(&record, trash.join(format!("saved-{}.trashinfo", name.to_string_lossy()))).unwrap();
+                            sfs::write(record, "replacement record").unwrap();
+                        }
+                        replaced = Some(second.to_owned());
+                    }
+                    w.remove(path, gone)
+                },
+                &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)),
+                warning,
+            )
+        })
+        .unwrap();
+        let replaced = replaced.unwrap();
+        assert_eq!(sfs::read_to_string(stage.join("files").join(&replaced)).as_deref().ok(), Some("replacement item"));
+        for name in ["one", "two"] {
+            assert_eq!(sfs::read_to_string(stage.join("info").join(record_name(OsStr::new(name)))).as_deref().ok(), Some("replacement record"));
+        }
+        assert!(report.is_some(), "retained replacements must be reported");
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 0);
+        assert_eq!(sfs::read_to_string(stage.join("files").join(&replaced)).unwrap(), "replacement item");
+        assert!(kept.items.contains(&(replaced.into(), stage.join("files"))));
+        for name in ["one", "two"] {
+            assert_eq!(sfs::read_to_string(stage.join("info").join(record_name(OsStr::new(name)))).unwrap(), "replacement record");
+        }
+    }
+
+    #[test]
+    fn no_replace_fix3_journal_keeps_raw_names_and_sweeps_owned_orphans() {
+        use std::os::unix::ffi::OsStringExt;
+        let scratch = crate::test_dir::new("no-replace-raw-journal-");
+        let trash = scratch.path();
+        let stage = trash.join(EMPTYING);
+        let (files, info) = (stage.join("files"), stage.join("info"));
+        sfs::create_dir_all(&files).unwrap();
+        sfs::create_dir_all(&info).unwrap();
+        let name = OsString::from_vec(b"line\n\t\xff".to_vec());
+        sfs::write(files.join(&name), "item").unwrap();
+        sfs::write(info.join(record_name(&name)), "record").unwrap();
+        sfs::write(files.join("gone"), "item").unwrap();
+        sfs::write(info.join("gone.trashinfo"), "record").unwrap();
+        let mut journal = sfs::OpenOptions::new().create_new(true).write(true).open(stage.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::NoSwap).unwrap();
+        for name in [&name, &OsString::from("gone")] {
+            let item = StagedItem { item: EntryIdentity::at(&files.join(name)).unwrap(), remove: false, record: Some(EntryIdentity::at(&info.join(record_name(name))).unwrap()) };
+            journal_entry(&mut journal, &StageEntry::Item(name.clone(), item)).unwrap();
+        }
+        drop(journal);
+        sfs::remove_file(files.join("gone")).unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files").join(&name)).unwrap(), "item");
+        assert_eq!(sfs::read_to_string(trash.join("info").join(record_name(&name))).unwrap(), "record");
+        assert!(!stage.exists());
+    }
+
+    #[test]
+    fn no_replace_fix3_journal_rejects_names_outside_a_stage() {
+        let scratch = crate::test_dir::new("no-replace-journal-name-");
+        let stage = scratch.path();
+        let mut journal = sfs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(stage.join(STAGE_JOURNAL)).unwrap();
+        journal_entry(&mut journal, &StageEntry::Protected("../other".into(), EntryIdentity { dev: 0, ino: 0 })).unwrap();
+        assert!(read_stage_contents(stage).is_err());
+    }
+
+    #[test]
+    fn no_replace_fix3_failed_restore_rollback_keeps_the_record() {
+        let scratch = crate::test_dir::new("no-replace-rollback-journal-");
+        let trash = scratch.path();
+        let stage = trash.join(EMPTYING);
+        put_trash_fixture(&stage, &["notes"]);
+        let record = sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap();
+        let (back, kept) = refusing_rename(RenameRefusal::RestoreRecordWithContender, || recover_trash(trash));
+        assert_eq!(back, 1);
+        assert_eq!(kept.items, [("notes.trashinfo".into(), stage.join("info"))]);
+        assert_eq!(recovery_leftovers(&kept).unwrap().show, Some(stage.join("info")));
+        assert!(kept.items.contains(&("notes.trashinfo".into(), stage.join("info"))));
+        for _ in 0..2 {
+            assert_eq!(sfs::read_to_string(stage.join("files/notes")).unwrap(), "contender");
+            assert_eq!(sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap(), record);
+            assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
+            let (back, kept) = recover_trash(trash);
+            assert_eq!(back, 0);
+            assert!(kept.items.contains(&("notes.trashinfo".into(), stage.join("info"))));
+        }
+    }
+
+    #[test]
+    fn no_replace_fix4_failed_restore_rollback_without_contender_reports_the_record() {
+        let scratch = crate::test_dir::new("no-replace-rollback-location-");
+        let trash = scratch.path();
+        let stage = trash.join(EMPTYING);
+        put_trash_fixture(&stage, &["notes"]);
+        let record = sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap();
+        let (back, kept) = refusing_rename(RenameRefusal::RestoreRecordAndRollbackRefused, || recover_trash(trash));
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
+        assert_eq!(sfs::read_to_string(stage.join("info/notes.trashinfo")).unwrap(), record);
+        assert!(!stage.join("files/notes").exists());
+        assert_eq!(back, 1);
+        assert_eq!(kept.items, [("notes.trashinfo".into(), stage.join("info"))]);
+        assert_eq!(recovery_leftovers(&kept).unwrap().show, Some(stage.join("info")));
+    }
+
+    #[test]
+    fn no_replace_fix4_recordless_journal_does_not_claim_a_newer_record() {
+        let scratch = crate::test_dir::new("no-replace-recordless-peer-");
+        let mut failures = Vec::new();
+        for (case, swapped) in [("recovery", false), ("no-swap", false), ("swap", true)] {
+            let trash = scratch.path().join(case);
+            put_trash_fixture(&trash, &[]);
+            sfs::write(trash.join("files/notes"), "older").unwrap();
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            let mut warning = None;
+            let stopped = refusing_rename(RenameRefusal::Record { rollback: true }, || {
+                w.empty_trash_swapping(
+                    &trash,
+                    &mut |_, _| {
+                        cancel.store(true, Ordering::Relaxed);
+                        Err(cancelled())
+                    },
+                    &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)),
+                    &mut warning,
+                )
+            });
+            assert_eq!(stopped.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            let stage = trash.join(EMPTYING);
+            assert_eq!(sfs::read_to_string(stage.join("files/notes")).unwrap(), "older");
+            assert!(warning.is_some());
+            put_trash_fixture(&trash, &["notes"]);
+            sfs::write(trash.join("files/notes"), "newer").unwrap();
+            sfs::write(trash.join("info/notes.trashinfo"), "newer record").unwrap();
+            cancel.store(false, Ordering::Relaxed);
+            if case == "recovery" {
+                let (back, kept) = recover_trash(&trash);
+                if back != 1
+                    || !kept.is_empty()
+                    || sfs::read_to_string(trash.join("files/notes 2")).as_deref().ok() != Some("older")
+                    || sfs::read_to_string(trash.join("info/notes.trashinfo")).as_deref().ok() != Some("newer record")
+                    || trash.join("info/notes 2.trashinfo").exists()
+                {
+                    failures.push(format!("{case}: back {back}, kept {kept:?}, files {:?}, info {:?}", entries(&trash.join("files")), entries(&trash.join("info"))));
+                }
+            } else {
+                let result = trash_warning(|warning| {
+                    w.empty_trash_swapping(&trash, &mut |path, gone| w.remove(path, gone), &mut |a, b| if swapped { exchange(a, b) } else { Err(io::Error::from_raw_os_error(libc::EINVAL)) }, warning)
+                })
+                .unwrap();
+                if result.is_some() || sfs::read_to_string(trash.join("files/notes")).as_deref().ok() != Some("older") || !entries(&trash.join("info")).is_empty() || stage.exists() {
+                    failures.push(format!("{case}: {result:?}, files {:?}, info {:?}", entries(&trash.join("files")), entries(&trash.join("info"))));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix4_empty_incomplete_journal_does_not_wedge_trash() {
+        let scratch = crate::test_dir::new("no-replace-empty-journal-");
+        let mut failures = Vec::new();
+        for (case, bytes) in [("empty", b"".as_slice()), ("partial", b"{\"Protected\":".as_slice())] {
+            for startup in [false, true] {
+                let trash = scratch.path().join(format!("{case}-{startup}"));
+                let stage = trash.join(EMPTYING);
+                put_trash_fixture(&stage, &[]);
+                put_trash_fixture(&trash, &["notes"]);
+                sfs::write(stage.join(STAGE_JOURNAL), bytes).unwrap();
+                let clean = if startup {
+                    let (back, kept) = recover_trash(&trash);
+                    back == 0 && kept.is_empty() && !stage.exists() && trash.join("files/notes").exists()
+                } else {
+                    let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+                    let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+                    let result = trash_warning(|warning| w.empty_trash_at(&trash, warning));
+                    result.is_ok_and(|warning| warning.is_none()) && !stage.exists() && entries(&trash.join("files")).is_empty() && entries(&trash.join("info")).is_empty()
+                };
+                if !clean {
+                    failures.push(format!("{case}, startup {startup}: {:?}", entries(&trash)));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix4_incomplete_journal_with_contents_is_kept() {
+        let scratch = crate::test_dir::new("no-replace-nonempty-journal-");
+        let trash = scratch.path();
+        let stage = trash.join(EMPTYING);
+        put_trash_fixture(&stage, &["retained"]);
+        put_trash_fixture(trash, &["notes"]);
+        sfs::write(stage.join(STAGE_JOURNAL), b"").unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 0);
+        assert!(kept.items.contains(&("retained".into(), stage.join("files"))));
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let mut warning = None;
+        assert!(w.empty_trash_at(trash, &mut warning).is_err());
+        assert!(warning.is_some());
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
+        assert_eq!(sfs::read_to_string(stage.join("files/retained")).unwrap(), "retained");
+        assert!(stage.join("info/retained.trashinfo").exists());
+        assert!(stage.join(STAGE_JOURNAL).exists());
+    }
+
+    #[test]
+    fn no_replace_fix4_older_journal_reserves_only_the_original_record() {
+        let scratch = crate::test_dir::new("no-replace-replaced-live-record-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        refusing_rename(RenameRefusal::RecordWithContender, || {
+            trash_warning(|warning| w.empty_trash_swapping(trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)), warning)).unwrap();
+        });
+        let record = trash.join("info/notes.trashinfo");
+        sfs::rename(&record, trash.join("saved-record")).unwrap();
+        sfs::write(&record, "replacement record").unwrap();
+        let warning = trash_warning(|warning| w.empty_trash_at(trash, warning)).unwrap();
+        assert!(warning.is_some(), "the older item still awaits its original record");
+        assert_eq!(sfs::read_to_string(trash.join(".emptying/files/notes")).unwrap(), "notes");
+        assert!(!trash.join("files/notes").exists());
+        assert!(!record.exists());
+    }
+
+    #[test]
+    fn no_replace_fix4_stop_during_staging_restores_the_staged_items() {
+        let scratch = crate::test_dir::new("no-replace-staging-stop-");
+        let mut failures = Vec::new();
+        for refuse in [false, true] {
+            let trash = scratch.path().join(refuse.to_string());
+            put_trash_fixture(&trash, &["one", "two", "three"]);
+            let (p, cancel, wake) = (Progress::default(), Arc::new(AtomicBool::new(false)), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            STAGE_CANCEL.replace(Some((cancel.clone(), 0)));
+            let mut warning = None;
+            let result = refusing_rename(RenameRefusal::CancelDuringStaging { refuse }, || {
+                w.empty_trash_swapping(&trash, &mut |_, _| panic!("Stop must precede removal"), &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)), &mut warning)
+            });
+            let (_, count) = STAGE_CANCEL.replace(None).unwrap();
+            for name in ["one", "two", "three"] {
+                assert_eq!(sfs::read_to_string(trash.join("files").join(name)).unwrap(), name);
+                assert!(trash.join("info").join(record_name(OsStr::new(name))).exists());
+            }
+            if !result.is_err_and(|err| err.kind() == io::ErrorKind::Interrupted) || count != 1 || warning.is_some() != refuse || trash.join(EMPTYING).exists() {
+                failures.push(format!("refuse {refuse}: {count} attempts, {warning:?}, entries {:?}", entries(&trash)));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_fix3_protected_swap_record_retries_without_losing_the_older_item() {
+        let scratch = crate::test_dir::new("no-replace-protected-retry-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["notes"]);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        refusing_rename(RenameRefusal::RecordWithContender, || {
+            trash_warning(|warning| w.empty_trash_swapping(trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)), warning)).unwrap();
+        });
+        let original_record = sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap();
+        let report = refusing_rename(RenameRefusal::Record { rollback: false }, || trash_warning(|warning| w.empty_trash_at(trash, warning)).unwrap());
+        assert!(report.is_some(), "retained stages must be reported");
+        assert_eq!(sfs::read_to_string(trash.join(".emptying/files/notes")).unwrap(), "notes");
+        assert_eq!(sfs::read_to_string(trash.join(".emptying 2/info/notes.trashinfo")).unwrap(), original_record);
+        assert!(!trash.join("files/notes").exists());
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files/notes")).unwrap(), "notes");
+        assert_eq!(sfs::read_to_string(trash.join("info/notes.trashinfo")).unwrap(), original_record);
+        assert!(!trash.join(".emptying").exists() && !trash.join(".emptying 2").exists());
+    }
+
+    #[test]
+    fn no_replace_fix3_long_recordless_stage_item_is_recovered() {
+        let scratch = crate::test_dir::new("no-replace-long-name-");
+        let trash = scratch.path();
+        let stage = trash.join(EMPTYING);
+        sfs::create_dir_all(stage.join("files")).unwrap();
+        sfs::create_dir_all(stage.join("info")).unwrap();
+        let name = "x".repeat(250);
+        sfs::write(stage.join("files").join(&name), "recordless").unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 1);
+        assert!(kept.is_empty(), "{kept:?}");
+        assert_eq!(sfs::read_to_string(trash.join("files").join(fs::trash_name(OsStr::new(&name), 1))).unwrap(), "recordless");
+        assert!(!stage.exists());
+    }
+
+    #[test]
+    fn no_replace_fix3_foreign_record_survives_later_recovery() {
+        let scratch = crate::test_dir::new("no-replace-foreign-record-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &[]);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let stage = trash.join(EMPTYING);
+        let record = stage.join("info/notes.trashinfo");
+        let report = trash_warning(|warning| {
+            w.empty_trash_swapping(
+                trash,
+                &mut |p, gone| w.remove(p, gone),
+                &mut |_, _| {
+                    sfs::write(&record, "foreign record").unwrap();
+                    Err(io::Error::from_raw_os_error(libc::EINVAL))
+                },
+                warning,
+            )
+        })
+        .unwrap();
+        let (back, kept) = recover_trash(trash);
+        assert_eq!(back, 0);
+        assert_eq!(sfs::read_to_string(&record).as_deref().ok(), Some("foreign record"));
+        assert!(stage.join("files").is_dir(), "keep both stage folders");
+        assert!(report.is_some_and(|left| left.message.contains("notes.trashinfo")));
+        assert!(kept.items.contains(&("notes.trashinfo".into(), stage.join("info"))));
+    }
+
+    #[test]
+    fn no_replace_fix2_stop_reports_an_unrecovered_item() {
+        let scratch = crate::test_dir::new("no-replace-stop-");
+        let trash = scratch.path();
+        put_trash_fixture(trash, &["retain", "stop"]);
+        let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+        let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+        let mut report = None;
+        let result = refusing_rename(RenameRefusal::RecordForItem, || {
+            w.empty_trash_swapping(
+                trash,
+                &mut |path, _| {
+                    assert_eq!(path.file_name().unwrap(), "stop");
+                    cancel.store(true, Ordering::Relaxed);
+                    Err(cancelled())
+                },
+                &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)),
+                &mut report,
+            )
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        let stage = trash.join(EMPTYING).join("files");
+        assert_eq!(sfs::read_to_string(stage.join("retain")).unwrap(), "retain");
+        assert_eq!(sfs::read_to_string(trash.join("files/stop")).unwrap(), "stop");
+        assert!(report.is_some_and(|left| left.show == Some(stage) && left.message.contains("retain")));
+    }
+
+    #[test]
+    fn no_replace_fix2_show_opens_the_first_reported_folder() {
+        let scratch = crate::test_dir::new("no-replace-show-");
+        let first = scratch.path().join(".emptying/files");
+        let second = scratch.path().join(".emptying 2/files");
+        // A later stage comes first in the report from the filesystem.
+        let kept = Unrecovered { items: vec![("two".into(), second.clone()), ("one".into(), first.clone())], ..Default::default() };
+        let left = recovery_leftovers(&kept).unwrap();
+        let first_paragraph = left.message.find(&fs::display_path(&first)).unwrap();
+        let second_paragraph = left.message.find(&fs::display_path(&second)).unwrap();
+        let expected = if first_paragraph < second_paragraph { first } else { second };
+        assert_eq!(left.show, Some(expected));
+    }
+
+    #[test]
+    fn no_replace_fix2_unreadable_stage_is_reported_as_a_folder() {
+        let scratch = crate::test_dir::new("no-replace-unreadable-");
+        let trash = scratch.path();
+        let stage = trash.join(EMPTYING);
+        put_trash_fixture(&stage, &["kept"]);
+        STAGE_READ_ERROR.set(Some(libc::EACCES));
+        let (back, kept) = recover_trash(trash);
+        STAGE_READ_ERROR.set(None);
+        assert_eq!(back, 0);
+        assert_eq!(sfs::read_to_string(stage.join("files/kept")).unwrap(), "kept");
+        assert!(stage.join("info/kept.trashinfo").exists());
+        assert!(kept.items.is_empty());
+        assert_eq!(kept.unreadable, BTreeMap::from([(stage.join("files"), io::Error::from_raw_os_error(libc::EACCES).to_string())]));
+        let left = recovery_leftovers(&kept).unwrap();
+        assert!(!left.message.contains("“”"), "{}", left.message);
+        assert!(left.message.contains(&fs::display_path(&stage.join("files"))));
+        assert!(left.message.contains(&Why::of(&io::Error::from_raw_os_error(libc::EACCES)).sentence()));
+        assert_eq!(left.show, Some(stage));
+    }
+
+    #[test]
+    fn no_replace_refused_empty_trash_reports_what_stayed() {
+        let scratch = crate::test_dir::new("no-replace-trash-");
+        let mut failures = Vec::new();
+        for errno in [libc::ENOSYS, libc::EOPNOTSUPP, libc::EINVAL] {
+            let trash = scratch.path().join(errno.to_string());
+            put_trash_fixture(&trash, &["one", "two"]);
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            let left = refusing_rename(RenameRefusal::All(errno), || {
+                trash_warning(|warning| w.empty_trash_swapping(&trash, &mut |_, _| panic!("a refused item was never staged"), &mut |_, _| Err(io::Error::from_raw_os_error(errno)), warning)).unwrap()
+            });
+            for name in ["one", "two"] {
+                assert_eq!(sfs::read_to_string(trash.join("files").join(name)).unwrap(), name);
+                assert_eq!(sfs::read_to_string(trash.join("info").join(format!("{name}.trashinfo"))).unwrap(), "[Trash Info]\nPath=/home/me/x\n");
+            }
+            let reason = Why::of(&io::Error::from_raw_os_error(errno)).sentence();
+            if !left.as_ref().is_some_and(|left| left.message.contains("one") && left.message.contains("two") && left.message.contains(&reason) && left.show.is_none()) {
+                failures.push(format!("errno {errno}: {left:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_refused_trash_record_is_reported_and_item_kept() {
+        let scratch = crate::test_dir::new("no-replace-record-");
+        let mut failures = Vec::new();
+        for rollback in [false, true] {
+            let trash = scratch.path().join(rollback.to_string());
+            put_trash_fixture(&trash, &["keep"]);
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            let left = refusing_rename(RenameRefusal::Record { rollback }, || {
+                trash_warning(|warning| w.empty_trash_swapping(&trash, &mut |p, gone| w.remove(p, gone), &mut |_, _| Err(io::Error::from_raw_os_error(libc::ENOSYS)), warning)).unwrap()
+            });
+            let expected = if rollback { trash.join(EMPTYING).join("files") } else { trash.join("files") };
+            if sfs::read_to_string(expected.join("keep")).ok().as_deref() != Some("keep")
+                || !left.as_ref().is_some_and(|left| left.message.contains("keep") && left.show.as_ref() == rollback.then_some(&expected))
+            {
+                failures.push(format!("rollback refused {rollback}: {left:?}, item present {}", expected.join("keep").exists()));
+            }
+            assert_eq!(sfs::read_to_string(trash.join("info/keep.trashinfo")).unwrap(), "[Trash Info]\nPath=/home/me/x\n");
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn no_replace_refused_startup_recovery_reports_each_retained_stage() {
+        let scratch = crate::test_dir::new("no-replace-recover-");
+        let trash = scratch.path();
+        let first = trash.join(EMPTYING);
+        let second = trash.join(format!("{EMPTYING} 2"));
+        put_trash_fixture(&first, &["one"]);
+        put_trash_fixture(&second, &["two"]);
+        let (back, mut kept) = refusing_rename(RenameRefusal::All(libc::ENOSYS), || recover_trash(trash));
+        assert_eq!(back, 0);
+        for (dir, name) in [(&first, "one"), (&second, "two")] {
+            assert_eq!(sfs::read_to_string(dir.join("files").join(name)).unwrap(), name);
+            assert!(dir.join("info").join(format!("{name}.trashinfo")).is_file());
+        }
+        kept.items.sort();
+        assert_eq!(kept.items, [("one".into(), first.join("files")), ("two".into(), second.join("files"))]);
+        let left = recovery_leftovers(&kept).unwrap();
+        assert!(left.message.contains(&fs::display_path(&first.join("files"))));
+        assert!(left.message.contains(&fs::display_path(&second.join("files"))));
+        assert_eq!(left.show, Some(first.join("files")));
+    }
 
     #[test]
     fn locale_figures_for_a_transfer() {
@@ -2082,7 +4544,7 @@ mod tests {
         // Cancelled: it goes back, beside one trashed meanwhile.
         sfs::write(old_info.join("a.txt.trashinfo"), "[Trash Info]").unwrap();
         sfs::write(files.join("a.txt"), "new").unwrap();
-        put_back(&old_files, &old_info, &files, &info);
+        put_back(old_files.parent().unwrap(), &files, &info, &mut StageContents::default(), &BTreeSet::new(), &mut MissingClaims::default(), RestorePass::All);
         assert_eq!(sfs::read_to_string(files.join("a 2.txt")).unwrap(), "a");
         assert!(info.join("a 2.txt.trashinfo").exists() && sfs::read_dir(&old_files).unwrap().next().is_none());
     }
@@ -2111,7 +4573,7 @@ mod tests {
         }
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
-        let stayed = w.empty_trash_at(trash).expect("the Trash is emptied");
+        let stayed = trash_warning(|warning| w.empty_trash_at(trash, warning)).expect("the Trash is emptied");
         assert_eq!(stayed, None, "nothing stayed");
         assert!(sfs::read_dir(&files).unwrap().next().is_none(), "the Trash's files are gone");
         assert!(sfs::read_dir(&info).unwrap().next().is_none(), "and their records");
@@ -2141,11 +4603,16 @@ mod tests {
         }
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
-        let stayed = w
-            .empty_trash_at_with(trash, &mut |q, gone| {
-                if q.file_name().is_some_and(|n| n == "Reports") { Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied (os error 13)")) } else { w.remove(q, gone) }
-            })
-            .expect("the emptying goes on");
+        let stayed = trash_warning(|warning| {
+            w.empty_trash_at_with(
+                trash,
+                &mut |q, gone| {
+                    if q.file_name().is_some_and(|n| n == "Reports") { Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied (os error 13)")) } else { w.remove(q, gone) }
+                },
+                warning,
+            )
+        })
+        .expect("the emptying goes on");
         let said = Leftovers { title: "Empty Trash", message: "“Reports” stayed in the Trash.\n\nThe system’s reason: Permission denied.".into(), show: None };
         assert_eq!(stayed, Some(said), "what stayed, and why in plain words");
         assert_eq!(sfs::read_to_string(files.join("Reports/top.txt")).unwrap(), "t", "it is back in the Trash, whole");
@@ -2175,7 +4642,7 @@ mod tests {
         sfs::set_permissions(stage.join("files"), sfs::Permissions::from_mode(0o555)).unwrap();
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
-        let left = w.empty_trash_at(trash).expect("the emptying goes on").expect("it is said");
+        let left = trash_warning(|warning| w.empty_trash_at(trash, warning)).expect("the emptying goes on").expect("it is said");
         // (Named, counted as what it is — not in the Trash — with where it
         // is, and that folder to show.)
         let place = fs::display_path(&stage.join("files"));
@@ -2185,7 +4652,7 @@ mod tests {
         assert!(stage.join("info/Reports.txt.trashinfo").exists(), "with its record");
         // (Its folder writable again: the next emptying puts it back.)
         sfs::set_permissions(stage.join("files"), sfs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(w.empty_trash_at(trash).expect("the next emptying"), None);
+        assert_eq!(trash_warning(|warning| w.empty_trash_at(trash, warning)).expect("the next emptying"), None);
         assert_eq!(sfs::read_to_string(files.join("Reports.txt")).unwrap(), "r", "back in the Trash");
         assert!(info.join("Reports.txt.trashinfo").exists(), "with its record");
         assert!(sfs::read_dir(trash).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(EMPTYING)), "and no stage is left");
@@ -2276,7 +4743,7 @@ mod tests {
         sfs::write(info.join("gone.txt.trashinfo"), "[Trash Info]\nPath=/var/tmp/y\n").unwrap();
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
-        assert_eq!(w.empty_trash_at(trash).expect("the Trash is emptied"), None);
+        assert_eq!(trash_warning(|warning| w.empty_trash_at(trash, warning)).expect("the Trash is emptied"), None);
         assert!(!files.join("gone.txt").exists(), "what the person emptied went");
         assert_eq!(sfs::read_to_string(files.join("kept.txt")).unwrap(), "k", "the earlier stage's item is back");
         assert!(info.join("kept.txt.trashinfo").exists(), "with its record");
@@ -2311,10 +4778,10 @@ mod tests {
         note_mode(&journal, &root, &stage.join("files/Big/in%side"), 0o555);
         // (An emptying still running: its stage is its own.)
         let turn = trash_turn(trash, &mut || Ok(())).unwrap();
-        assert_eq!(recover_trash(trash), 0, "nothing while an emptying has its turn");
+        assert_eq!(recover_trash(trash), (0, Unrecovered::default()), "nothing while an emptying has its turn");
         assert!(stage.join("files/plain.txt").exists());
         drop(turn);
-        assert_eq!(recover_trash(trash), 2, "both items came back");
+        assert_eq!(recover_trash(trash), (2, Unrecovered::default()), "both items came back");
         let mode = |p: &Path| sfs::metadata(p).unwrap().permissions().mode() & 0o7777;
         let (big, inside, record) = (mode(&files.join("Big")), mode(&files.join("Big/in%side")), info.join("Big.trashinfo").exists() && info.join("plain.txt.trashinfo").exists());
         let (whole, left) = (sfs::read_to_string(files.join("Big/in%side/a.txt")).ok(), entries(trash));
@@ -2347,9 +4814,9 @@ mod tests {
         sfs::create_dir_all(&elsewhere).unwrap();
         sfs::write(elsewhere.join("thesis.txt"), "years").unwrap();
         std::os::unix::fs::symlink(&elsewhere, trash.join("files")).unwrap();
-        assert!(w.empty_trash_at(&trash).is_err(), "a link for `files` is refused");
+        assert!(trash_warning(|warning| w.empty_trash_at(&trash, warning)).is_err(), "a link for `files` is refused");
         assert_eq!(sfs::read_to_string(elsewhere.join("thesis.txt")).unwrap(), "years");
-        assert_eq!(recover_trash(&trash), 0);
+        assert_eq!(recover_trash(&trash), (0, Unrecovered::default()));
 
         // A folder that only begins like a stage: left alone, by an emptying and at start.
         let trash = root.join("foreign");
@@ -2359,8 +4826,8 @@ mod tests {
         sfs::write(notes.join("files/keep.txt"), "kept").unwrap();
         sfs::create_dir_all(trash.join("files")).unwrap();
         sfs::write(trash.join("files/old.txt"), "old").unwrap();
-        assert_eq!(recover_trash(&trash), 0);
-        assert_eq!(w.empty_trash_at(&trash).unwrap(), None);
+        assert_eq!(recover_trash(&trash), (0, Unrecovered::default()));
+        assert_eq!(trash_warning(|warning| w.empty_trash_at(&trash, warning)).unwrap(), None);
         assert_eq!(sfs::read_to_string(notes.join("files/keep.txt")).unwrap(), "kept");
         assert_eq!(names(&trash.join("files")), Vec::<String>::new(), "and nothing of it is in the Trash");
 
@@ -2373,7 +4840,7 @@ mod tests {
         sfs::create_dir_all(trash.join("info")).unwrap();
         sfs::write(stage.join("files/report.txt"), "mine").unwrap();
         sfs::write(trash.join("info/report.txt.trashinfo"), "[Trash Info]\nPath=/home/me/report.txt\n").unwrap();
-        assert_eq!(recover_trash(&trash), 1);
+        assert_eq!(recover_trash(&trash), (1, Unrecovered::default()));
         assert_eq!((names(&trash.join("files")), names(&trash.join("info"))), (vec!["report.txt".to_owned()], vec!["report.txt.trashinfo".to_owned()]), "under its own name, with its record");
 
         // A long name whose own place is taken: back under a numbered one, record and all.
@@ -2386,7 +4853,7 @@ mod tests {
             sfs::write(at.join("files").join(&long), if at == &stage { "staged" } else { "newer" }).unwrap();
             sfs::write(at.join("info").join(format!("{long}.trashinfo")), "[Trash Info]\nPath=/home/me/long\n").unwrap();
         }
-        assert_eq!(recover_trash(&trash), 1);
+        assert_eq!(recover_trash(&trash), (1, Unrecovered::default()));
         let back: Vec<String> = names(&trash.join("files")).into_iter().filter(|n| n != &long).collect();
         assert_eq!(back.len(), 1, "it came back beside the newer one");
         assert!(back[0].len() + ".trashinfo".len() <= 255 && back[0].ends_with(" 2.txt"), "{}", back[0]);
@@ -2421,13 +4888,15 @@ mod tests {
         // No swap: "busy.txt" can't be removed, the other goes.
         let trash = root.join("noswap");
         fill(&trash, &["busy.txt", "goes.txt"]);
-        let left = w
-            .empty_trash_swapping(
+        let left = trash_warning(|warning| {
+            w.empty_trash_swapping(
                 &trash,
                 &mut |p, gone| if p.file_name().is_some_and(|n| n == "busy.txt") { Err(io::Error::from_raw_os_error(libc::EBUSY)) } else { w.remove(p, gone) },
                 &mut |_, _| Err(io::Error::from_raw_os_error(libc::EINVAL)),
+                warning,
             )
-            .unwrap();
+        })
+        .unwrap();
         assert!(left.is_some_and(|l| l.message.starts_with("“busy.txt” stayed in the Trash.")));
         assert_eq!((names(&trash.join("files")), names(&trash.join("info"))), (vec!["busy.txt".to_owned()], vec!["busy.txt.trashinfo".to_owned()]));
         assert_eq!(names(&trash), ["files", "info"], "no stage is left");
@@ -2436,17 +4905,23 @@ mod tests {
         let trash = root.join("between");
         fill(&trash, &["old.txt"]);
         let mut swaps = 0;
-        let left = w
-            .empty_trash_swapping(&trash, &mut |p, gone| w.remove(p, gone), &mut |a, b| {
-                exchange(a, b)?;
-                swaps += 1;
-                if swaps == 1 {
-                    sfs::write(trash.join("info/new.txt.trashinfo"), "[Trash Info]\nPath=/home/me/new.txt\n").unwrap();
-                    sfs::write(trash.join("files/new.txt"), "just deleted").unwrap();
-                }
-                Ok(())
-            })
-            .unwrap();
+        let left = trash_warning(|warning| {
+            w.empty_trash_swapping(
+                &trash,
+                &mut |p, gone| w.remove(p, gone),
+                &mut |a, b| {
+                    exchange(a, b)?;
+                    swaps += 1;
+                    if swaps == 1 {
+                        sfs::write(trash.join("info/new.txt.trashinfo"), "[Trash Info]\nPath=/home/me/new.txt\n").unwrap();
+                        sfs::write(trash.join("files/new.txt"), "just deleted").unwrap();
+                    }
+                    Ok(())
+                },
+                warning,
+            )
+        })
+        .unwrap();
         assert_eq!(left, None);
         assert_eq!((names(&trash.join("files")), names(&trash.join("info"))), (vec!["new.txt".to_owned()], vec!["new.txt.trashinfo".to_owned()]), "what was just deleted is there with its record");
         assert_eq!(names(&trash), ["files", "info"]);
@@ -2475,7 +4950,7 @@ mod tests {
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
         // (This emptying's own item is one it can't remove.)
-        let left = w.empty_trash_at_with(trash, &mut |_, _| Err(io::Error::from_raw_os_error(libc::EBUSY))).expect("the emptying goes on");
+        let left = trash_warning(|warning| w.empty_trash_at_with(trash, &mut |_, _| Err(io::Error::from_raw_os_error(libc::EBUSY)), warning)).expect("the emptying goes on");
         assert_eq!(left, Some(Leftovers { title: "Empty Trash", message: "“Mine” stayed in the Trash.\n\nWhat is in use can’t be removed yet.".into(), show: None }));
         for name in ["Reports", "Mine"] {
             assert_eq!(sfs::read_to_string(files.join(name).join("a.txt")).unwrap(), "a", "{name} is back in the Trash, whole");
@@ -2507,7 +4982,7 @@ mod tests {
         }
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
-        let left = w.empty_trash_at(trash).expect("the Trash is emptied");
+        let left = trash_warning(|warning| w.empty_trash_at(trash, warning)).expect("the Trash is emptied");
         let there = |dir: &Path| sfs::read_dir(dir).map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>()).unwrap_or_default();
         // (Whatever is left, its modes are opened up again before the test
         // folder goes: a failure here shouldn't leave a tree nobody can remove.)
@@ -2601,13 +5076,18 @@ mod tests {
         }
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
-        let e = w
-            .empty_trash_at_with(trash, &mut |_q, _gone| {
-                // (Before anything of this emptying's own has gone.)
-                cancel.store(true, Ordering::Relaxed);
-                Err(cancelled())
-            })
-            .expect_err("a Stop ends the emptying");
+        let e = trash_warning(|warning| {
+            w.empty_trash_at_with(
+                trash,
+                &mut |_q, _gone| {
+                    // (Before anything of this emptying's own has gone.)
+                    cancel.store(true, Ordering::Relaxed);
+                    Err(cancelled())
+                },
+                warning,
+            )
+        })
+        .expect_err("a Stop ends the emptying");
         assert_eq!(e.kind(), io::ErrorKind::Interrupted);
         for n in ["a.txt", "b.txt", "earlier.txt"] {
             assert!(files.join(n).exists(), "{n} is in the Trash");
@@ -2634,7 +5114,7 @@ mod tests {
         sfs::write(info.join("a link.trashinfo"), "[Trash Info]\nPath=/var/tmp/x\n").unwrap();
         let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
-        assert_eq!(w.empty_trash_at(&trash).expect("the Trash is emptied"), None);
+        assert_eq!(trash_warning(|warning| w.empty_trash_at(&trash, warning)).expect("the Trash is emptied"), None);
         assert!(!files.join("a link").exists(), "the link went");
         assert_eq!(sfs::read_to_string(outside.join("mine.txt")).unwrap(), "mine", "what it named is there");
         assert_eq!(sfs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o555, "and its mode is as it was");

@@ -16741,6 +16741,9 @@ Some files couldn’t be labelled for SELinux: {}
 Some items are left out…
 一部の項目を除外しています…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+一部の項目は「{}」に残っている可能性がありますが、Tracker はそのフォルダーを読み取れませんでした。
+
 Some of what changed takes effect only once the computer starts again.
 一部の変更はコンピューターの再起動後に反映されます。
 

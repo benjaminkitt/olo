@@ -2,7 +2,7 @@
 //! and access to folders their owner's permissions would otherwise keep closed.
 
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, Read, Seek},
     os::{
         fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
@@ -189,23 +189,14 @@ fn moving_own_folder(dir: RawFd, name: &std::ffi::CStr, rename: impl Fn() -> io:
 /// `from` renamed `to`, never over anything there: `renameat2`'s
 /// `RENAME_NOREPLACE`, so a name taken is `EEXIST` and both are as they were.
 ///
-/// Where the file system can't rename without replacing (`EINVAL`, `ENOSYS`,
-/// `EOPNOTSUPP`) the name is looked up and, only where there is nothing, renamed
-/// over it: a window the file system leaves open, and a narrower one than the plain
-/// rename this replaces (which looked for nothing). An entry there is `EEXIST`, a
-/// lookup that fails for another reason is returned — never taken for a free name —
-/// and nothing is ever removed to make room. Every other error of the rename itself
-/// is the caller's.
+/// If the file system or kernel cannot perform a no-replace rename, return
+/// its error without attempting another move.
 ///
-/// A folder of the person's own that isn't writable is moved all the same
-/// ([`moving_own_folder`]): its mode is no reason it can't be put in the
-/// Trash, restored or moved into a folder beside it.
+/// On `EACCES`, [`moving_own_folder`] retries a move of an owned read-only
+/// directory with its owner's write bit temporarily set.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     let (from_c, to_c) = (cstr(from.as_os_str())?, cstr(to.as_os_str())?);
-    moving_own_folder(libc::AT_FDCWD, &from_c, || match renamed(libc::AT_FDCWD, &from_c, libc::AT_FDCWD, &to_c) {
-        Err(e) if cannot_leave_alone(&e) => without_replacing(from, to),
-        other => other,
-    })
+    moving_own_folder(libc::AT_FDCWD, &from_c, || renamed(libc::AT_FDCWD, &from_c, libc::AT_FDCWD, &to_c))
 }
 
 /// The names after `path` by Tracker's rule ([`crate::trash::unique`]):
@@ -224,48 +215,10 @@ pub fn numbered(path: &Path) -> impl Iterator<Item = std::path::PathBuf> + '_ {
 
 /// [`rename_new`] from `name` in `dir` (a directory's descriptor) to `to`: what a
 /// staged copy is published by, so a rename of the directory's own name can't
-/// redirect it. Where the file system can't rename without replacing, the same
-/// fallback as [`rename_new`]'s, looking up `to`.
+/// redirect it. The same refusal applies when a no-replace rename is unavailable.
 pub fn rename_new_from(dir: &File, name: &std::ffi::OsStr, to: &Path) -> io::Result<()> {
     let (name_c, to_c) = (cstr(name)?, cstr(to.as_os_str())?);
-    moving_own_folder(dir.as_raw_fd(), &name_c, || match renamed(dir.as_raw_fd(), &name_c, libc::AT_FDCWD, &to_c) {
-        Err(e) if cannot_leave_alone(&e) => without_replacing_from(dir, name, to),
-        other => other,
-    })
-}
-
-/// What is done where the file system can't rename without replacing: the name
-/// `to` is looked up — never the one being moved — and only where there is
-/// nothing is it renamed over. An entry is `EEXIST`, a lookup that fails for
-/// another reason is returned (never taken for a free name), and nothing is
-/// ever removed. The window between the lookup and the rename is the file
-/// system's, said in [`rename_new`]'s own words.
-fn without_replacing(from: &Path, to: &Path) -> io::Result<()> {
-    let to_c = cstr(to.as_os_str())?;
-    give_way(|| there(libc::AT_FDCWD, &to_c), || fs::rename(from, to))
-}
-
-/// [`without_replacing`] for a name in `dir`, the descriptor publishing is by.
-fn without_replacing_from(dir: &File, name: &std::ffi::OsStr, to: &Path) -> io::Result<()> {
-    let (name, to_c) = (cstr(name)?, cstr(to.as_os_str())?);
-    let fd = dir.as_raw_fd();
-    give_way(
-        || there(libc::AT_FDCWD, &to_c),
-        || {
-            // SAFETY: as in `renamed`; `name` is in `dir`, the target as given.
-            if unsafe { libc::renameat(fd, name.as_ptr(), libc::AT_FDCWD, to_c.as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-        },
-    )
-}
-
-/// The fallback's one rule, for both ways of renaming: `look` says whether
-/// something is at the target (an error of its own is returned), and `rename`
-/// is the rename itself.
-fn give_way(look: impl FnOnce() -> io::Result<bool>, rename: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    match look()? {
-        true => Err(io::Error::from_raw_os_error(libc::EEXIST)),
-        false => rename(),
-    }
+    moving_own_folder(dir.as_raw_fd(), &name_c, || renamed(dir.as_raw_fd(), &name_c, libc::AT_FDCWD, &to_c))
 }
 
 /// A path or a name the kernel can be given.
@@ -275,33 +228,75 @@ fn cstr(p: &std::ffi::OsStr) -> io::Result<std::ffi::CString> {
 
 /// `name` in `dir` renamed `to` in `to_dir`, never over a name taken.
 fn renamed(dir: libc::c_int, name: &std::ffi::CStr, to_dir: libc::c_int, to: &std::ffi::CStr) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(error) = tests::RENAME_ERROR.get() {
+        return Err(io::Error::from_raw_os_error(error));
+    }
     // SAFETY: both names are NUL-terminated and outlive the call; the descriptors are the caller's.
     if unsafe { libc::renameat2(dir, name.as_ptr(), to_dir, to.as_ptr(), libc::RENAME_NOREPLACE) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-}
-
-/// Whether there is anything at `name` in `dir`.
-fn there(dir: libc::c_int, name: &std::ffi::CStr) -> io::Result<bool> {
-    // SAFETY: `name` is NUL-terminated; `st` is a plain old type, written by the call.
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstatat(dir, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } == 0 {
-        return Ok(true);
-    }
-    let e = io::Error::last_os_error();
-    if e.kind() == io::ErrorKind::NotFound { Ok(false) } else { Err(e) }
-}
-
-/// Whether the file system says it can't rename without replacing.
-fn cannot_leave_alone(e: &io::Error) -> bool {
-    // (`EINVAL`: the flag isn't supported; `ENOSYS`: no `renameat2` at all;
-    // `EOPNOTSUPP`: likewise. A name taken is `EEXIST`, which is the caller's
-    // own to answer. vfat answers neither: it renames without replacing.)
-    matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::{fs, path::PathBuf};
+
+    thread_local! {
+        pub(super) static RENAME_ERROR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn unsupported_no_replace_rename_leaves_both_names_alone() {
+        use std::os::unix::fs::MetadataExt as _;
+        let scratch = crate::test_dir::new("file-no-replace-");
+        let mut failures = Vec::new();
+        for errno in [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP] {
+            for kind in ["file", "symlink", "directory"] {
+                for pinned in [false, true] {
+                    for occupied in [false, true] {
+                        let case = scratch.path().join(format!("{errno}-{kind}-{pinned}-{occupied}"));
+                        let stage = case.join("stage");
+                        fs::create_dir_all(&stage).unwrap();
+                        let source = stage.join("entry");
+                        let target = case.join("target");
+                        let make = |path: &Path, content: &str| match kind {
+                            "file" => fs::write(path, content).unwrap(),
+                            "symlink" => std::os::unix::fs::symlink(content, path).unwrap(),
+                            "directory" => {
+                                fs::create_dir(path).unwrap();
+                                fs::write(path.join("payload"), content).unwrap();
+                            }
+                            _ => unreachable!(),
+                        };
+                        let snapshot = |path: &Path| {
+                            let meta = fs::symlink_metadata(path).ok()?;
+                            let contents = match kind {
+                                "file" => fs::read(path).unwrap(),
+                                "symlink" => fs::read_link(path).unwrap().as_os_str().as_bytes().to_vec(),
+                                "directory" => fs::read(path.join("payload")).unwrap(),
+                                _ => unreachable!(),
+                            };
+                            Some((meta.dev(), meta.ino(), meta.mode(), contents))
+                        };
+                        make(&source, "ours");
+                        if occupied {
+                            make(&target, "theirs");
+                        }
+                        let before = (snapshot(&source), snapshot(&target));
+                        let fd = open_dir(&stage);
+                        RENAME_ERROR.set(Some(errno));
+                        let result = if pinned { rename_new_from(&fd, std::ffi::OsStr::new("entry"), &target) } else { rename_new(&source, &target) };
+                        RENAME_ERROR.set(None);
+                        let after = (snapshot(&source), snapshot(&target));
+                        if result.as_ref().err().and_then(io::Error::raw_os_error) != Some(errno) || before != after {
+                            failures.push(format!("{case:?}: {result:?}; before {before:?}, after {after:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 
     #[test]
     fn a_bounded_read_includes_the_bytes_already_probed() {
@@ -334,52 +329,6 @@ mod tests {
     /// A directory's descriptor, as the Trash's and Tracker's stages open one.
     fn open_dir(p: &Path) -> File {
         fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p).unwrap()
-    }
-
-    /// The fallback every file system without `RENAME_NOREPLACE` gets, called
-    /// directly (this one's takes the flag, so nothing else reaches it): a free
-    /// name is renamed, a name taken is `EEXIST` with both as they were, and a
-    /// lookup that fails for another reason is returned, nothing moved. Both
-    /// ways in look up the *target*: the descriptor's used to look up its own
-    /// child, which a completed stage always has, so every publish answered
-    /// `EEXIST` and the numbering never ended.
-    #[test]
-    fn the_fallback_renames_only_where_there_is_nothing() {
-        let scratch = crate::test_dir::new("file-fallback-");
-        let dir = scratch.path();
-        let (mine, theirs) = (dir.join("mine"), dir.join("theirs"));
-        // (Nothing there: renamed.)
-        fs::write(&mine, b"mine").unwrap();
-        without_replacing(&mine, &theirs).unwrap();
-        assert_eq!(fs::read(&theirs).unwrap(), b"mine");
-        assert!(!mine.exists());
-        // (An entry: EEXIST, both as they were.)
-        fs::write(&mine, b"mine2").unwrap();
-        let e = without_replacing(&mine, &theirs).unwrap_err();
-        assert_eq!(e.raw_os_error(), Some(libc::EEXIST), "{e}");
-        assert_eq!(fs::read(&theirs).unwrap(), b"mine");
-        assert_eq!(fs::read(&mine).unwrap(), b"mine2");
-        // (A lookup that fails for another reason: returned, nothing moved.)
-        let a_file = dir.join("a file");
-        fs::write(&a_file, b"x").unwrap();
-        let e = without_replacing(&mine, &a_file.join("child")).unwrap_err();
-        assert_eq!(e.raw_os_error(), Some(libc::ENOTDIR), "{e}");
-        assert_eq!(fs::read(&mine).unwrap(), b"mine2");
-        // (And by a descriptor: the same three, the child being its own name.)
-        let fd = open_dir(dir);
-        let staged = std::ffi::OsStr::new("staged");
-        fs::write(dir.join(staged), b"staged").unwrap();
-        let published = dir.join("published");
-        without_replacing_from(&fd, staged, &published).unwrap();
-        assert_eq!(fs::read(&published).unwrap(), b"staged");
-        assert!(!dir.join(staged).exists());
-        fs::write(dir.join(staged), b"staged2").unwrap();
-        let e = without_replacing_from(&fd, staged, &published).unwrap_err();
-        assert_eq!(e.raw_os_error(), Some(libc::EEXIST), "{e}");
-        assert_eq!(fs::read(dir.join(staged)).unwrap(), b"staged2", "still staged");
-        let e = without_replacing_from(&fd, staged, &a_file.join("child")).unwrap_err();
-        assert_eq!(e.raw_os_error(), Some(libc::ENOTDIR), "{e}");
-        assert!(dir.join(staged).exists());
     }
 
     /// A staged copy is published by the descriptor of the directory it was made

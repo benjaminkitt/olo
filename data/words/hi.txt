@@ -16807,6 +16807,9 @@ Some files couldn’t be labelled for SELinux: {}
 Some items are left out…
 कुछ आइटम छोड़ दिए गए हैं…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+कुछ आइटम अभी भी “{}” में हो सकते हैं, लेकिन Tracker उस फ़ोल्डर को पढ़ नहीं सका।
+
 Some of what changed takes effect only once the computer starts again.
 कुछ बदलाव कंप्यूटर रीस्टार्ट होने पर लागू होंगे।
 

@@ -16807,6 +16807,9 @@ Sommige bestanden konden niet voor SELinux worden gelabeld: {}
 Some items are left out…
 Sommige onderdelen worden overgeslagen…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+Sommige onderdelen staan mogelijk nog in ‘{}’, maar Tracker kon die map niet lezen.
+
 Some of what changed takes effect only once the computer starts again.
 Een deel van de wijzigingen gaat pas in nadat de computer opnieuw is gestart.
 

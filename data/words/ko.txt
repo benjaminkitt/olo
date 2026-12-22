@@ -16741,6 +16741,9 @@ Some files couldn’t be labelled for SELinux: {}
 Some items are left out…
 일부 항목은 제외됩니다…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+일부 항목이 아직 ‘{}’에 남아 있을 수 있지만 Tracker가 해당 폴더를 읽지 못했습니다.
+
 Some of what changed takes effect only once the computer starts again.
 일부 변경 사항은 컴퓨터를 다시 시작한 뒤 적용됩니다.
 

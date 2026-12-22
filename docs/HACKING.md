@@ -28061,14 +28061,13 @@ and moves the item in with `renameat2(RENAME_NOREPLACE)`
 (`olo_xdg::file::rename_new`): a file in the way, put there by a program
 that doesn't write the record, is left alone and the next name used. A
 file system that can't rename without replacing (some FUSE and network
-ones: `EINVAL`, `ENOSYS`, `EOPNOTSUPP` — vfat can, and needs no link)
-looks the name up: nothing there is renamed over, an entry is `EEXIST`,
-and a lookup that fails for another reason is returned — a window it
-leaves open, said in `rename_new`'s own words, and nothing is ever removed
-to make room (no link and unlink, which would take a newer file of that
-name with it). A move that fails lets go of only the record it made — the
-same file, with the text it wrote, its descriptor still open so the
-inode can't be another's — and an item that lands where the Trash has been
+ones) returns the kernel's error, such as `EINVAL`, `ENOSYS` or
+`EOPNOTSUPP`. The move stops there. Looking up the destination and then
+renaming could replace a file created meanwhile. Linking and then
+unlinking could remove a newer file at the source name. A failed move
+releases only the record it made, after checking its inode and text.
+The record's descriptor stays open so its inode can't be reused. An
+item that lands where the Trash has been
 emptied, or its record taken, as it moved **stays where it landed**: the
 error says where this call put it and that what is at that place now can't
 be verified as its own, so it can't be put back from there (and is never
@@ -28091,10 +28090,11 @@ leaf checked and then unlinked). A name taken at the publish is the
 caller's numbering to answer, and the copy is kept across it: one copy,
 however many names are taken. A failure before the publish leaves the name
 it was going to untouched; one after it says where the item is and where
-what is left of the source is. Every move Tracker makes — a Move, a
-Restore, a Put Back, the Trash, on one volume or across — goes through that
-same no-replace rename, so the fallback's window (a lookup, then a rename)
-is the same for every one of them: no kind of move has a sturdier path.
+what is left of the source is. Move, Restore, Put Back and Move to Trash
+all publish through the same no-replace rename, whether on one volume or
+across volumes. When that rename fails during an Empty Trash, Tracker
+reports the items it could not stage. On startup it also warns about
+items still in an interrupted emptying's stage and says where they are.
 Two hard links to one file in a folder moved across volumes read as a
 changed source (unlinking the first moves the inode's ctime), so the move
 says the source couldn't all be removed and leaves it: the data is at both
@@ -32243,9 +32243,12 @@ Then what came out is put in
 place as Finder's Archive Utility does: one thing at its top as it is,
 beside the archive; several in a folder named for the archive
 (`base_name`: "photos" for photos.tar.gz); a name taken gets a number
-("report 2.pdf", `unique`). Made archives are written beside their
-place under a hidden name and renamed into it at the end. Stopped or
-failed, nothing is left: not the hidden folder, not a half-made archive.
+("report 2.pdf", `unique`). Extraction publishes each item with
+`renameat2(RENAME_NOREPLACE)` and retries if the name is taken. On a
+file system that cannot do this, placement reports the error and stops.
+Items already placed stay where they landed. Made archives are written
+beside their place under a hidden name and renamed into it at the end.
+Stopped or failed, nothing is left: not the hidden folder, not a half-made archive.
 
 **Progress and Stop.** Each takes a `Control`: how far (bytes of how
 many: the entries' sizes, or for a stream how much of the file has been
