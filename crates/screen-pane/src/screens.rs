@@ -678,15 +678,14 @@ fn is_session_of(cmdline: &[u8], environ: &[u8], name: &str) -> bool {
 /// each `start` and `stop` it made ended them all, another agent's
 /// screen in the middle of its work among them (2026-11-16).
 fn listed_in(environ: &[u8], here: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt as _;
-    let theirs = environ
-        .split(|b| *b == 0)
-        .find_map(|v| v.strip_prefix(b"XDG_RUNTIME_DIR="))
-        .filter(|d| !d.is_empty())
-        .map(|d| PathBuf::from(std::ffi::OsStr::from_bytes(d)))
-        .unwrap_or_else(fallback_runtime_dir);
+    let theirs = runtime_from_environ(environ).unwrap_or_else(fallback_runtime_dir);
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
     real(&theirs) == real(here)
+}
+
+fn runtime_from_environ(environ: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    environ.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"XDG_RUNTIME_DIR=")).filter(|d| !d.is_empty()).map(|d| PathBuf::from(std::ffi::OsStr::from_bytes(d)))
 }
 
 /// The screen a process is the session of, if it's a screen's session
@@ -707,11 +706,18 @@ pub fn is_screen_session_alive_in(rt_screens_dir: &Path, pid: i32, name: &str, e
     session_presence(rt_screens_dir, pid, name, expected_start_ticks) == SessionPresence::Running
 }
 
+/// Whether the specified session was verified live, confirmed gone, or could
+/// not be identified. An unverified session may still own its screen files.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SessionPresence {
+pub enum SessionPresence {
     Running,
     Gone,
     Unverified,
+}
+
+/// Check session identity without interpreting a failed observation as exit.
+pub fn screen_session_presence_in(rt_screens_dir: &Path, pid: i32, name: &str, expected_start_ticks: Option<u64>) -> SessionPresence {
+    session_presence(rt_screens_dir, pid, name, expected_start_ticks)
 }
 
 fn session_presence(rt_screens_dir: &Path, pid: i32, name: &str, expected_start_ticks: Option<u64>) -> SessionPresence {
@@ -720,27 +726,139 @@ fn session_presence(rt_screens_dir: &Path, pid: i32, name: &str, expected_start_
         return Gone;
     }
     match read_session_process(pid, expected_start_ticks) {
-        Ok(Some((cmdline, environ))) if is_session_of(&cmdline, &environ, name) && listed_in(&environ, rt_screens_dir.parent().unwrap_or(rt_screens_dir)) => Running,
-        Ok(_) => Gone,
+        Ok(Some(process)) => {
+            let Some(observed) = olo_rex_link::screen_session_name(&process.cmdline, &process.environ).filter(|name| !name.is_empty()) else {
+                return if process.environ_complete { Gone } else { Unverified };
+            };
+            if !process.environ_complete && (!process.has_preferred_screen_name() || runtime_from_environ(&process.environ).is_none()) {
+                return Unverified;
+            }
+            let here = rt_screens_dir.parent().unwrap_or(rt_screens_dir);
+            let matches = observed == name.as_bytes() && listed_in(&process.environ, here);
+            if matches {
+                Running
+            } else if process.environ_complete {
+                Gone
+            } else {
+                Unverified
+            }
+        }
+        Ok(None) => Gone,
         Err(_) if process_exited(pid) => Gone,
         Err(_) => Unverified,
     }
 }
 
-fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    let stat = read_process_field(pid, "stat")?;
+struct SessionProcess {
+    cmdline: Vec<u8>,
+    environ: Vec<u8>,
+    environ_complete: bool,
+}
+
+impl SessionProcess {
+    fn has_preferred_screen_name(&self) -> bool {
+        let arg0 = self.cmdline.split(|&byte| byte == 0).next().unwrap_or_default();
+        let executable = arg0.rsplit(|&byte| byte == b'/').next().unwrap_or_default();
+        let key = if executable == b"tabula-session" { b"TABULA_SCREEN=".as_slice() } else { b"OLO_SCREEN=".as_slice() };
+        self.environ.split(|&byte| byte == 0).any(|entry| entry.starts_with(key))
+    }
+}
+
+fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io::Result<Option<SessionProcess>> {
+    let (stat, stat_cut) = read_proc_field(pid, "stat")?;
+    if stat_cut {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     let stat = String::from_utf8_lossy(&stat);
-    let state = stat.rsplit_once(')').and_then(|(_, fields)| fields.split_whitespace().next());
+    let fields = stat.rsplit_once(')').ok_or(std::io::ErrorKind::InvalidData)?.1;
+    let state = fields.split_whitespace().next();
     let ticks = started_ticks(&stat).ok_or(std::io::ErrorKind::InvalidData)?;
     if matches!(state, Some("Z" | "X" | "x")) || expected_start_ticks.is_some_and(|expected| expected != ticks) {
         return Ok(None);
     }
-    let cmdline = read_process_field(pid, "cmdline")?;
-    let environ = read_process_field(pid, "environ")?;
-    if cmdline.is_empty() || environ.is_empty() {
+    let (cmdline, _) = read_proc_field(pid, "cmdline")?;
+    if cmdline.is_empty() {
+        // Kernel threads have no command line. A user process can temporarily
+        // have none while replacing its address space during exec.
+        const PF_KTHREAD: u64 = 0x0020_0000;
+        let flags = fields.split_whitespace().nth(6).and_then(|field| field.parse::<u64>().ok()).ok_or(std::io::ErrorKind::InvalidData)?;
+        if flags & PF_KTHREAD != 0 {
+            return Ok(None);
+        }
         return Err(std::io::ErrorKind::InvalidData.into());
     }
-    Ok(Some((cmdline, environ)))
+    if cmdline.first() == Some(&0) || !cmdline.contains(&0) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    if !olo_rex_link::is_screen_session_command(&cmdline) {
+        return Ok(None);
+    }
+    let (mut environ, may_be_cut) = read_proc_field(pid, "environ")?;
+    let environ_complete = !may_be_cut && environ.ends_with(&[0]);
+    // The trailing fragment cannot establish either a name or a runtime.
+    environ.truncate(environ.iter().rposition(|&byte| byte == 0).map_or(0, |end| end + 1));
+    Ok(Some(SessionProcess { cmdline, environ, environ_complete }))
+}
+
+/// The initial data read normally covers the executable name and most session
+/// environments. Longer files take several reads, between which exec can replace
+/// the address space. A full final read followed by EOF may have been cut short.
+fn read_proc_file(path: impl AsRef<Path>) -> std::io::Result<(Vec<u8>, bool)> {
+    const INITIAL: usize = 128 * 1024;
+    const MAX: usize = 16 * 1024 * 1024;
+    let path = path.as_ref();
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = vec![0; INITIAL];
+    let mut filled = 0;
+    let mut may_be_cut = false;
+    loop {
+        if filled == bytes.len() {
+            if filled == MAX {
+                break;
+            }
+            bytes.resize((filled * 2).min(MAX), 0);
+        }
+        let remaining = bytes.len() - filled;
+        match read_proc_chunk(&mut file, &mut bytes[filled..])? {
+            0 => break,
+            n => {
+                filled += n;
+                may_be_cut = n == remaining;
+            }
+        }
+    }
+    bytes.truncate(filled);
+    if may_be_cut && filled < MAX {
+        // Confirm a boundary-sized observation from a fresh open with room
+        // for more data. The same bytes must arrive in one read, then EOF.
+        drop(file);
+        let mut retry = std::fs::File::open(path)?;
+        let mut observed = vec![0; (filled * 2).min(MAX)];
+        let n = read_proc_chunk(&mut retry, &mut observed)?;
+        may_be_cut = n != filled || observed[..n] != bytes || read_proc_chunk(&mut retry, &mut observed[n..])? != 0;
+    }
+    Ok((bytes, may_be_cut))
+}
+
+fn read_proc_chunk(file: &mut std::fs::File, bytes: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::{ErrorKind, Read as _};
+    loop {
+        match file.read(bytes) {
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
+}
+
+fn read_proc_field(pid: i32, field: &str) -> std::io::Result<(Vec<u8>, bool)> {
+    #[cfg(test)]
+    {
+        tests::before_process_read(pid, field)?;
+        if let Some(result) = tests::overridden_process_read(pid, field) {
+            return Ok(result);
+        }
+    }
+    read_proc_file(format!("/proc/{pid}/{field}"))
 }
 
 fn process_exited(pid: i32) -> bool {
@@ -1708,16 +1826,19 @@ fn legacy_settings_claim(owner: &str, file: &Path, pid: i32, ticks: Option<u64>)
     if pid <= 0 {
         return Ok(false);
     }
-    let (cmdline, environ) = match read_session_process(pid, ticks) {
+    let process = match read_session_process(pid, ticks) {
         Ok(Some(process)) => process,
         Ok(None) => return Ok(false),
         Err(_) if process_exited(pid) => return Ok(false),
         Err(error) => return Err(error),
     };
-    if !is_session_of(&cmdline, &environ, owner) {
+    if !process.environ_complete {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    if !is_session_of(&process.cmdline, &process.environ, owner) {
         return Ok(false);
     }
-    let Some(raw) = olo_rex_link::screen_session_settings(&cmdline, &environ) else { return Ok(false) };
+    let Some(raw) = olo_rex_link::screen_session_settings(&process.cmdline, &process.environ) else { return Ok(false) };
     let path = Path::new(std::ffi::OsStr::from_bytes(raw));
     if path.file_name() != file.file_name() {
         return Ok(false);
@@ -2716,6 +2837,7 @@ mod tests {
     type CleanupHook = Box<dyn FnOnce(&Path)>;
     type StraySweep = Box<dyn FnMut(&str)>;
     type EndSessions = Box<dyn FnOnce(&[i32])>;
+    type ProcessReadOverride = Box<dyn FnMut(i32, &str) -> Option<(Vec<u8>, bool)>>;
 
     thread_local! {
         static START_FIXTURE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -2724,6 +2846,7 @@ mod tests {
         static STRAY_SWEEP: RefCell<Option<StraySweep>> = const { RefCell::new(None) };
         static UNREADABLE_PROCESS: RefCell<Option<i32>> = const { RefCell::new(None) };
         static UNREADABLE_PROCESS_FIELDS: RefCell<Option<(i32, &'static [&'static str])>> = const { RefCell::new(None) };
+        static PROCESS_READ_OVERRIDE: RefCell<Option<ProcessReadOverride>> = const { RefCell::new(None) };
         static STRAY_CANDIDATES: RefCell<Option<Vec<StrayCandidate>>> = const { RefCell::new(None) };
         static END_SESSIONS: RefCell<Option<EndSessions>> = const { RefCell::new(None) };
     }
@@ -2765,17 +2888,13 @@ mod tests {
                 "/usr/bin/sleep"
             };
             let mut child = std::process::Command::new(program);
-            child.arg0("olo-session").arg("30").env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", runtime_dir());
+            child.arg0("olo-session").arg("30").env_clear().env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", runtime_dir());
             if let Some(settings) = settings {
                 child.env("OLO_APP_SERVER_SETTINGS", settings);
             }
             let child = child.spawn().unwrap();
             let session = Self(child);
-            let until = Instant::now() + Duration::from_secs(3);
-            while !is_screen_session_alive_in(&dir(), session.pid(), name, None) {
-                assert!(Instant::now() < until, "the fixture session did not appear");
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            session.wait_running(&dir(), name);
             session
         }
 
@@ -2786,14 +2905,27 @@ mod tests {
             let child = std::process::Command::new(program)
                 .arg0("tabula-session")
                 .arg("30")
-                .env_remove("OLO_SCREEN")
-                .env_remove("OLO_APP_SERVER_SETTINGS")
+                .env_clear()
                 .env("TABULA_SCREEN", name)
                 .env("TABULA_APP_SERVER_SETTINGS", settings)
                 .env("XDG_RUNTIME_DIR", runtime_dir())
                 .spawn()
                 .unwrap();
-            Self(child)
+            let session = Self(child);
+            session.wait_running(&dir(), name);
+            session
+        }
+
+        fn wait_ready(&self, ready: impl Fn() -> bool) {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !ready() {
+                assert!(Instant::now() < until, "the fixture session did not appear");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn wait_running(&self, rt_dir: &Path, name: &str) {
+            self.wait_ready(|| is_screen_session_alive_in(rt_dir, self.pid(), name, None));
         }
 
         fn pid(&self) -> i32 {
@@ -3678,6 +3810,223 @@ mod tests {
     }
 
     #[test]
+    fn stop_mid_exec_proc_reader_marks_full_final_reads_and_bounds_memory() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let folder = crate::test_dir::new("screen-proc-");
+        let path = folder.path().join(std::ffi::OsString::from_vec(b"proc-\xff".to_vec()));
+        let file = std::fs::File::create(&path).unwrap();
+        for (len, returned, cut) in [
+            (0, 0, false),
+            (128 * 1024 - 1, 128 * 1024 - 1, false),
+            (128 * 1024, 128 * 1024, false),
+            (128 * 1024 + 1, 128 * 1024 + 1, false),
+            (256 * 1024, 256 * 1024, false),
+            (16 * 1024 * 1024, 16 * 1024 * 1024, true),
+            (16 * 1024 * 1024 + 1, 16 * 1024 * 1024, true),
+        ] {
+            file.set_len(len as u64).unwrap();
+            let (bytes, may_be_cut) = read_proc_file(&path).unwrap();
+            assert_eq!((bytes.len(), may_be_cut), (returned, cut), "file length {len}");
+            assert!(bytes.iter().all(|&byte| byte == 0));
+        }
+    }
+
+    #[test]
+    fn stop_mid_exec_exact_boundary_environment_allows_unrelated_settings() {
+        use std::os::unix::process::CommandExt as _;
+        const ENV_BYTES: usize = 128 * 1024;
+        let folder = crate::test_dir::new("screen-proc-boundary-");
+        let runtime = folder.path().join("olo-screens");
+        std::fs::create_dir(&runtime).unwrap();
+        let pad_a = "a".repeat(64 * 1024);
+        let pad_b = "b".repeat(ENV_BYTES - pad_a.len() - b"PAD_A=\0PAD_B=\0".len());
+        let session = SafetySession(Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env_clear().env("PAD_A", pad_a).env("PAD_B", pad_b).spawn().unwrap());
+        let pid = session.pid();
+        session.wait_ready(|| std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| env.len() == ENV_BYTES && env.ends_with(&[0])));
+        let ticks = proc_start_ticks(pid).unwrap();
+        let presence = session_presence(&runtime, pid, "qa", Some(ticks));
+        let claim = legacy_settings_claim("qa", &runtime.join("qa-settings.json"), pid, Some(ticks));
+        assert_eq!((presence, claim.ok()), (SessionPresence::Gone, Some(false)));
+    }
+
+    #[test]
+    fn stop_mid_exec_classifies_process_observations() {
+        if safety_fixture(concat!(module_path!(), "::stop_mid_exec_classifies_process_observations")) {
+            return;
+        }
+        use SessionPresence::*;
+        let session = SafetySession::new("qa");
+        let pid = session.pid();
+        let ticks = proc_start_ticks(pid).unwrap();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let with_flags = |flags: &str| {
+            let (before, after) = stat.rsplit_once(')').unwrap();
+            let mut fields: Vec<_> = after.split_whitespace().collect();
+            fields[6] = flags;
+            format!("{before}) {}", fields.join(" ")).into_bytes()
+        };
+        let kernel_stat = with_flags("2097152");
+        let bad_flags = with_flags("bad");
+        let matching = fixture_environment(b"OLO_SCREEN=qa\0", &runtime_dir());
+        let foreign = fixture_environment(b"OLO_SCREEN=other\0", &runtime_dir());
+        let legacy = fixture_environment(b"TABULA_SCREEN=qa\0", &runtime_dir());
+        let wrong_runtime = fixture_environment(b"OLO_SCREEN=qa\0", Path::new("/nonexistent-screen-runtime"));
+        let mut partial = matching.clone();
+        partial.pop();
+        type Case<'a> = (&'a str, &'a [u8], Vec<u8>, bool, Option<Vec<u8>>, SessionPresence);
+        let cases: Vec<Case<'_>> = vec![
+            ("complete", b"olo-session\0", matching.clone(), false, None, Running),
+            ("short argv0", b"olo-sess", matching.clone(), false, None, Unverified),
+            ("empty argv0", b"\0", matching.clone(), false, None, Unverified),
+            ("other program", b"other-program\0", matching.clone(), false, None, Gone),
+            ("empty cmdline", b"", matching.clone(), false, None, Unverified),
+            ("kernel thread", b"", vec![], false, Some(kernel_stat), Gone),
+            ("unknown flags", b"", vec![], false, Some(bad_flags), Unverified),
+            ("cut foreign", b"olo-session\0", foreign.clone(), true, None, Unverified),
+            ("partial runtime", b"olo-session\0", partial, false, None, Unverified),
+            ("cut matching", b"olo-session\0", matching.clone(), true, None, Running),
+            ("cut with no runtime", b"olo-session\0", b"OLO_SCREEN=qa\0".to_vec(), true, None, Unverified),
+            ("cut legacy only", b"olo-session\0", legacy.clone(), true, None, Unverified),
+            ("cut legacy preferred", b"tabula-session\0", legacy.clone(), true, None, Running),
+            ("cut current only", b"tabula-session\0", matching.clone(), true, None, Unverified),
+            ("cut preferred foreign", b"olo-session\0", fixture_environment(b"TABULA_SCREEN=qa\0OLO_SCREEN=other\0", &runtime_dir()), true, None, Unverified),
+            ("complete fallback", b"olo-session\0", legacy.clone(), false, None, Running),
+            ("complete legacy", b"tabula-session\0", legacy, false, None, Running),
+            ("complete foreign", b"olo-session\0", foreign, false, None, Gone),
+            ("wrong runtime", b"olo-session\0", wrong_runtime, false, None, Gone),
+            ("complete without marker", b"olo-session\0", b"PATH=/usr/bin\0".to_vec(), false, None, Gone),
+            ("cut without marker", b"olo-session\0", b"PATH=/usr/bin\0".to_vec(), true, None, Unverified),
+            ("empty environment", b"olo-session\0", vec![], false, None, Unverified),
+            ("unterminated environment", b"olo-session\0", b"PATH=/usr/bin".to_vec(), false, None, Unverified),
+            ("complete empty marker", b"olo-session\0", b"OLO_SCREEN=\0".to_vec(), false, None, Gone),
+            ("cut empty marker", b"olo-session\0", b"OLO_SCREEN=\0".to_vec(), true, None, Unverified),
+        ];
+        let mut mismatches = Vec::new();
+        for (label, cmdline, environ, cut, stat_override, expected) in cases {
+            let actual = with_process_read_override(
+                move |candidate, field| {
+                    if candidate != pid {
+                        return None;
+                    }
+                    match field {
+                        "stat" => stat_override.clone().map(|bytes| (bytes, false)),
+                        "cmdline" => Some((cmdline.to_vec(), false)),
+                        "environ" => Some((environ.clone(), cut)),
+                        _ => None,
+                    }
+                },
+                || session_presence(&dir(), pid, "qa", Some(ticks)),
+            );
+            if actual != expected {
+                mismatches.push(format!("{label}: {actual:?}, expected {expected:?}"));
+            }
+        }
+        assert_eq!(session_presence(&dir(), pid, "qa", Some(ticks + 1)), Gone);
+        assert!(mismatches.is_empty(), "{mismatches:?}");
+    }
+
+    #[test]
+    fn stop_mid_exec_complete_non_screen_environment_retires_legacy_descriptor() {
+        if safety_fixture(concat!(module_path!(), "::stop_mid_exec_complete_non_screen_environment_retires_legacy_descriptor")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        let pid = session.pid();
+        let PidfdOpen::Opened(pinned) = open_pidfd(pid) else { panic!("fixture pidfd") };
+        let stopped = with_process_read_override(
+            move |candidate, field| (candidate == pid && field == "environ").then(|| (b"PATH=/usr/bin\0".to_vec(), false)),
+            || matches!(inspect_screen_in(&dir(), "qa"), InspectScreen::Stopped),
+        );
+        assert_eq!((stopped, !pidfd_is_exited(&pinned)), (true, true));
+    }
+
+    #[test]
+    fn stop_mid_exec_preserves_live_descriptor_settings_and_owner() {
+        if safety_fixture(concat!(module_path!(), "::stop_mid_exec_preserves_live_descriptor_settings_and_owner")) {
+            return;
+        }
+        let mut results = Vec::new();
+        for (field, prefix, cut) in
+            [("cmdline", b"/bin/olo-sess".to_vec(), false), ("environ", b"OLO_SCREEN=other\0".to_vec(), true), ("environ", b"OLO_SCREEN=qa\0XDG_RUNTIME_DIR=/incomplete".to_vec(), false)]
+        {
+            let session = SafetySession::new("qa");
+            let pid = session.pid();
+            let PidfdOpen::Opened(pinned) = open_pidfd(pid) else { panic!("fixture pidfd") };
+            let descriptor = session.publish("qa");
+            let settings = settings_path(&dir(), "qa");
+            let owner = dir().join("qa.owner.json");
+            std::fs::write(&settings, b"settings").unwrap();
+            std::fs::write(&owner, br#"{"block_id":"owner"}"#).unwrap();
+            let mut reads = 0;
+            let result = with_process_read_override(
+                move |candidate, read_field| {
+                    if candidate != pid || read_field != field {
+                        return None;
+                    }
+                    reads += 1;
+                    (reads > 1).then(|| (prefix.clone(), cut))
+                },
+                || stop_if_expected_in(&dir(), &crate::history::root_dir(), "qa", Some(1000), None),
+            );
+            results.push((
+                result.is_err(),
+                std::fs::read(dir().join("qa.json")).ok().as_deref() == Some(descriptor.as_slice()),
+                std::fs::read(&settings).ok().as_deref() == Some(b"settings"),
+                std::fs::read(&owner).ok().as_deref() == Some(br#"{"block_id":"owner"}"#.as_slice()),
+                !pidfd_is_exited(&pinned),
+            ));
+        }
+        assert_eq!(results, [(true, true, true, true, true); 3]);
+    }
+
+    #[test]
+    fn stop_mid_exec_guards_and_legacy_settings_refuse_an_unverified_session() {
+        if safety_fixture(concat!(module_path!(), "::stop_mid_exec_guards_and_legacy_settings_refuse_an_unverified_session")) {
+            return;
+        }
+        let legacy = dir().join("qa-settings.json");
+        let session = SafetySession::with_settings("qa", Some(&legacy));
+        let pid = session.pid();
+        let descriptor = session.publish("qa");
+        let path = dir().join("qa.json");
+        let state = crate::history::root_dir();
+        let history = state.join("qa");
+        std::fs::create_dir_all(&history).unwrap();
+        let action = br#"{"at":148,"kind":"click"}"#;
+        std::fs::write(history.join("screen.json"), b"{}").unwrap();
+        std::fs::write(history.join("actions.jsonl"), [action.as_slice(), b"\n"].concat()).unwrap();
+        std::fs::write(&legacy, br#"{"appearance":{"look":"light"}}"#).unwrap();
+        let binding = RecorderBinding::open("qa").unwrap();
+        let (inspected, recorder, stray, listed, preserved, archive, clear, delete) = with_process_read_override(
+            move |candidate, field| (candidate == pid && field == "environ").then(|| (b"OLO_SCREEN=other\0".to_vec(), true)),
+            || {
+                let inspected = matches!(inspect_screen_in(&dir(), "qa"), InspectScreen::Error(_));
+                let recorder = binding.presence() == SessionPresence::Unverified;
+                let candidate = StrayCandidate { pid, name: "qa".into(), start_ticks: proc_start_ticks(pid) };
+                let stray = pin_stray(&dir(), &candidate, true).is_err();
+                let listed = list_in(&dir()).is_empty();
+                let preserved = std::fs::read(&path).ok().as_deref() == Some(descriptor.as_slice());
+                // Restore only our fixture descriptor between destructive guard controls.
+                std::fs::write(&path, &descriptor).unwrap();
+                let archive = archive("qa", true).is_err();
+                let clear_result = clear_history_if_stopped_expected_in(&dir(), &state, "qa", Some(0), None);
+                let clear = clear_result.is_err() && history.join("actions.jsonl").is_file();
+                std::fs::write(history.join("actions.jsonl"), [action.as_slice(), b"\n"].concat()).unwrap();
+                let delete_result = delete_if_stopped_expected_in(&dir(), &state, "qa", Some(0), None);
+                let delete = delete_result.is_err() && history.join("actions.jsonl").is_file();
+                (inspected, recorder, stray, listed, preserved, archive, clear, delete)
+            },
+        );
+        let partial = fixture_environment(b"OLO_SCREEN=qa\0", &runtime_dir());
+        let legacy_refused = with_process_read_override(
+            move |candidate, field| (candidate == pid && field == "environ").then(|| (partial.clone(), true)),
+            || legacy_settings_claim("qa", &legacy, pid, proc_start_ticks(pid)).is_err(),
+        );
+        assert_eq!((inspected, recorder, stray, listed, preserved, archive, clear, delete, legacy_refused), (true, true, true, true, true, true, true, true, true));
+    }
+
+    #[test]
     fn safety_recorder_resumes_only_with_its_original_launch() {
         if safety_fixture(concat!(module_path!(), "::safety_recorder_resumes_only_with_its_original_launch")) {
             return;
@@ -3774,6 +4123,29 @@ mod tests {
                 false
             }
         })
+    }
+
+    pub(super) fn overridden_process_read(pid: i32, field: &str) -> Option<(Vec<u8>, bool)> {
+        PROCESS_READ_OVERRIDE.with(|slot| slot.borrow_mut().as_mut().and_then(|read| read(pid, field)))
+    }
+
+    fn with_process_read_override<T>(read: impl FnMut(i32, &str) -> Option<(Vec<u8>, bool)> + 'static, run: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                PROCESS_READ_OVERRIDE.with(|slot| {
+                    slot.replace(None);
+                });
+            }
+        }
+        PROCESS_READ_OVERRIDE.with(|slot| assert!(slot.replace(Some(Box::new(read))).is_none()));
+        let _reset = Reset;
+        run()
+    }
+
+    fn fixture_environment(marker: &[u8], runtime: &Path) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt as _;
+        [marker, b"XDG_RUNTIME_DIR=", runtime.as_os_str().as_bytes(), b"\0"].concat()
     }
 
     pub(super) fn before_process_read(pid: i32, field: &str) -> std::io::Result<()> {
@@ -4869,11 +5241,11 @@ mod tests {
         });
 
         // 2. pidfd pins and signals ONLY the exact process instance.
-        let mut child = std::process::Command::new("/usr/bin/sleep").arg("30").spawn().expect("spawn sleep");
-        let pid = child.id() as i32;
+        let mut child = SafetySession(Command::new("/usr/bin/sleep").arg("30").env_clear().spawn().expect("spawn sleep"));
+        let pid = child.pid();
         let PidfdOpen::Opened(pidfd) = open_pidfd(pid) else { panic!("expected PidfdOpen::Opened") };
         assert!(signal_and_wait_pidfd(&pidfd, libc::SIGTERM, Duration::from_secs(2)), "pidfd SIGTERM must end child");
-        let status = child.wait().unwrap();
+        let status = child.0.wait().unwrap();
         assert!(!status.success());
         // Signalling the already-exited pidfd returns ESRCH -> true without touching any recycled PID.
         assert!(signal_and_wait_pidfd(&pidfd, libc::SIGTERM, Duration::from_millis(100)));
@@ -4982,9 +5354,11 @@ mod tests {
         std::fs::create_dir_all(&rt_b).unwrap();
 
         // Spawn a dummy session belonging strictly to `run-a`.
-        let mut sess =
-            std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "agent").env("XDG_RUNTIME_DIR", dir.join("run-a")).spawn().expect("spawn dummy session");
-        let pid = sess.id() as i32;
+        let sess = SafetySession(
+            Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env_clear().env("OLO_SCREEN", "agent").env("XDG_RUNTIME_DIR", dir.join("run-a")).spawn().expect("spawn dummy session"),
+        );
+        sess.wait_running(&rt_a, "agent");
+        let pid = sess.pid();
         let ticks = proc_start_ticks(pid).expect("proc_start_ticks for live child");
 
         // Must match in `rt_a` with matching or absent start_ticks.
@@ -5041,8 +5415,6 @@ mod tests {
         assert!(!rt_b.join("agent.json").exists(), "stale cross-runtime descriptor cleaned up");
         assert!(is_screen_session_alive_in(&rt_a, pid, "agent", Some(ticks)), "live session in run-a must NOT be signalled!");
 
-        let _ = sess.kill();
-        let _ = sess.wait();
     }
 
     #[ignore = "live: screens, real processes and signals"]
@@ -5056,8 +5428,11 @@ mod tests {
         std::fs::create_dir_all(&rt_dir).unwrap();
         std::fs::create_dir_all(&state_root).unwrap();
 
-        let mut sess = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", dir.join("run")).spawn().expect("spawn dummy session");
-        let pid = sess.id() as i32;
+        let mut sess = SafetySession(
+            Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env_clear().env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", dir.join("run")).spawn().expect("spawn dummy session"),
+        );
+        sess.wait_running(&rt_dir, "qa");
+        let pid = sess.pid();
         let ticks = proc_start_ticks(pid).expect("proc_start_ticks");
         let scr = Screen {
             name: "qa".into(),
@@ -5085,7 +5460,7 @@ mod tests {
         // Once the viewer releases control, `stop_if_expected_in` succeeds cleanly.
         ctrl.release();
         stop_if_expected_in(&rt_dir, &state_root, "qa", Some(1_000), Some(0)).expect("stop after control release");
-        let _ = sess.wait();
+        let _ = sess.0.wait();
         assert!(!rt_dir.join("qa.json").exists(), "screen descriptor removed on stop");
     }
 }

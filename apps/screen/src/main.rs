@@ -193,7 +193,7 @@ fn stayed_why(o: &moving::Outcome) -> String {
     }
 }
 
-/// JSON payload printed by `olo-screen take`, including `"pid"` and `"started"`
+/// JSON payload printed by `olo-screen take`, including the launch identity
 /// so bridged `take --new` callers (and Rex's desktop owner tracker) always
 /// observe the newly started screen's exact session generation (`agyrev-da27b4f6e1` #3).
 fn take_result_json(s: &screens::Screen, outcome: &moving::Outcome) -> serde_json::Value {
@@ -201,6 +201,7 @@ fn take_result_json(s: &screens::Screen, outcome: &moving::Outcome) -> serde_jso
         "name": s.name,
         "pid": s.pid,
         "started": s.started,
+        "launch_token": s.launch_token,
         "went": outcome.went,
         "stayed": outcome.stayed,
     })
@@ -3894,7 +3895,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_da27_f3_take_result_json_includes_pid_and_started_for_rex_owner_tracking() {
+    fn stop_mid_exec_take_result_json_includes_generation_for_rex_owner_tracking() {
         let s = screens::Screen {
             name: "agent".into(),
             wayland_display: "wayland-test".into(),
@@ -3905,7 +3906,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1_750_000_123,
-            launch_token: None,
+            launch_token: Some([42; 16]),
             bus: None,
             a11y: None,
         };
@@ -3915,6 +3916,7 @@ mod tests {
         assert_eq!(v["name"], "agent");
         assert_eq!(v["pid"], 4242);
         assert_eq!(v["started"], 1_750_000_123u64);
+        assert_eq!(v["launch_token"], json!(vec![42u8; 16]));
         assert_eq!(v["went"].as_array().map(Vec::len), Some(1));
         assert_eq!(v["stayed"], json!([]));
     }
