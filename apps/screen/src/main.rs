@@ -299,18 +299,23 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
     let is_mutating =
         is_start || matches!(command.as_str(), "maximize" | "take") || (history::ACTIONS.contains(&command.as_str()) && !matches!(command.as_str(), "stop" | "delete" | "archive" | "unarchive"));
     let lease_action = !matches!(command.as_str(), "start" | "stop" | "take" | "give") && (is_history || command == "maximize");
+    // The person's named window transfers are allowed during Take Control.
+    // Keep lifecycle through the move and its history so Stop cannot pass
+    // the last-used check while the transfer is still being recorded.
+    let transfer = matches!(command.as_str(), "take" | "give");
+    let hold_lifecycle = transfer && !is_start;
     let rt_dir = screens::dir();
     let state_root = history::root();
-    let (before, action_lease) = if (is_mutating || is_history)
+    let (before, action_lease, held_lifecycle) = if (is_mutating || is_history)
         && let Some(name) = named.as_deref().filter(|n| screens::valid_name(n))
     {
         match snapshot_direct_screen_in(&rt_dir, &state_root, name, lease_action) {
-            Ok(snapshot) => (snapshot.before, snapshot.action_lease),
-            Err(error) if lease_action || error.kind() == std::io::ErrorKind::TimedOut => return Some(Err(format!("couldn't verify screen {name:?} before {command}: {error}"))),
-            Err(error) => (Err(error), Ok(None)),
+            Ok(snapshot) => (snapshot.before, snapshot.action_lease, hold_lifecycle.then_some(snapshot.lifecycle)),
+            Err(error) if lease_action || hold_lifecycle || error.kind() == std::io::ErrorKind::TimedOut => return Some(Err(format!("couldn't verify screen {name:?} before {command}: {error}"))),
+            Err(error) => (Err(error), Ok(None), None),
         }
     } else {
-        (Ok(DirectScreenBefore::NoDescriptor), Ok(None))
+        (Ok(DirectScreenBefore::NoDescriptor), Ok(None), None)
     };
     #[cfg(test)]
     if action_lease.is_err() {
@@ -325,6 +330,14 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
     ANSWER.with(|a| a.borrow_mut().take());
     let result = if let Err(error) = &action_lease {
         Err(error.clone())
+    } else if hold_lifecycle
+        && let Some(name) = named.as_deref().filter(|n| screens::valid_name(n))
+        && !matches!(&before, Ok(DirectScreenBefore::Running(_)))
+    {
+        Err(match &before {
+            Err(error) => format!("couldn't verify screen {name:?} before {command}: {error}"),
+            _ => format!("there's no screen {name:?} (olo-screen list)"),
+        })
     } else {
         #[cfg(test)]
         let result = tests::run_cli_fixture(args, at)?;
@@ -332,7 +345,9 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
         let result = run_command(args, at)?;
         result
     };
-    let answer = ANSWER.with(|a| a.borrow_mut().take()).map(for_history);
+    let raw_answer = ANSWER.with(|a| a.borrow_mut().take());
+    let deferred_answer = if transfer { raw_answer.clone() } else { None };
+    let answer = raw_answer.map(for_history);
     // Stop records its successful action and removes its runtime owner under
     // the actual Stop lock. Delete also cleans up there.
     if command == "stop" && result.is_ok() || (!is_mutating && !is_history) {
@@ -340,7 +355,11 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
     }
     // The screen: as named, or the one `start` / `take --new` chose.
     let name = if matches!(command.as_str(), "start" | "take") { answer.as_ref().and_then(|v| v["name"].as_str().map(str::to_owned)).or(named.clone()) } else { named.clone() };
-    let Some(name) = name.filter(|name| screens::valid_name(name)) else { return Some(result) };
+    let Some(name) = name.filter(|name| screens::valid_name(name)) else {
+        drop(held_lifecycle);
+        drop(action_lease);
+        return Some(finish_transfer_reply(deferred_answer, result));
+    };
     let returned = is_start.then(|| answer_screen_gen(&command, answer.as_ref())).flatten();
     let expected = if let Some(launch) = returned {
         Ok(DirectScreenBefore::Running(launch))
@@ -360,12 +379,17 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
         None
     };
     let update_owner = result.is_ok() && is_mutating;
-    match expected.and_then(|before| lock_verified_direct_screen(&rt_dir, &state_root, &name, &before, DIRECT_LIFECYCLE_LOCK_TIMEOUT, DIRECT_OWNER_LOCK_TIMEOUT)) {
+    let completion = expected.and_then(|before| match held_lifecycle {
+        Some(lifecycle) => verify_direct_screen_locked(lifecycle, &rt_dir, &state_root, &name, &before, DIRECT_OWNER_LOCK_TIMEOUT),
+        None => lock_verified_direct_screen(&rt_dir, &state_root, &name, &before, DIRECT_LIFECYCLE_LOCK_TIMEOUT, DIRECT_OWNER_LOCK_TIMEOUT),
+    });
+    let mut warning = None;
+    match completion {
         Ok(Some(mut locked)) => {
             if update_owner {
                 let (block, session, socket) = read_direct_rex_env(|key| std::env::var(key).ok());
                 if let Err(error) = record_direct_owner_locked_in(&locked, &state_root, &name, is_start, block.as_deref(), &session, socket.as_deref(), DIRECT_OWNER_LOCK_TIMEOUT) {
-                    eprintln!("olo-screen: warning: couldn't update Rex owner metadata for {name:?}: {error}");
+                    warning = Some(format!("olo-screen: warning: couldn't update Rex owner metadata for {name:?}: {error}"));
                 }
             }
             // The state pin was verified while the owner lock was held. Keep
@@ -384,11 +408,23 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
                 }
             }
         }
-        Err(error) if is_history => eprintln!("olo-screen: warning: couldn't record history for {name:?}: {error}"),
-        Err(error) if update_owner => eprintln!("olo-screen: warning: couldn't update Rex owner metadata for {name:?}: {error}"),
+        Err(error) if is_history => warning = Some(format!("olo-screen: warning: couldn't record history for {name:?}: {error}")),
+        Err(error) if update_owner => warning = Some(format!("olo-screen: warning: couldn't update Rex owner metadata for {name:?}: {error}")),
         _ => {}
     }
-    Some(result)
+    drop(action_lease);
+    if let Some(warning) = warning {
+        #[cfg(test)]
+        tests::before_owner_warning();
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), "{warning}");
+    }
+    Some(finish_transfer_reply(deferred_answer, result))
+}
+
+fn finish_transfer_reply(answer: Option<serde_json::Value>, result: Result<(), String>) -> Result<(), String> {
+    let output = answer.as_ref().map(write_json_reply).transpose().map_err(|error| format!("couldn't write screen reply: {error}"));
+    result.and(output.map(|_| ()))
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -440,6 +476,12 @@ enum DirectScreenBefore {
 struct DirectScreenSnapshot {
     before: std::io::Result<DirectScreenBefore>,
     action_lease: Result<Option<screens::ActionLease>, String>,
+    lifecycle: DirectLifecycle,
+}
+
+struct DirectLifecycle {
+    rt_fd: std::os::fd::OwnedFd,
+    lock: std::os::fd::OwnedFd,
 }
 
 enum VerifiedDirectScreen {
@@ -729,6 +771,8 @@ fn direct_acquire_lock_at(dir_fd: &std::os::fd::OwnedFd, lock_name: &str, timeou
     if (st.st_mode & libc::S_IFMT) != libc::S_IFREG || st.st_uid != uid {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe lock file {lock_name:?}")));
     }
+    #[cfg(test)]
+    let timeout = tests::direct_lock_timeout(timeout);
     let deadline = std::time::Instant::now() + timeout;
     loop {
         // SAFETY: valid open regular file descriptor.
@@ -746,6 +790,8 @@ fn direct_acquire_lock_at(dir_fd: &std::os::fd::OwnedFd, lock_name: &str, timeou
         tests::direct_lock_contended();
         let now = std::time::Instant::now();
         if now >= deadline {
+            #[cfg(test)]
+            tests::direct_lock_timed_out();
             return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("timed out waiting for lock {lock_name:?}")));
         }
         std::thread::sleep(Duration::from_millis(10).min(deadline - now));
@@ -812,13 +858,29 @@ fn direct_open_state_dir(state_root: &std::path::Path, name: &str, create: bool)
 }
 
 fn direct_generation_running(rt_dir: &std::path::Path, name: &str, generation: ScreenGen) -> bool {
-    generation.start_ticks.is_some() && screens::screen_session_presence_in(rt_dir, generation.pid, name, generation.start_ticks) == screens::SessionPresence::Running
+    direct_generation_presence(rt_dir, name, generation) == screens::SessionPresence::Running
+}
+
+fn direct_generation_presence(rt_dir: &std::path::Path, name: &str, generation: ScreenGen) -> screens::SessionPresence {
+    #[cfg(test)]
+    if let Some(presence) = tests::direct_presence_override() {
+        return presence;
+    }
+    if generation.start_ticks.is_none() {
+        return screens::SessionPresence::Unverified;
+    }
+    screens::screen_session_presence_in(rt_dir, generation.pid, name, generation.start_ticks)
+}
+
+fn lock_direct_lifecycle(rt_dir: &std::path::Path, name: &str, timeout: Duration) -> std::io::Result<DirectLifecycle> {
+    let rt_fd = direct_open_verified_owned_dir(rt_dir, true)?;
+    let lock = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), timeout)?;
+    Ok(DirectLifecycle { rt_fd, lock })
 }
 
 fn snapshot_direct_screen_in(rt_dir: &std::path::Path, state_root: &std::path::Path, name: &str, lease_action: bool) -> std::io::Result<DirectScreenSnapshot> {
-    let rt_fd = direct_open_verified_owned_dir(rt_dir, true)?;
-    let _life = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), DIRECT_LIFECYCLE_LOCK_TIMEOUT)?;
-    let before = read_runtime_screen_gen_at(&rt_fd, name).and_then(|descriptor| match descriptor {
+    let lifecycle = lock_direct_lifecycle(rt_dir, name, DIRECT_LIFECYCLE_LOCK_TIMEOUT)?;
+    let before = read_runtime_screen_gen_at(&lifecycle.rt_fd, name).and_then(|descriptor| match descriptor {
         Some(generation) if direct_generation_running(rt_dir, name, generation) => Ok(DirectScreenBefore::Running(generation)),
         Some(_) => Err(std::io::ErrorKind::InvalidData.into()),
         None => match direct_open_state_dir(state_root, name, false)? {
@@ -833,7 +895,7 @@ fn snapshot_direct_screen_in(rt_dir: &std::path::Path, state_root: &std::path::P
     // lock. A successful shared lease stays held through CLI completion.
     // Stop and Take Control try exclusive control without waiting.
     let action_lease = if lease_action { screens::acquire_action_lease(name).map(Some).map_err(|_| screens::controlled_answer(name)) } else { Ok(None) };
-    Ok(DirectScreenSnapshot { before, action_lease })
+    Ok(DirectScreenSnapshot { before, action_lease, lifecycle })
 }
 
 fn lock_verified_direct_screen(
@@ -847,14 +909,31 @@ fn lock_verified_direct_screen(
     if matches!(before, DirectScreenBefore::NoDescriptor) || !screens::valid_name(name) {
         return Ok(None);
     }
-    let rt_fd = direct_open_verified_owned_dir(rt_dir, true)?;
-    let life = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), lifecycle_timeout)?;
-    let current = read_runtime_screen_gen_at(&rt_fd, name)?;
-    let (verified, stopped_owner_lock) = match (before, current) {
-        (DirectScreenBefore::Running(expected), Some(current)) if screen_gens_match(*expected, current) && direct_generation_running(rt_dir, name, current) => {
+    let lifecycle = lock_direct_lifecycle(rt_dir, name, lifecycle_timeout)?;
+    verify_direct_screen_locked(lifecycle, rt_dir, state_root, name, before, owner_timeout)
+}
+
+fn verify_direct_screen_locked(
+    lifecycle: DirectLifecycle,
+    rt_dir: &std::path::Path,
+    state_root: &std::path::Path,
+    name: &str,
+    before: &DirectScreenBefore,
+    owner_timeout: Duration,
+) -> std::io::Result<Option<LockedDirectScreen>> {
+    if matches!(before, DirectScreenBefore::NoDescriptor) || !screens::valid_name(name) {
+        return Ok(None);
+    }
+    let DirectLifecycle { rt_fd, lock: life } = lifecycle;
+    let (verified, stopped_owner_lock) = match before {
+        DirectScreenBefore::Running(expected) => {
+            let Some(current) = verify_direct_running_locked(&rt_fd, rt_dir, name, *expected)? else { return Ok(None) };
             (VerifiedDirectScreen::Running(current), None)
         }
-        (DirectScreenBefore::Stopped(before), None) => {
+        DirectScreenBefore::Stopped(before) => {
+            if read_runtime_screen_gen_at(&rt_fd, name)?.is_some() {
+                return Ok(None);
+            }
             let Some(dir) = direct_open_state_dir(state_root, name, false)? else { return Ok(None) };
             let owner = direct_acquire_lock_at(&dir, ".owner.lock", owner_timeout)?;
             if !before.matches(&dir)? {
@@ -862,9 +941,33 @@ fn lock_verified_direct_screen(
             }
             (VerifiedDirectScreen::Stopped { dir, listed: before.was_listed() }, Some(owner))
         }
-        _ => return Ok(None),
+        DirectScreenBefore::NoDescriptor => return Ok(None),
     };
     Ok(Some(LockedDirectScreen { rt_fd, _life: life, stopped_owner_lock, screen: verified }))
+}
+
+/// A matching session can be briefly unreadable while it re-execs. The
+/// lifecycle lock prevents another Start or Stop while we retry its identity.
+fn verify_direct_running_locked(rt_fd: &std::os::fd::OwnedFd, rt_dir: &std::path::Path, name: &str, expected: ScreenGen) -> std::io::Result<Option<ScreenGen>> {
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let Some(current) = read_runtime_screen_gen_at(rt_fd, name)? else { return Ok(None) };
+        if !screen_gens_match(expected, current) {
+            return Ok(None);
+        }
+        let generation = ScreenGen { start_ticks: expected.start_ticks.or(current.start_ticks), ..current };
+        match direct_generation_presence(rt_dir, name, generation) {
+            screens::SessionPresence::Running => return Ok(Some(generation)),
+            screens::SessionPresence::Gone => return Ok(None),
+            screens::SessionPresence::Unverified => {
+                let remaining = until.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, format!("couldn't verify session for screen {name:?}")));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(20)));
+            }
+        }
+    }
 }
 
 fn screen_gens_match(expected: ScreenGen, actual: ScreenGen) -> bool {
@@ -1397,14 +1500,14 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             };
             let outcome = moving::move_windows(&person, &ids, &moving::Place::screen(&s))?;
             let v = take_result_json(&s, &outcome);
-            print_json(&v);
+            answered(v);
             if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
         })(),
         "give" => screen().and_then(|s| {
             let workspace = option(rest, "--workspace").map(|n| n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")).transpose()?;
             let outcome = moving::give(&s, Some(window_ids(rest)?), workspace.map(|n| n - 1), option(rest, "--display").cloned())?;
             let v = json!({ "went": outcome.went, "stayed": outcome.stayed });
-            print_json(&v);
+            answered(v);
             if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
         }),
         "browser" => screen().and_then(|s| {
@@ -2251,8 +2354,17 @@ fn positionals(args: &[String]) -> Vec<String> {
 }
 
 fn print_json(v: &serde_json::Value) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    write_json_reply(v).expect("couldn't write screen reply");
     answered(v.clone());
+}
+
+fn write_json_reply(v: &serde_json::Value) -> std::io::Result<()> {
+    use std::io::Write as _;
+    #[cfg(test)]
+    if let Some(result) = tests::cli_json_output(v) {
+        return result;
+    }
+    writeln!(std::io::stdout().lock(), "{}", serde_json::to_string_pretty(v).unwrap_or_default())
 }
 
 /// A screen's stats (`history::Stats` and whether it runs) for people.
@@ -3358,10 +3470,17 @@ mod tests {
     use super::*;
 
     type CliFixture = Box<dyn FnOnce(&[String], u64) -> Option<Result<(), String>>>;
+    type JsonOutput = Box<dyn FnOnce(&serde_json::Value) -> std::io::Result<()>>;
+    type PresenceOverride = Box<dyn FnMut() -> Option<screens::SessionPresence>>;
     thread_local! {
         static CLI_FIXTURE: std::cell::RefCell<Option<CliFixture>> = const { std::cell::RefCell::new(None) };
         static DIRECT_LOCK_CONTENDED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         static AFTER_DIRECT_LEASE_REFUSAL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        static DIRECT_LOCK_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+        static DIRECT_LOCK_TIMED_OUT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        static DIRECT_PRESENCE: std::cell::RefCell<Option<PresenceOverride>> = const { std::cell::RefCell::new(None) };
+        static CLI_JSON_OUTPUT: std::cell::RefCell<Option<JsonOutput>> = const { std::cell::RefCell::new(None) };
+        static BEFORE_OWNER_WARNING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     }
 
     pub(super) fn run_cli_fixture(args: &[String], at: u64) -> Option<Result<(), String>> {
@@ -3371,6 +3490,30 @@ mod tests {
     pub(super) fn direct_lock_contended() {
         if let Some(entered) = DIRECT_LOCK_CONTENDED.with(|slot| slot.take()) {
             entered();
+        }
+    }
+
+    pub(super) fn direct_lock_timeout(timeout: Duration) -> Duration {
+        if timeout == DIRECT_LIFECYCLE_LOCK_TIMEOUT { DIRECT_LOCK_TIMEOUT.with(|slot| slot.get()).unwrap_or(timeout) } else { timeout }
+    }
+
+    pub(super) fn direct_lock_timed_out() {
+        if let Some(timed_out) = DIRECT_LOCK_TIMED_OUT.with(|slot| slot.take()) {
+            timed_out();
+        }
+    }
+
+    pub(super) fn direct_presence_override() -> Option<screens::SessionPresence> {
+        DIRECT_PRESENCE.with(|slot| slot.borrow_mut().as_mut().and_then(|read| read()))
+    }
+
+    pub(super) fn cli_json_output(v: &serde_json::Value) -> Option<std::io::Result<()>> {
+        CLI_JSON_OUTPUT.with(|slot| slot.take()).map(|write| write(v))
+    }
+
+    pub(super) fn before_owner_warning() {
+        if let Some(warn) = BEFORE_OWNER_WARNING.with(|slot| slot.take()) {
+            warn();
         }
     }
 
@@ -4393,23 +4536,66 @@ mod tests {
     }
 
     fn private_cli_test(test: &str) -> bool {
-        let settings = crate::test_dir::new("cli-action-isolated-");
-        olo_kit::lint::own_program_with(test, |cmd| {
-            cmd.env_remove("OLO_SCREEN")
-                .env_remove("OLO_SOCKET")
-                .env_remove("WAYLAND_DISPLAY")
-                .env_remove("DBUS_SESSION_BUS_ADDRESS")
-                .env_remove("AT_SPI_BUS_ADDRESS")
-                .env_remove("REX_BLOCK")
-                .env_remove("REX_SESSION")
-                .env_remove("REX_SERVER_SOCKET")
-                .env("XDG_RUNTIME_DIR", settings.path())
-                .env("XDG_STATE_HOME", settings.path())
-                .env("XDG_DATA_HOME", settings.path())
-                .env("XDG_CACHE_HOME", settings.path())
-                .env("XDG_CONFIG_HOME", settings.path());
-        })
-        .is_some()
+        private_cli_test_with(test, |_, _| {})
+    }
+
+    fn private_cli_test_with(test: &str, setup: impl FnOnce(&mut std::process::Command, &std::path::Path)) -> bool {
+        use std::ffi::OsStr;
+        const CHILD: &str = "OLO_PRIVATE_CLI_TEST_PARENT";
+        const ROOT: &str = "OLO_PRIVATE_CLI_TEST_ROOT";
+        const FOLDERS: [&str; 5] = ["XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"];
+        let executable = std::env::current_exe().unwrap();
+        let args = ["--exact", test, "--nocapture"];
+        // SAFETY: getppid() has no preconditions.
+        let parent = unsafe { libc::getppid() };
+        if std::env::var(CHILD).ok().and_then(|value| value.parse::<libc::pid_t>().ok()) == Some(parent) && std::env::args_os().eq(std::iter::once(executable.as_os_str()).chain(args.map(OsStr::new)))
+        {
+            let root = PathBuf::from(std::env::var_os(ROOT).expect("private CLI test directory"));
+            assert!(root.is_absolute() && root.file_name().is_some_and(|name| name.to_string_lossy().starts_with("cli-action-isolated-")));
+            assert_eq!(std::env::current_dir().unwrap(), root);
+            for key in FOLDERS {
+                assert_eq!(std::env::var_os(key).as_deref(), Some(root.as_os_str()));
+            }
+            assert_eq!(std::env::var_os("HOME").as_deref(), Some(root.as_os_str()));
+            assert_eq!(std::env::var_os("TMPDIR").as_deref(), Some(root.as_os_str()));
+            assert!(std::env::var_os("OLO_SCREEN").is_none());
+            assert!(std::env::var_os("OLO_SOCKET").is_none_or(|path| PathBuf::from(path).parent() == Some(root.as_path())));
+            return false;
+        }
+        let settings = crate::test_dir::with_limit("cli-action-isolated-", 107 - "/olo-menus-4294967295.sock".len());
+        let root = settings.path();
+        let mut cmd = std::process::Command::new(&executable);
+        cmd.args(args)
+            .current_dir(root)
+            .env(CHILD, std::process::id().to_string())
+            .env(ROOT, root)
+            .env("HOME", root)
+            .env("TMPDIR", root)
+            .env_remove("OLO_LINT_OWN_PROGRAM")
+            .env_remove("OLO_SCREEN")
+            .env_remove("OLO_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env_remove("AT_SPI_BUS_ADDRESS")
+            .env_remove("REX_BLOCK")
+            .env_remove("REX_SESSION")
+            .env_remove("REX_SERVER_SOCKET")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        for key in FOLDERS {
+            cmd.env(key, root);
+        }
+        setup(&mut cmd, root);
+        let mut said = String::new();
+        let followed = olo_kit::lint::follow(cmd.spawn().unwrap(), olo_kit::lint::HANG_GUARD, |line| {
+            said.push_str(line);
+            said.push('\n');
+        });
+        match followed {
+            Ok(followed) => assert!(followed.status.success() && said.contains("1 passed"), "{test} failed in its own program:\n{said}\n{}", followed.errors),
+            Err(_) => panic!("{test} hung in its own program:\n{said}"),
+        }
+        true
     }
 
     fn live_cli_fixture(name: &str) -> OwnerFixtureChild {
@@ -4459,6 +4645,540 @@ mod tests {
 
     fn move_cli(name: &str) -> Result<(), String> {
         cli(&args(&["move", "--quick", name, "1", "1"])).unwrap()
+    }
+
+    struct CliFixtureServer {
+        socket: PathBuf,
+        worker: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl CliFixtureServer {
+        fn new(socket: PathBuf, mut reply: impl FnMut(&str) -> serde_json::Value + Send + 'static) -> Self {
+            use std::io::{BufRead as _, BufReader, Write as _};
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let worker = std::thread::spawn(move || {
+                loop {
+                    let (peer, _) = listener.accept().unwrap();
+                    peer.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                    let mut peer = BufReader::new(peer);
+                    let mut line = String::new();
+                    if peer.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                    let response = reply(&line);
+                    writeln!(peer.get_mut(), "{response}").unwrap();
+                }
+            });
+            Self { socket, worker: Some(worker) }
+        }
+    }
+
+    impl Drop for CliFixtureServer {
+        fn drop(&mut self) {
+            let _ = std::os::unix::net::UnixStream::connect(&self.socket);
+            let result = self.worker.take().unwrap().join();
+            let _ = std::fs::remove_file(&self.socket);
+            if !std::thread::panicking() {
+                result.unwrap();
+            }
+        }
+    }
+
+    fn fill_fixture(name: &str, ready: Reply, verify_end: bool) -> CliFixtureServer {
+        let socket = screens::dir().join(format!("{name}.sock"));
+        let name = name.to_owned();
+        CliFixtureServer::new(socket, move |line| {
+            let reply = match serde_json::from_str::<Request>(line).unwrap() {
+                Request::ListWindows => Reply::Windows { windows: Vec::new() },
+                Request::ScreenFillReady { .. } => ready.clone(),
+                Request::ScreenFillChunk { .. } => Reply::ScreenFillDispatched,
+                Request::ScreenFillEnd { .. } => {
+                    if verify_end {
+                        assert!(screens::try_acquire_control(&name).is_err(), "End lost shared control");
+                        let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                        assert!(direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok(), "End held lifecycle during IPC");
+                    }
+                    Reply::Ok
+                }
+                request => panic!("unexpected fill fixture request {request:?}"),
+            };
+            serde_json::to_value(reply).unwrap()
+        })
+    }
+
+    fn fill_cli(name: &str) -> i32 {
+        screen_fill::fill_with_input(&args(&[name, r#"{"guard":"fixture","actor":"test-pane"}"#]), || b"x".as_slice())
+    }
+
+    #[test]
+    fn control_followup_fill_keeps_control_through_end_and_history() {
+        if private_cli_test("tests::control_followup_fill_keeps_control_through_end_and_history") {
+            return;
+        }
+        let name = "fill-in-flight";
+        let _child = live_cli_fixture(name);
+        let server = fill_fixture(name, Reply::ScreenFillReady { ready: true }, true);
+        let stopped = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let observed = stopped.clone();
+        screen_fill::AFTER_FILL_INPUT.with(|slot| {
+            slot.replace(Some(Box::new(move || *observed.borrow_mut() = Some(screens::stop_if_expected(name, Some(2000), Some(0))))));
+        });
+        assert_eq!(fill_cli(name), 0);
+        let stopped = stopped.borrow_mut().take().unwrap();
+        assert!(stopped.as_ref().is_err_and(|reason| screens::says_controlled(reason)), "Stop ran before fill completion: {stopped:?}");
+        let actions = history::read(name);
+        assert_eq!(actions.len(), 1);
+        let action = &actions[0];
+        assert_eq!((action.kind.as_str(), action.actor.as_deref()), ("fill", Some("test-pane")));
+        assert_eq!(action.outcome, Some(history::FillOutcome::Completed(history::FillComplete::Dispatched)));
+        assert!(action.args.is_empty() && action.result.is_none() && action.error.is_none());
+        drop(server);
+        assert!(screens::stop_if_expected(name, Some(2000), Some(0)).unwrap_err().contains("newer activity"));
+        screens::stop_if_expected(name, Some(2000), history::last_used_fast(name)).unwrap();
+    }
+
+    #[test]
+    fn control_followup_fill_refusals_and_late_completion_do_not_record_on_replacement() {
+        if private_cli_test("tests::control_followup_fill_refusals_and_late_completion_do_not_record_on_replacement") {
+            return;
+        }
+        let root = own_folders();
+        let mut preserved = Vec::new();
+        for (command, name, replace) in
+            [("fill-target", "target-stopped", false), ("fill-ready", "ready-replaced", true), ("fill-guarded", "fill-replaced", true), ("fill-guarded", "fill-trashed", false)]
+        {
+            let original = live_cli_fixture(name);
+            let ready = if command == "fill-ready" { Reply::ScreenFillRefused { reason: olo_screen_fill_wire::Refusal::FocusChanged } } else { Reply::ScreenFillReady { ready: true } };
+            let server = fill_fixture(name, ready, false);
+            let state = history::dir(name);
+            let trash = root.join(format!("{name}-trashed"));
+            let replacement = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let retained = replacement.clone();
+            screen_fill::BEFORE_FILL_RECORD.with(|slot| {
+                let state = state.clone();
+                slot.replace(Some(Box::new(move || {
+                    // The session can exit on its own even with shared
+                    // control held. Model the subsequent Trash/restart.
+                    drop(original);
+                    std::fs::remove_file(screens::dir().join(format!("{name}.json"))).unwrap();
+                    std::fs::rename(&state, trash).unwrap();
+                    if replace {
+                        let child = OwnerFixtureChild::new(&screens::dir(), name);
+                        write_cli_fixture_screen(name, &child, [2; 16]);
+                        std::fs::create_dir(&state).unwrap();
+                        std::fs::write(state.join("screen.json"), b"{}").unwrap();
+                        *retained.borrow_mut() = Some(child);
+                    }
+                })));
+            });
+            let status = match command {
+                "fill-target" => screen_fill::command(&args(&[command, name, r#"{"actor":"test-pane"}"#])).unwrap(),
+                "fill-ready" => screen_fill::command(&args(&[command, name, r#"{"guard":"fixture","actor":"test-pane"}"#])).unwrap(),
+                _ => fill_cli(name),
+            };
+            assert_eq!(status, if command == "fill-guarded" { 0 } else { olo_screen_fill_wire::REFUSED_EXIT });
+            preserved.push((name, history::read(name).is_empty() && state.exists() == replace));
+            drop(server);
+        }
+        assert!(preserved.iter().all(|(_, unchanged)| *unchanged), "late fill or refusal recorded after a generation change: {preserved:?}");
+    }
+
+    fn with_transfer_replies<T>(name: &str, taking: bool, call: impl FnOnce() -> T) -> T {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let screen = screens::dir().join(format!("{name}.sock"));
+        let person = olo_protocol::socket_path().unwrap();
+        let (from, to) = if taking { (person, screen) } else { (screen, person) };
+        let pid = std::process::id();
+        let window = move |id: u64| json!({"id":id, "app_id":"fixture", "title":"Fixture", "pid":pid, "surface":41, "workspace":0, "minimized":false, "focused":false, "kept":true});
+        let moved = Arc::new(AtomicBool::new(false));
+        let sent = moved.clone();
+        let source = CliFixtureServer::new(from, move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            let windows = if sent.load(Ordering::Acquire) { vec![] } else { vec![window(1)] };
+            json!({"type":"windows", "windows":windows})
+        });
+        let arrived = moved.clone();
+        let target = CliFixtureServer::new(to, move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            let windows = if arrived.load(Ordering::Acquire) { vec![window(2)] } else { vec![] };
+            json!({"type":"windows", "windows":windows})
+        });
+        let kit_socket = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let delivered = moved.clone();
+        let kit = CliFixtureServer::new(kit_socket, move |line| {
+            let ask = serde_json::from_str::<serde_json::Value>(line).unwrap();
+            assert!(ask.get("move").is_some());
+            assert!(!delivered.swap(true, Ordering::AcqRel), "window moved twice");
+            json!({"ok":true, "pid":pid})
+        });
+        // The stand-ins serve movement only, never start a real recorder.
+        let recorder = screens::take_recorder_lock(name).unwrap();
+        let result = call();
+        assert!(moved.load(Ordering::Acquire), "no window transfer was sent");
+        drop((recorder, kit, target, source));
+        result
+    }
+
+    #[test]
+    fn control_fix1_transfer_closed_stdout_keeps_history_and_unlocks() {
+        if private_cli_test_with("tests::control_fix1_transfer_closed_stdout_keeps_history_and_unlocks", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        use std::io::Write as _;
+        use std::os::fd::{FromRawFd as _, OwnedFd};
+        for (command, taking, name) in [("take", true, "take-closed"), ("give", false, "give-closed")] {
+            let _child = live_cli_fixture(name);
+            let mut fds = [-1; 2];
+            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+            // SAFETY: the two fds were returned by pipe2 and are owned here.
+            let reader = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+            let writer = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+            drop(reader);
+            let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let reported = observed.clone();
+            CLI_JSON_OUTPUT.with(|slot| {
+                slot.replace(Some(Box::new(move |answer| {
+                    let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                    let unlocked = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok();
+                    *reported.borrow_mut() = Some((unlocked, !history::read(name).is_empty(), answer["went"].as_array().is_some_and(|went| !went.is_empty())));
+                    writeln!(std::fs::File::from(writer), "{answer}")
+                })));
+            });
+            let result = with_transfer_replies(name, taking, || std::panic::catch_unwind(|| cli(&args(&[command, name, "--window", "1"])).unwrap()));
+            assert_eq!(observed.borrow_mut().take(), Some((true, true, true)));
+            assert!(result.as_ref().is_ok_and(|result| result.is_err()), "closed pipe did not return an error: {result:?}");
+            assert_eq!(history::read(name).len(), 1);
+        }
+    }
+
+    #[test]
+    fn control_fix1_transfer_owner_warning_follows_history_and_unlock() {
+        if private_cli_test_with("tests::control_fix1_transfer_owner_warning_follows_history_and_unlock", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME").env("REX_BLOCK", "fixture-pane");
+        }) {
+            return;
+        }
+        let name = "give-owner-busy";
+        let _child = live_cli_fixture(name);
+        let state = direct_open_verified_owned_dir(&history::dir(name), false).unwrap();
+        let _owner = direct_acquire_lock_at(&state, ".owner.lock", Duration::from_secs(1)).unwrap();
+        let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let warning = observed.clone();
+        BEFORE_OWNER_WARNING.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                let unlocked = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok();
+                *warning.borrow_mut() = Some((unlocked, !history::read(name).is_empty()));
+            })));
+        });
+        with_transfer_replies(name, false, || cli(&args(&["give", name, "--window", "1"])).unwrap()).unwrap();
+        assert_eq!(observed.borrow_mut().take(), Some((true, true)));
+    }
+
+    #[test]
+    fn control_fix1_fill_releases_shared_control_before_output() {
+        if private_cli_test("tests::control_fix1_fill_releases_shared_control_before_output") {
+            return;
+        }
+        let name = "fill-output";
+        let _child = live_cli_fixture(name);
+        let _server = fill_fixture(name, Reply::ScreenFillReady { ready: true }, true);
+        let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let output = observed.clone();
+        screen_fill::BEFORE_FILL_OUTPUT.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                *output.borrow_mut() = Some((screens::try_acquire_control(name).is_ok(), !history::read(name).is_empty()));
+            })));
+        });
+        assert_eq!(fill_cli(name), 0);
+        assert_eq!(observed.borrow_mut().take(), Some((true, true)));
+    }
+
+    #[test]
+    fn control_fix1_fill_records_after_first_lifecycle_timeout() {
+        if private_cli_test("tests::control_fix1_fill_records_after_first_lifecycle_timeout") {
+            return;
+        }
+        let mut recorded = Vec::new();
+        for (kind, name) in [("fill-guarded", "fill-busy"), ("fill-target", "target-busy"), ("fill-ready", "ready-busy")] {
+            let _child = live_cli_fixture(name);
+            let ready = if kind == "fill-ready" { Reply::ScreenFillRefused { reason: olo_screen_fill_wire::Refusal::FocusChanged } } else { Reply::ScreenFillReady { ready: true } };
+            let _server = fill_fixture(name, ready, false);
+            let _recorder = screens::take_recorder_lock(name).unwrap();
+            let worker = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let retained = worker.clone();
+            screen_fill::BEFORE_FILL_RECORD.with(|slot| {
+                slot.replace(Some(Box::new(move || {
+                    let (entered, wait) = std::sync::mpsc::channel();
+                    let (release, hold) = std::sync::mpsc::channel();
+                    *retained.borrow_mut() = Some(std::thread::spawn(move || {
+                        CLI_FIXTURE.with(|slot| {
+                            slot.replace(Some(Box::new(move |_, _| {
+                                entered.send(()).unwrap();
+                                hold.recv_timeout(Duration::from_secs(30)).unwrap();
+                                answered(json!({"went": [], "stayed": []}));
+                                Some(Ok(()))
+                            })));
+                        });
+                        cli(&args(&["give", name, "--window", "1"])).unwrap().unwrap();
+                    }));
+                    wait.recv_timeout(Duration::from_secs(30)).unwrap();
+                    DIRECT_LOCK_TIMEOUT.with(|slot| slot.set(Some(Duration::from_millis(20))));
+                    DIRECT_LOCK_TIMED_OUT.with(|slot| slot.replace(Some(Box::new(move || release.send(()).unwrap()))));
+                })));
+            });
+            let status = match kind {
+                "fill-target" => screen_fill::command(&args(&[kind, name, r#"{"actor":"test-pane"}"#])).unwrap(),
+                "fill-ready" => screen_fill::command(&args(&[kind, name, r#"{"guard":"fixture","actor":"test-pane"}"#])).unwrap(),
+                _ => fill_cli(name),
+            };
+            DIRECT_LOCK_TIMEOUT.with(|slot| slot.set(None));
+            assert_eq!(status, if kind == "fill-guarded" { 0 } else { olo_screen_fill_wire::REFUSED_EXIT });
+            worker.borrow_mut().take().unwrap().join().unwrap();
+            recorded.push((kind, history::read(name).iter().any(|action| action.kind == "fill")));
+        }
+        assert!(recorded.iter().all(|(_, seen)| *seen), "fill history after transfer contention: {recorded:?}");
+    }
+
+    fn unverified_once() {
+        let mut first = true;
+        DIRECT_PRESENCE.with(|slot| {
+            slot.replace(Some(Box::new(move || std::mem::take(&mut first).then_some(screens::SessionPresence::Unverified))));
+        });
+    }
+
+    #[test]
+    fn control_fix1_named_transfer_refuses_unverified_pre_observation() {
+        if private_cli_test("tests::control_fix1_named_transfer_refuses_unverified_pre_observation") {
+            return;
+        }
+        let name = "give-unverified-before";
+        let _child = live_cli_fixture(name);
+        unverified_once();
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(|_, _| {
+                answered(json!({"went": [], "stayed": []}));
+                Some(Ok(()))
+            })));
+        });
+        let result = cli(&args(&["give", name, "--window", "1"])).unwrap();
+        let undispatched = CLI_FIXTURE.with(|slot| slot.take().is_some());
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        assert!(result.is_err() && undispatched && history::read(name).is_empty(), "unverified transfer dispatched: {result:?}");
+    }
+
+    #[test]
+    fn control_fix1_transfer_and_fill_retry_matching_unverified_completion() {
+        if private_cli_test_with("tests::control_fix1_transfer_and_fill_retry_matching_unverified_completion", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let name = "give-unverified-completion";
+        let _child = live_cli_fixture(name);
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(|args, at| {
+                let result = run_command(args, at);
+                unverified_once();
+                result
+            })));
+        });
+        with_transfer_replies(name, false, || cli(&args(&["give", name, "--window", "1"])).unwrap()).unwrap();
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        let transfer_recorded = history::read(name).iter().any(|action| action.kind == "give");
+        let name = "fill-unverified-completion";
+        let _child = live_cli_fixture(name);
+        let _server = fill_fixture(name, Reply::ScreenFillReady { ready: true }, true);
+        screen_fill::BEFORE_FILL_RECORD.with(|slot| slot.replace(Some(Box::new(unverified_once))));
+        assert_eq!(fill_cli(name), 0);
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        let fill_recorded = history::read(name).iter().any(|action| action.kind == "fill");
+        assert_eq!((transfer_recorded, fill_recorded), (true, true));
+    }
+
+    #[test]
+    fn control_fix1_unverified_completion_reports_an_error() {
+        if private_cli_test("tests::control_fix1_unverified_completion_reports_an_error") {
+            return;
+        }
+        let name = "persistent-unverified";
+        let _child = live_cli_fixture(name);
+        let rt = screens::dir();
+        let state = history::root();
+        let before = snapshot_direct_screen_in(&rt, &state, name, false).unwrap().before.unwrap();
+        DIRECT_PRESENCE.with(|slot| slot.replace(Some(Box::new(|| Some(screens::SessionPresence::Unverified)))));
+        let result = lock_verified_direct_screen(&rt, &state, name, &before, Duration::from_secs(1), Duration::from_secs(1));
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        assert!(result.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock));
+        let mut first = true;
+        DIRECT_PRESENCE.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                assert!(std::mem::take(&mut first), "confirmed Gone was retried");
+                Some(screens::SessionPresence::Gone)
+            })))
+        });
+        let gone = lock_verified_direct_screen(&rt, &state, name, &before, Duration::from_secs(1), Duration::from_secs(1));
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        assert!(gone.is_ok_and(|result| result.is_none()));
+        assert!(history::read(name).is_empty());
+    }
+
+    #[test]
+    fn control_fix1_failed_transfer_prints_its_report_after_recording() {
+        if private_cli_test_with("tests::control_fix1_failed_transfer_prints_its_report_after_recording", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let name = "give-stayed";
+        let _child = live_cli_fixture(name);
+        let pid = std::process::id();
+        let _server = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows", "windows":[{"id":1, "app_id":"fixture", "title":"Fixture", "pid":pid, "surface":41, "workspace":0, "minimized":false, "focused":false, "kept":false}]})
+        });
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let report = observed.clone();
+        CLI_JSON_OUTPUT.with(|slot| {
+            slot.replace(Some(Box::new(move |answer| {
+                let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                let unlocked = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok();
+                *report.borrow_mut() =
+                    Some((unlocked, !history::read(name).is_empty(), answer["went"].as_array().is_some_and(Vec::is_empty), answer["stayed"].as_array().is_some_and(|stayed| !stayed.is_empty())));
+                Ok(())
+            })));
+        });
+        assert!(cli(&args(&["give", name, "--window", "1"])).unwrap().is_err());
+        assert_eq!(observed.borrow_mut().take(), Some((true, true, true, true)));
+    }
+
+    #[test]
+    fn control_fix1_private_cli_child_paths() {
+        if private_cli_test_with("tests::control_fix1_private_cli_child_paths", |cmd, path| {
+            cmd.env("OLO_TEST_PRIVATE_CLI_PATH", path);
+        }) {
+            return;
+        }
+        let root = PathBuf::from(std::env::var_os("OLO_TEST_PRIVATE_CLI_PATH").expect("private CLI setup ran"));
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
+        assert!(root.join("olo-menus-4294967295.sock").as_os_str().len() <= 107, "the private command socket path is too long");
+    }
+
+    fn run_private_cli_setup_control(long_tmp: bool) {
+        let scratch = crate::test_dir::new("cli-setup-check-");
+        let parent = scratch.path().join("long".repeat(30));
+        std::fs::create_dir(&parent).unwrap();
+        let test = "tests::control_fix1_private_cli_child_paths";
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", test, "--nocapture"])
+            .env_remove("OLO_TEST_PRIVATE_CLI_PATH")
+            .env_remove("OLO_LINT_OWN_PROGRAM")
+            .env("XDG_RUNTIME_DIR", scratch.path())
+            .env("OLO_SOCKET", scratch.path().join("unused.sock"))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        if long_tmp {
+            child.env("TMPDIR", &parent);
+        } else {
+            child.env("OLO_LINT_OWN_PROGRAM", "0");
+        }
+        let mut output = String::new();
+        let result = olo_kit::lint::follow(child.spawn().unwrap(), olo_kit::lint::HANG_GUARD, |line| {
+            output.push_str(line);
+            output.push('\n');
+        });
+        match result {
+            Ok(followed) => assert!(followed.status.success() && output.contains("1 passed"), "{output}\n{}", followed.errors),
+            Err(_) => panic!("private setup test hung: {output}"),
+        }
+    }
+
+    #[test]
+    fn control_fix1_private_cli_setup_ignores_inherited_lint_marker() {
+        run_private_cli_setup_control(false);
+    }
+
+    #[test]
+    fn control_fix1_private_cli_setup_limits_socket_path() {
+        run_private_cli_setup_control(true);
+    }
+
+    fn exercise_named_transfer(command: &'static str) {
+        let taking = command == "take";
+        let active = format!("{command}-controlled");
+        let _child = live_cli_fixture(&active);
+        let control = screens::try_acquire_control(&active).unwrap();
+        with_transfer_replies(&active, taking, || cli(&args(&[command, &active, "--window", "1"])).unwrap()).unwrap();
+        assert!(history::read(&active).iter().any(|action| action.kind == command && action.error.is_none()));
+        drop(control);
+
+        let name = format!("{command}-in-flight");
+        let _child = live_cli_fixture(&name);
+        let worker = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let retained = worker.clone();
+        let stopped_name = name.clone();
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |args, at| {
+                let command_result = run_command(args, at);
+                assert!(command_result.as_ref().is_some_and(|result| result.is_ok()));
+                let (probed, wait) = std::sync::mpsc::channel();
+                let handle = std::thread::spawn(move || {
+                    let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                    match direct_acquire_lock_at(&rt_fd, &format!("{stopped_name}.lifecycle.lock"), Duration::ZERO) {
+                        Ok(lock) => {
+                            drop(lock);
+                            // Without a retained lifecycle lock, Stop can
+                            // run before the command records its transfer.
+                            let stop = screens::stop_if_expected(&stopped_name, Some(2000), Some(0));
+                            probed.send(()).unwrap();
+                            stop
+                        }
+                        Err(error) => {
+                            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+                            probed.send(()).unwrap();
+                            screens::stop_if_expected(&stopped_name, Some(2000), Some(0))
+                        }
+                    }
+                });
+                *retained.borrow_mut() = Some(handle);
+                wait.recv_timeout(Duration::from_secs(30)).unwrap();
+                command_result
+            })));
+        });
+        with_transfer_replies(&name, taking, || cli(&args(&[command, &name, "--window", "1"])).unwrap()).unwrap();
+        let stopped = worker.borrow_mut().take().unwrap().join().unwrap();
+        let actions = history::read(&name);
+        assert!(
+            stopped.as_ref().is_err_and(|error| error.contains("newer activity")) && actions.iter().any(|action| action.kind == command && action.error.is_none()),
+            "Stop during {command} completion: {stopped:?}; actions: {actions:?}"
+        );
+    }
+
+    #[test]
+    fn control_followup_named_take_keeps_lifecycle_through_history() {
+        if private_cli_test_with("tests::control_followup_named_take_keeps_lifecycle_through_history", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        exercise_named_transfer("take");
+    }
+
+    #[test]
+    fn control_followup_named_give_keeps_lifecycle_through_history() {
+        if private_cli_test_with("tests::control_followup_named_give_keeps_lifecycle_through_history", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        exercise_named_transfer("give");
     }
 
     fn hold_lifecycle_past_old_timeout(name: &str) -> std::thread::JoinHandle<()> {

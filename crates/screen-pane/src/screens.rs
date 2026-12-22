@@ -1548,11 +1548,15 @@ pub fn delete(name: &str) -> Result<(), String> {
     if !all().iter().any(|(n, _)| n == name) {
         return Err(format!("there's no screen {name:?} (olo-screen list)"));
     }
-    match inspect_screen_in(&rt_dir, name) {
-        InspectScreen::Running(screen) => stop_resolved_screen_locked(&rt_dir, &screen, None)?,
+    let _control = match inspect_screen_in(&rt_dir, name) {
+        InspectScreen::Running(screen) => {
+            let control = try_acquire_control_in(&rt_dir, name)?;
+            stop_resolved_screen_locked(&rt_dir, &screen, None)?;
+            Some(control)
+        }
         InspectScreen::Error(error) => return Err(error),
-        InspectScreen::Stopped => {}
-    }
+        InspectScreen::Stopped => None,
+    };
     purge_stopped_history(&rt_dir, &state_root, name, None)?;
     forget_commands(&rt_dir, name)?;
     crate::history::trash_in(&state_root, name)?;
@@ -4940,6 +4944,55 @@ mod tests {
         assert!(commands.is_file());
         delete("dana").unwrap();
         assert!(!commands.exists());
+    }
+
+    #[test]
+    fn control_followup_delete_refuses_live_control_and_actions() {
+        let test = "screens::tests::control_followup_delete_refuses_live_control_and_actions";
+        if crate::private_test_process_with(test, "delete-control-", |cmd| {
+            let data = cmd.get_current_dir().unwrap().join("data");
+            cmd.env("XDG_DATA_HOME", data).env_remove("AT_SPI_BUS_ADDRESS");
+        }) {
+            return;
+        }
+        keep_in_test_folders(std::env::current_dir().unwrap().join("screens"));
+        let runtime = dir();
+        std::fs::create_dir_all(&runtime).unwrap();
+        let mut refused = Vec::new();
+        for (name, exclusive) in [("shared", false), ("exclusive", true)] {
+            let live = SafetySession::new(name);
+            let descriptor = live.publish(name);
+            let descriptor_path = runtime.join(format!("{name}.json"));
+            let settings = settings_path(&runtime, name);
+            let owner = runtime.join(format!("{name}.owner.json"));
+            let state = crate::history::dir(name);
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("screen.json"), b"{}").unwrap();
+            std::fs::write(&settings, b"{}").unwrap();
+            std::fs::write(&owner, b"{}").unwrap();
+            crate::history::record(name, &crate::history::Action { at: 100, kind: "move".into(), ..Default::default() });
+            let exclusive_guard = exclusive.then(|| try_acquire_control(name).unwrap());
+            let shared_guard = (!exclusive).then(|| acquire_action_lease(name).unwrap());
+            let result = delete(name);
+            let intact = is_screen_session_alive_in(&runtime, live.pid(), name, None)
+                && std::fs::read(&descriptor_path).ok().as_deref() == Some(descriptor.as_slice())
+                && settings.is_file()
+                && owner.is_file()
+                && state.join("screen.json").is_file()
+                && crate::history::read(name).len() == 1;
+            let blocked = result.as_ref().is_err_and(|error| says_controlled(error)) && intact;
+            refused.push((name, blocked, result));
+            drop(shared_guard);
+            drop(exclusive_guard);
+            if blocked {
+                delete(name).unwrap();
+                assert!(!descriptor_path.exists() && !settings.exists() && !owner.exists() && !state.exists());
+                let trash = PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap()).join("Trash/files").join(name);
+                assert!(trash.join("screen.json").is_file());
+                assert!(!trash.join("actions.jsonl").exists());
+            }
+        }
+        assert!(refused.iter().all(|(_, blocked, _)| *blocked), "Delete did not respect shared/exclusive control: {refused:?}");
     }
 
     #[test]
