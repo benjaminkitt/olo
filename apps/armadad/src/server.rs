@@ -676,9 +676,11 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                     let token = crate::handoff::write(&state_dir, &engine, &handoff_path, people_handed, jobs, runs.as_ref().map(|guard| guard.plan()))?;
                     Ok((token, runs))
                 });
+                let mut host_sync_paused = false;
                 if let Ok((token, runs)) = token {
                     // (Stop any background host-piece catch-up cleanly before exec.)
                     engine.stop_host_sync();
+                    host_sync_paused = true;
                     // (The people's keys channels are opened again to the next build.)
                     engine.keys.close_all();
                     // (Pins' changes counted and not yet written, written now: nothing of
@@ -738,6 +740,9 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                 // (The jobs' steps go on, and the watch's tells.)
                 drop(jobs);
                 drop(ends);
+                if host_sync_paused {
+                    engine.resume_host_sync_after_handoff();
+                }
             }
         }
     }

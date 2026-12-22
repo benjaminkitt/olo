@@ -432,11 +432,36 @@ pub struct EndpointHandoff {
 /// The run folder `run`'s screens watched by the runs' watch `fd` (the folder made, private,
 /// if it isn't there). (Never through a link the agent put there: `IN_DONT_FOLLOW`.)
 fn watch_screens(fd: RawFd, run: &Path) {
-    use std::os::unix::ffi::OsStrExt as _;
     let dir = run.join(SCREENS_DIR);
-    if make_private_dir(&dir).is_err() {
-        return;
+    if make_private_dir(&dir).is_ok() {
+        watch_screen_entries(fd, &dir);
     }
+}
+
+fn account_screens_to_watch(runtime: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let parent = std::fs::symlink_metadata(runtime).ok()?;
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    if !parent.is_dir() || parent.uid() != uid || parent.mode() & 0o777 != 0o700 {
+        return None;
+    }
+    let dir = runtime.join(SCREENS_DIR);
+    let legacy = runtime.join("tabula-screens");
+    // Match the runtime lookup in rex-link: a present new entry takes precedence.
+    let dir = if std::fs::symlink_metadata(&dir).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) && std::fs::symlink_metadata(&legacy).is_ok() { legacy } else { dir };
+    match std::fs::symlink_metadata(&dir) {
+        // olo-screen may create its directory with the account's umask.
+        Ok(meta) if meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0 => Some(dir),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => make_private_dir(&dir).ok().map(|()| dir),
+        _ => None,
+    }
+}
+
+fn watch_screen_entries(fd: RawFd, dir: &Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+
     let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return };
     let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO | libc::IN_MOVED_FROM | libc::IN_CLOSE_WRITE | libc::IN_ONLYDIR | libc::IN_DONT_FOLLOW;
     // SAFETY: a NUL-terminated path and our inotify descriptor. (The watch ends by itself
@@ -919,8 +944,10 @@ impl Endpoints {
     /// The account's own runtime screens folder (`runtime/olo-screens`) watched via the shared
     /// inotify descriptor so stopping an account screen wakes `HostSync` with zero timers.
     pub fn watch_account_screens(&self, engine: &Arc<ArmadaEngine>, runtime: &Path) {
-        if let Some(fd) = self.watch_fd(engine) {
-            watch_screens(fd, runtime);
+        if let Some(dir) = account_screens_to_watch(runtime)
+            && let Some(fd) = self.watch_fd(engine)
+        {
+            watch_screen_entries(fd, &dir);
         }
     }
 
@@ -1988,6 +2015,46 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
 mod tests {
     use super::*;
     use olo_armada_proto::Request;
+
+    #[test]
+    fn account_screen_watch_requires_a_private_runtime_and_a_safe_child() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let runtime = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = runtime.path().join(SCREENS_DIR);
+        assert_eq!(account_screens_to_watch(runtime.path()), Some(dir.clone()));
+
+        for mode in [0o755, 0o775, 0o757] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(account_screens_to_watch(runtime.path()).is_some(), mode == 0o755, "{mode:o}");
+        }
+
+        let target = runtime.path().join("target");
+        std::fs::rename(&dir, &target).unwrap();
+        symlink(&target, &dir).unwrap();
+        assert!(account_screens_to_watch(runtime.path()).is_none());
+
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(account_screens_to_watch(runtime.path()).is_none());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn issue209_account_screen_watch_does_not_shadow_a_legacy_directory() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let runtime = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let legacy = runtime.path().join("tabula-screens");
+        std::fs::create_dir(&legacy).unwrap();
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(account_screens_to_watch(runtime.path()), Some(legacy.clone()));
+        assert!(!runtime.path().join("olo-screens").exists());
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(account_screens_to_watch(runtime.path()).is_none());
+        assert!(!runtime.path().join("olo-screens").exists());
+    }
 
     /// An ask made as the daemon handed itself over waits on the people's socket for the
     /// next build: one whose asker gave up on it meanwhile, and was told it failed, isn't

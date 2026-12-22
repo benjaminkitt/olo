@@ -173,7 +173,14 @@ impl PoolAt {
     /// One thing asked of the pool, and its answer; or why there is none (no pool for this
     /// daemon, none running, or its own refusal, in its words).
     pub fn ask(&self, asking: &Value) -> Result<Value, String> {
-        let answer = self.reply(asking)?;
+        Self::checked_reply(self.reply(asking)?)
+    }
+
+    pub(crate) fn ask_on(stream: UnixStream, asking: &Value) -> std::io::Result<Value> {
+        Self::checked_reply(Self::reply_on(stream, asking)?).map_err(std::io::Error::other)
+    }
+
+    fn checked_reply(answer: Value) -> Result<Value, String> {
         match answer["error"].as_str() {
             Some(why) => Err(why.to_owned()),
             None => Ok(answer),
@@ -192,13 +199,16 @@ impl PoolAt {
     }
 
     fn reply(&self, asking: &Value) -> Result<Value, String> {
-        let mut stream = self.connect()?;
+        Self::reply_on(self.connect()?, asking).map_err(|err| err.to_string())
+    }
+
+    fn reply_on(mut stream: UnixStream, asking: &Value) -> std::io::Result<Value> {
         let _ = stream.set_read_timeout(Some(WITHIN));
         let _ = stream.set_write_timeout(Some(WITHIN));
-        stream.write_all(format!("{asking}\n").as_bytes()).map_err(|e| format!("Token Manager couldn’t be asked: {e}"))?;
+        stream.write_all(format!("{asking}\n").as_bytes()).map_err(|e| std::io::Error::new(e.kind(), format!("Token Manager couldn’t be asked: {e}")))?;
         let mut line = String::new();
-        BufReader::new(std::io::Read::take(&stream, MOST)).read_line(&mut line).map_err(|e| format!("Token Manager didn’t answer: {e}"))?;
-        serde_json::from_str(line.trim()).map_err(|_| "Token Manager answered something else than an answer.".to_owned())
+        BufReader::new(std::io::Read::take(&stream, MOST)).read_line(&mut line).map_err(|e| std::io::Error::new(e.kind(), format!("Token Manager didn’t answer: {e}")))?;
+        serde_json::from_str(line.trim()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "Token Manager answered something else than an answer."))
     }
 
     /// How the pool stands: its accounts with what each has left and used, as it says them

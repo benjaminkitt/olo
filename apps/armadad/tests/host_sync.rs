@@ -92,6 +92,7 @@ struct ScratchHost {
     deadline: Instant,
     /// The repository the daemon's release says it is published by.
     release_repo: Option<&'static str>,
+    pool_socket: Option<PathBuf>,
 }
 
 impl Drop for ScratchHost {
@@ -110,7 +111,7 @@ impl ScratchHost {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).unwrap();
         }
         let sock = state.join("armadad.sock");
-        Self { dir, home, state, runtime, sock, child: None, deadline: Instant::now() + HANG_GUARD, release_repo: None }
+        Self { dir, home, state, runtime, sock, child: None, deadline: Instant::now() + HANG_GUARD, release_repo: None, pool_socket: None }
     }
 
     fn stop_daemon(&mut self) {
@@ -121,8 +122,12 @@ impl ScratchHost {
     }
 
     fn start_daemon(&mut self, host_sync: bool, release_tag: Option<&str>, release_version: Option<&str>) {
+        self.start_daemon_at(Path::new(env!("CARGO_BIN_EXE_olo-armadad")), None, host_sync, release_tag, release_version);
+    }
+
+    fn start_daemon_at(&mut self, program: &Path, log: Option<&Path>, host_sync: bool, release_tag: Option<&str>, release_version: Option<&str>) {
         self.stop_daemon();
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_olo-armadad"));
+        let mut cmd = Command::new(program);
         cmd.arg("daemon")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -135,6 +140,10 @@ impl ScratchHost {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(log) = log {
+            let file = std::fs::File::create(log).unwrap();
+            cmd.stdout(Stdio::from(file.try_clone().unwrap())).stderr(Stdio::from(file)).env("RUST_LOG", "info");
+        }
         if host_sync {
             cmd.env("OLO_ARMADA_TEST_HOST_SYNC", "1");
         }
@@ -146,6 +155,9 @@ impl ScratchHost {
         }
         if let Some(r) = self.release_repo {
             cmd.env("OLO_ARMADA_TEST_RELEASE_REPO", r);
+        }
+        if let Some(socket) = &self.pool_socket {
+            cmd.env("OLO_ARMADA_POOL_SOCK", socket);
         }
         self.child = Some(cmd.spawn().expect("spawn scratch olo-armadad"));
         let by = self.deadline;
@@ -291,11 +303,22 @@ impl ScratchHost {
         let desktop = self.home.join(".local/share/olo/desktop");
         std::fs::create_dir_all(desktop.join("bin")).unwrap();
         std::fs::create_dir_all(desktop.join("share/olo")).unwrap();
-        let script = if isolates {
-            "#!/bin/sh\n# OLO_SCREENS_STATE\nexit 0\n"
-        } else {
-            "#!/bin/sh\n# legacy build without per-run screen state\nexit 0\n"
-        };
+        let marker = if isolates { "# OLO_SCREENS_STATE" } else { "# legacy build without per-run screen state" };
+        let script = format!(
+            r#"#!/bin/sh
+{marker}
+if [ "$1" = list ]; then
+    printf '['
+    sep=''
+    for f in "$XDG_RUNTIME_DIR/olo-screens/"*.json; do
+        [ -f "$f" ] || continue
+        printf '%s{{"name":"%s","state":"running"}}' "$sep" "$(basename "$f" .json)"
+        sep=','
+    done
+    printf ']\n'
+fi
+"#,
+        );
         let bin = desktop.join("bin/olo-screen");
         std::fs::write(&bin, script).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -736,14 +759,89 @@ exit 1
 }
 
 #[test]
-fn held_while_screen_runs_then_completes_automatically_when_screen_stops() {
+fn issue209_confirmed_screens_update_reaches_the_host_sync_guard() {
+    let mut host = ScratchHost::new("screens-confirmed-update");
+    host.start_daemon(false, None, None);
+    let mut conn = UnixStream::connect(&host.sock).unwrap();
+    conn.set_read_timeout(Some(host.remaining())).unwrap();
+    writeln!(
+        conn,
+        "{}",
+        serde_json::json!({
+            "id": 2,
+            "wire": WIRE_LEVEL,
+            "caller": { "user": ScratchHost::user("dana") },
+            "request": {
+                "method": "host_screens_update",
+                "params": { "expected_release_version": "2026.12.10-bbbbbbbb" }
+            }
+        })
+    )
+    .unwrap();
+    let mut reply = String::new();
+    BufReader::new(conn).read_line(&mut reply).unwrap();
+    let reply: RpcReply = serde_json::from_str(&reply).unwrap();
+    assert_eq!(reply.error_code.as_deref(), Some("host_update_unavailable"), "{reply:?}");
+}
+
+#[test]
+fn issue209_confirmed_install_uses_under_screens_only_for_the_confirmed_request() {
+    let mut host = ScratchHost::new("screens-confirmed-install");
+    host.seed_desktop("2026.12.07-9951366e", None, false);
+    write_exec(&host.home.join(".local/share/olo/desktop/bin/olo-screen"), "#!/bin/sh\nprintf '[{\"name\":\"qa\",\"state\":\"running\"}]\\n'\n");
+    host.install_helper(
+        "match",
+        r#"#!/bin/sh
+set -eu
+if [ "$2" = '--protocol' ]; then
+    printf '{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}\n'
+    exit 0
+fi
+printf '%s\n' "$*" >> "$HOME/install-args"
+case " $* " in
+    *" --under-screens "*) ;;
+    *) printf '{"held":["qa"]}\n'; exit 4 ;;
+esac
+desktop="$HOME/.local/share/olo/desktop"
+printf '#!/bin/sh\n# OLO_SCREENS_STATE\nprintf "[]\\n"\n' > "$desktop/bin/olo-screen"
+printf '2026.12.10-bbbbbbbb\n' > "$desktop/share/olo/version"
+printf '{"version":"2026.12.10-bbbbbbbb","tag":"v2026.12.10.3"}\n' > "$desktop/share/olo/release.json"
+printf '{"doing":"installing","fraction":0.6}\n'
+printf '{"installed":"2026.12.10-bbbbbbbb","changed":1}\n'
+"#,
+    );
+    host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    host.wait_status("held before any confirmation", |s| s.host_pieces.as_ref().is_some_and(|hp| matches!(hp.screens.sync, PieceSyncState::Held { .. })));
+    let expected_release_version = "2026.12.10-bbbbbbbb".to_owned();
+    let reply = host.ask(Request::HostScreensUpdate { expected_release_version }).unwrap();
+    assert!(reply.ok, "{reply:?}");
+    host.wait_status("confirmed update installed", |s| {
+        s.host_pieces.as_ref().is_some_and(|hp| {
+            hp.screens.sync == PieceSyncState::Current && hp.screens_update.as_ref().is_some_and(|update| matches!(update.phase, olo_armada_proto::HostScreensUpdatePhase::Finished { .. }))
+        })
+    });
+    let args = std::fs::read_to_string(host.home.join("install-args")).unwrap();
+    let calls: Vec<_> = args.lines().collect();
+    assert_eq!(calls.len(), 2, "{args}");
+    assert!(!calls[0].contains("--under-screens"), "{args}");
+    assert!(calls[1].contains("--under-screens"), "{args}");
+}
+
+#[test]
+fn issue209_held_worker_refreshes_the_pool_then_installs_when_screens_stop() {
     let mut host = ScratchHost::new("held-then-stop");
+    let pool_socket = host.state.join("pool.sock");
+    host.pool_socket = Some(pool_socket.clone());
     host.seed_project();
     host.seed_desktop("2026.12.07-9951366e", None, false);
+    let pool = host.home.join(".local/share/olo/pool/olo-pool-host");
+    write_exec(&pool, "#!/bin/sh\nprintf 'v2026.12.07\\n'\n");
 
     // Seed an active account screen record in `$XDG_RUNTIME_DIR/olo-screens/qa.json` whose
     // presence causes the stand-in helper to return exit 4 (`held: ["qa"]`).
-    let qa_json = host.runtime.join("olo-screens/qa.json");
+    let runtime_screens = host.runtime.join("olo-screens");
+    std::fs::set_permissions(&runtime_screens, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let qa_json = runtime_screens.join("qa.json");
     std::fs::write(&qa_json, r#"{"name":"qa","pid":1,"width":1280,"height":800,"scale":1.0}"#).unwrap();
 
     let count_file = host.dir.join("install-count");
@@ -784,9 +882,20 @@ exit 1
         s.host_pieces.as_ref().is_some_and(|hp| matches!(&hp.screens.sync, PieceSyncState::Held { screens } if screens == &vec!["qa".to_owned()]))
     });
     let hp_held = st_held.host_pieces.as_ref().unwrap();
+    assert!(matches!(hp_held.pool.sync, PieceSyncState::Pending { .. }));
     assert!(hp_held.pending_updates.iter().any(|p| p.piece == "screens" && p.held_by == vec!["qa".to_owned()]));
     let page_held = host.wait_activity("held", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate));
-    assert!(page_held.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::WantsYou && i.line.contains("qa")));
+    assert!(page_held.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::WantsYou && !i.line.contains("qa")));
+
+    let installed_pool = pool.with_extension("new");
+    assert!(!pool_socket.exists());
+    write_exec(&installed_pool, "#!/bin/sh\nprintf 'v2026.12.10.3\\n'\n");
+    std::fs::rename(installed_pool, &pool).unwrap();
+    let st = host.wait_status("current Token Manager while Agent Screens stays held", |s| {
+        s.host_pieces.as_ref().is_some_and(|hp| hp.pool.sync == PieceSyncState::Current && matches!(&hp.screens.sync, PieceSyncState::Held { .. }))
+    });
+    assert!(st.host_pieces.unwrap().pending_updates.iter().all(|piece| piece.piece != "pool"));
+    assert_eq!(std::fs::read_to_string(&count_file).unwrap().trim(), "1");
 
     // Stop the holding screen (inotify watches `$XDG_RUNTIME_DIR/olo-screens` -> wakes condvar with zero timers).
     std::fs::remove_file(&qa_json).unwrap();
@@ -796,8 +905,476 @@ exit 1
     });
     assert_eq!(st_done.host_pieces.as_ref().unwrap().screens.release.as_deref(), Some("v2026.12.10.3"));
     assert_eq!(std::fs::read_to_string(&count_file).unwrap().trim(), "2");
+    assert_eq!(std::fs::metadata(runtime_screens).unwrap().permissions().mode() & 0o777, 0o755);
     let page_done = host.wait_activity("updated", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::Agent));
     assert!(page_done.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::Agent && i.line.contains("Updated host to v2026.12.10.3")));
+}
+
+#[test]
+fn issue209_pool_probes_disk_after_the_live_listener_stops() {
+    use std::os::unix::net::UnixListener;
+    let mut host = ScratchHost::new("pool-stale-socket");
+    let socket = host.state.join("pool.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    host.pool_socket = Some(socket.clone());
+    let pool = host.home.join(".local/share/olo/pool/olo-pool-host");
+    write_exec(&pool, "#!/bin/sh\necho v2026.12.06\n");
+    let deadline = host.deadline;
+    let answering = std::thread::spawn(move || {
+        let mut stream = accept_pool_status(&listener, deadline, || true).expect("Token Manager was not asked live");
+        writeln!(stream, r#"{{"release":"v2026.12.07"}}"#).unwrap();
+        // Leave the socket's directory entry in place.
+    });
+    host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    host.wait_status("old Token Manager live answer", |s| s.host_pieces.as_ref().is_some_and(|p| p.pool.release.as_deref() == Some("v2026.12.07")));
+    answering.join().unwrap();
+    assert!(socket.exists());
+    let installed = pool.with_extension("new");
+    write_exec(&installed, "#!/bin/sh\necho v2026.12.10.3\n");
+    std::fs::rename(installed, pool).unwrap();
+    host.wait_status("current installed Token Manager with a stale socket", |s| {
+        s.host_pieces.as_ref().is_some_and(|p| p.pool.sync == PieceSyncState::Current && p.pool.release.as_deref() == Some("v2026.12.10.3"))
+    });
+}
+
+fn accept_pool_status(listener: &std::os::unix::net::UnixListener, deadline: Instant, accepting: impl Fn() -> bool) -> Option<UnixStream> {
+    listener.set_nonblocking(true).unwrap();
+    while accepting() && Instant::now() < deadline {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let left = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero())?;
+                stream.set_read_timeout(Some(left)).unwrap();
+                stream.set_write_timeout(Some(left)).unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let ask: serde_json::Value = serde_json::from_str(&line).unwrap();
+                if ask["do"] == "status" {
+                    return Some(stream);
+                }
+                // DaemonStatus also asks for the provider view.
+                assert_eq!(ask["do"], "view", "{line}");
+                writeln!(stream, "{{}}").unwrap();
+            }
+            Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => std::thread::sleep(Duration::from_millis(10)),
+            Err(err) => panic!("accepting Token Manager request: {err}"),
+        }
+    }
+    None
+}
+
+fn issue209_pool_bad_live_reply_is_not_a_stall(bad_reply: Option<&'static str>) {
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut host = ScratchHost::new("pool-bad-answer");
+    let socket = host.state.join("pool.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    host.pool_socket = Some(socket);
+    let pool = host.home.join(".local/share/olo/pool/olo-pool-host");
+    write_exec(&pool, "#!/bin/sh\necho v2026.12.06\n");
+    let bad = AtomicBool::new(false);
+    let stop = AtomicBool::new(false);
+    let reported = AtomicBool::new(false);
+    let deadline = host.deadline;
+    std::thread::scope(|scope| {
+        let answering = scope.spawn(|| {
+            while let Some(mut stream) = accept_pool_status(&listener, deadline, || !stop.load(Ordering::SeqCst)) {
+                if bad.load(Ordering::SeqCst) {
+                    if !reported.swap(true, Ordering::SeqCst) {
+                        eprintln!("Token Manager answered with {bad_reply:?} on its unchanged socket");
+                    }
+                    if let Some(reply) = bad_reply {
+                        writeln!(stream, "{reply}").unwrap();
+                    }
+                } else {
+                    writeln!(stream, r#"{{"release":"v2026.12.07"}}"#).unwrap();
+                }
+            }
+        });
+        host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+        host.wait_status("verified live Token Manager", |s| s.host_pieces.as_ref().is_some_and(|p| p.pool.release.as_deref() == Some("v2026.12.07")));
+        bad.store(true, Ordering::SeqCst);
+        let installed = pool.with_extension("new");
+        write_exec(&installed, "#!/bin/sh\necho v2026.12.10.3\n");
+        std::fs::rename(installed, pool).unwrap();
+        host.wait_status("current installed Token Manager after a definitive live failure", |s| {
+            s.host_pieces.as_ref().is_some_and(|p| p.pool.sync == PieceSyncState::Current && p.pool.release.as_deref() == Some("v2026.12.10.3"))
+        });
+        assert!(reported.load(Ordering::SeqCst), "the second probe never reached the configured failure");
+        stop.store(true, Ordering::SeqCst);
+        answering.join().unwrap();
+    });
+}
+
+#[test]
+fn issue209_pool_probes_disk_after_an_explicit_live_error() {
+    issue209_pool_bad_live_reply_is_not_a_stall(Some(r#"{"error":"fixture cannot answer"}"#));
+}
+
+#[test]
+fn issue209_pool_probes_disk_after_live_eof() {
+    issue209_pool_bad_live_reply_is_not_a_stall(None);
+}
+
+#[test]
+fn issue209_pool_probes_disk_after_a_malformed_live_reply() {
+    issue209_pool_bad_live_reply_is_not_a_stall(Some("not JSON"));
+}
+
+#[test]
+fn issue209_pool_retains_live_release_when_the_listener_stalls() {
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut host = ScratchHost::new("pool-stalled-answer");
+    let socket = host.state.join("pool.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    host.pool_socket = Some(socket);
+    host.seed_desktop("2026.12.07-9951366e", None, true);
+    let pool = host.home.join(".local/share/olo/pool/olo-pool-host");
+    write_exec(&pool, "#!/bin/sh\necho v2026.12.10.3\n");
+    let screen_dir = host.runtime.join("olo-screens");
+    std::fs::write(screen_dir.join("qa.json"), "{}").unwrap();
+    host.install_helper(
+        "match",
+        r#"#!/bin/sh
+if [ "$2" = --protocol ]; then
+    printf '{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}\n'
+    exit 0
+fi
+printf '{"held":["qa"]}\n'
+exit 4
+"#,
+    );
+    let stalled = AtomicBool::new(false);
+    let stalled_eof = AtomicBool::new(false);
+    let stop = AtomicBool::new(false);
+    let deadline = host.deadline;
+    std::thread::scope(|scope| {
+        let answering = scope.spawn(|| {
+            while let Some(mut stream) = accept_pool_status(&listener, deadline, || !stop.load(Ordering::SeqCst)) {
+                if stalled.load(Ordering::SeqCst) {
+                    // Wait for the caller's actual read deadline to close the connection.
+                    let mut line = String::new();
+                    assert_eq!(BufReader::new(&stream).read_line(&mut line).unwrap(), 0);
+                    stalled_eof.store(true, Ordering::SeqCst);
+                } else {
+                    writeln!(stream, r#"{{"release":"v2026.12.07"}}"#).unwrap();
+                }
+            }
+        });
+        host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+        host.wait_status("held with the live Token Manager release", |s| {
+            s.host_pieces.as_ref().is_some_and(|p| p.pool.release.as_deref() == Some("v2026.12.07") && matches!(p.screens.sync, PieceSyncState::Held { .. }))
+        });
+        stalled.store(true, Ordering::SeqCst);
+        std::fs::write(screen_dir.join("web.json"), "{}").unwrap();
+        // HostSync can only publish the new held names after that pool probe finishes.
+        let status = host.wait_status("fresh hold after a stalled pool read", |s| {
+            s.host_pieces.as_ref().is_some_and(|p| matches!(&p.screens.sync, PieceSyncState::Held { screens } if screens.iter().any(|s| s == "web")))
+        });
+        while !stalled_eof.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "no stalled probe reached its EOF");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(status.host_pieces.unwrap().pool.release.as_deref(), Some("v2026.12.07"));
+        stop.store(true, Ordering::SeqCst);
+        answering.join().unwrap();
+    });
+}
+
+fn issue209_seed_unavailable_inventory(host: &mut ScratchHost) {
+    host.seed_desktop("2026.12.07-9951366e", None, true);
+    std::fs::write(host.runtime.join("olo-screens/qa.json"), "{}").unwrap();
+    write_exec(
+        &host.home.join(".local/share/olo/desktop/bin/olo-screen"),
+        r#"#!/bin/sh
+# OLO_SCREENS_STATE
+if [ -f "$HOME/fail-list" ]; then
+    printf 'failed\n' >> "$HOME/failed-list"
+    exit 1
+fi
+if [ -f "$XDG_RUNTIME_DIR/olo-screens/qa.json" ]; then
+    printf '[{"name":"qa","state":"running"}]\n'
+else
+    printf '[]\n'
+fi
+"#,
+    );
+    host.install_helper(
+        "match",
+        r#"#!/bin/sh
+set -eu
+if [ "$2" = --protocol ]; then
+    printf '{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}\n'
+    exit 0
+fi
+case " $* " in
+    *" --under-screens "*) touch "$HOME/forced";;
+    *) if [ -f "$XDG_RUNTIME_DIR/olo-screens/qa.json" ]; then
+           printf '{"held":["qa"]}\n'; exit 4
+       fi;;
+esac
+desktop="$HOME/.local/share/olo/desktop"
+printf '2026.12.10-bbbbbbbb\n' > "$desktop/share/olo/version"
+printf '{"tag":"v2026.12.10.3","version":"2026.12.10-bbbbbbbb"}\n' > "$desktop/share/olo/release.json"
+touch "$HOME/installed"
+printf '{"installed":"2026.12.10-bbbbbbbb","changed":1}\n'
+"#,
+    );
+}
+
+fn issue209_host_with_unavailable_inventory() -> ScratchHost {
+    let mut host = ScratchHost::new("inventory-unavailable");
+    issue209_seed_unavailable_inventory(&mut host);
+    host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    host.wait_status("held before inventory failure", |s| s.host_pieces.as_ref().is_some_and(|p| matches!(p.screens.sync, PieceSyncState::Held { .. })));
+    host.wait_screens("verified running list", |rows| rows.iter().any(|s| s.screen_id == "qa" && s.running));
+    host
+}
+
+#[test]
+fn issue209_failed_handoff_resumes_screen_retries_and_confirmed_update() {
+    use olo_armada_proto::HostScreensUpdatePhase;
+    let mut host = ScratchHost::new("inventory-handoff");
+    issue209_seed_unavailable_inventory(&mut host);
+    let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_olo-armadad")).unwrap();
+    let private = host.dir.join("armadad");
+    std::fs::hard_link(&binary, &private).or_else(|_| std::fs::copy(&binary, &private).map(|_| ())).unwrap();
+    let log = host.dir.join("daemon.log");
+    host.start_daemon_at(&private, Some(&log), true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    host.wait_status("held before the failed exec", |s| s.host_pieces.as_ref().is_some_and(|p| matches!(p.screens.sync, PieceSyncState::Held { .. })));
+    host.wait_screens("verified running list", |rows| rows.iter().any(|s| s.screen_id == "qa" && s.running));
+    let bad = host.dir.join("bad-exec");
+    write_exec(&bad, "not an executable image\n");
+    std::fs::rename(&bad, &private).unwrap();
+    let pid = host.child.as_ref().unwrap().id();
+    // SAFETY: this is the scratch daemon started by this test.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGURG) }, 0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(&log).unwrap_or_default().contains("could not re-execute") || host.state.join("handoff.json").exists() {
+        assert!(Instant::now() < deadline, "the expected failed exec and rollback did not happen: {}", std::fs::read_to_string(&log).unwrap_or_default());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    eprintln!("the private daemon failed to exec and removed its handoff file");
+    // Let any account listing from before the rollback expire without a screen event.
+    std::thread::sleep(Duration::from_millis(900));
+    let mut pushes = host.subscribe("dana");
+    let flag = host.home.join("fail-list");
+    std::fs::write(&flag, "").unwrap();
+    let inventory = host.ask(Request::ScreenInventory).unwrap();
+    assert!(matches!(inventory.data, Some(ResponseData::ScreenInventory(inventory)) if !inventory.complete));
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while std::fs::read_to_string(host.home.join("failed-list")).unwrap_or_default().lines().count() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let retried = std::fs::read_to_string(host.home.join("failed-list")).unwrap_or_default().lines().count() >= 2;
+    std::fs::remove_file(flag).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    pushes.get_ref().set_read_timeout(Some(Duration::from_millis(250))).unwrap();
+    let mut recovered = false;
+    while Instant::now() < deadline {
+        let mut line = String::new();
+        match pushes.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if matches!(serde_json::from_str::<ServerPush>(&line), Ok(ServerPush::ScreensUpdated(rows)) if rows.iter().any(|s| s.screen_id == "qa" && s.running)) {
+                    recovered = true;
+                    break;
+                }
+            }
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {}
+            Err(error) => panic!("reading the scratch subscriber: {error}"),
+        }
+    }
+    let reply = host.ask(Request::HostScreensUpdate { expected_release_version: "2026.12.10-bbbbbbbb".into() }).unwrap();
+    assert!(reply.ok, "confirmation after rollback: {reply:?}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut installed = false;
+    while Instant::now() < deadline {
+        let status = host.status().host_pieces.unwrap();
+        if status.screens_update.as_ref().is_some_and(|update| matches!(update.phase, HostScreensUpdatePhase::Finished { .. })) {
+            installed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert!(retried && recovered && installed && host.home.join("forced").exists(), "after rollback: retry={retried}, recovery push={recovered}, confirmed install={installed}");
+}
+
+#[test]
+fn issue209_held_install_recovers_without_a_client_after_a_failed_watch() {
+    let host = issue209_host_with_unavailable_inventory();
+    let flag = host.home.join("fail-list");
+    std::fs::write(&flag, "").unwrap();
+    std::fs::remove_file(host.runtime.join("olo-screens/qa.json")).unwrap();
+    // No RPC or client refresh after stopping the screen. Recover outside the watched folder.
+    let until = Instant::now() + Duration::from_secs(30);
+    while std::fs::read_to_string(host.home.join("failed-list")).unwrap_or_default().lines().count() < 5 {
+        assert!(Instant::now() < until, "the watch and its four retries were not attempted");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Let the final read fail and its old finite retry worker exit.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!host.home.join("installed").exists());
+    std::fs::remove_file(flag).unwrap();
+    eprintln!("at least five failed listings returned, and the source recovered without a screen event or client request");
+    while !host.home.join("installed").exists() {
+        assert!(Instant::now() < until, "the last screen stopped but the automatic install stayed held without a client");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!host.home.join("forced").exists());
+}
+
+#[test]
+fn issue209_confirmed_update_cannot_install_from_an_unavailable_inventory() {
+    use olo_armada_proto::HostScreensUpdatePhase;
+    let host = issue209_host_with_unavailable_inventory();
+    std::fs::write(host.home.join("fail-list"), "").unwrap();
+    let reply = host.ask(Request::HostScreensUpdate { expected_release_version: "2026.12.10-bbbbbbbb".into() }).unwrap();
+    assert!(reply.ok, "{reply:?}");
+    let result = host.wait_status("confirmed receipt after failed list", |s| {
+        s.host_pieces.as_ref().and_then(|p| p.screens_update.as_ref()).is_some_and(|u| matches!(u.phase, HostScreensUpdatePhase::Finished { .. } | HostScreensUpdatePhase::Failed { .. }))
+    });
+    let pieces = result.host_pieces.unwrap();
+    assert!(!host.home.join("forced").exists() && !host.home.join("installed").exists(), "the helper ran on stale evidence: {pieces:?}");
+    assert!(matches!(pieces.screens.sync, PieceSyncState::Held { .. }));
+    assert!(matches!(pieces.screens_update.unwrap().phase, HostScreensUpdatePhase::Failed { reason } if reason == "The host did not list its Agent Screens."));
+}
+
+fn issue209_post_install_receipt_keeps_the_inspected_state(newer: bool) {
+    use olo_armada_proto::HostScreensUpdatePhase;
+    let mut host = ScratchHost::new("post-install-screen-state");
+    host.seed_desktop("2026.12.07-9951366e", None, true);
+    write_exec(&host.home.join(".local/share/olo/desktop/bin/olo-screen"), "#!/bin/sh\n# OLO_SCREENS_STATE\nprintf '[{\"name\":\"qa\",\"state\":\"running\"}]\\n'\n");
+    let change = if newer {
+        r#"printf '2026.12.11-aaaaaaaa\n' > "$desktop/share/olo/version"
+printf '{"version":"2026.12.11-aaaaaaaa","tag":"v2026.12.11"}\n' > "$desktop/share/olo/release.json""#
+    } else {
+        r#"rm "$desktop/bin/olo-screen""#
+    };
+    host.install_helper(
+        "match",
+        &format!(
+            r#"#!/bin/sh
+set -eu
+if [ "$2" = '--protocol' ]; then
+    printf '{{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}}\n'
+    exit 0
+fi
+case " $* " in
+    *" --under-screens "*) ;;
+    *) printf '{{"held":["qa"]}}\n'; exit 4 ;;
+esac
+desktop="$HOME/.local/share/olo/desktop"
+{change}
+printf '{{"installed":"2026.12.10-bbbbbbbb","changed":1}}\n'
+"#
+        ),
+    );
+    host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    host.wait_status("held before the confirmed install", |s| s.host_pieces.as_ref().is_some_and(|p| matches!(p.screens.sync, PieceSyncState::Held { .. })));
+    assert!(host.ask(Request::HostScreensUpdate { expected_release_version: "2026.12.10-bbbbbbbb".into() }).unwrap().ok);
+    let status = host.wait_status("failed receipt after install verification", |s| {
+        s.host_pieces.as_ref().and_then(|p| p.screens_update.as_ref()).is_some_and(|u| matches!(u.phase, HostScreensUpdatePhase::Failed { .. }))
+    });
+    let p = status.host_pieces.unwrap();
+    let wanted = if newer { PieceSyncState::Current } else { PieceSyncState::NotInstalled };
+    assert_eq!(p.screens.sync, wanted, "{p:?}");
+    assert_eq!(p.screens.installed, newer);
+}
+
+#[test]
+fn issue209_post_install_receipt_when_screens_are_missing() {
+    issue209_post_install_receipt_keeps_the_inspected_state(false);
+}
+
+#[test]
+fn issue209_post_install_receipt_when_screens_are_newer() {
+    issue209_post_install_receipt_keeps_the_inspected_state(true);
+}
+
+#[test]
+fn issue209_last_screen_can_stop_before_helper_reports_held() {
+    let mut host = ScratchHost::new("stop-before-held");
+    host.seed_desktop("2026.12.07-9951366e", None, true);
+    let screen = host.runtime.join("olo-screens/qa.json");
+    std::fs::write(&screen, r#"{"name":"qa","pid":1,"width":1280,"height":800,"scale":1.0}"#).unwrap();
+    host.install_helper(
+        "match",
+        r#"#!/bin/sh
+set -eu
+if [ "$2" = '--protocol' ]; then
+    printf '{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}\n'
+    exit 0
+fi
+if [ -f "$XDG_RUNTIME_DIR/olo-screens/qa.json" ]; then
+    printf '{"held":["qa"]}\n'
+    touch "$HOME/recorded-held"
+    while [ ! -e "$HOME/return-held" ]; do sleep 0.02; done
+    exit 4
+fi
+desktop="$HOME/.local/share/olo/desktop"
+printf '2026.12.10-bbbbbbbb\n' > "$desktop/share/olo/version"
+printf '{"tag":"v2026.12.10.3","version":"2026.12.10-bbbbbbbb"}\n' > "$desktop/share/olo/release.json"
+"#,
+    );
+    host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    while !host.home.join("recorded-held").is_file() {
+        assert!(Instant::now() < host.deadline, "the helper never recorded its hold");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::remove_file(screen).unwrap();
+    std::fs::write(host.home.join("return-held"), "").unwrap();
+    host.wait_status("installation after the last screen stopped before Held", |s| s.host_pieces.as_ref().is_some_and(|pieces| pieces.screens.sync == PieceSyncState::Current));
+}
+
+fn issue209_receipt_when_installation_changed(newer: bool) {
+    let mut host = ScratchHost::new("screens-changed-before-confirm");
+    host.seed_desktop("2026.12.07-9951366e", None, true);
+    host.install_helper(
+        "match",
+        r#"#!/bin/sh
+set -eu
+if [ "$2" = '--protocol' ]; then
+    printf '{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}\n'
+    exit 0
+fi
+printf '%s\n' "$*" >> "$HOME/install-args"
+printf '{"held":["qa"]}\n'
+exit 4
+"#,
+    );
+    host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    host.wait_status("held before confirmation", |s| s.host_pieces.as_ref().is_some_and(|p| matches!(p.screens.sync, PieceSyncState::Held { .. })));
+    if newer {
+        host.seed_desktop("2026.12.11-aaaaaaaa", Some("v2026.12.11"), true);
+    } else {
+        std::fs::remove_file(host.home.join(".local/share/olo/desktop/bin/olo-screen")).unwrap();
+    }
+    let reply = host.ask(Request::HostScreensUpdate { expected_release_version: "2026.12.10-bbbbbbbb".into() }).unwrap();
+    assert!(reply.ok, "{reply:?}");
+    use olo_armada_proto::HostScreensUpdatePhase;
+    let status =
+        host.wait_status("confirmation receipt", |s| s.host_pieces.as_ref().and_then(|p| p.screens_update.as_ref()).is_some_and(|u| !matches!(u.phase, HostScreensUpdatePhase::Updating { .. })));
+    let pieces = status.host_pieces.unwrap();
+    let receipt = pieces.screens_update.unwrap();
+    let HostScreensUpdatePhase::Failed { reason } = receipt.phase else { panic!("reported success for the changed installation: {receipt:?}") };
+    if newer {
+        assert!(reason.contains("v2026.12.11"), "{reason}");
+        assert_eq!(pieces.screens.release.as_deref(), Some("v2026.12.11"));
+    } else {
+        assert!(!pieces.screens.installed);
+    }
+    assert_eq!(std::fs::read_to_string(host.home.join("install-args")).unwrap().lines().count(), 1);
+}
+
+#[test]
+fn issue209_confirming_does_not_credit_a_newer_installation() {
+    issue209_receipt_when_installation_changed(true);
+}
+
+#[test]
+fn issue209_confirming_does_not_credit_a_missing_installation() {
+    issue209_receipt_when_installation_changed(false);
 }
 
 #[test]
@@ -895,7 +1472,7 @@ exit 1
 
     // Start and stop real harmless sessions (`poke-1`, `poke-2`) and wait until `ScreenList`
     // observes each running and then stopped through `Request::ScreenStop` (which synchronously
-    // invokes `notify_screen_stopped()` inside the daemon). Two cycles also ensure any buggy
+    // invokes `screens_changed()` inside the daemon). Two cycles also ensure any buggy
     // background worker woken by `poke-1`'s stop has already invoked the helper before we
     // assert and before `allow_retry` is created.
     let session_bin = host.dir.join("olo-session");

@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use olo_armada_proto::ServerPush;
+use olo_armada_proto::{HostPiecesStatus, HostScreensUpdatePhase, ServerPush};
 
 use crate::{ArmadaApp, FullSnapshot};
 
@@ -24,6 +24,8 @@ pub(crate) struct Pushed {
     pool: u64,
     providers: u64,
     screens: u64,
+    host_pieces: u64,
+    host_receipt_read: u64,
     trees: u64,
     /// The host's scrollback ([`ServerPush::ScrollbackChanged`]).
     scrollback: u64,
@@ -51,7 +53,8 @@ impl Pushed {
             ServerPush::PresenceUpdated(_) => self.presence = n,
             ServerPush::PoolUpdated(_) => self.pool = n,
             ServerPush::ProvidersUpdated(_) => self.providers = n,
-            ServerPush::ScreensUpdated(_) => self.screens = n,
+            ServerPush::ScreensUpdated(_) | ServerPush::ScreenInventoryUpdated(_) => self.screens = n,
+            ServerPush::HostPiecesUpdated(_) => self.host_pieces = n,
             ServerPush::TreesUpdated(_) => self.trees = n,
             ServerPush::ScrollbackChanged { .. } => self.scrollback = n,
             ServerPush::BoardUpdated { tree_id, .. } if ours(tree_id) => self.board = n,
@@ -66,6 +69,22 @@ impl Pushed {
             }
             _ => {}
         }
+    }
+
+    /// A confirmed update's local reply is just as new as a host-piece push.
+    pub(crate) fn host_pieces_replied(&mut self) {
+        self.count += 1;
+        self.host_pieces = self.count;
+    }
+
+    /// A live read that advanced the update receipt protects it against earlier reads.
+    pub(crate) fn host_receipt_read(&mut self) {
+        self.count += 1;
+        self.host_receipt_read = self.count;
+    }
+
+    pub(crate) fn host_pieces_since(&self, asked: u64) -> bool {
+        self.host_pieces > asked || self.host_receipt_read > asked
     }
 
     /// Whether the host's projects were pushed since a request asked at `asked`.
@@ -91,7 +110,87 @@ impl Pushed {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum ReceiptProgress {
+    Advances,
+    Regresses,
+    Other,
+}
+
+fn receipt_progress(current: &HostPiecesStatus, incoming: &HostPiecesStatus) -> ReceiptProgress {
+    let (a, b) = match (current.screens_update.as_ref(), incoming.screens_update.as_ref()) {
+        (None, Some(_)) => return ReceiptProgress::Advances,
+        (Some(a), Some(b)) => (a, b),
+        _ => return ReceiptProgress::Other,
+    };
+    if a.id != b.id {
+        // The daemon allocates monotonically ordered UUIDv7 update IDs. Earlier
+        // queued receipts from the same connection cannot supersede later ones.
+        let ordered = |id: &str| id.as_bytes().get(14) == Some(&b'7') && olo_armada_proto::is_full_id(id);
+        return if ordered(&a.id) && ordered(&b.id) { if b.id > a.id { ReceiptProgress::Advances } else { ReceiptProgress::Regresses } } else { ReceiptProgress::Other };
+    }
+    match (matches!(a.phase, HostScreensUpdatePhase::Updating { .. }), matches!(b.phase, HostScreensUpdatePhase::Updating { .. })) {
+        (true, false) => ReceiptProgress::Advances,
+        (false, true) => ReceiptProgress::Regresses,
+        _ => ReceiptProgress::Other,
+    }
+}
+
+/// Apply the screen-specific result without changing other pieces reported by a newer answer.
+fn replace_screen_piece(current: &mut HostPiecesStatus, incoming: &HostPiecesStatus) {
+    current.screens.clone_from(&incoming.screens);
+    current.screens_isolate = incoming.screens_isolate;
+    current.screens_update.clone_from(&incoming.screens_update);
+    current.pending_updates.retain(|piece| piece.piece != "screens");
+    drop(current.pending_updates.splice(0..0, incoming.pending_updates.iter().filter(|piece| piece.piece == "screens").cloned()));
+}
+
+pub(crate) fn merge_host_pieces(current: Option<&HostPiecesStatus>, mut incoming: HostPiecesStatus, older: bool) -> HostPiecesStatus {
+    let Some(current) = current else { return incoming };
+    // Within one daemon connection an absent receipt cannot supersede an observed one.
+    if current.screens_update.is_some() && incoming.screens_update.is_none() {
+        if older {
+            return current.clone();
+        }
+        replace_screen_piece(&mut incoming, current);
+        return incoming;
+    }
+    match receipt_progress(current, &incoming) {
+        ReceiptProgress::Regresses => current.clone(),
+        ReceiptProgress::Advances if older => {
+            let mut merged = current.clone();
+            replace_screen_piece(&mut merged, &incoming);
+            merged
+        }
+        _ if older => current.clone(),
+        _ => incoming,
+    }
+}
+
+/// A confirmation reply describes its screen update. A terminal reply for the visible
+/// update may finish it even if a newer push has already reported its progress.
+pub(crate) fn accept_screen_reply(current: &mut HostPiecesStatus, incoming: &HostPiecesStatus, older: bool) -> bool {
+    let Some(update) = incoming.screens_update.as_ref() else { return false };
+    let progress = receipt_progress(current, incoming);
+    if progress == ReceiptProgress::Advances || progress != ReceiptProgress::Regresses && !older && current.screens_update.as_ref().is_none_or(|existing| existing.id != update.id) {
+        replace_screen_piece(current, incoming);
+        true
+    } else {
+        false
+    }
+}
+
 impl ArmadaApp {
+    pub(crate) fn keep_newer_host_pieces(&self, status: &mut olo_armada_proto::DaemonStatus, asked: u64) {
+        let current = self.status.as_ref().and_then(|status| status.host_pieces.as_ref());
+        let older = self.pushed.host_pieces_since(asked);
+        if let Some(incoming) = status.host_pieces.take() {
+            status.host_pieces = Some(merge_host_pieces(current, incoming, older));
+        } else if older || current.is_some_and(|pieces| pieces.screens_update.is_some()) {
+            status.host_pieces = current.cloned();
+        }
+    }
+
     /// `listed`, asked when the window had applied `asked` pushes, with each part of it the
     /// host pushed since as the window has it: the window's is the push's, or newer, and
     /// what changes after it is pushed again. Of the project the window shows alone (what
@@ -120,6 +219,12 @@ impl ArmadaApp {
         }
         if since(pushed.screens) {
             listed.screens.clone_from(&self.screens);
+            listed.screen_completeness = self.screen_completeness.clone();
+            listed.screens_inventory_revision = Some(self.screens_inventory_revision);
+            listed.screens_helper_revision = Some(self.screens_helper_revision);
+        }
+        if let Some(status) = listed.status.as_mut() {
+            self.keep_newer_host_pieces(status, asked);
         }
         if let Some(status) = &mut listed.status {
             self.scrollback_as_pushed(status, asked);

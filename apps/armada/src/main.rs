@@ -562,6 +562,7 @@ enum Msg {
     // (Boxed, as the daemon's pushes below are: a whole snapshot of a host is over a
     // kilobyte, and every message would be as large.)
     HostPush(String, u64, Box<ServerPush>),
+    ScreenInventoryRechecked(String, u64, u64, Result<Box<ScreenListing>, String>),
     Preloaded(String, u64, String, Option<Box<FullSnapshot>>),
     /// A host's live connection is gone: the host, the connection, and why, for the log.
     HostLost(String, u64, String),
@@ -727,6 +728,62 @@ struct ConnectedPayload {
     navigation_line: Option<Arc<transport::NavigationLine>>,
 }
 
+#[derive(Clone)]
+struct ScreenCompleteness {
+    inventory_supported: bool,
+    complete: bool,
+    account_complete: bool,
+    unavailable_runs: Option<Vec<String>>,
+    unknown_runs: Option<Vec<String>>,
+    account_unknown: Option<bool>,
+}
+
+impl From<&olo_armada_proto::ScreenInventory> for ScreenCompleteness {
+    fn from(inventory: &olo_armada_proto::ScreenInventory) -> Self {
+        Self {
+            inventory_supported: true,
+            complete: inventory.complete,
+            account_complete: inventory.account_complete,
+            unavailable_runs: inventory.unavailable_runs.clone(),
+            unknown_runs: inventory.unknown_runs.clone(),
+            account_unknown: inventory.account_unknown,
+        }
+    }
+}
+
+impl ScreenCompleteness {
+    fn complete_list(inventory_supported: bool) -> Self {
+        Self { inventory_supported, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+    }
+
+    fn has_listing(&self) -> bool {
+        self.inventory_supported || self.complete
+    }
+
+    fn verified_account(&self) -> bool {
+        self.inventory_supported && self.account_complete
+    }
+
+    fn source_unknown(&self, screen_id: &str) -> bool {
+        match screen_id.rsplit_once('@') {
+            Some((_, run)) => self.unknown_runs.as_ref().or(self.unavailable_runs.as_ref()).is_none_or(|runs| runs.iter().any(|id| id == run)),
+            None => self.account_unknown.unwrap_or(!self.account_complete),
+        }
+    }
+}
+
+impl Default for ScreenCompleteness {
+    fn default() -> Self {
+        Self::complete_list(false)
+    }
+}
+
+#[derive(Clone)]
+struct ScreenListing {
+    screens: Vec<RemoteScreenInfo>,
+    completeness: ScreenCompleteness,
+}
+
 #[derive(Clone, Default)]
 struct FullSnapshot {
     trees: Vec<TreeSummary>,
@@ -740,6 +797,9 @@ struct FullSnapshot {
     agy_auth: AgyAuthStatus,
     vault: VaultSnapshot,
     screens: Vec<RemoteScreenInfo>,
+    screen_completeness: ScreenCompleteness,
+    screens_inventory_revision: Option<u64>,
+    screens_helper_revision: Option<u64>,
     presence: Vec<PresenceEntry>,
     pins: Vec<olo_armada_proto::PinInfo>,
     /// The host failed to list the project's pins: `pins` is empty, and says nothing of
@@ -944,6 +1004,9 @@ struct ArmadaApp {
     agy_auth: AgyAuthStatus,
     vault: VaultSnapshot,
     screens: Vec<RemoteScreenInfo>,
+    screen_completeness: ScreenCompleteness,
+    screens_inventory_revision: u64,
+    screens_helper_revision: u64,
     presence: Vec<PresenceEntry>,
     /// Who else is here, and where (`people`): from the daemon's pushes.
     people: people::People,
@@ -1158,8 +1221,6 @@ struct ArmadaApp {
     desktop_heard_newer: Option<String>,
     /// Zero-polling inotify watch on the Olo session's `Heard` file.
     _heard_watch: Option<olo_kit::watch::Watch>,
-    /// Set when Set Up Again finishes so the new connection pokes the daemon's host-sync worker once.
-    retry_host_sync_after_connect: bool,
 }
 
 /// Tells the window of the network. `tell` hears first what `online` says it is, as the
@@ -1394,6 +1455,9 @@ impl ArmadaApp {
             agy_auth: AgyAuthStatus::default(),
             vault: VaultSnapshot::default(),
             screens: Vec::new(),
+            screen_completeness: ScreenCompleteness::default(),
+            screens_inventory_revision: 0,
+            screens_helper_revision: 0,
             presence: Vec::new(),
             people: people::People::default(),
             presence_out: None,
@@ -1515,7 +1579,6 @@ impl ArmadaApp {
             desktop_heard_exists: false,
             desktop_heard_newer: None,
             _heard_watch,
-            retry_host_sync_after_connect: false,
         };
 
         let cli_args: Vec<String> = std::env::args().skip(1).collect();
@@ -1973,10 +2036,14 @@ impl ArmadaApp {
         let asked = Some(self.pushed.count());
         let from = Arc::downgrade(&conn);
         let watch = self.call_watch();
+        let helper_revision = self.screens_pane.account_revision();
         cx.work(
             move || {
                 let _watch = watch;
-                fetch_snapshot(&conn, tree, asked).map(Box::new)
+                fetch_snapshot(&conn, tree, asked).map(|mut snapshot| {
+                    snapshot.screens_inventory_revision = Some(helper_revision);
+                    Box::new(snapshot)
+                })
             },
             move |read| then(from, read),
         );
@@ -2184,8 +2251,8 @@ impl ArmadaApp {
         // (Before any project has loaded, keep an agent asked for at launch (`--agent`)
         // or restored from saved state so the first snapshot does not wipe it to `lead`.)
         let asked_agent = if let Some(was) = self.active_tree.take() {
-            if let Some(id) = &self.connected_host_id {
-                self.connections.remember_project(id, &was, &left);
+            if let (Some(id), Some(conn)) = (&self.connected_host_id, &self.conn) {
+                self.connections.remember_project(id, conn, &was, &left);
             }
             self.left_projects.insert((host.clone(), was), left);
             None
@@ -2706,8 +2773,14 @@ impl ArmadaApp {
         // (Activity asked for again where its project is the one it lists; a project chosen
         // here has its own asked for as it is, `set_active_tree`.)
         let same = self.activity.tree_id == snap.active_tree && self.activity.host == self.host_key();
-        if snap.status.is_some() {
+        let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
+        let read_status = snap.status.is_some();
+        if read_status {
             self.status = snap.status;
+        }
+        if baseline {
+            self.screens_inventory_revision = 0;
+            self.screens_helper_revision = snap.screens_helper_revision.unwrap_or(0);
         }
         if host_too {
             self.set_host_projects(snap.trees, cx);
@@ -2781,9 +2854,9 @@ impl ArmadaApp {
         self.last_updated = Some(chrono::Local::now().time());
         self.close_gone_advanced();
         self.keep_board_selection();
-        if host_too {
-            self.screens = snap.screens;
-            self.screens_listed(cx);
+        if host_too && (baseline || snap.screen_completeness.has_listing()) {
+            let inventory_revision = if baseline { Some(snap.screens_inventory_revision.unwrap_or(0)) } else { snap.screens_inventory_revision };
+            self.apply_screen_inventory(snap.screens, snap.screen_completeness, inventory_revision, cx);
         }
         // (Not for a project's own listing, asked as it was chosen: its Activity was asked
         // for then.)
@@ -2820,6 +2893,9 @@ impl ArmadaApp {
         // (The listing may be the first to say that the run attached ended, or that the run
         // after it is running: the terminal stays attached, and its view is told here.)
         self.mark_run(cx);
+        if read_status && !baseline {
+            self.host_status_read(before.as_ref(), cx);
+        }
         cx.invalidate();
     }
 
@@ -3631,6 +3707,7 @@ impl ArmadaApp {
         };
         let tree = self.active_tree.clone();
         let asked = Some(self.pushed.count());
+        let helper_revision = self.screens_pane.account_revision();
         let messenger = cx.messenger();
         let from = Arc::downgrade(&conn);
         self.actions_out += 1;
@@ -3660,7 +3737,8 @@ impl ArmadaApp {
                     }
                     answer = reply.data.unwrap_or(ResponseData::Ok);
                 }
-                if let Ok(snap) = fetch_snapshot(&conn, tree, asked) {
+                if let Ok(mut snap) = fetch_snapshot(&conn, tree, asked) {
+                    snap.screens_inventory_revision = Some(helper_revision);
                     messenger.send(Msg::Refreshed(from, Ok(Box::new(snap))));
                 }
                 Ok(match (ok_msg, answer) {
@@ -6020,16 +6098,6 @@ impl ArmadaApp {
         for push in heard {
             self.message(Msg::Push(Box::new(push)), cx);
         }
-        if std::mem::take(&mut self.retry_host_sync_after_connect)
-            && let Some(conn) = self.conn.clone()
-        {
-            cx.work(
-                move || {
-                    let _ = conn.call(Request::HostSyncRetry);
-                },
-                |()| Msg::HostSyncRetried,
-            );
-        }
     }
 
     fn connection_said(&self) -> crate::host_dialog::HostsConnection {
@@ -6451,10 +6519,12 @@ impl ArmadaApp {
             Msg::UpdateHost => {
                 let Some(host) = self.config.active_host_id.as_deref().and_then(|id| self.config.hosts.iter().find(|h| h.id == id)).cloned() else { return };
                 let messenger = cx.messenger();
-                HostSetupWizard::open_for(
+                let project = self.active_tree.clone().filter(|_| self.connected_host_id.as_ref() == Some(&host.id));
+                HostSetupWizard::open_update_for(
                     host,
                     self.config.user.clone(),
                     self.settings_unread.is_some(),
+                    project,
                     Arc::new(move |h, u| {
                         messenger.send(Msg::HostSaved(h, u));
                     }),
@@ -6490,7 +6560,7 @@ impl ArmadaApp {
                 self.reconcile_hosts(cx);
                 if let Some(id) = active_id {
                     if matches!(change, Change::Connect) {
-                        self.reconnect_host(&id, cx);
+                        self.reconnect_host(&id, false, cx);
                     } else {
                         self.connect_host(&id, cx);
                     }
@@ -6510,8 +6580,7 @@ impl ArmadaApp {
                 }
                 self.keys_channel_still_allowed();
                 self.reconcile_hosts(cx);
-                self.retry_host_sync_after_connect = true;
-                self.reconnect_host(&host.id, cx);
+                self.reconnect_host(&host.id, true, cx);
                 self.keep_settings(cx);
                 cx.invalidate();
             }
@@ -7114,6 +7183,7 @@ impl ArmadaApp {
             }
             Msg::Connected(id, generation, result) => self.dialed(id, generation, result, cx),
             Msg::HostPush(..) => unreachable!(),
+            Msg::ScreenInventoryRechecked(id, generation, asked, result) => self.screen_inventory_rechecked(&id, generation, asked, result, cx),
             Msg::Preloaded(id, generation, tree, snap) => self.preloaded(&id, generation, tree, snap, cx),
             Msg::KeysChannelEnded(number, again) => {
                 // (Another connection's, or one let go of: nothing to do.)
@@ -7225,11 +7295,14 @@ impl ArmadaApp {
                     self.call_trouble = None;
                     let capable = self.account_capable();
                     self.scrollback_as_pushed(&mut status, asked);
+                    let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
+                    self.keep_newer_host_pieces(&mut status, asked);
                     self.status = Some(status);
                     // (The status line shows the new live count whether or not its list is taken.)
                     cx.invalidate();
                     if self.account_capable() != capable { self.list_accounts(cx); }
                     self.project_reply(trees, asked, cx);
+                    self.host_status_read(before.as_ref(), cx);
                 }
                 if std::mem::take(&mut self.status_ask_again) {
                     self.ask_status(cx);
@@ -7517,10 +7590,8 @@ impl ArmadaApp {
                     self.pool_told();
                     cx.invalidate();
                 }
-                ServerPush::ScreensUpdated(screens) => {
-                    self.screens = screens;
-                    self.screens_listed(cx);
-                }
+                ServerPush::ScreensUpdated(screens) => self.screens_told(screens, cx),
+                ServerPush::ScreenInventoryUpdated(inventory) => self.screens_inventory_told(inventory, cx),
                 ServerPush::VaultUpdated(vault) => {
                     let tree = vault.tree_id.clone();
                     if self.active_tree.as_deref().unwrap_or_default() == tree {
@@ -7573,9 +7644,15 @@ impl ArmadaApp {
                 // writes no event: the Slots table asked for again.)
                 ServerPush::SlotsChanged => self.reload_jobs(cx),
                 ServerPush::HostPiecesUpdated(hp) => {
-                    if let Some(st) = &mut self.status {
-                        st.host_pieces = Some(hp);
-                    }
+                    let previous = self
+                        .status
+                        .as_mut()
+                        .and_then(|st| {
+                            let merged = pushed::merge_host_pieces(st.host_pieces.as_ref(), hp, false);
+                            st.host_pieces.replace(merged)
+                        })
+                        .and_then(|pieces| pieces.screens_update);
+                    self.screens_update_changed(previous.as_ref(), cx);
                     cx.invalidate();
                 }
                 ServerPush::ScrollbackChanged { lines } => self.scrollback_changed(lines, cx),
@@ -8005,7 +8082,7 @@ impl ArmadaApp {
             },
             Msg::RetryConnect => {
                 if let Some(hid) = self.config.active_host_id.clone().or_else(|| self.config.hosts.first().map(|h| h.id.clone())) {
-                    self.reconnect_host(&hid, cx);
+                    self.reconnect_host(&hid, false, cx);
                 }
             }
             Msg::ToggleStandaloneTheme(mode) => {
@@ -9805,8 +9882,15 @@ fn host_requests() -> [Request; 9] {
     // Only the project choice depends on the trees and the daemon's
     // capabilities. Send the other host reads in the same round trip.
     [
-        Request::TreeList, Request::DaemonStatus, Request::SlotList, Request::LockList,
-        Request::PoolStatus, Request::ProviderList, Request::AgyAuthStatus, Request::ScreenList, Request::PresenceList,
+        Request::TreeList,
+        Request::DaemonStatus,
+        Request::SlotList,
+        Request::LockList,
+        Request::PoolStatus,
+        Request::ProviderList,
+        Request::AgyAuthStatus,
+        Request::ScreenInventory,
+        Request::PresenceList,
     ]
 }
 
@@ -9820,6 +9904,96 @@ fn fetch_snapshot(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked:
         requests.into_iter().map(|req| link.ask(req, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), None)).collect::<Result<Vec<_>, _>>()?
     };
     snapshot_from_host(conn, requested_tree, asked, deadline, None, replies)
+}
+
+fn unknown_screen_inventory(reply: &olo_armada_proto::RpcReply) -> bool {
+    !reply.ok && reply.error_code.as_deref() == Some("invalid_json") && reply.error.as_deref().is_some_and(|why| why.contains("unknown variant") && why.contains("`screen_inventory`"))
+}
+
+fn decode_screen_inventory(link: &mut transport::OrderedLink, reply: olo_armada_proto::RpcReply, deadline: std::time::Instant, dial: Option<&transport::SignIn>) -> Result<ScreenListing, String> {
+    let (inventory, inventory_supported) = if unknown_screen_inventory(&reply) {
+        let wait = transport::remaining(deadline)?.min(transport::ANSWER_WAIT);
+        let old = link.ask(Request::ScreenList, wait, dial)?;
+        if !old.ok {
+            return Err(old.error.unwrap_or_else(|| olo_kit::en!("daemon error").to_owned()));
+        }
+        let inventory = match old.data {
+            Some(ResponseData::Screens(screens)) => {
+                olo_armada_proto::ScreenInventory { screens, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+            }
+            _ => olo_armada_proto::ScreenInventory::default(),
+        };
+        (inventory, false)
+    } else if reply.ok {
+        match reply.data {
+            Some(ResponseData::ScreenInventory(inventory)) => (inventory, true),
+            _ => (olo_armada_proto::ScreenInventory::default(), false),
+        }
+    } else {
+        return Err(reply.error.unwrap_or_else(|| olo_kit::en!("daemon error").to_owned()));
+    };
+    let mut completeness = ScreenCompleteness::from(&inventory);
+    completeness.inventory_supported = inventory_supported;
+    Ok(ScreenListing { screens: inventory.screens, completeness })
+}
+
+fn recheck_screen_inventory(conn: &Arc<ArmadaConn>) -> Result<Box<ScreenListing>, String> {
+    let deadline = std::time::Instant::now() + transport::CONNECT_WAIT;
+    let mut link = conn.ordered();
+    let reply = link.ask(Request::ScreenInventory, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), None)?;
+    let listing = decode_screen_inventory(&mut link, reply, deadline, None)?;
+    transport::remaining(deadline)?;
+    if !listing.completeness.has_listing() {
+        return Err(olo_kit::en!("daemon error").into());
+    }
+    Ok(Box::new(listing))
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn issue209_screen_inventory_falls_back_only_on_an_old_daemons_rejection() {
+    use olo_armada_proto::ScreenInventory;
+    for mode in ["old", "partial", "untyped", "refused"] {
+        let dir = crate::test_dir::TestDir::new("screen-inventory");
+        let sock = dir.join("d.sock");
+        let asked = crate::projects::test_host::serve(&sock, move |request| {
+            let row = RemoteScreenInfo { screen_id: "qa".into(), name: "qa".into(), running: true, ..Default::default() };
+            match request {
+                Request::TreeList => Ok(ResponseData::Trees(Vec::new())),
+                Request::ScreenInventory if mode == "old" => Err(("invalid_json".into(), "malformed RPC envelope: unknown variant `screen_inventory`".into())),
+                Request::ScreenInventory if mode == "refused" => Err(("forbidden".into(), "screen list refused".into())),
+                Request::ScreenInventory if mode == "untyped" => Ok(ResponseData::Ok),
+                Request::ScreenInventory => Ok(ResponseData::ScreenInventory(ScreenInventory {
+                    screens: vec![row],
+                    complete: false,
+                    account_complete: true,
+                    unavailable_runs: Some(vec!["r1".into()]),
+                    unknown_runs: Some(vec!["r1".into()]),
+                    account_unknown: Some(false),
+                })),
+                Request::ScreenList => Ok(ResponseData::Screens(vec![row])),
+                _ => Ok(ResponseData::Ok),
+            }
+        });
+        let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let result = fetch_snapshot(&conn, None, None);
+        if mode == "refused" {
+            assert_eq!(result.err().as_deref(), Some("screen list refused"));
+        } else {
+            let snapshot = result.unwrap();
+            assert_eq!(snapshot.screen_completeness.complete, mode == "old");
+            assert_eq!(snapshot.screen_completeness.account_complete, mode != "untyped");
+            assert_eq!(snapshot.screen_completeness.inventory_supported, mode == "partial");
+            assert_eq!(snapshot.screen_completeness.verified_account(), mode == "partial");
+            if mode == "untyped" {
+                assert!(snapshot.screens.is_empty());
+            } else {
+                assert_eq!(snapshot.screens[0].screen_id, "qa");
+            }
+        }
+        assert_eq!(asked.try_iter().any(|req| matches!(req, Request::ScreenList)), mode == "old");
+    }
 }
 
 fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked: Option<u64>, deadline: std::time::Instant, dial: Option<&transport::SignIn>, replies: Vec<olo_armada_proto::RpcReply>) -> Result<FullSnapshot, String> {
@@ -9898,11 +10072,9 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
         Some(ResponseData::AgyAuthStatus(a)) => a,
         _ => AgyAuthStatus::default(),
     };
-    let screens = match next() {
-        Some(ResponseData::Screens(s)) => s,
-        _ => Vec::new(),
-    };
-    let presence = match next() {
+    let reply = replies.next().ok_or_else(|| olo_kit::en!("daemon error").to_owned())?;
+    let ScreenListing { screens, completeness: screen_completeness } = decode_screen_inventory(&mut link, reply, deadline, dial)?;
+    let presence = match replies.next().filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::Presence(p)) => p,
         _ => Vec::new(),
     };
@@ -9921,6 +10093,9 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
         agy_auth,
         vault,
         screens,
+        screen_completeness,
+        screens_inventory_revision: None,
+        screens_helper_revision: None,
         presence,
         pins,
         pins_failed,
@@ -13203,7 +13378,7 @@ mod tree_rows {
     /// The size of [`sidebar_with_a_host`]'s window.
     const SIDEBAR_WINDOW: (f32, f32) = (1060.0, 680.0);
 
-    /// The app connected to a host (a socket nothing answers on), with its status read.
+    /// The app connected to a current host (a socket nothing answers on), with its status read.
     pub(super) fn sidebar_with_a_host() -> WindowHandle<ArmadaApp> {
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", SIDEBAR_WINDOW.0, SIDEBAR_WINDOW.1), move |cx| ArmadaApp::with_config(None, config, cx));
@@ -13214,6 +13389,7 @@ mod tree_rows {
             app.connecting = false;
             app.conn = Some(conn);
             app.status = Some(ordered_status());
+            app.screen_completeness = ScreenCompleteness::complete_list(true);
             cx.invalidate();
         });
         window
@@ -16740,6 +16916,7 @@ mod projects_shown {
                         | Request::ProviderList
                         | Request::AgyAuthStatus
                         | Request::ScreenList
+                        | Request::ScreenInventory
                         | Request::PresenceList
                 )
             })
@@ -17126,13 +17303,14 @@ mod heard_while_listed {
     /// What it gives back pushes more. Its jobs, `migrate` and `seed`, run on terminals it
     /// shows to whoever attaches (on older hosts, only their logs). A `job_asking` event
     /// marks `migrate` as asking before the window hears it.
-    fn host(sock: &std::path::Path, today: bool, first: Vec<ServerPush>, then: Vec<ServerPush>, again: Vec<ServerPush>) -> impl Fn(ServerPush) + use<> {
+    pub(super) fn host(sock: &std::path::Path, today: bool, first: Vec<ServerPush>, then: Vec<ServerPush>, again: Vec<ServerPush>) -> impl Fn(ServerPush) + use<> {
         observed_host(sock, today, first, then, again, None)
     }
 
     #[derive(Debug, PartialEq)]
-    enum Seen {
+    pub(super) enum Seen {
         Hello,
+        HostSyncRetry,
         Profile,
         Hearing,
         Viewing(bool),
@@ -17140,13 +17318,56 @@ mod heard_while_listed {
         Closed,
     }
 
-    fn observed_host(
+    pub(super) fn observed_host(
         sock: &std::path::Path,
         today: bool,
         first: Vec<ServerPush>,
         then: Vec<ServerPush>,
         again: Vec<ServerPush>,
         watch: Option<std::sync::mpsc::Sender<Seen>>,
+    ) -> impl Fn(ServerPush) + use<> {
+        observed_host_with_screens(sock, today, first, then, again, watch, None)
+    }
+
+    type ScreenReadReply = Result<ResponseData, (String, String)>;
+
+    #[derive(Default)]
+    pub(super) struct DialScreens {
+        before_dial: Mutex<Vec<ServerPush>>,
+        inventory: Mutex<olo_armada_proto::ScreenInventory>,
+        reads: std::sync::atomic::AtomicUsize,
+        after_list: Mutex<Option<(ServerPush, olo_armada_proto::ScreenInventory)>>,
+        gate: Mutex<Option<ScreenReadGate>>,
+        presence_gate: Mutex<Option<ScreenReadGate>>,
+        replies: Mutex<BTreeMap<usize, ScreenReadReply>>,
+    }
+
+    impl DialScreens {
+        pub(super) fn set_inventory(&self, inventory: olo_armada_proto::ScreenInventory) {
+            *self.inventory.lock().unwrap() = inventory;
+        }
+    }
+
+    pub(super) fn inventory_host(sock: &std::path::Path, inventory: olo_armada_proto::ScreenInventory) -> (Arc<DialScreens>, impl Fn(ServerPush) + use<>) {
+        let screens = Arc::new(DialScreens { inventory: Mutex::new(inventory), ..Default::default() });
+        let push = observed_host_with_screens(sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        (screens, push)
+    }
+
+    struct ScreenReadGate {
+        number: usize,
+        began: std::sync::mpsc::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+    }
+
+    fn observed_host_with_screens(
+        sock: &std::path::Path,
+        today: bool,
+        first: Vec<ServerPush>,
+        then: Vec<ServerPush>,
+        again: Vec<ServerPush>,
+        watch: Option<std::sync::mpsc::Sender<Seen>>,
+        screens: Option<Arc<DialScreens>>,
     ) -> impl Fn(ServerPush) + use<> {
         let streams: Arc<Mutex<Vec<std::os::unix::net::UnixStream>>> = Arc::default();
         let asking = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -17170,6 +17391,7 @@ mod heard_while_listed {
         .unwrap();
         let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
         let taken_at = sock.with_extension("taken");
+        let pause_hello = sock.with_extension("pause-hello");
         let (served, first) = (push.clone(), Arc::new(Mutex::new(Some(first))));
         // (What it pushes as its board is read, each time: the first, the next.)
         let boards = Arc::new(Mutex::new(vec![again, then]));
@@ -17179,6 +17401,8 @@ mod heard_while_listed {
                 let (streams, push, first, boards, listings, status, asking, taken_at) =
                     (streams.clone(), served.clone(), first.clone(), boards.clone(), listings.clone(), status.clone(), asking.clone(), taken_at.clone());
                 let watch = watch.clone();
+                let pause_hello = pause_hello.clone();
+                let screens = screens.clone();
                 std::thread::spawn(move || {
                     let mut out = stream.try_clone().unwrap();
                     let mut lines = std::io::BufReader::new(stream).lines();
@@ -17189,6 +17413,13 @@ mod heard_while_listed {
                         if line.starts_with("PRESENT ") || line == "SUBSCRIBE_PUSH" {
                             let mut streams = streams.lock().unwrap();
                             if line.starts_with("PRESENT ") {
+                                // The dial fixture supplies its older screen updates as the first
+                                // buffered words. hear_until receives one before the request batch.
+                                if let Some(screens) = &screens {
+                                    for push in std::mem::take(&mut *screens.before_dial.lock().unwrap()) {
+                                        writeln!(out, "{}", serde_json::to_string(&push).unwrap()).unwrap();
+                                    }
+                                }
                                 let present = serde_json::to_string(&ServerPush::Present { conn: 1 }).unwrap();
                                 let _ = out.write_all(format!("{present}\n").as_bytes());
                             }
@@ -17235,7 +17466,17 @@ mod heard_while_listed {
                                 if let Some(watch) = &watch {
                                     let _ = watch.send(Seen::Hello);
                                 }
+                                let by = std::time::Instant::now() + WAIT;
+                                while pause_hello.is_file() && std::time::Instant::now() < by {
+                                    std::thread::sleep(Duration::from_millis(10));
+                                }
                                 ResponseData::Hello { status: status.clone(), profile: Default::default(), trees: listed(), presence: Vec::new(), queued_notifications: Vec::new() }
+                            }
+                            Request::HostSyncRetry => {
+                                if let Some(watch) = &watch {
+                                    let _ = watch.send(Seen::HostSyncRetry);
+                                }
+                                ResponseData::HostPieces(Default::default())
                             }
                             Request::DaemonStatus => ResponseData::DaemonStatus(status.clone()),
                             Request::TreeList => {
@@ -17243,12 +17484,55 @@ mod heard_while_listed {
                                 push(first.lock().unwrap().take().unwrap_or_default());
                                 ResponseData::Trees(listed())
                             }
+                            Request::ScreenInventory if screens.is_some() => {
+                                let screens = screens.as_ref().unwrap();
+                                let rows = screens.inventory.lock().unwrap().clone();
+                                let read = screens.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                let gate = {
+                                    let mut gate = screens.gate.lock().unwrap();
+                                    if gate.as_ref().is_some_and(|gate| gate.number == read) { gate.take() } else { None }
+                                };
+                                if let Some(gate) = gate {
+                                    let _ = gate.began.send(());
+                                    let _ = gate.resume.recv_timeout(WAIT);
+                                }
+                                match screens.replies.lock().unwrap().remove(&read) {
+                                    Some(Ok(data)) => data,
+                                    Some(Err((code, why))) => {
+                                        let reply = RpcReply::err(env.id, code, why);
+                                        if writeln!(out, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                                            return;
+                                        }
+                                        continue;
+                                    }
+                                    None => ResponseData::ScreenInventory(rows),
+                                }
+                            }
+                            Request::PresenceList if screens.is_some() => {
+                                let screens = screens.as_ref().unwrap();
+                                let read = screens.reads.load(std::sync::atomic::Ordering::SeqCst);
+                                let gate = {
+                                    let mut gate = screens.presence_gate.lock().unwrap();
+                                    if gate.as_ref().is_some_and(|gate| gate.number == read) { gate.take() } else { None }
+                                };
+                                if let Some(gate) = gate {
+                                    let _ = gate.began.send(());
+                                    let _ = gate.resume.recv_timeout(WAIT);
+                                }
+                                ResponseData::Ok
+                            }
                             Request::AgentList { .. } => {
                                 let note = if listings.load(std::sync::atomic::Ordering::SeqCst) > 1 { "listed again" } else { "as listed" };
                                 ResponseData::Agents(vec![working("a", note, 2), working("c", note, 2)])
                             }
                             Request::BoardGet { .. } => {
                                 push(boards.lock().unwrap().pop().unwrap_or_default());
+                                if let Some(screens) = &screens
+                                    && let Some((change, rows)) = screens.after_list.lock().unwrap().take()
+                                {
+                                    *screens.inventory.lock().unwrap() = rows;
+                                    push(vec![change]);
+                                }
                                 ResponseData::Board(Vec::new())
                             }
                             Request::JobList { .. } => {
@@ -17274,12 +17558,12 @@ mod heard_while_listed {
         move |p| push(vec![p])
     }
 
-    fn local(id: &str, sock: &std::path::Path) -> HostEntry {
+    pub(super) fn local(id: &str, sock: &std::path::Path) -> HostEntry {
         serde_json::from_value(serde_json::json!({ "id": id, "label": id, "address": "local", "socket_path": sock })).unwrap()
     }
 
     /// A window of person dana's on `hosts`, connecting to the first.
-    fn window_of(hosts: Vec<HostEntry>) -> WindowHandle<ArmadaApp> {
+    pub(super) fn window_of(hosts: Vec<HostEntry>) -> WindowHandle<ArmadaApp> {
         let mut config = ClientConfig { active_host_id: hosts.first().map(|h| h.id.clone()), hosts, ..Default::default() };
         config.user.handle = "dana".into();
         olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx))
@@ -17927,6 +18211,659 @@ mod heard_while_listed {
         window.close();
     }
 
+    fn running_screen_inventory(name: &str) -> olo_armada_proto::ScreenInventory {
+        olo_armada_proto::ScreenInventory {
+            screens: vec![RemoteScreenInfo { screen_id: name.into(), name: name.into(), running: true, width: 1280, height: 800, ..Default::default() }],
+            complete: true,
+            account_complete: true,
+            ..Default::default()
+        }
+    }
+
+    fn await_host(window: &WindowHandle<ArmadaApp>, id: &'static str, foreground: bool) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while !ask(window, move |app, _| matches!(app.connections.states().get(id), Some(host_dialog::HostState::Connected)) && (!foreground || app.connected_host_id.as_deref() == Some(id))) {
+            assert!(std::time::Instant::now() < deadline, "host {id} did not connect");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn await_screen_recheck(window: &WindowHandle<ArmadaApp>, id: &'static str) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while ask(window, move |app, _| app.connections.completed_screen_rechecks(id)) == 0 {
+            assert!(std::time::Instant::now() < deadline, "host {id} did not finish its inventory recheck");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn issue209_dial_buffered_screen_push_preserves_foreground_inventory() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("dial-screen-foreground");
+        let sock = dir.join("a.sock");
+        let screens = Arc::new(DialScreens { inventory: Mutex::new(running_screen_inventory("web")), ..Default::default() });
+        let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        let fixture = screens.clone();
+        ask(&window, move |app, cx| {
+            let web = serde_json::from_value(serde_json::json!({"name":"web", "title":"Carried browser", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+            app.screens_pane.seed_ready_for_test(vec![web]);
+            *fixture.before_dial.lock().unwrap() = vec![ServerPush::ScreensUpdated(Vec::new())];
+            let lost = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::PushEnded(lost), cx);
+        });
+        await_host(&window, "box", true);
+        await_screen_recheck(&window, "box");
+        let (names, carried) = ask(&window, |app, _| (app.running_screen_names_for_hold(), app.screens_for_hold().iter().any(|row| row.screen_id == "web" && row.name == "Carried browser")));
+        assert_eq!(screens.reads.load(std::sync::atomic::Ordering::SeqCst), 3, "only the dial with an overlapping screen push should recheck its inventory");
+        assert_eq!(names, ["web"], "an older buffered screen push superseded the foreground dial inventory");
+        assert!(carried, "the buffered push discarded the carried helper row");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_dial_buffered_screen_push_preserves_parked_inventory() {
+        let _lint = olo_kit::lint::Lint::new();
+        for typed in [false, true] {
+            let dir = crate::test_dir::TestDir::new("dial-screen-parked");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let _a = host(&a, true, Vec::new(), Vec::new(), Vec::new());
+            let old = if typed {
+                ServerPush::ScreenInventoryUpdated(olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() })
+            } else {
+                ServerPush::ScreensUpdated(Vec::new())
+            };
+            let screens = Arc::new(DialScreens { before_dial: Mutex::new(vec![old]), inventory: Mutex::new(running_screen_inventory("web")), ..Default::default() });
+            let _b = observed_host_with_screens(&b, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let window = window_of(vec![local("front", &a), local("back", &b)]);
+            await_host(&window, "front", true);
+            await_host(&window, "back", false);
+            await_screen_recheck(&window, "back");
+            ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+            await_host(&window, "back", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["web"], "an older buffered push superseded the parked dial inventory (typed={typed})");
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_dial_recheck_reads_a_newer_buffered_screen_change() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("dial-screen-newer");
+        let sock = dir.join("a.sock");
+        let newer = running_screen_inventory("review");
+        let screens = Arc::new(DialScreens {
+            before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+            inventory: Mutex::new(running_screen_inventory("web")),
+            after_list: Mutex::new(Some((ServerPush::ScreensUpdated(newer.screens.clone()), newer))),
+            ..Default::default()
+        });
+        let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        await_screen_recheck(&window, "box");
+        assert_eq!(screens.reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review"], "the recheck did not recover the screen change that followed the dial's inventory reply");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_leaving_a_lost_helm_visit_preserves_the_redial_inventory() {
+        carried_account_redial(false);
+    }
+
+    #[test]
+    fn issue209_parked_redial_preserves_helper_only_account_rows() {
+        carried_account_redial(true);
+    }
+
+    fn carried_account_redial(parked: bool) {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("carried-account-redial");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let _other = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+        let run_inventory = |id: &str, complete: bool| {
+            let mut inventory = running_screen_inventory(id);
+            inventory.screens[0].tree_id = Some("t".into());
+            inventory.screens[0].runtime = Some("/fixture/run".into());
+            inventory.complete = complete;
+            inventory.account_complete = complete;
+            inventory.account_unknown = Some(!complete);
+            inventory
+        };
+        let screens = Arc::new(DialScreens { inventory: Mutex::new(run_inventory("qa@r6", true)), ..Default::default() });
+        let _host = observed_host_with_screens(&a, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        let window = window_of(vec![local("box", &a), local("other", &b)]);
+        await_host(&window, "box", true);
+        await_host(&window, "other", false);
+        // The account helper has a row that the daemon has never listed.
+        ask(&window, |app, cx| {
+            let notes = serde_json::from_value(serde_json::json!({"name":"notes", "title":"Carried notes", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+            app.screens_pane.hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus { installed: Some("0.1.0".into()), ..Default::default() }, screens: vec![notes] }, cx);
+            app.screens_listed(cx);
+        });
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["notes", "qa@r6"]);
+        // The replacement helper cannot start on either redial.
+        crate::transport::test_roads::shell_answers(&a, |_| (false, String::new()));
+        if parked {
+            ask(&window, |app, cx| app.connect_host("other", cx));
+            await_host(&window, "other", true);
+        }
+        let (began, started) = std::sync::mpsc::channel();
+        let (resume, resume_read) = std::sync::mpsc::channel();
+        screens.set_inventory(run_inventory("qa@r6", false));
+        *screens.before_dial.lock().unwrap() = vec![ServerPush::ScreensUpdated(Vec::new())];
+        *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 2, began, resume: resume_read });
+        ask(&window, move |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.lost("box", generation, "a test lost its connection", cx);
+            if !parked {
+                assert!(app.conn.is_none() && app.connected_host_id.as_deref() == Some("box"));
+                app.switch_helm(true, cx);
+                assert!(app.helm.active);
+            }
+        });
+        started.recv_timeout(WAIT).expect("the parked redial did not read its inventory");
+        screens.set_inventory(run_inventory("review@r7", false));
+        resume.send(()).unwrap();
+        await_host(&window, "box", false);
+        await_screen_recheck(&window, "box");
+        let revision = ask(&window, |app, _| {
+            let listing = app.connections.listing("box").unwrap();
+            assert_eq!(listing.screens.iter().map(|s| s.screen_id.as_str()).collect::<Vec<_>>(), ["review@r7"]);
+            assert!(!app.connections.screen_recheck_pending("box"));
+            listing.screens_inventory_revision
+        });
+        if !parked {
+            ask(&window, |app, cx| app.connect_host("other", cx));
+            ask(&window, move |app, _| {
+                let listing = app.connections.listing("box").unwrap();
+                assert_eq!(listing.screens.iter().map(|s| s.screen_id.as_str()).collect::<Vec<_>>(), ["review@r7"], "leaving the disconnected Helm visit overwrote the repaired list");
+                assert_eq!(listing.screens_inventory_revision, revision);
+                assert!(!app.connections.screen_recheck_pending("box"));
+            });
+            ask(&window, |app, cx| {
+                app.helm.active = false;
+                app.connect_host("other", cx);
+            });
+        }
+        ask(&window, |app, cx| app.connect_host("box", cx));
+        await_host(&window, "box", true);
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["notes", "review@r7"], "an involuntary redial lost the helper-only running account row (parked={parked})");
+        assert!(ask(&window, |app, _| app.screens_for_hold().iter().any(|s| s.screen_id == "notes" && s.name == "Carried notes")), "the carried account metadata is missing");
+        screens.set_inventory(run_inventory("review@r7", true));
+        ask(&window, |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.lost("box", generation, "a test lost its connection", cx);
+        });
+        await_host(&window, "box", true);
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review@r7"], "the complete redial inventory did not retire the absent carried row");
+        assert!(!ask(&window, |app, _| app.screens_for_hold().iter().any(|s| s.screen_id == "notes")));
+        window.close();
+    }
+
+    #[test]
+    fn issue209_gone_after_loss_supersedes_carried_account() {
+        late_account_event_on_redial(true);
+    }
+
+    #[test]
+    fn issue209_stopped_after_loss_supersedes_carried_account() {
+        late_account_event_on_redial(false);
+    }
+
+    fn late_account_event_on_redial(gone: bool) {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        for (switch_before, helm) in [(false, false), (true, false), (false, true)] {
+            let dir = crate::test_dir::TestDir::new("helper-event-after-loss");
+            let (sock, spare) = (dir.join("d.sock"), dir.join("b.sock"));
+            let _other = host(&spare, true, Vec::new(), Vec::new(), Vec::new());
+            let mut partial = running_screen_inventory("review@r7");
+            partial.screens[0].runtime = Some("/fixture/run".into());
+            partial.screens[0].tree_id = Some("t".into());
+            let (fixture, _host) = inventory_host(&sock, partial.clone());
+            let window = window_of(vec![local("box", &sock), local("other", &spare)]);
+            await_host(&window, "box", true);
+            await_host(&window, "other", false);
+            ask(&window, |app, cx| {
+                let screen = serde_json::from_value(serde_json::json!({"name":"notes", "title":"Carried notes", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+                app.screens_pane
+                    .hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus { installed: Some("0.1.0".into()), ..Default::default() }, screens: vec![screen] }, cx);
+                app.screens_listed(cx);
+            });
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["notes", "review@r7"]);
+            crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+            partial.complete = false;
+            partial.account_complete = false;
+            partial.account_unknown = Some(true);
+            fixture.set_inventory(partial);
+            ask(&window, move |app, cx| {
+                let generation = app.connections.generation("box").unwrap();
+                app.lost("box", generation, "a test lost its connection", cx);
+                assert!(app.conn.is_none() && app.connected_host_id.as_deref() == Some("box"));
+                let event = if gone {
+                    FollowEvent::Gone { name: "notes".into() }
+                } else {
+                    let screen = serde_json::from_value(serde_json::json!({"name":"notes", "title":"Stopped notes", "state":"stopped", "width":1280, "height":800, "scale":1.0})).unwrap();
+                    FollowEvent::Screen { screen: Box::new(screen) }
+                };
+                app.screens_pane.hear_account_for_test(event, cx);
+                app.screens_listed(cx);
+                assert_eq!(app.running_screen_names_for_hold(), ["review@r7"]);
+                if switch_before {
+                    app.connect_host("other", cx);
+                } else if helm {
+                    app.switch_helm(true, cx);
+                    assert!(app.helm.active);
+                }
+            });
+            await_host(&window, "box", !switch_before && !helm);
+            if helm {
+                ask(&window, |app, cx| {
+                    app.connect_host("other", cx);
+                    app.helm.active = false;
+                    app.connect_host("other", cx);
+                });
+            }
+            if switch_before || helm {
+                await_host(&window, "other", true);
+                ask(&window, |app, cx| app.connect_host("box", cx));
+                await_host(&window, "box", true);
+            }
+            assert_eq!(
+                ask(&window, |app, _| app.running_screen_names_for_hold()),
+                ["review@r7"],
+                "the disconnect snapshot overrode newer helper evidence (gone={gone}, switch_before={switch_before}, helm={helm})"
+            );
+            ask(&window, move |app, _| {
+                let rows = app.screens_for_hold();
+                let notes = rows.iter().find(|s| s.screen_id == "notes");
+                if gone {
+                    assert!(notes.is_none());
+                } else {
+                    assert!(notes.is_some_and(|s| !s.running && s.name == "Stopped notes"));
+                }
+            });
+            window.close();
+        }
+    }
+
+    fn account_notes() -> olo_rex_link::screen_wire::HostScreen {
+        serde_json::from_value(serde_json::json!({"name":"notes", "title":"Helper notes", "state":"running", "width":1280, "height":800, "scale":1.0, "last_used":10, "actions":1})).unwrap()
+    }
+
+    #[test]
+    fn issue209_redial_inventory_precedes_helper_event_during_batch() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("redial-inventory-order");
+        let sock = dir.join("d.sock");
+        let (fixture, _host) = inventory_host(&sock, running_screen_inventory("notes"));
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        ask(&window, |app, cx| {
+            app.screens_pane.hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: vec![account_notes()] }, cx);
+            app.screens_listed(cx);
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let (began, started) = std::sync::mpsc::channel();
+        let (resume, resume_read) = std::sync::mpsc::channel();
+        *fixture.presence_gate.lock().unwrap() = Some(ScreenReadGate { number: 2, began, resume: resume_read });
+        ask(&window, |app, cx| app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx));
+        started.recv_timeout(WAIT).expect("redial did not reach PresenceList after its screen read");
+        ask(&window, |app, cx| {
+            app.screens_pane.hear_account_for_test(FollowEvent::Gone { name: "notes".into() }, cx);
+            app.screens_listed(cx);
+        });
+        resume.send(()).unwrap();
+        await_host(&window, "box", true);
+        assert!(ask(&window, |app, _| app.running_screen_names_for_hold()).is_empty(), "the older batch brought back a screen removed while PresenceList waited");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_second_loss_in_helm_preserves_parked_helper_evidence() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("second-helm-loss");
+        let (sock, spare) = (dir.join("d.sock"), dir.join("b.sock"));
+        let _other = host(&spare, true, Vec::new(), Vec::new(), Vec::new());
+        let partial = olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() };
+        let (_fixture, _host) = inventory_host(&sock, partial);
+        let window = window_of(vec![local("box", &sock), local("other", &spare)]);
+        await_host(&window, "box", true);
+        await_host(&window, "other", false);
+        ask(&window, |app, cx| {
+            app.screens_pane.hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: vec![account_notes()] }, cx);
+            app.screens_listed(cx);
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        ask(&window, |app, cx| {
+            app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx);
+            app.switch_helm(true, cx);
+        });
+        await_host(&window, "box", false);
+        ask(&window, |app, cx| {
+            assert!(app.helm.active && app.conn.is_none());
+            app.connections.hear_parked_account_for_test("box", FollowEvent::Gone { name: "notes".into() }, cx);
+            app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx);
+            app.connect_host("other", cx);
+            app.helm.active = false;
+            app.connect_host("other", cx);
+        });
+        await_host(&window, "box", false);
+        ask(&window, |app, cx| app.connect_host("box", cx));
+        await_host(&window, "box", true);
+        assert!(ask(&window, |app, _| app.running_screen_names_for_hold()).is_empty(), "the second loss reinstated the older foreground account row");
+        window.close();
+    }
+
+    fn redial_after_helper_events(
+        initial: olo_rex_link::screen_wire::FollowEvent,
+        inventory: olo_armada_proto::ScreenInventory,
+        late: Vec<olo_rex_link::screen_wire::FollowEvent>,
+        check: impl FnOnce(&WindowHandle<ArmadaApp>),
+    ) {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("account-before-redial");
+        let sock = dir.join("d.sock");
+        let (fixture, _host) = inventory_host(&sock, olo_armada_proto::ScreenInventory { account_complete: true, complete: true, ..Default::default() });
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        ask(&window, move |app, cx| {
+            app.screens_pane.hear_account_for_test(initial, cx);
+            app.screens_listed(cx);
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        fixture.set_inventory(inventory);
+        ask(&window, move |app, cx| {
+            app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx);
+            for event in late {
+                app.screens_pane.hear_account_for_test(event, cx);
+            }
+            app.screens_listed(cx);
+        });
+        await_host(&window, "box", true);
+        check(&window);
+        window.close();
+    }
+
+    #[test]
+    fn issue209_complete_redial_preserves_helper_row_confirmed_by_inventory() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        redial_after_helper_events(
+            FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: Vec::new() },
+            running_screen_inventory("notes"),
+            vec![FollowEvent::Screen { screen: Box::new(account_notes()) }],
+            |window| {
+                assert_eq!(ask(window, |app, _| app.running_screen_names_for_hold()), ["notes"]);
+                assert!(
+                    ask(window, |app, _| app.screens_pane.account_evidence_for_test().1.iter().any(|row| row.title.as_deref() == Some("Helper notes"))),
+                    "the complete inventory confirmed the row but lost its metadata"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn issue209_redial_preserves_newer_helper_status() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        redial_after_helper_events(
+            FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: Vec::new() },
+            olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() },
+            vec![FollowEvent::Status { status: HostScreenStatus { installed: Some("0.2.0".into()), ..Default::default() } }],
+            |window| assert_eq!(ask(window, |app, _| app.screens_pane.account_evidence_for_test().0), Some("0.2.0".into())),
+        );
+    }
+
+    #[test]
+    fn issue209_redial_preserves_newer_helper_activity() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        redial_after_helper_events(
+            FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: vec![account_notes()] },
+            olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() },
+            vec![FollowEvent::LastUsed { name: "notes".into(), last_used: 20, actions: Some(2) }],
+            |window| {
+                assert_eq!(
+                    ask(window, |app, _| {
+                        let row = app.screens_pane.account_evidence_for_test().1.into_iter().find(|row| row.name == "notes").unwrap();
+                        (row.last_used, row.actions)
+                    }),
+                    (Some(20), Some(2))
+                )
+            },
+        );
+    }
+
+    #[test]
+    fn issue209_warm_untyped_inventory_preserves_the_rechecked_rows() {
+        let _lint = olo_kit::lint::Lint::new();
+        for old in [false, true] {
+            let dir = crate::test_dir::TestDir::new("warm-untyped-inventory");
+            let sock = dir.join("d.sock");
+            let other = dir.join("b.sock");
+            let _other = host(&other, true, Vec::new(), Vec::new(), Vec::new());
+            let reply = if old { Err(("invalid_json".into(), "unknown variant `screen_inventory`".into())) } else { Ok(ResponseData::Ok) };
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(running_screen_inventory("web")),
+                replies: Mutex::new(BTreeMap::from([(3, reply.clone()), (4, reply)])),
+                ..Default::default()
+            });
+            let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let window = window_of(vec![local("box", &sock), local("other", &other)]);
+            await_host(&window, "box", true);
+            await_host(&window, "other", false);
+            await_screen_recheck(&window, "box");
+            let before = ask(&window, |app, cx| {
+                assert_eq!(app.running_screen_names_for_hold(), ["web"]);
+                assert!(!app.connections.screen_recheck_pending("box"));
+                let before = (app.screens_inventory_revision, app.screens_helper_revision, app.last_updated);
+                app.refresh_live(cx);
+                before
+            });
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.last_updated) == before.2 {
+                assert!(std::time::Instant::now() < deadline, "the warm refresh did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            ask(&window, move |app, _| {
+                assert_eq!(app.running_screen_names_for_hold(), ["web"], "a warm untyped reply discarded the rechecked screen (old={old})");
+                assert_eq!((app.screens_inventory_revision, app.screens_helper_revision), (before.0, before.1));
+                assert!(app.screen_completeness.inventory_supported && app.screen_completeness.complete);
+                assert!(!app.connections.screen_recheck_pending("box"));
+            });
+
+            // A refresh belongs to its foreground visit. Park that visit while its RPC is held.
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let (done, replied) = std::sync::mpsc::channel();
+            *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 4, began, resume: resume_read });
+            ask(&window, move |app, cx| {
+                app.read_host(
+                    move |from, snap| {
+                        let _ = done.send((from, snap));
+                        Msg::HostSyncRetried
+                    },
+                    cx,
+                );
+            });
+            started.recv_timeout(WAIT).expect("the second warm read did not start");
+            ask(&window, |app, cx| app.connect_host("other", cx));
+            await_host(&window, "other", true);
+            resume.send(()).unwrap();
+            let (from, snap) = replied.recv_timeout(WAIT).expect("the parked visit's read did not answer");
+            assert!(snap.as_ref().is_ok_and(|snap| !snap.screen_completeness.has_listing()));
+            ask(&window, move |app, cx| {
+                app.message(Msg::Refreshed(from, snap), cx);
+                let listing = app.connections.listing("box").unwrap();
+                assert_eq!(listing.screens.iter().map(|s| s.screen_id.as_str()).collect::<Vec<_>>(), ["web"]);
+                assert_eq!(listing.screens_inventory_revision, Some(before.0));
+                app.connect_host("box", cx);
+            });
+            await_host(&window, "box", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["web"]);
+            screens.set_inventory(olo_armada_proto::ScreenInventory { complete: true, account_complete: true, ..Default::default() });
+            let before = ask(&window, |app, cx| {
+                let before = app.screens_inventory_revision;
+                app.refresh_live(cx);
+                before
+            });
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.screens_inventory_revision) == before {
+                assert!(std::time::Instant::now() < deadline, "the verified empty refresh did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(ask(&window, |app, _| app.running_screen_names_for_hold().is_empty()), "a verified empty inventory did not remove the stopped screen");
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_failed_screen_recheck_retries_after_switching_hosts() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (parked, switch) in [(false, true), (true, true), (false, false), (true, false)] {
+            let dir = crate::test_dir::TestDir::new("dial-screen-retry");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let _other = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(olo_armada_proto::ScreenInventory { complete: true, account_complete: true, ..Default::default() }),
+                replies: Mutex::new(BTreeMap::from([(2, Err(("fixture_busy".into(), "cannot list now".into())))])),
+                gate: Mutex::new(Some(ScreenReadGate { number: 2, began, resume: resume_read })),
+                ..Default::default()
+            });
+            let push = observed_host_with_screens(&a, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let entries = if parked { vec![local("other", &b), local("box", &a)] } else { vec![local("box", &a), local("other", &b)] };
+            let window = window_of(entries);
+            await_host(&window, "box", !parked);
+            await_host(&window, "other", parked);
+            started.recv_timeout(WAIT).expect("the post-dial recheck did not start");
+            screens.set_inventory(running_screen_inventory("review"));
+            let (retry_began, retry_started) = std::sync::mpsc::channel();
+            let (retry_resume, retry_read) = std::sync::mpsc::channel();
+            *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 3, began: retry_began, resume: retry_read });
+            resume.send(()).unwrap();
+            await_screen_recheck(&window, "box");
+            if switch {
+                push(ServerPush::PoolUpdated(Default::default()));
+                let selected = if parked { "box" } else { "other" };
+                ask(&window, move |app, cx| app.connect_host(selected, cx));
+                await_host(&window, selected, true);
+            }
+            retry_started.recv_timeout(Duration::from_secs(5)).expect("the failed recheck did not retry across the host switch");
+            retry_resume.send(()).unwrap();
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.connections.completed_screen_rechecks("box")) < 2 {
+                assert!(std::time::Instant::now() < deadline, "the retry did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            ask(&window, |app, cx| app.connect_host("box", cx));
+            await_host(&window, "box", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review"]);
+            assert!(!ask(&window, |app, _| app.connections.screen_recheck_pending("box")), "the successful recheck did not settle the retry");
+            assert!(ask(&window, |app, _| app.call_trouble.is_none()), "the recovered inventory left the recheck error visible");
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_untyped_screen_recheck_preserves_dial_rows() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (old, parked) in [(false, false), (true, false), (false, true), (true, true)] {
+            let dir = crate::test_dir::TestDir::new("dial-untyped-recheck");
+            let sock = dir.join("d.sock");
+            let spare = dir.join("b.sock");
+            let _other = host(&spare, true, Vec::new(), Vec::new(), Vec::new());
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let reply = if old { Err(("invalid_json".into(), "unknown variant `screen_inventory`".into())) } else { Ok(ResponseData::Ok) };
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(running_screen_inventory("web")),
+                replies: Mutex::new(BTreeMap::from([(2, reply)])),
+                gate: Mutex::new(Some(ScreenReadGate { number: 3, began, resume: resume_read })),
+                ..Default::default()
+            });
+            let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens));
+            let entries = if parked { vec![local("other", &spare), local("box", &sock)] } else { vec![local("box", &sock), local("other", &spare)] };
+            let window = window_of(entries);
+            await_host(&window, "box", !parked);
+            await_screen_recheck(&window, "box");
+            if parked {
+                await_host(&window, "other", true);
+                ask(&window, |app, cx| app.connect_host("box", cx));
+                await_host(&window, "box", true);
+            }
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["web"], "an untyped recheck replaced the valid dial rows (old={old})");
+            started.recv_timeout(WAIT).expect("the untyped recheck did not retry");
+            resume.send(()).unwrap();
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.connections.completed_screen_rechecks("box")) < 2 {
+                assert!(std::time::Instant::now() < deadline, "the retry did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!ask(&window, |app, _| app.connections.screen_recheck_pending("box")));
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_live_screen_push_supersedes_the_dial_recheck_across_host_switches() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (parked, switch) in [(false, false), (true, false), (false, true), (true, true)] {
+            let dir = crate::test_dir::TestDir::new("dial-screen-recheck-race");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let _other = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(running_screen_inventory("web")),
+                gate: Mutex::new(Some(ScreenReadGate { number: 2, began, resume: resume_read })),
+                ..Default::default()
+            });
+            let push = observed_host_with_screens(&a, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let entries = if parked { vec![local("other", &b), local("box", &a)] } else { vec![local("box", &a), local("other", &b)] };
+            let window = window_of(entries);
+            await_host(&window, "box", !parked);
+            await_host(&window, "other", parked);
+            started.recv_timeout(WAIT).expect("the post-dial screen recheck did not start");
+            let revision = |app: &ArmadaApp| {
+                if app.connected_host_id.as_deref() == Some("box") { app.screens_inventory_revision } else { app.connections.parked_screen_revision("box").unwrap() }
+            };
+            let before = ask(&window, move |app, _| revision(app));
+            let newer = running_screen_inventory("review");
+            if parked {
+                push(ServerPush::ScreenInventoryUpdated(newer));
+            } else {
+                push(ServerPush::ScreensUpdated(newer.screens));
+            }
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, move |app, _| revision(app)) <= before {
+                assert!(std::time::Instant::now() < deadline, "the live push did not advance the inventory revision");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if switch {
+                let selected = if parked { "box" } else { "other" };
+                ask(&window, move |app, cx| app.connect_host(selected, cx));
+                await_host(&window, selected, true);
+            }
+            resume.send(()).unwrap();
+            await_screen_recheck(&window, "box");
+            ask(&window, |app, cx| app.connect_host("box", cx));
+            await_host(&window, "box", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review"], "the earlier recheck reply replaced a live push (parked={parked}, switch={switch})");
+            assert!(!ask(&window, |app, _| app.connections.screen_recheck_pending("box")), "a newer push left a recheck pending");
+            window.close();
+        }
+    }
+
     /// A job that comes to ask at its terminal is shown asking as its host tells of it: the
     /// window asks for its jobs again at the `job_asking` event. (Before, its row said
     /// "Running" till some other job started or ended, its asking never seen in the Jobs
@@ -18159,6 +19096,76 @@ mod heard_while_listed {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(row(&window, "c").is_some_and(|r| listed(&r)), "a push the host left posted as the window connected was applied over the next host's listing: {:?}", row(&window, "c"));
+        window.close();
+    }
+
+    #[test]
+    fn issue209_saved_host_retries_host_sync_on_the_new_connection() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("saved-host-retries-sync");
+        let sock = dir.join("d.sock");
+        let (seen, events) = std::sync::mpsc::channel();
+        let _host = observed_host(&sock, true, Vec::new(), Vec::new(), Vec::new(), Some(seen));
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, "none\n".into()));
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        ask(&window, |app, cx| {
+            let host = app.connected_host.clone().expect("the saved host is connected");
+            app.message(Msg::HostSaved(host, app.config.user.clone()), cx);
+        });
+        assert!(comes_saying(&window, "a", "listed again", || ()), "the saved host did not reconnect");
+        let until = std::time::Instant::now() + WAIT;
+        while let Ok(seen) = events.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            if seen == Seen::HostSyncRetry {
+                window.close();
+                return;
+            }
+        }
+        window.close();
+        panic!("the new connection never asked for HostSyncRetry");
+    }
+
+    #[test]
+    fn issue209_saved_host_retries_when_it_connects_in_the_background() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("saved-host-background-sync");
+        let a = dir.join("a.sock");
+        let b = dir.join("b.sock");
+        let (seen_a, events_a) = std::sync::mpsc::channel();
+        let (seen_b, events_b) = std::sync::mpsc::channel();
+        let _a = observed_host(&a, true, Vec::new(), Vec::new(), Vec::new(), Some(seen_a));
+        let _b = observed_host(&b, true, Vec::new(), Vec::new(), Vec::new(), Some(seen_b));
+        for sock in [&a, &b] {
+            crate::transport::test_roads::shell_answers(sock, |_| (true, "none\n".into()));
+        }
+        let window = window_of(vec![local("box", &a), local("spare", &b)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        while events_a.try_recv().is_ok() {}
+        let pause = a.with_extension("pause-hello");
+        std::fs::write(&pause, "").unwrap();
+        ask(&window, |app, cx| {
+            let host = app.connected_host.clone().expect("host A is connected");
+            app.message(Msg::HostSaved(host, app.config.user.clone()), cx);
+            app.message(Msg::SelectHost(1), cx);
+        });
+        let by = std::time::Instant::now() + WAIT;
+        while !ask(&window, |app, _| app.connected_host_id.as_deref() == Some("spare")) {
+            assert!(std::time::Instant::now() < by, "host B never reached the foreground");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(pause).unwrap();
+        let retried = || {
+            let by = std::time::Instant::now() + WAIT;
+            std::iter::from_fn(|| events_a.recv_timeout(by.saturating_duration_since(std::time::Instant::now())).ok()).any(|event| event == Seen::HostSyncRetry)
+        };
+        assert!(retried(), "the saved host connected in the background without retrying HostSync");
+        assert_eq!(ask(&window, |app, _| app.connections.states().get("box").cloned()), Some(host_dialog::HostState::Connected));
+        assert!(!events_b.try_iter().any(|event| event == Seen::HostSyncRetry));
+        ask(&window, |app, cx| {
+            let host = app.config.hosts.iter().find(|h| h.id == "box").unwrap().clone();
+            app.message(Msg::HostSaved(host, app.config.user.clone()), cx);
+        });
+        assert!(retried(), "saving a host already connected in the background did not retry HostSync");
         window.close();
     }
 

@@ -154,6 +154,9 @@ other: 另有 {n} 项
 1 screen
 1 个屏幕
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+此主机上有 1 个屏幕正在运行：{}。更新智能体屏幕时，该屏幕会重新加载。窗口会恢复，但屏幕上进行中的工作可能丢失，正在使用它的智能体会被中断。
+
 1 second
 1 秒
 
@@ -7738,6 +7741,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 如果触控板没有反应，说明衣袖碰不到它。按空格键跳过。
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+如果等待，智能体屏幕会在屏幕停止后自动更新。
+
 Ignore
 忽略
 
@@ -8127,6 +8133,9 @@ Installed, but its service isn’t running.
 
 Installing
 正在安装
+
+Installing Olo
+正在安装 Olo
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 安装服务后，风扇会更早启动。默认情况下，“自适应性能”使用“凉爽”，“低延迟”使用“更凉爽”。“省电模式”和设为“自动”的模式使用固件设置。
@@ -15586,6 +15595,9 @@ Screens on this computer
 Screens on {}
 {} 上的屏幕
 
+Screens running on this host: {}. Update Now reloads them.
+此主机上正在运行的屏幕：{}。“立即更新”会重新加载这些屏幕。
+
 Screenshot
 截图
 
@@ -18088,6 +18100,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 主机无法读取上传记录。请重新上传。
 
+The host did not list its Agent Screens.
+主机未列出其智能体屏幕。
+
 The host did not return a live run for elevation.
 主机没有返回可以提升权限的活动运行。
 
@@ -18126,6 +18141,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 主机在更新后会读取一次其历史记录，以便在此列出：已读取 {}%。
+
+The host release changed. Check Agent Screens again.
+主机版本已更改。请重新检查智能体屏幕。
 
 The host said nothing for {} seconds.
 主机已 {} 秒没有响应。
@@ -20059,11 +20077,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 更新智能体屏幕（→ {}）
 
+Update Agent Screens now?
+立即更新智能体屏幕？
+
 Update Interval
 更新间隔
 
 Update Now
 立即更新
+
+Update Now…
+立即更新…
 
 Update Olo host helper
 更新 Olo 主机辅助程序
@@ -20142,6 +20166,9 @@ Update These {}…
 
 Update Token Manager
 更新 Token Manager
+
+Update and Reload
+更新并重新加载
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 更新会向 Rex 软件源查询新版本，如有则自动安装。
@@ -20733,6 +20760,15 @@ Waiting for it…
 
 Waiting for power
 正在等待接通电源
+
+Waiting for running screens to stop: {}.
+正在等待运行中的屏幕停止：{}。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+正在等待运行中的屏幕停止：{}。它们停止后，智能体屏幕将自动更新。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+正在等待运行中的屏幕停止：{}。它们停止后，智能体屏幕将自动更新。“立即更新”会重新加载这些屏幕。
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 正在等待运行中的屏幕停止：{}。停止它们即可在不中断会话的情况下更新。
@@ -23578,6 +23614,9 @@ other: {n} 分钟
 {n} minutes ago
 other: {n} 分钟前
 
+{n} more
+other: 另有 {n} 个
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 other: 还有 {n} 行未显示：不提供复制。
 
@@ -23616,6 +23655,9 @@ other: ~/.ssh 中的 {n} 个其他私钥
 
 {n} other projects need you
 other: 另有 {n} 个项目需要你处理
+
+{n} other screens
+other: 另外 {n} 个屏幕
 
 {n} overdue
 other: {n} 项已逾期
@@ -23694,6 +23736,12 @@ other: {n} 个屏幕
 
 {n} screens are in other projects.
 other: 其他项目中有 {n} 个屏幕。
+
+{n} screens in other projects
+other: 其他项目中的 {n} 个屏幕
+
+{n} screens reloaded.
+other: 已重新加载 {n} 个屏幕。
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlay 接收器上正在显示 {n} 个屏幕。点击暂停或停止。
@@ -24880,6 +24928,9 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {} said:
 {} 返回：
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+此主机上有 {} 个屏幕正在运行：{}。更新智能体屏幕时，每个屏幕都会重新加载。窗口会恢复，但屏幕上进行中的工作可能丢失，正在使用它们的智能体会被中断。
+
 {} selected
 已选择 {}
 
@@ -25014,6 +25065,9 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 
 {} until about {}
 {}将持续到约 {}
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} 已将此主机上的智能体屏幕更新到 {}。此项目中已重新加载的运行中屏幕：{}。
 
 {} updated this pin at {}.
 {} 已于 {} 更新此置顶项。
@@ -28461,6 +28515,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 智能体屏幕的版本比 {} 新。请保留已安装的版本。
+
+Agent Screens is waiting for running screens to stop.
+智能体屏幕正在等待运行中的屏幕停止。
 
 this release
 此版本
@@ -33346,6 +33403,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 此主机无法运行安装程序。
 
+This host cannot update Agent Screens through Armada.
+此主机无法通过 Armada 更新智能体屏幕。
+
 Trust local project files
 信任本地项目文件
 
@@ -33664,6 +33724,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 只有用户本人可以管理共享条目或登录。
 
+Only a person can update Agent Screens while screens run.
+有屏幕正在运行时，只有人才能更新智能体屏幕。
+
 Operator Identity
 操作员身份
 
@@ -33759,6 +33822,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 此主机上的智能体屏幕通过它运行。
+
+Agent Screens updated to {}.
+智能体屏幕已更新到 {}。
+
+Agent Screens updates by itself when the screens have stopped.
+屏幕停止后，智能体屏幕将自动更新。
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+屏幕停止后，智能体屏幕将自动更新。您也可以在智能体屏幕页面立即更新。
 
 Always matches this Olo.
 始终与本机的 Olo 版本一致。
@@ -35035,6 +35107,9 @@ Filter History…
 Agent Screens isn’t installed.
 未安装“智能体屏幕”。
 
+Agent Screens needs the matching host helper.
+智能体屏幕需要匹配的主机助手。
+
 Couldn’t move to an agent screen
 无法移到智能体屏幕
 
@@ -35073,6 +35148,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 智能体屏幕无法确定该窗口属于哪个应用。
+
+Agent Screens has no update to confirm.
+没有需要确认的智能体屏幕更新。
+
+Agent Screens is already updating.
+智能体屏幕已在更新。
 
 {} refused the move and gave no reason.
 {} 拒绝了移动请求，未说明原因。

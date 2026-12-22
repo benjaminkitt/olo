@@ -157,6 +157,9 @@ Impossibile leggere /etc/hosts: {}
 1 screen
 1 schermo
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+Su questo host è attivo 1 schermo: {}. Si ricaricherà quando Schermi agente verrà aggiornato. Le finestre torneranno, ma il lavoro in corso sullo schermo può andare perso e l’agente che lo usa verrà interrotto.
+
 1 second
 1 secondo
 
@@ -7784,6 +7787,9 @@ Se il numero corrisponde, conferma qui e sul telefono.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Se il touchpad non rileva nulla, la manica non lo tocca. Premi Spazio per saltare questo passaggio.
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+Se aspetti, Schermi agente si aggiornerà da solo quando gli schermi si fermeranno.
+
 Ignore
 Ignora
 
@@ -8177,6 +8183,9 @@ Installato, ma il suo servizio non è in esecuzione.
 
 Installing
 Installazione
+
+Installing Olo
+Installazione di Olo
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installando il servizio le ventole si attivano prima. Per impostazione predefinita Prestazioni adattive usa Fresco e Bassa latenza usa Più fresco. Risparmio batteria e le modalità impostate su Automatico usano le impostazioni del firmware.
@@ -15651,6 +15660,9 @@ Schermi su questo computer
 Screens on {}
 Schermi su {}
 
+Screens running on this host: {}. Update Now reloads them.
+Schermi attivi su questo host: {}. Aggiorna adesso li ricarica.
+
 Screenshot
 Istantanea dello schermo
 
@@ -18162,6 +18174,9 @@ L’host non ha potuto completare il caricamento. {}
 The host couldn’t read an upload record. Start the upload again.
 L’host non ha potuto leggere una voce del caricamento. Avvia di nuovo il caricamento.
 
+The host did not list its Agent Screens.
+L’host non ha elencato i suoi Schermi agente.
+
 The host did not return a live run for elevation.
 L’host non ha restituito un’esecuzione attiva a cui concedere i privilegi.
 
@@ -18200,6 +18215,9 @@ L’host l’ha eseguito di nuovo, ma non ha detto con quale job.
 
 The host reads its history once after an update, to list it here: {}% read.
 L’host legge la sua cronologia una volta dopo un aggiornamento, per elencarla qui: {}% letto.
+
+The host release changed. Check Agent Screens again.
+La versione dell’host è cambiata. Controlla di nuovo Schermi agente.
 
 The host said nothing for {} seconds.
 L’host non ha risposto per {} secondi.
@@ -20146,11 +20164,17 @@ Aggiorna Schermi agente ({} → {})
 Update Agent Screens (→ {})
 Aggiorna Schermi agente (→ {})
 
+Update Agent Screens now?
+Aggiornare Schermi agente adesso?
+
 Update Interval
 Intervallo di aggiornamento
 
 Update Now
 Aggiorna ora
+
+Update Now…
+Aggiorna adesso…
 
 Update Olo host helper
 Aggiorna helper host di Olo
@@ -20229,6 +20253,9 @@ Aggiorna questi {}…
 
 Update Token Manager
 Aggiorna Token Manager
+
+Update and Reload
+Aggiorna e ricarica
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Aggiorna controlla se c’è una versione più recente nel repository di Rex e la installa.
@@ -20820,6 +20847,15 @@ In attesa…
 
 Waiting for power
 In attesa della corrente
+
+Waiting for running screens to stop: {}.
+In attesa che si fermino gli schermi attivi: {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+In attesa che si fermino gli schermi attivi: {}. Schermi agente si aggiornerà da solo quando si fermeranno.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+In attesa che si fermino gli schermi attivi: {}. Schermi agente si aggiornerà da solo quando si fermeranno. Aggiorna adesso li ricarica.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 In attesa della chiusura degli schermi attivi: {}. Arrestali per aggiornare senza interrompere le sessioni attive.
@@ -23760,6 +23796,9 @@ other: {n} minuti
 one: {n} minuto fa
 other: {n} minuti fa
 
+{n} more
+other: altri {n}
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: {n} riga in più non è mostrata: non viene offerto da copiare.
 other: {n} righe in più non sono mostrate: non viene offerto da copiare.
@@ -23811,6 +23850,10 @@ other: {n} altre chiavi private in ~/.ssh
 {n} other projects need you
 one: {n} altro progetto ha bisogno di te
 other: {n} altri progetti hanno bisogno di te
+
+{n} other screens
+one: {n} altro schermo
+other: {n} altri schermi
 
 {n} overdue
 one: {n} scaduta
@@ -23915,6 +23958,14 @@ other: {n} schermi
 {n} screens are in other projects.
 one: {n} schermo è in un altro progetto.
 other: {n} schermi sono in altri progetti.
+
+{n} screens in other projects
+one: {n} schermo in un altro progetto
+other: {n} schermi in altri progetti
+
+{n} screens reloaded.
+one: {n} schermo ricaricato.
+other: {n} schermi ricaricati.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: {n} schermo visibile su AirPlay. Fai clic per sospendere o interrompere.
@@ -25126,6 +25177,9 @@ ancora {}
 {} said:
 {} ha risposto:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+Su questo host sono attivi {} schermi: {}. Si ricaricheranno tutti quando Schermi agente verrà aggiornato. Le finestre torneranno, ma il lavoro in corso può andare perso e gli agenti che usano gli schermi verranno interrotti.
+
 {} selected
 Selezione: {}
 
@@ -25261,6 +25315,9 @@ Rimasto nel cestino: {}.
 
 {} until about {}
 {} fino alle {} circa
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} ha aggiornato gli Schermi agente su questo host a {}. Schermi attivi ricaricati in questo progetto: {}.
 
 {} updated this pin at {}.
 {} ha aggiornato questo pin alle {}.
@@ -28738,6 +28795,9 @@ Dopo l’aggiornamento a {} mancano gli Schermi agente. Scegli “Configura sche
 
 Agent Screens is newer than {}. Keep the installed release.
 La versione di Schermi agente è più recente di {}. Mantieni la versione installata.
+
+Agent Screens is waiting for running screens to stop.
+Schermi agente attende che si fermino gli schermi attivi.
 
 this release
 questa versione
@@ -33652,6 +33712,9 @@ La modifica si applica subito agli account esistenti su questo host. Le letture 
 This host cannot run the installer.
 Questo host non può eseguire il programma di installazione.
 
+This host cannot update Agent Screens through Armada.
+Su questo host Armada non può aggiornare Schermi agente.
+
 Trust local project files
 Considera attendibili i file locali del progetto
 
@@ -33971,6 +34034,9 @@ Qui puoi modificare solo le skill importate.
 Only a person can manage shared entries or sign in.
 Solo una persona può gestire le voci condivise o accedere.
 
+Only a person can update Agent Screens while screens run.
+Solo una persona può aggiornare Schermi agente mentre gli schermi sono attivi.
+
 Operator Identity
 Identità operatore
 
@@ -34066,6 +34132,15 @@ Conversazione registrata
 
 Agent Screens on this host run through it.
 Gli schermi degli agenti su questo host lo usano.
+
+Agent Screens updated to {}.
+Schermi agente aggiornato a {}.
+
+Agent Screens updates by itself when the screens have stopped.
+Schermi agente si aggiorna da solo quando gli schermi si fermano.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+Schermi agente si aggiorna da solo quando gli schermi si fermano. Puoi aggiornarlo subito dalla pagina Schermi agente.
 
 Always matches this Olo.
 Corrisponde sempre alla versione locale di Olo.
@@ -35348,6 +35423,9 @@ Filtra cronologia…
 Agent Screens isn’t installed.
 L’app Schermi agente non è installata.
 
+Agent Screens needs the matching host helper.
+Schermi agente richiede il programma di supporto corrispondente sull’host.
+
 Couldn’t move to an agent screen
 Impossibile spostare su uno schermo agente
 
@@ -35386,6 +35464,12 @@ Questa app
 
 Agent Screens couldn’t tell which app that window belongs to.
 Schermi agente non ha potuto determinare a quale app appartiene la finestra.
+
+Agent Screens has no update to confirm.
+Non c’è alcun aggiornamento di Schermi agente da confermare.
+
+Agent Screens is already updating.
+Schermi agente si sta già aggiornando.
 
 {} refused the move and gave no reason.
 {} ha rifiutato lo spostamento senza indicarne il motivo.

@@ -1741,6 +1741,7 @@ fn action_words(p: &serde_json::Value, handle: String) -> Option<ActivityWording
         "scrollback" => W::SetScrollback { lines: u32::try_from(p["lines"].as_u64()?).ok()? },
         "changed" if p["from_manifest"] == true => W::AppliedManifest { name: name()? },
         "made_lead" => W::MadeLead { handle, fork: p["from_fork"].as_bool()? },
+        "updated_agent_screens" => W::HostScreensReloaded { release: p["release"].as_str()?.to_owned(), names: serde_json::from_value(p["names"].clone()).ok()? },
         "resumed" => W::Resumed { handle },
         "stopped" => W::Stopped { handle },
         "removed" => W::Removed { handle },
@@ -1902,7 +1903,7 @@ fn host_words(p: &serde_json::Value, kind: &str, target: &str) -> Option<Activit
             W::HostUpdated { target, skills, screens, from }
         }
         "needs_helper" => W::HostNeedsHelper { target },
-        "held" => W::HostHeld { target, screens: serde_json::from_value(p["screens"].clone()).ok()? },
+        "held" => W::HostHeld { target, screens: Vec::new() },
         "failed" => W::HostFailed { target, reason: p["reason"].as_str()?.into() },
         _ => return None,
     })
@@ -2132,7 +2133,11 @@ fn event_item(ev: &ArmadaEvent, now: &Now, words: bool) -> Option<ActivityItem> 
                             }
                     });
                     let state = if still_open { ActivityState::Open } else { ActivityState::Answered };
-                    Some(ActivityItem { wording, target: ActivityTarget::HostUpdate, state, ..base(ev, ActivityKind::WantsYou) })
+                    let mut item = ActivityItem { wording, target: ActivityTarget::HostUpdate, state, ..base(ev, ActivityKind::WantsYou) };
+                    if kind == "held" {
+                        item.line = format!("Agent Screens will update to {target_rel} when the running screens stop.");
+                    }
+                    Some(item)
                 }
                 _ => None,
             }

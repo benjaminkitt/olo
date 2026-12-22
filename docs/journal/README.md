@@ -56,6 +56,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Armada: Scrollback on This Host](2026-12-21/032846-armada-scrollback-on-this-host.png)
 
+### Update Agent Screens while screens run
+
+*00:51* — Armada lists which screens will reload before it updates Agent Screens. It shows other projects’ screens by count and lets you wait for the automatic update.
+
+![Update Agent Screens while screens run](2026-12-21/005126-update-agent-screens-while-screens-run.png)
+
 ### Armada: Providers says why a sign-in mode change didn’t start
 
 *00:44* — Switching Antigravity to Account Pool did nothing on agy 1.6.1, and Providers said nothing. The daemon now asks agy for its version. When a confirmed change fails before it starts, Providers keeps the cause and the time under the table, the row reads “Mode unchanged”, and the tab counts it until the next preview (issue #211).

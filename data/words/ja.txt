@@ -154,6 +154,9 @@ SSH鍵 1個
 1 screen
 1 画面
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+このホストでは 1 つの画面が稼働中です: {}。エージェント画面を更新すると、その画面は再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、使用中のエージェントの作業は中断されます。
+
 1 second
 1秒
 
@@ -7738,6 +7741,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 タッチパッドに何も表示されなければ、袖は触れていません。スペースキーでこの手順をスキップできます。
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+待つと、画面が停止した時点でエージェント画面が自動で更新されます。
+
 Ignore
 無視
 
@@ -8127,6 +8133,9 @@ Installed, but its service isn’t running.
 
 Installing
 インストール中
+
+Installing Olo
+Olo をインストール中
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 サービスをインストールすると、ファンが早めに作動します。既定では「負荷に応じて性能を調整」は「冷却」、「低遅延」は「より低温」を使用します。「バッテリー節約」と「自動」に設定したモードではファームウェアの設定を使用します。
@@ -15586,6 +15595,9 @@ Screens on this computer
 Screens on {}
 {} の画面
 
+Screens running on this host: {}. Update Now reloads them.
+このホストで稼働中の画面: {}。「今すぐ更新」を選ぶと再読み込みされます。
+
 Screenshot
 スクリーンショット
 
@@ -18088,6 +18100,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 ホストでアップロードの項目を読み取れませんでした。アップロードをやり直してください。
 
+The host did not list its Agent Screens.
+ホストからエージェント画面の一覧を取得できませんでした。
+
 The host did not return a live run for elevation.
 ホストから、権限を付与できる実行中のエージェントが返されませんでした。
 
@@ -18126,6 +18141,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 ホストは更新後に一度だけ履歴を読み込み、ここに一覧表示します: {}% 読み込み済み。
+
+The host release changed. Check Agent Screens again.
+ホストのリリースが変わりました。エージェント画面をもう一度確認してください。
 
 The host said nothing for {} seconds.
 ホストから {} 秒間応答がありません。
@@ -20059,11 +20077,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 エージェント画面を更新（→ {}）
 
+Update Agent Screens now?
+今すぐエージェント画面を更新しますか？
+
 Update Interval
 更新間隔
 
 Update Now
 今すぐ更新
+
+Update Now…
+今すぐ更新…
 
 Update Olo host helper
 Olo ホストヘルパーを更新
@@ -20142,6 +20166,9 @@ Update These {}…
 
 Update Token Manager
 Token Manager を更新
+
+Update and Reload
+更新して再読み込み
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 「アップデート」を実行すると、Rexのリポジトリで新しいバージョンを確認し、あればインストールします。
@@ -20733,6 +20760,15 @@ Waiting for it…
 
 Waiting for power
 電源接続待ち
+
+Waiting for running screens to stop: {}.
+次の稼働中の画面が停止するのを待っています: {}。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+次の稼働中の画面が停止するのを待っています: {}。停止後、エージェント画面は自動で更新されます。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+次の稼働中の画面が停止するのを待っています: {}。停止後、エージェント画面は自動で更新されます。「今すぐ更新」を選ぶと再読み込みされます。
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 実行中の画面の停止を待っています: {}。セッションを中断せずに更新するには停止してください。
@@ -23578,6 +23614,9 @@ other: {n}分
 {n} minutes ago
 other: {n}分前
 
+{n} more
+other: ほか {n} 個
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 other: あと {n} 行は表示されていません。コピーはできません。
 
@@ -23616,6 +23655,9 @@ other: ~/.ssh 内のほかの秘密鍵 {n} 個
 
 {n} other projects need you
 other: 他の {n} 件のプロジェクトが対応を待っています
+
+{n} other screens
+other: ほかの画面 {n} 個
 
 {n} overdue
 other: 期限超過 {n} 件
@@ -23694,6 +23736,12 @@ other: {n} 画面
 
 {n} screens are in other projects.
 other: ほかのプロジェクトに {n} 個の画面があります。
+
+{n} screens in other projects
+other: 別のプロジェクトの画面 {n} 個
+
+{n} screens reloaded.
+other: {n} 個の画面を再読み込みしました。
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlayに{n}画面を表示中です。クリックで一時停止または停止。
@@ -24880,6 +24928,9 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {} said:
 {}の応答：
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+このホストでは {} 個の画面が稼働中です: {}。エージェント画面を更新すると、それぞれ再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、画面を使用中のエージェントの作業は中断されます。
+
 {} selected
 {} を選択中
 
@@ -25014,6 +25065,9 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 
 {} until about {}
 {}は{}ごろまで
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} がこのホストのエージェント画面を {} に更新しました。このプロジェクトで再読み込みされた稼働中の画面: {}。
 
 {} updated this pin at {}.
 {} がこのピンを {} に更新しました。
@@ -28461,6 +28515,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 エージェント画面は {} より新しいバージョンです。インストール済みのバージョンをそのままお使いください。
+
+Agent Screens is waiting for running screens to stop.
+エージェント画面は稼働中の画面が停止するのを待っています。
 
 this release
 このバージョン
@@ -33346,6 +33403,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 このホストではインストーラを実行できません。
 
+This host cannot update Agent Screens through Armada.
+このホストのエージェント画面は Armada から更新できません。
+
 Trust local project files
 ローカルのプロジェクトファイルを信頼
 
@@ -33664,6 +33724,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 共有項目の管理とサインインは人のみが行えます。
 
+Only a person can update Agent Screens while screens run.
+画面の稼働中にエージェント画面を更新できるのは人だけです。
+
 Operator Identity
 オペレーター情報
 
@@ -33759,6 +33822,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 このホストのエージェント画面が使用します。
+
+Agent Screens updated to {}.
+エージェント画面を {} に更新しました。
+
+Agent Screens updates by itself when the screens have stopped.
+画面が停止すると、エージェント画面は自動で更新されます。
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+画面が停止すると、エージェント画面は自動で更新されます。エージェント画面ページで今すぐ更新することもできます。
 
 Always matches this Olo.
 常にこの Olo と同じバージョンです。
@@ -35035,6 +35107,9 @@ Filter History…
 Agent Screens isn’t installed.
 エージェント画面がインストールされていません。
 
+Agent Screens needs the matching host helper.
+エージェント画面には対応するホストヘルパーが必要です。
+
 Couldn’t move to an agent screen
 エージェント画面に移動できませんでした
 
@@ -35073,6 +35148,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 エージェント画面では、そのウィンドウがどのアプリのものか判別できませんでした。
+
+Agent Screens has no update to confirm.
+確認が必要なエージェント画面の更新はありません。
+
+Agent Screens is already updating.
+エージェント画面は更新中です。
 
 {} refused the move and gave no reason.
 {}が理由を示さずに移動を拒否しました。

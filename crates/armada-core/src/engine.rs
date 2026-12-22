@@ -11,8 +11,8 @@ use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::{
-    AgentManifest, AgentState, AgentView, ArmadaEvent, CallerContext, CliKind, DaemonStatus, DeliveryStatus, ENV_AGENT, ENV_SESSION, ENV_SOCK, ENV_TREE, EventKind, InboxItem,
-    MessageEnvelope, PROTOCOL_VERSION, PoolStatus, ProviderConfigInfo, Request, ResponseData, RpcEnvelope, RpcReply, ScreenFillDestination, SendReceipt, ServerPush, SessionLineage, TargetSelector,
+    AgentManifest, AgentState, AgentView, ArmadaEvent, CallerContext, CliKind, DaemonStatus, DeliveryStatus, ENV_AGENT, ENV_SESSION, ENV_SOCK, ENV_TREE, EventKind, InboxItem, MessageEnvelope,
+    PROTOCOL_VERSION, PoolStatus, ProviderConfigInfo, Request, ResponseData, RpcEnvelope, RpcReply, ScreenFillDestination, ScreenInventory, SendReceipt, ServerPush, SessionLineage, TargetSelector,
     VaultItemDetail, VaultSecretValue, VaultSnapshot, VerbResult, WaitState, new_id, now_ms,
 };
 use olo_armada_pty::session::AnswerClaim;
@@ -360,6 +360,189 @@ pub type OpenTurns = HashMap<String, crate::harness::OpenTurn>;
 /// Terminal id to agent id, run and the pending Return on that terminal.
 pub type CodexSubmissions = HashMap<String, (String, u64, deliver::CodexSubmission)>;
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ScreenSource {
+    Account,
+    Run { path: PathBuf, spawn: u64 },
+}
+
+impl ScreenSource {
+    fn run(ep: &crate::endpoints::Endpoint) -> Self {
+        Self::Run { path: ep.run.clone(), spawn: ep.spawn }
+    }
+}
+
+#[derive(Clone)]
+struct ScreenSourceRead {
+    rows: Option<Vec<olo_armada_proto::RemoteScreenInfo>>,
+    shares_account_state: bool,
+}
+
+#[derive(Clone, Default)]
+struct ScreenSourceInventory {
+    ticket: u64,
+    rows: Vec<olo_armada_proto::RemoteScreenInfo>,
+    available: bool,
+    verified: bool,
+    shares_account_state: bool,
+}
+
+#[derive(Default)]
+struct ScreenSummaryRows {
+    rows_ticket: u64,
+    rows: Vec<olo_armada_proto::RemoteScreenInfo>,
+    shares_account_state: bool,
+}
+
+impl ScreenSourceInventory {
+    fn accept(&mut self, ticket: u64, result: ScreenSourceRead) {
+        if ticket < self.ticket {
+            return;
+        }
+        self.ticket = ticket;
+        self.shares_account_state = result.shares_account_state;
+        self.available = result.rows.is_some();
+        if let Some(rows) = result.rows {
+            self.rows = rows;
+            self.verified = true;
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ScreenInventorySnapshot {
+    pub view: ScreenInventory,
+    pub fresh_rows: Vec<olo_armada_proto::RemoteScreenInfo>,
+    pub fresh: bool,
+}
+
+#[derive(Default)]
+struct ScreenPublication {
+    started: u64,
+    accepted: u64,
+    published: u64,
+    sources: BTreeMap<ScreenSource, ScreenSourceInventory>,
+    summary_runs: BTreeMap<ScreenSource, ScreenSummaryRows>,
+    summary_runs_ticket: u64,
+    latest: ScreenInventorySnapshot,
+    last_partial_published: Option<ScreenInventory>,
+    retry_pending: bool,
+    retry_epoch: u64,
+    retry_running: bool,
+    retry_stopped: bool,
+}
+
+struct ScreenPublications {
+    order: Mutex<ScreenPublication>,
+    wake: olo_sync::Condvar,
+}
+
+struct MissingScreenToolWatch {
+    paths: Vec<PathBuf>,
+    identities: Vec<Option<(u64, u64)>>,
+    watch: olo_watch::Watch,
+}
+
+impl MissingScreenToolWatch {
+    fn identities(paths: &[PathBuf]) -> Option<Vec<Option<(u64, u64)>>> {
+        use std::os::unix::fs::MetadataExt as _;
+        paths
+            .iter()
+            .map(|path| match std::fs::symlink_metadata(path) {
+                Ok(metadata) if !metadata.file_type().is_symlink() => Some(Some((metadata.dev(), metadata.ino()))),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn covers_missing_chain(&self, paths: &[PathBuf]) -> bool {
+        self.paths == paths && Self::identities(paths).as_deref() == Some(self.identities.as_slice()) && self.paths.iter().all(|path| self.watch.covers(path))
+    }
+}
+
+impl ScreenPublication {
+    // Supervisor lists are fresh even when only a summary requested them. Keep their
+    // latest rows for summaries, leaving the authoritative inventory and account alone.
+    fn remember_summary_runs(&mut self, ticket: u64, read: &BTreeMap<ScreenSource, ScreenSourceRead>) {
+        if ticket >= self.summary_runs_ticket {
+            self.summary_runs_ticket = ticket;
+            self.summary_runs.retain(|source, _| read.contains_key(source));
+            for source in read.keys().filter(|source| matches!(source, ScreenSource::Run { .. })) {
+                self.summary_runs.entry(source.clone()).or_default();
+            }
+        }
+        // The latest membership decides which runs still exist. Among those runs,
+        // an unavailable read cannot displace a verified list.
+        for (source, result) in read {
+            if let (Some(kept), Some(rows)) = (self.summary_runs.get_mut(source), &result.rows)
+                && ticket >= kept.rows_ticket
+            {
+                kept.rows_ticket = ticket;
+                kept.rows.clone_from(rows);
+                kept.shares_account_state = result.shares_account_state;
+            }
+        }
+    }
+
+    fn accept(&mut self, ticket: u64, read: BTreeMap<ScreenSource, ScreenSourceRead>, fresh: bool) {
+        self.remember_summary_runs(ticket, &read);
+        if ticket < self.accepted {
+            return;
+        }
+        self.accepted = ticket;
+        self.sources.retain(|source, _| read.contains_key(source));
+        for (source, result) in read {
+            self.sources.entry(source).or_default().accept(ticket, result);
+        }
+        let account_complete = self.sources.get(&ScreenSource::Account).is_some_and(|source| source.available);
+        let complete = account_complete && self.sources.values().all(|source| source.available);
+        let screens = self.merge(false, true);
+        let fresh_rows = if complete && fresh { screens.clone() } else { self.merge(true, fresh) };
+        let unavailable_runs = self
+            .sources
+            .iter()
+            .filter_map(|(key, source)| match key {
+                ScreenSource::Run { path, .. } if !source.available => path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        let unknown_runs = self
+            .sources
+            .iter()
+            .filter_map(|(key, source)| match key {
+                ScreenSource::Run { path, .. } if !source.available && !source.verified => path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        let account_unknown = self.sources.get(&ScreenSource::Account).is_none_or(|source| !source.verified);
+        self.latest = ScreenInventorySnapshot {
+            view: ScreenInventory { screens, complete, account_complete, unavailable_runs: Some(unavailable_runs), unknown_runs: Some(unknown_runs), account_unknown: Some(account_unknown) },
+            fresh_rows,
+            fresh,
+        };
+    }
+
+    fn merge(&self, fresh_only: bool, include_account: bool) -> Vec<olo_armada_proto::RemoteScreenInfo> {
+        let mut out = Vec::new();
+        for (_, source) in self.sources.iter().filter(|(key, s)| (include_account || **key != ScreenSource::Account) && (!fresh_only || s.available)) {
+            for screen in &source.rows {
+                if source.shares_account_state {
+                    // A personal run's running screen replaces the account's stopped row.
+                    if !screen.running {
+                        continue;
+                    }
+                    if let Some((base, _)) = screen.screen_id.split_once('@') {
+                        out.retain(|existing: &olo_armada_proto::RemoteScreenInfo| !(existing.assigned_agent.is_none() && !existing.running && existing.screen_id == base));
+                    }
+                }
+                out.push(screen.clone());
+            }
+        }
+        out
+    }
+}
+
 /// Live runtime engine behind `olo-armadad`.
 pub struct ArmadaEngine {
     pub db: Arc<Db>,
@@ -377,6 +560,14 @@ pub struct ArmadaEngine {
     /// person: one record a burst ([`Self::job_typing`]).
     job_bursts: Mutex<HashMap<(String, String), TypingBurst>>,
     pub screens: Arc<ScreenManager>,
+    screen_publication: Arc<ScreenPublications>,
+    missing_screen_tool_watch: Mutex<Option<MissingScreenToolWatch>>,
+    #[cfg(test)]
+    screen_watch_override: Mutex<Option<Option<olo_watch::Watch>>>,
+    #[cfg(test)]
+    screen_watch_after_ticket_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    screen_watch_before_registration: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     screen_fill_previews: Mutex<Vec<ScreenFillPreview>>,
     pub agy_auth: Arc<AgyAuthManager>,
     pub(crate) vault: vault_backend::Vault,
@@ -1323,7 +1514,7 @@ impl Drop for ArmadaEngine {
     /// (The watch may be asleep with nothing to watch: woken, it finds the engine gone
     /// and ends.)
     fn drop(&mut self) {
-        self.host_sync.shutdown();
+        self.stop_host_sync();
         self.ptys.wake_watchers();
     }
 }
@@ -1344,7 +1535,8 @@ impl ArmadaEngine {
     ) -> Result<Arc<Self>, crate::db::DbError> {
         let agents = crate::screens::agents_root(&state_dir, handed_root);
         let runtime = crate::screens::runtime_dir(&state_dir);
-        Self::open_with(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, pool)
+        let screen_prefix = crate::screens::desktop_prefix(&home_dir);
+        Self::open_with_prefix(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, pool, screen_prefix)
     }
 
     /// [`Self::open`], its screens and agents' sockets in runtime folder `runtime` (a test's
@@ -1353,11 +1545,12 @@ impl ArmadaEngine {
         let agents = runtime.join("olo-armada");
         // (In the test's own home: never the account's `~/tmp`, nor its pool.)
         let temp = crate::temp::AccountTemp::find(&home_dir, &state_dir, None);
-        Self::open_with(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, crate::pool::PoolAt::Nowhere)
+        let screen_prefix = crate::screens::default_desktop_prefix(&home_dir);
+        Self::open_with_prefix(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, crate::pool::PoolAt::Nowhere, screen_prefix)
     }
 
-    /// The account's screens in runtime folder `runtime`, its agents' sockets and runtime
-    /// folders in `agents` ([`crate::screens::agents_root`]).
+    /// Tests with their own named pool and runtime folders also use the private home prefix.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn open_with(
         state_dir: PathBuf,
@@ -1369,6 +1562,24 @@ impl ArmadaEngine {
         temp: crate::temp::AccountTemp,
         pool: crate::pool::PoolAt,
     ) -> Result<Arc<Self>, crate::db::DbError> {
+        let screen_prefix = crate::screens::default_desktop_prefix(&home_dir);
+        Self::open_with_prefix(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, pool, screen_prefix)
+    }
+
+    /// The account's screens in runtime folder `runtime`, its agents' sockets and runtime
+    /// folders in `agents` ([`crate::screens::agents_root`]).
+    #[allow(clippy::too_many_arguments)]
+    fn open_with_prefix(
+        state_dir: PathBuf,
+        socket_path: PathBuf,
+        home_dir: PathBuf,
+        user_name: String,
+        runtime: PathBuf,
+        agents: PathBuf,
+        temp: crate::temp::AccountTemp,
+        pool: crate::pool::PoolAt,
+        screen_prefix: PathBuf,
+    ) -> Result<Arc<Self>, crate::db::DbError> {
         std::fs::create_dir_all(&state_dir)?;
         let skills_written = crate::account_own_daemon(&home_dir, &state_dir);
         let db = Arc::new(Db::open(state_dir.join("armada.db"))?);
@@ -1377,7 +1588,7 @@ impl ArmadaEngine {
         // (Before any terminal is started or taken up from the build before.)
         ptys.set_scrollback(scrollback::kept(&db) as usize);
         let jobs = Arc::new(JobRunner::new(db.clone(), state_dir.clone(), push_subs.clone(), ptys.clone()));
-        let screens = Arc::new(ScreenManager::new(db.clone(), &home_dir, runtime));
+        let screens = Arc::new(ScreenManager::with_prefix(db.clone(), screen_prefix, runtime));
         let agy_auth = Arc::new(AgyAuthManager::new(state_dir.clone(), home_dir.clone()));
         let (vault, vault_wake) = vault_backend::Vault::open(&state_dir, &home_dir, db.vault_was_moved()?)?;
         let endpoints = crate::endpoints::Endpoints::new(&agents, &state_dir);
@@ -1391,6 +1602,14 @@ impl ArmadaEngine {
             ptys,
             jobs,
             screens,
+            screen_publication: Arc::new(ScreenPublications { order: Mutex::new(ScreenPublication::default()), wake: olo_sync::Condvar::new() }),
+            missing_screen_tool_watch: Mutex::new(None),
+            #[cfg(test)]
+            screen_watch_override: Mutex::new(None),
+            #[cfg(test)]
+            screen_watch_after_ticket_check: Mutex::new(None),
+            #[cfg(test)]
+            screen_watch_before_registration: Mutex::new(None),
             screen_fill_previews: Mutex::new(Vec::new()),
             agy_auth,
             vault,
@@ -2111,6 +2330,12 @@ impl ArmadaEngine {
         // skip shutdown.)
         let _ = writer.get_ref().shutdown(std::net::Shutdown::Both);
         self.unsubscribe_push(id);
+    }
+
+    /// Enqueue a push while a caller orders its state changes. Evict the returned
+    /// presence channels after releasing the caller's state lock.
+    pub(crate) fn enqueue_push(&self, push: &ServerPush) -> Vec<u64> {
+        send_push_subs(&self.push_subs, push, |_| true)
     }
 
     pub(crate) fn broadcast(&self, push: ServerPush) {
@@ -4187,6 +4412,7 @@ impl ArmadaEngine {
                 | Request::NotificationsDrain { .. }
                 | Request::PoolStatus
                 | Request::ScreenList
+                | Request::ScreenInventory
                 | Request::AgyAuthStatus
                 | Request::AgyLoginPoll { .. }
                 | Request::ProviderList
@@ -5443,6 +5669,14 @@ impl ArmadaEngine {
                     Ok(ResponseData::HostPieces(self.host_sync.snapshot().unwrap_or_default()))
                 }
             }
+            Request::HostScreensUpdate { expected_release_version } => {
+                if self.resolve_caller_agent(caller)?.is_some() {
+                    return Err(("forbidden".into(), "Only a person can update Agent Screens while screens run.".into()));
+                }
+                let engine = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).upgrade().ok_or_else(|| ("host_update_unavailable".into(), "The host is stopping.".into()))?;
+                let actor = self.actor_of(caller, None);
+                Ok(ResponseData::HostPieces(self.host_sync.update_running_screens(&engine, &expected_release_version, actor)?))
+            }
 
             Request::WhoAmI { .. } => {
                 let found = self.resolve_caller_agent(caller)?;
@@ -6410,6 +6644,7 @@ impl ArmadaEngine {
             // limit: `screen_request`.)
             req @ (Request::ScreenPasteSecret { .. }
             | Request::ScreenList
+            | Request::ScreenInventory
             | Request::ScreenCreate { .. }
             | Request::ScreenAssign { .. }
             | Request::ScreenVaultList { .. }
@@ -7745,18 +7980,17 @@ impl ArmadaEngine {
     }
 
     fn stop_screen(&self, ep: Option<&crate::endpoints::Endpoint>, name: &str, screen_id: &str) -> Result<ResponseData, (String, String)> {
-        let info = if let Some(ep) = ep {
+        let account_info = if let Some(ep) = ep {
             let run = self.agent_screens_run(ep)?;
             self.screens.stop_for(&run.as_ctx(), name).map_err(|e| ("screen_error".into(), e))?;
-            self.all_screens().into_iter().find(|s| s.screen_id == screen_id).unwrap_or_else(|| olo_armada_proto::RemoteScreenInfo {
-                screen_id: screen_id.to_owned(),
-                ..Default::default()
-            })
+            None
         } else {
-            self.screens.stop(name).map_err(|e| ("screen_error".into(), e))?
+            Some(self.screens.stop(name).map_err(|e| ("screen_error".into(), e))?)
         };
-        self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
-        self.host_sync.notify_screen_stopped();
+        let listed = self.publish_screens();
+        let info = account_info.unwrap_or_else(|| {
+            listed.fresh_rows.into_iter().find(|s| s.screen_id == screen_id).unwrap_or_else(|| olo_armada_proto::RemoteScreenInfo { screen_id: screen_id.to_owned(), ..Default::default() })
+        });
         Ok(ResponseData::Screen(info))
     }
 
@@ -7793,7 +8027,8 @@ impl ArmadaEngine {
             }
 
             // --- Remote Host Agent Screens Viewing & Management ---
-            Request::ScreenList => Ok(ResponseData::Screens(self.all_screens())),
+            Request::ScreenList => Ok(ResponseData::Screens(self.screens_for_request())),
+            Request::ScreenInventory => Ok(ResponseData::ScreenInventory(self.inventory_for_request())),
 
             Request::ScreenCreate { name, width, height, assign_agent, initial_command } => {
                 let info = match assign_agent {
@@ -7820,7 +8055,7 @@ impl ArmadaEngine {
                             .ok_or_else(|| ("screen_error".to_owned(), format!("the screen `{made}` was started and isn’t listed")))?
                     }
                 };
-                self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
+                self.publish_screens();
                 Ok(ResponseData::Screen(info))
             }
 
@@ -7831,7 +8066,7 @@ impl ArmadaEngine {
                     return Err(("screen_error".into(), "A screen is its agent’s from when it starts: start a screen for the agent instead.".into()));
                 }
                 let info = self.screens.assign(&screen_id, None).map_err(|e| ("screen_error".into(), e))?;
-                self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
+                self.publish_screens();
                 Ok(ResponseData::Screen(info))
             }
 
@@ -9820,7 +10055,24 @@ impl ArmadaEngine {
 
     /// Stop any background host-piece catch-up worker cleanly (on shutdown or `SIGURG`).
     pub fn stop_host_sync(&self) {
+        {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.retry_stopped = true;
+            self.screen_publication.wake.notify_all();
+        }
         self.host_sync.shutdown();
+    }
+
+    /// The old daemon is still serving after an unsuccessful exec.
+    pub fn resume_host_sync_after_handoff(self: &Arc<Self>) {
+        {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.retry_stopped = false;
+            order.retry_epoch += 1;
+            self.screen_publication.wake.notify_all();
+        }
+        self.host_sync.resume_after_handoff(self);
+        self.spawn_screen_inventory_retry();
     }
 
     /// Build the [`crate::screens::AgentRunScreens`] context for a running agent endpoint once.
@@ -9845,36 +10097,128 @@ impl ArmadaEngine {
     /// person's terminal runs it, under that terminal as running; every other screen in the
     /// account's folder once, stopped, as no one's.
     pub(crate) fn all_screens(&self) -> Vec<olo_armada_proto::RemoteScreenInfo> {
-        let mut out: Vec<_> = self
-            .screens
-            .list()
-            .into_iter()
-            .map(|mut s| {
-                s.assigned_agent = None;
-                s
-            })
-            .collect();
+        let ticket = self.begin_screen_inventory();
+        let mut read = self.read_screen_inventory(false);
+        let mut sources = {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.remember_summary_runs(ticket, &read);
+            let mut sources: BTreeMap<_, _> = order
+                .summary_runs
+                .iter()
+                .map(|(source, kept)| (source.clone(), ScreenSourceInventory { rows: kept.rows.clone(), shares_account_state: kept.shares_account_state, ..Default::default() }))
+                .collect();
+            if let Some(account) = order.sources.get(&ScreenSource::Account) {
+                sources.insert(ScreenSource::Account, account.clone());
+            }
+            if ticket < order.accepted {
+                read.remove(&ScreenSource::Account);
+            }
+            sources
+        };
+        // Cached account rows serve this summary without changing the authoritative list.
+        if let Some(account) = read.remove(&ScreenSource::Account) {
+            sources.entry(ScreenSource::Account).or_default().accept(ticket, account);
+        }
+        ScreenPublication { sources, ..Default::default() }.merge(false, true)
+    }
+
+    fn begin_screen_inventory(&self) -> u64 {
+        let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        order.started += 1;
+        order.started
+    }
+
+    /// A decision about whether the last screen stopped needs a fresh, complete inventory.
+    pub(crate) fn all_screens_checked(&self) -> Option<Vec<olo_armada_proto::RemoteScreenInfo>> {
+        let inventory = self.current_screen_inventory();
+        (inventory.fresh && inventory.view.complete).then_some(inventory.view.screens)
+    }
+
+    pub(crate) fn current_screen_inventory(&self) -> ScreenInventorySnapshot {
+        let inventory = self.screen_inventory(true, false, true);
+        if inventory.fresh {
+            return inventory;
+        }
+        // A confirmation or stop check needs a reading that actually asked the host.
+        let retried = self.screen_inventory(true, false, true);
+        if !retried.fresh {
+            self.request_screen_inventory_retry();
+        }
+        retried
+    }
+
+    /// Use the newest accepted reading, even if a request was completed after the watch.
+    pub(crate) fn verified_running_screens(&self) -> Option<Vec<String>> {
+        let ticket = {
+            let order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            if order.latest.fresh && order.latest.view.complete {
+                return Some(order.latest.view.screens.iter().filter(|s| s.running).map(|s| s.screen_id.clone()).collect());
+            }
+            order.accepted
+        };
+        self.host_sync.screens_unavailable(ticket);
+        self.request_screen_inventory_retry();
+        None
+    }
+
+    fn request_screen_inventory_retry(&self) {
+        {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.retry_pending = true;
+            order.retry_epoch += 1;
+            self.screen_publication.wake.notify_all();
+        }
+        self.spawn_screen_inventory_retry();
+    }
+
+    fn screens_for_request(&self) -> Vec<olo_armada_proto::RemoteScreenInfo> {
+        self.inventory_for_request().screens
+    }
+
+    fn inventory_for_request(&self) -> ScreenInventory {
+        let retry = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner()).retry_pending;
+        self.screen_inventory(true, retry, true).view
+    }
+
+    fn screen_inventory(&self, fresh: bool, publish: bool, retry_on_failure: bool) -> ScreenInventorySnapshot {
+        let ticket = self.begin_screen_inventory();
+        let read = self.read_screen_inventory(fresh);
+        self.accept_screen_read(ticket, read, fresh, publish, retry_on_failure)
+    }
+
+    fn read_screen_inventory(&self, fresh: bool) -> BTreeMap<ScreenSource, ScreenSourceRead> {
+        let mut read = BTreeMap::new();
+        let account = self.screens.list_checked(fresh).map(|mut rows| {
+            for screen in &mut rows {
+                screen.assigned_agent = None;
+            }
+            rows
+        });
+        read.insert(ScreenSource::Account, ScreenSourceRead { rows: account, shares_account_state: false });
         let account_state = self.account_screens_state();
         for ep in self.endpoints.all() {
+            // Older runs without a supervisor have no per-run screen source.
             let Ok(run) = self.agent_screens_run(&ep) else { continue };
-            let shares_account_state = self.is_personal_run(&ep) || run.screens_state == account_state;
-            for mut s in self.screens.list_for(&run.as_ctx()) {
-                if shares_account_state {
-                    // Never list the account's stopped screens under a terminal or an
-                    // agent; a screen running in that run replaces its stopped entry in
-                    // the account list so it is listed once.
-                    if !s.running {
-                        continue;
-                    }
-                    if let Some((base, _)) = s.screen_id.split_once('@') {
-                        out.retain(|existing| !(existing.assigned_agent.is_none() && !existing.running && existing.screen_id == base));
-                    }
-                }
-                s.tree_id = Some(ep.tree_id.clone());
-                out.push(s);
+            if ep.is_closed() {
+                continue;
             }
+            let shares_account_state = self.is_personal_run(&ep) || run.screens_state == account_state;
+            let rows = self.screens.list_for_checked(&run.as_ctx()).map(|mut rows| {
+                for screen in &mut rows {
+                    screen.tree_id = Some(ep.tree_id.clone());
+                }
+                rows
+            });
+            read.insert(ScreenSource::run(&ep), ScreenSourceRead { rows, shares_account_state });
         }
-        out
+        // A run may retire or start while another source is being read.
+        let active = self.endpoints.all().into_iter().filter(|ep| ep.supervisor.is_some() && !ep.is_closed()).collect::<Vec<_>>();
+        let current = active.iter().map(|ep| ScreenSource::run(ep)).collect::<std::collections::BTreeSet<_>>();
+        read.retain(|source, _| *source == ScreenSource::Account || current.contains(source));
+        for ep in active {
+            read.entry(ScreenSource::run(&ep)).or_insert_with(|| ScreenSourceRead { rows: None, shares_account_state: self.is_personal_run(&ep) || self.run_screens_state(&ep) == account_state });
+        }
+        read
     }
 
     fn list_agent_screens(&self, agents: &mut [AgentView]) {
@@ -9913,11 +10257,246 @@ impl ArmadaEngine {
         }
     }
 
-    /// An agent's screens changed (one started or ended in its run): the people told.
+    /// A runtime watch saw a screen start or stop. Publish a fresh account listing.
     pub fn screens_changed(&self) {
         self.screens.invalidate_listings();
-        self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
-        self.host_sync.notify_screen_stopped();
+        self.publish_screens();
+    }
+
+    fn publish_screens(&self) -> ScreenInventorySnapshot {
+        let ticket = self.begin_screen_inventory();
+        let read = self.read_screen_inventory(true);
+        self.publish_screen_read(ticket, read)
+    }
+
+    fn publish_screen_read(&self, ticket: u64, read: BTreeMap<ScreenSource, ScreenSourceRead>) -> ScreenInventorySnapshot {
+        self.accept_screen_read(ticket, read, true, true, true)
+    }
+
+    fn accept_screen_read(&self, ticket: u64, read: BTreeMap<ScreenSource, ScreenSourceRead>, fresh: bool, publish: bool, retry_on_failure: bool) -> ScreenInventorySnapshot {
+        let missing_account = read.get(&ScreenSource::Account).is_some_and(|source| source.rows.is_none());
+        let work_pending = self.host_sync.screen_work_pending();
+        let (snapshot, notice, schedule, watch_missing, accepted) = {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.accept(ticket, read, fresh);
+            let snapshot = order.latest.clone();
+            let notice = if publish && order.accepted > order.published {
+                order.published = order.accepted;
+                let push = if snapshot.view.complete {
+                    order.last_partial_published = None;
+                    Some(ServerPush::ScreensUpdated(snapshot.view.screens.clone()))
+                } else if order.last_partial_published.as_ref() != Some(&snapshot.view) {
+                    order.last_partial_published = Some(snapshot.view.clone());
+                    Some(ServerPush::ScreenInventoryUpdated(snapshot.view.clone()))
+                } else {
+                    None
+                };
+                // Only the subscriber enqueue takes place under the publication lock.
+                Some((order.published, push.map_or_else(Vec::new, |push| send_push_subs(&self.push_subs, &push, |_| true))))
+            } else {
+                None
+            };
+            let accepted = ticket == order.accepted;
+            // A missing screen tool cannot answer any of the supervised runs either.
+            // Leave these readings incomplete and park only after a watch covers the path.
+            let watch_missing = (accepted && missing_account && !work_pending && !snapshot.view.screens.iter().any(|screen| screen.running) && self.screens.tool_absent()).then_some(order.retry_epoch);
+            if watch_missing.is_some() {
+                // Until registration parks this ticket, a newer request must still publish
+                // the recovered inventory, even if this is the first missing-tool read.
+                order.retry_pending = true;
+            } else if accepted {
+                if publish && snapshot.fresh && snapshot.view.complete {
+                    if order.retry_pending {
+                        order.retry_pending = false;
+                        self.screen_publication.wake.notify_all();
+                    }
+                } else if retry_on_failure && (!snapshot.view.complete || fresh && !snapshot.fresh) {
+                    order.retry_pending = true;
+                    order.retry_epoch += 1;
+                    self.screen_publication.wake.notify_all();
+                }
+            }
+            let schedule = accepted && watch_missing.is_none() && order.retry_pending && !order.retry_running && !order.retry_stopped;
+            (snapshot, notice, schedule, watch_missing, accepted)
+        };
+        if let Some((published, evicted)) = notice {
+            self.evict_present(&evicted);
+            self.host_sync.screens_changed(self, published, &snapshot);
+        }
+        if let Some(epoch) = watch_missing {
+            #[cfg(test)]
+            if let Some(before_registration) = self.screen_watch_before_registration.lock().unwrap().take() {
+                before_registration();
+            }
+            self.watch_missing_screen_tool(ticket, epoch, retry_on_failure);
+        } else {
+            let mut schedule = schedule;
+            if accepted && !self.screens.tool_absent() {
+                let mut watch = self.missing_screen_tool_watch.lock().unwrap_or_else(|e| e.into_inner());
+                let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+                if watch.is_some() && !self.screens.tool_absent() && order.accepted == ticket {
+                    watch.take();
+                    if !publish {
+                        // This read returns to one caller. Retiring the watch must still
+                        // arrange a fresh publication for the subscribers it followed.
+                        order.retry_pending = true;
+                        order.retry_epoch += 1;
+                        self.screen_publication.wake.notify_all();
+                    }
+                    schedule = order.retry_pending && !order.retry_running && !order.retry_stopped;
+                }
+            }
+            if schedule {
+                self.spawn_screen_inventory_retry();
+            }
+        }
+        snapshot
+    }
+
+    fn register_screen_tool_watch(&self, paths: Vec<PathBuf>, changed: impl Fn(&[PathBuf]) + Send + Sync + 'static) -> Option<olo_watch::Watch> {
+        #[cfg(test)]
+        if let Some(watch) = self.screen_watch_override.lock().unwrap().take() {
+            return watch;
+        }
+        olo_watch::watch(paths, changed)
+    }
+
+    fn missing_screen_tool_paths(&self) -> Vec<PathBuf> {
+        let program = self.screens.prefix().join("bin/olo-screen");
+        program.ancestors().take_while(|path| *path != self.home_dir.as_path() && !path.as_os_str().is_empty()).map(std::path::Path::to_owned).collect()
+    }
+
+    fn watch_missing_screen_tool(&self, ticket: u64, epoch: u64, retry_on_failure: bool) {
+        let mut watch = self.missing_screen_tool_watch.lock().unwrap_or_else(|e| e.into_inner());
+        if self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner()).accepted != ticket {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(after_check) = self.screen_watch_after_ticket_check.lock().unwrap().take() {
+            after_check();
+        }
+        let paths = self.missing_screen_tool_paths();
+        // A symbolic link's target does not establish coverage of a swap of the link
+        // or the appearance of a dangling target. A directory swap can also strand a
+        // watch, so remember the identity of every component below home.
+        let identities = MissingScreenToolWatch::identities(&paths);
+        let previous = if watch.as_ref().is_some_and(|watch| !watch.covers_missing_chain(&paths)) { watch.take() } else { None };
+        if watch.is_none()
+            && self.screens.tool_absent()
+            && let Some(identities) = identities
+        {
+            let weak = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            *watch = self
+                .register_screen_tool_watch(paths.clone(), move |_| {
+                    if let Some(engine) = weak.upgrade() {
+                        let changed = {
+                            let mut watch = engine.missing_screen_tool_watch.lock().unwrap_or_else(|e| e.into_inner());
+                            // The watched directories contain other files too. Only an
+                            // installation path change or lost coverage needs recovery.
+                            if watch.as_ref().is_some_and(|watch| !engine.screens.tool_absent() || !watch.covers_missing_chain(&engine.missing_screen_tool_paths())) {
+                                watch.take();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if changed {
+                            engine.screens.invalidate_caches();
+                            engine.request_screen_inventory_retry();
+                        }
+                    }
+                })
+                .map(|watch| MissingScreenToolWatch { paths, identities, watch });
+        }
+        let work_pending = self.host_sync.screen_work_pending();
+        // Hold the watch lock while deciding to park so its callback cannot remove the
+        // subscription before the pending flag is cleared. The callback releases it before
+        // asking the retry worker to run.
+        let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        if order.accepted != ticket {
+            // A newer non-publishing read may have found the tool and be waiting on
+            // this lock. Give it the parked subscription and its duty to publish.
+            if let Some(previous) = previous {
+                *watch = Some(previous);
+            }
+            return;
+        }
+        let armed = self.screens.tool_absent() && watch.as_ref().is_some_and(|watch| watch.covers_missing_chain(&self.missing_screen_tool_paths()));
+        if !armed || work_pending {
+            watch.take();
+        }
+        if armed && !work_pending && order.retry_epoch == epoch {
+            if order.retry_pending {
+                order.retry_pending = false;
+                self.screen_publication.wake.notify_all();
+            }
+        } else if !order.retry_pending || retry_on_failure {
+            order.retry_pending = true;
+            order.retry_epoch += 1;
+            self.screen_publication.wake.notify_all();
+        }
+        let schedule = order.retry_pending && !order.retry_running && !order.retry_stopped;
+        drop(order);
+        drop(watch);
+        if schedule {
+            self.spawn_screen_inventory_retry();
+        }
+    }
+
+    /// Retry a failed watch or update check without timers while the host is healthy.
+    fn spawn_screen_inventory_retry(&self) {
+        self.spawn_screen_inventory_retry_with(|publication, weak| {
+            std::thread::Builder::new()
+                .name("armada-screen-list-retry".into())
+                .spawn(move || {
+                    let delays = [100, 500, 2000, 5000];
+                    let mut step = 0;
+                    let mut order = publication.order.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut epoch = order.retry_epoch;
+                    loop {
+                        if order.retry_stopped || !order.retry_pending {
+                            order.retry_running = false;
+                            return;
+                        }
+                        if order.retry_epoch != epoch {
+                            epoch = order.retry_epoch;
+                            step = 0;
+                        }
+                        let delay = Duration::from_millis(delays[step]);
+                        order =
+                            publication.wake.wait_timeout_while(order, delay, |order| !order.retry_stopped && order.retry_pending && order.retry_epoch == epoch).unwrap_or_else(|e| e.into_inner()).0;
+                        if order.retry_stopped || !order.retry_pending || order.retry_epoch != epoch {
+                            continue;
+                        }
+                        // Only hold the engine during a read. The engine can drop and wake us while we wait.
+                        drop(order);
+                        let Some(engine) = weak.upgrade() else {
+                            publication.order.lock().unwrap_or_else(|e| e.into_inner()).retry_running = false;
+                            return;
+                        };
+                        engine.screen_inventory(true, true, false);
+                        drop(engine);
+                        order = publication.order.lock().unwrap_or_else(|e| e.into_inner());
+                        step = (step + 1).min(delays.len() - 1);
+                    }
+                })
+                .map(|_| ())
+        });
+    }
+
+    fn spawn_screen_inventory_retry_with(&self, spawn: impl FnOnce(Arc<ScreenPublications>, Weak<Self>) -> std::io::Result<()>) {
+        let weak = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        if order.retry_stopped || !order.retry_pending || order.retry_running {
+            return;
+        }
+        order.retry_running = true;
+        // A concurrent failure cannot miss a failed spawn while trying to schedule its read.
+        if let Err(error) = spawn(Arc::clone(&self.screen_publication), weak) {
+            order.retry_running = false;
+            drop(order);
+            tracing::warn!(%error, "could not start Agent Screens inventory retry");
+        }
     }
 
     /// Runs whose sockets' folder something befell (`runs`, as the watch saw it, or taken up
@@ -14320,9 +14899,1146 @@ exec cat
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        assert_eq!(eng.screens.prefix(), dir.join("home/.local/share/olo/desktop"));
         // (Every agent and terminal is in a project: tests add theirs to `t`.)
         project(&eng, "t");
         (eng, dir)
+    }
+
+    #[test]
+    fn issue209_screen_change_push_reads_the_account_listing_fresh() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (engine, _dir) = test_engine();
+        let bin = engine.screens.prefix().join("bin");
+        assert!(bin.starts_with(&engine.home_dir));
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+if [ -f "$XDG_RUNTIME_DIR/olo-screens/web.json" ]; then
+    printf '[{"name":"web","state":"running"}]\n'
+else
+    printf '[{"name":"web","state":"stopped"}]\n'
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let records = engine.screens.runtime().join("olo-screens");
+        std::fs::create_dir_all(&records).unwrap();
+        let record = records.join("web.json");
+        std::fs::write(&record, "").unwrap();
+        assert!(engine.all_screens()[0].running);
+
+        let pushes = engine.subscribe_push();
+        std::fs::remove_file(record).unwrap();
+        engine.screens_changed();
+        let ServerPush::ScreensUpdated(screens) = pushes.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("expected the changed screen inventory") };
+        assert!(!screens[0].running, "the broadcast reused the pre-stop listing");
+    }
+
+    #[test]
+    fn issue209_delayed_screen_listing_cannot_overwrite_a_newer_push() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (engine, _dir) = test_engine();
+        engine.db.upsert_screen(&olo_armada_proto::RemoteScreenInfo { screen_id: "qa".into(), name: "qa".into(), created_at: 1, ..Default::default() }).unwrap();
+        let bin = engine.screens.prefix().join("bin");
+        assert!(bin.starts_with(&engine.home_dir));
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+set -eu
+cd "$XDG_RUNTIME_DIR"
+if mkdir first-list 2>/dev/null; then
+    touch first-list/ready
+    while [ ! -f first-list/go ]; do sleep 0.02; done
+    printf '[{"name":"web","state":"running"}]\n'
+else
+    printf '[{"name":"web","state":"running"},{"name":"qa","state":"running"}]\n'
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let pushes = engine.subscribe_push();
+        let first = engine.screens.runtime().join("first-list");
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| engine.screens_changed());
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !first.join("ready").exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let ready = first.join("ready").exists();
+            if ready {
+                engine.screens_changed();
+                engine.screens.invalidate_caches();
+            }
+            std::fs::write(first.join("go"), "").unwrap();
+            old.join().unwrap();
+            assert!(ready);
+        });
+        let lists = pushes
+            .try_iter()
+            .filter_map(|push| match push {
+                ServerPush::ScreensUpdated(screens) => Some(screens),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(lists.last().is_some_and(|screens| screens.iter().any(|screen| screen.screen_id == "qa")), "{lists:?}");
+        assert!(engine.db.list_screens().unwrap().iter().any(|screen| screen.screen_id == "qa"), "the obsolete inventory deleted the saved screen");
+        assert!(engine.all_screens().iter().any(|screen| screen.screen_id == "qa"), "the obsolete inventory filled the invalidated cache");
+    }
+
+    #[test]
+    fn issue209_unavailable_screen_source_preserves_the_inventory() {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::sync::atomic::{AtomicU8, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        let bin = engine.screens.prefix().join("bin");
+        assert!(bin.starts_with(&engine.home_dir));
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+# OLO_SCREENS_STATE
+case "$(cat "$XDG_RUNTIME_DIR/list-mode")" in
+    fail) exit 1;;
+    malformed) printf 'not JSON\n';;
+    empty) printf '[]\n';;
+    stopped) printf '[{"name":"web","state":"stopped"}]\n';;
+    *) printf '[{"name":"web","state":"running"}]\n';;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let account = engine.screens.runtime().join("list-mode");
+        std::fs::write(&account, "running").unwrap();
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "screen-fixture", true).unwrap();
+        let fd = endpoint.take_supervised().unwrap();
+        let stream = std::os::unix::net::UnixStream::from(fd.try_clone().unwrap());
+        drop(fd);
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let run_mode = AtomicU8::new(0);
+        let pushes = engine.subscribe_push();
+        let last_push = || {
+            pushes
+                .try_iter()
+                .filter_map(|push| match push {
+                    ServerPush::ScreensUpdated(screens) => Some(screens),
+                    ServerPush::ScreenInventoryUpdated(inventory) => Some(inventory.screens),
+                    _ => None,
+                })
+                .last()
+        };
+        let has_both =
+            |screens: &[olo_armada_proto::RemoteScreenInfo]| screens.iter().any(|s| s.screen_id == "web" && s.running) && screens.iter().any(|s| s.screen_id.starts_with("qa@") && s.running);
+        let results = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n != 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = match run_mode.load(AtomicOrdering::SeqCst) {
+                        1 => (1, ""),
+                        2 => (0, "not JSON"),
+                        3 => (0, "[]"),
+                        _ => (0, r#"[{"name":"qa","state":"running"}]"#),
+                    };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                }
+            });
+            engine.screens_changed();
+            assert!(last_push().is_some_and(|screens| has_both(&screens)));
+            let mut results = Vec::new();
+            for (account_mode, agent_mode) in [("fail", 0), ("malformed", 0), ("running", 1), ("running", 2)] {
+                std::fs::write(&account, account_mode).unwrap();
+                run_mode.store(agent_mode, AtomicOrdering::SeqCst);
+                engine.screens_changed();
+                let push_kept = last_push().is_some_and(|screens| has_both(&screens));
+                let list_kept = has_both(&engine.all_screens());
+                results.push((account_mode, agent_mode, push_kept, list_kept));
+                // A list request retries the failed push even without another watch event.
+                std::fs::write(&account, "running").unwrap();
+                run_mode.store(0, AtomicOrdering::SeqCst);
+                assert!(has_both(&engine.screens_for_request()));
+                assert!(last_push().is_some_and(|screens| has_both(&screens)));
+            }
+            // A previously verified but unavailable run keeps its own rows, while the
+            // healthy account source can still report a stop.
+            run_mode.store(2, AtomicOrdering::SeqCst);
+            std::fs::write(&account, "stopped").unwrap();
+            engine.screens_changed();
+            let partial = engine.inventory_for_request();
+            assert!(!partial.complete && partial.account_complete);
+            assert_eq!(partial.account_unknown, Some(false));
+            assert!(partial.unknown_runs.as_ref().is_some_and(Vec::is_empty));
+            assert!(partial.screens.iter().any(|s| s.screen_id == "web" && !s.running));
+            assert!(partial.screens.iter().any(|s| s.screen_id.starts_with("qa@") && s.running));
+            // Real empty answers from both sources clear the inventory.
+            std::fs::write(&account, "empty").unwrap();
+            run_mode.store(3, AtomicOrdering::SeqCst);
+            engine.screens_changed();
+            assert!(last_push().is_some_and(|screens| screens.is_empty()));
+            // A removed endpoint must cease to be an unavailable source.
+            run_mode.store(2, AtomicOrdering::SeqCst);
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            drop(endpoint);
+            peer.join().unwrap();
+            engine.screens_changed();
+            assert!(last_push().is_some_and(|screens| screens.is_empty()));
+            results
+        });
+        assert!(results.iter().all(|(_, _, push_kept, list_kept)| *push_kept && *list_kept), "{results:?}");
+    }
+
+    #[test]
+    fn issue209_cold_and_broken_run_lists_do_not_hide_healthy_sources() {
+        use std::io::{BufRead as _, Write as _};
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let healthy = engine.endpoints.open(&engine, "t", "lead", "healthy-fixture", true).unwrap();
+        let bad = engine.endpoints.open(&engine, "t", "builder", "bad-fixture", true).unwrap();
+        let peer = |endpoint: &crate::endpoints::Endpoint| {
+            let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream
+        };
+        let healthy_stream = peer(&healthy);
+        let bad_stream = peer(&bad);
+        let changes = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            let serving = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&healthy_stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let rows = if changes.load(AtomicOrdering::SeqCst) { r#"[{"name":"review","state":"running"}]"# } else { r#"[{"name":"qa","state":"running"}]"# };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code: 0, stdout: rows.into(), stderr: String::new() };
+                    writeln!(&healthy_stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                }
+            });
+            let broken = scope.spawn(|| {
+                let mut line = String::new();
+                std::io::BufReader::new(&bad_stream).read_line(&mut line).unwrap();
+                writeln!(&bad_stream, "not a supervisor reply").unwrap();
+            });
+            let initial = engine.inventory_for_request();
+            broken.join().unwrap();
+            changes.store(true, AtomicOrdering::SeqCst);
+            std::fs::write(kept.join("web.state"), "stopped").unwrap();
+            engine.screens_changed();
+            let changed = engine.inventory_for_request();
+            engine.endpoints.retire_run("t", "builder", bad.spawn);
+            engine.screens_changed();
+            let retired = engine.inventory_for_request();
+            engine.endpoints.retire_run("t", "lead", healthy.spawn);
+            serving.join().unwrap();
+            (initial, changed, retired)
+        });
+        let (initial, changed, retired) = result;
+        assert!(!initial.complete && initial.account_complete);
+        let unavailable = vec![bad.run.file_name().unwrap().to_string_lossy().into_owned()];
+        assert_eq!(initial.unavailable_runs.as_ref(), Some(&unavailable));
+        assert_eq!(initial.unknown_runs.as_ref(), Some(&unavailable));
+        assert!(!changed.complete && changed.account_complete);
+        assert_eq!(changed.unavailable_runs.as_ref(), Some(&unavailable));
+        assert_eq!(changed.unknown_runs.as_ref(), Some(&unavailable));
+        assert!(retired.complete && retired.account_complete);
+        assert!(retired.unavailable_runs.as_ref().is_some_and(Vec::is_empty));
+        assert!(retired.unknown_runs.as_ref().is_some_and(Vec::is_empty));
+        let (initial, changed, retired) = (initial.screens, changed.screens, retired.screens);
+        assert!(initial.iter().any(|s| s.screen_id == "web" && s.running) && initial.iter().any(|s| s.screen_id.starts_with("qa@") && s.running), "cold failure hid healthy sources: {initial:?}");
+        for rows in [changed, retired] {
+            assert!(
+                rows.iter().any(|s| s.screen_id == "web" && !s.running) && rows.iter().any(|s| s.screen_id.starts_with("review@") && s.running),
+                "a broken or retired run froze healthy sources: {rows:?}"
+            );
+            assert!(!rows.iter().any(|s| s.screen_id.starts_with("qa@")));
+        }
+    }
+
+    #[test]
+    fn issue209_screen_watch_rechecks_an_ancestor_created_during_registration() {
+        let (engine, dir) = test_engine();
+        let paths = engine.missing_screen_tool_paths();
+        let prefix = engine.screens.prefix().to_owned();
+        let identities = MissingScreenToolWatch::identities(&paths).unwrap();
+        let watch = olo_watch::watch(paths.clone(), |_| {}).expect("fixture watch");
+        let subscription = MissingScreenToolWatch { paths: paths.clone(), identities, watch };
+        assert!(subscription.covers_missing_chain(&paths));
+        let target = dir.join("desktop-target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(prefix.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, &prefix).unwrap();
+        assert!(engine.screens.tool_absent());
+        assert!(!subscription.covers_missing_chain(&engine.missing_screen_tool_paths()), "the ancestor appeared but the watch was still treated as current");
+    }
+
+    #[test]
+    fn issue209_missing_tool_without_coverage_still_retries() {
+        for uncovered in [false, true] {
+            let (engine, dir) = test_engine();
+            let watch = if uncovered { Some(olo_watch::watch([dir.join("other")], |_| {}).expect("fixture watch")) } else { None };
+            *engine.screen_watch_override.lock().unwrap() = Some(watch);
+            engine.screen_publication.order.lock().unwrap().retry_stopped = true;
+            let view = engine.inventory_for_request();
+            assert!(!view.complete);
+            assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "the missing-tool watch failed to cover the path (uncovered={uncovered}), but the retry was canceled");
+            assert!(engine.missing_screen_tool_watch.lock().unwrap().is_none(), "an uncovered watch was retained");
+            engine.screen_publication.order.lock().unwrap().retry_stopped = false;
+            engine.spawn_screen_inventory_retry();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let watch = engine.missing_screen_tool_watch.lock().unwrap();
+                let order = engine.screen_publication.order.lock().unwrap();
+                if !order.retry_pending && !order.retry_running {
+                    assert!(watch.as_ref().is_some_and(|watch| watch.covers_missing_chain(&engine.missing_screen_tool_paths())));
+                    break;
+                }
+                assert!(Instant::now() < deadline, "a failed registration never recovered");
+                drop(order);
+                drop(watch);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    #[test]
+    fn issue209_recovery_waits_for_an_accepted_complete_publication() {
+        let (engine, _dir) = test_engine();
+        {
+            let mut order = engine.screen_publication.order.lock().unwrap();
+            order.retry_pending = true;
+            order.retry_stopped = true;
+        }
+        let old = engine.begin_screen_inventory();
+        let newer = engine.begin_screen_inventory();
+        let complete = || BTreeMap::from([(ScreenSource::Account, ScreenSourceRead { rows: Some(Vec::new()), shares_account_state: false })]);
+        engine.accept_screen_read(newer, complete(), true, false, true);
+        assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "a read without a publication canceled recovery");
+        engine.accept_screen_read(old, complete(), true, true, true);
+        assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "an obsolete read canceled recovery");
+        let fresh = engine.begin_screen_inventory();
+        engine.accept_screen_read(fresh, complete(), true, true, true);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+    }
+
+    #[test]
+    fn issue209_obsolete_absent_inventory_does_not_arm_a_timer() {
+        let (engine, _dir) = test_engine();
+        let old = engine.begin_screen_inventory();
+        let newer = engine.begin_screen_inventory();
+        let missing = || BTreeMap::from([(ScreenSource::Account, ScreenSourceRead { rows: None, shares_account_state: false })]);
+        engine.accept_screen_read(newer, missing(), true, false, true);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        engine.accept_screen_read(old, missing(), true, false, true);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending, "an obsolete absence reading armed a retry");
+    }
+
+    #[test]
+    fn issue209_missing_tool_parks_beneath_symlinked_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real-home");
+        let home = dir.path().join("home-link");
+        std::fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &home).unwrap();
+        let engine = ArmadaEngine::open_in(dir.path().join("state"), dir.path().join("daemon.sock"), home, "dana".into(), dir.path().join("run")).unwrap();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending, "a symlink above the screen prefix prevented idle parking");
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn issue209_existing_symlink_tool_paths_keep_recovery_running() {
+        use std::os::unix::fs::symlink;
+        for dangling in [false, true] {
+            let (engine, dir) = test_engine();
+            let prefix = engine.screens.prefix().to_owned();
+            let target_home = dir.join("installed-home");
+            let target = target_home.join(".local/share/olo/desktop");
+            if dangling {
+                std::fs::create_dir_all(prefix.parent().unwrap()).unwrap();
+                symlink(&target, &prefix).unwrap();
+            } else {
+                let empty = dir.join("empty-bin");
+                std::fs::create_dir_all(&empty).unwrap();
+                std::fs::create_dir_all(&prefix).unwrap();
+                symlink(empty, prefix.join("bin")).unwrap();
+            }
+            let pushes = engine.subscribe_push();
+            assert!(!engine.inventory_for_request().complete);
+            assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "a pre-existing symlink parked recovery (dangling={dangling})");
+            let kept = target_home.join("screens-kept");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            crate::screens::tests::stand_in_olo(&target_home);
+            if !dangling {
+                let swap = prefix.join("swap-bin");
+                symlink(target.join("bin"), &swap).unwrap();
+                std::fs::rename(swap, prefix.join("bin")).unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+                .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+            assert!(seen, "the existing symlink's install did not recover (dangling={dangling})");
+        }
+    }
+
+    fn intermediate_symlink_keeps_recovery_running(dangling: bool) {
+        use std::os::unix::fs::symlink;
+        let (engine, dir) = test_engine();
+        let ancestor = engine.home_dir.join(".local/share/olo");
+        let target_home = dir.join("installed-home");
+        let target = target_home.join(".local/share/olo");
+        std::fs::create_dir_all(ancestor.parent().unwrap()).unwrap();
+        if dangling {
+            symlink(&target, &ancestor).unwrap();
+        } else {
+            let empty = dir.join("empty-olo");
+            std::fs::create_dir_all(empty.join("desktop/bin")).unwrap();
+            symlink(empty, &ancestor).unwrap();
+        }
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "an intermediate symlink parked recovery (dangling={dangling})");
+        let kept = target_home.join("screens-kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        crate::screens::tests::stand_in_olo(&target_home);
+        if !dangling {
+            let swap = ancestor.with_file_name("swap-olo");
+            symlink(&target, &swap).unwrap();
+            std::fs::rename(swap, &ancestor).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "the intermediate symlink's install did not recover (dangling={dangling})");
+    }
+
+    #[test]
+    fn issue209_intermediate_symlink_swap_keeps_recovery_running() {
+        intermediate_symlink_keeps_recovery_running(false);
+    }
+
+    #[test]
+    fn issue209_intermediate_symlink_target_creation_keeps_recovery_running() {
+        intermediate_symlink_keeps_recovery_running(true);
+    }
+
+    fn first_missing_read_keeps_publication_duty(before_registration: bool, host_check: bool) {
+        let (engine, _dir) = test_engine();
+        let pushes = engine.subscribe_push();
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_none());
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        let (entered, waiting) = std::sync::mpsc::sync_channel(0);
+        let (resume, released) = std::sync::mpsc::sync_channel(0);
+        let hook = if before_registration { &engine.screen_watch_before_registration } else { &engine.screen_watch_after_ticket_check };
+        *hook.lock().unwrap() = Some(Box::new(move || {
+            entered.send(()).unwrap();
+            released.recv_timeout(Duration::from_secs(10)).unwrap();
+        }));
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| engine.screens_changed());
+            waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(pushes.try_iter().any(|push| matches!(push, ServerPush::ScreenInventoryUpdated(view) if !view.complete)));
+            let old_ticket = engine.screen_publication.order.lock().unwrap().accepted;
+            let kept = engine.home_dir.join("screens-kept");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let new = scope.spawn(|| if host_check { engine.current_screen_inventory().view } else { engine.inventory_for_request() });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let order = engine.screen_publication.order.lock().unwrap();
+                if order.accepted > old_ticket && order.latest.view.complete {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the new reading did not accept the installation");
+                drop(order);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            resume.send(()).unwrap();
+            old.join().unwrap();
+            assert!(new.join().unwrap().complete);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "the first missing read lost its publication duty (before_registration={before_registration})");
+    }
+
+    #[test]
+    fn issue209_first_missing_read_retains_duty_before_registration() {
+        first_missing_read_keeps_publication_duty(true, false);
+    }
+
+    #[test]
+    fn issue209_first_missing_read_retains_duty_after_ticket_check() {
+        first_missing_read_keeps_publication_duty(false, false);
+    }
+
+    #[test]
+    fn issue209_first_missing_read_retains_duty_when_host_checks_inventory() {
+        first_missing_read_keeps_publication_duty(false, true);
+    }
+
+    fn superseded_missing_read_preserves_watch_recovery(existing_bin: bool) {
+        let (engine, _dir) = test_engine();
+        if existing_bin {
+            std::fs::create_dir_all(engine.screens.prefix().join("bin")).unwrap();
+        }
+        let watch = olo_watch::watch(engine.missing_screen_tool_paths(), |_| {}).expect("fixture watch with inert callback");
+        *engine.screen_watch_override.lock().unwrap() = Some(Some(watch));
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        let (entered, waiting) = std::sync::mpsc::sync_channel(0);
+        let (resume, released) = std::sync::mpsc::sync_channel(0);
+        *engine.screen_watch_after_ticket_check.lock().unwrap() = Some(Box::new(move || {
+            entered.send(()).unwrap();
+            released.recv_timeout(Duration::from_secs(10)).unwrap();
+        }));
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| engine.inventory_for_request());
+            waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+            let old_ticket = engine.screen_publication.order.lock().unwrap().accepted;
+            let kept = engine.home_dir.join("screens-kept");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let new = scope.spawn(|| engine.inventory_for_request());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let order = engine.screen_publication.order.lock().unwrap();
+                if order.accepted > old_ticket && order.latest.view.complete {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "new read did not reach the watch lock");
+                drop(order);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            resume.send(()).unwrap();
+            old.join().unwrap();
+            assert!(new.join().unwrap().complete);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "a superseded missing read dropped the publication obligation (existing_bin={existing_bin})");
+    }
+
+    #[test]
+    fn issue209_superseded_missing_read_preserves_existing_chain_watch() {
+        superseded_missing_read_preserves_watch_recovery(true);
+    }
+
+    #[test]
+    fn issue209_superseded_missing_read_preserves_changed_chain_watch() {
+        superseded_missing_read_preserves_watch_recovery(false);
+    }
+
+    fn swapped_ancestor_wakes_missing_tool_watch(link: bool) {
+        let (engine, dir) = test_engine();
+        let prefix = engine.screens.prefix();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        let target_home = dir.join("installed-home");
+        let kept = crate::screens::tests::stand_in_olo(&target_home);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let target = target_home.join(".local/share/olo/desktop");
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        std::fs::rename(prefix, dir.join("old-desktop")).unwrap();
+        if link {
+            std::os::unix::fs::symlink(target, prefix).unwrap();
+        } else {
+            std::fs::rename(target, prefix).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "swapping an existing ancestor escaped the watch (link={link})");
+    }
+
+    #[test]
+    fn issue209_missing_tool_watch_follows_existing_ancestor_swap() {
+        swapped_ancestor_wakes_missing_tool_watch(false);
+    }
+
+    #[test]
+    fn issue209_missing_tool_watch_follows_existing_ancestor_link_swap() {
+        swapped_ancestor_wakes_missing_tool_watch(true);
+    }
+
+    #[test]
+    fn issue209_external_prefix_watch_covers_ancestors_without_unrelated_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let state = root.join("state");
+        let home = root.join("home");
+        let runtime = root.join("run");
+        let prefix = root.join("external/desktop");
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        let temp = crate::temp::AccountTemp::find(&home, &state, None);
+        let engine =
+            ArmadaEngine::open_with_prefix(state, root.join("daemon.sock"), home, "dana".into(), runtime.clone(), runtime.join("olo-armada"), temp, crate::pool::PoolAt::Nowhere, prefix.clone())
+                .unwrap();
+        let paths = engine.missing_screen_tool_paths();
+        assert_eq!(paths.last().map(PathBuf::as_path), Some(std::path::Path::new("/")));
+        assert!(paths.contains(&root.join("external")));
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        let epoch = engine.screen_publication.order.lock().unwrap().retry_epoch;
+        let unrelated = root.join("external/unrelated");
+        let (sent, heard) = std::sync::mpsc::channel();
+        let _unrelated_watch = olo_watch::watch([unrelated.clone()], move |_| {
+            let _ = sent.send(());
+        })
+        .unwrap();
+        std::fs::write(unrelated, b"another program's file").unwrap();
+        heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(pushes.recv_timeout(Duration::from_millis(600)).is_err());
+        assert_eq!(engine.screen_publication.order.lock().unwrap().retry_epoch, epoch, "an unrelated entry woke missing-tool recovery");
+        let target_home = root.join("installed-home");
+        let kept = crate::screens::tests::stand_in_olo(&target_home);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        std::fs::rename(root.join("external"), root.join("old-external")).unwrap();
+        std::fs::create_dir(root.join("external")).unwrap();
+        std::fs::rename(target_home.join(".local/share/olo/desktop"), &prefix).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "swapping the custom prefix's ancestor escaped recovery");
+    }
+
+    #[test]
+    fn issue209_inventory_request_reads_fresh_account_state() {
+        for stopped in [false, true] {
+            let (engine, _dir) = test_engine();
+            let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+            if stopped {
+                std::fs::write(kept.join("web.state"), "stopped").unwrap();
+            }
+            let first = engine.inventory_for_request();
+            assert!(first.complete && !first.screens.iter().any(|row| row.running));
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            let second = engine.inventory_for_request();
+            assert!(second.complete && second.screens.iter().any(|row| row.screen_id == "web" && row.running), "an ordinary inventory returned stale account evidence (stopped={stopped})");
+            let order = engine.screen_publication.order.lock().unwrap();
+            assert!(!order.retry_pending && !order.retry_running);
+        }
+    }
+
+    #[test]
+    fn issue209_run_summary_retains_the_latest_verified_rows() {
+        use std::io::{BufRead as _, Write as _};
+        use std::sync::atomic::{AtomicU8, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "summary-fixture", true).unwrap();
+        let fd = endpoint.take_supervised().unwrap();
+        let stream = std::os::unix::net::UnixStream::from(fd.try_clone().unwrap());
+        drop(fd);
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mode = AtomicU8::new(0);
+        let running = || engine.all_screens().iter().any(|screen| screen.screen_id.starts_with("qa@") && screen.running);
+        let (cold, after_published, untouched, overlap, newer_success, retired) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = match mode.load(AtomicOrdering::SeqCst) {
+                        1 => (1, ""),
+                        2 => (0, "[]"),
+                        _ => (0, r#"[{"name":"qa","state":"running"}]"#),
+                    };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let cold = [0, 1, 2, 1].map(|m| {
+                mode.store(m, AtomicOrdering::SeqCst);
+                running()
+            });
+            let untouched = engine.screen_publication.order.lock().unwrap().accepted == 0;
+            mode.store(0, AtomicOrdering::SeqCst);
+            engine.screens_changed();
+            let after_published = [2, 1].map(|m| {
+                mode.store(m, AtomicOrdering::SeqCst);
+                running()
+            });
+            let overlap = [(0, 2), (2, 0)].map(|(before, after)| {
+                mode.store(before, AtomicOrdering::SeqCst);
+                let _ = running();
+                mode.store(after, AtomicOrdering::SeqCst);
+                let ticket = engine.begin_screen_inventory();
+                let read = engine.read_screen_inventory(true);
+                mode.store(1, AtomicOrdering::SeqCst);
+                let before_publish = running();
+                let published = engine.publish_screen_read(ticket, read);
+                let after_publish = running();
+                (before_publish, published.view.screens.iter().any(|s| s.screen_id.starts_with("qa@") && s.running), after_publish)
+            });
+            mode.store(0, AtomicOrdering::SeqCst);
+            let older = engine.begin_screen_inventory();
+            let old_rows = engine.read_screen_inventory(true);
+            mode.store(2, AtomicOrdering::SeqCst);
+            let _ = running();
+            engine.publish_screen_read(older, old_rows);
+            mode.store(1, AtomicOrdering::SeqCst);
+            let newer_success = running();
+            mode.store(0, AtomicOrdering::SeqCst);
+            let older = engine.begin_screen_inventory();
+            let old_rows = engine.read_screen_inventory(true);
+            let source = ScreenSource::run(&endpoint);
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            drop(endpoint);
+            peer.join().unwrap();
+            let _ = running();
+            engine.publish_screen_read(older, old_rows);
+            let retired = engine.screen_publication.order.lock().unwrap().summary_runs.contains_key(&source);
+            (cold, after_published, untouched, overlap, newer_success, retired)
+        });
+        assert_eq!(cold, [true, true, false, false], "a summary lost the latest verified run rows without a preceding push");
+        assert_eq!(after_published, [false, false], "a failed summary resurrected an older published run row");
+        assert!(untouched, "summary reads advanced the authoritative inventory ticket");
+        assert_eq!(overlap, [(true, false, false), (false, true, true)], "a later failed summary vetoed verified rows from a delayed publication");
+        assert!(!newer_success, "a delayed read displaced newer successful summary rows");
+        assert!(!retired, "a delayed read reinserted a retired run");
+    }
+
+    #[test]
+    fn issue209_screen_stop_returns_only_fresh_rows() {
+        use std::io::{BufRead as _, Write as _};
+        for fail_after_stop in [true, false] {
+            let (engine, _dir) = test_engine();
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let cwd = engine.home_dir.to_string_lossy().into_owned();
+            let agent = engine.db.upsert_agent(&AgentManifest::minimal("t", "lead", CliKind::Claude, &cwd)).unwrap();
+            let endpoint = engine.endpoints.open(&engine, "t", "lead", &agent.agent_id, true).unwrap();
+            let id = format!("qa@{}", endpoint.run.file_name().unwrap().to_string_lossy());
+            let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+            let pushes = engine.subscribe_push();
+            let (primed, untouched, response, published) = std::thread::scope(|scope| {
+                let peer = scope.spawn(|| {
+                    let mut reader = std::io::BufReader::new(&stream);
+                    let mut line = String::new();
+                    let mut stopped = false;
+                    let mut fail_next = false;
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                        let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                        line.clear();
+                        let (code, stdout) = match ask.argv.get(1).map(String::as_str) {
+                            Some("stop") => {
+                                stopped = true;
+                                fail_next = fail_after_stop;
+                                (0, "")
+                            }
+                            Some("list") if std::mem::take(&mut fail_next) => (1, ""),
+                            Some("list") if stopped => (0, r#"[{"name":"qa","state":"stopped","width":1280,"height":800}]"#),
+                            Some("list") => (0, r#"[{"name":"qa","state":"running","width":1280,"height":800}]"#),
+                            _ => (1, ""),
+                        };
+                        let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                        if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                            break;
+                        }
+                    }
+                });
+                let primed = engine.all_screens().iter().any(|row| row.screen_id == id && row.running);
+                let untouched = engine.screen_publication.order.lock().unwrap().accepted == 0;
+                let response = engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenStop { screen_id: id.clone() } });
+                let deadline = Instant::now() + Duration::from_secs(8);
+                let published = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+                    .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == id && !row.running)));
+                engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+                drop(endpoint);
+                peer.join().unwrap();
+                (primed, untouched, response, published)
+            });
+            assert!(primed && untouched, "the fixture must prime only the summary");
+            assert!(published, "the stop did not publish the stopped screen");
+            let Some(ResponseData::Screen(row)) = response.data else { panic!("screen stop failed: {:?}", response.error) };
+            assert_eq!(row.screen_id, id);
+            assert!(!row.running, "ScreenStop returned a retained running summary row after stopping");
+            if !fail_after_stop {
+                assert_eq!(row.width, 1280, "the response lost the fresh stopped row");
+            }
+        }
+    }
+
+    #[test]
+    fn issue209_uninstalled_host_parks_with_retained_stopped_rows() {
+        let (engine, dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "stopped").unwrap();
+        let pushes = engine.subscribe_push();
+        let initial = engine.publish_screens();
+        assert!(initial.view.complete && initial.view.screens.iter().any(|row| row.screen_id == "web" && !row.running));
+        let program = engine.screens.prefix().join("bin/olo-screen");
+        let removed = dir.join("removed-screen-tool");
+        assert!(program.starts_with(&engine.home_dir));
+        std::fs::rename(&program, &removed).unwrap();
+        let partial = engine.publish_screens();
+        assert!(!partial.view.complete && partial.view.screens.iter().any(|row| row.screen_id == "web" && !row.running));
+        let parked = {
+            let order = engine.screen_publication.order.lock().unwrap();
+            !order.retry_pending && !order.retry_running
+        } && engine.missing_screen_tool_watch.lock().unwrap().is_some();
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        std::fs::rename(&removed, &program).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let recovered = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(recovered, "reinstalling the screen tool did not publish its inventory");
+        assert!(parked, "retained stopped rows kept the missing-tool retry timer running");
+    }
+
+    #[test]
+    fn issue209_cached_summary_cannot_supersede_authoritative_inventory() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        engine.screens_changed();
+        let ticket = engine.screen_publication.order.lock().unwrap().accepted;
+        assert!(engine.all_screens().iter().any(|row| row.screen_id == "web" && row.running));
+        let order = engine.screen_publication.order.lock().unwrap();
+        assert_eq!(order.accepted, ticket, "a cached summary advanced the authoritative publication ticket");
+        assert!(order.latest.fresh);
+    }
+
+    #[test]
+    fn issue209_nonpublishing_installation_read_preserves_watch_recovery() {
+        let (engine, _dir) = test_engine();
+        let paths = engine.missing_screen_tool_paths();
+        let watch = olo_watch::watch(paths, |_| {}).expect("fixture coverage with callback paused");
+        *engine.screen_watch_override.lock().unwrap() = Some(Some(watch));
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_some());
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        // Let the ordinary request beat the watch callback. Its reply alone cannot notify subscribers.
+        assert!(engine.inventory_for_request().complete);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "a non-publishing read retired the armed watch without notifying subscribers");
+    }
+
+    #[test]
+    fn issue209_missing_tool_watch_follows_symlink_installation() {
+        use std::os::unix::fs::symlink;
+        for link_prefix in [true, false] {
+            let (engine, dir) = test_engine();
+            let target_home = dir.join("installed-home");
+            let kept = crate::screens::tests::stand_in_olo(&target_home);
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            let prefix = engine.screens.prefix();
+            let target = target_home.join(".local/share/olo/desktop");
+            let (path, target) = if link_prefix { (prefix.to_owned(), target) } else { (prefix.join("bin"), target.join("bin")) };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let pushes = engine.subscribe_push();
+            assert!(!engine.inventory_for_request().complete);
+            assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+            symlink(target, path).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+                .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+            assert!(seen, "installing the tool through a symlink did not wake the inventory (prefix={link_prefix})");
+        }
+    }
+
+    #[test]
+    fn issue209_uninstalled_host_does_not_retry_its_inventory() {
+        let (engine, _dir) = test_engine();
+        let ep = engine.endpoints.open(&engine, "t", "lead", "ordinary-agent", true).unwrap();
+        let pushes = engine.subscribe_push();
+        let reply = engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenInventory });
+        let Some(ResponseData::ScreenInventory(inventory)) = reply.data else { panic!("expected a screen inventory") };
+        assert!(!inventory.complete && inventory.screens.is_empty());
+        let order = engine.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!order.retry_pending && !order.retry_running && order.retry_epoch == 0, "an uninstalled host armed an inventory retry");
+        drop(order);
+        assert!(pushes.recv_timeout(Duration::from_millis(600)).is_err(), "an uninstalled host published a retry");
+        engine.endpoints.retire_run("t", "lead", ep.spawn);
+    }
+
+    #[test]
+    fn issue209_absent_account_tool_does_not_suppress_unavailable_run_recovery() {
+        use std::io::{BufRead as _, Write as _};
+        let (engine, _dir) = test_engine();
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "unavailable-run", true).unwrap();
+        let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let pushes = engine.subscribe_push();
+        let (initial, recovered) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code: 0, stdout: r#"[{"name":"qa","state":"running"}]"#.into(), stderr: String::new() };
+                    if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let initial = engine.inventory_for_request();
+            {
+                let order = engine.screen_publication.order.lock().unwrap();
+                assert!(!order.retry_pending && !order.retry_running);
+            }
+            assert!(engine.missing_screen_tool_watch.lock().unwrap().is_some());
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut recovered = false;
+            while let Ok(push) = pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                if matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id.starts_with("qa@") && row.running)) {
+                    recovered = true;
+                    break;
+                }
+            }
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            peer.join().unwrap();
+            (initial, recovered)
+        });
+        assert!(!initial.complete && !initial.account_complete);
+        assert_eq!(initial.unavailable_runs, Some(vec![endpoint.run.file_name().unwrap().to_string_lossy().into_owned()]));
+        assert!(recovered, "the absent tool's installation did not wake inventory recovery");
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_none(), "the installation watch stayed subscribed");
+    }
+
+    #[test]
+    fn issue209_partial_publication_reports_changed_source_availability() {
+        let (engine, _dir) = test_engine();
+        let pushes = engine.subscribe_push();
+        let publish = |account: bool, first: bool, second: bool| {
+            let source = |available: bool| ScreenSourceRead { rows: available.then(Vec::new), shares_account_state: false };
+            let read = BTreeMap::from([
+                (ScreenSource::Account, source(account)),
+                (ScreenSource::Run { path: engine.home_dir.join("r1"), spawn: 1 }, source(first)),
+                (ScreenSource::Run { path: engine.home_dir.join("r2"), spawn: 2 }, source(second)),
+            ]);
+            engine.accept_screen_read(engine.begin_screen_inventory(), read, true, true, false);
+        };
+        for (account, first, second, unavailable) in [(true, false, true, "r1"), (true, true, false, "r2"), (false, true, false, "r2")] {
+            publish(account, first, second);
+            let ServerPush::ScreenInventoryUpdated(inventory) = pushes.try_recv().unwrap() else { panic!("expected partial inventory push") };
+            assert!(!inventory.complete && inventory.screens.is_empty());
+            assert_eq!(inventory.account_complete, account);
+            assert_eq!(inventory.unavailable_runs, Some(vec![unavailable.into()]));
+            assert_eq!(inventory.account_unknown, Some(false));
+            assert_eq!(inventory.unknown_runs, Some(if unavailable == "r1" { vec!["r1".into()] } else { Vec::new() }));
+            publish(account, first, second);
+            assert!(pushes.try_recv().is_err(), "an unchanged partial inventory was published twice");
+        }
+        publish(true, true, true);
+        assert!(matches!(pushes.try_recv(), Ok(ServerPush::ScreensUpdated(rows)) if rows.is_empty()));
+    }
+
+    #[test]
+    fn issue209_screen_inventory_run_ids_are_narrowed_to_the_asking_agent() {
+        let (engine, _dir) = test_engine();
+        project(&engine, "other");
+        let cwd = engine.home_dir.to_string_lossy().into_owned();
+        let own = engine.db.upsert_agent(&AgentManifest::minimal("t", "lead", CliKind::Claude, &cwd)).unwrap();
+        let other = engine.db.upsert_agent(&AgentManifest::minimal("other", "lead", CliKind::Claude, &cwd)).unwrap();
+        let own_run = engine.endpoints.open(&engine, "t", "lead", &own.agent_id, false).unwrap();
+        let other_run = engine.endpoints.open(&engine, "other", "lead", &other.agent_id, false).unwrap();
+        let own_name = own_run.run.file_name().unwrap().to_string_lossy().into_owned();
+        let other_name = other_run.run.file_name().unwrap().to_string_lossy().into_owned();
+        let mut data = ResponseData::ScreenInventory(ScreenInventory {
+            screens: Vec::new(),
+            complete: false,
+            account_complete: true,
+            unavailable_runs: Some(vec![own_name.clone(), other_name.clone()]),
+            unknown_runs: Some(vec![own_name.clone(), other_name]),
+            account_unknown: Some(false),
+        });
+        engine.narrow(&access::Who::Agent(Box::new(own)), &mut data);
+        let ResponseData::ScreenInventory(inventory) = data else { unreachable!() };
+        assert_eq!(inventory.unavailable_runs, Some(vec![own_name.clone()]));
+        assert_eq!(inventory.unknown_runs, Some(vec![own_name]));
+        engine.endpoints.retire_run("t", "lead", own_run.spawn);
+        engine.endpoints.retire_run("other", "lead", other_run.spawn);
+    }
+
+    #[test]
+    fn issue209_failed_inventory_retry_spawn_can_be_retried() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let pushes = engine.subscribe_push();
+        engine.screen_publication.order.lock().unwrap().retry_pending = true;
+        engine.spawn_screen_inventory_retry_with(|_, _| Err(std::io::Error::other("fixture refused worker spawn")));
+        {
+            let order = engine.screen_publication.order.lock().unwrap();
+            assert!(order.retry_pending && !order.retry_running);
+        }
+        engine.request_screen_inventory_retry();
+        assert!(matches!(pushes.recv_timeout(Duration::from_secs(5)), Ok(ServerPush::ScreensUpdated(rows)) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+    }
+
+    #[test]
+    fn issue209_cold_inventory_request_recovers_without_a_watch_event() {
+        use std::io::{BufRead as _, Write as _};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let list = || engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenInventory });
+        for _ in 0..2 {
+            assert!(matches!(list().data, Some(ResponseData::ScreenInventory(inventory)) if inventory.complete));
+        }
+        {
+            let order = engine.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(!order.retry_pending && !order.retry_running, "healthy cached read started a retry");
+        }
+
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "cold-inventory-fixture", true).unwrap();
+        let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let recovered = AtomicBool::new(false);
+        let failures = AtomicUsize::new(0);
+        let pushes = engine.subscribe_push();
+        let (initial, answered, failed_reads, partial_pushes) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = if recovered.load(AtomicOrdering::SeqCst) { (0, r#"[{"name":"qa","state":"running"}]"#) } else { (1, "") };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                        break;
+                    }
+                    if code != 0 {
+                        failures.fetch_add(1, AtomicOrdering::SeqCst);
+                    }
+                }
+            });
+            let initial = list();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while failures.load(AtomicOrdering::SeqCst) < 3 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let failed_reads = failures.load(AtomicOrdering::SeqCst);
+            recovered.store(true, AtomicOrdering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut answered = false;
+            let mut partial_pushes = 0;
+            while let Ok(push) = pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                if matches!(&push, ServerPush::ScreenInventoryUpdated(_)) {
+                    partial_pushes += 1;
+                }
+                if let ServerPush::ScreensUpdated(rows) = push
+                    && rows.iter().any(|screen| screen.screen_id.starts_with("qa@") && screen.running)
+                {
+                    answered = rows.iter().any(|screen| screen.screen_id == "web" && screen.running);
+                    break;
+                }
+            }
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            peer.join().unwrap();
+            (initial, answered, failed_reads, partial_pushes)
+        });
+        assert!(
+            matches!(initial.data, Some(ResponseData::ScreenInventory(inventory)) if !inventory.complete && inventory.account_complete && inventory.screens.iter().any(|screen| screen.screen_id == "web" && screen.running))
+        );
+        assert!(answered, "the client never received the recovered inventory without another request or watch event");
+        assert!(failed_reads >= 3, "the repeated failures were not observed");
+        assert_eq!(partial_pushes, 1, "unchanged retry readings repeated partial inventory pushes");
+    }
+
+    #[test]
+    fn issue209_delayed_push_cannot_overtake_a_newer_request() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let pushes = engine.subscribe_push();
+        let ticket = engine.begin_screen_inventory();
+        let old = engine.read_screen_inventory(true);
+        assert!(old[&ScreenSource::Account].rows.as_ref().unwrap().is_empty());
+        std::fs::write(kept.join("qa.state"), "running").unwrap();
+        engine.screens.invalidate_caches();
+        assert!(engine.screens_for_request().iter().any(|s| s.screen_id == "qa" && s.running));
+        engine.publish_screen_read(ticket, old);
+        let pushed = pushes
+            .try_iter()
+            .filter_map(|push| match push {
+                ServerPush::ScreensUpdated(rows) => Some(rows),
+                _ => None,
+            })
+            .last();
+        assert!(pushed.is_some_and(|rows| rows.iter().any(|s| s.screen_id == "qa" && s.running)), "the old completed watch overtook the newer request");
+    }
+
+    #[test]
+    fn issue209_failed_capability_read_is_not_a_verified_legacy_tool() {
+        let (engine, _dir) = test_engine();
+        crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let program = engine.screens.prefix().join("bin/olo-screen");
+        std::fs::remove_file(&program).unwrap();
+        std::fs::create_dir(&program).unwrap();
+        assert!(std::fs::metadata(&program).is_ok());
+        assert!(std::fs::read(&program).is_err(), "fixture must be unreadable");
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "caps-fixture", true).unwrap();
+        let run = engine.agent_screens_run(&endpoint).unwrap();
+        let listed = engine.screens.list_for_checked(&run.as_ctx());
+        engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+        assert!(listed.is_none(), "an unreadable tool verified an empty run: {listed:?}");
+    }
+
+    #[test]
+    fn issue209_invalid_or_duplicate_names_cannot_forget_saved_screens() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (engine, _dir) = test_engine();
+        let bin = engine.screens.prefix().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(&program, "#!/bin/sh\ncat \"$XDG_RUNTIME_DIR/list.json\"\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = engine.screens.runtime().join("list.json");
+        let saved = olo_armada_proto::RemoteScreenInfo { screen_id: "qa".into(), name: "qa".into(), created_at: 1, ..Default::default() };
+        let mut outcomes = Vec::new();
+        for malformed in [r#"[{"name":" ","state":"stopped"}]"#, r#"[{"name":"web","state":"running"},{"name":"web","state":"stopped"}]"#] {
+            engine.db.upsert_screen(&saved).unwrap();
+            std::fs::write(&path, r#"[{"name":"qa","state":"running"}]"#).unwrap();
+            assert!(engine.screens.list_checked(true).unwrap()[0].running);
+            std::fs::write(&path, malformed).unwrap();
+            let rejected = engine.screens.list_checked(true).is_none();
+            let kept = engine.db.list_screens().unwrap().iter().any(|s| s.screen_id == "qa");
+            outcomes.push((rejected, kept));
+        }
+        assert_eq!(outcomes, [(true, true), (true, true)]);
     }
 
     /// Project `tree` made (named as its id, in `/var/tmp`), for a test's agents to be added

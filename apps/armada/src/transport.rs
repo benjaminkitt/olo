@@ -1918,8 +1918,17 @@ pub(crate) mod test_roads {
     /// succeeded, and what it printed.
     pub(crate) type Answers = Arc<dyn Fn(&str) -> (bool, String) + Send + Sync>;
 
+    type FollowFuture = std::pin::Pin<Box<dyn std::future::Future<Output = (bool, String)> + Send>>;
+    type FollowAnswer = Arc<dyn Fn(String) -> FollowFuture + Send + Sync>;
+
+    #[derive(Clone)]
+    pub(crate) struct ShellAnswers {
+        pub(crate) command: Answers,
+        pub(super) follow: Option<FollowAnswer>,
+    }
+
     /// The answers of each test that gave them, by its host's socket.
-    static SHELLS: Mutex<Vec<(PathBuf, Answers)>> = Mutex::new(Vec::new());
+    static SHELLS: Mutex<Vec<(PathBuf, ShellAnswers)>> = Mutex::new(Vec::new());
 
     // Each test host forwards SSH on 127.0.0.1. Only the VMs forward QUIC.
     static STARTED: Mutex<BTreeMap<u16, Option<u16>>> = Mutex::new(BTreeMap::new());
@@ -1977,10 +1986,20 @@ pub(crate) mod test_roads {
     /// through that shell, as a far host's is).
     pub(crate) fn shell_answers(sock: &Path, answer: impl Fn(&str) -> (bool, String) + Send + Sync + 'static) {
         socket(sock, "a test's answers for its host's commands");
-        SHELLS.lock().unwrap_or_else(|e| e.into_inner()).push((sock.to_owned(), Arc::new(answer)));
+        SHELLS.lock().unwrap_or_else(|e| e.into_inner()).push((sock.to_owned(), ShellAnswers { command: Arc::new(answer), follow: None }));
     }
 
-    fn answers(sock: &Path) -> Option<Answers> {
+    /// A followed command in a fake host can wait for output without blocking its runtime.
+    pub(crate) fn shell_follow_answers<F, R>(sock: &Path, answer: impl Fn(&str) -> (bool, String) + Send + Sync + 'static, follow: F)
+    where
+        F: Fn(String) -> R + Send + Sync + 'static,
+        R: std::future::Future<Output = (bool, String)> + Send + 'static,
+    {
+        socket(sock, "a test's answers for its host's commands");
+        SHELLS.lock().unwrap_or_else(|e| e.into_inner()).push((sock.to_owned(), ShellAnswers { command: Arc::new(answer), follow: Some(Arc::new(move |command| Box::pin(follow(command)))) }));
+    }
+
+    fn answers(sock: &Path) -> Option<ShellAnswers> {
         SHELLS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(at, _)| at == sock).map(|(_, answer)| answer.clone())
     }
 
@@ -2416,25 +2435,36 @@ impl Closing {
     /// and it holds a hundred messages: with it kept, the host's next one stopped the
     /// session's one task, which then never came to the room this waits for. What the
     /// host sends a half let go is dropped.
-    async fn end(mut self) {
-        struct Ahead(Option<russh::ChannelWriteHalf<russh::client::Msg>>);
-        impl Drop for Ahead {
-            fn drop(&mut self) {
-                if let Some(half) = self.0.take() {
-                    half.close_ahead();
-                }
-            }
-        }
-        let Some(channel) = self.0.take() else { return };
+    async fn end(self) {
+        self.into_writer().end().await;
+    }
+
+    fn into_writer(mut self) -> ClosingWriter {
+        let channel = self.0.take().expect("held until dropped");
         let (heard, said) = channel.split();
         drop(heard);
-        let mut said = Ahead(Some(said));
-        let queued = match said.0.as_ref() {
+        ClosingWriter(Some(said))
+    }
+}
+
+struct ClosingWriter(Option<russh::ChannelWriteHalf<russh::client::Msg>>);
+
+impl ClosingWriter {
+    async fn end(mut self) {
+        let queued = match self.0.as_ref() {
             Some(half) => half.close().await.is_ok(),
             None => false,
         };
         if queued {
-            said.0 = None;
+            self.0 = None;
+        }
+    }
+}
+
+impl Drop for ClosingWriter {
+    fn drop(&mut self) {
+        if let Some(half) = self.0.take() {
+            half.close_ahead();
         }
     }
 }
@@ -2892,7 +2922,102 @@ pub enum HostShell {
     Ssh(Arc<russh::client::Handle<SshClientHandler>>),
     /// A test's host on this computer: what its test answers, nothing run.
     #[cfg(test)]
-    Test(test_roads::Answers),
+    Test(test_roads::ShellAnswers),
+}
+
+/// Cancellation of a followed command, including when it has no output.
+#[derive(Default)]
+pub(crate) struct FollowStop {
+    stopped: AtomicBool,
+    wake: tokio::sync::Notify,
+}
+
+impl FollowStop {
+    pub(crate) fn cancel(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.wake.notify_one();
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+}
+
+async fn wait_for_follow_stop(stop: Option<&FollowStop>) {
+    match stop {
+        Some(stop) if stop.is_stopped() => {}
+        Some(stop) => stop.wake.notified().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+trait FollowWriter: Send + Sync + 'static {
+    fn cancel(self) -> impl std::future::Future<Output = ()> + Send;
+}
+
+trait FollowChannel: Send + Sync + 'static {
+    type Writer: FollowWriter;
+    fn start(&self, command: &str) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    fn wait(&mut self) -> impl std::future::Future<Output = Option<russh::ChannelMsg>> + Send;
+    fn into_writer(self) -> Self::Writer;
+}
+
+impl FollowChannel for Closing {
+    type Writer = ClosingWriter;
+
+    async fn start(&self, command: &str) -> Result<(), String> {
+        exec_line(self, "A command on the host", command, LinePath::Account).await?;
+        let _ = self.eof().await;
+        Ok(())
+    }
+
+    async fn wait(&mut self) -> Option<russh::ChannelMsg> {
+        self.0.as_mut().expect("held until dropped").wait().await
+    }
+
+    fn into_writer(self) -> Self::Writer {
+        Closing::into_writer(self)
+    }
+}
+
+impl FollowWriter for ClosingWriter {
+    async fn cancel(mut self) {
+        if let Some(half) = self.0.take() {
+            half.signal_and_close_ahead(russh::Sig::KILL).await;
+        }
+    }
+}
+
+async fn follow_ssh_channel(mut channel: impl FollowChannel, command: &str, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send), stop: Option<&FollowStop>) -> olo_pool_ui::remote::Followed {
+    use olo_pool_ui::remote::Followed;
+    let (result, callback_stopped) = tokio::select! {
+        biased;
+        _ = wait_for_follow_stop(stop) => (Followed::Ended, false),
+        result = async {
+            if channel.start(command).await.is_err() {
+                return (Followed::NotBegun, false);
+            }
+            while let Some(msg) = channel.wait().await {
+                if let russh::ChannelMsg::Data { data } = msg
+                    && !chunk(&data)
+                {
+                    return (Followed::Ended, true);
+                }
+            }
+            (Followed::Ended, false)
+        } => result,
+    };
+    if stop.is_some_and(|stop| stop.is_stopped() || callback_stopped) {
+        // Releasing the reader frees the SSH driver if it is waiting to deliver
+        // input to a full channel. Keep the writer until both requests are queued,
+        // ahead of any sibling channel waiting for window.
+        let writer = channel.into_writer();
+        let cleanup = tokio::spawn(async move {
+            writer.cancel().await;
+        });
+        let _ = tokio::time::timeout(Duration::from_secs(1), cleanup).await;
+    }
+    result
 }
 
 /// The runtime the work done through a [`HostShell`] runs on: one for the app, asleep
@@ -2953,60 +3078,88 @@ impl olo_pool_ui::remote::Reach for HostShell {
                 Ok((status == Some(0), String::from_utf8_lossy(&said).into_owned()))
             }
             #[cfg(test)]
-            HostShell::Test(answer) => Ok(answer(command)),
+            HostShell::Test(answer) => Ok((answer.command)(command)),
         }
     }
 
     async fn follow(&self, command: &str, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> olo_pool_ui::remote::Followed {
+        self.follow_command(command, chunk, None).await
+    }
+}
+
+impl HostShell {
+    pub(crate) async fn follow_until(&self, command: &str, stop: &FollowStop, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> olo_pool_ui::remote::Followed {
+        self.follow_command(command, chunk, Some(stop)).await
+    }
+
+    async fn follow_command(&self, command: &str, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send), stop: Option<&FollowStop>) -> olo_pool_ui::remote::Followed {
         use olo_pool_ui::remote::Followed;
+        if stop.is_some_and(FollowStop::is_stopped) {
+            return Followed::NotBegun;
+        }
         match self {
             HostShell::Local => {
                 use tokio::io::AsyncReadExt as _;
                 let Ok(command) = one_argument("A command here", command.to_owned()) else { return Followed::NotBegun };
-                let spawned = tokio::process::Command::new("/bin/sh")
-                    .arg("-c")
-                    .arg(command)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::null())
-                    .kill_on_drop(true)
-                    .spawn();
-                let Ok(mut child) = spawned else { return Followed::NotBegun };
-                let Some(mut out) = child.stdout.take() else { return Followed::NotBegun };
-                let mut buf = vec![0u8; 64 << 10];
-                loop {
-                    match out.read(&mut buf).await {
-                        Ok(0) => return Followed::Ended,
-                        Ok(n) => {
-                            if !chunk(&buf[..n]) {
-                                return Followed::Ended;
-                            }
-                        }
-                        Err(_) => return Followed::Broke,
-                    }
+                let mut cmd = tokio::process::Command::new("/bin/sh");
+                cmd.arg("-c").arg(command).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+                if stop.is_some() {
+                    cmd.process_group(0);
                 }
-            }
-            HostShell::Ssh(ssh) => {
-                let Ok(channel) = ssh.channel_open_session().await else { return Followed::NotBegun };
-                let mut channel = Closing::new(channel);
-                if exec_line(&channel, "A command on the host", command, LinePath::Account).await.is_err() {
+                if stop.is_some_and(FollowStop::is_stopped) {
                     return Followed::NotBegun;
                 }
-                let _ = channel.eof().await;
-                // (Dropped with whoever follows it: the channel closes, and the program
-                // there, its output gone, ends.)
-                while let Some(msg) = channel.wait().await {
-                    if let russh::ChannelMsg::Data { data } = msg
-                        && !chunk(&data)
-                    {
-                        break;
+                let Ok(mut child) = cmd.spawn() else { return Followed::NotBegun };
+                let Some(mut out) = child.stdout.take() else { return Followed::NotBegun };
+                let result = tokio::select! {
+                    biased;
+                    _ = wait_for_follow_stop(stop) => Followed::Ended,
+                    result = async {
+                        let mut buf = vec![0u8; 64 << 10];
+                        loop {
+                            match out.read(&mut buf).await {
+                                Ok(0) => return Followed::Ended,
+                                Ok(n) => {
+                                    if !chunk(&buf[..n]) {
+                                        return Followed::Ended;
+                                    }
+                                }
+                                Err(_) => return Followed::Broke,
+                            }
+                        }
+                    } => result,
+                };
+                if stop.is_some_and(FollowStop::is_stopped) {
+                    if let Some(pid) = child.id() {
+                        // SAFETY: a cancellable command starts its own process group,
+                        // and the child has not been reaped, so its group ID is still pinned.
+                        unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
                     }
+                    let _ = child.wait().await;
                 }
-                Followed::Ended
+                result
+            }
+            HostShell::Ssh(ssh) => {
+                let opened = tokio::select! {
+                    biased;
+                    _ = wait_for_follow_stop(stop) => return Followed::NotBegun,
+                    opened = ssh.channel_open_session() => opened,
+                };
+                let Ok(channel) = opened else { return Followed::NotBegun };
+                follow_ssh_channel(Closing::new(channel), command, chunk, stop).await
             }
             #[cfg(test)]
             HostShell::Test(answer) => {
-                let (_, said) = answer(command);
+                let (_, said) = tokio::select! {
+                    biased;
+                    _ = wait_for_follow_stop(stop) => return Followed::Ended,
+                    said = async {
+                        match &answer.follow {
+                            Some(follow) => follow(command.to_owned()).await,
+                            None => (answer.command)(command),
+                        }
+                    } => said,
+                };
                 chunk(said.as_bytes());
                 Followed::Ended
             }
@@ -3118,6 +3271,45 @@ mod tests {
             }
         });
         (other, at)
+    }
+
+    fn cancelled_setup_closes_beside_stalled_session(fillers: usize) {
+        use olo_pool_ui::remote::Followed;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        host.set_keep_commands_open(true);
+        let at = host.sessions.lock().unwrap().len();
+        let stop = Arc::new(FollowStop::default());
+        let (finished, done) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn({
+            let (shell, stop) = (conn.shell(), stop.clone());
+            move || {
+                let result = shell_runtime().block_on(shell.follow_until("true", &stop, &mut |_| true));
+                let _ = finished.send(result);
+            }
+        });
+        host.wait_until("the setup command to begin", ANSWER_WAIT, |h| h.channel_eofs.load(Ordering::SeqCst) == 1);
+        let (_stalled, sibling) = a_stalled_session(&host, &conn, fillers);
+        stop.cancel();
+        host.wait_until("the cancelled setup channel to close while its sibling is stalled", ANSWER_WAIT, |h| h.sessions.lock().unwrap()[at].closed);
+        {
+            let sessions = host.sessions.lock().unwrap();
+            assert!(sessions[at].killed_before_close, "the channel closed before the host received KILL");
+            assert!(!sessions[sibling].closed, "the sibling was released during cancellation");
+        }
+        assert!(matches!(done.recv_timeout(ANSWER_WAIT), Ok(Followed::Ended)));
+        worker.join().unwrap();
+        host.close_session(sibling);
+    }
+
+    #[test]
+    fn issue209_cancelled_setup_signals_and_closes_with_room() {
+        cancelled_setup_closes_beside_stalled_session(0);
+    }
+
+    #[test]
+    fn issue209_cancelled_setup_signals_and_closes_with_full_queue() {
+        cancelled_setup_closes_beside_stalled_session(10);
     }
 
     /// An envelope as a line of a stream, which the test's host answers with a line.
@@ -3285,6 +3477,131 @@ mod tests {
         // QUIC through again clears what was held.
         quic_reached("firewalled.test:22");
         assert!(!quic_lately_failed("firewalled.test:22", 7));
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum FollowRequest {
+        Busy,
+        Signal,
+        Close,
+    }
+
+    struct TestFollowChannel {
+        requests: tokio::sync::mpsc::Sender<FollowRequest>,
+        started: Arc<tokio::sync::Notify>,
+        data: Option<russh::ChannelMsg>,
+        inbound: Option<tokio::sync::mpsc::Receiver<russh::ChannelMsg>>,
+    }
+
+    impl FollowChannel for TestFollowChannel {
+        type Writer = tokio::sync::mpsc::Sender<FollowRequest>;
+
+        async fn start(&self, _: &str) -> Result<(), String> {
+            self.started.notify_one();
+            Ok(())
+        }
+
+        async fn wait(&mut self) -> Option<russh::ChannelMsg> {
+            match self.data.take() {
+                Some(data) => Some(data),
+                None => match &mut self.inbound {
+                    Some(inbound) => inbound.recv().await,
+                    None => std::future::pending().await,
+                },
+            }
+        }
+
+        fn into_writer(self) -> Self::Writer {
+            let Self { requests, inbound, .. } = self;
+            drop(inbound);
+            requests
+        }
+    }
+
+    impl FollowWriter for tokio::sync::mpsc::Sender<FollowRequest> {
+        async fn cancel(self) {
+            let _ = self.send(FollowRequest::Signal).await;
+            let _ = self.send(FollowRequest::Close).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn issue209_ssh_cancelled_output_signals_before_closing() {
+        let (requests, mut heard) = tokio::sync::mpsc::channel(4);
+        let channel = TestFollowChannel { requests, started: Arc::default(), data: Some(russh::ChannelMsg::Data { data: b"progress".to_vec().into() }), inbound: None };
+        let stop = FollowStop::default();
+        follow_ssh_channel(
+            channel,
+            "fixture",
+            &mut |_| {
+                stop.cancel();
+                false
+            },
+            Some(&stop),
+        )
+        .await;
+        assert_eq!(heard.recv().await, Some(FollowRequest::Signal));
+        assert_eq!(heard.recv().await, Some(FollowRequest::Close));
+        assert_eq!(heard.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn issue209_ssh_cleanup_survives_congested_sends() {
+        for signal_blocked in [true, false] {
+            let (requests, mut heard) = tokio::sync::mpsc::channel(1);
+            if signal_blocked {
+                requests.send(FollowRequest::Busy).await.unwrap();
+            }
+            let started = Arc::new(tokio::sync::Notify::new());
+            let channel = TestFollowChannel { requests, started: started.clone(), data: None, inbound: None };
+            let stop = Arc::new(FollowStop::default());
+            let worker_stop = stop.clone();
+            let worker = tokio::spawn(async move { follow_ssh_channel(channel, "fixture", &mut |_| true, Some(&worker_stop)).await });
+            let wait = Duration::from_secs(60);
+            tokio::time::timeout(wait, started.notified()).await.expect("the silent channel did not start");
+            stop.cancel();
+            // Leave the channel's outbound queue full until the setup worker has returned.
+            tokio::time::timeout(wait, worker).await.expect("the cancelled worker waited for its congested channel").unwrap();
+            if signal_blocked {
+                assert_eq!(heard.recv().await, Some(FollowRequest::Busy));
+            }
+            assert_eq!(tokio::time::timeout(wait, heard.recv()).await.unwrap(), Some(FollowRequest::Signal), "signal was lost while the queue was full");
+            assert_eq!(tokio::time::timeout(wait, heard.recv()).await.unwrap(), Some(FollowRequest::Close), "close was lost while the queue was full");
+            assert_eq!(tokio::time::timeout(wait, heard.recv()).await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn issue209_ssh_cleanup_releases_bidirectional_backpressure() {
+        let (requests, mut heard) = tokio::sync::mpsc::channel(1);
+        requests.send(FollowRequest::Busy).await.unwrap();
+        let (incoming, inbound) = tokio::sync::mpsc::channel(1);
+        incoming.send(russh::ChannelMsg::Data { data: b"queued".to_vec().into() }).await.unwrap();
+        let channel = TestFollowChannel { requests, started: Arc::default(), data: Some(russh::ChannelMsg::Data { data: b"progress".to_vec().into() }), inbound: Some(inbound) };
+        let began = Arc::new(tokio::sync::Notify::new());
+        let sending = began.clone();
+        // Like the SSH client driver, forward inbound data before taking the next outbound request.
+        let driver = tokio::spawn(async move {
+            sending.notify_one();
+            let _ = incoming.send(russh::ChannelMsg::Data { data: b"extra".to_vec().into() }).await;
+            assert_eq!(heard.recv().await, Some(FollowRequest::Busy));
+            assert_eq!(heard.recv().await, Some(FollowRequest::Signal));
+            assert_eq!(heard.recv().await, Some(FollowRequest::Close));
+        });
+        let wait = Duration::from_secs(60);
+        tokio::time::timeout(wait, began.notified()).await.unwrap();
+        let stop = FollowStop::default();
+        follow_ssh_channel(
+            channel,
+            "fixture",
+            &mut |_| {
+                stop.cancel();
+                false
+            },
+            Some(&stop),
+        )
+        .await;
+        tokio::time::timeout(wait, driver).await.expect("the SSH cleanup left both queues blocked").unwrap();
     }
 
     #[tokio::test]
@@ -3913,6 +4230,7 @@ pub(crate) mod test_rpc {
         id: russh::ChannelId,
         /// Whether the host has seen it closed.
         pub(crate) closed: bool,
+        pub(crate) killed_before_close: bool,
     }
 
     #[derive(Default)]
@@ -4192,7 +4510,7 @@ pub(crate) mod test_rpc {
                 match refused {
                     Some(reason) => reply.reject(reason).await,
                     None => {
-                        self.ctrl.sessions.lock().unwrap().push(MockSession { handle: session.handle(), id: channel.id(), closed: false });
+                        self.ctrl.sessions.lock().unwrap().push(MockSession { handle: session.handle(), id: channel.id(), closed: false, killed_before_close: false });
                         reply.accept().await
                     }
                 }
@@ -4278,6 +4596,17 @@ pub(crate) mod test_rpc {
                         let reply = self.ctrl.record_envelope(ch.stream_no, env);
                         let _ = ch.rep_tx.send(reply);
                     }
+                }
+                Ok(())
+            }
+
+            async fn signal(&mut self, channel: russh::ChannelId, signal: russh::Sig, _session: &mut russh::server::Session) -> Result<(), Self::Error> {
+                if matches!(signal, russh::Sig::KILL) {
+                    let _g = self.ctrl.changed_mu.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(session) = self.ctrl.sessions.lock().unwrap().iter_mut().find(|s| s.id == channel && !s.closed) {
+                        session.killed_before_close = true;
+                    }
+                    self.ctrl.changed_cv.notify_all();
                 }
                 Ok(())
             }

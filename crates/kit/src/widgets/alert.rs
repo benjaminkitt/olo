@@ -480,6 +480,7 @@ impl Timeout {
 pub struct Alert {
     icon: SharedString,
     message: SharedString,
+    message_changed: bool,
     buttons: Vec<SharedString>,
     on_choose: Chosen,
     /// The alert has the keyboard (its keys: Escape, and Return for its
@@ -522,6 +523,15 @@ pub enum AlertMessage {
 }
 
 impl Alert {
+    /// Replace this alert's text while leaving its buttons and keyboard focus in place.
+    pub fn set_message(&mut self, message: String, cx: &mut Cx<Self>) {
+        if self.message.as_ref() != message.as_str() {
+            self.message = message.into();
+            self.message_changed = true;
+            cx.invalidate();
+        }
+    }
+
     fn choose(&mut self, choice: Option<usize>, cx: &mut Cx<Self>) {
         if std::mem::replace(&mut self.done, true) {
             return;
@@ -593,6 +603,9 @@ impl View for Alert {
             self.buttons.iter().enumerate().map(|(i, label)| super::Button::new(label.clone()).min_width(each).default(i + 1 == n).on_click(cx.msg(AlertMessage::Choose(i))).into_element()),
         );
         let countdown = self.countdown(cx);
+        let spare = div().flex_1();
+        // A longer message can use all the spare space in the original layout.
+        let spare = if self.message_changed { spare.min_h(px(m::WINDOW_INSET)) } else { spare };
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -611,7 +624,7 @@ impl View for Alert {
                     // `DEFAULT_RING`.)
                     .child(div().w_full().mt(px(-MESSAGE_RISE)).child(message(self.message.clone())))
                     .children(countdown)
-                    .child(div().flex_1())
+                    .child(spare)
                     .child(row)
                     .child(div().h(px(DEFAULT_RING)).flex_shrink_0()),
             )
@@ -644,6 +657,7 @@ fn alert(title: &str, icon: &str, message: &str, buttons: &[&str], timeout: Opti
     let alert = Alert {
         icon: SharedString::from(icon.to_owned()),
         message: SharedString::from(message.to_owned()),
+        message_changed: false,
         buttons: buttons.iter().map(|b| SharedString::from(b.to_string())).collect(),
         on_choose,
         focus: FocusHandle::new(),

@@ -32,7 +32,7 @@ use olo_pool_ui::remote::Reach as _;
 use olo_rex_link::screen_wire::FollowEvent;
 use olo_screen_pane::{CommandOutput, LiveStream, StreamOpener};
 
-use crate::transport::{HostShell, sh_escape, shell_runtime};
+use crate::transport::{FollowStop, HostShell, sh_escape, shell_runtime};
 
 /// The helper's file on the host, as a shell there names it.
 pub fn helper_file() -> String {
@@ -212,12 +212,15 @@ pub fn follow(shell: &HostShell, following: &Following, run: Option<&str>, mut t
 
 /// A long command of the helper's (`screen install`), each line it says passed to `said`;
 /// how it ended. Blocks.
-pub fn run_saying(shell: &HostShell, args: &[&str], mut said: impl FnMut(&str) + Send, stop: &AtomicBool) -> Result<(), String> {
+pub fn run_saying(shell: &HostShell, args: &[&str], mut said: impl FnMut(&str) + Send, stop: &FollowStop) -> Result<(), String> {
+    if stop.is_stopped() {
+        return Err("Stopped.".into());
+    }
     let mut pending = String::new();
     let mut last = String::new();
     let command = format!("{} 2>&1; echo \"olo-ended:$?\"", screen_command(args, true).trim_start_matches("exec "));
     let mut status: Option<i32> = None;
-    shell_runtime().block_on(shell.follow(&command, &mut |bytes: &[u8]| {
+    shell_runtime().block_on(shell.follow_until(&command, stop, &mut |bytes: &[u8]| {
         pending.push_str(&String::from_utf8_lossy(bytes));
         while let Some(end) = pending.find('\n') {
             let line: String = pending.drain(..=end).collect();
@@ -229,11 +232,11 @@ pub fn run_saying(shell: &HostShell, args: &[&str], mut said: impl FnMut(&str) +
                 said(line);
             }
         }
-        !stop.load(Ordering::Acquire)
+        !stop.is_stopped()
     }));
     match status {
         Some(0) => Ok(()),
-        _ if stop.load(Ordering::Acquire) => Err("Stopped.".into()),
+        _ if stop.is_stopped() => Err("Stopped.".into()),
         // (3: Olo is put, and the host lacks something it needs: said by its status.)
         Some(3) => Ok(()),
         Some(_) => Err(if last.is_empty() { olo_kit::words::tr("The host’s helper failed.").to_owned() } else { last }),
@@ -398,7 +401,7 @@ impl StreamOpener for ArmadaScreens {
             // went well, else on its errors, as the helper says a refusal.)
             #[cfg(test)]
             HostShell::Test(answer) => {
-                let (ok, said) = answer(&command);
+                let (ok, said) = (answer.command)(&command);
                 Ok(if ok { CommandOutput { status: 0, stdout: said, stderr: String::new() } } else { CommandOutput { status: 1, stdout: String::new(), stderr: said } })
             }
         }

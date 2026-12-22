@@ -16,10 +16,15 @@
 //! (Until 2026-12-04 this painted a grey picture with an arrow on it and called it a
 //! screen: no session was ever started.)
 
+use std::collections::HashSet;
 use std::io::Write as _;
+use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::{RemoteScreenInfo, now_ms};
@@ -29,10 +34,211 @@ use olo_sync::Mutex;
 
 use crate::db::Db;
 use crate::endpoints::Supervisor;
+use crate::engine::{ArmadaEngine, activity::Actor};
 
 /// How long a listing answers for: what asks for the screens several times in one request
 /// (a vault's sync of each) runs the host's program once.
 const LISTED_FOR: Duration = Duration::from_millis(800);
+
+/// A running screen and the compositor it must replace.
+pub(crate) struct ScreenReload {
+    screen: RemoteScreenInfo,
+    session: Option<ScreenSession>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProgramFile {
+    device: u64,
+    inode: u64,
+}
+
+impl ProgramFile {
+    fn at(path: impl AsRef<Path>) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self { device: meta.dev(), inode: meta.ino() })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DisplayServer {
+    pid: u32,
+    program: ProgramFile,
+}
+
+struct ScreenSession {
+    pid: u32,
+    started: u64,
+    handle: OwnedFd,
+    old_server: DisplayServer,
+}
+
+impl ScreenSession {
+    fn capture(screen: &RemoteScreenInfo, runtime: &Path, bin: &Path) -> Option<Self> {
+        let pid = screen.pid.filter(|pid| i32::try_from(*pid).is_ok_and(|pid| pid > 0))?;
+        let started = session_start(pid)?;
+        // SAFETY: pidfd_open returns a new descriptor or -1 and takes no pointers.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as i32, 0u32) } as i32;
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: the successful call returned an owned descriptor.
+        let handle = unsafe { OwnedFd::from_raw_fd(fd) };
+        let session = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        let legacy = program_in(&session, bin, "tabula-session");
+        if !legacy && !program_in(&session, bin, "olo-session") {
+            return None;
+        }
+        let name = screen.screen_id.split_once('@').map_or(screen.screen_id.as_str(), |(name, _)| name);
+        let env = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let expected_runtime = screen.runtime.as_deref().map_or(runtime, Path::new);
+        let screen_env = |key: &[u8]| env.split(|b| *b == 0).find_map(|entry| entry.strip_prefix(key));
+        let screen_name = if legacy { screen_env(b"TABULA_SCREEN=").or_else(|| screen_env(b"OLO_SCREEN=")) } else { screen_env(b"OLO_SCREEN=").or_else(|| screen_env(b"TABULA_SCREEN=")) };
+        if !env.split(|b| *b == 0).any(|entry| entry.strip_prefix(b"XDG_RUNTIME_DIR=") == Some(expected_runtime.as_os_str().as_bytes())) || screen_name != Some(name.as_bytes()) {
+            return None;
+        }
+        let old_server = display_server(pid, bin)?;
+        (session_start(pid) == Some(started)).then_some(Self { pid, started, handle, old_server })
+    }
+
+    fn still_running(&self) -> bool {
+        let mut fd = libc::pollfd { fd: self.handle.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: fd refers to our own descriptor and the timeout is nonblocking.
+        (unsafe { libc::poll(&mut fd, 1, 0) }) == 0 && session_start(self.pid) == Some(self.started)
+    }
+
+    fn reload_if_replaced(&self, bin: &Path, installed: ProgramFile) {
+        if self.old_server.program != installed && self.still_running() && display_server(self.pid, bin).is_some_and(|server| server.program == self.old_server.program) {
+            // SAFETY: the descriptor pins the verified screen session even if its PID is reused.
+            unsafe { libc::syscall(libc::SYS_pidfd_send_signal, self.handle.as_raw_fd(), libc::SIGHUP, std::ptr::null::<libc::siginfo_t>(), 0u32) };
+        }
+    }
+}
+
+fn session_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    session_start_from_stat(&stat)
+}
+
+fn session_start_from_stat(stat: &[u8]) -> Option<u64> {
+    let end_name = stat.iter().rposition(|byte| *byte == b')')?;
+    let ticks = stat[end_name + 1..].split(|byte| byte.is_ascii_whitespace()).filter(|field| !field.is_empty()).nth(19)?;
+    std::str::from_utf8(ticks).ok()?.parse().ok()
+}
+
+fn program_in(exe: &Path, bin: &Path, name: &str) -> bool {
+    exe.parent() == Some(bin) && exe.file_name().is_some_and(|file| file.as_bytes().strip_suffix(b" (deleted)").unwrap_or(file.as_bytes()) == name.as_bytes())
+}
+
+fn display_server(session: u32, bin: &Path) -> Option<DisplayServer> {
+    let children = std::fs::read_to_string(format!("/proc/{session}/task/{session}/children")).ok()?;
+    children.split_whitespace().filter_map(|s| s.parse::<u32>().ok()).find_map(|pid| {
+        let exe = format!("/proc/{pid}/exe");
+        let path = std::fs::read_link(&exe).ok()?;
+        if !program_in(&path, bin, "olo-app-server") {
+            return None;
+        }
+        Some(DisplayServer { pid, program: ProgramFile::at(exe)? })
+    })
+}
+
+fn reload_screen_name(screen: &RemoteScreenInfo) -> String {
+    let name = if screen.name == screen.screen_id { screen.name.split('@').next().unwrap_or(&screen.name) } else { &screen.name };
+    olo_armada_proto::said_in_line(name, 120).unwrap_or_else(|| "screen".into())
+}
+
+impl ArmadaEngine {
+    pub(crate) fn capture_running_screens(&self, captured: &mut Vec<ScreenReload>) -> Option<bool> {
+        self.screens.invalidate_caches();
+        let inventory = self.current_screen_inventory();
+        self.capture_screen_reloads(&inventory.fresh_rows, captured);
+        (inventory.fresh && inventory.view.complete).then(|| inventory.view.screens.iter().any(|screen| screen.running))
+    }
+
+    pub(crate) fn capture_screen_reloads(&self, screens: &[RemoteScreenInfo], captured: &mut Vec<ScreenReload>) {
+        let bin = self.screens.prefix().join("bin");
+        let bin = bin.canonicalize().unwrap_or(bin);
+        for screen in screens.iter().filter(|screen| screen.running) {
+            let session = ScreenSession::capture(screen, self.screens.runtime(), &bin);
+            let generation = |session: &Option<ScreenSession>| session.as_ref().map(|session| (session.pid, session.started));
+            if let Some(prior) = captured.iter_mut().find(|prior| prior.screen.screen_id == screen.screen_id && generation(&prior.session) == generation(&session)) {
+                if let (Some(old), Some(current)) = (&mut prior.session, &session)
+                    && old.old_server.program == current.old_server.program
+                {
+                    old.old_server = current.old_server;
+                }
+                continue;
+            }
+            captured.push(ScreenReload { screen: screen.clone(), session });
+        }
+    }
+
+    pub(crate) fn finish_screens_update(&self, id: &str, actor: &Actor, release: &str, screens: Vec<ScreenReload>, stop: &AtomicBool) -> Option<usize> {
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        let bin = self.screens.prefix().join("bin");
+        let bin = bin.canonicalize().unwrap_or(bin);
+        let Some(installed) = ProgramFile::at(bin.join("olo-app-server")) else { return Some(0) };
+        let mut waiting: Vec<_> = screens.into_iter().filter_map(|screen| Some((screen.screen, screen.session?))).collect();
+        if waiting.is_empty() {
+            return Some(0);
+        }
+        // Release-installed headless sessions may not follow the install. Ask only sessions
+        // still on their captured compositor and count the ones that take the installed file.
+        for (_, session) in &waiting {
+            if stop.load(Ordering::SeqCst) {
+                return None;
+            }
+            session.reload_if_replaced(&bin, installed);
+        }
+        let end = Instant::now() + Duration::from_secs(12);
+        let mut reloaded = Vec::new();
+        while !waiting.is_empty() && !stop.load(Ordering::SeqCst) {
+            waiting.retain(|(screen, session)| {
+                if !session.still_running() || session.old_server.program == installed {
+                    return false;
+                }
+                if display_server(session.pid, &bin).is_some_and(|server| server != session.old_server && server.program == installed) {
+                    reloaded.push(screen.clone());
+                    return false;
+                }
+                true
+            });
+            if waiting.is_empty() || Instant::now() >= end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        let mut projects = std::collections::BTreeMap::<String, Vec<String>>::new();
+        let mut agents = std::collections::BTreeMap::<(String, String), Vec<String>>::new();
+        for screen in &reloaded {
+            let Some(tree) = &screen.tree_id else { continue };
+            let name = reload_screen_name(screen);
+            projects.entry(tree.clone()).or_default().push(name.clone());
+            if let Some(handle) = &screen.assigned_agent {
+                agents.entry((tree.clone(), handle.clone())).or_default().push(name);
+            }
+        }
+        for (tree, names) in projects {
+            self.person_acted_on_project(
+                &tree,
+                actor,
+                &format!("updated Agent Screens on this host to {release}. This project's running screens reloaded: {}.", names.join(", ")),
+                serde_json::json!({ "did": "updated_agent_screens", "release": release, "names": names }),
+            );
+        }
+        for ((tree, handle), names) in agents {
+            let subject = if names.len() == 1 { "Your screen" } else { "Your screens" };
+            let again = if names.len() == 1 { "it" } else { "them" };
+            let text = format!("{subject} {} reloaded: Agent Screens on this host was updated to {release}. Look at {again} again before you go on.", names.join(", "));
+            self.tell_screen_reload(&tree, &handle, id, &text);
+        }
+        Some(reloaded.len())
+    }
+}
 
 /// An older helper never sees a secret pipe or a guarded command.
 const GUARDED_FILL: &[u8] = olo_screen_fill_wire::CAPABILITY.as_bytes();
@@ -51,10 +257,10 @@ struct ToolCaps {
 }
 
 /// Inspect `program` (`desktop/bin/olo-screen`) once for the markers we depend on.
-fn inspect_program(program: &Path) -> ToolCaps {
-    let Ok(bytes) = std::fs::read(program) else { return ToolCaps::default() };
+fn inspect_program(program: &Path) -> Option<ToolCaps> {
+    let bytes = std::fs::read(program).ok()?;
     let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-    ToolCaps { guarded_fill: has(GUARDED_FILL), isolates_agent_screens: has(ISOLATES_AGENT_SCREENS) }
+    Some(ToolCaps { guarded_fill: has(GUARDED_FILL), isolates_agent_screens: has(ISOLATES_AGENT_SCREENS) })
 }
 
 /// Installed `(tag, version)` metadata under `prefix/share/olo` (`release.json` + `version`).
@@ -184,18 +390,39 @@ fn dir_stamp(dir: &Path) -> DirStamp {
 
 type AgentScreenCacheEntry = (Instant, DirStamp, DirStamp, Vec<RemoteScreenInfo>);
 
+#[derive(Default)]
+struct ListedFor {
+    generation: u64,
+    entries: std::collections::HashMap<(PathBuf, PathBuf), AgentScreenCacheEntry>,
+}
+
 pub struct ScreenManager {
     db: Arc<Db>,
     /// Where Olo is on this host, for its screens.
     prefix: PathBuf,
     /// The runtime folder the host's screens are kept in ([`runtime_dir`]).
     runtime: PathBuf,
-    listed: Mutex<Option<(Instant, Vec<RemoteScreenInfo>)>>,
+    listed: Mutex<ListedScreens>,
     /// Per-run `list_for` cache keyed by `(run_dir, screens_state_dir)`, validated by
     /// lightweight directory mtime stamps and cleared on mutations or inotify events.
-    listed_for: Mutex<std::collections::HashMap<(PathBuf, PathBuf), AgentScreenCacheEntry>>,
+    listed_for: Mutex<ListedFor>,
     /// What the installed `olo-screen` supports, cached by `(len, modified)`.
     tool_caps: Mutex<Option<((u64, std::time::SystemTime), ToolCaps)>>,
+}
+
+#[derive(Default)]
+struct ListedScreens {
+    generation: u64,
+    /// Older replies cannot change the saved screens or fill the cache after this point.
+    watermark: u64,
+    verified: Option<(u64, Instant, Vec<RemoteScreenInfo>)>,
+}
+
+impl ListedScreens {
+    fn invalidate(&mut self) {
+        self.generation += 1;
+        self.watermark = self.generation;
+    }
 }
 
 /// The runtime folder of the account the daemon runs as, for the account's screens: the
@@ -297,6 +524,26 @@ fn lingers(uid: libc::uid_t) -> bool {
     name.is_some_and(|name| !name.is_empty() && !name.contains('/') && Path::new("/var/lib/systemd/linger").join(name).exists())
 }
 
+/// An incomplete or malformed answer cannot establish that any screen has stopped.
+fn parse_screen_list(bytes: &[u8]) -> Option<Vec<serde_json::Value>> {
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    let mut names = HashSet::new();
+    // The same name rules as screen-pane's valid_name.
+    for row in &rows {
+        let name = row["name"].as_str()?;
+        if name.is_empty()
+            || name.len() > 40
+            || !name.as_bytes()[0].is_ascii_alphanumeric()
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !names.insert(name)
+            || !matches!(row["state"].as_str(), Some("running" | "stopped" | "archived"))
+        {
+            return None;
+        }
+    }
+    Some(rows)
+}
+
 /// A screen as `olo-screen list` tells of it (none: one archived, or not one).
 fn listed_screen(s: &serde_json::Value) -> Option<RemoteScreenInfo> {
     let name = s["name"].as_str()?.to_owned();
@@ -353,8 +600,12 @@ pub type RunInRun = (Vec<String>, Vec<(String, String)>);
 /// Where Olo's desktop programs for hosts are, for the account of home `home`:
 /// `OLO_HOST_DESKTOP` (another place, as Olo's helper for hosts reads it), else
 /// `~/.local/share/olo/desktop`.
-fn desktop_prefix(home: &Path) -> PathBuf {
-    std::env::var_os("OLO_HOST_DESKTOP").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".local/share/olo/desktop"))
+pub(crate) fn desktop_prefix(home: &Path) -> PathBuf {
+    std::env::var_os("OLO_HOST_DESKTOP").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| default_desktop_prefix(home))
+}
+
+pub(crate) fn default_desktop_prefix(home: &Path) -> PathBuf {
+    home.join(".local/share/olo/desktop")
 }
 
 /// Whether Agent Screens are set up on this host for the account of home `home` and new
@@ -362,14 +613,17 @@ fn desktop_prefix(home: &Path) -> PathBuf {
 /// with no manager).
 pub fn set_up(home: &Path) -> bool {
     let program = desktop_prefix(home).join("bin/olo-screen");
-    program.is_file() && inspect_program(&program).isolates_agent_screens
+    program.is_file() && inspect_program(&program).is_some_and(|caps| caps.isolates_agent_screens)
 }
 
 impl ScreenManager {
-    /// The host's screens, kept in runtime folder `runtime` (the account's: [`runtime_dir`]).
+    /// Screens in `runtime` using the desktop installed under the given home.
     pub fn new(db: Arc<Db>, home_dir: &Path, runtime: PathBuf) -> Self {
-        let prefix = desktop_prefix(home_dir);
-        Self { db, prefix, runtime, listed: Mutex::new(None), listed_for: Mutex::new(std::collections::HashMap::new()), tool_caps: Mutex::new(None) }
+        Self::with_prefix(db, default_desktop_prefix(home_dir), runtime)
+    }
+
+    pub(crate) fn with_prefix(db: Arc<Db>, prefix: PathBuf, runtime: PathBuf) -> Self {
+        Self { db, prefix, runtime, listed: Mutex::new(ListedScreens::default()), listed_for: Mutex::new(ListedFor::default()), tool_caps: Mutex::new(None) }
     }
 
     fn program(&self) -> PathBuf {
@@ -386,21 +640,27 @@ impl ScreenManager {
         self.program().is_file()
     }
 
+    /// A missing tool is different from one that exists but cannot be inspected.
+    pub(crate) fn tool_absent(&self) -> bool {
+        std::fs::symlink_metadata(self.program()).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }
+
     pub(crate) fn installed_meta(&self) -> InstalledRelease {
         installed_release(&self.prefix)
     }
 
     /// Drop cached listings and capability probes (for example after an Agent Screens update).
     pub fn invalidate_caches(&self) {
-        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.listed_for.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.invalidate_listings();
         *self.tool_caps.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Drop cached screen listings (without re-reading the `olo-screen` binary for caps).
     pub fn invalidate_listings(&self) {
-        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.listed_for.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.listed.lock().unwrap_or_else(|e| e.into_inner()).invalidate();
+        let mut listed_for = self.listed_for.lock().unwrap_or_else(|e| e.into_inner());
+        listed_for.generation += 1;
+        listed_for.entries.clear();
     }
 
     /// Plain-words refusal when an installed `olo-screen` predates per-agent screen
@@ -454,19 +714,14 @@ impl ScreenManager {
         let path = std::env::join_paths(std::iter::once(self.prefix.join("bin")).chain(std::env::split_paths(&path))).unwrap_or(path);
         // (Nothing of the daemon's goes with it, a screen it starts living on: `fds::command`.)
         let mut tool = olo_armada_proto::fds::command(program);
-        tool.args(args)
-            .env("PATH", path)
-            .env("XDG_RUNTIME_DIR", &self.runtime)
-            .env_remove("OLO_SCREENS_STATE")
-            .env_remove("OLO_SCREENS_STATE_FOR")
-            .stdin(Stdio::null());
+        tool.args(args).env("PATH", path).env("XDG_RUNTIME_DIR", &self.runtime).env_remove("OLO_SCREENS_STATE").env_remove("OLO_SCREENS_STATE_FOR").stdin(Stdio::null());
         Ok(tool)
     }
 
     /// Run it, and what it answered: its output, or its own words of why not.
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         let out = self.tool(args)?.output().map_err(|e| format!("olo-screen: {e}"))?;
-        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.listed.lock().unwrap_or_else(|e| e.into_inner()).invalidate();
         if out.status.success() {
             return Ok(out.stdout);
         }
@@ -476,18 +731,35 @@ impl ScreenManager {
 
     /// The host's screens, running and stopped, each with whose it is.
     pub fn list(&self) -> Vec<RemoteScreenInfo> {
-        if let Some((at, listed)) = &*self.listed.lock().unwrap_or_else(|e| e.into_inner())
-            && at.elapsed() < LISTED_FOR
-        {
-            return listed.clone();
-        }
+        self.list_checked(false).unwrap_or_else(|| self.listed.lock().unwrap_or_else(|e| e.into_inner()).verified.as_ref().map(|(_, _, screens)| screens.clone()).unwrap_or_default())
+    }
+
+    /// None if there is no current verified list of the account's screens.
+    pub(crate) fn list_checked(&self, fresh: bool) -> Option<Vec<RemoteScreenInfo>> {
+        let generation = {
+            let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
+            if !fresh
+                && let Some((generation, at, screens)) = &listed.verified
+                && *generation == listed.watermark
+                && at.elapsed() < LISTED_FOR
+            {
+                return Some(screens.clone());
+            }
+            listed.generation += 1;
+            listed.generation
+        };
+        let asked = Instant::now();
         let owned = self.db.list_screens().unwrap_or_default();
-        // (None: the host couldn't be asked, or has no Olo yet.)
-        let answered: Option<Vec<serde_json::Value>> = match self.tool(&["list"]).and_then(|mut tool| tool.output().map_err(|e| e.to_string())) {
-            Ok(out) if out.status.success() => serde_json::from_slice(&out.stdout).ok(),
+        let answered = match self.tool(&["list"]).and_then(|mut tool| tool.output().map_err(|e| e.to_string())) {
+            Ok(out) if out.status.success() => parse_screen_list(&out.stdout),
             _ => None,
         };
-        let said = answered.clone().unwrap_or_default();
+        let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
+        if generation < listed.watermark {
+            return listed.verified.as_ref().filter(|(generation, _, _)| *generation == listed.watermark).map(|(_, _, screens)| screens.clone());
+        }
+        listed.watermark = generation;
+        let said = answered?;
         let mut screens: Vec<RemoteScreenInfo> = said
             .iter()
             .filter_map(|s| {
@@ -501,15 +773,12 @@ impl ScreenManager {
             })
             .collect();
         screens.sort_by(|a, b| (!a.running, a.screen_id.as_str()).cmp(&(!b.running, b.screen_id.as_str())));
-        // (Whose a screen was is forgotten with the screen, one deleted on the host; a host
-        // that couldn't be asked has forgotten nothing.)
-        if answered.is_some() {
-            for gone in owned.iter().filter(|o| !said.iter().any(|s| s["name"].as_str() == Some(o.screen_id.as_str()))) {
-                let _ = self.db.remove_screen(&gone.screen_id);
-            }
+        // Only an accepted, successful list may forget deleted screens.
+        for gone in owned.iter().filter(|o| !said.iter().any(|s| s["name"].as_str() == Some(o.screen_id.as_str()))) {
+            let _ = self.db.remove_screen(&gone.screen_id);
         }
-        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), screens.clone()));
-        screens
+        listed.verified = Some((generation, asked, screens.clone()));
+        Some(screens)
     }
 
     /// `olo-screen` with `args`, run in an agent's run by its supervisor, its screens
@@ -560,39 +829,55 @@ impl ScreenManager {
     /// the run's folder). Returns empty when the installed `olo-screen` predates per-agent
     /// screen isolation, so the account's screens are never listed as any agent's.
     pub fn list_for(&self, ctx: &AgentRunScreens<'_>) -> Vec<RemoteScreenInfo> {
-        if !self.isolates_agent_screens() {
+        if !self.tool_caps().is_some_and(|caps| caps.isolates_agent_screens) {
             return Vec::new();
         }
-        let Some(run_name) = ctx.run.file_name().map(|n| n.to_string_lossy().into_owned()) else { return Vec::new() };
         let key = (ctx.run.to_path_buf(), ctx.screens_state.to_path_buf());
         let rt_stamp = dir_stamp(&ctx.run.join("olo-screens"));
         let st_stamp = dir_stamp(ctx.screens_state);
-        if let Some((at, prev_rt, prev_st, cached)) = self.listed_for.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
-            && at.elapsed() < LISTED_FOR_AGENT
-            && *prev_rt == rt_stamp
-            && *prev_st == st_stamp
-        {
-            return cached.clone();
-        }
-        let Ok(out) = self.run_for(ctx, &["list"], None) else { return Vec::new() };
-        let said: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_default();
-        let rows: Vec<RemoteScreenInfo> = said
-            .iter()
-            .filter_map(|s| {
-                let mut info = listed_screen(s)?;
-                info.screen_id = format!("{}@{run_name}", info.screen_id);
-                info.assigned_agent = Some(ctx.handle.to_owned());
-                info.runtime = Some(ctx.run.to_string_lossy().into_owned());
-                info.screens_state = Some(ctx.screens_state.to_string_lossy().into_owned());
-                Some(info)
-            })
-            .collect();
+        let asked = Instant::now();
+        let generation = {
+            let cache = self.listed_for.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, prev_rt, prev_st, cached)) = cache.entries.get(&key)
+                && at.elapsed() < LISTED_FOR_AGENT
+                && *prev_rt == rt_stamp
+                && *prev_st == st_stamp
+            {
+                return cached.clone();
+            }
+            cache.generation
+        };
+        let Some(rows) = self.list_for_checked(ctx) else { return Vec::new() };
         let mut cache = self.listed_for.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.len() > 256 {
-            cache.retain(|_, (at, ..)| at.elapsed() < LISTED_FOR_AGENT);
+        if generation == cache.generation && cache.entries.get(&key).is_none_or(|(at, ..)| *at <= asked) {
+            if cache.entries.len() > 256 {
+                cache.entries.retain(|_, (at, ..)| at.elapsed() < LISTED_FOR_AGENT);
+            }
+            cache.entries.insert(key, (asked, rt_stamp, st_stamp, rows.clone()));
         }
-        cache.insert(key, (Instant::now(), rt_stamp, st_stamp, rows.clone()));
         rows
+    }
+
+    /// Fresh run evidence for inventory and agent summary publication.
+    pub(crate) fn list_for_checked(&self, ctx: &AgentRunScreens<'_>) -> Option<Vec<RemoteScreenInfo>> {
+        if !self.tool_caps()?.isolates_agent_screens {
+            return Some(Vec::new());
+        }
+        let run_name = ctx.run.file_name()?.to_string_lossy();
+        let out = self.run_for(ctx, &["list"], None).ok()?;
+        let said = parse_screen_list(out.as_bytes())?;
+        Some(
+            said.iter()
+                .filter_map(|s| {
+                    let mut info = listed_screen(s)?;
+                    info.screen_id = format!("{}@{run_name}", info.screen_id);
+                    info.assigned_agent = Some(ctx.handle.to_owned());
+                    info.runtime = Some(ctx.run.to_string_lossy().into_owned());
+                    info.screens_state = Some(ctx.screens_state.to_string_lossy().into_owned());
+                    Some(info)
+                })
+                .collect(),
+        )
     }
 
     /// A screen started for an agent, in its run (`ctx`), and a program run on it if one
@@ -620,7 +905,7 @@ impl ScreenManager {
     }
 
     pub fn get(&self, screen_id: &str) -> Option<RemoteScreenInfo> {
-        self.list().into_iter().find(|s| s.screen_id == screen_id)
+        self.list_checked(false)?.into_iter().find(|s| s.screen_id == screen_id)
     }
 
     /// A screen of the account's started (or one that was stopped, started again), and a
@@ -641,8 +926,9 @@ impl ScreenManager {
         let mut info = self.get(&name).ok_or_else(|| format!("the screen `{name}` was started and isn’t listed"))?;
         info.assigned_agent = None;
         info.created_at = now_ms();
+        let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
+        listed.invalidate();
         let _ = self.db.upsert_screen(&info);
-        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(info)
     }
 
@@ -658,31 +944,32 @@ impl ScreenManager {
         if info.created_at == 0 {
             info.created_at = now_ms();
         }
+        let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
+        listed.invalidate();
         let _ = self.db.upsert_screen(&info);
-        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(info)
     }
 
     /// Capabilities of the host's installed `olo-screen`, cached by `(len, modified)`.
-    fn tool_caps(&self) -> ToolCaps {
+    fn tool_caps(&self) -> Option<ToolCaps> {
         let program = self.program();
-        let Ok(meta) = std::fs::metadata(&program) else { return ToolCaps::default() };
-        let key = (meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH));
+        let meta = std::fs::metadata(&program).ok()?;
+        let key = (meta.len(), meta.modified().ok()?);
         let mut known = self.tool_caps.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((of, caps)) = &*known
             && *of == key
         {
-            return *caps;
+            return Some(*caps);
         }
-        let caps = inspect_program(&program);
+        let caps = inspect_program(&program)?;
         *known = Some((key, caps));
-        caps
+        Some(caps)
     }
 
     /// Whether the host's `olo-screen` honours `OLO_SCREENS_STATE` to keep each agent's
     /// screens in its own folder.
     pub fn isolates_agent_screens(&self) -> bool {
-        self.tool_caps().isolates_agent_screens
+        self.tool_caps().is_some_and(|caps| caps.isolates_agent_screens)
     }
 
     pub(crate) fn fill_target(&self, ctx: Option<&AgentRunScreens<'_>>, name: &str, find: Option<&Find>, actor: Option<&str>) -> Result<Target, Report> {
@@ -722,7 +1009,7 @@ impl ScreenManager {
     /// Never relay stderr from a process that has handled a secret.
     fn call_guarded_fill<T: serde::de::DeserializeOwned>(&self, ctx: Option<&AgentRunScreens<'_>>, args: &[&str], secret: Option<&str>) -> Result<T, Report> {
         let unsupported = || Report::refused(Refusal::Unsupported);
-        if !self.tool_caps().guarded_fill || ctx.is_some() && self.require_agent_screens().is_err() {
+        if !self.tool_caps().is_some_and(|caps| caps.guarded_fill) || ctx.is_some() && self.require_agent_screens().is_err() {
             return Err(unsupported());
         }
         let lost = || if secret.is_some() { Report::refused(Refusal::DeliveryUnknown) } else { unsupported() };
@@ -752,6 +1039,195 @@ impl ScreenManager {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn issue209_session_start_accepts_non_utf8_process_name() {
+        let mut stat = b"123 (name)\xff left) S".to_vec();
+        for _ in 0..18 {
+            stat.extend_from_slice(b" 0");
+        }
+        stat.extend_from_slice(b" 123456 789");
+        assert_eq!(session_start_from_stat(&stat), Some(123456));
+    }
+
+    #[test]
+    fn issue209_prefix_child_accepts_relative_tmpdir() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("scratch")).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "screens::tests::issue209_test_engine_ignores_inherited_screen_prefix", "--nocapture"])
+            .current_dir(root.path())
+            .env("TMPDIR", "scratch")
+            .env_remove("OLO_TEST_SCREEN_PREFIX_CHILD")
+            .env_remove("OLO_TEST_SCREEN_PREFIX_ROOT")
+            .env_remove("OLO_HOST_DESKTOP")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && stdout.contains("1 passed;"), "the prefix test failed under relative TMPDIR:\n{stdout}\n{}", String::from_utf8_lossy(&child.stderr));
+    }
+
+    #[test]
+    fn issue209_test_engine_ignores_inherited_screen_prefix() {
+        const MARKER: &str = "OLO_TEST_SCREEN_PREFIX_CHILD";
+        const ROOT: &str = "OLO_TEST_SCREEN_PREFIX_ROOT";
+        const NAME: &str = "screens::tests::issue209_test_engine_ignores_inherited_screen_prefix";
+        const CHECKED: &str = "private screen prefix checked";
+        let args = ["--exact", NAME, "--nocapture"];
+        if let Some(parent) = std::env::var_os(MARKER) {
+            // SAFETY: getppid takes no arguments and only reads our parent PID.
+            let parent_pid = unsafe { libc::getppid() };
+            assert_eq!(parent.to_str().and_then(|pid| pid.parse::<i32>().ok()), Some(parent_pid));
+            assert_eq!(std::env::args_os().skip(1).collect::<Vec<_>>(), args.map(std::ffi::OsString::from));
+            let root = PathBuf::from(std::env::var_os(ROOT).unwrap()).canonicalize().unwrap();
+            assert_eq!(std::env::current_dir().unwrap().canonicalize().unwrap(), root);
+            assert!(root.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+            let inherited = root.join("inherited");
+            assert_eq!(PathBuf::from(std::env::var_os("OLO_HOST_DESKTOP").unwrap()).canonicalize().unwrap(), inherited);
+            assert_eq!(std::fs::read(inherited.join("bin/olo-screen")).unwrap(), b"sentinel");
+            let home = root.join("home");
+            let engine = ArmadaEngine::open_in(root.join("state"), root.join("daemon.sock"), home.clone(), "dana".into(), root.join("run")).unwrap();
+            assert_eq!(engine.screens.prefix(), home.join(".local/share/olo/desktop"), "test engine chose the inherited screen prefix");
+            stand_in_olo(&home);
+            assert!(engine.screens.list_checked(true).is_some());
+            assert_eq!(std::fs::read(inherited.join("bin/olo-screen")).unwrap(), b"sentinel");
+            println!("{CHECKED}");
+            return;
+        }
+        let scratch = std::env::temp_dir().canonicalize().unwrap();
+        let dir = tempfile::tempdir_in(&scratch).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let inherited = root.join("inherited");
+        std::fs::create_dir_all(inherited.join("bin")).unwrap();
+        let inherited = inherited.canonicalize().unwrap();
+        std::fs::write(inherited.join("bin/olo-screen"), b"sentinel").unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(args)
+            .current_dir(&root)
+            .env(MARKER, std::process::id().to_string())
+            .env(ROOT, &root)
+            .env("TMPDIR", &scratch)
+            .env("OLO_HOST_DESKTOP", &inherited)
+            .output()
+            .unwrap();
+        assert_eq!(std::fs::read(inherited.join("bin/olo-screen")).unwrap(), b"sentinel");
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed;") && stdout.contains(CHECKED),
+            "the isolated prefix child did not check its fixture:\n{stdout}\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+
+    /// Retry `ETXTBSY` when spawning a freshly copied binary alongside other
+    /// test threads whose `fork()` can briefly inherit the copy's write fd.
+    fn spawn_copied(cmd: &mut Command) -> std::process::Child {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match cmd.spawn() {
+                Ok(child) => return child,
+                Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("spawn copied binary: {e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn issue209_stopped_compositor_wait_is_an_interrupted_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = ArmadaEngine::open_in(dir.path().join("state"), dir.path().join("armada.sock"), dir.path().join("home"), "dana".into(), dir.path().join("run")).unwrap();
+        let bin = engine.screens.prefix().join("bin");
+        assert_eq!(bin, dir.path().join("home/.local/share/olo/desktop/bin"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let session = bin.join("olo-session");
+        let compositor = bin.join("olo-app-server");
+        let ready = dir.path().join("ready");
+        let heard = dir.path().join("hup");
+        std::fs::copy("/bin/sh", &session).unwrap();
+        std::fs::copy("/usr/bin/sleep", &compositor).unwrap();
+        let mut child = spawn_copied(
+            Command::new(&session)
+                .args(["-c", "\"$1\" 20 & child=$!; trap 'printf hup > \"$2\"' HUP; trap 'kill \"$child\"; wait \"$child\"; exit 0' TERM; printf ready > \"$3\"; while kill -0 \"$child\" 2>/dev/null; do wait \"$child\" || :; done", "fixture"])
+                .arg(&compositor)
+                .arg(&heard)
+                .arg(&ready)
+                .env("XDG_RUNTIME_DIR", engine.screens.runtime())
+                .env("OLO_SCREEN", "qa"),
+        );
+        let pid = child.id();
+        let bin = bin.canonicalize().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (!ready.is_file() || display_server(pid, &bin).is_none()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let screen = RemoteScreenInfo { screen_id: "qa".into(), pid: Some(pid), running: true, ..Default::default() };
+        let captured = ScreenSession::capture(&screen, engine.screens.runtime(), &bin);
+        let replacement = bin.join("new-compositor");
+        std::fs::copy("/usr/bin/sleep", &replacement).unwrap();
+        std::fs::rename(replacement, &compositor).unwrap();
+        let stop = AtomicBool::new(false);
+        let (result, heard_hup) = std::thread::scope(|scope| {
+            let stopper = scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !heard.is_file() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let heard_hup = heard.is_file();
+                std::thread::sleep(Duration::from_millis(250));
+                stop.store(true, Ordering::SeqCst);
+                heard_hup
+            });
+            let result = engine.finish_screens_update("fixture", &Actor::default(), "v2026.12.10", vec![ScreenReload { screen, session: captured }], &stop);
+            (result, stopper.join().unwrap())
+        });
+        // SAFETY: this is the child spawned by the fixture above.
+        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        let _ = child.wait();
+        assert!(heard_hup, "the pinned session never received its reload signal");
+        assert_eq!(result, None, "an interrupted reload was credited as completed");
+        assert_eq!(engine.finish_screens_update("fixture", &Actor::default(), "v2026.12.10", Vec::new(), &stop), None);
+        stop.store(false, Ordering::SeqCst);
+        assert_eq!(engine.finish_screens_update("fixture", &Actor::default(), "v2026.12.10", Vec::new(), &stop), Some(0));
+    }
+
+    #[test]
+    fn issue209_session_name_follows_the_legacy_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let legacy = bin.join("tabula-session");
+        let current = bin.join("olo-session");
+        let compositor = bin.join("olo-app-server");
+        std::fs::copy("/bin/sh", &legacy).unwrap();
+        std::fs::copy("/bin/sh", &current).unwrap();
+        std::fs::copy("/usr/bin/sleep", &compositor).unwrap();
+        let capture = |program: &Path, preferred: &str, inherited: &str| {
+            let mut child = spawn_copied(
+                Command::new(program)
+                    .args(["-c", "\"$1\" 15 & child=$!; trap 'kill \"$child\"; wait \"$child\"; exit 0' TERM; wait \"$child\"", "fixture"])
+                    .arg(&compositor)
+                    .env("XDG_RUNTIME_DIR", dir.path())
+                    .env("TABULA_SCREEN", preferred)
+                    .env("OLO_SCREEN", inherited),
+            );
+            let pid = child.id();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let bin = bin.canonicalize().unwrap();
+            while display_server(pid, &bin).is_none() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let screen = RemoteScreenInfo { screen_id: "qa".into(), pid: Some(pid), running: true, ..Default::default() };
+            let found = ScreenSession::capture(&screen, dir.path(), &bin).is_some();
+            // SAFETY: this is the child spawned above, still ours until it is waited for.
+            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            let _ = child.wait();
+            found
+        };
+        assert!(capture(&current, "other", "qa"));
+        assert!(capture(&legacy, "qa", "other"), "the pinned legacy session was omitted");
+    }
 
     /// No new run's sockets go in a login's runtime folder, lingering or not: not one the
     /// build before handed over, nor one the daemon was given, nor one reached by a link;

@@ -157,6 +157,9 @@ other: +{n}
 1 screen
 1 scherm
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+Op deze host is 1 scherm actief: {}. Het wordt opnieuw geladen bij het bijwerken van Agentschermen. De vensters keren terug, maar lopend werk kan verloren gaan en de agent die het scherm gebruikt, wordt onderbroken.
+
 1 second
 1 seconde
 
@@ -7784,6 +7787,9 @@ Komen de nummers overeen, bevestig dan hier en op de telefoon.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Registreert het touchpad niets, dan raakt uw mouw het niet. Druk op de spatiebalk om dit over te slaan.
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+Als je wacht, wordt Agentschermen automatisch bijgewerkt zodra de schermen zijn gestopt.
+
 Ignore
 Negeren
 
@@ -8177,6 +8183,9 @@ Geïnstalleerd, maar de dienst draait niet.
 
 Installing
 Installeren
+
+Installing Olo
+Olo installeren
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Na installatie van de dienst slaan de ventilatoren eerder aan. Standaard gebruikt Adaptieve prestaties het profiel Koel en Lage latentie het profiel Koeler. Accubesparing en standen op Automatisch gebruiken de firmware-instellingen.
@@ -15651,6 +15660,9 @@ Schermen op deze computer
 Screens on {}
 Schermen op {}
 
+Screens running on this host: {}. Update Now reloads them.
+Actieve schermen op deze host: {}. Nu bijwerken laadt de schermen opnieuw.
+
 Screenshot
 Schermafdruk
 
@@ -18162,6 +18174,9 @@ De host kon de upload niet afronden. {}
 The host couldn’t read an upload record. Start the upload again.
 De host kon een uploadvermelding niet lezen. Start de upload opnieuw.
 
+The host did not list its Agent Screens.
+De host gaf geen lijst van zijn Agentschermen.
+
 The host did not return a live run for elevation.
 De host heeft geen actieve uitvoering teruggegeven om rechten aan te verlenen.
 
@@ -18200,6 +18215,9 @@ De host heeft hem opnieuw uitgevoerd, maar zei niet als welke job.
 
 The host reads its history once after an update, to list it here: {}% read.
 De host leest zijn geschiedenis één keer na een update, om die hier te tonen: {}% gelezen.
+
+The host release changed. Check Agent Screens again.
+De hostversie is gewijzigd. Controleer Agentschermen opnieuw.
 
 The host said nothing for {} seconds.
 De host zei {} seconden niets.
@@ -20146,11 +20164,17 @@ Agentschermen bijwerken ({} → {})
 Update Agent Screens (→ {})
 Agentschermen bijwerken (→ {})
 
+Update Agent Screens now?
+Agentschermen nu bijwerken?
+
 Update Interval
 Update-interval
 
 Update Now
 Nu bijwerken
+
+Update Now…
+Nu bijwerken…
 
 Update Olo host helper
 Olo-hosthulpprogramma bijwerken
@@ -20229,6 +20253,9 @@ Deze {} bijwerken…
 
 Update Token Manager
 Token Manager bijwerken
+
+Update and Reload
+Bijwerken en opnieuw laden
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Bijwerken vraagt bij de pakketbron van Rex om een nieuwere versie en installeert deze als die er is.
@@ -20820,6 +20847,15 @@ Wachten…
 
 Waiting for power
 Wachten op netvoeding
+
+Waiting for running screens to stop: {}.
+Wacht tot actieve schermen zijn gestopt: {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+Wacht tot actieve schermen zijn gestopt: {}. Agentschermen wordt dan automatisch bijgewerkt.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+Wacht tot actieve schermen zijn gestopt: {}. Agentschermen wordt dan automatisch bijgewerkt. Nu bijwerken laadt de schermen opnieuw.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 Wacht tot actieve schermen stoppen: {}. Stop ze om bij te werken zonder actieve sessies te onderbreken.
@@ -23760,6 +23796,9 @@ other: {n} minuten
 one: {n} minuut geleden
 other: {n} minuten geleden
 
+{n} more
+other: nog {n}
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: Nog {n} regel wordt niet getoond: het wordt niet aangeboden om te kopiëren.
 other: Nog {n} regels worden niet getoond: het wordt niet aangeboden om te kopiëren.
@@ -23811,6 +23850,10 @@ other: {n} andere privésleutels in ~/.ssh
 {n} other projects need you
 one: {n} ander project heeft u nodig
 other: {n} andere projecten hebben u nodig
+
+{n} other screens
+one: {n} ander scherm
+other: {n} andere schermen
 
 {n} overdue
 one: {n} te laat
@@ -23915,6 +23958,14 @@ other: {n} schermen
 {n} screens are in other projects.
 one: {n} scherm staat in een ander project.
 other: {n} schermen staan in andere projecten.
+
+{n} screens in other projects
+one: {n} scherm in een ander project
+other: {n} schermen in andere projecten
+
+{n} screens reloaded.
+one: {n} scherm opnieuw geladen.
+other: {n} schermen opnieuw geladen.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: {n} scherm op AirPlay. Klik om te pauzeren of te stoppen.
@@ -25126,6 +25177,9 @@ nog {}
 {} said:
 {} zei:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+Op deze host zijn {} schermen actief: {}. Ze worden allemaal opnieuw geladen bij het bijwerken van Agentschermen. De vensters keren terug, maar lopend werk kan verloren gaan en de agents die een scherm gebruiken, worden onderbroken.
+
 {} selected
 {} geselecteerd
 
@@ -25261,6 +25315,9 @@ meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen mi
 
 {} until about {}
 {} tot ongeveer {}
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} heeft Agentschermen op deze host bijgewerkt naar {}. Opnieuw geladen actieve schermen van dit project: {}.
 
 {} updated this pin at {}.
 {} heeft deze pin om {} bijgewerkt.
@@ -28733,6 +28790,9 @@ Na de update naar {} ontbreekt Agentschermen. Kies ‘Agentschermen instellen’
 
 Agent Screens is newer than {}. Keep the installed release.
 Agentschermen is nieuwer dan {}. Behoud de geïnstalleerde versie.
+
+Agent Screens is waiting for running screens to stop.
+Agentschermen wacht tot de actieve schermen zijn gestopt.
 
 this release
 deze versie
@@ -33647,6 +33707,9 @@ Dit geldt direct voor bestaande accounts op deze host. Eerdere metingen kunnen v
 This host cannot run the installer.
 Deze host kan het installatieprogramma niet uitvoeren.
 
+This host cannot update Agent Screens through Armada.
+Op deze host kan Armada Agentschermen niet bijwerken.
+
 Trust local project files
 Lokale projectbestanden vertrouwen
 
@@ -33966,6 +34029,9 @@ Hier kun je alleen geïmporteerde Skills wijzigen.
 Only a person can manage shared entries or sign in.
 Alleen een persoon kan gedeelde items beheren of inloggen.
 
+Only a person can update Agent Screens while screens run.
+Alleen een persoon kan Agentschermen bijwerken terwijl er schermen actief zijn.
+
 Operator Identity
 Operatoridentiteit
 
@@ -34061,6 +34127,15 @@ Vastgelegd gesprek
 
 Agent Screens on this host run through it.
 De agentschermen op deze host gebruiken deze hulp.
+
+Agent Screens updated to {}.
+Agentschermen is bijgewerkt naar {}.
+
+Agent Screens updates by itself when the screens have stopped.
+Agentschermen wordt automatisch bijgewerkt zodra de schermen zijn gestopt.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+Agentschermen wordt automatisch bijgewerkt zodra de schermen zijn gestopt. Je kunt het nu bijwerken op de pagina Agentschermen.
 
 Always matches this Olo.
 Past altijd bij deze versie van Olo.
@@ -35343,6 +35418,9 @@ Geschiedenis filteren…
 Agent Screens isn’t installed.
 Agentschermen is niet geïnstalleerd.
 
+Agent Screens needs the matching host helper.
+Agentschermen heeft de bijbehorende hosthelper nodig.
+
 Couldn’t move to an agent screen
 Verplaatsen naar een agentscherm is mislukt
 
@@ -35381,6 +35459,12 @@ Deze app
 
 Agent Screens couldn’t tell which app that window belongs to.
 Agentschermen kon niet vaststellen bij welke app dat venster hoort.
+
+Agent Screens has no update to confirm.
+Er is geen update van Agentschermen om te bevestigen.
+
+Agent Screens is already updating.
+Agentschermen wordt al bijgewerkt.
 
 {} refused the move and gave no reason.
 {} heeft de verplaatsing zonder opgave van reden geweigerd.

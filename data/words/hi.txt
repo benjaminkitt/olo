@@ -157,6 +157,9 @@ other: +{n} और
 1 screen
 1 स्क्रीन
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+इस होस्ट पर 1 स्क्रीन चल रही है: {}। एजेंट स्क्रीन अपडेट होने पर यह फिर से लोड होगी। इसकी विंडो वापस आएँगी, पर स्क्रीन पर चल रहा काम खो सकता है और इसे इस्तेमाल कर रहे एजेंट का काम रुकेगा।
+
 1 second
 1 सेकंड
 
@@ -7784,6 +7787,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 अगर टचपैड पर कुछ नहीं दिखता तो आपकी आस्तीन वहाँ नहीं पहुँचती। इसे छोड़ने के लिए स्पेस दबाएँ।
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+इंतज़ार करने पर स्क्रीन बंद होते ही एजेंट स्क्रीन अपने आप अपडेट होगी।
+
 Ignore
 अनदेखा करें
 
@@ -8177,6 +8183,9 @@ Installed, but its service isn’t running.
 
 Installing
 इंस्टॉल हो रहा है
+
+Installing Olo
+Olo इंस्टॉल हो रहा है
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 सेवा इंस्टॉल करने पर पंखे पहले चलने लगेंगे। डिफ़ॉल्ट रूप से अनुकूली प्रदर्शन मोड में ठंडा और कम विलंब मोड में और ठंडा प्रोफ़ाइल लागू होगी। बैटरी बचत और स्वतः पर सेट मोड फ़र्मवेयर की सेटिंग इस्तेमाल करते हैं।
@@ -15651,6 +15660,9 @@ Screens on this computer
 Screens on {}
 {} पर स्क्रीन
 
+Screens running on this host: {}. Update Now reloads them.
+इस होस्ट पर चल रही स्क्रीन: {}। अभी अपडेट करने पर ये फिर से लोड होंगी।
+
 Screenshot
 स्क्रीनशॉट
 
@@ -18162,6 +18174,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 होस्ट अपलोड का एक रिकॉर्ड नहीं पढ़ सका। अपलोड फिर शुरू करें।
 
+The host did not list its Agent Screens.
+होस्ट ने अपनी एजेंट स्क्रीन की सूची नहीं दी।
+
 The host did not return a live run for elevation.
 होस्ट ने अतिरिक्त अनुमतियों के लिए कोई चालू रन नहीं लौटाया।
 
@@ -18200,6 +18215,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 होस्ट अपडेट के बाद एक बार अपना इतिहास पढ़ता है, ताकि उसे यहाँ दिखा सके: {}% पढ़ा गया।
+
+The host release changed. Check Agent Screens again.
+होस्ट का संस्करण बदल गया है। एजेंट स्क्रीन फिर से जाँचें।
 
 The host said nothing for {} seconds.
 होस्ट ने {} सेकंड तक कोई जवाब नहीं दिया।
@@ -20146,11 +20164,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 एजेंट स्क्रीन अपडेट करें (→ {})
 
+Update Agent Screens now?
+एजेंट स्क्रीन अभी अपडेट करें?
+
 Update Interval
 अपडेट का अंतराल
 
 Update Now
 अभी अपडेट करें
+
+Update Now…
+अभी अपडेट करें…
 
 Update Olo host helper
 Olo होस्ट सहायक अपडेट करें
@@ -20229,6 +20253,9 @@ Update These {}…
 
 Update Token Manager
 Token Manager अपडेट करें
+
+Update and Reload
+अपडेट करें और फिर से लोड करें
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 “अपडेट” Rex की रिपॉज़िटरी से नया संस्करण पूछता है और उपलब्ध होने पर उसे इंस्टॉल करता है।
@@ -20820,6 +20847,15 @@ Waiting for it…
 
 Waiting for power
 बिजली की प्रतीक्षा
+
+Waiting for running screens to stop: {}.
+इन चलती स्क्रीन के बंद होने का इंतज़ार है: {}।
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+इन चलती स्क्रीन के बंद होने का इंतज़ार है: {}। इनके बंद होने पर एजेंट स्क्रीन अपने आप अपडेट होगी।
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+इन चलती स्क्रीन के बंद होने का इंतज़ार है: {}। इनके बंद होने पर एजेंट स्क्रीन अपने आप अपडेट होगी। अभी अपडेट करने पर ये फिर से लोड होंगी।
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 चल रही स्क्रीन के बंद होने की प्रतीक्षा: {}. चलते सत्रों को बाधित किए बिना अपडेट करने के लिए उन्हें बंद करें.
@@ -23759,6 +23795,9 @@ other: {n} मिनट
 one: {n} मिनट पहले
 other: {n} मिनट पहले
 
+{n} more
+other: {n} और
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: {n} और पंक्ति नहीं दिखाई गई: इसे कॉपी करने के लिए नहीं दिया जाता।
 other: {n} और पंक्तियाँ नहीं दिखाई गईं: इसे कॉपी करने के लिए नहीं दिया जाता।
@@ -23810,6 +23849,9 @@ other: ~/.ssh में {n} दूसरी निजी कुंजिया�
 {n} other projects need you
 one: {n} अन्य प्रोजेक्ट को आपकी ज़रूरत है
 other: {n} अन्य प्रोजेक्ट को आपकी ज़रूरत है
+
+{n} other screens
+other: {n} अन्य स्क्रीन
 
 {n} overdue
 one: {n} कार्य की समय सीमा बीत गई
@@ -23914,6 +23956,13 @@ other: {n} स्क्रीन
 {n} screens are in other projects.
 one: {n} स्क्रीन दूसरे प्रोजेक्ट में है।
 other: {n} स्क्रीन दूसरे प्रोजेक्टों में हैं।
+
+{n} screens in other projects
+one: किसी दूसरे प्रोजेक्ट में {n} स्क्रीन
+other: दूसरे प्रोजेक्टों में {n} स्क्रीन
+
+{n} screens reloaded.
+other: {n} स्क्रीन फिर से लोड हुईं।
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: AirPlay रिसीवर पर {n} स्क्रीन दिख रही है। थामने या बंद करने के लिए क्लिक करें।
@@ -25124,6 +25173,9 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} said:
 {} ने कहा:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+इस होस्ट पर {} स्क्रीन चल रही हैं: {}। एजेंट स्क्रीन अपडेट होने पर हर स्क्रीन फिर से लोड होगी। विंडो वापस आएँगी, पर किसी स्क्रीन पर चल रहा काम खो सकता है और उसे इस्तेमाल कर रहे एजेंट का काम रुकेगा।
+
 {} selected
 चयनित: {}
 
@@ -25259,6 +25311,9 @@ other: {} ने इस होस्ट का स्क्रॉल इति�
 
 {} until about {}
 {} लगभग {} तक
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} ने इस होस्ट पर एजेंट स्क्रीन को {} पर अपडेट किया। इस प्रोजेक्ट की ये चलती स्क्रीन फिर से लोड हुईं: {}।
 
 {} updated this pin at {}.
 {} ने यह पिन {} पर अपडेट किया।
@@ -28736,6 +28791,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 एजेंट स्क्रीन का संस्करण {} से नया है। इंस्टॉल किया गया संस्करण रखें।
+
+Agent Screens is waiting for running screens to stop.
+एजेंट स्क्रीन चलती स्क्रीन के बंद होने का इंतज़ार कर रही है।
 
 this release
 इस संस्करण
@@ -33650,6 +33708,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 यह होस्ट इंस्टॉलर नहीं चला सकता।
 
+This host cannot update Agent Screens through Armada.
+इस होस्ट पर Armada से एजेंट स्क्रीन अपडेट नहीं की जा सकती।
+
 Trust local project files
 स्थानीय प्रोजेक्ट फ़ाइलों पर भरोसा करें
 
@@ -33969,6 +34030,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 केवल कोई व्यक्ति ही साझा प्रविष्टियाँ प्रबंधित कर सकता है या साइन इन कर सकता है।
 
+Only a person can update Agent Screens while screens run.
+स्क्रीन चलते समय केवल कोई व्यक्ति एजेंट स्क्रीन अपडेट कर सकता है।
+
 Operator Identity
 संचालक की पहचान
 
@@ -34064,6 +34128,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 इस होस्ट की एजेंट स्क्रीन इसके ज़रिए चलती हैं।
+
+Agent Screens updated to {}.
+एजेंट स्क्रीन {} पर अपडेट हो गई।
+
+Agent Screens updates by itself when the screens have stopped.
+स्क्रीन बंद होने के बाद एजेंट स्क्रीन अपने आप अपडेट होगी।
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+स्क्रीन बंद होने के बाद एजेंट स्क्रीन अपने आप अपडेट होगी। आप इसे एजेंट स्क्रीन पेज पर अभी अपडेट कर सकते हैं।
 
 Always matches this Olo.
 इस Olo के संस्करण से हमेशा मेल खाता है।
@@ -35346,6 +35419,9 @@ Filter History…
 Agent Screens isn’t installed.
 एजेंट स्क्रीन इंस्टॉल नहीं है।
 
+Agent Screens needs the matching host helper.
+एजेंट स्क्रीन के लिए मेल खाने वाला होस्ट सहायक चाहिए।
+
 Couldn’t move to an agent screen
 एजेंट स्क्रीन पर नहीं ले जा सके
 
@@ -35384,6 +35460,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 एजेंट स्क्रीन पता नहीं लगा सका कि वह विंडो किस ऐप की है।
+
+Agent Screens has no update to confirm.
+एजेंट स्क्रीन का कोई अपडेट पुष्टि के लिए नहीं है।
+
+Agent Screens is already updating.
+एजेंट स्क्रीन पहले से अपडेट हो रही है।
 
 {} refused the move and gave no reason.
 {} ने बिना कारण बताए खिसकने से इनकार कर दिया।

@@ -163,6 +163,9 @@ other: Ещё {n}
 1 screen
 1 экран
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+На этом хосте запущен 1 экран: {}. Он перезагрузится при обновлении Экранов агентов. Окна вернутся, но незавершённая работа может пропасть, а работа использующего экран агента прервётся.
+
 1 second
 1 секунда
 
@@ -7876,6 +7879,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Если панель не отмечает касаний, рукав до неё не достаёт. Нажмите пробел, чтобы пропустить.
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+Если подождать, Экраны агентов обновятся автоматически после остановки экранов.
+
 Ignore
 Игнорировать
 
@@ -8277,6 +8283,9 @@ Installed, but its service isn’t running.
 
 Installing
 Установка
+
+Installing Olo
+Установка Olo
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 После установки службы вентиляторы будут включаться раньше. По умолчанию в режиме «Адаптивная производительность» используется профиль «Прохладно», а в режиме «Малая задержка» используется «Прохладнее». В режиме «Экономия заряда» и при выборе «Авто» действуют настройки прошивки.
@@ -15781,6 +15790,9 @@ Screens on this computer
 Screens on {}
 Экраны на {}
 
+Screens running on this host: {}. Update Now reloads them.
+На этом хосте работают экраны: {}. Кнопка «Обновить сейчас» перезагрузит их.
+
 Screenshot
 Снимок экрана
 
@@ -18310,6 +18322,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 Хост не смог прочитать запись загрузки. Начните загрузку заново.
 
+The host did not list its Agent Screens.
+Хост не предоставил список Экранов агентов.
+
 The host did not return a live run for elevation.
 Хост не сообщил об активном запуске, которому можно повысить права.
 
@@ -18348,6 +18363,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 Хост один раз после обновления читает свою историю, чтобы показать её здесь: прочитано {}%.
+
+The host release changed. Check Agent Screens again.
+Версия хоста изменилась. Проверьте Экраны агентов ещё раз.
 
 The host said nothing for {} seconds.
 Хост не отвечал {} с.
@@ -20320,11 +20338,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 Обновить Экраны агентов (→ {})
 
+Update Agent Screens now?
+Обновить Экраны агентов сейчас?
+
 Update Interval
 Интервал обновления
 
 Update Now
 Обновить сейчас
+
+Update Now…
+Обновить сейчас…
 
 Update Olo host helper
 Обновить хост-помощник Olo
@@ -20403,6 +20427,9 @@ Update These {}…
 
 Update Token Manager
 Обновить Token Manager
+
+Update and Reload
+Обновить и перезагрузить
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Обновление проверит наличие новой версии в репозитории Rex и установит её.
@@ -20994,6 +21021,15 @@ Waiting for it…
 
 Waiting for power
 Ожидание питания
+
+Waiting for running screens to stop: {}.
+Ожидание остановки запущенных экранов: {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+Ожидание остановки запущенных экранов: {}. После их остановки Экраны агентов обновятся автоматически.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+Ожидание остановки запущенных экранов: {}. После их остановки Экраны агентов обновятся автоматически. Кнопка «Обновить сейчас» перезагрузит их.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 Ожидание остановки работающих экранов: {}. Остановите их, чтобы обновиться без прерывания сеансов.
@@ -24127,6 +24163,9 @@ few: {n} минуты назад
 many: {n} минут назад
 other: {n} минуты назад
 
+{n} more
+other: ещё {n}
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: Ещё {n} строка не показана: копировать не предлагается.
 few: Ещё {n} строки не показаны: копировать не предлагается.
@@ -24204,6 +24243,12 @@ one: {n} другой проект ждёт вас
 few: {n} других проекта ждут вас
 many: {n} других проектов ждут вас
 other: {n} других проекта ждут вас
+
+{n} other screens
+one: ещё {n} экран
+few: ещё {n} экрана
+many: ещё {n} экранов
+other: ещё {n} экрана
 
 {n} overdue
 one: {n} просроченная задача
@@ -24360,6 +24405,18 @@ one: {n} экран в другом проекте.
 few: {n} экрана в других проектах.
 many: {n} экранов в других проектах.
 other: {n} экрана в других проектах.
+
+{n} screens in other projects
+one: {n} экран в другом проекте
+few: {n} экрана в других проектах
+many: {n} экранов в других проектах
+other: {n} экрана в других проектах
+
+{n} screens reloaded.
+one: Перезагружен {n} экран.
+few: Перезагружено {n} экрана.
+many: Перезагружено {n} экранов.
+other: Перезагружено {n} экрана.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: На приёмниках AirPlay виден {n} экран. Нажмите, чтобы приостановить или остановить показ.
@@ -25621,6 +25678,9 @@ Olo не удалось восстановить прежние настройк
 {} said:
 {} ответил:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+На этом хосте запущено экранов: {}. Список: {}. Все они перезагрузятся при обновлении Экранов агентов. Окна вернутся, но незавершённая работа на экранах может пропасть, а работа использующих их агентов прервётся.
+
 {} selected
 Выбрано: {}
 
@@ -25758,6 +25818,9 @@ other: {}: на этом хосте теперь хранится {n} строк
 
 {} until about {}
 {} примерно до {}
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} обновил(а) Экраны агентов на этом хосте до {}. Перезагружены запущенные экраны проекта: {}.
 
 {} updated this pin at {}.
 {} обновил этот закреп в {}.
@@ -29280,6 +29343,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 Версия программы «Экраны агентов» новее {}. Оставьте установленную версию.
+
+Agent Screens is waiting for running screens to stop.
+Экраны агентов ждут остановки запущенных экранов.
 
 this release
 этой версии
@@ -34252,6 +34318,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 На этом хосте нельзя запустить установщик.
 
+This host cannot update Agent Screens through Armada.
+На этом хосте Экраны агентов нельзя обновить через Armada.
+
 Trust local project files
 Доверять локальным файлам проекта
 
@@ -34573,6 +34642,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 Управлять общими записями или входить в систему может только человек.
 
+Only a person can update Agent Screens while screens run.
+Только человек может обновить Экраны агентов, пока экраны запущены.
+
 Operator Identity
 Оператор
 
@@ -34668,6 +34740,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 Через него работают экраны агентов на хосте.
+
+Agent Screens updated to {}.
+Экраны агентов обновлены до {}.
+
+Agent Screens updates by itself when the screens have stopped.
+Экраны агентов обновятся автоматически, когда экраны остановятся.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+Экраны агентов обновятся автоматически, когда экраны остановятся. Их можно обновить сразу на странице «Экраны агентов».
 
 Always matches this Olo.
 Всегда соответствует местной версии Olo.
@@ -35962,6 +36043,9 @@ Filter History…
 Agent Screens isn’t installed.
 Приложение «Экраны агентов» не установлено.
 
+Agent Screens needs the matching host helper.
+Экранам агентов нужна подходящая версия вспомогательной программы хоста.
+
 Couldn’t move to an agent screen
 Не удалось переместить на экран агента
 
@@ -36000,6 +36084,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 Службе «Экраны агентов» не удалось определить, какому приложению принадлежит это окно.
+
+Agent Screens has no update to confirm.
+Нет обновления Экранов агентов, которое нужно подтвердить.
+
+Agent Screens is already updating.
+Экраны агентов уже обновляются.
 
 {} refused the move and gave no reason.
 {} отклонило запрос на перемещение без объяснения причин.

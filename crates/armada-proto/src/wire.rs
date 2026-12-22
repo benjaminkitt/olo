@@ -603,6 +603,53 @@ pub struct HostPiecesStatus {
     /// Every piece currently behind, held, missing its helper, or failed.
     #[serde(default)]
     pub pending_updates: Vec<PendingPieceUpdate>,
+    /// The daemon can install Agent Screens with a person's confirmation while screens run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_update_running_screens: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screens_update: Option<HostScreensUpdate>,
+}
+
+/// The known rows of a host's screens. A missing source cannot establish that its
+/// screens have stopped.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenInventory {
+    pub screens: Vec<RemoteScreenInfo>,
+    pub complete: bool,
+    pub account_complete: bool,
+    /// Run folder names whose list did not answer. Older daemons omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_runs: Option<Vec<String>>,
+    /// Unavailable sources that have never returned a valid list, even an empty one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_runs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_unknown: Option<bool>,
+}
+
+/// The latest confirmed Agent Screens update on this host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostScreensUpdate {
+    pub id: String,
+    pub release: String,
+    pub phase: HostScreensUpdatePhase,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HostScreensUpdatePhase {
+    Updating {
+        step: Option<String>,
+        permille: Option<u16>,
+    },
+    Finished {
+        reloaded: usize,
+    },
+    Failed {
+        reason: String,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 /// A kind of pin as a daemon makes it ([`Request::PinKinds`]).
@@ -1163,6 +1210,10 @@ pub enum Request {
     /// Re-inspect all host pieces and retry any failed or pending automatic catch-up
     /// (operator-only; answered [`ResponseData::HostPieces`]).
     HostSyncRetry,
+    /// A person confirmed updating Agent Screens even if the host still has running screens.
+    HostScreensUpdate {
+        expected_release_version: String,
+    },
     /// `policy.path_acl` taken out of every stored manifest and tree kind that still names
     /// it ([`DaemonStatus::path_limits_unkept`]), which no build since ARMADA-HOST-15
     /// (2026-12-08) keeps: a person's to ask. Nothing running is started again. Answered
@@ -2258,6 +2309,7 @@ pub enum Request {
 
     // --- Remote Host Agent Screens Viewing & Management (all client platforms) ---
     ScreenList,
+    ScreenInventory,
     ScreenCreate {
         name: String,
         width: u32,
@@ -2824,6 +2876,7 @@ pub enum ResponseData {
     ScreenFillReport(olo_screen_fill_wire::Report),
     PoolStatus(PoolStatus),
     Screens(Vec<RemoteScreenInfo>),
+    ScreenInventory(ScreenInventory),
     Screen(RemoteScreenInfo),
     AgyAuthStatus(AgyAuthStatus),
     AgyLoginSession(AgyLoginSession),
@@ -3025,6 +3078,9 @@ pub enum ServerPush {
     TreesUpdated(Vec<TreeSummary>),
     ProvidersUpdated(Vec<ProviderConfigInfo>),
     ScreensUpdated(Vec<RemoteScreenInfo>),
+    /// The sources that answered supply current rows. Unavailable sources keep their
+    /// last verified rows. A complete inventory still uses ScreensUpdated for older apps.
+    ScreenInventoryUpdated(ScreenInventory),
     VaultUpdated(VaultSnapshot),
     PinsUpdated {
         tree_id: String,

@@ -1918,7 +1918,7 @@ impl Db {
     fn add_entry_in(c: &Connection, tree_id: &str, handle: &str, body: &str, envelope: &MessageEnvelope, pinned: bool, kind: InboxKind, given: Option<DeliveryRoad>, of: &EntryOf) -> Result<InboxItem, DbError> {
         let created_at = now_ms();
         let item = InboxItem {
-            id: of.account_notice.clone().unwrap_or_else(new_id),
+            id: of.account_notice.as_ref().or(of.screen_reload_notice.as_ref()).cloned().unwrap_or_else(new_id),
             tree_id: tree_id.to_owned(),
             agent_handle: handle.to_owned(),
             pinned,
@@ -3565,6 +3565,7 @@ pub struct EntryOf {
     /// The daemon asked for a safe point. A caller's own --message stays an ordinary message.
     pub drain_notice: bool,
     pub account_notice: Option<String>,
+    pub screen_reload_notice: Option<String>,
     /// A person's files sent with it.
     pub files: Vec<olo_armada_proto::EntryFile>,
     /// A person's message: the daemon's line of what was selected where they sent it from

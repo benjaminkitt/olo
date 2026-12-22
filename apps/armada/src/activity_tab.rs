@@ -612,6 +612,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             tr!("Host updated to {} · {}", release_name(target), pieces.join(", "))
         }
         W::HostNeedsHelper { target } => tr!("Connect to the host once with Olo Agent Armada to update Agent Screens to {}.", release_name(target)),
+        W::HostScreensReloaded { release, names } => tr!("{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.", who, release_name(release), names.join(", ")),
         W::HostHeld { target, screens } => {
             let line = tr!("Agent Screens will update to {} when the running screens stop.", release_name(target));
             if screens.is_empty() { line } else { tr!("{} · {}", line, screens.join(", ")) }

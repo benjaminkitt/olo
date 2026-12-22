@@ -157,6 +157,9 @@ Impossible de lire /etc/hosts : {}
 1 screen
 1 écran
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+1 écran est actif sur cet hôte : {}. Il se rechargera lors de la mise à jour des écrans d’agents. Ses fenêtres reviendront, mais le travail en cours peut être perdu et l’agent qui l’utilise sera interrompu.
+
 1 second
 1 seconde
 
@@ -7784,6 +7787,9 @@ Si c’est le cas, confirmez ici, et sur le téléphone aussi.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Si rien n’apparaît sur le pavé tactile, votre chemise ne l’atteint pas : appuyez sur Espace pour passer.
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+Si vous attendez, les écrans d’agents se mettront à jour automatiquement une fois les écrans arrêtés.
+
 Ignore
 Ignorer
 
@@ -8177,6 +8183,9 @@ Installé, mais son service ne tourne pas.
 
 Installing
 Installation
+
+Installing Olo
+Installation d’Olo
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 L’installation du service déclenche les ventilateurs plus tôt. Par défaut, Performances adaptatives utilise Frais et Faible latence utilise Plus frais. Économiseur de batterie et les modes réglés sur Auto utilisent les réglages du micrologiciel.
@@ -15651,6 +15660,9 @@ Screens on this computer
 Screens on {}
 Écrans sur {}
 
+Screens running on this host: {}. Update Now reloads them.
+Écrans actifs sur cet hôte : {}. Mettre à jour maintenant les recharge.
+
 Screenshot
 Capture d’écran
 
@@ -18162,6 +18174,9 @@ L’hôte n’a pas pu terminer le téléversement. {}
 The host couldn’t read an upload record. Start the upload again.
 L’hôte n’a pas pu lire une entrée du téléversement. Relancez le téléversement.
 
+The host did not list its Agent Screens.
+L’hôte n’a pas fourni la liste de ses écrans d’agents.
+
 The host did not return a live run for elevation.
 L’hôte n’a renvoyé aucune exécution active pour l’élévation des droits.
 
@@ -18200,6 +18215,9 @@ L’hôte l’a relancée, mais sans dire sous quelle tâche.
 
 The host reads its history once after an update, to list it here: {}% read.
 L’hôte lit son historique une fois après une mise à jour, pour l’afficher ici : {} % lu.
+
+The host release changed. Check Agent Screens again.
+La version de l’hôte a changé. Vérifiez de nouveau les écrans d’agents.
 
 The host said nothing for {} seconds.
 L’hôte n’a rien répondu pendant {} secondes.
@@ -20146,11 +20164,17 @@ Mettre à jour Écrans d’agents ({} → {})
 Update Agent Screens (→ {})
 Mettre à jour Écrans d’agents (→ {})
 
+Update Agent Screens now?
+Mettre à jour les écrans d’agents maintenant ?
+
 Update Interval
 Intervalle d’actualisation
 
 Update Now
 Mettre à jour maintenant
+
+Update Now…
+Mettre à jour maintenant…
 
 Update Olo host helper
 Mettre à jour l’auxiliaire d’hôte Olo
@@ -20229,6 +20253,9 @@ Mettre à jour ces {}…
 
 Update Token Manager
 Mettre à jour Token Manager
+
+Update and Reload
+Mettre à jour et recharger
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Mettre à jour interroge le dépôt de Rex pour une version plus récente et l’installe s’il y en a une.
@@ -20820,6 +20847,15 @@ En attente…
 
 Waiting for power
 En attente de courant
+
+Waiting for running screens to stop: {}.
+En attente de l’arrêt des écrans actifs : {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+En attente de l’arrêt des écrans actifs : {}. Les écrans d’agents se mettront à jour automatiquement après leur arrêt.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+En attente de l’arrêt des écrans actifs : {}. Les écrans d’agents se mettront à jour automatiquement après leur arrêt. Mettre à jour maintenant les recharge.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 En attente de l’arrêt des écrans actifs : {}. Arrêtez-les pour mettre à jour sans interrompre les sessions actives.
@@ -23760,6 +23796,9 @@ other: {n} minutes
 one: il y a {n} minute
 other: il y a {n} minutes
 
+{n} more
+other: {n} de plus
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: {n} ligne de plus n’est pas affichée : ce n’est pas proposé à la copie.
 other: {n} lignes de plus ne sont pas affichées : ce n’est pas proposé à la copie.
@@ -23811,6 +23850,10 @@ other: {n} autres clés privées dans ~/.ssh
 {n} other projects need you
 one: {n} autre projet a besoin de vous
 other: {n} autres projets ont besoin de vous
+
+{n} other screens
+one: {n} autre écran
+other: {n} autres écrans
 
 {n} overdue
 one: {n} en retard
@@ -23915,6 +23958,14 @@ other: {n} écrans
 {n} screens are in other projects.
 one: {n} écran est dans un autre projet.
 other: {n} écrans sont dans d’autres projets.
+
+{n} screens in other projects
+one: {n} écran dans un autre projet
+other: {n} écrans dans d’autres projets
+
+{n} screens reloaded.
+one: {n} écran rechargé.
+other: {n} écrans rechargés.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: {n} écran affiché sur un récepteur AirPlay. Cliquez pour le mettre en pause ou l’arrêter.
@@ -25126,6 +25177,9 @@ il y a {} s
 {} said:
 {} a dit :
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+{} écrans sont actifs sur cet hôte : {}. Chacun se rechargera lors de la mise à jour des écrans d’agents. Les fenêtres reviendront, mais le travail en cours peut être perdu et les agents qui utilisent ces écrans seront interrompus.
+
 {} selected
 Sélection : {}
 
@@ -25261,6 +25315,9 @@ Resté dans la corbeille : {}.
 
 {} until about {}
 {} jusqu’à environ {}
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} a mis à jour les écrans d’agents de cet hôte vers {}. Écrans actifs rechargés dans ce projet : {}.
 
 {} updated this pin at {}.
 {} a mis à jour cette épingle à {}.
@@ -28737,6 +28794,9 @@ Les écrans d’agents sont introuvables après la mise à jour vers {}. Choisis
 
 Agent Screens is newer than {}. Keep the installed release.
 La version des écrans d’agents est plus récente que {}. Conservez la version installée.
+
+Agent Screens is waiting for running screens to stop.
+Les écrans d’agents attendent l’arrêt des écrans actifs.
 
 this release
 cette version
@@ -33651,6 +33711,9 @@ Ce réglage s’applique immédiatement aux comptes existants de cet hôte. Les 
 This host cannot run the installer.
 Cet hôte ne peut pas exécuter le programme d’installation.
 
+This host cannot update Agent Screens through Armada.
+Cet hôte ne peut pas mettre à jour les écrans d’agents via Armada.
+
 Trust local project files
 Faire confiance aux fichiers locaux du projet
 
@@ -33970,6 +34033,9 @@ Vous pouvez uniquement modifier les compétences importées ici.
 Only a person can manage shared entries or sign in.
 Seule une personne peut gérer les entrées partagées ou se connecter.
 
+Only a person can update Agent Screens while screens run.
+Seule une personne peut mettre à jour les écrans d’agents pendant qu’ils sont actifs.
+
 Operator Identity
 Identité de l’opérateur
 
@@ -34065,6 +34131,15 @@ Conversation enregistrée
 
 Agent Screens on this host run through it.
 Les écrans des agents sur cet hôte passent par cet outil.
+
+Agent Screens updated to {}.
+Écrans d’agents mis à jour vers {}.
+
+Agent Screens updates by itself when the screens have stopped.
+Les écrans d’agents se mettent à jour automatiquement une fois les écrans arrêtés.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+Les écrans d’agents se mettent à jour automatiquement une fois les écrans arrêtés. Vous pouvez les mettre à jour maintenant sur la page Écrans d’agents.
 
 Always matches this Olo.
 Suit toujours la version locale d’Olo.
@@ -35347,6 +35422,9 @@ Filtrer l’historique…
 Agent Screens isn’t installed.
 L’application Écrans d’agents n’est pas installée.
 
+Agent Screens needs the matching host helper.
+Les écrans d’agents ont besoin de l’assistant correspondant sur l’hôte.
+
 Couldn’t move to an agent screen
 Impossible de déplacer vers un écran d’agent
 
@@ -35385,6 +35463,12 @@ Cette application
 
 Agent Screens couldn’t tell which app that window belongs to.
 Écrans d’agents n’a pas pu déterminer à quelle application appartient cette fenêtre.
+
+Agent Screens has no update to confirm.
+Aucune mise à jour des écrans d’agents n’est à confirmer.
+
+Agent Screens is already updating.
+Les écrans d’agents sont déjà en cours de mise à jour.
 
 {} refused the move and gave no reason.
 {} a refusé le déplacement sans en indiquer la raison.

@@ -154,6 +154,9 @@ other: 另有 {n} 項
 1 screen
 1 個螢幕
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+此主機上有 1 個螢幕使用中：{}。更新代理螢幕時，該螢幕會重新載入。視窗會回復，但可能遺失螢幕上進行中的工作，正在使用它的代理也會被中斷。
+
 1 second
 1 秒
 
@@ -7738,6 +7741,9 @@ If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 如果觸控板沒有反應，說明衣袖碰不到它。按空白鍵跳過。
 
+If you wait, Agent Screens updates by itself when the screens have stopped.
+如果等待，代理螢幕會在螢幕停止後自動更新。
+
 Ignore
 忽略
 
@@ -8127,6 +8133,9 @@ Installed, but its service isn’t running.
 
 Installing
 正在安裝
+
+Installing Olo
+正在安裝 Olo
 
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 安裝服務後，風扇會提早啟動。預設情況下，「自動調整性能」使用「涼爽」，「低延遲」使用「更涼爽」。「省電模式」和設為「自動」的模式使用韌體設定。
@@ -15586,6 +15595,9 @@ Screens on this computer
 Screens on {}
 {} 上的螢幕
 
+Screens running on this host: {}. Update Now reloads them.
+此主機上使用中的螢幕：{}。「立即更新」會重新載入這些螢幕。
+
 Screenshot
 螢幕截圖
 
@@ -18088,6 +18100,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 主機無法讀取上傳記錄。請重新上傳。
 
+The host did not list its Agent Screens.
+主機未列出代理螢幕。
+
 The host did not return a live run for elevation.
 主機沒有傳回可以提升權限的執行中工作。
 
@@ -18126,6 +18141,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 主機在更新後會讀取一次其歷史記錄，以便在此列出：已讀取 {}%。
+
+The host release changed. Check Agent Screens again.
+主機版本已變更。請重新檢查代理螢幕。
 
 The host said nothing for {} seconds.
 主機已 {} 秒沒有回應。
@@ -20059,11 +20077,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 更新代理螢幕（→ {}）
 
+Update Agent Screens now?
+立即更新代理螢幕？
+
 Update Interval
 更新間隔
 
 Update Now
 立即更新
+
+Update Now…
+立即更新…
 
 Update Olo host helper
 更新 Olo 主機輔助程式
@@ -20142,6 +20166,9 @@ Update These {}…
 
 Update Token Manager
 更新 Token Manager
+
+Update and Reload
+更新並重新載入
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 更新會向 Rex 套件來源查詢新版本，若有則進行安裝。
@@ -20733,6 +20760,15 @@ Waiting for it…
 
 Waiting for power
 正在等待接通電源
+
+Waiting for running screens to stop: {}.
+正在等待使用中的螢幕停止：{}。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+正在等待使用中的螢幕停止：{}。它們停止後，代理螢幕會自動更新。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+正在等待使用中的螢幕停止：{}。它們停止後，代理螢幕會自動更新。「立即更新」會重新載入這些螢幕。
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 正在等待執行中的螢幕停止：{}。停止後即可在不中斷工作階段的情況下更新。
@@ -23578,6 +23614,9 @@ other: {n} 分鐘
 {n} minutes ago
 other: {n} 分鐘前
 
+{n} more
+other: 另有 {n} 個
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 other: 還有 {n} 行未顯示：不提供複製。
 
@@ -23616,6 +23655,9 @@ other: ~/.ssh 中的 {n} 個其他私密金鑰
 
 {n} other projects need you
 other: 另有 {n} 個專案需要你處理
+
+{n} other screens
+other: 另外 {n} 個螢幕
 
 {n} overdue
 other: {n} 項已逾期
@@ -23694,6 +23736,12 @@ other: {n} 個螢幕
 
 {n} screens are in other projects.
 other: 其他專案中有 {n} 個螢幕。
+
+{n} screens in other projects
+other: 其他專案中的 {n} 個螢幕
+
+{n} screens reloaded.
+other: 已重新載入 {n} 個螢幕。
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlay 接收器上正在顯示 {n} 個螢幕。點按暫停或停止。
@@ -24880,6 +24928,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {} said:
 {} 回報：
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+此主機上有 {} 個螢幕使用中：{}。更新代理螢幕時，每個螢幕都會重新載入。視窗會回復，但可能遺失螢幕上進行中的工作，正在使用它們的代理也會被中斷。
+
 {} selected
 已選擇 {}
 
@@ -25014,6 +25065,9 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 
 {} until about {}
 {}將持續到約 {}
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} 已將此主機上的代理螢幕更新至 {}。此專案中已重新載入的使用中螢幕：{}。
 
 {} updated this pin at {}.
 {} 已於 {} 更新此釘選項目。
@@ -28461,6 +28515,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 代理螢幕的版本比 {} 新。請保留已安裝的版本。
+
+Agent Screens is waiting for running screens to stop.
+代理螢幕正在等待使用中的螢幕停止。
 
 this release
 此版本
@@ -33346,6 +33403,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 此主機無法執行安裝程式。
 
+This host cannot update Agent Screens through Armada.
+此主機無法透過 Armada 更新代理螢幕。
+
 Trust local project files
 信任本機專案檔案
 
@@ -33664,6 +33724,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 只有使用者本人可以管理共用項目或登入。
 
+Only a person can update Agent Screens while screens run.
+有螢幕使用中時，只有人才能更新代理螢幕。
+
 Operator Identity
 操作員身分
 
@@ -33759,6 +33822,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 此主機上的代理程式螢幕透過它運作。
+
+Agent Screens updated to {}.
+代理螢幕已更新至 {}。
+
+Agent Screens updates by itself when the screens have stopped.
+螢幕停止後，代理螢幕會自動更新。
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+螢幕停止後，代理螢幕會自動更新。您也可以在代理螢幕頁面立即更新。
 
 Always matches this Olo.
 一律與本機的 Olo 版本相符。
@@ -35035,6 +35107,9 @@ Filter History…
 Agent Screens isn’t installed.
 尚未安裝「代理螢幕」。
 
+Agent Screens needs the matching host helper.
+代理螢幕需要相符的主機輔助程式。
+
 Couldn’t move to an agent screen
 無法移至代理螢幕
 
@@ -35073,6 +35148,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 代理螢幕無法判斷該視窗屬於哪個應用程式。
+
+Agent Screens has no update to confirm.
+沒有需要確認的代理螢幕更新。
+
+Agent Screens is already updating.
+代理螢幕已在更新。
 
 {} refused the move and gave no reason.
 {} 拒絕了移動要求，未說明原因。
