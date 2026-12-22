@@ -331,8 +331,12 @@ impl Calls {
     /// The service's next call, which waits for its answer (five seconds,
     /// then it has failed). Dropped, it fails at once.
     fn next(&self, what: &str) -> UnixStream {
+        self.next_by(Instant::now() + HANG_GUARD, what)
+    }
+
+    fn next_by(&self, deadline: Instant, what: &str) -> UnixStream {
         let mut call = None;
-        wait_for(what, || {
+        wait_until(deadline, what, || {
             call = self.gate.accept().ok().map(|(stream, _)| stream);
             call.is_some()
         });
@@ -341,11 +345,83 @@ impl Calls {
         call
     }
 
+    /// The service's next call that mutes or unmutes a source, held at
+    /// that request, the service waiting for its answer. It must be the one
+    /// that has `name` muted or not. The service reads the devices before
+    /// it writes a mute: the calls that come first are passed on to the
+    /// server, and so is what this one asks before the mute (who it is, and
+    /// its name). One hang guard is for all of them.
+    fn next_mute(&self, what: &str, name: &str, muted: bool) -> Held {
+        let deadline = Instant::now() + HANG_GUARD;
+        loop {
+            // (A wait looks at the clock only when it has to wait. A
+            // service that calls without end is always ready.)
+            assert!(Instant::now() < deadline, "timed out waiting for {what}: the service made only other calls");
+            let call = self.next_by(deadline, what);
+            let server = UnixStream::connect(&self.aside).unwrap();
+            // (Nothing listens to how the answers ended.)
+            drop(relay(server.try_clone().unwrap(), call.try_clone().unwrap()));
+            let (mut from, mut to) = (call.try_clone().unwrap(), server.try_clone().unwrap());
+            let (say, said) = mpsc::channel();
+            std::thread::spawn(move || {
+                let asked = loop {
+                    let mut descriptor = [0u8; 20];
+                    match from.read(&mut descriptor[..1]) {
+                        Ok(0) => break None,
+                        Ok(_) => {}
+                        Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                        Err(_) => break None,
+                    }
+                    let Ok(payload) = rest(&mut from, &mut descriptor) else { break None };
+                    if let Some(asked) = source_mute(&payload) {
+                        break Some(asked);
+                    }
+                    if to.write_all(&descriptor).and_then(|()| to.write_all(&payload)).is_err() {
+                        break None;
+                    }
+                };
+                if asked.is_none() {
+                    let _ = to.shutdown(Shutdown::Write);
+                }
+                let _ = say.send(asked);
+            });
+            let mut ended = None;
+            wait_until(deadline, what, || {
+                ended = match said.try_recv() {
+                    Err(TryRecvError::Empty) => None,
+                    ended => Some(ended.unwrap_or(None)),
+                };
+                ended.is_some()
+            });
+            if let Some(asked) = ended.flatten() {
+                let held = Held { call, server };
+                assert_eq!(asked, (name.to_owned(), muted), "the source the service asked to have muted or not, waiting for {what}");
+                return held;
+            }
+        }
+    }
+
     /// `call` passed on to the server, and every later one its own again.
     fn pass(self, call: UnixStream) -> Passed {
         let server = UnixStream::connect(&self.aside).unwrap();
         drop(self);
         Passed { asked: relay(call.try_clone().unwrap(), server.try_clone().unwrap()), answered: relay(server, call) }
+    }
+}
+
+/// A call of the service's held at a request ([`Calls::next_mute`]).
+/// Dropped, the call fails at once, the request never having reached the
+/// server.
+struct Held {
+    call: UnixStream,
+    server: UnixStream,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // (Both ends, for the relays' own handles on them.)
+        let _ = self.call.shutdown(Shutdown::Both);
+        let _ = self.server.shutdown(Shutdown::Both);
     }
 }
 
@@ -378,18 +454,46 @@ impl Passed {
     }
 }
 
+/// The source a Pulse request mutes or unmutes, by name, and which of the
+/// two, when the request does that (command 40). Each value has a letter
+/// before it that says what it is: the command, the request's number and
+/// the source's index (all ones, for none) are 32-bit words, then come the
+/// name, ended by a zero, and the mute, which is its letter and the last of
+/// the request. One that is anything else (a source by its index, a request
+/// cut short) is given as it is, which is no source's name.
+fn source_mute(payload: &[u8]) -> Option<(String, bool)> {
+    let request = payload.strip_prefix(&[b'L', 0, 0, 0, 40])?;
+    let named = || {
+        let [b'L', _, _, _, _, b'L', 0xff, 0xff, 0xff, 0xff, b't', named @ ..] = request else { return None };
+        let end = named.iter().position(|byte| *byte == 0)?;
+        let muted = match &named[end + 1..] {
+            b"1" => true,
+            b"0" => false,
+            _ => return None,
+        };
+        Some((String::from_utf8_lossy(&named[..end]).into_owned(), muted))
+    };
+    Some(named().unwrap_or_else(|| (format!("not understood: {request:?}"), false)))
+}
+
+/// The rest of a Pulse message whose first byte has come: the rest of its
+/// five 32-bit words, the first of them the length of what follows, and
+/// that, which is given.
+fn rest(from: &mut UnixStream, descriptor: &mut [u8; 20]) -> Result<Vec<u8>, String> {
+    let read = |e| format!("its end came before the whole of it ({e})");
+    from.read_exact(&mut descriptor[1..]).map_err(read)?;
+    let mut payload = vec![0u8; u32::from_be_bytes([descriptor[0], descriptor[1], descriptor[2], descriptor[3]]) as usize];
+    from.read_exact(&mut payload).map_err(read)?;
+    Ok(payload)
+}
+
 /// Pulse messages from one end to the other, on a thread, which says once
 /// how that ended: the whole messages passed on, when `from` ended between
 /// two of them, or why it stopped otherwise. An end in the middle of a
 /// message, and a message `to` no longer takes, are not that end.
 fn relay(mut from: UnixStream, mut to: UnixStream) -> Receiver<Result<usize, String>> {
-    // (The rest of a message whose first byte has come: five 32-bit words,
-    // the first of them the length of what follows.)
     fn pass(from: &mut UnixStream, to: &mut UnixStream, descriptor: &mut [u8; 20]) -> Result<(), String> {
-        let read = |e| format!("its end came before the whole of it ({e})");
-        from.read_exact(&mut descriptor[1..]).map_err(read)?;
-        let mut payload = vec![0u8; u32::from_be_bytes([descriptor[0], descriptor[1], descriptor[2], descriptor[3]]) as usize];
-        from.read_exact(&mut payload).map_err(read)?;
+        let payload = rest(from, descriptor)?;
         to.write_all(descriptor).and_then(|()| to.write_all(&payload)).map_err(|e| format!("the other end did not take it ({e})"))
     }
 
@@ -422,8 +526,11 @@ impl Drop for Calls {
     }
 }
 
-fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + HANG_GUARD;
+fn wait_for(what: &str, ready: impl FnMut() -> bool) {
+    wait_until(Instant::now() + HANG_GUARD, what, ready);
+}
+
+fn wait_until(deadline: Instant, what: &str, mut ready: impl FnMut() -> bool) {
     while !ready() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         turn(Duration::from_millis(20));
@@ -1088,4 +1195,71 @@ fn heals_a_lost_capture_link_during_recording() {
     graph.wait("capture from the fallback microphone", || !graph.links("fallback", MIC).is_empty() && sandbox.status().microphone.as_deref() == Some("fallback"));
     assert_eq!(graph.node(NODE), source);
     assert_eq!(graph.objects.borrow().processed_sources, 1);
+}
+
+/// A person muted the microphone, and the sound server did not take the
+/// source's mute. At the service's next pass the device list still had the
+/// source not muted, which read as someone unmuting it: the microphone was
+/// unmuted for them.
+#[test]
+#[ignore = "live: drops a call to a private Pulse server after the microphone is muted"]
+fn keeps_a_microphone_muted_when_the_sources_mute_was_not_written() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let _voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    graph.wait("the processed source and microphone", || graph.node(NODE).is_some() && graph.node("mic").is_some() && sandbox.status().running);
+    let (source, mic) = (graph.node(NODE).unwrap().to_string(), graph.node("mic").unwrap().to_string());
+    wait_for("the default processed source, not muted", || sandbox.default_source().as_deref() == Some(NODE) && sandbox.muted(&source) == Some(false));
+    // (A pass after the one that made the source the default and wrote its
+    // first reset: the service's next write is the mute's.)
+    sandbox.boost("mic", 3.0);
+    wait_for("the service to say the first boost", || sandbox.status().boost_db == 3.0);
+
+    let calls = sandbox.pulse_calls();
+    let said = sandbox.state_revision();
+    assert!(sandbox.wpctl(&["set-mute", &mic, "1"]).status.success());
+    drop(calls.next_mute("the source's mute", NODE, true));
+    drop(calls);
+    wait_for("the service's pass with the mute to end", || sandbox.state_revision() != said);
+
+    // Another pass, on the device list as it was.
+    sandbox.boost("mic", 6.0);
+    wait_for("the service to say the boost", || sandbox.status().boost_db == 6.0);
+    assert_eq!(sandbox.muted(&mic), Some(true), "the microphone stays muted");
+
+    wait_for("the source's mute written again", || sandbox.muted(&source) == Some(true));
+    assert_eq!(sandbox.muted(&mic), Some(true), "the microphone stays muted");
+}
+
+/// The service writes an unmute once. One the sound server did not take
+/// was written again after a pause, by a device list as old as the last
+/// change: someone who had muted again meanwhile was unmuted. Not taken, an
+/// unmute ends with both muted.
+#[test]
+#[ignore = "live: drops a call to a private Pulse server after the microphone is unmuted"]
+fn mutes_both_when_an_unmute_was_not_written() {
+    let sandbox = Sandbox::new("calls");
+    let _server = sandbox.server();
+    let _voice = sandbox.voice();
+    let graph = Graph::connect(&sandbox);
+    graph.wait("the processed source and microphone", || graph.node(NODE).is_some() && graph.node("mic").is_some() && sandbox.status().running);
+    let (source, mic) = (graph.node(NODE).unwrap().to_string(), graph.node("mic").unwrap().to_string());
+    wait_for("the default processed source, not muted", || sandbox.default_source().as_deref() == Some(NODE) && sandbox.muted(&source) == Some(false));
+    assert!(sandbox.wpctl(&["set-mute", &mic, "1"]).status.success());
+    wait_for("the source muted as its microphone is", || sandbox.muted(&source) == Some(true));
+    // (A pass after those that wrote the first reset and the mute: the
+    // service's next write is the unmute's.)
+    sandbox.boost("mic", 3.0);
+    wait_for("the service to say the boost", || sandbox.status().boost_db == 3.0);
+
+    let calls = sandbox.pulse_calls();
+    assert!(sandbox.wpctl(&["set-mute", &mic, "0"]).status.success());
+    let unmute = calls.next_mute("the source's unmute", NODE, false);
+    // (The server is reached again before the call fails: the mutes that
+    // follow are written.)
+    drop(calls);
+    drop(unmute);
+
+    wait_for("both muted", || sandbox.muted(&mic) == Some(true) && sandbox.muted(&source) == Some(true));
 }

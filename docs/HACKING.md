@@ -25998,14 +25998,81 @@ one are always told apart:
   and show that microphone as the default; `devices_raw` has both.
   Turned off, stopped or quitting, the microphone is the default itself
   again; if it crashes, WirePlumber falls back to the microphone.
-- **Its mute is the microphone's** (`main.rs`, `follow`), both ways:
+- **Its mute is the microphone's** (`main.rs`, `Mutes`), both ways:
   muted on the source (an app, the microphone key), the microphone is
   too; on the microphone (Olo's controls, which show the microphone in
   the source's place), the source follows. WirePlumber keeps nothing of
   the source's own (`state.restore-props` false). (Ben, 2026-11-09:
   Chrome said the processed microphone was muted and couldn't unmute
   it, while Preferences said it wasn't: muted once, the source came
-  back muted at 69% at every start, out of sight.)
+  back muted at 69% at every start, out of sight.) A mute decided is
+  not done when it is written. The write can fail, and when the sound
+  server takes it, a device list in hand was still read before it.
+  Taken at its word, such a list said the source was not muted, which
+  read as someone unmuting it, and the service unmuted the microphone
+  a person had just muted. So:
+  - The watcher's list is only a hint. Its query makes four requests
+    of the sound server and can be seconds old when it arrives. When
+    it shows a mute changed, the service reads the devices itself
+    (`audio::devices_raw`) and decides on that read, which began after
+    every write of its own had returned. A list that changes neither
+    mute (a volume moved) brings no read.
+  - A device the service wrote has a `Guard` until a read shows it as
+    written. Nothing is read from a device with a guard: only a device
+    without one that reads otherwise than decided was changed by
+    someone. A write the sound server did not take is confirmed by no
+    read.
+  - A mute not read back is written again after 2 seconds, then 4, up
+    to 32 (`RESET_RETRY`), the service waking itself for it
+    (`Mutes::wake_at`). That time is kept while the device list, the
+    source or the microphone is away, and the service does not wake
+    for it then.
+  - An unmute is written once, in the pass that decides it, and by no
+    timer: a write that failed may have reached the device all the
+    same, so a second unmute can undo a mute made since. In doubt the
+    microphone stays muted. When an unmute's write fails, both are
+    muted in the same pass. When no read begun 2 seconds after the
+    write's return shows the unmute, both are muted then, and the
+    person unmutes again.
+  - The decision can turn while a write for the last one is unsettled
+    (the microphone unmuted and muted again at once). A read may then
+    show the device as now decided and, a moment later, as that late
+    write left it. Such a device is in doubt (`Guard::doubt`): it is
+    written again with the new decision, and it is confirmed only by a
+    read begun after its pause.
+  - Guards are kept by the device's name, through a change of
+    microphone and an engine that stops. A microphone taken up again
+    while a write to it is unsettled is not trusted: both are muted. A
+    microphone that is away keeps its guard through the pause. A
+    microphone left behind with a mute the server did not take stays
+    as it is until it is taken up again.
+  - What was decided for a microphone ends when another is chosen,
+    before the service has read the new one. The first is followed anew
+    when it is taken up again: its own mute is the source's, whatever
+    was done to the source meanwhile.
+  - The service's read can catch a state the watcher never reports,
+    changed back before the watcher looked. While the read and the
+    watcher's list do not agree, and after a read that failed, the
+    service reads again after the same pauses, each reason counting its
+    own. A list that comes to agree ends its pause. A guard's pause
+    that ends sooner keeps its time, also when it ends during a slow
+    read that fails: the next read is then due at once. With no guard
+    and the two agreeing the service reads nothing and wakes for
+    nothing.
+  - A list with both devices after a gap (no list, or one without the
+    source or the microphone) counts as new, even when it is the one
+    from before. The service reads at once if its mutes are not those
+    it last read, if the microphone is not decided yet, or if a retry
+    is due. A settled pair that comes back unchanged brings no read.
+  - A read that lacks the source or the microphone decides nothing, but
+    it can end the other's guard. The service then forgets what it last
+    read, so the next change of the list brings a read.
+
+  `Mutes::pass` takes the clock, the read and the write as arguments,
+  which is how its tests give it lists, reads, failed writes and a
+  slow sound server. The clock is read before the service's read (a
+  pause is over only for a read begun after its end) and after each
+  write (the next pause starts at the write's return).
 - **Its volume is the recording app's**, for its automatic gain
   control: applied by PipeWire after the processing, as any source's
   is, and put back to 100% as the source is made and whenever nothing
