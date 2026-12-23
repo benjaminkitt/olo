@@ -1398,6 +1398,7 @@ fn a_registered_terminal_cannot_settle_a_different_run() {
     let mut starts = Launches::new(&db, OWNER, &endpoints);
     let cwd = dir.path().to_str().unwrap();
     let manager = PtyManager::new();
+    let folder = || olo_armada_pty::open_folder(dir.path()).unwrap().into();
     let make = || PtySpawnConfig {
         argv: vec!["/bin/sh".into(), "-c".into(), "read answer".into()],
         cwd: dir.path().into(), cols: 80, rows: 24, env: [("HOME".into(), cwd.into())].into(),
@@ -1407,7 +1408,7 @@ fn a_registered_terminal_cannot_settle_a_different_run() {
     let (tx, _events) = mpsc::channel();
     let wrong = starts.issue("studio", "kim", cwd).unwrap().unwrap();
     let spawn = wrong.start().spawn;
-    assert!(manager::launch(wrong, &manager, "kim", &make(), tx.clone(), |_| {}).is_err());
+    assert!(manager::launch(wrong, &manager, "kim", &make(), folder(), tx.clone(), |_| {}).is_err());
     assert!(starts.collect(spawn));
     assert!(manager.get("studio", "kim").is_none());
 
@@ -1415,7 +1416,7 @@ fn a_registered_terminal_cannot_settle_a_different_run() {
     let number = kim.start().spawn;
     let slot = starts.deferred.issued[&number].clone();
     let (ended, rx) = mpsc::channel();
-    let session = manager::launch(kim, &manager, "kim", &PtySpawnConfig { run: number, ..make() }, tx, move |reason| {
+    let session = manager::launch(kim, &manager, "kim", &PtySpawnConfig { run: number, ..make() }, folder(), tx, move |reason| {
         let _ = ended.send(reason);
     }).ok().unwrap();
     let receipt = slot.registered().unwrap().1.clone();

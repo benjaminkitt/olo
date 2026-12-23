@@ -23,7 +23,9 @@ type Reply = Result<ResponseData>;
 #[derive(Default)]
 pub(super) struct Changes {
     servers: Mutex<()>,
-    files: Mutex<()>,
+    /// Held as skills change or are linked. Counts the folders made for links to them: a start
+    /// looks for one with this free, and looks again if one was made by the time it holds it.
+    pub(super) files: Mutex<u64>,
     logins: login::Flows,
 }
 

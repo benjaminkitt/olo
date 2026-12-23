@@ -67,11 +67,19 @@ fn private_child(name: &str, unreadable: bool) -> Option<PathBuf> {
 fn config(dir: &Path) -> PtySpawnConfig {
     PtySpawnConfig {
         argv: vec!["/bin/sh".into(), "stand-in".into(), "--no-daemon".into()],
-        cwd: dir.into(), cols: 80, rows: 24, env: [("HOME".to_owned(), dir.join("home").to_str().unwrap().to_owned()),
-            ("OLO_ARMADA_SOCK".into(), dir.join("daemon").to_str().unwrap().to_owned()),
-            ("PROJECT".into(), "Studio".into())].into(),
-        env_strip: vec![], allow_token_pool: true, init: None, supervise: None,
-        run: 1, personal: false, inherit: Inherit::Allowlisted, job: None, gate: None,
+        cwd: dir.into(),
+        cols: 80,
+        rows: 24,
+        env: [("HOME".into(), dir.join("home").into()), ("OLO_ARMADA_SOCK".into(), dir.join("daemon").into()), ("PROJECT".into(), "Studio".into())].into(),
+        env_strip: vec![],
+        allow_token_pool: true,
+        init: None,
+        supervise: None,
+        run: 1,
+        personal: false,
+        inherit: Inherit::Allowlisted,
+        job: None,
+        gate: None,
     }
 }
 
@@ -107,7 +115,7 @@ if test "$KIND" != agy; then test -f "$root/skills/olo-agent-armada/SKILL.md"; f
         cfg.env.insert("OLO_ARMADA_QUOTA_BUCKET".into(), "other".into());
         configure(cli, &root, &mut cfg, &mut store, &[skills::ARMADA], Some("studio")).unwrap();
         if cli != CliKind::Antigravity {
-            assert!(!cfg.env.contains_key("OLO_ARMADA_QUOTA_BUCKET"));
+            assert!(!cfg.env.contains_key(OsStr::new("OLO_ARMADA_QUOTA_BUCKET")));
         }
         let child = olo_armada_pty::SpawnedPty::spawn(&cfg).unwrap();
         let mut status = 0;
@@ -188,7 +196,7 @@ fn a_personal_writer_can_finish_before_the_last_save() {
     let launch = Launch { selection, pool: &pool, home: &home, carried: &[], workspace: None, bucket: None };
     let mut cfg = config(&dir);
     cfg.init = Some(dir.join("oa"));
-    let mut store = Store::of(&home, "/studio", &cfg.env, &dir);
+    let mut store = Store::of(&home, "/studio", &Default::default(), &dir);
     let (tx, rx) = mpsc::channel();
     let (ids, pids) = mpsc::channel();
     let mut active = olo_armada_proto::fds::command("/bin/sh").args(["-c", "echo ready; read line"])
@@ -288,7 +296,7 @@ fn an_agy_run_saves_a_sign_in_in_either_of_its_files() {
         let launch = Launch { selection, pool: &pool, home: &home, carried: &[], workspace: None, bucket: None };
         let mut cfg = config(&dir);
         cfg.init = Some(dir.join("oa"));
-        let mut store = Store::of(&home, "/studio", &cfg.env, &dir);
+        let mut store = Store::of(&home, "/studio", &Default::default(), &dir);
         let (tx, rx) = mpsc::channel();
         let install = |root: &Path, program: &Path| settings::edit(CliKind::Antigravity, root, Some(program));
         let session = launch.prepare_with(&mut cfg, &mut store, Cancel::new().unwrap(), move |s| tx.send(s).unwrap(), install, || Ok(vec![])).unwrap();
@@ -334,7 +342,7 @@ fn disconnect_is_not_a_successful_final_save() {
     });
     let mut cfg = config(&dir);
     cfg.init = Some(dir.join("oa"));
-    let mut store = Store::of(&home, "/studio", &cfg.env, &dir);
+    let mut store = Store::of(&home, "/studio", &Default::default(), &dir);
     let launch = Launch { selection, pool: &pool, home: &home, carried: &[], workspace: None, bucket: None };
     let install = |root: &Path, program: &Path| settings::edit(CliKind::Claude, root, Some(program));
     let session = launch.prepare_with(&mut cfg, &mut store, Cancel::new().unwrap(), |_| {}, install, || Ok(Vec::new())).unwrap();
@@ -847,7 +855,7 @@ fn the_last_writer_wakes_one_check_even_if_busy_arrives_late() {
     let launch = Launch { selection, pool: &engine.pool, home: &home, carried: &[], workspace: None, bucket: Some("studio") };
     let mut cfg = config(&dir);
     cfg.init = Some(dir.join("oa"));
-    let mut store = Store::of(&home, "/studio", &cfg.env, &dir);
+    let mut store = Store::of(&home, "/studio", &Default::default(), &dir);
     let notify = engine.clone();
     let report = move |s| notify.writer_outcome(cli, s);
     let session = launch.prepare_with(&mut cfg, &mut store, Cancel::new().unwrap(), report, |_, _| Ok(()), || Ok(vec![])).unwrap();
@@ -1293,7 +1301,7 @@ fn a_managed_restart_can_resume_only_a_verified_conversation_in_its_own_folder()
     assert_eq!(restart(&mut twice, Some("kim")), Err(Override));
     assert_eq!(restart(&mut config, Some("kim")), Ok(()));
     assert!(!config.allow_token_pool);
-    assert_eq!(config.env["CODEX_HOME"], root.to_str().unwrap());
+    assert_eq!(config.env[OsStr::new("CODEX_HOME")], root);
 }
 
 impl Session {

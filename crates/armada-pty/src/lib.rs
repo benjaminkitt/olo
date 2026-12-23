@@ -19,7 +19,7 @@ pub mod tree;
 pub use init::{SuperviseAnswer, SuperviseAsk};
 pub use proc_stats::{ProcSnapshot, ProcTable};
 pub use job::{JobHandoff, JobTerm};
-pub use pty::{HandedEnd, HandoffEntry, Inherit, PtyError, PtySpawnConfig, SpawnedPty, ended_unwaited, set_cloexec};
+pub use pty::{HandedEnd, HandoffEntry, Inherit, PtyError, PtySpawnConfig, SpawnedPty, ended_unwaited, open_folder, set_cloexec};
 pub use session::{CopySlot, InputScreen, InputScreenStamp, PromptWrite, PtyEvent, PtyManager, PtySession, SNAPSHOT_WAIT, ScreenLook, Snapshot};
 
 #[cfg(test)]

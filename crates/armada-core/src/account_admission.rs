@@ -456,6 +456,7 @@ mod manager {
         manager: &olo_armada_pty::PtyManager,
         handle: &str,
         cfg: &olo_armada_pty::PtySpawnConfig,
+        place: olo_armada_pty::session::Place,
         tx: std::sync::mpsc::Sender<olo_armada_pty::PtyEvent>,
         ended: impl Fn(olo_armada_pty::session::TerminalEnd) + Send + Sync + 'static,
     ) -> Result<super::Arc<olo_armada_pty::PtySession>, super::WaitFailure> {
@@ -466,7 +467,7 @@ mod manager {
         }
         let mut session = None;
         let result = producer.submit(|recorder| {
-            let pty = manager.spawn_recorded(start.tree.clone(), handle.to_owned(), cfg, Some(tx), |id| {
+            let pty = manager.spawn_recorded(start.tree.clone(), handle.to_owned(), cfg, place, Some(tx), |id| {
                 let registration = Registration {
                     endpoint: super::Start { tree: id.tree_id().into(), agent: start.agent.clone(), spawn: id.run() },
                     pty: id.run(),

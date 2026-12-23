@@ -6,7 +6,10 @@ mod managed_integration_tests {
         fs,
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
-        os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+        os::unix::{
+            ffi::OsStrExt,
+            fs::{PermissionsExt, symlink},
+        },
         path::Path,
     };
 
@@ -256,7 +259,8 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
                 args.splice(1..1, ["-c".into(), "skills.config=[{name='from-flag',enabled=true}]".into(), "skills=not-TOML!".into()]);
             }
             fs::create_dir(&run).unwrap();
-            eng.managed_skills(&a, &pool, Some(&rules), &run, &mut args).unwrap();
+            let held = crate::folder_brings::Held::open(&root).unwrap();
+            eng.managed_skills(&a, &held, [&pool, &pool], Some(&rules), &run, &mut args).unwrap();
             let copy = fs::read_to_string(run.join("skills/.agents/skills/notes/SKILL.md")).ok();
             crate::endpoints::remove_run(&run).unwrap();
             assert_eq!(args.last().unwrap(), "input");
@@ -289,6 +293,488 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         assert_eq!(launch("website", CliKind::Codex).len(), 3);
         assert_eq!(fs::read_to_string(repo.join("SKILL.md")).unwrap(), "from repo");
         assert_eq!(fs::read_to_string(personal.join("SKILL.md")).unwrap(), "personal");
+    }
+
+    /// A Codex agent of project `website`, and a skill of project `shop` alone, which it is to
+    /// be told not to use where it finds it in its account.
+    fn another_projects_skill(eng: &Arc<ArmadaEngine>, dir: &Path) -> crate::db::StoredAgent {
+        let source = dir.join("shop/source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Read the draft").unwrap();
+        eng.db.update_tree("shop", |t| t.root_cwd = dir.join("shop").display().to_string()).unwrap();
+        let import = Skill::Import { name: "notes".into(), source: "source".into(), harnesses: vec![CliKind::Codex], preview: false };
+        let added = ask(eng, &CallerContext::operator(), Request::Skill { tree_id: "shop".into(), scope: Scope::Project, change: import });
+        assert!(added.ok, "{:?}", added.error);
+        eng.db.get_agent("website", "qa").unwrap()
+    }
+
+    /// Codex's home beside its agent's folder is looked in for skills of Armada's where it was
+    /// as the start began, though the folder both are in was moved since. For an agent with no
+    /// skills nothing is made or removed in one put there, and whether old links are cleared
+    /// from its own is by what that is, a repository or one with a link to its skills, not by
+    /// what was put there. (A link of another agent's was removed, and a home made where there
+    /// was none.) While it is where it was, that asks nothing of the agent's own folder, whose
+    /// mount may not answer.
+    #[test]
+    fn codexs_home_beside_its_agents_folder_is_looked_in_where_it_was() {
+        use crate::folder_brings::{Held, tests::as_asked};
+        let (eng, dir) = two_projects();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        let [site, home] = ["site", "site/account"].map(|name| dir.join(name));
+        let old = "skills/olo-armada-managed/notes";
+        let site_with = |what: &str| {
+            fs::create_dir_all(site.join("work")).unwrap();
+            if what.contains("elsewhere") {
+                fs::create_dir_all(&home).unwrap();
+                fs::create_dir(site.join("elsewhere")).unwrap();
+                symlink("../elsewhere", home.join("skills")).unwrap();
+            }
+            if what.contains("link") {
+                fs::create_dir_all(home.join(old).parent().unwrap()).unwrap();
+                symlink(eng.state_dir.join("skills/objects/notes"), home.join(old)).unwrap();
+            }
+            if what.contains("repository away") {
+                fs::create_dir_all(&home).unwrap();
+                symlink("../away/.git", home.join(".git")).unwrap();
+            } else if what.contains("repository") {
+                fs::create_dir(home.join(".git")).unwrap();
+            }
+        };
+        let told = |held: &Held| {
+            let mut args = vec!["codex".into()];
+            eng.managed_skills(&codex, held, [&home, &home], None, Path::new(""), &mut args).map(|()| args.len())
+        };
+        site_with("repository away");
+        // (From the agent's folder, the only way to that home is up, as it is from that home to
+        // where its link leads.)
+        let held = Held::open(&site.join("work")).unwrap();
+        as_asked(|name| assert!(name != "..", "looked up from the agent's folder"));
+        assert_eq!(told(&held).unwrap(), 1);
+        as_asked(|_| {});
+        fs::remove_dir_all(&site).unwrap();
+
+        let aside = dir.join("aside");
+        let mut wrong = vec![];
+        for anothers in [false, true] {
+            if anothers {
+                another_projects_skill(&eng, &dir);
+            }
+            for (had, has, cleared) in [("", "link", true), ("link", "", true), ("link", "link", true), ("link", "link, repository", true), ("link", "link elsewhere", true), ("link, repository", "", false), ("link, repository away", "", false), ("link elsewhere", "", false)] {
+                site_with(had);
+                // (Nothing is asked of it before the move, or it would know the way.)
+                let held = Held::open(&site.join("work")).unwrap();
+                fs::rename(&site, &aside).unwrap();
+                site_with(has);
+                let started = told(&held).ok();
+                if home.exists() == has.is_empty() || home.join(old).is_symlink() != has.contains("link") {
+                    wrong.push(("another account was changed", had, has, anothers));
+                }
+                if aside.join("account").join(old).is_symlink() == cleared || started != cleared.then_some(if anothers { 3 } else { 1 }) {
+                    wrong.push(("not as its own account is", had, has, anothers));
+                }
+                fs::remove_dir_all(&site).unwrap();
+                fs::remove_dir_all(&aside).unwrap();
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Codex's home can be replaced as a start looks in it for old links. By a link to its skills,
+    /// it is refused as it was, though there is nothing in the one put there. (It was looked for
+    /// again by its name, and the start went on.)
+    #[test]
+    fn an_account_replaced_as_it_is_looked_in_is_judged_as_it_was() {
+        use crate::folder_brings::{Held, tests::as_asked};
+        for link in ["skills", "skills/olo-armada-managed"] {
+            let (eng, dir) = two_projects();
+            let codex = eng.db.get_agent("website", "qa").unwrap();
+            let [work, home, aside, elsewhere] = ["work", "account", "aside", "elsewhere"].map(|name| dir.join(name));
+            let link = Path::new(link);
+            let managed = Path::new("skills/olo-armada-managed").strip_prefix(link).unwrap();
+            for folder in [&work, home.join(link).parent().unwrap(), &elsewhere] {
+                fs::create_dir_all(folder).unwrap();
+            }
+            symlink(&elsewhere, home.join(link)).unwrap();
+            let old = elsewhere.join(managed).join("notes");
+            fs::create_dir_all(old.parent().unwrap()).unwrap();
+            symlink(eng.state_dir.join("skills/objects/notes"), &old).unwrap();
+            let held = Held::open(&work).unwrap();
+            let start = || eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]);
+            let before = start().unwrap_err();
+            let (name, account) = (link.file_name().unwrap().to_owned(), home.clone());
+            as_asked(move |asked| {
+                if asked == name && !aside.exists() {
+                    fs::rename(&account, &aside).unwrap();
+                    fs::create_dir(&account).unwrap();
+                }
+            });
+            let replaced = start();
+            as_asked(|_| {});
+            assert_eq!(replaced, Err(before), "by a link at {link:?}");
+            assert!(old.is_symlink() && fs::read_dir(&home).unwrap().next().is_none());
+        }
+    }
+
+    /// A link to an account's skills can become a folder as a start looks for old links there.
+    /// By either the start goes on: nothing is where the link leads, and the folder is empty.
+    /// (It was looked up twice, and the start refused for a link to a folder that is there.)
+    #[test]
+    fn a_link_to_an_accounts_skills_is_one_thing_or_the_other() {
+        use crate::folder_brings::{Held, tests::as_asked};
+        for nth in 1..=4 {
+            let (eng, dir) = two_projects();
+            let codex = eng.db.get_agent("website", "qa").unwrap();
+            let [work, home] = ["work", "account"].map(|name| dir.join(name));
+            for folder in [&work, &home] {
+                fs::create_dir(folder).unwrap();
+            }
+            let skills = home.join("skills");
+            symlink("nowhere", &skills).unwrap();
+            let held = Held::open(&work).unwrap();
+            let mut asked = 0;
+            as_asked(move |name| {
+                asked += usize::from(name == "skills");
+                if asked == nth && skills.is_symlink() {
+                    fs::remove_file(&skills).unwrap();
+                    fs::create_dir_all(skills.join("olo-armada-managed")).unwrap();
+                }
+            });
+            let started = eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]);
+            as_asked(|_| {});
+            assert_eq!(started, Ok(()), "a folder by lookup {nth}");
+        }
+    }
+
+    /// Where it can't be told whether an account is a repository, its old links stay and the
+    /// start is refused. With none to clear, it goes on. (It was taken for none.)
+    #[test]
+    fn an_account_that_may_be_a_repository_is_left_alone() {
+        use crate::folder_brings::{Held, tests::as_failing};
+        let (eng, dir) = two_projects();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        let [work, home] = ["work", "account"].map(|name| dir.join(name));
+        for folder in [&work, &home] {
+            fs::create_dir(folder).unwrap();
+        }
+        let held = Held::open(&work).unwrap();
+        let start = || eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]).is_ok();
+        as_failing(Some(".git"));
+        assert!(start());
+        let old = home.join("skills/olo-armada-managed/notes");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        symlink(eng.state_dir.join("skills/objects/notes"), &old).unwrap();
+        assert_eq!((start(), old.is_symlink()), (false, true));
+        as_failing(None);
+        assert_eq!((start(), old.is_symlink()), (true, false));
+    }
+
+    /// An agent can be at work inside its own account's `.git`, there or by a link. That account
+    /// is a repository then, though its `.git` is away as it is looked for, and its old links
+    /// stay. (They were cleared, and with `.git` back by the last look at the way to the agent's
+    /// folder, the start went on.)
+    #[test]
+    fn an_account_whose_repository_its_agent_is_in_is_left_alone() {
+        use crate::folder_brings::{Held, tests::as_asked};
+        for linked in [false, true] {
+            let (eng, dir) = two_projects();
+            let codex = eng.db.get_agent("website", "qa").unwrap();
+            let home = dir.join("account");
+            let [git, aside, old] = [".git", "aside", "skills/olo-armada-managed/notes"].map(|name| home.join(name));
+            fs::create_dir_all(old.parent().unwrap()).unwrap();
+            symlink(eng.state_dir.join("skills/objects/notes"), &old).unwrap();
+            if linked {
+                fs::create_dir(dir.join("kept")).unwrap();
+                symlink("../kept", &git).unwrap();
+            }
+            let work = git.join("worktrees/w");
+            fs::create_dir_all(&work).unwrap();
+            let held = Held::open(&work).unwrap();
+            fs::rename(&git, &aside).unwrap();
+            as_asked(move |name| {
+                if name == "skills" && !git.exists() {
+                    fs::rename(&aside, &git).unwrap();
+                }
+            });
+            let started = eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]).is_ok();
+            as_asked(|_| {});
+            assert_eq!((started, old.is_symlink(), held.in_place().is_ok()), (false, true, true), "by a link: {linked}");
+        }
+    }
+
+    /// The links to an account and the one to its skills are of one path, of which the kernel
+    /// follows forty: with one more, whether anything is there can't be told.
+    #[test]
+    fn the_links_to_an_account_and_to_its_skills_are_counted_together() {
+        use crate::folder_brings::Held;
+        let (eng, dir) = two_projects();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        let [work, home] = ["work", "0"].map(|name| dir.join(name));
+        for folder in [&work, &home] {
+            fs::create_dir(folder).unwrap();
+        }
+        symlink("nowhere", home.join("skills")).unwrap();
+        for n in 1..=40 {
+            symlink((n - 1).to_string(), dir.join(n.to_string())).unwrap();
+        }
+        let started = |links: usize| {
+            let home = dir.join(links.to_string());
+            eng.managed_skills(&codex, &Held::open(&work).unwrap(), [&home, &home], None, Path::new(""), &mut vec!["codex".into()]).is_ok()
+        };
+        assert_eq!([39, 40].map(started), [true, false]);
+        fs::remove_file(home.join("skills")).unwrap();
+        assert!(started(40));
+    }
+
+    /// An agent can be at work on a skill in its own account. Old links are cleared from the
+    /// skills its folder was in as the start began, not from others put in their place. (They
+    /// were looked for by name there.)
+    #[test]
+    fn an_agent_in_its_accounts_skills_has_those_cleared() {
+        use crate::folder_brings::Held;
+        let (eng, dir) = two_projects();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        let home = dir.join("account");
+        let [skills, aside] = ["skills", "aside"].map(|name| home.join(name));
+        let link = || {
+            let folder = skills.join("olo-armada-managed");
+            fs::create_dir_all(&folder).unwrap();
+            symlink(eng.state_dir.join("skills/objects/notes"), folder.join("notes")).unwrap();
+        };
+        link();
+        fs::create_dir(skills.join("mine")).unwrap();
+        let held = Held::open(&skills.join("mine")).unwrap();
+        fs::rename(&skills, &aside).unwrap();
+        link();
+        eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]).unwrap();
+        assert_eq!([&skills, &aside].map(|skills| skills.join("olo-armada-managed/notes").is_symlink()), [true, false]);
+    }
+
+    /// Old links are cleared from an account where its run could go by their folder's path. A
+    /// byte more, and nothing in it is changed. (Only the home's own path had to fit.)
+    #[test]
+    fn an_account_whose_skills_are_too_far_for_its_run_is_left_alone() {
+        use crate::folder_brings::{Held, by_fd};
+        let (eng, dir) = two_projects();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        let work = dir.join("work");
+        fs::create_dir(&work).unwrap();
+        for (length, cleared) in [(4095, true), (4096, false)] {
+            let mut home = dir.join(length.to_string());
+            let left = |home: &Path| length - home.join("skills/olo-armada-managed").as_os_str().len();
+            while left(&home) > 0 {
+                // (A name takes a `/` too, so none may leave but one byte.)
+                let name = left(&home) - 1;
+                home.push("d".repeat(if name > 200 { 150 } else { name }));
+            }
+            assert_eq!(left(&home), 0);
+            fs::create_dir_all(&home).unwrap();
+            let there = olo_armada_pty::open_folder(&home).unwrap();
+            let skills = by_fd(&there).join("skills/olo-armada-managed");
+            fs::create_dir_all(&skills).unwrap();
+            symlink(eng.state_dir.join("skills/objects/notes"), skills.join("notes")).unwrap();
+            let started = eng.managed_skills(&codex, &Held::open(&work).unwrap(), [&home, &home], None, Path::new(""), &mut vec!["codex".into()]);
+            assert_eq!((started.is_ok(), skills.join("notes").is_symlink()), (cleared, !cleared), "{length} bytes");
+        }
+    }
+
+    /// The first link in an account can be made for one agent just as the start of another,
+    /// which has no skills, found none there. Once that skill is changed or removed, the link
+    /// is old, and that start clears it all the same. (It went by what it had found, and Codex
+    /// read the old skill.)
+    #[test]
+    fn a_link_made_as_a_start_looked_for_any_is_cleared_once_it_is_old() {
+        use crate::folder_brings::{Held, tests::as_asked};
+        let mut left = vec![];
+        for removed in [false, true] {
+            let (eng, dir) = two_projects();
+            let codex = another_projects_skill(&eng, &dir);
+            let (work, home, source) = (dir.join("work"), dir.join("account"), dir.join("shop/source/SKILL.md"));
+            let skills = home.join("skills");
+            for folder in [&work, &skills] {
+                fs::create_dir_all(folder).unwrap();
+            }
+            let held = Held::open(&work).unwrap();
+            let links = skills.join("olo-armada-managed");
+            let mut other = codex.clone();
+            other.manifest.tree_id = "shop".into();
+            let (starting, home2, links2) = (eng.clone(), home.clone(), links.clone());
+            let mut meanwhile = Some(move || {
+                // (Held here, it would be waited for without end.)
+                assert!(starting.integrations.files.try_lock().is_ok(), "looked in with the lock held");
+                // (The folder it looks in is no longer that one, so it finds none.)
+                fs::rename(&skills, home2.join("before")).unwrap();
+                starting.managed_skills(&other, &Held::open(&work).unwrap(), [&home2, &home2], None, Path::new(""), &mut vec!["codex".into()]).unwrap();
+                assert_eq!(fs::read_dir(links2).unwrap().count(), 1);
+                fs::write(source, "Read the final").unwrap();
+                let name = "notes".into();
+                let change = if removed { Skill::Remove { name } } else { Skill::Update { name, preview: false } };
+                let changed = ask(&starting, &CallerContext::operator(), Request::Skill { tree_id: "shop".into(), scope: Scope::Project, change });
+                assert!(changed.ok, "{:?}", changed.error);
+            });
+            as_asked(move |name| {
+                if name == "olo-armada-managed"
+                    && let Some(meanwhile) = meanwhile.take()
+                {
+                    meanwhile();
+                }
+            });
+            let mut args = vec!["codex".into()];
+            eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut args).unwrap();
+            as_asked(|_| {});
+            assert_eq!(args.len(), if removed { 1 } else { 3 });
+            if fs::read_dir(links).unwrap().count() > 0 {
+                left.push(if removed { "removed" } else { "changed" });
+            }
+        }
+        assert!(left.is_empty(), "the link of a skill since {left:?} was left");
+    }
+
+    /// A Codex start whose folder doesn't answer (a mount that stalled) keeps no other agent
+    /// from starting: as its home in that folder is looked in for skills, or the project's
+    /// settings for rules about one it isn't to use. With neither, that folder is asked nothing.
+    /// (It had the lock on every agent's skills.)
+    #[test]
+    fn a_folder_that_doesnt_answer_as_skills_are_looked_for_holds_up_its_own_start_alone() {
+        use crate::folder_brings::{Held, tests::as_asked};
+        let (eng, dir) = two_projects();
+        let local = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), vec![]);
+        let stalls = dir.join("stalls");
+        fs::create_dir(&stalls).unwrap();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        for (other, home, skill, stalls_at) in [("b-2", dir.join("account"), false, ".."), ("b-3", stalls.join("codex-home"), false, "codex-home"), ("b-4", dir.join("account"), true, ".codex")] {
+            if skill {
+                another_projects_skill(&eng, &dir);
+            }
+            let (asked, stalled) = mpsc::channel();
+            let (answer, answers) = mpsc::channel::<()>();
+            let (starting, codex, stalls) = (eng.clone(), codex.clone(), stalls.clone());
+            let start = std::thread::spawn(move || {
+                let held = Held::open(&stalls).unwrap();
+                as_asked(move |name| {
+                    if name == stalls_at {
+                        let _ = asked.send(());
+                        let _ = answers.recv();
+                    }
+                });
+                starting.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()])
+            });
+            // (It pauses there, or ends without: one that did neither yet says nothing.)
+            let seen = stalled.recv_timeout(Duration::from_secs(75));
+            assert_ne!(seen, Err(mpsc::RecvTimeoutError::Timeout), "{other}: its start neither paused nor ended");
+            let paused = seen.is_ok();
+            assert_eq!(paused, other != "b-2", "{other}: whether {stalls_at} was looked up");
+            let (started, starts) = mpsc::channel();
+            let (eng2, local2) = (eng.clone(), local.clone());
+            let claude = std::thread::spawn(move || {
+                started_argv(&eng2, other, CliKind::Claude, &local2, |_| {});
+                let _ = started.send(());
+            });
+            let ran = starts.recv_timeout(Duration::from_secs(30));
+            assert!(!paused || !start.is_finished(), "{other}: the lookup didn't stay paused");
+            drop(answer);
+            start.join().unwrap().unwrap();
+            claude.join().unwrap();
+            assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: other.into(), tree_subtree: false }).ok);
+            ran.unwrap_or_else(|_| panic!("{other} waited for a folder that isn't its own"));
+        }
+    }
+
+    /// What a Codex start does for each folder above its own is the same however deep that is,
+    /// with a link near the top of its path, a `..` after each folder in it, or neither: the
+    /// names it looks up, and how often it goes over a path. (Each folder above was found again
+    /// from the bottom: 40,000 opened for 200. By a link, each was gone to again from there, a
+    /// name at a time. For each by `..`, every other was gone through.)
+    #[test]
+    fn a_codex_start_does_a_little_for_each_folder_above_its_own() {
+        use crate::folder_brings::{By, Held, tests::{as_asked, gone_over}};
+        use crate::harness::{CodexAccount, codex_picker_keys_in_start};
+        let (eng, dir) = two_projects();
+        let mut codex = another_projects_skill(&eng, &dir);
+        let home = dir.join("account");
+        fs::create_dir_all(dir.join("actual").join("d/".repeat(200))).unwrap();
+        symlink("actual", dir.join("link")).unwrap();
+        for (top, each) in [("actual", "d/"), ("link", "d/"), ("actual", "d/../")] {
+            let deep = dir.join(top).join(each.repeat(200));
+            codex.manifest.cwd = deep.display().to_string();
+            let held = Held::open(&deep).unwrap();
+            let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counted = looks.clone();
+            as_asked(move |_| {
+                counted.fetch_add(1, Ordering::Relaxed);
+            });
+            let done = || (looks.swap(0, Ordering::Relaxed), gone_over());
+            done();
+            let account = CodexAccount::in_start(&held, By::Run, &home);
+            codex_picker_keys_in_start(&codex.manifest, &home, &account, &held);
+            let keys = done();
+            let mut args = vec!["codex".into()];
+            eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut args).unwrap();
+            assert_eq!(args.len(), 3);
+            let (folders, path) = (deep.components().count(), deep.as_os_str().len());
+            for (looks, (turns, bytes)) in [keys, done()] {
+                // (Each folder above is found by the turns: with none counted, nor are their bytes.)
+                assert!(turns >= folders, "by {top}/{each}: {turns} turns, for {folders} folders");
+                assert!(looks <= 6 * folders && bytes <= 12 * folders * path, "by {top}/{each}: {looks} names, {bytes} bytes of paths, for {folders} folders and a path of {path}");
+            }
+        }
+    }
+
+    /// A Codex start keeps nothing of the settings above its folder but their rules for skills,
+    /// in Codex's order: the project's nearest last. (It kept every file whole until the last
+    /// was read.)
+    #[test]
+    #[ignore = "live: measures the memory of a process of its own"]
+    fn a_codex_start_keeps_only_the_skill_rules_of_the_settings_above_it() {
+        use crate::folder_brings::Held;
+        if isolated_pool("managed_integration_tests::a_codex_start_keeps_only_the_skill_rules_of_the_settings_above_it", &["settings"]).is_none() {
+            return;
+        }
+        let (eng, dir) = two_projects();
+        let codex = another_projects_skill(&eng, &dir);
+        let deep = dir.join("d/".repeat(40));
+        fs::create_dir_all(&deep).unwrap();
+        for (n, folder) in deep.ancestors().take(40).enumerate() {
+            fs::create_dir(folder.join(".codex")).unwrap();
+            let settings = format!("note = '{}'\n[[skills.config]]\nname = 'rule-{n:02}'\nenabled = true\n", "x".repeat(1 << 20));
+            fs::write(folder.join(".codex/config.toml"), settings).unwrap();
+        }
+        let held = Held::open(&deep).unwrap();
+        let most = || {
+            let status = fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+            line.trim().trim_end_matches(" kB").parse::<usize>().unwrap()
+        };
+        // (The most it has had in memory, from now on.)
+        fs::write("/proc/self/clear_refs", "5").unwrap();
+        let before = most();
+        let (home, mut args) = (dir.join("account"), vec!["codex".into()]);
+        eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut args).unwrap();
+        let grew = most() - before;
+        let rules: Vec<_> = args[2].match_indices("rule-").map(|(at, _)| args[2][at + 5..at + 7].parse::<usize>().unwrap()).collect();
+        assert_eq!(rules, (0..40).rev().collect::<Vec<_>>());
+        assert!(grew < 20 << 10, "{grew} kB more for 40 files of 1 MB each");
+    }
+
+    /// A project reached by as many links as a path can go by, in a folder that is Codex's
+    /// home: its own rules for skills are kept, though its settings are a link too. (The way
+    /// to it was gone again from that home, one link too many, and the start refused.)
+    #[test]
+    fn a_projects_skill_rules_are_kept_in_codexs_home_by_forty_links() {
+        use crate::folder_brings::Held;
+        let (eng, dir) = two_projects();
+        let codex = another_projects_skill(&eng, &dir);
+        let home = dir.join("account");
+        fs::create_dir_all(home.join("work/.codex")).unwrap();
+        fs::write(home.join("work/rules.toml"), "[[skills.config]]\nname = 'ours'\nenabled = true\n").unwrap();
+        symlink("../rules.toml", home.join("work/.codex/config.toml")).unwrap();
+        symlink("work", home.join("1")).unwrap();
+        for n in 2..=40 {
+            symlink((n - 1).to_string(), home.join(n.to_string())).unwrap();
+        }
+        let held = Held::open(&home.join("40")).unwrap();
+        let mut args = vec!["codex".into()];
+        eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut args).unwrap();
+        assert!(args[2].starts_with("skills.config=") && args[2].contains("ours"), "{args:?}");
     }
 
     #[test]

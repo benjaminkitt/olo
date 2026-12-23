@@ -7,25 +7,28 @@ use crate::engine::{
     files::{rename_at, set_aside},
     runs::HeldDir,
 };
+use crate::folder_brings::{By, Held, by_fd, fits};
+use crate::harness::CodexAccount;
 use std::{
     collections::BTreeSet,
     io::{Read as _, Write as _},
     os::{
-        fd::AsRawFd as _,
+        fd::{AsRawFd as _, OwnedFd},
         unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, symlink},
     },
 };
 
-fn private_folder(path: &Path) -> Result<()> {
-    if let Err(e) = fs::create_dir(path)
-        && e.kind() != io::ErrorKind::AlreadyExists
-    {
-        return Err(unreadable());
+/// Makes folder `path` where nothing is there, and says whether it did.
+fn private_folder(path: &Path) -> Result<bool> {
+    match fs::create_dir(path) {
+        Ok(()) => return Ok(true),
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(unreadable()),
+        Err(_) => {}
     }
     if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
         return Err(unreadable());
     }
-    Ok(())
+    Ok(false)
 }
 
 fn add(argv: &mut Vec<String>, flag: &str, value: String) {
@@ -299,29 +302,81 @@ fn keep_rules(table: &toml::Table, rules: &mut Vec<toml::Value>) -> Result<()> {
     Ok(())
 }
 
-fn codex(home: &Path, cwd: &Path, state: &Path, rows: &[Installed], selected: &[Installed], argv: &mut Vec<String>) -> Result<()> {
-    let skills = home.join("skills");
-    let dir = skills.join("olo-armada-managed");
-    if rows.is_empty() && !dir.try_exists().map_err(|_| unreadable())? {
-        return Ok(());
+/// The folder of Codex's home the skills are linked in.
+const CODEX_SKILLS: &str = "skills/olo-armada-managed";
+
+/// What a start finds in Codex's home, all of it in the one folder that had its name.
+struct InHome {
+    /// Whether it has a `.git`, so is a repository's own folder, where that can be told. (A
+    /// link counts, wherever it leads.)
+    repository: io::Result<bool>,
+    /// A link is on the way to [`CODEX_SKILLS`].
+    linked: bool,
+    /// [`CODEX_SKILLS`], held open, where it is there.
+    skills: Option<OwnedFd>,
+}
+
+impl Default for InHome {
+    fn default() -> InHome {
+        InHome { repository: Ok(false), linked: false, skills: None }
     }
-    if !home.is_absolute() || home.starts_with(cwd) || home.join(".git").exists() {
+}
+
+/// Looks in Codex's `home`, a path of the run's, for an agent in `cwd`.
+fn in_home(cwd: &Held, home: &Path) -> io::Result<InHome> {
+    // (The run goes to the skills by one path, which has to fit whole. Here it is gone in parts.)
+    fits(&home.join(CODEX_SKILLS))?;
+    let Some(place) = cwd.find(By::Run, home)? else { return Ok(InHome::default()) };
+    // (A link by that name isn't followed: it can lead to a mount that doesn't answer.)
+    let repository = cwd.has(&place, ".git");
+    let (skills, linked) = cwd.find_from(By::Run, &place, Path::new(CODEX_SKILLS))?;
+    Ok(InHome { repository, linked, skills: skills.map(|skills| skills.there) })
+}
+
+/// Links `selected` in Codex's `home` for an agent in `cwd`, and gives the skills there it is to
+/// be told not to use. `found` is what the start found in that home. Counts in `made` a folder
+/// made for the links.
+fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, state: &Path, rows: &[Installed], selected: &[Installed]) -> Result<Vec<String>> {
+    let dir = home.join(CODEX_SKILLS);
+    if rows.is_empty() && found.as_ref().map_err(|_| unreadable())?.skills.is_none() {
+        return Ok(vec![]);
+    }
+    if home.starts_with(cwd) || !home.is_absolute() {
         return Err(conflict());
     }
-    fs::create_dir_all(home).map_err(|_| unreadable())?;
-    private_folder(&skills)?;
-    private_folder(&dir)?;
+    // (With none to link, nothing is made, and old links are cleared from the home the start
+    // found, by what it found there, whatever has its name by now.)
+    let skills = if selected.is_empty() {
+        let found = found.map_err(|_| unreadable())?;
+        if found.repository.map_err(|_| unreadable())? {
+            return Err(conflict());
+        }
+        if found.linked {
+            return Err(unreadable());
+        }
+        found.skills
+    } else {
+        if home.join(".git").exists() {
+            return Err(conflict());
+        }
+        fs::create_dir_all(home).map_err(|_| unreadable())?;
+        private_folder(&home.join("skills"))?;
+        *made += u64::from(private_folder(&dir)?);
+        Some(fs::File::open(&dir).map_err(|_| unreadable())?.into())
+    };
     // Two imports of the same revision can point at the same object.
     // Use one link so an exclusion never hides the selected copy.
     let link = |r: &Installed| dir.join(format!("{}-{}", r.name, r.revision));
     let known = rows.iter().map(|r| (link(r), object(state, r))).collect::<BTreeMap<_, _>>();
-    for entry in fs::read_dir(&dir).map_err(|_| unreadable())? {
-        let path = entry.map_err(|_| unreadable())?.path();
+    let links = skills.as_ref().map(|skills| fs::read_dir(by_fd(skills))).transpose().map_err(|_| unreadable())?;
+    for entry in links.into_iter().flatten() {
+        let entry = entry.map_err(|_| unreadable())?;
+        let path = entry.path();
         let dest = path.read_link().map_err(|_| conflict())?;
         if !dest.starts_with(state.join("skills/objects")) {
             return Err(conflict());
         }
-        if known.get(&path) != Some(&dest) {
+        if known.get(&dir.join(entry.file_name())) != Some(&dest) {
             fs::remove_file(&path).map_err(|_| unreadable())?;
         }
     }
@@ -336,27 +391,31 @@ fn codex(home: &Path, cwd: &Path, state: &Path, rows: &[Installed], selected: &[
             disabled.push(path.join("SKILL.md").to_string_lossy().into_owned());
         }
     }
-    if disabled.is_empty() {
-        return Ok(());
-    }
+    Ok(disabled)
+}
+
+/// Tells Codex not to use the skills at `disabled`.
+fn hide(home: &Path, cwd: &Held, disabled: Vec<String>, argv: &mut Vec<String>) -> Result<()> {
     // A second skills.config array replaces the first. Keep the user's
     // explicit rules, including those in the project's own config.
-    let mut rules = vec![];
-    let mut bases = vec![];
-    for parent in cwd.ancestors() {
-        bases.push(parent.join(".codex"));
-        if parent.join(".git").exists() {
+    let kept = |by, folder: &Path| {
+        let mut rules = vec![];
+        match CodexAccount::in_start(cwd, by, folder) {
+            CodexAccount::Read(t) => keep_rules(&t, &mut rules)?,
+            CodexAccount::NoFile => {}
+            _ => return Err(conflict()),
+        }
+        Ok(rules)
+    };
+    let mut found = vec![];
+    for parent in cwd.path().ancestors() {
+        found.push(kept(By::Daemon, &parent.join(".codex"))?);
+        if matches!(cwd.find(By::Daemon, &parent.join(".git")), Ok(Some(_))) {
             break;
         }
     }
-    bases.push(home.to_owned());
-    for base in bases.into_iter().rev() {
-        match crate::harness::CodexAccount::of(&base) {
-            crate::harness::CodexAccount::Read(t) => keep_rules(&t, &mut rules)?,
-            crate::harness::CodexAccount::NoFile => {}
-            _ => return Err(conflict()),
-        }
-    }
+    found.push(kept(By::Run, home)?);
+    let mut rules: Vec<_> = found.into_iter().rev().flatten().collect();
     let mut args = argv.iter().skip(1).take_while(|s| s.as_str() != "--");
     while let Some(arg) = args.next() {
         let setting = match arg.as_str() {
@@ -381,12 +440,28 @@ impl ArmadaEngine {
         AT_A_RENAME.set(Some((when.to_owned(), Box::new(then))));
     }
 
-    pub(in crate::engine) fn managed_skills(&self, agent: &StoredAgent, codex_home: &Path, rules: Option<&Path>, run: &Path, argv: &mut Vec<String>) -> Result<()> {
+    /// `codex_home` as the daemon has it, and as the run is given it.
+    pub(in crate::engine) fn managed_skills(&self, agent: &StoredAgent, cwd: &Held, codex_home: [&Path; 2], rules: Option<&Path>, run: &Path, argv: &mut Vec<String>) -> Result<()> {
         let m = &agent.manifest;
         if m.cli == CliKind::Command {
             return Ok(());
         }
-        let _guard = self.integrations.files.lock().unwrap();
+        // (Codex's home is looked in from the agent's folder, as its run finds it, and before the
+        // lock is taken: on a mount that doesn't answer, it would hold up every other start.)
+        // (Another start can have made a folder for its links there by the time this one has the
+        // lock, and a skill have changed since. It then looks again.)
+        let [codex_home, in_run] = codex_home;
+        let mut before = *self.integrations.files.lock().unwrap();
+        let (found, mut made) = loop {
+            let found = if m.cli == CliKind::Codex { in_home(cwd, in_run) } else { Ok(InHome::default()) };
+            cwd.lost().map_err(|_| unreadable())?;
+            let made = self.integrations.files.lock().unwrap();
+            if *made == before {
+                break (found, made);
+            }
+            before = *made;
+        };
+        let mut hidden = vec![];
         let all = self.db.all_skills().map_err(db)?;
         let rows: Vec<_> = all
             .into_iter()
@@ -409,7 +484,7 @@ impl ArmadaEngine {
             check(row, &object(state, row))?;
         }
         match m.cli {
-            CliKind::Codex => codex(codex_home, Path::new(&m.cwd), state, &rows, &selected, argv)?,
+            CliKind::Codex => hidden = codex(codex_home, found, &mut made, cwd.path(), state, &rows, &selected)?,
             CliKind::Pi => {
                 for row in &selected {
                     add(argv, "--skill", object(state, row).to_string_lossy().into_owned());
@@ -442,6 +517,7 @@ impl ArmadaEngine {
             }
             CliKind::Command => {}
         }
-        Ok(())
+        drop(made);
+        if hidden.is_empty() { Ok(()) } else { hide(in_run, cwd, hidden, argv) }
     }
 }

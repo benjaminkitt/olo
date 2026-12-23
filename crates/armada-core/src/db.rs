@@ -452,6 +452,12 @@ impl Db {
         })
     }
 
+    /// Every connection of the reader pool, kept busy for as long as this is held.
+    #[cfg(test)]
+    pub(crate) fn hold_readers(&self) -> Vec<olo_sync::MutexGuard<'_, Connection>> {
+        self.readers.conns.iter().map(|conn| conn.lock().unwrap()).collect()
+    }
+
     /// Acquires a read-only WAL connection from the reader pool when available, falling back
     /// to the writer connection (or always using the writer after `with_conn` in tests so
     /// SQLite hooks installed on `self.conn` remain observable).

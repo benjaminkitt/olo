@@ -9,6 +9,7 @@ use olo_armada_proto::{AgentManifest, AgentState, AllowRule, ApprovalBox, Approv
 use rusqlite::Connection;
 
 use crate::conversations::Store;
+use crate::folder_brings::{By, Held};
 
 pub(crate) mod codex_last;
 
@@ -947,6 +948,11 @@ impl CodexAccount {
         Self::from_file(std::fs::read_to_string(codex_home.join("config.toml")))
     }
 
+    /// The same as a start reads it.
+    pub(crate) fn in_start(own: &Held, by: By, codex_home: &Path) -> CodexAccount {
+        Self::from_file(own.read_to_string(by, &codex_home.join("config.toml")))
+    }
+
     fn from_file(contents: std::io::Result<String>) -> Self {
         match contents {
             Ok(text) => text.parse::<toml::Table>().map_or(CodexAccount::Unreadable("couldn’t be read as TOML"), CodexAccount::Read),
@@ -963,9 +969,16 @@ impl CodexAccount {
     }
 }
 
+const CODEX_SYSTEM_CONFIG: &str = "/etc/codex/config.toml";
+
 /// A custom keymap can bind `2` to Accept before the picker sees the digit.
 pub(crate) fn codex_has_default_picker_keys(manifest: &AgentManifest, codex_home: &Path, account: Option<&CodexAccount>) -> bool {
-    codex_picker_keys_in(manifest, codex_home, account, Path::new("/etc/codex/config.toml"), |p| std::fs::read_to_string(p))
+    codex_picker_keys_in(manifest, codex_home, account, Path::new(CODEX_SYSTEM_CONFIG), Path::is_file, |_, path| std::fs::read_to_string(path))
+}
+
+/// The same as a start reads each file, `codex_home` as its run is given it.
+pub(crate) fn codex_picker_keys_in_start(manifest: &AgentManifest, codex_home: &Path, account: &CodexAccount, own: &Held) -> bool {
+    codex_picker_keys_in(manifest, codex_home, Some(account), Path::new(CODEX_SYSTEM_CONFIG), |path| own.is_file(By::Daemon, path), |by, path| own.read_to_string(by, path))
 }
 
 fn codex_picker_keys_in(
@@ -973,7 +986,8 @@ fn codex_picker_keys_in(
     codex_home: &Path,
     account: Option<&CodexAccount>,
     system_config: &Path,
-    mut read_config: impl FnMut(&Path) -> std::io::Result<String>,
+    is_file: impl Fn(&Path) -> bool,
+    mut read_config: impl FnMut(By, &Path) -> std::io::Result<String>,
 ) -> bool {
     fn rebinds(table: &toml::Table) -> bool {
         table.get("tui").is_some_and(|tui| tui.get("keymap").is_some())
@@ -984,19 +998,17 @@ fn codex_picker_keys_in(
     let account = match account {
         Some(account) => account,
         None => {
-            loaded = CodexAccount::from_file(read_config(&codex_home.join("config.toml")));
+            loaded = CodexAccount::from_file(read_config(By::Run, &codex_home.join("config.toml")));
             &loaded
         }
     };
-    let mut file_allows = |path: &Path| {
-        match read_config(path) {
-            Ok(text) => text.parse::<toml::Table>().is_ok_and(|table| !rebinds(&table)),
-            Err(err) => err.kind() == std::io::ErrorKind::NotFound,
-        }
+    let mut file_allows = |by, path: &Path| match read_config(by, path) {
+        Ok(text) => text.parse::<toml::Table>().is_ok_and(|table| !rebinds(&table)),
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     };
 
     let profile_keys_are_default = codex_profile_name(&manifest.flags, account.table())
-        .is_none_or(|name| name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) && file_allows(&codex_home.join(format!("{name}.config.toml"))));
+        .is_none_or(|name| name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) && file_allows(By::Run, &codex_home.join(format!("{name}.config.toml"))));
     if matches!(account, CodexAccount::Unreadable(_))
         || account.table().is_some_and(rebinds)
         || !profile_keys_are_default
@@ -1004,17 +1016,14 @@ fn codex_picker_keys_in(
             .chain(manifest.flags.iter().take_while(|flag| *flag != "--").filter_map(|flag| flag.strip_prefix("-c=")?.split_once('=').map(|(name, _)| name.trim())))
             .any(|key| key.starts_with("profiles") || key.starts_with("tui") || key == "project_root_markers")
         || manifest.flags.iter().take_while(|flag| *flag != "--").any(|flag| flag.starts_with("-C") || flag == "--cd" || flag.starts_with("--cd=") || flag == "--remote" || flag.starts_with("--remote="))
-        || !file_allows(system_config)
+        || !file_allows(By::Run, system_config)
     {
         return false;
     }
     // Codex loads project settings from its nearest project root through its cwd.
     let cwd = Path::new(&manifest.cwd);
-    let root = cwd.ancestors().find(|dir| {
-        let git = dir.join(".git");
-        git.is_file() || git.join("HEAD").is_file()
-    }).unwrap_or(cwd);
-    cwd.ancestors().take_while(|dir| dir.starts_with(root)).all(|dir| file_allows(&dir.join(".codex/config.toml")))
+    let root = cwd.ancestors().find(|dir| is_file(&dir.join(".git")) || is_file(&dir.join(".git/HEAD"))).unwrap_or(cwd);
+    cwd.ancestors().take_while(|dir| dir.starts_with(root)).all(|dir| file_allows(By::Daemon, &dir.join(".codex/config.toml")))
 }
 
 /// Codex's own approval policy where nothing says otherwise, outside its auto mode.
@@ -3134,14 +3143,14 @@ mod tests {
             let store = Store::of(&home, &manifest.cwd, &manifest.env, &dir.join("reads"));
             assert_eq!(&store.codex, codex_home);
             let mut opened = Vec::new();
-            assert!(codex_picker_keys_in(&manifest, &store.codex, None, &system, |path| {
+            assert!(codex_picker_keys_in(&manifest, &store.codex, None, &system, Path::is_file, |_, path| {
                 assert!(path.starts_with(dir.as_path()), "attempted to open {}", path.display());
                 opened.push(path.to_owned());
                 fs::read_to_string(path)
             }));
             assert_eq!(opened, [codex_home.join("config.toml"), system.clone(), local.clone()]);
             manifest.flags.push(r#"-c=tui.keymap.list.accept=["2"]"#.into());
-            assert!(!codex_picker_keys_in(&manifest, &store.codex, None, &system, |path| fs::read_to_string(path)));
+            assert!(!codex_picker_keys_in(&manifest, &store.codex, None, &system, Path::is_file, |_, path| fs::read_to_string(path)));
             manifest.flags.clear();
         }
     }

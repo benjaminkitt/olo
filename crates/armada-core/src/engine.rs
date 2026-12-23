@@ -579,6 +579,9 @@ pub struct ArmadaEngine {
     /// Where a test holds an agent's start between its run begun and its record saved.
     #[cfg(test)]
     start_hold: deliver::AgentHold,
+    /// Where a test holds a start's last look at its agent's folder.
+    #[cfg(test)]
+    folder_hold: deliver::AgentHold,
     /// The watch's tells of agents' ends under way ([`Self::hold_end_tells`]).
     end_tells: EndTells,
     /// Where a test holds the watch's tell of an agent's end, once it is the watch's to tell.
@@ -1478,6 +1481,8 @@ impl ArmadaEngine {
             submit_hold: deliver::AgentHold::default(),
             #[cfg(test)]
             start_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            folder_hold: deliver::AgentHold::default(),
             end_tells: EndTells::default(),
             #[cfg(test)]
             tell_hold: deliver::AgentHold::default(),
@@ -8090,6 +8095,22 @@ impl ArmadaEngine {
         if self.db.start_blocked(&stored) {
             return Err(refused("Account Pool has paused starts for this agent.".into()));
         }
+        // (One saved with no folder starts in the account's home, and is saved with it, so that
+        // every step of its start and all that looks at its run after read the same folder: the
+        // app gives none for a terminal opened before the host has said where its home is.)
+        if stored.manifest.cwd.is_empty()
+            && let Some(home) = self.home_dir.to_str()
+        {
+            stored = self.db.update_agent(tree_id, handle, |a| home.clone_into(&mut a.manifest.cwd)).map_err(dbe)?;
+        }
+        // (A home that is no UTF-8 can't be saved in its manifest. An ordinary run starts there
+        // still. A managed one is refused, as with any folder that is no UTF-8.)
+        let cwd = if stored.manifest.cwd.is_empty() { self.home_dir.clone() } else { PathBuf::from(&stored.manifest.cwd) };
+        // (Its folder opened before the account's lock is asked for: on a mount that doesn't
+        // answer, it holds this start alone, and no change of how an account signs in.)
+        // (What is read inside it from here on is read through the one opened.)
+        let open_folder = || crate::folder_brings::Held::open(&cwd).map_err(|e| ("pty_spawn_failed".to_owned(), e.to_string()));
+        let mut own = open_folder()?;
         let route = self.start_route(stored.manifest.cli).map_err(refused)?;
         let mut reservation = None;
         let mut cancel = None;
@@ -8107,11 +8128,17 @@ impl ArmadaEngine {
                 Ok::<_, String>((start, store))
             }).map_err(refused)?;
             stop.wait(None).map_err(|_| refused("The managed start was cancelled.".into()))?;
+            // (Opened again, no lock held: it can have waited long for its last run to be
+            // saved, and its folder have been replaced meanwhile.)
+            own = open_folder()?;
             cancel = Some(stop);
             reservation = Some(start);
             (None, store)
         };
         let managed = reservation.is_some();
+        // (A `CODEX_HOME` that is a path from its folder is told to its run as it stands.)
+        let given = stored.manifest.env.get("CODEX_HOME").map(std::path::Path::new).filter(|given| given.is_relative() && cwd.join(given) == store.codex);
+        let codex_in_run = given.unwrap_or(&store.codex).to_owned();
         // The last run may have ended without an explicit stop. Retire its
         // request before the new run can ask for messages on its socket.
         self.db.retire_drain_notice(tree_id, handle).map_err(dbe)?;
@@ -8213,9 +8240,10 @@ impl ArmadaEngine {
         let brings = matches!(stored.manifest.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity).then(|| {
             crate::folder_brings::read(&crate::folder_brings::Reading {
                 cli: stored.manifest.cli,
-                cwd: std::path::Path::new(&stored.manifest.cwd),
+                cwd: &own,
                 home: &store.home,
                 codex_home: &store.codex,
+                codex_in_run: &codex_in_run,
                 connectors: stored.manifest.policy.account_mcp,
             })
         });
@@ -8225,8 +8253,8 @@ impl ArmadaEngine {
         if managed { rules.push_str(hooks::ACCOUNT_RULE); }
         // (The account's Codex settings, read once a start: whether they give its developer
         // instructions, below; its permissions and servers, further on.)
-        let mut codex_account = (stored.manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::of(&store.codex));
-        let codex_picker_keys = codex_account.as_ref().map(|account| crate::harness::codex_has_default_picker_keys(&stored.manifest, &store.codex, Some(account)));
+        let mut codex_account = (stored.manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
+        let codex_picker_keys = codex_account.as_ref().map(|account| crate::harness::codex_picker_keys_in_start(&stored.manifest, &codex_in_run, account, &own));
         let mut rules_by_message = false;
         let mut rules_folder = None;
         let mut codex_rules = false;
@@ -8370,7 +8398,7 @@ impl ArmadaEngine {
         // plugins and the account's servers off after its flags, so none of them brings one
         // back. Never the account's file written.)
         if stored.manifest.cli == CliKind::Codex {
-            let account = codex_account.take().unwrap_or_else(|| crate::harness::CodexAccount::of(&store.codex));
+            let account = codex_account.take().unwrap_or_else(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
             // (Asked of the program it runs, with the `PATH` its start gives it, bounded by the
             // engine's clock, outside every lock but this agent's run's own: an exact yes alone.
             // `codex_flag`.)
@@ -8457,10 +8485,14 @@ impl ArmadaEngine {
 
         let socket = ep.daemon_socket();
         let launch = integrations::Launch { socket: &socket, run: &ep.run };
-        let trusted = match self.managed_servers(&stored, &launch, &mut argv).and_then(|trusted| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &ep.run, &mut argv).map(|_| trusted)) {
+        let codex_home = [&*store.codex, &*codex_in_run];
+        let trusted = match self.managed_servers(&stored, &launch, &mut argv).and_then(|trusted| self.managed_skills(&stored, &own, codex_home, rules_folder.as_deref(), &ep.run, &mut argv).map(|_| trusted)) {
             Ok(trusted) => trusted,
             Err(reason) => {
                 self.endpoints.retire_run(tree_id, handle, ep.spawn);
+                // (Where a folder on the way was replaced meanwhile, that is said, not what its
+                // skills made of it.)
+                own.lost().map_err(|why| ("pty_spawn_failed".to_owned(), why.to_string()))?;
                 return Err(reason);
             }
         };
@@ -8482,10 +8514,10 @@ impl ArmadaEngine {
         }
         let mut cfg = PtySpawnConfig {
             argv,
-            cwd: PathBuf::from(&stored.manifest.cwd),
+            cwd,
             cols: 120,
             rows: 40,
-            env,
+            env: env.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),
             // (The daemon's provider keys, each to the harness of its provider alone: a
             // command, a person's terminal among them, had every one, and a harness each
             // other provider's. Its manifest's own values, a person's, still go in.)
@@ -8509,21 +8541,57 @@ impl ArmadaEngine {
         let pty_tx = self.pty_forwarder(handle);
 
         let spawn_ts = now_ms();
+        // (Asked right before its run is made, after the last wait of all. Its harness is told
+        // to trust the folder by its path, and its record names it so: moved meanwhile, with
+        // another in its place, its run started in the one opened, under the other's name.)
+        let in_place = |own: &crate::folder_brings::Held| {
+            #[cfg(test)]
+            self.folder_hold.here(&(tree_id.to_owned(), handle.to_owned()));
+            own.in_place().map_err(|why| ("pty_spawn_failed".to_owned(), why.to_string()))
+        };
         let launched = if let Some(start) = reservation {
             held.outside_run(|| {
                 start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join(integrations::AGY_SETTINGS)).map_err(refused)?;
-                let _lock = start.recheck(self, &stored).map_err(refused)?;
-                cancel.as_ref().unwrap().wait(None).map_err(|_| refused("The managed start was cancelled.".into()))?;
-                start.launch(self, handle, &cfg, pty_tx).map_err(|why| ("pty_spawn_failed".into(), why))
+                let cancel = cancel.as_ref().unwrap();
+                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The managed start was cancelled.".into()));
+                // (The forking thread is waited for first, which a job can hold as long as its
+                // own folder does, and its account is asked about, which can wait for the pool.
+                // Its folder is looked at next, with no lock held, since that takes as long as
+                // its mount does. Nothing waits after that: where the account's lock isn't free
+                // at once, its answer may be old, or the forking thread has something else to
+                // do, it all begins again. A stop ends the first wait, and is looked for before
+                // each other and last.)
+                let (_lock, turn) = loop {
+                    let free = self.ptys.busy().map_err(|why| ("pty_spawn_failed".to_owned(), why.to_string()))?;
+                    wanted(free.as_deref())?;
+                    let asked = start.recheck(self, &stored).map_err(refused)?;
+                    wanted(None)?;
+                    in_place(&own)?;
+                    if let Ok(lock) = start.admitted(self, &stored, &asked)
+                        && let Some(turn) = self.ptys.turn()
+                    {
+                        break (lock, turn);
+                    }
+                };
+                wanted(None)?;
+                let place = olo_armada_pty::session::Place { folder: own.folder, turn: Some(turn) };
+                start.launch(self, handle, &cfg, place, pty_tx).map_err(|why| ("pty_spawn_failed".into(), why))
             })
         } else {
-            self.ptys.spawn(tree_id.to_owned(), handle.to_owned(), &cfg, Some(pty_tx)).map_err(|e| match e {
-                olo_armada_pty::PtyError::Running(pid) => ("already_running".into(), format!("`{handle}` is running (pid {pid}): stop it first to start it again")),
-                _ => ("pty_spawn_failed".into(), e.to_string()),
+            in_place(&own).and_then(|()| {
+                self.ptys.spawn_in(tree_id.to_owned(), handle.to_owned(), &cfg, own.folder, Some(pty_tx)).map_err(|e| match e {
+                    olo_armada_pty::PtyError::Running(pid) => ("already_running".into(), format!("`{handle}` is running (pid {pid}): stop it first to start it again")),
+                    _ => ("pty_spawn_failed".into(), e.to_string()),
+                })
             })
         };
         let sess = launched.inspect_err(|_| {
             self.endpoints.retire_run(tree_id, handle, ep.spawn);
+            // (And a managed run's quota helper, given before those last looks, with the
+            // programs' files it holds open.)
+            if let Some(marks) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&(tree_id.to_owned(), handle.to_owned())) {
+                marks.status.take_if(|status| status.spawn == ep.spawn);
+            }
         })?;
         drop(cfg);
         #[cfg(test)]
@@ -11486,6 +11554,350 @@ for i in range(0, len(args), 2):
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// An agent whose folder has gone doesn't start, and the refusal names the folder: nothing
+    /// of it runs in the daemon's own. One saved with no folder (a terminal the app opened
+    /// before the host had said where its home is) starts in the account's home.
+    #[test]
+    fn an_agent_starts_in_its_own_folder_or_not_at_all() {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        // (It writes nothing, whichever folder it is in.)
+        let start = |handle: &str, cwd: &str| {
+            let mut term = AgentManifest::minimal("t", handle, CliKind::Command, cwd);
+            term.flags = vec!["/bin/sh".into(), "-c".into(), "stat --printf='%d %i is where it is' .; exec cat > /dev/null".into()];
+            ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: term, start_now: true })
+        };
+        // (No process has the number 0, so its folder is never there.)
+        let refused = start("term-1", "/proc/0");
+        let said = "can't start in the folder /proc/0: No such file or directory (os error 2)";
+        assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("pty_spawn_failed"), Some(said)));
+        assert!(eng.ptys.get("t", "term-1").is_none());
+
+        let started = start("term-2", "");
+        assert!(started.ok, "{:?}", started.error);
+        let sess = eng.ptys.get("t", "term-2").unwrap();
+        says_it_is_in(&sess, &home);
+        sess.terminate(Duration::from_millis(300));
+        drop(sess);
+        ended(eng);
+    }
+
+    /// An agent saved with no folder has the account's home at every step of its start: its
+    /// harness is told to trust it, what its settings bring is read and said, it runs there,
+    /// and it is saved with it. (Antigravity was told to trust "", and no settings were read.)
+    #[test]
+    fn an_agent_with_no_folder_has_the_accounts_home_at_every_step_of_its_start() {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        std::fs::write(home.join(".agents/hooks.json"), r#"{"Stop":[{"command":"/usr/bin/true"}]}"#).unwrap();
+        fake_harness(&eng, &dir, CliKind::Antigravity);
+        // (What it was given, written in the folder it runs in.)
+        let argv = started_argv_by(&eng, CallerContext::operator(), "ag", CliKind::Antigravity, &home, |m| {
+            m.cwd.clear();
+            m.parent_handle = None;
+        });
+        let at = argv.iter().position(|a| a == "--settings").expect("no settings of its run's own");
+        let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&argv[at + 1]).unwrap()).unwrap();
+        assert_eq!(settings, serde_json::json!({ "trustedWorkspaces": [home.to_string_lossy()] }));
+        let started = events_of(&eng, EventKind::AgentStarted).pop().unwrap();
+        assert_eq!(started.payload["brings"][0]["file"], ".agents/hooks.json", "{started:?}");
+        assert_eq!(eng.db.get_agent("site", "ag").unwrap().manifest.cwd, home.to_string_lossy());
+        eng.ptys.get("site", "ag").unwrap().terminate(Duration::from_millis(300));
+        ended(eng);
+    }
+
+    /// A run says on its terminal which folder it is in, by its device and inode.
+    fn says_it_is_in(sess: &olo_armada_pty::PtySession, folder: &std::path::Path) {
+        use std::os::unix::fs::MetadataExt as _;
+        until("the run didn't say where it is", 75, &|| sess.plain_text(20).contains(" is where it is"));
+        let is = std::fs::metadata(folder).unwrap();
+        let screen = sess.plain_text(20);
+        assert!(screen.contains(&format!("{} {} is where it is", is.dev(), is.ino())), "not in {}: {screen}", folder.display());
+    }
+
+    /// Agent `t/sam` of a stand-in of `cli`, its folder `work` of the test's own, made (or not)
+    /// by `prepare`, asked to start with the account's lock held here, as a change of how an
+    /// account signs in holds it: the engine, its folder, the lock, and where the start's
+    /// answer comes. (Asked its version, as Codex is during its start, the stand-in makes
+    /// `asked` and waits for a line in `answer`. Started, it says where it is, and whether it
+    /// was given rules as Codex is.)
+    fn starting_under_the_accounts_lock(cli: CliKind, prepare: impl FnOnce(&std::path::Path, &mut AgentManifest)) -> (Arc<ArmadaEngine>, TestDir, std::fs::File, mpsc::Receiver<RpcReply>) {
+        let dir = short_test_dir("et");
+        let (state, home, run) = (dir.join("state"), dir.join("home"), dir.join("run"));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&run).unwrap();
+        let temp = crate::temp::AccountTemp::find(&home, &state, None);
+        let eng = ArmadaEngine::open_with(state, dir.join("daemon.sock"), home, "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(dir.join("pool.sock"))).unwrap();
+        project(&eng, "t");
+        let script = r#"#!/bin/sh
+if [ "$2" = --version ]; then
+  at=$(dirname "$0")
+  mkfifo "$at/answer"; : > "$at/asked"; read -r _ < "$at/answer"
+  echo 'codex-cli 0.174.0'; exit 0
+fi
+case "$*" in *developer_instructions=*) echo given its rules;; esac
+stat --printf='%d %i is where it is' .
+exec cat
+"#;
+        eng.agy_auth.override_cli(cli, write_fake_script(&dir, "stand-in", script));
+        let mut manifest = AgentManifest::minimal("t", "sam", cli, dir.join("work").to_str().unwrap());
+        prepare(&dir, &mut manifest);
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).ok);
+        let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+        change.lock().unwrap();
+        let (answer, answered) = mpsc::channel();
+        let asking = eng.clone();
+        std::thread::spawn(move || {
+            let reply = ask(&asking, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "sam".into() });
+            drop(asking);
+            let _ = answer.send(reply);
+        });
+        (eng, dir, change, answered)
+    }
+
+    /// Waits until a start waits for the account's lock `change` holds. (Such a wait is a line
+    /// of the kernel's own list, by who waits and for which file.)
+    fn waited_for(change: &std::fs::File) {
+        use std::os::unix::fs::MetadataExt as _;
+        let waits = [format!(" {} ", std::process::id()), format!(":{} ", change.metadata().unwrap().ino())];
+        let waiting = || std::fs::read_to_string("/proc/locks").unwrap().lines().any(|l| l.contains("-> FLOCK") && waits.iter().all(|w| l.contains(w)));
+        until("the start never waited for the account's lock", 75, &waiting);
+    }
+
+    /// An agent's folder is opened before its start waits for the account's lock: with that
+    /// lock held, a start in a folder that has gone is answered at once. (Opened after, a
+    /// folder on a mount that doesn't answer kept every change of how an account signs in
+    /// waiting.)
+    #[test]
+    fn an_agents_folder_is_opened_before_the_accounts_lock_is_waited_for() {
+        let (eng, _dir, change, answered) = starting_under_the_accounts_lock(CliKind::Claude, |_, _| {});
+        let refused = answered.recv_timeout(Duration::from_secs(75)).expect("it waited for the account's lock");
+        assert_eq!(refused.error_code.as_deref(), Some("pty_spawn_failed"), "{:?}", refused.error);
+        drop(change);
+        ended(eng);
+    }
+
+    /// An agent whose folder is moved while its start waits for the account's lock, another
+    /// made in its place, isn't started: its settings are read from the one and it would run
+    /// in the other. (It was.) Started again, it runs in the one there now.
+    #[test]
+    fn an_agent_whose_folder_is_replaced_during_its_start_isnt_started() {
+        let (eng, dir, change, answered) = starting_under_the_accounts_lock(CliKind::Claude, |dir, _| std::fs::create_dir(dir.join("work")).unwrap());
+        waited_for(&change);
+        let work = dir.join("work");
+        std::fs::rename(&work, dir.join("old")).unwrap();
+        std::fs::create_dir(&work).unwrap();
+        drop(change);
+        let refused = answered.recv_timeout(Duration::from_secs(75)).unwrap();
+        let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", work.display());
+        assert_eq!((refused.error_code.as_deref(), refused.error), (Some("pty_spawn_failed"), Some(said)));
+        assert!(eng.ptys.get("t", "sam").is_none());
+
+        let again = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "sam".into() });
+        assert!(again.ok, "{:?}", again.error);
+        let sess = eng.ptys.get("t", "sam").unwrap();
+        says_it_is_in(&sess, &work);
+        sess.terminate(Duration::from_millis(300));
+        drop(sess);
+        ended(eng);
+    }
+
+    /// A Codex agent moved into another folder of the name of the one it was in, after its
+    /// settings were read and before its skills are looked for in a home beside it, is told
+    /// that. (It was told to choose a folder with a readable skill.)
+    #[test]
+    fn a_start_whose_folder_is_moved_before_its_skills_are_looked_for_says_so() {
+        let (eng, dir, change, answered) = starting_under_the_accounts_lock(CliKind::Codex, |dir, m| {
+            let work = dir.join("site/work");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::create_dir(dir.join("site/codex-home")).unwrap();
+            m.cwd = work.to_str().unwrap().into();
+            m.env.insert("CODEX_HOME".into(), "../codex-home".into());
+        });
+        drop(change);
+        until("Codex was never asked its version", 75, &|| dir.join("asked").exists());
+        let [site, old] = ["site", "old"].map(|name| dir.join(name));
+        std::fs::rename(&site, &old).unwrap();
+        std::fs::create_dir(&site).unwrap();
+        std::fs::rename(old.join("work"), site.join("work")).unwrap();
+        std::fs::write(dir.join("answer"), "\n").unwrap();
+        let refused = answered.recv_timeout(Duration::from_secs(75)).unwrap();
+        let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", site.join("work").display());
+        assert_eq!((refused.error_code.as_deref(), refused.error), (Some("pty_spawn_failed"), Some(said)));
+        ended(eng);
+    }
+
+    /// An agent whose folder is swapped for another while its start waits, and swapped back
+    /// before its run is made, is started with its own folder's settings: the other's never
+    /// count, in what its start says or in how it is given its rules. (Here the other gives
+    /// Codex instructions of its own, for which the agent was started without its rules.) So
+    /// where the folder is named by a link and Codex's home inside it isn't, or the reverse,
+    /// where that home isn't made yet, named through the folder's link or by its own, and
+    /// where the folder's link is what is swapped, with that home named by a link to it.
+    #[test]
+    fn a_folder_put_in_an_agents_place_for_a_moment_gives_its_start_nothing() {
+        let ways = [
+            ("work", None, true, "site/work"),
+            ("link", Some("work/codex-home"), true, "site/work"),
+            ("work", Some("link/codex-home"), false, "site/work"),
+            ("work", Some("named"), false, "site/work"),
+            ("link", Some("named"), true, "site/link"),
+        ];
+        nothing_of_a_folder_put_there_for_a_moment(&ways, std::path::Path::to_owned);
+    }
+
+    /// Nor does one whose folder is saved as a path from the daemon's own, and Codex's home as
+    /// one from that folder, in it or beside it, where the daemon's own is what is swapped.
+    #[test]
+    #[ignore = "live: changes the working folder of a process of its own"]
+    fn a_folder_put_in_place_of_one_saved_by_a_relative_path_gives_its_start_nothing() {
+        let Some(_root) = isolated_pool("a_folder_put_in_place_of_one_saved_by_a_relative_path_gives_its_start_nothing", &["relative"]) else { return };
+        nothing_of_a_folder_put_there_for_a_moment(&[("work", Some("codex-home"), true, "site/work"), ("work", Some("../codex-home"), false, "site")], |site| {
+            std::env::set_current_dir(site).unwrap();
+            PathBuf::new()
+        });
+    }
+
+    /// A start reads by a relative path what its run will by the same: from the daemon's own
+    /// folder, moved during the start with another in its place, by a path up from the
+    /// agent's; and by the longest path the kernel takes.
+    #[test]
+    #[ignore = "live: changes the working folder of a process of its own"]
+    fn a_start_reads_by_a_relative_path_what_its_run_will() {
+        use crate::folder_brings::{By, Held};
+        use crate::harness::CodexAccount;
+        let Some(root) = isolated_pool("a_start_reads_by_a_relative_path_what_its_run_will", &["relative"]) else { return };
+        let site = root.join("site");
+        std::fs::create_dir(&site).unwrap();
+        std::env::set_current_dir(&site).unwrap();
+        let far = format!("w/{}{}", format!("{}/", "d".repeat(250)).repeat(16), "d".repeat(65));
+        assert_eq!(std::path::Path::new(&far).join("config.toml").as_os_str().len(), 4095);
+        for home in [&far, "codex-home"] {
+            std::fs::create_dir_all(home).unwrap();
+            std::fs::write(std::path::Path::new(home).join("config.toml"), "model = \"own\"\n").unwrap();
+        }
+        let held = Held::open("w".as_ref()).unwrap();
+        std::fs::rename(&site, root.join("old")).unwrap();
+        std::fs::create_dir_all(site.join("codex-home")).unwrap();
+        std::fs::write(site.join("codex-home/config.toml"), "model = \"other\"\n").unwrap();
+        let ways = ["w/../codex-home", &far];
+        let kernel = ways.map(|home| format!("{:?}", CodexAccount::of(home.as_ref())));
+        assert!(kernel.iter().all(|read| read.contains("own")), "{kernel:?}");
+        assert_eq!(ways.map(|home| format!("{:?}", CodexAccount::in_start(&held, By::Daemon, home.as_ref()))), kernel);
+        // (By a whole path its run would find the other's.)
+        assert!(held.in_place().is_err());
+        std::fs::remove_dir_all(&site).unwrap();
+        std::fs::rename(root.join("old"), &site).unwrap();
+        held.in_place().unwrap();
+    }
+
+    /// Nor is it misled where the daemon's own folder has a longer path than any may be, and
+    /// is moved for a moment: by a path up past that folder, a start reads what was there.
+    #[test]
+    #[ignore = "live: changes the working folder of a process of its own"]
+    fn a_start_reads_what_was_above_a_daemons_folder_too_deep_to_name() {
+        use crate::folder_brings::{By, Held};
+        use crate::harness::CodexAccount;
+        let Some(root) = isolated_pool("a_start_reads_what_was_above_a_daemons_folder_too_deep_to_name", &["relative"]) else { return };
+        std::env::set_current_dir(&root).unwrap();
+        let far = "d".repeat(250);
+        for name in std::iter::repeat_n(far.as_str(), 17).chain(["here"]) {
+            std::fs::create_dir(name).unwrap();
+            std::env::set_current_dir(name).unwrap();
+        }
+        assert!(std::env::current_dir().unwrap().as_os_str().len() > 4096);
+        for (home, model) in [("../codex-home", "own"), ("../../other/codex-home", "other")] {
+            std::fs::create_dir_all(home).unwrap();
+            std::fs::write(format!("{home}/config.toml"), format!("model = \"{model}\"\n")).unwrap();
+        }
+        std::fs::create_dir("w").unwrap();
+        let held = Held::open("w".as_ref()).unwrap();
+        std::fs::rename("../here", "../../other/here").unwrap();
+        let read = format!("{:?}", CodexAccount::in_start(&held, By::Daemon, "w/../../codex-home".as_ref()));
+        assert!(held.in_place().is_err(), "moved, and still in its place");
+        std::fs::rename("../here", format!("../../{far}/here")).unwrap();
+        assert!(read.contains("own"), "{read}");
+        held.in_place().unwrap();
+    }
+
+    /// A start in a very deep folder keeps few files open: it can be made, read by and looked
+    /// at again with six to be had. (The daemon has 1,024 for all it does.)
+    #[test]
+    #[ignore = "live: limits the open files of a process of its own"]
+    fn a_start_in_a_very_deep_folder_keeps_few_files_open() {
+        use crate::folder_brings::{By, Held};
+        use crate::harness::CodexAccount;
+        use std::os::fd::AsRawFd as _;
+        let Some(root) = isolated_pool("a_start_in_a_very_deep_folder_keeps_few_files_open", &["deep"]) else { return };
+        let deep = root.join("d/".repeat(200));
+        std::fs::create_dir_all(deep.join(".codex")).unwrap();
+        std::fs::create_dir(root.join("d/codex-home")).unwrap();
+        for home in [deep.join(".codex"), root.join("d/codex-home")] {
+            std::fs::write(home.join("config.toml"), "model = \"own\"\n").unwrap();
+        }
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: this process's own limit, into a struct of ours.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        let free = std::fs::File::open("/dev/null").unwrap().as_raw_fd() as libc::rlim_t;
+        // SAFETY: this process's own limit lowered, its hard limit as it was.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &libc::rlimit { rlim_cur: free + 6, rlim_max: limit.rlim_max }) }, 0);
+        let held = Held::open(&deep);
+        let read = held.as_ref().ok().map(|held| [(By::Daemon, deep.join(".codex")), (By::Run, root.join("d/codex-home"))].map(|(by, home)| format!("{:?}", CodexAccount::in_start(held, by, &home))));
+        let in_place = held.as_ref().ok().map(|held| held.in_place().map_err(|why| why.to_string()));
+        // SAFETY: as it was.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        held.unwrap();
+        assert!(read.as_ref().unwrap().iter().all(|read| read.contains("own")), "{read:?}");
+        assert_eq!(in_place, Some(Ok(())));
+    }
+
+    /// Starts Codex in each of `ways`: its folder, its home where it is given one, whether that
+    /// is made in it yet, and what is swapped. The first two are in folder `site`, saved as
+    /// paths from what `from` gives for that.
+    fn nothing_of_a_folder_put_there_for_a_moment(ways: &[(&str, Option<&str>, bool, &str)], from: fn(&std::path::Path) -> PathBuf) {
+        for &(cwd, codex_home, made, swapped) in ways {
+            let (eng, dir, change, answered) = starting_under_the_accounts_lock(CliKind::Codex, |dir, m| {
+                let site = dir.join("site");
+                let work = site.join("work");
+                std::fs::create_dir_all(work.join(".codex")).unwrap();
+                if made {
+                    std::fs::create_dir(work.join("codex-home")).unwrap();
+                }
+                std::os::unix::fs::symlink(site.join(cwd).join("codex-home"), site.join("named")).unwrap();
+                std::fs::write(work.join(".codex/hooks.json"), r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/true"}]}]}}"#).unwrap();
+                std::os::unix::fs::symlink(&work, site.join("link")).unwrap();
+                let from = from(&site);
+                m.cwd = from.join(cwd).to_str().unwrap().into();
+                m.env.extend(codex_home.map(|home| ("CODEX_HOME".to_owned(), from.join(home).to_str().unwrap().to_owned())));
+            });
+            eng.hold_clock();
+            let (swapped, own, other) = (dir.join(swapped), dir.join("own"), dir.join("other"));
+            for home in [".codex", "codex-home"] {
+                std::fs::create_dir_all(other.join(home)).unwrap();
+                std::fs::write(other.join(home).join("config.toml"), "developer_instructions = \"Paint the gate.\"\n").unwrap();
+            }
+            waited_for(&change);
+            std::fs::rename(&swapped, &own).unwrap();
+            std::fs::rename(&other, &swapped).unwrap();
+            drop(change);
+            until("Codex was never asked its version", 75, &|| dir.join("asked").exists());
+            std::fs::rename(&swapped, &other).unwrap();
+            std::fs::rename(&own, &swapped).unwrap();
+            std::fs::write(dir.join("answer"), "\n").unwrap();
+            let started = answered.recv_timeout(Duration::from_secs(75)).unwrap();
+            assert!(started.ok, "{:?}", started.error);
+            let sess = eng.ptys.get("t", "sam").unwrap();
+            says_it_is_in(&sess, &dir.join("site/work"));
+            let said = eng.db.list_events_since("t", 0, &[EventKind::AgentStarted], 100).unwrap().pop().unwrap();
+            let read: Vec<_> = said.payload["brings"].as_array().unwrap().iter().map(|b| b["file"].as_str().unwrap()).collect();
+            assert_eq!((read, sess.plain_text(20).contains("given its rules")), (vec![".codex/hooks.json"], true), "in {cwd}, Codex's home {codex_home:?}");
+            sess.terminate(Duration::from_millis(300));
+            drop(sess);
+            ended(eng);
+        }
+    }
+
     /// The account's own podman service, to what an agent runs (ARMADA-HOST-9 R): its runs and
     /// its job are given `CONTAINER_HOST`, the socket in the daemon's own runtime folder (a
     /// test's here, as a scratch daemon's is its own: never the account's `/run/user/UID`),
@@ -13873,9 +14285,11 @@ for i in range(0, len(args), 2):
 
     pub(crate) use super::scratch::TestDir;
 
-    /// An agent needs 26 bytes after its runtime root in a 107-byte socket path.
+    /// An agent needs 26 bytes after its runtime root in a 107-byte socket path. (Its path is
+    /// UTF-8 whatever `TMPDIR` is: a manifest's folder and a job's are text.)
     pub(crate) fn short_test_dir(kind: &str) -> TestDir {
-        TestDir::make("", &format!("olo-{kind}-"), 81 - "/run/olo-armada".len(), None)
+        let parent = super::scratch::root().to_str().is_none().then(|| "/var/tmp".into());
+        TestDir::make("", &format!("olo-{kind}-"), 81 - "/run/olo-armada".len(), parent)
     }
 
     #[test]
@@ -19704,7 +20118,10 @@ read -r later
 "#);
         eng.agy_auth.override_cli(cli, fake);
         let caller = CallerContext::operator();
-        let manifest = AgentManifest::minimal("t", "kim", cli, root.to_string_lossy());
+        // (Saved with no folder: it starts in the account's home, which its worker is asked for
+        // and where the stand-in writes.)
+        let folder = root.join("home");
+        let manifest = AgentManifest::minimal("t", "kim", cli, "");
         let upsert = || ask(&eng, &caller, Request::AgentUpsert { manifest: manifest.clone(), start_now: true });
         // The host has committed the mode, but Watch has not notified this daemon.
         assert!(eng.account_hold(cli).is_none());
@@ -19712,15 +20129,15 @@ read -r later
         let reply = upsert();
         assert!(reply.ok, "{:?}", reply.error);
         let session = eng.ptys.get("t", "kim").unwrap();
-        until("the managed folder or a failed launch", 10, &|| root.join("started").exists() || !session.is_alive());
-        assert_eq!(std::fs::read_to_string(root.join("started")).unwrap(), managed.to_str().unwrap());
+        until("the managed folder or a failed launch", 10, &|| folder.join("started").exists() || !session.is_alive());
+        assert_eq!(std::fs::read_to_string(folder.join("started")).unwrap(), managed.to_str().unwrap());
         let ep = eng.endpoints.get("t", "kim").unwrap();
         assert_eq!(ep.spawn, session.run);
         assert!(final_save.try_recv().is_err());
         assert!(!root.join("home/.claude/settings.json").exists());
         assert!(eng.runs.lock().unwrap().get(&("t".into(), "kim".into())).unwrap().status.is_some(), "no quota helper for the first prompt");
         session.write_input(b"hello\n".to_vec()).unwrap();
-        until("the stand-in accepted the prompt", 10, &|| root.join("received").exists());
+        until("the stand-in accepted the prompt", 10, &|| folder.join("received").exists());
         // Stop detaches the PTY before its reader exits. Even without a
         // transcript, the worker must finish saving this terminal's files.
         let stopped = ask(&eng, &caller, Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false });
@@ -19730,6 +20147,260 @@ read -r later
         assert_eq!(receipt["operation"], format!("{:016x}", ep.spawn));
         assert!(session.wait_exit() >= 0);
         assert!(eng.hold_account_runs(true, &[]).is_err(), "exit invented a conversation");
+    }
+
+    /// Agent `t/kim` of a stand-in Claude Code on the managed host of [`managed_engine`], in
+    /// folder `work` of the test's own: the engine, that folder, and the agent's key.
+    fn managed_agent_in_work(root: &std::path::Path) -> (Arc<ArmadaEngine>, PathBuf, (String, String)) {
+        let (eng, _managed, _final_save) = managed_engine(root, CliKind::Claude);
+        eng.agy_auth.override_cli(CliKind::Claude, write_fake_script(root, "claude", "#!/bin/sh\nstat --printf='%d %i is where it is' .\nexec cat\n"));
+        let work = root.join("work");
+        std::fs::create_dir(&work).unwrap();
+        let manifest = AgentManifest::minimal("t", "kim", CliKind::Claude, work.to_str().unwrap());
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).ok);
+        (eng, work, ("t".into(), "kim".into()))
+    }
+
+    /// A start that was refused left no terminal, no sockets and no quota helper.
+    fn nothing_left_of(eng: &Arc<ArmadaEngine>, key: &(String, String)) {
+        let helper = eng.runs.lock().unwrap().get(key).is_some_and(|m| m.status.is_some());
+        assert_eq!((eng.ptys.get(&key.0, &key.1).is_some(), eng.endpoints.get(&key.0, &key.1).is_some(), helper), (false, false, false), "a terminal, sockets or a quota helper left");
+    }
+
+    /// A managed agent's folder is looked at with the account's lock free, since the look can
+    /// take as long as the folder's mount does: a change of how the account signs in doesn't
+    /// wait for it, and a stop asked for meanwhile ends the start at once, even while that
+    /// change holds the lock. (The start waited for the lock, or went on.)
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_starts_last_look_at_its_folder_holds_up_nothing() {
+        let Some(root) = isolated_pool("a_managed_starts_last_look_at_its_folder_holds_up_nothing", &["private"]) else { return };
+        let (eng, _work, key) = managed_agent_in_work(&root);
+        eng.folder_hold.hold(key.clone());
+        let (told, answer) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| told.send(ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() })).unwrap());
+            assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+            let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+            let (took, taken) = mpsc::channel();
+            scope.spawn(move || {
+                change.lock().unwrap();
+                let _ = took.send(change);
+            });
+            let change = taken.recv_timeout(Duration::from_secs(30)).ok();
+            let stopped = scope.spawn(|| ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false }));
+            until("the stop never waited for the start", 60, &|| eng.runs_held.lock().unwrap().get(&key).is_some_and(|q| q.stops_waiting != 0));
+            eng.folder_hold.let_go();
+            let started = answer.recv_timeout(Duration::from_secs(30)).ok().and_then(|started| started.error);
+            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The managed start was cancelled.")));
+            drop(change);
+            assert!(stopped.join().unwrap().ok);
+        });
+        nothing_left_of(&eng, &key);
+    }
+
+    /// Once a managed agent's folder has been looked at, its start asks the pool and the
+    /// database nothing more: the folder could be replaced while it waited for either. Where
+    /// who signs in changed during the look, or a change of that began, it does ask again,
+    /// and is refused.
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_start_asks_about_its_account_again_only_if_that_changed() {
+        let Some(root) = isolated_pool("a_managed_start_asks_about_its_account_again_only_if_that_changed", &["private", "late", "beginning"]) else { return };
+        let (host, managed) = (std::env::var("OLO_TEST_POOL_HOST").unwrap(), root.join("ownership-changed"));
+        let changes = host != "private";
+        std::fs::write(&managed, b"").unwrap();
+        let (eng, work, key) = managed_agent_in_work(&root);
+        eng.folder_hold.hold(key.clone());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+                if host == "beginning" {
+                    // (As `apply_mode` first saves a change.)
+                    let alone = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+                    alone.lock().unwrap();
+                    eng.save_mode_change(CliKind::Claude, Some("{}")).unwrap();
+                }
+                // (Whoever asks the pool or reads the database now waits here.)
+                let _waiting = (eng.stable_ownership(), eng.db.hold_readers());
+                if host == "late" {
+                    std::fs::remove_file(&managed).unwrap();
+                    std::fs::write(root.join("new"), b"fixture").unwrap();
+                    std::fs::rename(root.join("new"), root.join("pool.accounts")).unwrap();
+                }
+                eng.folder_hold.let_go();
+                if !changes {
+                    until("the start asked the pool or the database after its last look at the folder", 30, &|| eng.ptys.get("t", "kim").is_some());
+                }
+            });
+            // (Started on this thread, since a run is ended with the thread that made it.)
+            let started = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+            assert_eq!(started.ok, !changes, "{:?}", started.error);
+        });
+        if changes {
+            nothing_left_of(&eng, &key);
+        } else {
+            let sess = eng.ptys.get("t", "kim").unwrap();
+            says_it_is_in(&sess, &work);
+            sess.terminate(Duration::from_millis(300));
+        }
+    }
+
+    /// Runs `test` on a thread of its own while this one forks, as in armadad, where that
+    /// thread outlives every start. Otherwise the init's parent-death signal ends the new
+    /// terminal as soon as the thread that requested it returns.
+    fn forking_here(ptys: &olo_armada_pty::PtyManager, test: impl FnOnce() + Send) {
+        struct Wake<'a>(&'a olo_armada_pty::PtyManager);
+        impl Drop for Wake<'_> {
+            fn drop(&mut self) {
+                self.0.wake_forker();
+            }
+        }
+        ptys.fork_on_this_thread();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _wake = Wake(ptys);
+                test();
+            });
+            ptys.serve_spawns();
+        });
+    }
+
+    /// A job that keeps the forking thread in its making, as one whose folder doesn't answer
+    /// does, until this is dropped.
+    struct StalledJob(std::os::unix::net::UnixStream);
+
+    impl StalledJob {
+        fn make(ptys: &Arc<olo_armada_pty::PtyManager>) -> StalledJob {
+            use std::os::{fd::AsRawFd as _, unix::process::CommandExt as _};
+            let (mut ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            let mut job = std::process::Command::new("/bin/true");
+            let parents = ours.as_raw_fd();
+            // SAFETY: three system calls between fork and exec, on descriptors the child has.
+            unsafe {
+                job.pre_exec(move || {
+                    // (Its copy of the test's end, with which it would outlive a test killed
+                    // before this is dropped.)
+                    libc::close(parents);
+                    let mut byte = [0u8];
+                    libc::write(theirs.as_raw_fd(), byte.as_ptr().cast(), 1);
+                    libc::read(theirs.as_raw_fd(), byte.as_mut_ptr().cast(), 1);
+                    Ok(())
+                });
+            }
+            let ptys = ptys.clone();
+            std::thread::spawn(move || ptys.spawn_job_command(job).unwrap().wait());
+            ours.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            std::io::Read::read_exact(&mut ours, &mut [0]).expect("the job's making never began");
+            StalledJob(ours)
+        }
+    }
+
+    impl Drop for StalledJob {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// A managed start waits for what the forking thread is making (here a job whose folder
+    /// doesn't answer) before it looks at its own folder, never after: one replaced
+    /// meanwhile is refused, a change of how the account signs in goes ahead, and a stop ends
+    /// the start, of which nothing is left with the forking thread. (It was queued behind the
+    /// job with the account's lock held: it ran in the folder moved away, the change waited,
+    /// and so did the stop.)
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_start_doesnt_wait_behind_a_job_after_its_last_look() {
+        let Some(root) = isolated_pool("a_managed_start_doesnt_wait_behind_a_job_after_its_last_look", &["replaced", "stopped"]) else { return };
+        let (eng, work, key) = managed_agent_in_work(&root);
+        let start = || ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+        let stop = || ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false });
+        forking_here(&eng.ptys, || {
+            std::thread::scope(|scope| {
+                // (It looks at its folder before the job is made, and comes to the forking
+                // thread after.)
+                eng.folder_hold.hold(key.clone());
+                let (told, answer) = mpsc::channel();
+                scope.spawn(move || _ = told.send(start()));
+                assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+                let job = StalledJob::make(&eng.ptys);
+                eng.folder_hold.let_go();
+                until("the start never came to the forking thread", 60, &|| eng.ptys.asked_for() == 2);
+                if std::env::var("OLO_TEST_POOL_HOST").unwrap() == "replaced" {
+                    std::fs::rename(&work, root.join("old")).unwrap();
+                    std::fs::create_dir(&work).unwrap();
+                    drop(job);
+                    let refused = answer.recv_timeout(Duration::from_secs(60)).unwrap().error;
+                    let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", work.display());
+                    assert_eq!(refused, Some(said));
+                } else {
+                    let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+                    let (took, taken) = mpsc::channel();
+                    scope.spawn(move || {
+                        change.lock().unwrap();
+                        let _ = took.send(change);
+                    });
+                    let change = taken.recv_timeout(Duration::from_secs(20)).ok();
+                    scope.spawn(stop);
+                    let stopped = answer.recv_timeout(Duration::from_secs(20)).ok().and_then(|started| started.error);
+                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The managed start was cancelled.")));
+                    drop(change);
+                    // (However many are stopped, the forking thread has the job alone to do.)
+                    let left = [(); 3].map(|()| {
+                        let before = eng.ptys.asked_for();
+                        let started = scope.spawn(start);
+                        until("the start never came to the forking thread", 60, &|| eng.ptys.asked_for() > before);
+                        stop();
+                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The managed start was cancelled."));
+                        eng.ptys.asked_for()
+                    });
+                    drop(job);
+                    assert_eq!(left, [1; 3]);
+                }
+            });
+            nothing_left_of(&eng, &key);
+
+            let again = start();
+            assert!(again.ok, "{:?}", again.error);
+            let sess = eng.ptys.get("t", "kim").unwrap();
+            says_it_is_in(&sess, &work);
+            sess.terminate(Duration::from_millis(300));
+        });
+    }
+
+    /// A managed agent's folder is looked at after the last wait of its start: replaced while
+    /// that waits for the account's lock, the start is refused and leaves nothing behind. (It
+    /// ran in the folder moved away, recorded in the new one.) Started again, it runs in the
+    /// one there now.
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_agents_folder_is_looked_at_after_its_last_wait() {
+        let Some(root) = isolated_pool("a_managed_agents_folder_is_looked_at_after_its_last_wait", &["private"]) else { return };
+        let (eng, work, key) = managed_agent_in_work(&root);
+        let start = || ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+        std::thread::scope(|scope| {
+            // (The account's lock taken as it looks at its folder, which it then waits for.)
+            eng.folder_hold.hold(key.clone());
+            let refused = scope.spawn(start);
+            assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+            let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+            change.lock().unwrap();
+            eng.folder_hold.let_go();
+            waited_for(&change);
+            std::fs::rename(&work, root.join("old")).unwrap();
+            std::fs::create_dir(&work).unwrap();
+            drop(change);
+            let refused = refused.join().unwrap();
+            let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", work.display());
+            assert_eq!((refused.error_code.as_deref(), refused.error), (Some("pty_spawn_failed"), Some(said)));
+        });
+        nothing_left_of(&eng, &key);
+
+        let again = start();
+        assert!(again.ok, "{:?}", again.error);
+        let sess = eng.ptys.get("t", "kim").unwrap();
+        says_it_is_in(&sess, &work);
+        sess.terminate(Duration::from_millis(300));
     }
 
     #[test]
@@ -19758,22 +20429,7 @@ read -r later
         let Some(dir) = isolated_pool("a_pause_blocks_starts_but_keeps_reading_until_a_verified_stop", &["private", "broken", "unverified", "switch", "lost", "auth", "early", "auth-exit", "exit", "manual"]) else { return };
         let cli = CliKind::Claude;
         let (eng, managed, saved) = managed_engine(&dir, cli);
-        // As in armadad, fork on a thread that outlives every rollout.
-        // Otherwise the init's parent-death signal ends the new terminal
-        // as soon as the thread that requested it returns.
-        let ptys = eng.ptys.clone();
-        ptys.fork_on_this_thread();
-        std::thread::scope(|scope| {
-            scope.spawn(move || {
-                struct Wake(Arc<olo_armada_pty::PtyManager>);
-                impl Drop for Wake {
-                    fn drop(&mut self) { self.0.wake_forker(); }
-                }
-                let _wake = Wake(eng.ptys.clone());
-                exercise_pause(eng, dir, managed, saved);
-            });
-            ptys.serve_spawns();
-        });
+        forking_here(&eng.ptys.clone(), move || exercise_pause(eng, dir, managed, saved));
     }
 
     fn exercise_pause(eng: Arc<ArmadaEngine>, dir: PathBuf, managed: PathBuf, saved: mpsc::Receiver<serde_json::Value>) {
@@ -21993,8 +22649,29 @@ done"#;
         edit(&mut m);
         let made = eng.handle(RpcEnvelope { id: 4, caller, request: Request::AgentUpsert { manifest: m, start_now: true } });
         assert!(made.ok, "{:?}", made.error);
-        until(&format!("{handle} never started"), 10, &|| std::fs::read_to_string(folder.join(format!("{handle}.env"))).is_ok_and(|e| e.contains("OLO_ARMADA_AGENT=")));
+        // (What it inherits needn't be UTF-8.)
+        until(&format!("{handle} never started"), 10, &|| std::fs::read(folder.join(format!("{handle}.env"))).is_ok_and(|e| String::from_utf8_lossy(&e).contains("OLO_ARMADA_AGENT=")));
         std::fs::read_to_string(folder.join(format!("{handle}.argv"))).unwrap().lines().map(str::to_owned).collect()
+    }
+
+    /// A person's own instructions, in a Codex home given as a path from the agent's folder,
+    /// stand though the path to that folder is nearly as long as one can be. (Codex reads them
+    /// from the folder it is in. By the two paths in one, they were too long to be read, and
+    /// the start was refused.)
+    #[test]
+    fn a_persons_instructions_stand_in_a_codex_home_from_a_folder_by_a_long_path() {
+        let (eng, dir) = test_engine();
+        let work = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), Vec::new());
+        fake_harness(&eng, &dir, CliKind::Codex);
+        std::fs::create_dir_all(work.join("local")).unwrap();
+        for (handle, config, stands) in [("own", "developer_instructions = \"Paint the gate.\"\n", true), ("none", "", false)] {
+            std::fs::write(work.join("local/config.toml"), config).unwrap();
+            let argv = started_argv(&eng, handle, CliKind::Codex, &work, |m| {
+                m.cwd = format!("{}{}", m.cwd, "/.".repeat((4094 - m.cwd.len()) / 2));
+                m.env.insert("CODEX_HOME".into(), "local".into());
+            });
+            assert_eq!(argv.iter().any(|arg| arg.starts_with("developer_instructions=")), !stands, "{argv:?}");
+        }
     }
 
     /// Each harness's own folder trusted for one run, and nothing of the account's written.

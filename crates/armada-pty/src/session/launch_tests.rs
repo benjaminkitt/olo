@@ -1,5 +1,5 @@
 use super::*;
-use crate::pty::record_launch;
+use crate::pty::{open_folder, record_launch, tests::ended};
 
 fn failed() -> PtyError {
     PtyError::Io(std::io::Error::from_raw_os_error(libc::EIO))
@@ -244,7 +244,7 @@ fn only_removing_the_recorded_terminal_can_preempt_its_exit() {
         let lookup = Arc::downgrade(&manager);
         let mut recorded = String::new();
         let session = manager
-            .spawn_recorded("garden".into(), "sam".into(), &cfg, Some(events), |id| {
+            .spawn_recorded("garden".into(), "sam".into(), &cfg, open_folder(&cfg.cwd).unwrap(), Some(events), |id| {
                 recorded = id.pty_id().to_owned();
                 move |end| {
                     let removed = end == TerminalEnd::Replaced && lookup.upgrade().unwrap().get("garden", "sam").is_none();
@@ -273,4 +273,92 @@ fn only_removing_the_recorded_terminal_can_preempt_its_exit() {
         let expected = if remove { TerminalEnd::Replaced } else { TerminalEnd::Exited };
         assert_eq!(ends.try_iter().collect::<Vec<_>>(), [(expected, remove)]);
     }
+}
+
+/// A run whose folder can't be entered is refused, and no process made for it. Where the right
+/// to enter goes once the folder is open, its process ends before its program runs. (Its
+/// program ran in the daemon's own folder, and wrote there.) Whichever thread forks it, a run
+/// is in the folder that was opened for it, though another has its path by then: the path
+/// isn't opened again. One that may be entered and not read will do.
+#[test]
+fn a_program_never_runs_outside_the_folder_it_was_given() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let run_in = |folder: &str| {
+        let mut cfg = request();
+        cfg.cwd = dir.path().join(folder);
+        // (It says where it is: `.` by its device and inode, in a file named from `/`.)
+        cfg.argv = vec!["/bin/sh".into(), "-c".into(), "stat --printf='%d %i' . > \"$RAN\"".into()];
+        cfg.env.insert("RAN".into(), ran.clone().into());
+        cfg
+    };
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    let folder = |name: &str, mode: u32| {
+        std::fs::create_dir(dir.path().join(name)).unwrap();
+        std::fs::set_permissions(dir.path().join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    folder("shut", 0o600);
+    folder("unreadable", 0o311);
+    folder("shut later", 0o700);
+    // SAFETY: geteuid has no preconditions.
+    let root = unsafe { libc::geteuid() } == 0;
+    let mut refused = vec![("missing", libc::ENOENT), ("file", libc::ENOTDIR)];
+    // (Root may enter any folder.)
+    if !root {
+        refused.push(("shut", libc::EACCES));
+    }
+
+    let here = PtyManager::new();
+    let elsewhere = Arc::new(PtyManager::new());
+    let (ready, is_ready) = mpsc::channel();
+    let forker = {
+        let manager = elsewhere.clone();
+        std::thread::spawn(move || {
+            manager.fork_on_this_thread();
+            ready.send(()).unwrap();
+            manager.serve_spawns();
+        })
+    };
+    is_ready.recv().unwrap();
+    let mut wrong = Vec::new();
+    for (name, errno) in refused {
+        let cfg = run_in(name);
+        match SpawnedPty::spawn(&cfg) {
+            Err(PtyError::Folder { folder, error }) if folder == cfg.cwd && error.raw_os_error() == Some(errno) => {}
+            Err(other) => wrong.push(format!("{name}: {other:?}")),
+            Ok(pty) => wrong.push(format!("{name}: started, and ended {:?}", ended(&pty))),
+        }
+        if std::fs::remove_file(&ran).is_ok() {
+            wrong.push(format!("{name}: its program ran"));
+        }
+    }
+    let aside = dir.path().join("aside");
+    for (route, manager) in [("the asking thread", &here), ("the forking thread", &*elsewhere)] {
+        let cfg = run_in("unreadable");
+        let open = open_folder(&cfg.cwd).unwrap();
+        let is = std::fs::metadata(&cfg.cwd).unwrap();
+        std::fs::rename(&cfg.cwd, &aside).unwrap();
+        std::fs::create_dir(&cfg.cwd).unwrap();
+        let (pty, _) = manager.start_checked(&cfg, open).unwrap();
+        assert_eq!(ended(&pty), Some((0, None)));
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("{} {}", is.dev(), is.ino()), "by {route}");
+        std::fs::remove_file(&ran).unwrap();
+        std::fs::remove_dir(&cfg.cwd).unwrap();
+        std::fs::rename(&aside, &cfg.cwd).unwrap();
+    }
+    elsewhere.wake_forker();
+    forker.join().unwrap();
+    if !root {
+        let cfg = run_in("shut later");
+        let open = open_folder(&cfg.cwd).unwrap();
+        std::fs::set_permissions(&cfg.cwd, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let end = ended(&SpawnedPty::spawn_in(&cfg, open).unwrap());
+        if end != Some((126, None)) || ran.exists() {
+            wrong.push(format!("shut once open: ended {end:?}, its program ran: {}", ran.exists()));
+        }
+    }
+    // (Readable again, for its folder to be removed.)
+    std::fs::set_permissions(dir.path().join("unreadable"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
