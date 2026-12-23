@@ -81,15 +81,19 @@ fn an_edge_shows_where_the_window_goes_and_letting_go_puts_it_there() {
     assert_eq!((away.outline, lit(&away)), (None, String::new()), "the outline goes a few points from the edge");
 
     // Corners give quarters, the bottom corners too; the top gives the
-    // whole screen, the bottom's middle nothing.
+    // whole screen, the bottom's middle nothing. A pointer that comes in
+    // whole points (Remote Desktop's, kept on `0 … w - 1`) stops on the
+    // last point of the right and bottom edges, which count as the edge.
     for (at, zone, key) in [
         ((0.0, 40.0), "TopLeft", "Q"),
         ((w / 2.0, 0.0), "Whole", "S"),
         ((w - 0.001, 20.0), "TopRight", "E"),
-        ((w - 0.001, h / 2.0), "Right", "D"),
-        ((w - 40.0, h - 0.001), "BottomRight", "C"),
+        ((w - 1.0, h / 2.0), "Right", "D"),
+        ((w - 40.0, h - 1.0), "BottomRight", "C"),
         ((20.0, h - 0.001), "BottomLeft", "Z"),
     ] {
+        // (Each from the middle, where no zone shows, so none is kept.)
+        move_to(&server, wins, (w / 2.0, h / 2.0), None);
         let snap = move_to(&server, wins, at, Some(zone));
         assert_eq!(lit(&snap), key, "{zone}");
     }

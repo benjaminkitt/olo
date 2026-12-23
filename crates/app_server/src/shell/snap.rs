@@ -329,8 +329,11 @@ pub fn guide_layout(area: Rect, others: &[(u64, String)], auto: bool, unlock: Op
 }
 
 /// How near an edge of the display the pointer comes for that edge's
-/// place (logical points). The pointer stops at an edge it can't cross,
-/// so only the edge itself counts.
+/// place (logical points): the edge's first point on the left and at the
+/// top, its last on the right and at the bottom. The pointer stops on
+/// that point at an edge it can't cross. A pointer that comes in whole
+/// points stops at `w - 1` (Remote Desktop's, `remote_desktop.rs`), so
+/// the far sides count `reach` in from the edge itself.
 const EDGE_REACH: f64 = 1.0;
 /// The same for a finger, which doesn't stop at the edge: a narrow band.
 const TOUCH_REACH: f64 = 16.0;
@@ -404,7 +407,7 @@ impl Edges {
         let ends = |before: f64, after: f64, size: f64, first: Tile, last: Tile, middle: Option<Place>| {
             if before < size {
                 Some(Place::Tile(first))
-            } else if after < size {
+            } else if after <= size {
                 Some(Place::Tile(last))
             } else {
                 middle
@@ -412,11 +415,11 @@ impl Edges {
         };
         if left < reach && self.opens(LEFT, p.y) {
             ends(top, bottom, down, Tile::TopLeft, Tile::BottomLeft, Some(Place::Tile(Tile::Left)))
-        } else if right < reach && self.opens(RIGHT, p.y) {
+        } else if right <= reach && self.opens(RIGHT, p.y) {
             ends(top, bottom, down, Tile::TopRight, Tile::BottomRight, Some(Place::Tile(Tile::Right)))
         } else if top < reach && self.opens(TOP, p.x) {
             ends(left, right, across, Tile::TopLeft, Tile::TopRight, Some(Place::Whole))
-        } else if bottom < reach && self.opens(BOTTOM, p.x) {
+        } else if bottom <= reach && self.opens(BOTTOM, p.x) {
             ends(left, right, across, Tile::BottomLeft, Tile::BottomRight, None)
         } else {
             None

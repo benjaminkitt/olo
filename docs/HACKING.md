@@ -15887,8 +15887,11 @@ it there as the key would:
   a quarter of that edge) give the corner's quarter (`Q E Z C`). The
   bottom edge gives only its corners: its middle is left to Deskbar and
   the windows above it. `W`, `X` and swaps stay on the keys.
-- The pointer has to be on the edge itself (`EDGE_REACH`, 1 pt); a
-  finger counts within 16 pt (`TOUCH_REACH`). Once a zone shows, it
+- The pointer has to be on the edge's outermost point (`EDGE_REACH`,
+  1 pt): the first at the left and top, the last at the right and
+  bottom, where a pointer that comes in whole points stops (Remote
+  Desktop's is kept on `0 … w - 1`). A finger counts within 16 pt
+  (`TOUCH_REACH`). Once a zone shows, it
   stays until the pointer is 8 pt further in (`EDGE_LEAVE`), so a hand
   that shakes at the edge doesn't make it flicker.
 - Where another display continues past an edge, that stretch is a way
