@@ -5,7 +5,7 @@
 //!
 //! The session says which display is the person's, in a file
 //! ([`real_session_file`]: olo-session on a seat writes it as it starts
-//! and as it resumes after an upgrade, and takes it away as it ends), and
+//! and as it resumes after an upgrade, and empties it as it ends), and
 //! a program is in the real session if that's the display it is on,
 //! however it came to be started. It used to go by a variable handed
 //! down from olo-session alone (`OLO_REAL_SESSION`), which whatever
@@ -18,7 +18,7 @@
 //! The variable still counts where no session has said (one from before
 //! the file, a program with no display of its own).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// What a real session keeps in the runtime folder while it runs: its
 /// display's name ("wayland-1") and its process id, a line each.
@@ -31,27 +31,34 @@ pub fn mark_real(display: &str) -> std::io::Result<()> {
     mark_at(&real_session_file(), display)
 }
 
-/// This process's mark, taken away (another session's is left alone).
-pub fn unmark_real() {
-    unmark_at(&real_session_file());
+/// This process's mark says nothing any more (another session's is left
+/// alone).
+pub fn unmark_real() -> std::io::Result<()> {
+    unmark_at(&real_session_file(), || ())
 }
 
-fn mark_at(path: &std::path::Path, display: &str) -> std::io::Result<()> {
+fn mark_at(path: &Path, display: &str) -> std::io::Result<()> {
     // (Whole or not at all: read by every program that asks.)
-    let tmp = path.with_extension(format!("new-{}", std::process::id()));
-    std::fs::write(&tmp, format!("{display}\n{}\n", std::process::id()))?;
-    std::fs::rename(&tmp, path)
+    crate::replace_file(path, format!("{display}\n{}\n", std::process::id()).as_bytes())
 }
 
-fn unmark_at(path: &std::path::Path) {
-    if read(path).is_some_and(|(_, pid)| pid == std::process::id()) {
-        let _ = std::fs::remove_file(path);
+/// (`looked` runs once the mark was read, before it is emptied: a test's way
+/// in.)
+fn unmark_at(path: &Path, looked: impl FnOnce()) -> std::io::Result<()> {
+    let Some((mark, text)) = crate::hold(path)? else { return Ok(()) };
+    looked();
+    if parse(&text).is_some_and(|(_, pid)| pid == std::process::id()) {
+        mark.to_write()?.set_len(0)?;
     }
+    Ok(())
 }
 
-fn read(path: &std::path::Path) -> Option<(String, u32)> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut lines = text.lines();
+fn read(path: &Path) -> Option<(String, u32)> {
+    parse(&crate::hold(path).ok()??.1)
+}
+
+fn parse(mark: &str) -> Option<(String, u32)> {
+    let mut lines = mark.lines();
     let display = lines.next().filter(|d| !d.is_empty())?.to_owned();
     Some((display, lines.next()?.trim().parse().ok()?))
 }
@@ -60,9 +67,18 @@ fn read(path: &std::path::Path) -> Option<(String, u32)> {
 /// there and the process that made it still is olo-session (a mark left
 /// by one that crashed says nothing).
 pub fn real_display() -> Option<String> {
+    real_session().map(|(display, _)| display)
+}
+
+/// Whether the real session running here is another process than this one.
+pub fn another_is_real() -> bool {
+    real_session().is_some_and(|(_, pid)| pid != std::process::id())
+}
+
+fn real_session() -> Option<(String, u32)> {
     let (display, pid) = read(&real_session_file())?;
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    (comm.trim() == "olo-session").then_some(display)
+    (comm.trim() == "olo-session").then_some((display, pid))
 }
 
 /// The display this program is on, as its environment says: its
@@ -148,11 +164,23 @@ mod tests {
         assert_eq!(read(&path), Some(("wayland-1".to_owned(), std::process::id())));
         // Another session's (a later login's) isn't ours to take away.
         std::fs::write(&path, "wayland-1\n1\n").unwrap();
-        unmark_at(&path);
+        unmark_at(&path, || ()).unwrap();
         assert_eq!(read(&path), Some(("wayland-1".to_owned(), 1)));
+        // Nor hidden, where it comes as this one looks: it is there from then
+        // on. (Any name that comes or goes changes the folder's own time.)
         mark_at(&path, "wayland-0").unwrap();
-        unmark_at(&path);
-        assert!(!path.exists());
+        let folder = std::fs::File::open(dir.path()).unwrap();
+        let long_ago = std::time::SystemTime::UNIX_EPOCH;
+        unmark_at(&path, || {
+            crate::replace_file(&path, b"wayland-1\n1\n").unwrap();
+            folder.set_modified(long_ago).unwrap();
+        })
+        .unwrap();
+        assert_eq!(read(&path), Some(("wayland-1".to_owned(), 1)));
+        assert_eq!(folder.metadata().unwrap().modified().unwrap(), long_ago);
+        mark_at(&path, "wayland-0").unwrap();
+        unmark_at(&path, || ()).unwrap();
+        assert_eq!(read(&path), None);
         // Half a mark says nothing.
         std::fs::write(&path, "wayland-1\n").unwrap();
         assert_eq!(read(&path), None);

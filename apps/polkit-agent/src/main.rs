@@ -583,7 +583,12 @@ fn message(agents: &mut Agents, message: Box<dyn std::any::Any + Send>) {
         Msg::Prompter(Ok(p)) => {
             let _ = PROMPTER.set(p);
         }
-        Msg::Prompter(Err(e)) => eprintln!("olo-polkit-agent: couldn't serve the keyring's prompts: {e}"),
+        // (The session starts it again, and says so when that doesn't help.
+        // Left running, whoever asks would wait for it for good.)
+        Msg::Prompter(Err(e)) => {
+            eprintln!("olo-polkit-agent: couldn't serve the keyring's prompts: {e}");
+            olo_kit::quit();
+        }
         Msg::KeyWaiting(id) => to_auth(agents, id, AuthMsg::KeyWaiting),
         Msg::Key(id, r) => to_auth(agents, id, AuthMsg::Key(r)),
         Msg::Closed(id) => {
@@ -616,9 +621,14 @@ fn main() -> std::process::ExitCode {
             unsafe { std::env::set_var("DBUS_SESSION_BUS_ADDRESS", bus) };
             (None, true)
         }
+        // What D-Bus starts while the session's agent doesn't have the
+        // name. (It may be started before there is a display.)
+        [flag, name] if flag == "--activated" && [keyring_prompt::SYSTEM_NAME, keyring_prompt::PRIVATE_NAME].contains(&name.as_str()) => {
+            return if keyring_prompt::wait_for_agent(name) { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
+        }
         [] => (None, false),
         _ => {
-            eprintln!("usage: olo-polkit-agent [--self-test ACTION | --keyring-test BUS]");
+            eprintln!("usage: olo-polkit-agent [--self-test ACTION | --keyring-test BUS | --activated NAME]");
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -647,7 +657,12 @@ fn main() -> std::process::ExitCode {
                         let proxy = proxy.clone();
                         move |e| proxy.send(Msg::Keyring(e))
                     };
-                    proxy.send(Msg::Prompter(Prompter::serve(on).map(Arc::new).map_err(|e| e.to_string())));
+                    let served = Prompter::serve(on).map(Arc::new).map_err(|e| e.to_string());
+                    proxy.send(Msg::Prompter(served.clone()));
+                    if let Ok(prompter) = served {
+                        prompter.wait_until_closed();
+                        proxy.send(Msg::Prompter(Err("the session bus went away".into())));
+                    }
                 })
                 .expect("thread");
         }

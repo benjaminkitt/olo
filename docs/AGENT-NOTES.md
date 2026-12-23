@@ -1399,6 +1399,32 @@ it a thousand times at once with a deadline (1.3% hung), then the same
 under `strace -f -e trace=sendmsg,recvmsg`: the bytes were the same in
 a good start and a stuck one up to the `Hello` read and never answered.
 
+The same loss hits a callback. `conn.object_server().at(…)` on a
+connection already running starts the object server in a task and
+returns before that task listens, so a call the other side makes at once
+can be dropped. The caller waits forever and this side sees nothing.
+Give the object to the builder (`Builder::serve_at`), whose `build()`
+waits for the object server first. `keyring_prompt::ask_password` lost a
+`PromptReady` this way in the first runs of its test (2026-12-22).
+
+A blocking signal iterator dropped after its connection was closed logs
+`Failed to remove match rule: Broken pipe` as a warning. To watch a
+signal until the connection closes, spawn the async stream on
+`conn.executor()`. It ends with the connection and logs nothing.
+
+`Connection::release_name` sends nothing for a name that was taken with
+`DBusProxy::request_name`: it returns `Ok(false)`, and the name stays.
+Release it through the proxy too, and check for
+`ReleaseNameReply::Released`. A test that dropped a name the other way
+passed on the code it was meant to catch (2026-12-22).
+
+zbus 5.19 escapes a socket's path as it writes a bus address
+(`Address::to_string`: `%ff` for a byte that isn't UTF-8, `%2b` for a
+`+`), but doesn't undo that as it reads one. A program given that
+address looks for a file with the `%` in its name. A test that puts a
+bus in `TMPDIR` needs a folder whose path has only letters, digits and
+`-_/.*\` (2026-12-22).
+
 ### Two builds compared need the same data, and a timing its own program
 
 A build kept somewhere else (`cp --reflink` into `/var/tmp`, for a

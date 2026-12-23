@@ -8977,12 +8977,18 @@ dependencies = [
 name = "olo-polkit-agent"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "olo-bus",
  "olo-crash",
  "olo-fido",
  "olo-kit",
+ "olo-protocol",
  "olo-system",
  "olo-xdg",
+ "serde_json",
+ "tempfile",
  "tracing",
+ "zbus",
  "zeroize",
 ]
 

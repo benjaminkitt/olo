@@ -649,15 +649,6 @@ impl Session {
         };
         s.own_files();
         s.control = services::Control::bind(&olo_protocol::services::socket_path(&runtime_dir(), &s.display));
-        // Olo's dconf named for the bus before app_server can write the
-        // toolkits' look (it did, and the bus started GNOME's, which
-        // started gvfs: a fresh Fedora 45, 2026-11-07).
-        if real_start && !greeter {
-            graphical::name_dconf();
-            // Olo's keyring, likewise, before the services that look up
-            // their keys as they start (graphical.rs's name_keyring).
-            graphical::name_keyring();
-        }
         // Only a real session owns the user's environment: a headless or
         // nested one (tests, development) must not point the user's portals
         // and services at itself. Said before anything is started, so
@@ -676,7 +667,9 @@ impl Session {
             }
         }
         s.real = real;
-        s.say_real();
+        if real {
+            graphical::take_over(&s.display);
+        }
         s.start_server();
         if real {
             // (Nothing of GNOME Keyring's is finished starting here, if
@@ -813,7 +806,9 @@ impl Session {
         // (A session from before the mark says so from this upgrade on:
         // programs it started without the variable are at the computer
         // from now.)
-        s.say_real();
+        if real {
+            graphical::take_over(&s.display);
+        }
         if !greeter {
             s.upgrades = exe().parent().and_then(|d| upgrade::Watcher::new(d, &s.display, s.real));
         }
@@ -1523,16 +1518,6 @@ impl Session {
         runtime_dir().join(&self.display)
     }
 
-    /// A real session says which display is the person's, for every
-    /// program to go by (`olo_xdg::session`).
-    fn say_real(&self) {
-        if self.real
-            && let Err(e) = olo_xdg::session::mark_real(&self.display)
-        {
-            log(format!("could not say this is the person's session ({}): {e}", olo_xdg::session::real_session_file().display()));
-        }
-    }
-
     fn own_files(&mut self) {
         let lock = runtime_dir().join(format!("{}.lock", self.display));
         let mut paths = vec![self.wayland_path(), lock, self.ipc_path.clone()];
@@ -1998,7 +1983,6 @@ impl Session {
         if self.real {
             keyd::restore();
             graphical::stop();
-            olo_xdg::session::unmark_real();
         }
         for (path, id) in &self.files {
             if id.is_some() && identity(path) == *id {

@@ -153,7 +153,7 @@ folder = Path('/home/sam/.config/olo')
 agent = Path('/home/sam/work/olo/bin/olo-polkit-agent')
 # The cloud image can lack polkitd. The guest needs only the login keyring prompt.
 agent.rename(agent.with_suffix('.guest'))
-agent.write_text('#!/bin/sh\nexec "$0.guest" --keyring-test "$DBUS_SESSION_BUS_ADDRESS"\n')
+agent.write_text('#!/bin/sh\n[ $# -eq 0 ] || exec "$0.guest" "$@"\nexec "$0.guest" --keyring-test "$DBUS_SESSION_BUS_ADDRESS"\n')
 agent.chmod(0o700)
 folder.mkdir(parents=True, exist_ok=True)
 (folder / 'passwords.json').write_text(json.dumps({'local_only': True}))
@@ -298,18 +298,6 @@ class Desktop:
         def serving():
             return status.is_file() and json.loads(status.read_text())["serving"]
 
-        # Secrets may have asked before the prompter registered on this login bus.
-        def registered():
-            names = run("busctl", "--user", "list", "--acquired", "--no-legend",
-                        capture_output=True, text=True, env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": str(self.runtime),
-                                                            "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"]})
-            return {"org.olo.Secrets1", "org.gnome.keyring.SystemPrompter"} <= {
-                line.split()[0] for line in names.stdout.splitlines() if line.strip()}
-
-        wait("guest prompt and keyring", registered)
-        run("busctl", "--user", "--expect-reply=no", "call", "org.olo.Secrets1", "/org/olo/Secrets1",
-            "org.olo.Secrets1", "Unlock", "b", "true", env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": str(self.runtime),
-                                                         "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"]})
         if wait("keyring", lambda: "ready" if serving() else self.window("Programs’ Secrets")) != "ready":
             self.type_password(password, "Programs’ Secrets")
             wait("guest keyring serving", serving)

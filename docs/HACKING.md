@@ -29417,7 +29417,7 @@ agent's screen (`OLO_SCREEN`). **By the display the program is on**:
 olo-session on a seat (`--tty-udev`) keeps a mark in the runtime folder
 while it runs (`olo-real-session`: its display's name and its pid;
 written as it starts, before anything else is, and as it resumes after
-an upgrade; taken away as it ends; one whose maker isn't an olo-session
+an upgrade; emptied as it ends; one whose maker isn't an olo-session
 any more says nothing), and a program is in the real session if that
 is the display its `OLO_SOCKET` or `WAYLAND_DISPLAY` names. Where no
 session has said, or the program has no display, it goes by
@@ -29523,13 +29523,75 @@ answers with the helper's protocol. This exercises the dialog. Only the
 installed helper can tell polkitd that a cookie was authenticated.
 
 **The keyring's prompts** (`olo_system::keyring_prompt`, the agent's
-`keyring.rs`): gnome-keyring-daemon asks for the login keyring's password
-(to unlock it for gh, a browser, …) through a "system prompter" on the
-session bus. D-Bus would start GTK's gcr-prompter for that; the agent owns
-`org.gnome.keyring.SystemPrompter` (and `PrivatePrompter`) itself from
-the start of the session, so the question is an Olo alert (key icon,
-Password, or Password and Confirm for a new keyring, the daemon's check
-box if any). The protocol is gcr's: `BeginPrompting` → our
+`keyring.rs`): gnome-keyring-daemon asks for the login keyring's
+password (to unlock it for gh, a browser, …) through a "system prompter"
+on the session bus. The agent has `org.gnome.keyring.SystemPrompter` and
+`org.gnome.keyring.PrivatePrompter` while it runs, so the question is an
+Olo alert (key icon, Password, or Password and Confirm for a new
+keyring, the daemon's check box if any). While the agent doesn't have
+them (it is starting, restarting or stopped), D-Bus would start GTK's
+gcr-prompter for whoever asks. That takes both names, gives neither back
+until it ends, and was the first window of a first login. So olo-session
+names `olo-polkit-agent --activated NAME` for both in the runtime
+folder's D-Bus services, with olo-secrets' (`graphical::PROMPTERS`).
+It shows nothing and waits for the session's agent to take the name
+(`keyring_prompt::wait_for_agent`: asleep on the bus and on the
+session's list of services, with no time limit), and the bus then gives
+the agent what was asked. When the session says that its agent isn't
+running, or the session ends, the stand-in exits 1 and the bus fails the
+call at once. An agent that can't take the names, or loses the bus,
+quits, so the session starts it again and its state in Services is true.
+
+The files are written as the session starts and as it resumes after an
+upgrade, before it starts any service (`graphical::take_over`, which
+also says which session is the person's). Each starts with a comment
+that says which session wrote it, `# Written by olo-session PID START`
+(START is when that process started, in the kernel's ticks since boot).
+
+A session that ends (`graphical::step_down`) empties its own mark in
+`olo-real-session` and cuts its own files down to that first line. Both
+buses skip a file without a `[D-BUS Service]` group and go on to the
+next folder's file for the name, so another desktop's session has its own
+programs again. dbus-broker logs an error line for each such file when it
+reads its configuration. The files stay until the next Olo session
+replaces them, or go with the runtime folder. They are not removed
+because Linux can't remove a name only while it is still a certain
+file's: a session that starts at that moment would lose its file, or miss
+it while the old session looked whose it was. Cutting an open file
+changes that file alone, and a session always writes a new one
+(`olo_xdg::hold`), so the two need no lock.
+
+While another Olo session is the person's (`session::another_is_real`),
+the ending one cuts nothing, whoever wrote the files, because that
+session relies on them. That session cuts them as it ends. For this, a
+session cuts every file whose line names a session that isn't running,
+and none whose line names one that is, or may be. The first to end can
+still be running by then, so as it ends it changes the last digit of
+START in its own files (`Service::leave`): the line names no running
+process from then on. It does so before it looks at the other's mark,
+and the other empties its mark before it looks at the files. So of two
+sessions that end at the same moment, one always sees that the other has
+ended, and cuts what is left.
+
+A file for either prompter name that isn't exactly what Olo writes, or is
+a link, is someone else's: it is left as it is, with a line in the log.
+That also holds for one that comes while Olo is changing its own:
+- A file is replaced by writing the new one beside it and exchanging the
+  two (`RENAME_EXCHANGE`). The name always has a file, and the old one
+  stays if the new one can't be written.
+- If the file that came out is someone else's, the two are exchanged
+  again. If a newer file has the name by then, that one stays, and the
+  other is kept as `.olo-aside.PID.N`, which the log names.
+
+`olo_xdg::dbus_service` writes and reads these files, for Olo Doctor
+too. The buses split `Exec` as a shell does, so a path with a space or
+an apostrophe is quoted. A path with a backslash, a line break or bytes
+that aren't UTF-8 is refused, with a line in the log: a line break ends
+the entry, D-Bus takes only UTF-8, and dbus-daemon removes a backslash
+before it reads the quotes, where dbus-broker doesn't. For such a path
+Doctor's card says so and has no fix.
+
+The protocol is gcr's: `BeginPrompting` → our
 `PromptReady("")` with a Diffie-Hellman public key → `PerformPrompt`
 (type, properties, the daemon's key) → `PromptReady("yes"|"no")` with
 the password encrypted (1536-bit IKE group, HKDF-SHA256, AES-128-CBC,
@@ -29547,16 +29609,30 @@ secret starts with a zero byte, derived another key and a right password
 read as wrong). `keyring_prompt::ask_password(props, wrong, check)` is
 the other side, for a program of Olo's own that keeps secrets
 (olo-secrets): it asks through the same prompter, as gnome-keyring does,
-again with `wrong` as the warning till `check` says yes; blocking.
+again with `wrong` as the warning till `check` says yes; blocking. Each
+prompt has a connection of its own. The person's answer has no time limit,
+nor has `BeginPrompting` until someone has the prompter's name, as the bus
+holds it while the agent starts. What a running prompter answers by itself
+has 10 s. `BeginPrompting` has 10 s from when someone first has the name,
+even if they drop it again. `NoAnswer` says whether there was no prompter
+to ask, or there was one and the question was lost with it. The name's
+owner tells them apart, not the D-Bus error, as each bus has errors of
+its own.
 
-Test it on a private bus with a throwaway daemon, never the session's:
-start a bus (`dbus-broker-launch` with a listening socket handed over as
-`LISTEN_FDS`, a permissive config) and `gnome-keyring-daemon --foreground
---components=secrets` with its own `HOME` and `XDG_RUNTIME_DIR`; then
-`KEYRING_TEST_BUS=unix:path=… cargo test -p olo-system real_daemon --
---ignored` (makes a keyring, wrong then right password, cancel), or
-`olo-polkit-agent --keyring-test unix:path=…` in a headless session and
-a Secret Service client calling `Unlock` and `Prompt`.
+`crates/system/tests/keyring_prompt.rs` (the asking side) and
+`apps/polkit-agent/tests/activated.rs` (the stand-in) run on a private
+olo-bus. That bus starts no programs: check the activation itself, and an
+agent that can't reach the bus, in a guest with gcr3 installed.
+
+To try the prompts by hand, use a private bus with a throwaway daemon,
+never the session's: start one (`dbus-broker-launch` with a listening
+socket handed over as `LISTEN_FDS`, a permissive config) and
+`gnome-keyring-daemon --foreground --components=secrets` with its own
+`HOME` and `XDG_RUNTIME_DIR`; then `KEYRING_TEST_BUS=unix:path=… cargo
+test -p olo-system real_daemon -- --ignored` (makes a keyring, wrong
+then right password, cancel), or `olo-polkit-agent --keyring-test
+unix:path=…` in a headless session and a Secret Service client calling
+`Unlock` and `Prompt`.
 
 ## Programs' secrets (apps/secrets)
 
@@ -29830,7 +29906,7 @@ the switch that once handed them back to GNOME Keyring is gone.
   through the real frontend on a test bus: the same 64 bytes both times.
 - **Nobody else answers in its place** (`activated.rs`): olo-session
   describes `olo-secrets --activated` for `org.freedesktop.secrets` in
-  the runtime folder's D-Bus services (`graphical::name_keyring`, as the
+  the runtime folder's D-Bus services (`graphical::KEYRING`, as the
   session starts, before the services that look up their keys, and
   after an upgrade; gone with the login), which the bus reads before
   the system's GNOME Keyring. A program asking at login before
@@ -29850,7 +29926,10 @@ the switch that once handed them back to GNOME Keyring is gone.
   (Not Now, or it couldn't be opened), the status says
   `"locked": true` and a notification says so ("Programs’ secrets are
   locked", until it's open; Unlock closes it, and it comes back if it stays locked), its Unlock asking for the
-  password again. Anyone can ask over the bus:
+  password again. Where `olo-polkit-agent` isn't running, the
+  notification says to start Authentication, its name in Services
+  (`NoAnswer::NotAsked`). A D-Bus error goes to the log only. Anyone can
+  ask over the bus:
   `busctl --user call org.olo.Secrets1 /org/olo/Secrets1
   org.olo.Secrets1 Unlock b true` asks (if locked) and answers whether
   it's open, waiting for the person. `true` is the person asking (the

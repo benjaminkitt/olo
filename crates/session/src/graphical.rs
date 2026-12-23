@@ -16,6 +16,9 @@
 
 use std::path::{Path, PathBuf};
 
+use olo_system::keyring_prompt::{PRIVATE_NAME, SYSTEM_NAME};
+use olo_xdg::dbus_service::Service;
+
 use crate::log;
 
 const TARGET: &str = "olo-session.target";
@@ -341,7 +344,6 @@ pub fn start() {
     if let Some(bin) = crate::exe().parent() {
         take_dconf(bin, &crate::runtime_dir());
         name_file_manager(bin, &crate::runtime_dir());
-        name_keyring_in(bin, &crate::runtime_dir());
     }
     stop_gvfs();
 }
@@ -361,123 +363,101 @@ fn stop_gvfs() {
     }
 }
 
-/// Olo's dconf service (olo-dconf) for `ca.desrt.dconf`, in GNOME's
-/// dconf-service's place: D-Bus starts it on demand, as it would GNOME's.
-fn dconf_service(bin: &Path) -> String {
-    format!("[D-BUS Service]\nName=ca.desrt.dconf\nExec={}\n", bin.join("olo-dconf").display())
-}
+/// Olo's dconf service, in GNOME's dconf-service's place: D-Bus starts it
+/// on demand, as it would GNOME's. It is named in the runtime folder's
+/// services, as those below are, which the session bus reads before
+/// `~/.local/share`'s and the system's (tried with dbus-broker 37: the same
+/// name in both, the runtime folder's started), and which go with the
+/// login, so another desktop's session later has its own again.
+const DCONF: Service = Service { name: "ca.desrt.dconf", program: "olo-dconf", args: &[] };
 
-/// Where it's described while an Olo session runs: the runtime folder's
-/// services, which the session bus reads before `~/.local/share`'s and
-/// the system's (tried with dbus-broker 37: the same name in both, the
-/// runtime folder's started), and which go with the login, so a GNOME
-/// session later has GNOME's again.
-fn dconf_service_path(runtime: &Path) -> PathBuf {
-    runtime.join("dbus-1/services/ca.desrt.dconf.service")
-}
-
-/// The name programs ask to show a file in its folder (Chrome's Show in
-/// folder, an app's Open Containing Folder).
-const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
-
-/// Tracker for it, while an Olo session runs: the desktop's Tracker takes
-/// the name, but while none has it (as Tracker restarts, or after an
-/// upgrade) D-Bus started the system's file manager for it, GNOME's Files
-/// on Fedora, which then kept it. Tracker started so (`--file-manager`)
-/// answers without a window of its own.
-fn file_manager_service(bin: &Path) -> String {
-    format!("[D-BUS Service]\nName={FILE_MANAGER}\nExec={} --file-manager\n", bin.join("olo-tracker").display())
-}
-
-/// In the runtime folder's services, as dconf's (and gone with the
-/// login: another desktop's session has its own file manager again).
-fn file_manager_service_path(runtime: &Path) -> PathBuf {
-    runtime.join(format!("dbus-1/services/{FILE_MANAGER}.service"))
-}
+/// Tracker for the name programs ask to show a file in its folder (Chrome's
+/// Show in folder, an app's Open Containing Folder), while an Olo session
+/// runs: the desktop's Tracker takes the name, but while none has it (as
+/// Tracker restarts, or after an upgrade) D-Bus started the system's file
+/// manager for it, GNOME's Files on Fedora, which then kept it. Tracker
+/// started so (`--file-manager`) answers without a window of its own.
+const FILE_MANAGER: Service = Service { name: "org.freedesktop.FileManager1", program: "olo-tracker", args: &["--file-manager"] };
 
 /// Name Tracker for [`FILE_MANAGER`]. After the session's environment is
 /// exported, so a Tracker D-Bus starts finds the session's display.
 fn name_file_manager(bin: &Path, runtime: &Path) {
-    if !bin.join("olo-tracker").is_file() {
-        return;
-    }
-    match put(&file_manager_service_path(runtime), &file_manager_service(bin)) {
-        Ok(true) => reload_bus(),
-        Ok(false) => {}
-        Err(e) => log(format!("could not name Tracker the file manager: {e}")),
+    if name(&FILE_MANAGER, bin, runtime) == Some(true) {
+        reload_bus();
     }
 }
 
-/// The keyring's name: what D-Bus starts for it while nobody answers.
-const KEYRING: &str = "org.freedesktop.secrets";
-
-/// `olo-secrets --activated` for it while an Olo session runs (its
-/// activated.rs): it waits for the session's olo-secrets to take the
-/// name, and never starts GNOME Keyring. D-Bus started GNOME Keyring
+/// `olo-secrets --activated` for the keyring's name while an Olo session
+/// runs (its activated.rs): it waits for the session's olo-secrets to take
+/// the name, and never starts GNOME Keyring. D-Bus started GNOME Keyring
 /// (the system's description) for a program asking at login before
 /// olo-secrets had the name (Token Manager's service and DiskBackup's look
 /// up their keys as they start), which asked for its password, and
 /// olo-secrets, finding it running, asked again for each of its keyrings
 /// (Ben, 2026-11-14: "i'm being asked for my keyring password to unlock
 /// it twice").
-fn keyring_service(bin: &Path) -> String {
-    format!("[D-BUS Service]\nName={KEYRING}\nExec={} --activated\n", bin.join("olo-secrets").display())
+const KEYRING: Service = Service { name: "org.freedesktop.secrets", program: "olo-secrets", args: &["--activated"] };
+
+/// The keyring's prompts, which `olo-polkit-agent` shows
+/// (`olo_system::keyring_prompt`). While it doesn't have these names (it is
+/// starting, restarting or stopped), D-Bus would start GTK's gcr-prompter
+/// for whoever asks, which takes both and gives neither back until it ends.
+/// `olo-polkit-agent --activated` waits for the session's agent instead and
+/// shows nothing.
+const PROMPTERS: [Service; 2] = [prompter(&["--activated", SYSTEM_NAME]), prompter(&["--activated", PRIVATE_NAME])];
+
+const fn prompter(args: &'static [&'static str; 2]) -> Service {
+    Service { name: args[1], program: "olo-polkit-agent", args }
 }
 
-/// In the runtime folder's services, as dconf's (gone with the login:
-/// another desktop's session has GNOME Keyring's again).
-fn keyring_service_path(runtime: &Path) -> PathBuf {
-    runtime.join(format!("dbus-1/services/{KEYRING}.service"))
+/// Name `service`'s program for the bus, where Olo has it. Whether that
+/// changed anything (none: it isn't named).
+fn name(service: &Service, bin: &Path, runtime: &Path) -> Option<bool> {
+    if !bin.join(service.program).is_file() {
+        return None;
+    }
+    // (Another prompter is a program of the person's own choice.)
+    let named = if PROMPTERS.iter().any(|p| p.name == service.name) { service.add(runtime, bin) } else { service.put(runtime, bin) };
+    match named {
+        Ok(new) => return Some(new),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            log(format!("left {} as it is: it isn't Olo's, so what it names may ask for the keyring's password", service.path(runtime).display()))
+        }
+        Err(e) => log(format!("could not name {} for {}: {e}", service.program, service.name)),
+    }
+    None
 }
 
-/// Name olo-secrets for [`KEYRING`] (the bus told to read its services
-/// again if that changed): as the session starts, before the services
-/// that ask for secrets, and again after an upgrade.
-pub fn name_keyring() {
-    if let Some(bin) = crate::exe().parent() {
-        name_keyring_in(bin, &crate::runtime_dir());
+/// This session is the person's from now, on `display`: said for every
+/// program to go by (`olo_xdg::session`), and Olo's programs named for
+/// D-Bus. As the session starts and as it resumes after an upgrade, each
+/// time before anything it starts: app_server writes the toolkits' look
+/// (the bus started GNOME's dconf for that, which started gvfs: a fresh
+/// Fedora 45, 2026-11-07), and the services look up their keys. What the
+/// bus starts for a prompt looks for this session, so that is said first.
+pub fn take_over(display: &str) {
+    if let Err(e) = olo_xdg::session::mark_real(display) {
+        log(format!("could not say this is the person's session ({}): {e}", olo_xdg::session::real_session_file().display()));
+    }
+    if crate::exe().parent().is_some_and(|bin| name_first(bin, &crate::runtime_dir())) {
+        reload_bus();
     }
 }
 
-fn name_keyring_in(bin: &Path, runtime: &Path) {
-    if !bin.join("olo-secrets").is_file() {
-        return;
+/// Names what the bus may be asked for as soon as the session starts
+/// anything. Whether that changed anything.
+fn name_first(bin: &Path, runtime: &Path) -> bool {
+    let mut changed = false;
+    for service in [&DCONF, &KEYRING].into_iter().chain(&PROMPTERS) {
+        changed |= name(service, bin, runtime) == Some(true);
     }
-    match put(&keyring_service_path(runtime), &keyring_service(bin)) {
-        Ok(true) => reload_bus(),
-        Ok(false) => {}
-        Err(e) => log(format!("could not name olo-secrets for the keyring: {e}")),
-    }
+    changed
 }
 
 fn reload_bus() {
     if let Err(e) = olo_system::env::reload_bus_services() {
         log(format!("could not reload the session bus's services: {e}"));
     }
-}
-
-/// Name Olo's dconf service for `ca.desrt.dconf` (the bus told to read
-/// its services again), before anything of the session can write a
-/// setting: called as the session starts, before app_server.
-pub fn name_dconf() {
-    if let Some(bin) = crate::exe().parent() {
-        name_dconf_in(bin, &crate::runtime_dir());
-    }
-}
-
-fn name_dconf_in(bin: &Path, runtime: &Path) -> bool {
-    if !bin.join("olo-dconf").is_file() {
-        return false;
-    }
-    match put(&dconf_service_path(runtime), &dconf_service(bin)) {
-        Ok(true) => reload_bus(),
-        Ok(false) => {}
-        Err(e) => {
-            log(format!("could not name Olo's dconf service: {e}"));
-            return false;
-        }
-    }
-    true
 }
 
 /// Settings kept in dconf go through Olo's service from now on (named,
@@ -487,14 +467,49 @@ fn name_dconf_in(bin: &Path, runtime: &Path) -> bool {
 /// the bus name: just started, GNOME's hadn't taken the name yet and
 /// was left running.
 fn take_dconf(bin: &Path, runtime: &Path) {
-    if !name_dconf_in(bin, runtime) {
-        return;
+    let Some(new) = name(&DCONF, bin, runtime) else { return };
+    if new {
+        reload_bus();
     }
     if olo_system::env::user_unit_active("dconf.service") {
         log("GNOME's dconf-service was started: stopped, Olo's answers from the next change");
         if let Err(e) = olo_system::env::start_unit("dconf.service", false) {
             log(format!("could not stop dconf.service: {e}"));
         }
+    }
+}
+
+/// This session is the person's no more: its mark says nothing now, and what
+/// it named for D-Bus is named no longer. No file is moved or removed, so one
+/// that a new Olo session writes meanwhile is there from then on. Once that is
+/// the person's session, it relies on what is named, whoever wrote it, and
+/// does this in turn as it ends.
+fn step_down() {
+    if let Err(e) = olo_xdg::session::unmark_real() {
+        log(format!("could not empty {}: {e}", olo_xdg::session::real_session_file().display()));
+    }
+    let runtime = crate::runtime_dir();
+    let services = || [&DCONF, &FILE_MANAGER, &KEYRING].into_iter().chain(&PROMPTERS);
+    // (Before the look at the other's mark. Where that one ends now too, it
+    // empties its mark before it looks at these files: one of the two sees
+    // that the other has ended.)
+    for service in services() {
+        if let Err(e) = service.leave(&runtime) {
+            log(format!("could not say in {} that this session has ended: {e}", service.path(&runtime).display()));
+        }
+    }
+    if olo_xdg::session::another_is_real() {
+        return;
+    }
+    let mut removed = false;
+    for service in services() {
+        match service.remove(&runtime) {
+            Ok(was) => removed |= was,
+            Err(e) => log(format!("could not take the program out of {}: {e}", service.path(&runtime).display())),
+        }
+    }
+    if removed {
+        reload_bus();
     }
 }
 
@@ -505,11 +520,7 @@ pub fn stop() {
     let _ = std::fs::remove_file(crate::runtime_dir().join("olo").join("gtk-4.0.css"));
     let _ = std::fs::remove_file(portal_drop_in(&crate::runtime_dir()));
     let _ = std::fs::remove_file(gio_drop_in_path(&crate::runtime_dir()));
-    let dconf = std::fs::remove_file(dconf_service_path(&crate::runtime_dir())).is_ok();
-    let keyring = std::fs::remove_file(keyring_service_path(&crate::runtime_dir())).is_ok();
-    if std::fs::remove_file(file_manager_service_path(&crate::runtime_dir())).is_ok() || dconf || keyring {
-        reload_bus();
-    }
+    step_down();
     let _ = std::fs::remove_file(crate::runtime_dir().join(olo_xdg::legacy::OLD).join("gtk-4.0.css"));
     if let Err(e) = olo_system::env::start_unit(TARGET, false) {
         log(format!("could not stop {TARGET}: {e}"));
@@ -707,19 +718,268 @@ mod tests {
     }
 
     #[test]
-    fn dconf_is_olo_s_while_it_runs() {
-        let text = dconf_service(Path::new("/home/u/.local/bin"));
-        assert_eq!(text, "[D-BUS Service]\nName=ca.desrt.dconf\nExec=/home/u/.local/bin/olo-dconf\n");
-        assert_eq!(dconf_service_path(Path::new("/run/user/1000")), Path::new("/run/user/1000/dbus-1/services/ca.desrt.dconf.service"));
+    fn what_the_bus_starts_while_olo_runs() {
+        for (service, exec) in [(DCONF, "olo-dconf"), (FILE_MANAGER, "olo-tracker --file-manager"), (KEYRING, "olo-secrets --activated")] {
+            assert_eq!(service.text(Path::new("/home/me/.local/bin")).unwrap(), format!("[D-BUS Service]\nName={}\nExec=/home/me/.local/bin/{exec}\n", service.name));
+        }
+        assert_eq!(DCONF.path(Path::new("/run/user/1000")), Path::new("/run/user/1000/dbus-1/services/ca.desrt.dconf.service"));
     }
 
+    /// A runtime folder of its own, and a session bus that isn't there, so
+    /// no real bus is told.
+    fn alone(_: &str, root: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
+        let bus = format!("unix:path={}", root.join("no-bus").display());
+        vec![("XDG_RUNTIME_DIR", root.join("run").into()), ("DBUS_SESSION_BUS_ADDRESS", bus.into())]
+    }
+
+    /// A folder for Olo's programs, in `base` unless that is a path no D-Bus
+    /// service file can have (`TMPDIR` may be any).
+    fn programs_in(base: &Path) -> tempfile::TempDir {
+        let base = if base.to_str().is_some_and(|b| !b.contains(['\\', '\n', '\r'])) { base } else { Path::new("/var/tmp") };
+        crate::test_dir::create(base, "session-programs-", 6)
+    }
+
+    fn installed(bin: &Path) {
+        std::fs::create_dir_all(bin).unwrap();
+        for program in ["olo-secrets", "olo-polkit-agent"] {
+            std::fs::write(bin.join(program), "").unwrap();
+        }
+    }
+
+    /// Without these D-Bus starts GTK's gcr-prompter whenever something
+    /// asks while Olo's agent isn't there: at a first login, that window
+    /// was the first one shown. The bus splits `Exec` as a shell does, so
+    /// it started nothing where Olo's folder has a space in its name.
     #[test]
-    fn tracker_is_the_file_manager_while_it_runs() {
-        let text = file_manager_service(Path::new("/home/u/.local/bin"));
-        assert_eq!(text, "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/home/u/.local/bin/olo-tracker --file-manager\n");
-        assert_eq!(file_manager_service_path(Path::new("/run/user/1000")), Path::new("/run/user/1000/dbus-1/services/org.freedesktop.FileManager1.service"));
-        assert_eq!(keyring_service_path(Path::new("/run/user/1000")), Path::new("/run/user/1000/dbus-1/services/org.freedesktop.secrets.service"));
-        assert_eq!(keyring_service(Path::new("/home/me/.local/bin")), "[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/home/me/.local/bin/olo-secrets --activated\n");
+    fn the_keyring_s_prompts_are_olo_s_while_it_runs() {
+        use std::os::unix::ffi::OsStrExt as _;
+        crate::children_tests::in_children(&["Kim's programs"], alone, |folder, root| {
+            let programs = programs_in(root);
+            let (bin, run) = (programs.path().join(folder), root.join("run"));
+            installed(&bin);
+            // (One is there from a version that didn't say which session wrote it.)
+            std::fs::create_dir_all(run.join("dbus-1/services")).unwrap();
+            std::fs::write(PROMPTERS[0].path(&run), PROMPTERS[0].text(Path::new("/opt/old")).unwrap()).unwrap();
+            assert!(name_first(&bin, &run));
+            for name in ["org.gnome.keyring.SystemPrompter", "org.gnome.keyring.PrivatePrompter"] {
+                let text = std::fs::read_to_string(run.join(format!("dbus-1/services/{name}.service"))).unwrap_or_default();
+                let exec = text.split_once(&format!("\n[D-BUS Service]\nName={name}\nExec=")).unwrap_or_default().1;
+                let words = std::process::Command::new("/bin/sh").args(["-c", &format!("printf '%s\\n' {exec}")]).output().unwrap().stdout;
+                assert_eq!(String::from_utf8(words).unwrap(), format!("{}\n--activated\n{name}\n", bin.join("olo-polkit-agent").display()), "{text}");
+            }
+            // (It waits for nobody, whatever is where its mark was.)
+            let mark = olo_xdg::session::real_session_file();
+            let path = std::ffi::CString::new(mark.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a path that ends in a NUL.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            stop();
+            for file in std::fs::read_dir(run.join("dbus-1/services")).unwrap() {
+                let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+                assert_eq!(olo_xdg::dbus_service::program(&text), None, "another desktop's session has its own again");
+            }
+        });
+    }
+
+    /// Olo in another folder than before, on a full disk: the file that
+    /// names the old one went before the new one couldn't be written, and
+    /// D-Bus had GTK's again.
+    #[test]
+    fn what_can_t_be_named_again_keeps_its_name() {
+        crate::children_tests::in_children(&["a full disk"], alone, |_, root| {
+            let programs = programs_in(root);
+            let (old, new, run) = (programs.path().join("old"), programs.path().join("new"), root.join("run"));
+            installed(&old);
+            installed(&new);
+            assert!(name_first(&old, &run));
+            let files = || [&KEYRING].into_iter().chain(&PROMPTERS).map(|s| std::fs::read_to_string(s.path(&run)).ok()).collect::<Vec<_>>();
+            let before = files();
+            // (No byte goes in a file of this process's from now on.)
+            // SAFETY: plain system calls, in a process of this test's own.
+            unsafe {
+                assert_ne!(libc::signal(libc::SIGXFSZ, libc::SIG_IGN), libc::SIG_ERR);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 }), 0);
+            }
+            assert!(!name_first(&new, &run));
+            assert!(before.iter().all(Option::is_some));
+            assert_eq!(files(), before);
+        });
+    }
+
+    /// A prompter someone else named for the bus is theirs to keep, also
+    /// where it starts Olo's own program in a way of their own.
+    #[test]
+    fn what_another_named_for_the_bus_stays() {
+        crate::children_tests::in_children(&["another program", "Olo's, another way", "a link"], alone, |theirs, root| {
+            let programs = programs_in(root);
+            let (bin, run) = (programs.path(), root.join("run"));
+            installed(bin);
+            std::fs::create_dir_all(run.join("dbus-1/services")).unwrap();
+            let kept = PROMPTERS.map(|service| {
+                let (path, name) = (service.path(&run), service.name);
+                let text = match theirs {
+                    "another program" => format!("[D-BUS Service]\nName={name}\nExec=/usr/libexec/gcr-prompter\n"),
+                    "Olo's, another way" => format!("[D-BUS Service]\nName={name}\nExec=/opt/site/olo-polkit-agent --site\nSystemdService=site-prompter.service\n"),
+                    _ => service.text(bin).unwrap(),
+                };
+                if theirs == "a link" {
+                    std::fs::write(root.join(name), &text).unwrap();
+                    std::os::unix::fs::symlink(root.join(name), &path).unwrap();
+                } else {
+                    std::fs::write(&path, &text).unwrap();
+                }
+                (path, text)
+            });
+            name_first(bin, &run);
+            let keyring = || olo_xdg::dbus_service::program(&std::fs::read_to_string(KEYRING.path(&run)).unwrap());
+            assert_eq!(keyring().as_deref(), Some("olo-secrets"));
+            stop();
+            for (path, text) in kept {
+                assert_eq!(std::fs::read_to_string(&path).ok(), Some(text));
+                assert_eq!(path.is_symlink(), theirs == "a link");
+            }
+            assert_eq!(keyring(), None);
+        });
+    }
+
+    /// Logging out and in again: the session that ended last took away what
+    /// the new one had named, and GTK's window was back. Also where the new
+    /// one couldn't say that it is the person's. And what one of two sessions
+    /// left to the other stayed when both had ended, so another desktop's
+    /// programs were given Olo's.
+    #[test]
+    fn a_session_that_starts_as_another_ends_keeps_its_names() {
+        use std::{io::BufRead as _, os::unix::fs::PermissionsExt as _, process::Stdio};
+        const TEST: &str = "graphical::tests::a_session_that_starts_as_another_ends_keeps_its_names";
+        const NEXT: &str = "OLO_TEST_NEXT_SESSION";
+        const NAMED: &str = "the next session has named its programs";
+        if started_as_olo_session(NEXT, TEST) {
+            take_over("wayland-2");
+            println!("\n{NAMED}");
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            return stop();
+        }
+        crate::children_tests::in_children(&["it has its mark", "it can't leave its mark", "its mark is a link", "a third can't leave its mark"], alone, |case, root| {
+            // SAFETY: a plain system call.
+            if case.ends_with("can't leave its mark") && unsafe { libc::geteuid() } == 0 {
+                return; // (Every folder is root's to write in.)
+            }
+            // (This process stays an olo-session that is running, to the last.)
+            std::fs::write("/proc/self/comm", "olo-session").unwrap();
+            let programs = programs_in(root);
+            let (bin, run) = (programs.path(), root.join("run"));
+            installed(bin);
+            std::fs::copy(std::env::current_exe().unwrap(), bin.join("olo-session")).unwrap();
+            let named = || [&KEYRING].into_iter().chain(&PROMPTERS).map(|s| std::fs::read_to_string(s.path(&run)).unwrap()).collect::<Vec<_>>();
+            let started = || named().iter().map(|text| olo_xdg::dbus_service::program(text)).collect::<Vec<_>>();
+            let start = |may_mark: bool| {
+                let writable = |mode| std::fs::set_permissions(&run, std::fs::Permissions::from_mode(mode)).unwrap();
+                writable(if may_mark { 0o700 } else { 0o500 });
+                let mut next = std::process::Command::new(bin.join("olo-session"));
+                next.args(["--exact", TEST, "--nocapture"]).env(NEXT, std::process::id().to_string()).stdin(Stdio::piped()).stdout(Stdio::piped());
+                let mut next = crate::spawn_just_copied(&mut next);
+                let mut said = std::io::BufReader::new(next.stdout.take().unwrap()).lines().map(Result::unwrap);
+                assert!(said.any(|line| line == NAMED));
+                writable(0o700);
+                let names = named();
+                assert!(names.iter().all(|text| text.starts_with(&format!("# Written by olo-session {} ", next.id()))), "{names:?}");
+                (next, said)
+            };
+            let end = |(mut next, said): (std::process::Child, _)| {
+                drop(next.stdin.take());
+                assert!(next.wait().unwrap().success());
+                drop(said);
+            };
+
+            name_first(bin, &run);
+            let olo_s = started();
+            assert!(olo_s.iter().all(Option::is_some));
+            olo_xdg::session::mark_real("wayland-1").unwrap();
+            let marks = case != "it can't leave its mark";
+            let next = start(marks);
+            let mark = olo_xdg::session::real_session_file();
+            if marks {
+                // (Both started at once, and this one's was the last to come.)
+                PROMPTERS[0].add(&run, bin).unwrap();
+            }
+            if case == "its mark is a link" {
+                std::fs::rename(&mark, root.join("mark")).unwrap();
+                std::os::unix::fs::symlink(root.join("mark"), &mark).unwrap();
+                assert_eq!(olo_xdg::session::real_display(), None);
+            }
+            let names = named();
+            stop();
+            assert_eq!([&named()[..1], &named()[2..]], [&names[..1], &names[2..]]);
+            assert_eq!(started()[1], if case == "its mark is a link" { None } else { olo_s[1].clone() });
+            assert_eq!(std::fs::read_to_string(&mark).unwrap(), if marks { format!("wayland-2\n{}\n", next.0.id()) } else { String::new() });
+
+            if case == "a third can't leave its mark" {
+                let third = start(false);
+                let names = named();
+                end(next);
+                assert_eq!(named(), names);
+                end(third);
+            } else {
+                end(next);
+            }
+            assert_eq!(started(), [None, None, None], "another desktop's session has its own again");
+        });
+    }
+
+    /// Whether this process is the copy of `test`'s program, named
+    /// olo-session, that `test` started with its process id in `child`: never
+    /// by a value the test run inherited.
+    fn started_as_olo_session(child: &str, test: &str) -> bool {
+        std::env::var(child).is_ok_and(|by| by == std::os::unix::process::parent_id().to_string())
+            && std::env::args().skip(1).eq(["--exact", test, "--nocapture"])
+            && crate::exe().file_name().is_some_and(|name| name == "olo-session")
+    }
+
+    /// From a version that didn't name them: a service the upgrade starts,
+    /// or asks to become its new version, had GTK's window open when it
+    /// asked for the password first.
+    #[test]
+    fn an_upgrade_names_the_prompts_before_it_starts_a_service() {
+        use std::os::{fd::IntoRawFd as _, unix::net::UnixListener};
+        const TEST: &str = "graphical::tests::an_upgrade_names_the_prompts_before_it_starts_a_service";
+        const CHILD: &str = "OLO_TEST_NAMED_FIRST";
+        if started_as_olo_session(CHILD, TEST) {
+            let socket = |name: &str| UnixListener::bind(name).unwrap().into_raw_fd();
+            let mut agent = crate::Child::started(vec!["olo-polkit-agent".into()], 0);
+            agent.held = Some(crate::Held::GaveUp);
+            let state = serde_json::json!({
+                "display": "sample",
+                "wayland_fd": socket("sample"),
+                "ipc_fd": socket("olo-sample.sock"),
+                "lock_fd": std::fs::File::create("sample.lock").unwrap().into_raw_fd(),
+                "server": crate::Child::started(vec!["olo-app-server".into()], 0),
+                "shell": [agent],
+                "backend": ["--tty-udev"],
+            });
+            let session = crate::Session::resume(serde_json::from_value(state).unwrap(), Ok(None));
+            assert_eq!(crate::wait_status(session.shell[0].pid, crate::children_tests::HANG_GUARD), Some(0), "the agent was started first");
+            return;
+        }
+        let dir = programs_in(&crate::test_dir::root());
+        let root = dir.path();
+        std::fs::copy(std::env::current_exe().unwrap(), root.join("olo-session")).unwrap();
+        // In the agent's place, a script that says whether both names' files are there.
+        let agent = root.join("olo-polkit-agent");
+        std::fs::write(&agent, "#!/bin/sh\ncd \"$XDG_RUNTIME_DIR/dbus-1/services\" && [ -f org.gnome.keyring.SystemPrompter.service ] && [ -f org.gnome.keyring.PrivatePrompter.service ]\n").unwrap();
+        std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let mut child = std::process::Command::new(root.join("olo-session"));
+        child
+            .current_dir(root)
+            .env_clear()
+            .envs([("HOME", root), ("XDG_RUNTIME_DIR", root), ("TMPDIR", root)])
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=absent")
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=absent")
+            .env("OLO_REALTIME", "0")
+            .env("OLO_NO_WAYLAND_PROXY", "1")
+            .env(CHILD, std::process::id().to_string())
+            .args(["--exact", TEST, "--nocapture"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        crate::children_tests::passed(crate::spawn_just_copied(&mut child)).unwrap();
     }
 
     #[test]

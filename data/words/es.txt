@@ -29460,6 +29460,9 @@ nada responde
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 Si se pide al gestor de archivos que muestre algo mientras Tracker aún no responde, por ejemplo desde Chrome tras una actualización, {}. Se instalará {} para que D-Bus siempre inicie Tracker. Solo afecta a su cuenta, incluso en otros escritorios. Elimine el archivo para deshacer el cambio.
 
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+Si se pide al gestor de archivos que muestre algo mientras Tracker aún no responde, por ejemplo desde Chrome tras una actualización, {}. Doctor no puede hacer que D-Bus inicie Tracker en su lugar. Los programas de Olo están en {} y Doctor no puede escribir esa ruta en un archivo de servicio de D-Bus porque contiene una barra invertida, un salto de línea o un carácter que no es UTF-8.
+
 Always Use Tracker
 Usar siempre Tracker
 

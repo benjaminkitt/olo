@@ -11,6 +11,17 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *01:12* — Tiles in Helm now draw a lead's terminal in the scheme set in View ▸ Terminal, as the project view does. Here the desktop is light and terminals are Always Dark. Cedar Market's tile has the dark scheme's ground, text, ANSI colours and cursor. Dock Ledger is waiting for its first picture on the same ground. Billing is stopped, so its message stays in the window's colours. Before, the tiles took the desktop's colours, so terminals set to dark showed on white (issue 219).
 
 ![Helm's tiles use the terminal colours you chose](2026-12-22/011221-helm-s-tiles-use-the-terminal-colours-you-chose.png)
+### The locked notice says when Authentication isn't running
+
+*13:45* — With Authentication stopped in Preferences ▸ Services, Olo has no window to ask for the login password in. The notice that programs' secrets are locked now says so and names where to start it. Unlock… then brings the prompt.
+
+![The locked notice says when Authentication isn't running](2026-12-22/134533-the-locked-notice-says-when-authentication-isn-t.png)
+
+### The first login asks for the password in Olo's own window
+
+*13:45* — A first login on Fedora, before and after. On the left, GTK's gcr-prompter asked for the password of the secrets programs keep, in a window with no explanation, because Olo's prompt was still starting. The request now waits for Olo's prompt (right), also while Olo's agent restarts.
+
+![The first login asks for the password in Olo's own window](2026-12-22/134533-the-first-login-asks-for-the-password-in-olo-s-o.png)
 
 ## 2026-12-21
 

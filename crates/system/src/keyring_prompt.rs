@@ -2,8 +2,11 @@
 //! login keyring's password (to unlock it, or to make a new one) through
 //! a "system prompter" on the session bus, `org.gnome.keyring.SystemPrompter`,
 //! which D-Bus would otherwise start as GTK's gcr-prompter. An Olo
-//! session owns that name itself ([`Prompter::serve`]), so the question
-//! comes up as an Olo window and nothing else is started.
+//! session's agent has that name itself ([`Prompter::serve`]), so the
+//! question comes up as an Olo window. While the agent doesn't have it
+//! (starting, restarting, stopped), D-Bus starts `olo-polkit-agent
+//! --activated` for it ([`wait_for_agent`]; olo-session's graphical.rs
+//! says so to the bus), and what was asked waits for the agent.
 //!
 //! The protocol is gcr's (gcr-system-prompter.c, gcr-secret-exchange.c):
 //!
@@ -338,7 +341,7 @@ impl Shared {
 /// The session's keyring prompter. Dropping it gives the names up.
 pub struct Prompter {
     shared: Arc<Shared>,
-    _conn: zbus::blocking::Connection,
+    conn: zbus::blocking::Connection,
 }
 
 impl Prompter {
@@ -372,8 +375,9 @@ impl Prompter {
                 "keyring-prompt-watch",
             )
             .detach();
-        // Ours from now on, even if gcr-prompter had it (it's started
-        // only on demand, and then for one prompt).
+        // (gcr-prompter gives a name to nobody: where it was started
+        // before the session named Olo's for these, they are ours once it
+        // ends, 10 s after its last prompt.)
         // (Through the bus directly: zbus's own request_name expects an
         // object server, which this doesn't use, so that calls are answered
         // before anything follows from them.)
@@ -381,9 +385,17 @@ impl Prompter {
         for name in [SYSTEM_NAME, PRIVATE_NAME] {
             let name = zbus::names::WellKnownName::try_from(name)?;
             let reply = dbus.request_name(name.clone(), zbus::fdo::RequestNameFlags::ReplaceExisting.into())?;
-            tracing::debug!("keyring prompt: {name}: {reply:?}");
+            if reply == zbus::fdo::RequestNameReply::InQueue {
+                tracing::warn!("keyring prompt: another program has {name}: Olo's prompts wait until it ends");
+            }
         }
-        Ok(Prompter { shared, _conn: conn })
+        Ok(Prompter { shared, conn })
+    }
+
+    /// Returns when the bus has gone, and the names and prompts with it.
+    /// (Asleep until then.)
+    pub fn wait_until_closed(&self) {
+        zbus::block_on(self.conn.inner().closed());
     }
 
     /// Answer prompt `id` (`choice` is the check box, if one was shown).
@@ -419,19 +431,179 @@ impl Prompter {
     }
 }
 
+/// Wait for the session's agent to take `name`, one of the prompter's:
+/// true once it has it, so the bus gives it what was asked meanwhile.
+/// False if it isn't coming, so the bus says so to whoever asked: it was
+/// stopped, it ended too often, or the session is over.
+pub fn wait_for_agent(name: &str) -> bool {
+    // (Without one limit for it all: a first login takes what it takes.)
+    let (tx, rx) = std::sync::mpsc::channel();
+    let owned = (|| -> Result<bool> {
+        let conn = zbus::blocking::connection::Builder::session()?.build()?;
+        let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+        // (Listened for before looking, so the moment it's taken isn't missed.)
+        let changes = dbus.receive_name_owner_changed_with_args(&[(0, name)])?;
+        let taken = tx.clone();
+        std::thread::spawn(move || {
+            let mut owners = changes.into_iter().filter_map(|c| Some(c.args().ok()?.new_owner().is_some()));
+            let _ = taken.send(owners.any(|owned| owned));
+        });
+        Ok(dbus.name_has_owner(BusName::try_from(name)?)?)
+    })();
+    match owned {
+        Ok(true) => return true,
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!("keyring prompt: couldn't wait for {name}: {e}");
+            return false;
+        }
+    }
+    std::thread::spawn(move || {
+        while_the_agent_runs();
+        let _ = tx.send(false);
+    });
+    rx.recv().unwrap_or(false)
+}
+
+/// Returns once the session doesn't run its agent, and won't again by
+/// itself. (Asleep until its services change.)
+fn while_the_agent_runs() {
+    use olo_protocol::services::{Ask, Said, State, socket_path};
+    use std::io::{BufRead as _, Write as _};
+    // (Asked again where the connection ended and the session didn't: an
+    // upgrade that couldn't keep it. A session that keeps ending it without
+    // a word isn't answering.)
+    let mut unanswered = 0;
+    while unanswered < 3
+        && let Some(display) = olo_xdg::session::real_display()
+    {
+        unanswered += 1;
+        let Ok(mut session) = std::os::unix::net::UnixStream::connect(socket_path(&olo_xdg::runtime_dir(), &display)) else { return };
+        let Ok(mut ask) = serde_json::to_vec(&Ask::Watch) else { return };
+        ask.push(b'\n');
+        if session.write_all(&ask).is_err() {
+            continue;
+        }
+        for line in std::io::BufReader::new(session).lines().map_while(std::io::Result::ok) {
+            let Ok(Said::Services { services }) = serde_json::from_str(&line) else { return };
+            if !services.iter().any(|s| s.program == "olo-polkit-agent" && s.state == State::Running) {
+                return;
+            }
+            unanswered = 0;
+        }
+    }
+}
+
 /// What the prompter calls back on ([`ask_password`]'s side).
 struct Asking {
-    tx: std::sync::mpsc::Sender<Option<(String, String)>>,
+    tx: std::sync::mpsc::Sender<Told>,
+}
+
+/// What an asker is told while it waits.
+enum Told {
+    /// The prompter's reply, and its half of the exchange.
+    Ready(String, String),
+    Done,
+    /// The prompter left the bus, or this asker did.
+    Gone,
 }
 
 #[zbus::interface(name = "org.gnome.keyring.internal.Prompter.Callback")]
 impl Asking {
     fn prompt_ready(&self, reply: String, _properties: HashMap<String, OwnedValue>, exchange: String) {
-        let _ = self.tx.send(Some((reply, exchange)));
+        let _ = self.tx.send(Told::Ready(reply, exchange));
     }
 
     fn prompt_done(&self) {
-        let _ = self.tx.send(None);
+        let _ = self.tx.send(Told::Done);
+    }
+}
+
+/// Say on `tx` when the connection `prompter` leaves the bus, or has by now.
+async fn say_when_gone(conn: &Connection, prompter: &zbus::names::UniqueName<'_>, tx: std::sync::mpsc::Sender<Told>) -> Result<()> {
+    use futures_lite::StreamExt;
+    let dbus = zbus::fdo::DBusProxy::new(conn).await?;
+    let mut changes = dbus.receive_name_owner_changed_with_args(&[(0, prompter.as_str())]).await?;
+    let gone = tx.clone();
+    // (A connection's own name changes once, as it goes. The changes also
+    // end with this asker's own connection, and nothing comes after that.)
+    conn.executor()
+        .spawn(
+            async move {
+                changes.next().await;
+                let _ = gone.send(Told::Gone);
+            },
+            "keyring-prompt-gone",
+        )
+        .detach();
+    if !dbus.name_has_owner(prompter.clone().into()).await? {
+        let _ = tx.send(Told::Gone);
+    }
+    Ok(())
+}
+
+/// `call`'s answer, or an error if it takes too long: for what a running
+/// prompter or the bus answers by itself.
+async fn soon<T>(call: impl Future<Output = Result<T>>) -> Result<T> {
+    let late = async {
+        async_io::Timer::after(crate::bus::ANSWER).await;
+        Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into())
+    };
+    futures_lite::future::or(call, late).await
+}
+
+/// `BeginPrompting` for `callback`: the connection that took it. The bus
+/// holds the call until the session's agent is there, however long that is.
+/// Once there is a prompter it answers [`soon`], or not at all: one that
+/// drops the name has the call all the same.
+async fn begin(conn: &Connection, callback: &zvariant::ObjectPath<'_>) -> std::result::Result<zbus::names::OwnedUniqueName, NoAnswer> {
+    use futures_lite::{StreamExt, future};
+    // (On this connection and before the call: the bus says who took the
+    // name before it says what became of the call.)
+    let (mut owners, mut had_one) = soon(async {
+        let dbus = zbus::fdo::DBusProxy::new(conn).await?;
+        let owners = dbus.receive_name_owner_changed_with_args(&[(0, SYSTEM_NAME)]).await?;
+        Ok((owners, dbus.name_has_owner(BusName::try_from(SYSTEM_NAME)?).await?))
+    })
+    .await?;
+    let late = async {
+        if !had_one {
+            owners.next().await.ok_or_else(|| zbus::Error::Failure("the bus went away".into()))?;
+            had_one = true;
+        }
+        soon(future::pending()).await
+    };
+    match future::or(conn.call_method(Some(SYSTEM_NAME), PATH, Some(IFACE), "BeginPrompting", &(callback,)), late).await {
+        Ok(begun) => Ok(begun.header().sender().ok_or(zbus::Error::MissingField)?.to_owned().into()),
+        // The bus says no, and no prompter was there to take it.
+        Err(e @ zbus::Error::MethodError(..)) if !had_one && future::poll_once(owners.next()).await.is_none() => Err(NoAnswer::NotAsked(e)),
+        Err(e) => Err(NoAnswer::Lost(e)),
+    }
+}
+
+/// Why [`ask_password`] has no answer.
+#[derive(Debug)]
+pub enum NoAnswer {
+    /// Nobody took the question: the session doesn't run its agent, and
+    /// won't start it by itself.
+    NotAsked(zbus::Error),
+    /// There was a prompter, but it went away or didn't answer, or its reply
+    /// was an error or made no sense. Or the bus itself went away.
+    Lost(zbus::Error),
+}
+
+impl From<zbus::Error> for NoAnswer {
+    fn from(e: zbus::Error) -> NoAnswer {
+        NoAnswer::Lost(e)
+    }
+}
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoAnswer::NotAsked(e) => write!(f, "no prompter took the question: {e}"),
+            NoAnswer::Lost(e) => write!(f, "{e}"),
+        }
     }
 }
 
@@ -441,23 +613,34 @@ impl Asking {
 /// of its own (olo-secrets). `check` says whether an answer is right; a
 /// wrong one is asked for again with `wrong` as the warning. The password,
 /// or None if the person cancelled. Blocks until answered: call it from a
-/// worker thread. An error if no prompter answers.
-pub fn ask_password(props: &Props, wrong: &str, mut check: impl FnMut(&str) -> bool) -> Result<Option<zeroize::Zeroizing<String>>> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let conn = crate::bus::session()?;
-    let path = format!("/org/olo/prompt/p{}_{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+/// worker thread.
+pub fn ask_password(props: &Props, wrong: &str, mut check: impl FnMut(&str) -> bool) -> std::result::Result<Option<zeroize::Zeroizing<String>>, NoAnswer> {
+    use zbus::proxy::MethodFlags;
+    let path = format!("{OLO_CALLBACK_PREFIX}p{}", std::process::id());
+    let callback = zvariant::ObjectPath::try_from(path.as_str()).map_err(zbus::Error::from)?;
     let (tx, rx) = std::sync::mpsc::channel();
-    conn.object_server().at(path.as_str(), Asking { tx })?;
-    let callback = zvariant::ObjectPath::try_from(path.as_str())?;
-    let prompter = zbus::blocking::Proxy::new(conn, SYSTEM_NAME, PATH, IFACE)?;
-    let asked = (|| -> Result<Option<zeroize::Zeroizing<String>>> {
-        prompter.call::<_, _, ()>("BeginPrompting", &(&callback,))?;
-        let gone = || zbus::Error::Failure("the prompter went away".into());
+    // A connection for this prompt alone. The bus holds `BeginPrompting`
+    // until the session's agent is there, which at a login can take longer
+    // than the 10 s that `bus::session` gives an answer. ([`wait_for_agent`]
+    // ends it where the agent isn't coming.) What the prompter calls back is
+    // served from the start: zbus doesn't say when an object added later
+    // hears its calls, and a `PromptReady` it missed was waited for forever.
+    let conn = zbus::blocking::connection::Builder::session()?.serve_at(path.as_str(), Asking { tx: tx.clone() })?.build()?;
+    let prompter = zbus::blocking::Proxy::new(&conn, SYSTEM_NAME, PATH, IFACE)?;
+    let asked = (|| {
+        let taker = zbus::block_on(begin(conn.inner(), &callback))?;
+        zbus::block_on(soon(say_when_gone(conn.inner(), &taker, tx)))?;
+        // (However long the person takes.)
+        let told = || match rx.recv() {
+            Ok(Told::Ready(reply, exchange)) => Ok(Some((reply, exchange))),
+            Ok(Told::Done) => Ok(None),
+            Ok(Told::Gone) | Err(_) => Err(zbus::Error::Failure("the prompter went away".into())),
+        };
         // Its half of the exchange first.
-        let Some((_, theirs)) = rx.recv().map_err(|_| gone())? else { return Ok(None) };
+        let Some((_, theirs)) = told()? else { return Ok(None) };
         let mut exchange = Exchange::new();
         if !exchange.receive(&theirs) {
-            return Err(zbus::Error::Failure("the prompter's key exchange made no sense".into()));
+            return Err(zbus::Error::Failure("the prompter's key exchange made no sense".into()).into());
         }
         let mut props = props.clone();
         loop {
@@ -474,12 +657,14 @@ pub fn ask_password(props: &Props, wrong: &str, mut check: impl FnMut(&str) -> b
                 dict.insert(k, wrap(v.clone().into()));
             }
             dict.insert("password-new", wrap(props.password_new.into()));
-            prompter.call::<_, _, ()>("PerformPrompt", &(&callback, "password", dict, exchange.begin()))?;
-            let Some((reply, answer)) = rx.recv().map_err(|_| gone())? else { return Ok(None) };
+            // (Only `BeginPrompting` may have a prompter started: another
+            // one doesn't know this prompt.)
+            zbus::block_on(soon(prompter.inner().call_with_flags::<_, _, ()>("PerformPrompt", MethodFlags::NoAutoStart.into(), &(&callback, "password", dict, exchange.begin()))))?;
+            let Some((reply, answer)) = told()? else { return Ok(None) };
             if reply != "yes" {
                 return Ok(None);
             }
-            let Some(bytes) = exchange.open(&answer) else { return Err(zbus::Error::Failure("the prompter's answer couldn't be read".into())) };
+            let Some(bytes) = exchange.open(&answer) else { return Err(zbus::Error::Failure("the prompter's answer couldn't be read".into()).into()) };
             let password = zeroize::Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned());
             if check(&password) {
                 return Ok(Some(password));
@@ -487,8 +672,8 @@ pub fn ask_password(props: &Props, wrong: &str, mut check: impl FnMut(&str) -> b
             props.warning = wrong.to_owned();
         }
     })();
-    let _ = prompter.call::<_, _, ()>("StopPrompting", &(&callback,));
-    let _ = conn.object_server().remove::<Asking, _>(path.as_str());
+    let _ = prompter.call_with_flags::<_, _, ()>("StopPrompting", MethodFlags::NoAutoStart | MethodFlags::NoReplyExpected, &(&callback,));
+    let _ = conn.close();
     asked
 }
 

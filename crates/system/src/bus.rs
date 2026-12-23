@@ -17,6 +17,9 @@ pub fn system() -> Result<&'static Connection> {
     Ok(SYSTEM.get_or_init(|| c))
 }
 
+/// How long an answer that needs nobody may take.
+pub(crate) const ANSWER: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The session bus, connected once and shared.
 pub fn session() -> Result<&'static Connection> {
     static SESSION: OnceLock<Connection> = OnceLock::new();
@@ -26,7 +29,7 @@ pub fn session() -> Result<&'static Connection> {
     // What is asked of the session bus (the keyring, dconf, the
     // environment) answers at once; nothing waits forever on a service
     // that never does.
-    let c = zbus::blocking::connection::Builder::session()?.method_timeout(std::time::Duration::from_secs(10)).build()?;
+    let c = zbus::blocking::connection::Builder::session()?.method_timeout(ANSWER).build()?;
     Ok(SESSION.get_or_init(|| c))
 }
 

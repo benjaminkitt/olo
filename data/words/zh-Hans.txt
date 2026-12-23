@@ -29170,6 +29170,9 @@ nothing answers it
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 在 Tracker 尚未响应时（例如升级重启后），如果程序请求显示文件所在的文件夹（如 Chrome 的“在文件夹中显示”），{}。修复将安装 {}，让 D-Bus 始终启动 Tracker。仅适用于你的账户，在其他桌面会话中也生效。删除该文件即可撤销。
 
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+在 Tracker 尚未响应时（例如升级重启后），如果程序请求显示文件所在的文件夹（如 Chrome 的“在文件夹中显示”），{}。Doctor 无法改为让 D-Bus 启动 Tracker。Olo 的程序位于 {}，该路径包含反斜杠、换行符或非 UTF-8 字符，因此 Doctor 无法将其写入 D-Bus 服务文件。
+
 Always Use Tracker
 始终使用 Tracker
 
