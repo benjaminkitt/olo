@@ -33251,6 +33251,9 @@ Nur die neueste übereinstimmende Mitteilung behalten
 Layout
 Anordnung
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+An einer Seite losgelassen, nimmt das Fenster die halbe Bildschirmfläche ein, in einer Ecke ein Viertel und oben den ganzen Bildschirm.
+
 Main windows:
 Hauptfensteranzahl:
 
@@ -33310,6 +33313,9 @@ Beim Ziehen eines Reiters die Platzierungshilfe anzeigen
 
 Skip spacing for a single auto-tiled window
 Bei nur einer automatischen Kachel keinen Abstand lassen
+
+Snap at screen edges
+An Bildschirmrändern einrasten
 
 Spacing
 Abstände

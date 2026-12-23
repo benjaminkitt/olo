@@ -1778,9 +1778,21 @@ pub struct TilingSettings {
     /// app_server keeps the current setting.
     #[serde(default = "omitted_new_window_place", skip_serializing_if = "Option::is_none")]
     pub new_window_place: Option<NewWindowPlace>,
+    /// “Snap at screen edges” (Preferences ▸ Windows ▸ Placement &
+    /// Dragging; issue #231): a window dragged by its tab against an edge
+    /// of the screen that stops the pointer goes to that edge's place as
+    /// it's let go (app_server's `shell::snap`). Off unless turned on.
+    /// When an older client omits this field, app_server keeps the
+    /// current setting.
+    #[serde(default = "omitted_edge_snap", skip_serializing_if = "Option::is_none")]
+    pub edge_snap: Option<bool>,
 }
 
 fn omitted_new_window_place() -> Option<NewWindowPlace> {
+    None
+}
+
+fn omitted_edge_snap() -> Option<bool> {
     None
 }
 
@@ -1810,6 +1822,7 @@ impl Default for TilingSettings {
             auto: Vec::new(),
             snap: true,
             new_window_place: Some(NewWindowPlace::Cascade),
+            edge_snap: Some(false),
         }
     }
 }
@@ -1978,6 +1991,12 @@ impl TilingSettings {
     /// left unless another place was chosen.
     pub fn new_window_place(&self) -> NewWindowPlace {
         self.new_window_place.unwrap_or_default()
+    }
+
+    /// Whether a window dragged against an edge of the screen snaps to
+    /// that edge's place: off unless turned on.
+    pub fn edge_snap(&self) -> bool {
+        self.edge_snap.unwrap_or(false)
     }
 
     /// Settings from before windowing modes: auto-tiling's ons and offs

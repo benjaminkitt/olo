@@ -33256,6 +33256,9 @@ Manter apenas a última notificação igual
 Layout
 Layout
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+Solte em um lado para metade da tela, em um canto para um quarto ou no topo para a tela inteira.
+
 Main windows:
 Janelas principais:
 
@@ -33315,6 +33318,9 @@ Mostrar guia de posição ao arrastar uma aba
 
 Skip spacing for a single auto-tiled window
 Remover o espaço para uma só janela em mosaico automático
+
+Snap at screen edges
+Encaixar nas bordas da tela
 
 Spacing
 Espaçamento

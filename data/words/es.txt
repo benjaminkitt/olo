@@ -33256,6 +33256,9 @@ Conservar solo el último aviso coincidente
 Layout
 Distribución
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+Suelta en un lado para ocupar media pantalla, en una esquina para un cuarto o arriba para la pantalla entera.
+
 Main windows:
 Ventanas principales:
 
@@ -33315,6 +33318,9 @@ Mostrar la guía de posición al arrastrar una pestaña
 
 Skip spacing for a single auto-tiled window
 Omitir el espacio si solo hay una ventana en mosaico automático
+
+Snap at screen edges
+Ajustar en los bordes de la pantalla
 
 Spacing
 Espaciado

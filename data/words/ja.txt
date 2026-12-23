@@ -32947,6 +32947,9 @@ Keep only the latest matching notification
 Layout
 配置
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+辺で離すと画面の半分、隅で離すと4分の1、上端で離すと画面全体に配置します。
+
 Main windows:
 メインウインドウ数:
 
@@ -33006,6 +33009,9 @@ Show the placement guide when dragging a tab
 
 Skip spacing for a single auto-tiled window
 自動タイル表示のウインドウが1つのときは余白をなくす
+
+Snap at screen edges
+画面の端でスナップ
 
 Spacing
 間隔

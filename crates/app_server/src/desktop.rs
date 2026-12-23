@@ -779,6 +779,9 @@ fn normalize_loaded_settings(settings: &mut Settings) {
     // A file from before new windows could open in the middle: cascaded,
     // said, so that Preferences' Revert resets to it.
     settings.tiling.new_window_place = Some(settings.tiling.new_window_place());
+    // A file from before windows could snap at the screen's edges: off,
+    // said, for the same reason.
+    settings.tiling.edge_snap = Some(settings.tiling.edge_snap());
 }
 
 /// A theme or wallpaper that has gone, named in `settings`, as what's
@@ -1044,6 +1047,10 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     // chosen.
     if settings.tiling.new_window_place.is_none() {
         settings.tiling.new_window_place = Some(current.tiling.new_window_place());
+    }
+    // Snapping at the screen's edges, from a client built before it.
+    if settings.tiling.edge_snap.is_none() {
+        settings.tiling.edge_snap = Some(current.tiling.edge_snap());
     }
     // Deskbar's place, from a client built before it could move.
     if settings.deskbar.place.is_none() {
@@ -4664,6 +4671,36 @@ mod settings_tests {
         assert_eq!(loaded.tiling.new_window_place, None);
         normalize_loaded_settings(&mut loaded);
         assert_eq!(loaded.tiling.new_window_place, Some(NewWindowPlace::Cascade));
+    }
+
+    /// Snapping at the screen's edges stays as the person chose it when a
+    /// client from before it saves the settings, and a settings file from
+    /// before it loads with it off.
+    #[test]
+    fn edge_snap_survives_a_client_that_predates_it() {
+        let mut current = Settings::default();
+        current.tiling.edge_snap = Some(true);
+        let set = |wire: serde_json::Value| {
+            let olo_protocol::Request::SetSettings { settings: mut s } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": wire })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut s, &current);
+            s.tiling.edge_snap()
+        };
+        // An older Preferences changing the gap sends its settings without it: still on.
+        let mut old = serde_json::to_value(&current).unwrap();
+        old["tiling"].as_object_mut().unwrap().remove("edge_snap");
+        old["tiling"]["gap"] = serde_json::json!(12);
+        assert!(set(old));
+        // A newer one turning it off: off.
+        let mut off = serde_json::to_value(&current).unwrap();
+        off["tiling"]["edge_snap"] = serde_json::json!(false);
+        assert!(!set(off));
+        // A settings file from before it: off, said, so Revert goes back to it.
+        let mut loaded: Settings = serde_json::from_str(r#"{"tiling":{"gap":4,"snap":true}}"#).unwrap();
+        assert_eq!(loaded.tiling.edge_snap, None);
+        normalize_loaded_settings(&mut loaded);
+        assert_eq!(loaded.tiling.edge_snap, Some(false));
     }
 
     #[cfg(feature = "udev")]

@@ -368,6 +368,9 @@ where
         // (`swipe.rs`): the workspace's windows that far to the side
         // (not those on every workspace), a full-screen one too.
         let slide = crate::swipe::drawn(&output.name());
+        // Where the window being dragged goes as it's let go at the edge
+        // of the screen (`shell::snap`): under it, over the rest.
+        let mut outline = crate::shell::snap::outline(output);
         let shift = |w: &WindowElement| -> Point<f64, Logical> {
             let slides = slide.as_ref().filter(|_| !w.meta().pip.get() && !w.meta().all_workspaces.get());
             (slides.map_or(0.0, |s| s.offset), 0.0).into()
@@ -403,6 +406,13 @@ where
             menus.extend(w.menu_elements(renderer, location, scale.into(), 1.0).into_iter().map(window));
             slow_elements(start, || format!("window {} {:?}", w.id(), SpaceElement::geometry(w).size));
             out.extend(elements.into_iter().map(window));
+            if let Some((_, under)) = outline.take_if(|(id, _)| *id == w.id()) {
+                out.extend(under.into_iter().map(|e| window(WindowRenderElement::Decoration(e))));
+            }
+        }
+        // (Its window not drawn on this display: under every window.)
+        if let Some((_, under)) = outline {
+            out.extend(under.into_iter().map(|e| window(WindowRenderElement::Decoration(e))));
         }
         if let Some((_, d)) = dim {
             out.push(window(WindowRenderElement::Decoration(d)));

@@ -20,6 +20,9 @@ mod own_drop;
 #[path = "drag_guide/layout.rs"]
 mod layout;
 
+#[path = "drag_guide/edges.rs"]
+mod edges;
+
 use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},
@@ -1144,6 +1147,7 @@ fn pointer_drag_never_snaps_anywhere_and_stays_where_dropped() {
         pump_all(&mut [&mut a, &mut b]);
         let cur_snap = server.snap();
         assert!(cur_snap.pads.iter().all(|p| !p.inside), "at {label} ({x},{y}), no pad may be inside: {:?}", cur_snap.pads);
+        assert_eq!((cur_snap.zone.as_deref(), cur_snap.outline), (None, None), "at {label} ({x},{y}), with “Snap at screen edges” off");
         let fa = find_win(&server, id_a).frame.unwrap();
         let fb = find_win(&server, id_b).frame.unwrap();
         assert_eq!((fa.width, fa.height), (start_a.width, start_a.height), "at {label} ({x},{y}), Alpha resized from {start_a:?} to {fa:?}");

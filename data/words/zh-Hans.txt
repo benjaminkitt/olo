@@ -32947,6 +32947,9 @@ Keep only the latest matching notification
 Layout
 布局
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+在侧边松开占半个屏幕，在角落松开占四分之一，在顶部松开占满整个屏幕。
+
 Main windows:
 主窗口数量：
 
@@ -33006,6 +33009,9 @@ Show the placement guide when dragging a tab
 
 Skip spacing for a single auto-tiled window
 自动平铺时仅有一个窗口则不留间距
+
+Snap at screen edges
+在屏幕边缘吸附
 
 Spacing
 间距

@@ -10,7 +10,10 @@
 //! (`TilingSettings::floating_apps`, a window menu's Float Window ▸
 //! Always), to tile them again. Where a new window of its own size opens
 //! (`TilingSettings::new_window_place`): cascaded from the top left, or
-//! in the middle of the screen.
+//! in the middle of the screen. And dragging: the placement guide
+//! (`TilingSettings::snap`), snapping at the screen's edges
+//! (`TilingSettings::edge_snap`) and the key that drags from inside a
+//! window.
 
 use olo_kit::{
     Bounds, Child, ContentMask, Element, InteractiveElement as _, IntoElement as _, Painter, ParentElement as _, Pixels, SharedString, Styled as _, canvas, div,
@@ -209,17 +212,20 @@ fn placement(ui: &mut Ui) {
     let items = ui.collect(|ui| {
         ui.check_wrapped("Show the placement guide when dragging a tab", ui.s.tiling.snap, |s, on| s.tiling.snap = on);
         ui.note("Press a letter to place or swap. Escape puts the window back.");
+        ui.check_wrapped("Snap at screen edges", ui.s.tiling.edge_snap(), |s, on| s.tiling.edge_snap = Some(on));
+        ui.note("Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.");
         let choices: Vec<(olo_protocol::DragKey, &str)> = olo_protocol::DragKey::ALL.iter().map(|&d| (d, d.name())).collect();
         ui.choose("drag-windows", &choices, &ui.s.keyboard.drag_key(), |f| f.label("Drag inside windows:").width(page_width(window_width() as f32)), |s, v| s.keyboard.drag_windows = Some(v));
         ui.note("With the key held, left drag moves and right drag resizes.");
     });
-    let changed = ui.s.tiling.snap != d.snap || ui.s.keyboard.drag_key() != olo_protocol::KeyboardSettings::default().drag_key();
+    let changed = ui.s.tiling.snap != d.snap || ui.s.tiling.edge_snap() != d.edge_snap() || ui.s.keyboard.drag_key() != olo_protocol::KeyboardSettings::default().drag_key();
     heading(
         ui,
         "Dragging",
         items,
         changed.then_some(|s| {
             s.tiling.snap = olo_protocol::TilingSettings::default().snap;
+            s.tiling.edge_snap = Some(olo_protocol::TilingSettings::default().edge_snap());
             s.keyboard.drag_windows = Some(olo_protocol::KeyboardSettings::default().drag_key());
         }),
     );

@@ -900,6 +900,7 @@ impl Panel {
                 settings.tiling.layout = from.tiling.layout;
                 settings.tiling.floating_apps = from.tiling.floating_apps.clone();
                 settings.tiling.new_window_place = Some(from.tiling.new_window_place());
+                settings.tiling.edge_snap = Some(from.tiling.edge_snap());
             }
             Panel::Touchpad => {
                 settings.touchpad = from.touchpad.clone();
@@ -1309,6 +1310,7 @@ mod tests {
         t.main_count = 3;
         t.smart_gaps = !t.smart_gaps;
         t.snap = !t.snap;
+        t.edge_snap = Some(!t.edge_snap());
         t.app_workspaces.push(olo_protocol::AppWorkspace { app_id: "olo.mail".into(), workspace: 2 });
         let mut now = opened.clone();
         let defaults = Settings::default();

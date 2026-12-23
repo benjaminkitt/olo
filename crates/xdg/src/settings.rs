@@ -407,6 +407,7 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "windows", tab: "Placement & Dragging", group: "", name: "Cascaded from the top left", role: "RadioButton" },
     Setting { panel: "windows", tab: "Placement & Dragging", group: "", name: "In the middle of the screen", role: "RadioButton" },
     Setting { panel: "windows", tab: "Placement & Dragging", group: "", name: "Show the placement guide when dragging a tab", role: "CheckBox" },
+    Setting { panel: "windows", tab: "Placement & Dragging", group: "", name: "Snap at screen edges", role: "CheckBox" },
     Setting { panel: "windows", tab: "Placement & Dragging", group: "", name: "Drag inside windows", role: "ComboBox" },
     Setting { panel: "windows", tab: "App Rules", group: "", name: "Find an app…", role: "TextInput" },
     Setting { panel: "windows", tab: "App Rules", group: "", name: "Add App…", role: "Button" },

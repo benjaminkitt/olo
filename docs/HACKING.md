@@ -15871,7 +15871,49 @@ Auto-Tiling mode, dragging a tile and letting go with no key pressed runs
 `auto_dropped` (the same path as when Preferences ▸ Windows ▸ Dragging a
 Window is switched off): dropping on the middle of another tile swaps them,
 dropping on an unlocked tile's edge puts it beside that tile, and dropping
-elsewhere returns it to its tile.
+elsewhere returns it to its tile. All of this holds unless the person
+turns on Snap at screen edges (below).
+
+**Snap at screen edges** (issue #231, whose opt-in design Ben approved
+as proposed). Preferences ▸ Windows ▸ Placement & Dragging has a box
+for it under the guide's, Off by default (`TilingSettings::edge_snap`,
+an `Option<bool>` that an older client which leaves it out keeps as it
+was: `keep_omitted_rex_settings`). With it on, a tab moved to an open
+edge of a display shows where the window goes, and letting go there puts
+it there as the key would:
+
+- The left and right edges give the halves (`A`, `D`), the top the
+  whole screen (`S`). The last 96 pt of each edge from a corner (at most
+  a quarter of that edge) give the corner's quarter (`Q E Z C`). The
+  bottom edge gives only its corners: its middle is left to Deskbar and
+  the windows above it. `W`, `X` and swaps stay on the keys.
+- The pointer has to be on the edge itself (`EDGE_REACH`, 1 pt); a
+  finger counts within 16 pt (`TOUCH_REACH`). Once a zone shows, it
+  stays until the pointer is 8 pt further in (`EDGE_LEAVE`), so a hand
+  that shakes at the edge doesn't make it flicker.
+- Where another display continues past an edge, that stretch is a way
+  across, not a zone (`Edges::of`, worked out when the move begins and
+  again when the pointer crosses onto another display).
+- A move that begins at an edge (a tab taken at the top of the screen)
+  shows nothing until the pointer has left every edge once, so taking a
+  window out of a zoom doesn't put it straight back.
+- It applies only to the windows the guide places (`Self::placeable`),
+  and never to the guide a shortcut shows (`by_keys`).
+
+What the person sees is a tinted outline of the tile the window would
+take (`snap_frame`, the same frame the key gives, gaps and margins
+included: fill and border in the palette's `keyboard_navigation` colour,
+18% and 90%, the border 2 pt in whole device pixels), drawn under the
+dragged window and over the rest (`snap::outline`, placed by
+`render::space_elements` right after that window). The window doesn't
+glide or change size while the outline shows; it stays under the
+pointer. On the guide the zone's key is drawn pressed
+(`GuideLayout::lit`). Letting go with the outline showing goes through
+`snap_keep`, as a key does: in Auto-Tiling the edge locks the slot as
+the tiling keys do, and a tile dropped anywhere else behaves as above.
+Escape puts everything back, the outline too. With the guide switched
+off, the outline still shows. Hot corners stay quiet for the whole move
+(`entering_hot_corner` refuses while the pointer is grabbed).
 
 **The guide** (`snap::guide_layout`, a pure function of the display's tiling
 area, eligible other windows, auto-tiling state, locked slot, and scale,
@@ -16137,7 +16179,12 @@ and cached (`DRAWN`): pointer motion on one display makes zero new
 pictures, and `snap::elements` checks an atomic `ACTIVE` flag so idle
 frames do zero locking and place zero elements (`SnapInfo::pictures_made`
 and `SnapInfo::elements_placed` report both counts). Scale or theme changes
-during a drag rebuild the guide in `snap_tick`.
+during a drag rebuild the guide in `snap_tick`. The edge outline is five
+solid-colour rectangles (`SolidColorRenderElement`), not a picture: it
+changes only when the zone does, which moves its commit counter, so a
+pointer moving along one zone repaints nothing of it. A key drawn pressed
+is part of the guide's cache key, so each lit key is one picture, made
+the first time and kept.
 
 A key cap's letter (keyboard hints' and Twitcher's caps too) that hangs
 below the line, Q's tail and J's hook, is raised until a point of the
@@ -16149,8 +16196,13 @@ is where its capitals' height centres it (tested at every scale).
 (or the one the shortcut showed the guide for, with `keyboard: true`),
 the display, `guide` (the guide panel's global logical rectangle),
 `pictures_made`, `elements_placed`, and `pads` (each key listed on the
-guide with its `letter`, `place`, `lock`, `inside: false`, and global
-logical `(x, y, width, height)` of its cap or row inside `guide`).
+guide with its `letter`, `place`, `lock`, `inside`, and global logical
+`(x, y, width, height)` of its cap or row inside `guide`). With Snap at
+screen edges on and the pointer at an edge, `zone` names the place
+(`Left`, `TopRight`, `Whole`…), `outline` is the frame the window would
+take (global logical), and the pad of that place has `inside: true`;
+with the guide switched off, the answer has only the window, the
+display, `zone` and `outline`.
 Dragging uses `synthetic` pointer events and placing uses a key press.
 Without a drag, `run_shortcut` with `show-places` toggles the guide for
 a key press to answer (check `{"type":"snap"}` for `keyboard: true` and
@@ -16217,7 +16269,11 @@ then.
 pointer moves through every former hotspot, every guide key (`Q W E A S
 D Z X C`, swap `J`, `U` Unlock, `Escape`) in floating and Auto-Tiling
 modes, the setting switched off, idle and motion counts, and shortcut
-glides. `places_input_tests.rs` presses the shortcut's keys on an
+glides. Its `edges` module turns Snap at screen edges on and checks each
+zone and its outline, that the outline holds a few points in and goes
+further in, that one zone's motion makes no picture, a drop at an edge,
+a finger near one, Escape at one, a move begun at the top, a shared edge
+between two displays, and a slot locked in Auto-Tiling. `places_input_tests.rs` presses the shortcut's keys on an
 in-process server and checks that putting the guide away moves nothing
 and that the keys the guide takes reach no window. It also asks for the
 guide over the server's socket and presses `Q` to lock the top-left slot

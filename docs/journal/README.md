@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-23
 
+### Snap at screen edges in Preferences
+
+*21:21* — Preferences ▸ Windows ▸ Placement & Dragging has a new box under the guide's, off by default, with a note on what each edge does.
+
+![Snap at screen edges in Preferences](2026-12-23/212132-snap-at-screen-edges-in-preferences.png)
+
+### Snap at screen edges
+
+*21:21* — With Snap at screen edges on, a tab dragged to the left edge shows a tinted outline of the left half, gaps and margins included, under the window being moved. The guide draws A pressed. The window stays under the pointer at its own size until it is let go.
+
+![Snap at screen edges](2026-12-23/212116-snap-at-screen-edges.png)
+
 ### Remote Desktop: before sign-in that couldn't start
 
 *08:22* — Remote Desktop's panel while its service for before sign-in can't start. The box stays ticked, with “Connections before sign-in could not be allowed.” under it, until the service answers again or the box is unticked. Under “Play sound on the other device”, the note now says the connected device didn’t ask for sound, at the size of the panel's other notes.
