@@ -263,7 +263,8 @@ impl Rig {
             unit_state: Box::new(move || *unit_run.lock().unwrap()),
             lock_wrong: dir.join("run/wrong"),
             seen: dir.join("kept/seen"),
-            upgrade_waits: dir.join("run/olo-upgrade-waits/1"),
+            // (Each copy its own, as each has a pid of its own.)
+            upgrade_waits: dir.join(format!("run/olo-upgrade-waits/{mode:?}")),
             at_desktop: Box::new(move || at_desktop.load(SeqCst)),
             notice: Box::new(move |t| {
                 told.lock().unwrap().push(t);
@@ -687,6 +688,19 @@ async fn connect_in_steps(
         single_sequence_step(&mut framed, &mut connector, &mut buf).await.map_err(|e| format!("sign-in: {e}"))?;
     }
     Ok(framed)
+}
+
+/// The device presses A, as a device's keys come (fast-path input).
+async fn press_a(stream: &mut tokio_rustls::client::TlsStream<TcpStream>) {
+    use ironrdp_pdu::input::fast_path::{FastPathInput, FastPathInputEvent, KeyboardFlags};
+    let pdu = ironrdp_core::encode_vec(&FastPathInput::single(FastPathInputEvent::KeyboardEvent(KeyboardFlags::empty(), 0x1e))).unwrap();
+    stream.write_all(&pdu).await.unwrap();
+    stream.flush().await.unwrap();
+}
+
+/// Whether app_server was given the A that [`press_a`] presses.
+fn pressed_a(s: &Seen) -> bool {
+    s.asks.iter().any(|a| matches!(a, Ask::Input { events } if events.contains(&rd::Input::Key { key: 30, pressed: true })))
 }
 
 /// Read until the service closes the connection.
@@ -1416,31 +1430,81 @@ fn an_upgrade_waits_for_a_device_that_passed_the_password() {
     });
 }
 
-/// An upgrade while a device is connected to the session's copy
-/// (olo-session's SIGURG): the device stays, and olo-session is told the
-/// upgrade waits for it (`olo-upgrade-waits/PID`), so it doesn't stop the
-/// copy 90 s later. Once the device has gone, the copy removes the marker
+/// An upgrade while a device is connected, to either copy (olo-session's
+/// SIGURG, or the unit's own file): the device stays, and its keys still
+/// reach the desktop. Each copy tells olo-session that the upgrade waits
+/// for the device (`olo-upgrade-waits/PID`), so olo-session doesn't stop
+/// it 90 s later. That includes the unit, which olo-session finds when
+/// the unit was started from the desktop. A marker that can't be written
+/// is tried again when the service is next woken (olo-session asks again
+/// after 20 s). Once the device has gone, the service removes the marker
 /// and starts again as the new program.
 #[test]
-fn an_upgrade_waits_for_the_device_connected_to_the_session() {
+fn an_upgrade_waits_for_the_device_connected() {
     run(async || {
+        // The session's copy, whose first marker can't be written.
         let mut rig = Rig::start_holding(32, &on(&[Network::Ethernet])).await;
         rig.state("listening", |s| s.status == Status::Listening).await;
-        let stream = connect_with(rig.at(rig.ethernet), SignIn::Right, async || {}).await.expect("the password");
+        let mut stream = connect_with(rig.at(rig.ethernet), SignIn::Right, async || {}).await.expect("the password");
         rig.state("a device", |s| s.connected.is_some()).await;
+        let markers = rig.dir.path().join("run/olo-upgrade-waits");
+        let marker = markers.join("Session");
+        std::fs::write(&markers, "a file where the folder goes").unwrap();
 
         rig.wake.send(Wake::Upgrade).unwrap();
         // (Answered after the upgrade: it has been heard.)
         let state = rig.after(Wake::Network).await;
         assert!(state.connected.is_some(), "the device was let go for the upgrade");
-        let marker = rig.dir.path().join("run/olo-upgrade-waits/1");
-        assert!(marker.exists(), "olo-session wasn't told that the upgrade waits for the device");
+        assert!(!marker.exists(), "a marker was written where its folder can't be");
+        std::fs::remove_file(&markers).unwrap();
+        rig.wake.send(Wake::Upgrade).unwrap();
+        rig.after(Wake::Network).await;
+        assert!(marker.exists(), "the marker wasn't tried again");
+        press_a(&mut stream).await;
+        rig.seen("the device's key after the upgrade", pressed_a).await;
 
         rig.wake.send(Wake::Disconnect).unwrap();
         until_closed(stream).await;
         let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the copy to start again as the new program");
         assert_eq!(exit.unwrap(), Exit::Upgrade);
         assert!(!marker.exists(), "the marker outlived the old version");
+
+        // The unit, its device at the login screen.
+        let mut unit = Rig::start_as(33, &before(&[Network::Ethernet]), Mode::Unit).await;
+        let mut login = Login::start(&unit.dir.path().join("login.sock"), Answer::HeldAtLoginScreen);
+        unit.state("listening", |s| s.status == Status::Listening).await;
+        let mut stream = connect_with(unit.at(unit.ethernet), SignIn::Right, async || {}).await.expect("the password");
+        login.seen("the login screen asked for REMOTE-1", |s| !s.asks.is_empty()).await;
+        unit.state("a device", |s| s.connected.is_some()).await;
+
+        unit.wake.send(Wake::Upgrade).unwrap();
+        let state = unit.after(Wake::Network).await;
+        assert!(state.connected.is_some(), "the unit let the device go for the upgrade");
+        let marker = unit.dir.path().join("run/olo-upgrade-waits/Unit");
+        assert!(marker.exists(), "the unit didn't tell olo-session that the upgrade waits for the device");
+        press_a(&mut stream).await;
+        login.seen("the device's key after the upgrade", pressed_a).await;
+
+        unit.wake.send(Wake::Disconnect).unwrap();
+        until_closed(stream).await;
+        let exit = tokio::time::timeout(HANG_GUARD, unit.ended.take().unwrap()).await.expect("hit the hang guard waiting for the unit to start again as the new program");
+        assert_eq!(exit.unwrap(), Exit::Upgrade);
+        assert!(!marker.exists(), "the marker outlived the unit's old version");
+    });
+}
+
+/// An upgrade and a stop heard together while nothing is connected
+/// (olo-session's SIGURG, then its SIGTERM): the service stops, and
+/// doesn't carry on as the new version after olo-session has let it go.
+#[test]
+fn a_stop_heard_with_an_upgrade_stops() {
+    run(async || {
+        let mut rig = Rig::start(34, &on(&[Network::Ethernet])).await;
+        rig.state("listening", |s| s.status == Status::Listening).await;
+        rig.wake.send(Wake::Upgrade).unwrap();
+        rig.wake.send(Wake::Stop).unwrap();
+        let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the service to end");
+        assert_eq!(exit.unwrap(), Exit::Stopped);
     });
 }
 

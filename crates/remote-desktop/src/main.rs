@@ -46,7 +46,10 @@ const USAGE: &str = "usage: olo-remote-desktop [--before-sign-in | --status [--j
 
 fn main() -> ExitCode {
     olo_crash::install();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // (`args()` panics on any argument that isn't UTF-8, and that includes
+    // the program's own path when its install folder's name isn't UTF-8.
+    // An option that isn't UTF-8 matches none here and gets the usage.)
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let done = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => return run(Mode::Session),
         ["--before-sign-in"] => return run(Mode::Unit),
@@ -223,8 +226,12 @@ fn run(mode: Mode) -> ExitCode {
         eprintln!("olo-remote-desktop: sound couldn't be put back: {e}");
     }
     follow_language();
+    // (The program's file, which an upgrade replaces and the new version
+    // starts from.)
+    let program = program_file();
+    let followed = program.as_ref().ok().cloned();
     let (wake_tx, wake) = mpsc::unbounded_channel();
-    watch(&wake_tx, mode);
+    watch(&wake_tx, mode, followed.as_deref());
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(r) => r,
         Err(e) => {
@@ -234,7 +241,7 @@ fn run(mode: Mode) -> ExitCode {
     };
     let local = tokio::task::LocalSet::new();
     let exit = local.block_on(&runtime, async move {
-        signals(wake_tx);
+        signals(wake_tx, followed);
         service::Service::run(service::World::real(mode), wake).await
     });
     // (Their handlers gone, the connections' sound threads put the sound
@@ -246,9 +253,8 @@ fn run(mode: Mode) -> ExitCode {
         // The program's new file, in this process: systemd (the unit) or
         // olo-session (the session's copy) still follows it, and nothing
         // runs after it stops (`ExecStopPost`).
-        use std::os::unix::process::CommandExt as _;
-        let exe = match std::env::current_exe() {
-            Ok(exe) => PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)")),
+        let exe = match program {
+            Ok(exe) => exe,
             Err(e) => {
                 eprintln!("olo-remote-desktop: the new program can't be found: {e}");
                 return ExitCode::FAILURE;
@@ -259,7 +265,11 @@ fn run(mode: Mode) -> ExitCode {
         if mode == Mode::Unit {
             new.arg("--before-sign-in");
         }
-        let e = new.exec();
+        // (`exec_self` keeps SIGPIPE ignored. `Command::exec` sets it back
+        // to its default for the whole process before it tries, so a
+        // write to a closed pipe on a thread still running, such as the
+        // one following NetworkManager, would end the service.)
+        let e = olo_xdg::exec_self(&new);
         // (systemd or olo-session starts it again, as the new file.)
         eprintln!("olo-remote-desktop: {} can't be started: {e}", exe.display());
         return ExitCode::FAILURE;
@@ -319,7 +329,7 @@ fn follow_language() {
 /// addresses and links (the kernel) and the Wi-Fi networks joined
 /// (NetworkManager). Files the kernel's queue overflowed for are all
 /// reported, so nothing is missed.
-fn watch(wake: &mpsc::UnboundedSender<Wake>, mode: Mode) {
+fn watch(wake: &mpsc::UnboundedSender<Wake>, mode: Mode, program: Option<&Path>) {
     use olo_protocol::remote_desktop as rd;
     let settings = Settings::path();
     let keyring = olo_xdg::runtime_dir().join("olo-secrets.json");
@@ -332,9 +342,9 @@ fn watch(wake: &mpsc::UnboundedSender<Wake>, mode: Mode) {
         Mode::Unit => rd::nla_path(),
     };
     if mode == Mode::Unit
-        && let Ok(exe) = std::env::current_exe()
+        && let Some(program) = program
     {
-        watch_program(PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)")), wake.clone());
+        watch_program(program.to_owned(), wake.clone());
     }
     let paths = vec![settings.clone(), keyring.clone(), state.clone(), lock_wrong.clone(), seen.clone(), enrolled.clone(), language.clone(), password.clone()];
     let tx = wake.clone();
@@ -429,6 +439,17 @@ fn watch_program(exe: PathBuf, wake: mpsc::UnboundedSender<Wake>) {
     }
 }
 
+/// This program's file as installed: `/proc/self/exe`, less the
+/// " (deleted)" the kernel adds to it once an upgrade has replaced the
+/// file (taken off once). Kept as bytes, so an install folder whose name
+/// isn't UTF-8 stays as it is.
+fn program_file() -> std::io::Result<PathBuf> {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let exe = std::env::current_exe()?;
+    let path = exe.as_os_str().as_bytes();
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(path.strip_suffix(b" (deleted)").unwrap_or(path).to_vec())))
+}
+
 /// Whether the program's file at `path` is another than the one running
 /// (an upgrade renamed a new one into place).
 fn replaced(path: &Path) -> bool {
@@ -438,19 +459,28 @@ fn replaced(path: &Path) -> bool {
 }
 
 /// SIGTERM and SIGINT: stop. SIGUSR1: `--disconnect`. SIGURG: olo-session
-/// says the program's file was replaced (an upgrade).
-fn signals(wake: mpsc::UnboundedSender<Wake>) {
+/// says that `program`, this program's file, was replaced (an upgrade).
+/// SIGURG counts only while the file is another than the one running: one
+/// that reaches the unit just after it became the new version by itself
+/// doesn't start it again. (Where the file couldn't be found, every SIGURG
+/// counts.)
+fn signals(wake: mpsc::UnboundedSender<Wake>, program: Option<PathBuf>) {
     use tokio::signal::unix::{SignalKind, signal};
     for (kind, what) in [(SignalKind::terminate(), 0), (SignalKind::interrupt(), 0), (SignalKind::user_defined1(), 1), (SignalKind::from_raw(libc::SIGURG), 2)] {
         let Ok(mut s) = signal(kind) else { continue };
-        let tx = wake.clone();
+        let (tx, program) = (wake.clone(), program.clone());
         tokio::task::spawn_local(async move {
             while s.recv().await.is_some() {
-                let _ = tx.send(match what {
+                let w = match what {
                     1 => Wake::Disconnect,
+                    2 if program.as_deref().is_some_and(|p| !replaced(p)) => {
+                        eprintln!("olo-remote-desktop: asked to upgrade, but this is the new version already");
+                        continue;
+                    }
                     2 => Wake::Upgrade,
                     _ => Wake::Stop,
-                });
+                };
+                let _ = tx.send(w);
             }
         });
     }
