@@ -3,8 +3,10 @@
 runs this computer's own kernel: nothing of the running system is
 touched, and no root is needed (tools/dev/kvm-guest).
 
-  tools/dev/bbr3-check [--quick] [--on RELEASE --root DIR]
+  tools/dev/bbr3-check [--quick | --allocations-only] [--on RELEASE --root DIR]
                                             the self-check; exit status 1 if it fails
+  tools/dev/bbr3-check --armada-vm NAME [--quick | --allocations-only]
+                                            the self-check in a Fedora guest armada-vm has up
   tools/dev/bbr3-check --timing             what the module's own work costs
   tools/dev/bbr3-check --compare [--reference BZIMAGE] [--against cubic,bbr] [--reps N]
 
@@ -28,7 +30,18 @@ application holding back, bursts with gaps, small writes, a blackout (a
 timeout), the rate changing, tail losses, reordering; then the accepting
 side's flows, loopback, 1,200 short connections with every socket's
 figures being read meanwhile (`ss`), and connections that begin with no
-memory for their state.
+memory for their state. Before the links it opens and closes 400
+outgoing connections over loopback, which must allocate 400 states and
+free 400; at the end every state allocated in the whole run must have
+been freed. --allocations-only runs the 400 connections and no links.
+
+--armada-vm NAME runs the self-check in a guest that tools/dev/armada-vm
+already has up, on the kernel that guest runs. OLO_ARMADA_VM_ROOT must be
+set to the folder that guest is in, so that another agent's guest is
+never used by mistake. The guest needs kernel-devel for its kernel, make,
+gcc, dwarves (the version the kernel was built with), iproute, iproute-tc
+and kmod. The module is built and loaded in the guest, and tcp-flow is
+copied there.
 
 --timing: the same build with its checks off and its own work timed by
 the processor's cycle counter, per ACK, per burst sent, per loss.
@@ -52,13 +65,14 @@ kernel/README.md, "A new kernel".
 
 Needs: this kernel's headers, make and the compiler (as the module's
 service does), qemu-system-x86_64 with /dev/kvm, and tcp-flow
-(`cargo build --release -p olo-net --example tcp-flow`).
+(`jato build --release -p olo-net --example tcp-flow`).
 """
 
 import glob
 import json
 import os
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -67,8 +81,10 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SOURCE = os.path.join(ROOT, "kernel/bbr3")
+SOURCES = [os.path.join(SOURCE, n) for n in ("tcp_bbr3.c", "bbr3_olo.h", "bbr3_selfcheck.h", "Kbuild")]
 FLOW = os.path.join(ROOT, "target/release/examples/tcp-flow")
 GUEST = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/kvm-guest")]
+ARMADA_VM = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/armada-vm")]
 MODULES = ["veth", "sch_netem", "sch_tbf", "sch_fq", "tcp_bbr"]
 # Another kernel to check on (--on, --root): its release, and the tree
 # its packages were unpacked into.
@@ -76,6 +92,9 @@ ON = None
 
 LIB = r"""
 CHECK=/sys/module/tcp_bbr3/parameters/selfcheck
+# (Where the check begins in the kernel's log: a guest that was up already has its boot's
+# there, and an earlier check's.)
+echo "bbr3-check begins" > /dev/kmsg
 # net_up RATE_MBIT RTT_MS QUEUE_PACKETS LOSS_PERCENT SENDER_QDISC
 net_up() {
   local rate=$1 rtt=$2 queue=$3 loss=$4 qdisc=$5
@@ -158,6 +177,63 @@ CHECKED_TOO = [
 ]
 QUICK = {"plain", "shallow queue", "loss 3%", "fast", "beside cubic", "blackout"}
 
+ALLOCATION_CONNECTIONS = 400
+
+ALLOCATION_BALANCE = r"""
+# allocation_balance NAME EXPECTED: the states allocated, released and freed
+# since the module was loaded, once all are freed or 10 s have passed (a
+# state is freed after its connection, by RCU). EXPECTED 0: however many
+# were allocated.
+allocation_balance() {
+  local name=$1 expected=$2 allocated queued freed goal
+  for ((i = 0; i < 200; i++)); do
+    read -r allocated queued freed <<< "$(awk '/^alloc_ok / { print $2, $4, $6 }' "$CHECK")"
+    if ! [[ $allocated =~ ^[0-9]+$ && $queued =~ ^[0-9]+$ && $freed =~ ^[0-9]+$ ]]; then
+      echo "allocation balance: the module gave no counts" >&2
+      return 1
+    fi
+    goal=$expected
+    [ "$goal" = 0 ] && goal=$allocated
+    if [ "$queued" -ge "$goal" ] && [ "$freed" -eq "$queued" ]; then break; fi
+    sleep 0.05
+  done
+  echo "A|$name|$expected|$allocated|$queued|$freed"
+}
+"""
+
+ALLOCATIONS = r"""
+# allocation_probe COUNT: outgoing connections over loopback, one after another.
+allocation_probe() (
+  set -e
+  local count=$1 sink="" answer
+  ip netns add bbralloc
+  trap 'if [ -n "$sink" ]; then kill "$sink" 2>/dev/null || :; wait "$sink" 2>/dev/null || :; fi; ip netns del bbralloc 2>/dev/null || :' EXIT
+  ip -n bbralloc link set lo up
+  # Only the outgoing sockets use BBRv3; their peers keep CUBIC.
+  ip netns exec bbralloc sysctl -qw net.ipv4.tcp_congestion_control=cubic
+  ip netns exec bbralloc /bin/tcp-flow sink 127.0.0.1:5003 &
+  sink=$!
+  for ((i = 0; i < 200; i++)); do
+    [ -z "$(ip netns exec bbralloc ss -Hltn 'sport = :5003')" ] || break
+    sleep 0.05
+  done
+  for ((i = 0; i < count; i++)); do
+    answer=$(ip netns exec bbralloc /bin/tcp-flow send 127.0.0.1:5003 --cc bbr3 --secs 0 2>&1) || :
+    case "$answer" in
+      *'"error":'*) echo "allocation probe: $answer" >&2; exit 1 ;;
+      *'"cc":"bbr3"'*) ;;
+      *) echo "allocation probe: $answer" >&2; exit 1 ;;
+    esac
+  done
+  kill "$sink"; wait "$sink" 2>/dev/null || :
+  sink=""
+  ip netns del bbralloc
+  trap - EXIT
+  allocation_balance outgoing "$count"
+)
+# (Not `allocation_probe || exit 1`: bash would then ignore its set -e.)
+""" + f"allocation_probe {ALLOCATION_CONNECTIONS}\n[ $? = 0 ] || exit 1\n"
+
 SPECIAL = r"""
 NETEM="delay 4ms reorder 20%" run reordering 50 40 400 0 none - --cc bbr3 --secs 8
 NETEM=""
@@ -196,7 +272,7 @@ echo 0 > /sys/module/tcp_bbr3/parameters/fail_alloc
 """
 
 END = r"""
-dmesg | grep -E "WARNING:|BUG:|Oops|Call Trace|general protection|tcp_bbr3:" | grep -v "loading out-of-tree\|module verification" | sed 's/^/K|/'
+dmesg | awk '/bbr3-check begins/ { n = 0; next } { said[n++] = $0 } END { for (i = 0; i < n; i++) print said[i] }' | grep -E "WARNING:|BUG:|Oops|Call Trace|general protection|tcp_bbr3:" | grep -v "loading out-of-tree\|module verification" | sed 's/^/K|/'
 sleep 1
 if [ -e /sys/module/tcp_bbr3 ]; then rmmod tcp_bbr3 && echo "R|unloaded" || echo "R|still in use"; fi
 exit 0
@@ -212,15 +288,19 @@ def build(selfcheck):
     if not os.path.isfile(os.path.join(headers, "Makefile")):
         sys.exit(f"bbr3-check: this kernel's headers aren't installed (the kernel-devel package for {release})")
     work = tempfile.mkdtemp(prefix="olo-bbr3-check-", dir="/var/tmp")
-    for name in ("tcp_bbr3.c", "bbr3_olo.h", "bbr3_selfcheck.h", "Kbuild"):
-        shutil.copy(os.path.join(SOURCE, name), work)
+    for source in SOURCES:
+        shutil.copy(source, work)
     made = subprocess.run(["make", "-C", headers, f"M={work}", "modules"] + (["BBR3_SELFCHECK=y"] if selfcheck else []), capture_output=True, text=True)
     ko = os.path.join(work, "tcp_bbr3.ko")
     if made.returncode != 0 or not os.path.isfile(ko):
         shutil.rmtree(work, ignore_errors=True)
         sys.exit("bbr3-check: the module didn't build:\n" + made.stderr[-3000:])
-    warnings = [l for l in made.stderr.splitlines() if "warning:" in l and "BTF" not in l]
-    return work, ko, warnings
+    return work, ko, warned(made.stderr)
+
+
+def warned(said):
+    """What a build warned of (its BTF aside, which nothing here reads)."""
+    return [l for l in said.splitlines() if "warning:" in l and "BTF" not in l]
 
 
 def guest(script, ko=None, kernel=None, timeout=1800):
@@ -245,13 +325,41 @@ def guest(script, ko=None, kernel=None, timeout=1800):
         os.unlink(f.name)
 
 
+def armada_guest(script, name, timeout=1800):
+    """`script` run in the armada-vm guest `name`, with the self-checking module built
+    there: its output, its exit status, what it said beside, and what the build warned of."""
+    if not os.environ.get("OLO_ARMADA_VM_ROOT"):
+        sys.exit("bbr3-check: --armada-vm needs OLO_ARMADA_VM_ROOT set to the folder the guest is in")
+    ssh = ARMADA_VM + ["ssh", name]
+    made_dir = subprocess.run(ssh + ["mktemp -d /home/sam/bbr3-check.XXXXXX"], capture_output=True, text=True)
+    folder = made_dir.stdout.strip()
+    if not re.fullmatch(r"/home/sam/bbr3-check\.[A-Za-z0-9]+", folder):
+        sys.exit(f"bbr3-check: the guest made no folder to work in: {folder or made_dir.stderr.strip()}")
+    cd = "cd " + shlex.quote(folder) + " && "
+    try:
+        with tempfile.TemporaryDirectory(prefix="bbr3-check-") as local:
+            path = os.path.join(local, "check.sh")
+            with open(path, "w") as f:
+                f.write(script.replace("/ko/tcp_bbr3.ko", "./tcp_bbr3.ko").replace("/bin/tcp-flow", "./tcp-flow"))
+            subprocess.run(ARMADA_VM + ["copy", name] + SOURCES + [FLOW, path, folder + "/"], check=True)
+        made = subprocess.run(ssh + [cd + 'make -C "/lib/modules/$(uname -r)/build" M="$PWD" modules BBR3_SELFCHECK=y'], capture_output=True, text=True)
+        if made.returncode:
+            sys.exit("bbr3-check: the module didn't build in the guest:\n" + made.stderr[-4000:])
+        prepare = 'for m in ' + " ".join(MODULES) + '; do modprobe "$m" || exit 1; done; '
+        ran = subprocess.run(ssh + [cd + "sudo -n timeout " + str(timeout) + " bash -c " + shlex.quote(prepare + "bash ./check.sh")],
+                             capture_output=True, text=True, timeout=timeout + 60)
+        return ran.stdout, ran.returncode, ran.stderr, warned(made.stderr)
+    finally:
+        subprocess.run(ssh + ["rm -rf -- " + shlex.quote(folder)], check=False, capture_output=True, timeout=30)
+
+
 def links(which, cc):
     return "".join(f'run "{name}" {rate} {rtt} {queue} {loss} {qdisc} "{events}" {flow.format(cc=cc)}\n' for name, rate, rtt, queue, loss, qdisc, events, flow in which)
 
 
 def parse(out):
     """The guest's output as runs: {name, net, flows, extra, dropped, tlp, check, time}, and what else it said."""
-    runs, cur, kernel, module = [], None, [], None
+    runs, cur, kernel, module, allocations = [], None, [], None, {}
     for line in out.splitlines():
         kind, _, rest = line.partition("|")
         if kind == "S":
@@ -274,11 +382,15 @@ def parse(out):
             m = re.match(r"time (\w+): (\d+) calls, (\d+) ns each", rest)
             if m:
                 cur["time"][m[1]] = (int(m[2]), int(m[3]))
+        elif kind == "A":
+            m = re.fullmatch(r"(outgoing|all)\|(\d+)\|(\d+)\|(\d+)\|(\d+)", rest)
+            if m:
+                allocations[m[1]] = tuple(map(int, m.groups()[1:]))
         elif kind == "K":
             kernel.append(rest)
         elif kind == "R":
             module = rest
-    return runs, kernel, module
+    return runs, kernel, module, allocations
 
 
 def flow_line(f):
@@ -288,15 +400,20 @@ def flow_line(f):
     return f"   {f['cc']:6} {f['mbps']:8.2f} Mbit/s  retransmitted {f['retrans_pct']:5.2f}% ({f['total_retrans']})  timeouts {f['total_rto']}  round trip mean {f['rtt_ms_mean']:.1f}, 95th percentile {f['rtt_ms_p95']:.1f}, least {f['min_rtt_ms']:.1f} ms" + (f"  model {b['bw_mbps']:.1f} Mbit/s, {b['phase']}" if b else "")
 
 
-def selfcheck(quick):
-    work, ko, warnings = build(True)
-    try:
-        which = [l for l in LINKS + CHECKED_TOO if not quick or l[0] in QUICK]
-        script = LIB + "insmod /ko/tcp_bbr3.ko || exit 1\n" + links(which, "bbr3") + ("" if quick else SPECIAL) + END
-        out, status, console = guest(script, ko)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    runs, kernel, module = parse(out)
+def selfcheck(quick, allocations_only=False, vm=None):
+    which = [] if allocations_only else [l for l in LINKS + CHECKED_TOO if not quick or l[0] in QUICK]
+    script = (LIB + ALLOCATION_BALANCE + "insmod /ko/tcp_bbr3.ko || exit 1\n" + ALLOCATIONS
+              + links(which, "bbr3") + ("" if quick or allocations_only else SPECIAL)
+              + "allocation_balance all 0 || exit 1\n" + END)
+    if vm:
+        out, status, console, warnings = armada_guest(script, vm)
+    else:
+        work, ko, warnings = build(True)
+        try:
+            out, status, console = guest(script, ko)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    runs, kernel, module, allocations = parse(out)
     wrong = [f"the build warned: {w}" for w in warnings]
     if status != 0:
         wrong.append(f"the guest ended {status}")
@@ -335,7 +452,17 @@ def selfcheck(quick):
         wrong.append(f"the kernel logged: {k}")
     if module != "unloaded":
         wrong.append(f"the module didn't unload at the end ({module})")
-    expected = len(which) + (0 if quick else 6)
+    for name in ("outgoing", "all"):
+        if name not in allocations:
+            wrong.append(f"{name}: no allocation balance reported")
+            continue
+        expected, alloc_ok, release_queued, release_freed = allocations[name]
+        print(f"{name}: alloc_ok {alloc_ok}, release_queued {release_queued}, release_freed {release_freed}, leaked {alloc_ok - release_queued}")
+        if alloc_ok != release_queued or release_queued != release_freed:
+            wrong.append(f"{name}: {alloc_ok - release_queued} states not released, {release_queued - release_freed} frees still pending")
+        if name == "outgoing" and (expected != ALLOCATION_CONNECTIONS or alloc_ok != expected or release_freed != expected):
+            wrong.append(f"outgoing: {expected} expected connections, {alloc_ok} allocated, {release_freed} freed")
+    expected = len(which) + (0 if quick or allocations_only else 6)
     if len(runs) != expected:
         wrong.append(f"{len(runs)} of {expected} links ran")
     told = [r for r in runs if r["name"] == "tail losses"]
@@ -427,8 +554,14 @@ def main():
         print(__doc__)
         return 0
     if not os.path.isfile(FLOW):
-        sys.exit("bbr3-check: build tcp-flow first (cargo build --release -p olo-net --example tcp-flow)")
+        sys.exit("bbr3-check: build tcp-flow first (jato build --release -p olo-net --example tcp-flow)")
     opt = lambda flag, default: args[args.index(flag) + 1] if flag in args else default
+    vm = opt("--armada-vm", None)
+    allocations_only = "--allocations-only" in args
+    if (vm or allocations_only) and ("--compare" in args or "--timing" in args):
+        sys.exit("bbr3-check: --armada-vm and --allocations-only are for the self-check")
+    if vm and "--on" in args:
+        sys.exit("bbr3-check: --armada-vm checks the kernel its guest runs: --on doesn't go with it")
     if "--on" in args:
         global ON
         ON = (opt("--on", ""), os.path.abspath(opt("--root", "/")))
@@ -442,7 +575,7 @@ def main():
         if reference and not os.path.isfile(reference):
             sys.exit(f"bbr3-check: no kernel at {reference}")
         return compare(reference, [c for c in opt("--against", "cubic,bbr").split(",") if c], int(opt("--reps", 3)))
-    return selfcheck("--quick" in args)
+    return selfcheck("--quick" in args, allocations_only, vm)
 
 
 if __name__ == "__main__":

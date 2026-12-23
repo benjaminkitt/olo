@@ -17688,7 +17688,9 @@ It is shown, not assumed, in a KVM guest (below), by
 **`tools/dev/bbr3-check`**: a build that also takes the true figures
 where the patched kernel records them, and compares every one looked up
 (1.3 million over 25 links: all the same; every loss told; tail-probe
-recoveries the kernel's own count); `--compare` beside Google's real
+recoveries the kernel's own count), and counts the states allocated and
+freed, which must be equal (`--allocations-only` is that part alone, on
+400 outgoing connections); `--compare` beside Google's real
 BBRv3 in a kernel built for the guest with its patches (15 links three
 times each: the same within the runs' spread), and beside this kernel's
 CUBIC and BBRv1; `--timing` for what it costs (333 ns an ACK at
@@ -17697,7 +17699,9 @@ CUBIC and BBRv1; `--timing` for what it costs (333 ns an ACK at
 change to the module, and on each new kernel series before the module
 is trusted with it (the README's "A new kernel" lists what it leans on;
 the build itself stops if the two probed functions are declared
-otherwise).
+otherwise). `--armada-vm NAME` runs the self-check in a Fedora guest that
+`tools/dev/armada-vm` has up, with that guest's own kernel, headers and
+compiler.
 
 **`olo-kmod`** (crates/kmod) is what Olo's kernel modules' services
 share: a module's source carried in its service's program, built for

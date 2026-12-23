@@ -767,9 +767,13 @@ old time between showing the submitted text and reading the stored copy.
   `__tcp_transmit_skb` are there. A FIN takes a sequence number and no
   packet when it rides on data. A packet's timestamp is set even when
   its sending then fails. `tcp_bbr_info` can't grow from a module (the
-  kernel copies a fixed union). The reference kernel with Google's
-  patches is five minutes to build (kernel/bbr3/README.md); its source
-  and build were in /var/tmp/claude-bbr/ref, which is scratch.
+  kernel copies a fixed union). `cong_control` runs once before `init` on
+  every outgoing connection, for the ACK of its SYN, and `release` is
+  called only where `icsk_ca_initialized` is set: anything allocated
+  before `init` leaks (256 bytes a connection until 2026-12-23). The
+  reference kernel with Google's patches is five minutes to build
+  (kernel/bbr3/README.md); its source and build were in
+  /var/tmp/claude-bbr/ref, which is scratch.
 - **What a test session's app was sent and what it holds.**
   `tsession run NAME WAYLAND_DEBUG=1 olo-APP` writes every Wayland
   message the app gets to `/var/tmp/olo-dev/NAME/olo-APP.log`
