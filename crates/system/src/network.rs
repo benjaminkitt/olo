@@ -898,10 +898,34 @@ pub fn reapply(device: &str) -> Result<()> {
     bus::call::<_, ()>(conn()?, DEST, device, DEVICE, "Reapply", &(HashMap::<String, HashMap<String, Value>>::new(), 0u64, 0u32))
 }
 
-/// [`reapply`] for every link connected.
+/// NM_ACTIVATION_STATE_FLAG_EXTERNAL: a link another program set up,
+/// which NetworkManager only shows ("connected (externally)").
+const EXTERNAL: u32 = 0x80;
+
+/// [`reapply`] for every link connected that NetworkManager set up. A
+/// link another program set up (a VPN's tunnel, such as Tailscale's, or
+/// loopback) is left alone. Olo's settings don't reach it, and a Reapply
+/// makes NetworkManager set the link's addresses again. When the link's
+/// only IPv4 address is taken off and put back, the kernel drops every
+/// IPv4 route through the link, in every table, with no route message
+/// for any of them. Tailscale lost its routes that way when the Network
+/// settings were saved (2026-12-22).
 pub fn reapply_all() -> Result<()> {
+    let c = conn()?;
     for p in devices_paths()? {
-        if device(&p).is_ok_and(|d| d.connected()) {
+        if !device(&p).is_ok_and(|d| d.connected()) {
+            continue;
+        }
+        let Ok(active) = bus::property::<OwnedObjectPath>(c, DEST, p.as_str(), DEVICE, "ActiveConnection") else {
+            continue;
+        };
+        if active.as_str() == "/" {
+            continue;
+        }
+        let Ok(flags) = bus::property::<u32>(c, DEST, active.as_str(), ACTIVE, "StateFlags") else {
+            continue;
+        };
+        if flags & EXTERNAL == 0 {
             reapply(p.as_str())?;
         }
     }

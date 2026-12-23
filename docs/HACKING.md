@@ -11850,7 +11850,15 @@ lint at a time).
   each network's; search domains given without servers go onto each
   connection instead, since global DNS without servers would leave every
   link with none, and the file remembers them to take them off again),
-  then `Reload`s NetworkManager and `Reapply`s every link connected; it
+  then `Reload`s NetworkManager and `Reapply`s every link connected that
+  NetworkManager set up. A link another program set up, which
+  NetworkManager shows "connected (externally)" (its activation's
+  `StateFlags` has `EXTERNAL`: a VPN's tunnel, such as Tailscale's, or
+  loopback), is left alone: a Reapply has NetworkManager set its
+  addresses again, and when a link's only IPv4 address is taken off and
+  put back, the kernel drops every IPv4 route through it, in every
+  table, with no route message (Tailscale lost its routes, 2026-12-22;
+  `crates/system/tests/net_admin.rs`, live, checks it). It
   writes /etc/hosts in place (`olo_system::hosts`: the file keeps its
   inode, owner, mode and SELinux label; comments and untouched entries
   stay as written; an entry turned off is `#off …`; refused if the file
@@ -12291,7 +12299,9 @@ lint at a time).
   Ethernet adapter connected), `--wifi SSID` (an adapter joined to it),
   `--ap SSID:STRENGTH` (more in range), with addresses, routers and DNS,
   the default route where the lowest route metric is, profiles' `Update2`
-  and devices' `Reapply`, signalled as NetworkManager does; `nm-fake
+  and devices' `Reapply` (counted, in `state`), signalled as
+  NetworkManager does; `--external IFACE` is a tunnel another program
+  set up, its activation flagged external; `nm-fake
   --address A --tell "wired down"` (`wired up`, `wifi down`, `wifi up
   SSID`, `strength N`, `portal [URL]`, `portal off`, `state`) changes
   the world under a test (captive portals: see Deskbar's tray). Run
