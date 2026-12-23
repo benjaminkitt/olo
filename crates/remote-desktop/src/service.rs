@@ -121,9 +121,10 @@ pub enum Wake {
     WrongAtLockScreen,
     /// The person came back to the computer (`rd::seen_path` changed).
     Seen,
-    /// This program's file was replaced (an upgrade): the unit starts
-    /// again as the new one once no device is connected or at the
-    /// password.
+    /// This program's file was replaced (an upgrade: the unit sees its
+    /// file change, and olo-session tells the session's copy with
+    /// SIGURG). The service starts again as the new one once no device
+    /// is connected or at the password.
     Upgrade,
     /// The service is asked to end (SIGTERM, SIGINT).
     Stop,
@@ -333,6 +334,9 @@ pub struct World {
     pub lock_wrong: PathBuf,
     /// When the person last came back to the computer (`rd::seen_path`).
     pub seen: PathBuf,
+    /// Where the session's copy tells olo-session that its upgrade waits
+    /// for the device connected (`olo_kit_base::restore::waiting_marker`).
+    pub upgrade_waits: PathBuf,
     /// Whether the person is at the computer's desktop now, unlocked
     /// (app_server says).
     pub at_desktop: Box<dyn Fn() -> bool + Send + Sync>,
@@ -381,6 +385,7 @@ impl World {
             }),
             lock_wrong: rd::lock_wrong_path(),
             seen: rd::seen_path(),
+            upgrade_waits: olo_kit_base::restore::waiting_marker(std::process::id()),
             at_desktop: Box::new(|| {
                 let Ok(mut c) = olo_protocol::Client::connect() else { return false };
                 matches!(c.request(&olo_protocol::Request::PowerStatus), Ok(olo_protocol::Reply::Power { status }) if !status.locked)
@@ -552,6 +557,16 @@ fn read_nla(path: &Path) -> Result<Zeroizing<String>, String> {
         return Err("the password for before sign-in is damaged".into());
     }
     Ok(credential)
+}
+
+/// Writes olo-session's marker at `path` (`olo_kit_base::restore::mark_waiting`,
+/// read by olo-session's `check_stale`), which says that the session's
+/// copy waits for its device before it becomes the new version.
+fn mark_upgrade_waits(path: &Path) {
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, b""));
+    if let Err(e) = written {
+        eprintln!("olo-remote-desktop: {}: {e}; olo-session may stop this copy, and the device with it, 90 s after the upgrade", path.display());
+    }
 }
 
 /// A session's app_server socket in `runtime` that something listens on
@@ -809,8 +824,11 @@ pub struct Service {
     unit_rechecks: u32,
     /// The unit, once it is to end.
     quit: bool,
-    /// The unit, once its program has been replaced.
+    /// Once its program has been replaced.
     upgrade: bool,
+    /// The session's copy, while olo-session is told that its upgrade
+    /// waits for the device connected (`World::upgrade_waits`).
+    upgrade_waits: bool,
     /// How far the lock screen's word of wrong passwords has been read
     /// (`World::lock_wrong`).
     lock_wrong: u64,
@@ -865,6 +883,7 @@ impl Service {
             unit_rechecks: 0,
             quit: false,
             upgrade: false,
+            upgrade_waits: false,
             lock_wrong: 0,
             seen: None,
         };
@@ -883,6 +902,14 @@ impl Service {
             }
             if s.upgrade && s.idle() {
                 break Exit::Upgrade;
+            }
+            // (A device keeps the session's copy on its old version until
+            // it goes. With the marker there, olo-session doesn't stop the
+            // copy 90 s after the upgrade and cut the device off.)
+            if s.upgrade && !s.upgrade_waits && s.world.mode == Mode::Session {
+                eprintln!("olo-remote-desktop: upgraded: the new version starts once no device is connected");
+                mark_upgrade_waits(&s.world.upgrade_waits);
+                s.upgrade_waits = true;
             }
             tokio::select! {
                 w = wake.recv() => match w {
@@ -914,6 +941,10 @@ impl Service {
         // (While the unit serves, the state is the unit's.)
         if s.published {
             let _ = std::fs::remove_file(&s.world.state);
+        }
+        // (The process may go on as the new version, under the same pid.)
+        if s.upgrade_waits {
+            let _ = std::fs::remove_file(&s.world.upgrade_waits);
         }
         exit
     }
@@ -980,7 +1011,7 @@ impl Service {
                     self.seen_again();
                 }
             }
-            Wake::Upgrade => self.upgrade = self.world.mode == Mode::Unit,
+            Wake::Upgrade => self.upgrade = true,
             Wake::Stop => {}
         }
     }

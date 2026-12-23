@@ -32,7 +32,7 @@ use crate::{
     cert,
     notices::Told,
     secret,
-    service::{Keys, Mode, Service, UnitRun, Wake, World},
+    service::{Exit, Keys, Mode, Service, UnitRun, Wake, World},
 };
 
 /// Only ends a broken test.
@@ -78,6 +78,8 @@ struct Rig {
     tailscale: IpAddr,
     identity: Identity,
     wake: mpsc::UnboundedSender<Wake>,
+    /// How the copy the rig started ends.
+    ended: Option<tokio::task::JoinHandle<Exit>>,
     state_tx: Arc<watch::Sender<State>>,
     state: watch::Receiver<State>,
     seen: Arc<Mutex<Seen>>,
@@ -181,6 +183,7 @@ impl Rig {
             tailscale,
             identity,
             wake,
+            ended: None,
             state_tx: Arc::new(state_tx),
             state,
             seen,
@@ -202,18 +205,17 @@ impl Rig {
         if holding {
             silent_display(&rig.dir.path().join("display"));
         }
-        rig.wake = rig.run(mode).0;
+        let (wake, ended) = rig.run(mode);
+        (rig.wake, rig.ended) = (wake, Some(ended));
         rig
     }
 
     /// Another copy of the service in the same world, on the current
     /// LocalSet: where it is told what changed, and its end.
-    fn run(&self, mode: Mode) -> (mpsc::UnboundedSender<Wake>, tokio::task::JoinHandle<()>) {
+    fn run(&self, mode: Mode) -> (mpsc::UnboundedSender<Wake>, tokio::task::JoinHandle<Exit>) {
         let (wake, wake_rx) = mpsc::unbounded_channel();
         let world = self.world(mode);
-        let ended = tokio::task::spawn_local(async move {
-            Service::run(world, wake_rx).await;
-        });
+        let ended = tokio::task::spawn_local(Service::run(world, wake_rx));
         (wake, ended)
     }
 
@@ -261,6 +263,7 @@ impl Rig {
             unit_state: Box::new(move || *unit_run.lock().unwrap()),
             lock_wrong: dir.join("run/wrong"),
             seen: dir.join("kept/seen"),
+            upgrade_waits: dir.join("run/olo-upgrade-waits/1"),
             at_desktop: Box::new(move || at_desktop.load(SeqCst)),
             notice: Box::new(move |t| {
                 told.lock().unwrap().push(t);
@@ -1410,6 +1413,34 @@ fn an_upgrade_waits_for_a_device_that_passed_the_password() {
         assert_eq!(why_closed(framed).await, Some(ErrorInfo::ProtocolIndependentCode(ProtocolIndependentCode::ServerDeniedConnection)));
         tokio::time::timeout(HANG_GUARD, rig.wake.closed()).await.expect("hit the hang guard waiting for the unit to start again as the new program");
         assert!(rig.recent().connections.iter().any(|c| c.id != 0 && c.turned_away), "{:?}", rig.recent());
+    });
+}
+
+/// An upgrade while a device is connected to the session's copy
+/// (olo-session's SIGURG): the device stays, and olo-session is told the
+/// upgrade waits for it (`olo-upgrade-waits/PID`), so it doesn't stop the
+/// copy 90 s later. Once the device has gone, the copy removes the marker
+/// and starts again as the new program.
+#[test]
+fn an_upgrade_waits_for_the_device_connected_to_the_session() {
+    run(async || {
+        let mut rig = Rig::start_holding(32, &on(&[Network::Ethernet])).await;
+        rig.state("listening", |s| s.status == Status::Listening).await;
+        let stream = connect_with(rig.at(rig.ethernet), SignIn::Right, async || {}).await.expect("the password");
+        rig.state("a device", |s| s.connected.is_some()).await;
+
+        rig.wake.send(Wake::Upgrade).unwrap();
+        // (Answered after the upgrade: it has been heard.)
+        let state = rig.after(Wake::Network).await;
+        assert!(state.connected.is_some(), "the device was let go for the upgrade");
+        let marker = rig.dir.path().join("run/olo-upgrade-waits/1");
+        assert!(marker.exists(), "olo-session wasn't told that the upgrade waits for the device");
+
+        rig.wake.send(Wake::Disconnect).unwrap();
+        until_closed(stream).await;
+        let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the copy to start again as the new program");
+        assert_eq!(exit.unwrap(), Exit::Upgrade);
+        assert!(!marker.exists(), "the marker outlived the old version");
     });
 }
 

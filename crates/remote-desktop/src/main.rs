@@ -243,8 +243,9 @@ fn run(mode: Mode) -> ExitCode {
     drop(runtime);
     sound::settle(SOUND_BACK_GUARD);
     if exit == Exit::Upgrade {
-        // The program's new file, in this process: systemd still follows
-        // it, and nothing runs after it stops (`ExecStopPost`).
+        // The program's new file, in this process: systemd (the unit) or
+        // olo-session (the session's copy) still follows it, and nothing
+        // runs after it stops (`ExecStopPost`).
         use std::os::unix::process::CommandExt as _;
         let exe = match std::env::current_exe() {
             Ok(exe) => PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)")),
@@ -253,8 +254,13 @@ fn run(mode: Mode) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let e = std::process::Command::new(&exe).arg("--before-sign-in").exec();
-        // (systemd starts the unit again, as the new file.)
+        eprintln!("olo-remote-desktop: upgraded: starting again as the new version");
+        let mut new = std::process::Command::new(&exe);
+        if mode == Mode::Unit {
+            new.arg("--before-sign-in");
+        }
+        let e = new.exec();
+        // (systemd or olo-session starts it again, as the new file.)
         eprintln!("olo-remote-desktop: {} can't be started: {e}", exe.display());
         return ExitCode::FAILURE;
     }
@@ -431,14 +437,20 @@ fn replaced(path: &Path) -> bool {
     (now.dev(), now.ino()) != (running.dev(), running.ino())
 }
 
+/// SIGTERM and SIGINT: stop. SIGUSR1: `--disconnect`. SIGURG: olo-session
+/// says the program's file was replaced (an upgrade).
 fn signals(wake: mpsc::UnboundedSender<Wake>) {
     use tokio::signal::unix::{SignalKind, signal};
-    for (kind, what) in [(SignalKind::terminate(), 0), (SignalKind::interrupt(), 0), (SignalKind::user_defined1(), 1)] {
+    for (kind, what) in [(SignalKind::terminate(), 0), (SignalKind::interrupt(), 0), (SignalKind::user_defined1(), 1), (SignalKind::from_raw(libc::SIGURG), 2)] {
         let Ok(mut s) = signal(kind) else { continue };
         let tx = wake.clone();
         tokio::task::spawn_local(async move {
             while s.recv().await.is_some() {
-                let _ = tx.send(if what == 1 { Wake::Disconnect } else { Wake::Stop });
+                let _ = tx.send(match what {
+                    1 => Wake::Disconnect,
+                    2 => Wake::Upgrade,
+                    _ => Wake::Stop,
+                });
             }
         });
     }
