@@ -54,6 +54,7 @@ mod panel;
 mod performance;
 mod phone;
 mod power;
+mod remote_desktop;
 mod rex;
 mod rex_hosts;
 mod rex_live;
@@ -909,7 +910,7 @@ type Group = (&'static str, &'static [Panel]);
 const SYSTEM: &[Group] = &[
     ("Desktop", &[Panel::Appearance, Panel::Backgrounds, Panel::Deskbar, Panel::HotCorners, Panel::Themes, Panel::Windows, Panel::Workspaces]),
     ("Devices", &[Panel::Bluetooth, Panel::Display, Panel::Keyboard, Panel::Phone, Panel::Sound, Panel::Touchpad]),
-    ("Connections", &[Panel::AirPlay, Panel::Integrations, Panel::Network]),
+    ("Connections", &[Panel::AirPlay, Panel::Integrations, Panel::Network, Panel::RemoteDesktop]),
     ("Personal", &[Panel::Ai, Panel::DateTime, Panel::DefaultApps, Panel::Language, Panel::Notifications, Panel::ScreenSaver]),
     ("Maintenance & security", &[Panel::About, Panel::Backup, Panel::Performance, Panel::Power, Panel::Security, Panel::Services]),
 ];

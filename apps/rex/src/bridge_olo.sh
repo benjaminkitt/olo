@@ -15,6 +15,11 @@
 # OLO_SCREENS_ON's, else this host's default (`olo screen default
 # [host|desktop]`), else the desktop's.
 #
+# olo remote-desktop status [--json] | disconnect | off: this computer's
+# Remote Desktop (olo-remote-desktop beside this file), only on the
+# computer Olo runs on. There is no `on`: only a person turns it on, in
+# Preferences.
+#
 # The rest are commands of the Olo desktop this host is used from, asked
 # through Rex (olo.lua beside this file, run by `rex do`): olo open URL,
 # olo get rex://local/PATH [DEST], olo ls rex://local/PATH, olo op …,
@@ -51,6 +56,24 @@ if [ "$OLO_BRIDGE_CMD" = agent ]; then
 	if helper && "$link" agent --protocol >/dev/null 2>&1; then
 		exec "$link" agent "$@"
 	fi
+fi
+# `olo remote-desktop`: the program beside this file, so only where Olo
+# itself is installed; a host far from the desktop has none.
+if [ "$OLO_BRIDGE_CMD" = remote-desktop ]; then
+	if [ ! -x "$here/olo-remote-desktop" ]; then
+		echo "olo remote-desktop: only on the computer Olo runs on" >&2
+		exit 69
+	fi
+	case "${1:-}" in
+	status)
+		shift
+		exec "$here/olo-remote-desktop" --status "$@"
+		;;
+	disconnect) [ $# -eq 1 ] && exec "$here/olo-remote-desktop" --disconnect ;;
+	off) [ $# -eq 1 ] && exec "$here/olo-remote-desktop" --off ;;
+	esac
+	echo "usage: olo remote-desktop status [--json] | disconnect | off" >&2
+	exit 2
 fi
 # `olo screen`: this host's own (the helper's `screen`: Olo put here and
 # its olo-screen run), or the desktop's, below with the rest. What puts

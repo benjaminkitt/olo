@@ -23,6 +23,7 @@ olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-xdg.workspace = true
 olo-system.workspace = true
+olo-greet = { path = "../../crates/greet" }
 olo-boot-gpu.workspace = true
 # Where a kernel keeps its own modules (a kernel that comes with BBRv3).
 olo-kmod.workspace = true
@@ -46,7 +47,7 @@ tar = "0.4"
 # worktrunk's config, one key set (suggest.rs).
 toml_edit = "0.25"
 # Post-quantum transition checks and interactive key/PSK generation (pqc.rs, pqc_wizard.rs).
-ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["std", "ed25519", "rsa", "p256", "p384", "p521", "encryption"] }
+ssh-key = { version = "0.7.1", default-features = false, features = ["std", "ed25519", "rsa", "p256", "p384", "p521", "encryption"] }
 base64 = "0.22"
 getrandom = "0.3"
 zeroize = "1"

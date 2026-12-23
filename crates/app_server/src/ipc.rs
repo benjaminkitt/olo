@@ -1439,8 +1439,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 Reply::Ok
             }
-            Request::KeepAwake { why } => {
-                self.keep_awake(conn, why);
+            Request::KeepAwake { why, sleep_only } => {
+                self.keep_awake(conn, why, sleep_only);
                 Reply::Ok
             }
             Request::GrabKeys { keys } => self.grab_keys(conn, keys),
@@ -1492,6 +1492,15 @@ impl<B: Backend + 'static> AnvilState<B> {
                     self.remote_end(&session);
                 }
                 Reply::Ok
+            }
+            // While a remote device is connected, the computer's own
+            // displays and its keyboard's light stay as they are: a
+            // program in the session (Preferences, `olo`) is refused, and
+            // nothing is written to them or kept. REMOTE-1 goes on as
+            // ever: it has no brightness to set.
+            Request::SetBrightness { .. } | Request::SetKeyboardBacklight { .. } if self.remote_desktop.holds() => Reply::Error { message: crate::remote_desktop::KEPT_DARK.into() },
+            Request::SetOutputBrightness { name, .. } if self.remote_desktop.holds() && name != olo_protocol::remote_desktop::OUTPUT => {
+                Reply::Error { message: crate::remote_desktop::KEPT_DARK.into() }
             }
             Request::SetBrightness { level } => {
                 self.set_brightness(level);

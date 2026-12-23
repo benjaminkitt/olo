@@ -40,6 +40,9 @@ olo-airplay = { workspace = true, default-features = false }
 # What the GPUs' VA-API drivers encode (Screen Recordings).
 olo-vaapi.workspace = true
 olo-fido.workspace = true
+# Remote Desktop: who may answer before sign-in, and whether Olo's login
+# screen runs here (its socket).
+olo-greet = { path = "../../crates/greet" }
 olo-sync.workspace = true
 olo-complete.workspace = true
 serde.workspace = true

@@ -102,6 +102,34 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
   To replace this patch, upstream needs equivalent certificate-aware
   revocation and error results for callers, plus the same file and
   parsing behavior. The russh, Rex, and Armada tests cover those cases.
+  A third patch (2026-12-22) moves russh to the stable releases of
+  the key crates that russh 0.66.2 uses: `ssh-key` 0.7.1,
+  `ssh-encoding` 0.4.2, `rsa` 0.10.0, `pkcs1` 0.8.0 and
+  `russh-cryptovec` 0.66.2. Passwords, `ssh-sign` and Doctor were held
+  on `ssh-key` 0.7.0-rc.11 and `rsa` 0.10.0-rc.19 to match russh, and
+  `ironrdp-server` needs `rsa` 0.10.0 (through `picky`). The patch
+  ports only what `ssh-encoding` 0.4 changed, as 0.66.2 did:
+  - Every `Decode` reads from a `Decoder`, so each packet's slice is
+    wrapped once (`Decoder::new`). The server takes the signed part of
+    a public key request from what its decoder has left
+    (`remaining_len`), where it subtracted pointers before.
+  - The client no longer re-encodes ECDSA signatures whose scalars
+    carry leading zeros (Huawei VRP sends them). The new decoder
+    accepts them, as OpenSSH does, and a test decodes one.
+  - `ssh-key` 0.7 refuses a certificate whose CA key is itself a
+    certificate (draft-ietf-sshm-cert §2.1.1), as OpenSSH does, and
+    the nesting test now expects that.
+  The rest of 0.66 is left out, its own fixes too: host keys and
+  signatures checked against the negotiated algorithm, certificates
+  checked for host or user type, the RSA hash in a certificate
+  request, a cipher chosen for each direction. Moving to 0.66 would
+  bring those in, with the three patches carried over. Cargo resolves
+  no dev-dependencies for a crate outside the workspace, so russh's
+  unit tests run from a copy of this folder with the workspace's
+  `Cargo.lock` beside it: `cargo test` there (227 pass), and with
+  `--no-default-features --features aws-lc-rs,flate2`, the features
+  Olo builds (211 pass). The doctest of `load_public_key` reads a key
+  file the package leaves out.
 - **hayro 0.8.0** (Apache-2.0 OR MIT), the PDF renderer (Viewer, Quick
   Look, thumbnails): a picture drawn smaller than it is came out with a
   column and a row of it missing somewhere across, and softer than other

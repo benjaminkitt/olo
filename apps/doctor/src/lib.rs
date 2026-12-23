@@ -28,6 +28,7 @@ pub mod notify;
 pub mod pqc;
 pub mod pqc_wizard;
 pub mod releases;
+pub mod remote_desktop;
 pub mod scheduler;
 pub mod suggest;
 

@@ -30,6 +30,17 @@ pub enum Step {
         uid: u32,
         enabled: bool,
     },
+    /// Let `user`'s Remote Desktop answer before sign-in on this computer
+    /// (design 4.11 of #152): their name in the root-owned file
+    /// `olo-login` reads under `root` (one person a computer), and, on
+    /// the computer itself (`root` "/"), their lingering turned on so
+    /// their user unit starts with it. Lingering is never turned off
+    /// again: other services of theirs may rely on it.
+    EnrolRemoteDesktop {
+        root: PathBuf,
+        user: String,
+        uid: u32,
+    },
     /// Write a whole file (through a sibling, then renamed into place).
     WriteFile {
         path: PathBuf,
@@ -330,6 +341,7 @@ impl Step {
         match self {
             Step::SetCompositorGrant { uid, enabled: true } => format!("Giving account {uid}'s window server the permission to set priorities, from its next login"),
             Step::SetCompositorGrant { uid, enabled: false } => format!("Taking the permission to set priorities back from account {uid}'s window server, from its next login"),
+            Step::EnrolRemoteDesktop { user, .. } => format!("Letting {user}'s Remote Desktop answer before sign-in"),
             Step::WriteFile { path, .. } => format!("Writing {}", path.display()),
             Step::CopyFile { to, .. } | Step::InstallProgram { to, .. } => format!("Installing {}", to.display()),
             Step::NetworkManagerReload => "Reloading NetworkManager's settings".into(),
@@ -494,6 +506,7 @@ impl Step {
         let failed = |e: std::io::Error| format!("{}: {e}", self.describe());
         match self {
             Step::SetCompositorGrant { uid, enabled } => olo_system::caps::set_choice(Path::new("/"), 0, *uid, *enabled).map_err(failed),
+            Step::EnrolRemoteDesktop { root, user, uid } => enrol_remote_desktop(root, user, *uid).map_err(|e| format!("{}: {e}", self.describe())),
             Step::WriteFile { path, content, mode } => write_file(path, content, *mode).map_err(failed),
             Step::CopyFile { from, to, mode } => std::fs::read(from).and_then(|bytes| write_bytes(to, &bytes, *mode)).map_err(failed),
             Step::InstallProgram { from, to, mode, says } => install_program(from, to, *mode, says).map_err(failed),
@@ -724,6 +737,14 @@ impl Step {
             Step::SetCompositorGrant { uid, enabled } => {
                 let was = olo_system::caps::chosen(Path::new("/"), 0, *uid);
                 if was == *enabled { Inverse::default() } else { Inverse::restore(vec![Step::SetCompositorGrant { uid: *uid, enabled: was }]) }
+            }
+            // (The person enrolled before, if anyone: their name back.)
+            Step::EnrolRemoteDesktop { root, .. } => {
+                let path = olo_greet::remote::enrolled_path(root);
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => Inverse::restore(vec![Step::WriteFile { path, content, mode: 0o644 }]),
+                    Err(_) => Inverse::restore(vec![Step::RemoveFile { path }]),
+                }
             }
             // Undo a new preference. Never offer to reinstall a file that broke SSH.
             Step::OpenSsh { server, before: None, after } => Inverse::restore(vec![Step::OpenSsh { server: *server, before: after.clone(), after: None }]),
@@ -1695,6 +1716,26 @@ fn set_login_shell(user: &str, shell: &Path) -> Result<(), String> {
 
 fn write_file(path: &Path, content: &str, mode: u32) -> std::io::Result<()> {
     write_bytes(path, content.as_bytes(), mode)
+}
+
+/// [`Step::EnrolRemoteDesktop`]: lingering first, then the name, so a
+/// refused linger leaves whoever was enrolled before (and what
+/// `--status` says) as it was. The name is written whole or not at all,
+/// and where it can't be, lingering turned on for it is turned off again:
+/// it stayed on, for an enrolment that never happened. (Lingering that
+/// was on before, logind's file for the account, is left on.)
+fn enrol_remote_desktop(root: &Path, user: &str, uid: u32) -> Result<(), String> {
+    if !olo_greet::remote::valid_name(user) {
+        return Err(format!("{user:?} isn't a user name"));
+    }
+    let lingering_was_off = root == Path::new("/") && !root.join("var/lib/systemd/linger").join(user).exists();
+    if root == Path::new("/") {
+        olo_system::power::set_user_linger(uid, true).map_err(|e| format!("lingering: {e}"))?;
+    }
+    write_file(&olo_greet::remote::enrolled_path(root), &format!("{user}\n"), 0o644).map_err(|e| match lingering_was_off.then(|| olo_system::power::set_user_linger(uid, false)) {
+        Some(Err(undo)) => format!("{e}; and lingering, turned on for it, couldn't be turned off again: {undo}"),
+        _ => e.to_string(),
+    })
 }
 
 /// Installs a program root will run (`Step::InstallProgram`): the file is

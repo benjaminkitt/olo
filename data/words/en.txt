@@ -6354,6 +6354,7 @@ This kernel doesn’t offer the kyber I/O scheduler on this computer’s NVMe dr
 This kernel has one way of preempting only: it wasn’t built to be told another.
 This kernel’s build hasn’t been checked yet: Olo’s module stays out until an Olo update checks it.
 This keyboard has no backlight.
+The keyboard’s backlight can’t be changed while a remote device is connected.
 This message had {n} files attached; only its words are filled in.
 This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
 This page shows a one-time code for {}. Add it to which login?
@@ -9361,6 +9362,8 @@ Welcome
 There's no session to start
 The login service isn't answering ({})
 its connection ended
+Connected from {}
+Connected from {} over {}
 Can’t check passwords ({})
 Swipe your finger or enter your password
 Touch ID or enter your password
@@ -12056,3 +12059,78 @@ The {n} edited videos are exported beside the originals as the MP4s shown.
 It closes once it’s sent.
 {} · Recorder
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} is using this computer
+{} is signing in
+Connected over {} since {}.
+Press Return to disconnect it and lock this computer.
+Press Return to disconnect it.
+Remote Desktop
+Lets another device use this computer when you turn it on.
+Wi-Fi “{}”
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Allow Remote Desktop connections to this computer
+Turn off Remote Desktop?
+{} is connected and will be disconnected. This computer stays locked.
+Remote Desktop isn’t available on this screen.
+Off. Nothing is listening.
+Can’t listen
+The Remote Desktop password could not be read.
+The Remote Desktop settings could not be read.
+The Remote Desktop certificate could not be read.
+Tick a network under Listen On. Nothing is listening.
+Waiting for {} to connect. Nothing is listening.
+Another program is using port {} on {}.
+This computer refused port {} on {}.
+In use by {} since {}.
+Ready. Listening on {}.
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+Since {}, from {} over {}. This computer’s own screens stay dark.
+To Connect
+Port {}
+New Password…
+Made when Remote Desktop is first turned on
+Made with the password
+Make a new Remote Desktop password?
+Devices that saved the old one will need the new one. A device connected now stays connected.
+Make New Password
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+Listen On
+Remote Desktop answers only on the networks ticked here.
+Anyone on {} can reach Remote Desktop’s sign-in.
+Allow connections before sign-in
+Answer before sign-in for {} instead of {}?
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+Switch
+Needs Olo’s login screen on this computer.
+Your home folder is locked until you sign in.
+Play sound on the other device
+The connected device didn’t ask for sound when it connected.
+Share the clipboard’s text
+Keep this computer awake while Remote Desktop is on
+Every connection also needs your account password, at the lock screen or the login screen.
+A new password could not be made.
+The new password is saved, but Remote Desktop still accepts only the old one.
+Connections before sign-in could not be allowed.
+The change could not be saved.
+{n} failed sign-ins
+Refused: someone else is signed in
+Did not sign in
+Less than a minute
+Connected now
+Interrupted
+Recent Connections
+{n} this week
+Lasted
+No device has connected yet.
+{} is using this computer. Click to disconnect.
+Remote Desktop Preferences…
+{} connected
+{}, over {}. This computer’s own screens stay dark.
+{} was connected
+{}, over {}.
+{n} remote sessions since you locked
+{}.
+{}, from {}. It was refused for 10 minutes.
+{} was connected from {} to {}
+{}, {} to {}
+{}, {} to {}, {}

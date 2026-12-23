@@ -163,7 +163,13 @@ pub struct UdevData {
     /// GPUs left asleep: nothing is plugged into them (`left_asleep`).
     /// Opened when a display is.
     dormant: HashMap<DrmNode, std::path::PathBuf>,
+    /// Remote Desktop's display, while a device is connected
+    /// (`remote_screen`).
+    remote: Option<remote_screen::RemoteScreen>,
 }
+
+#[path = "udev_remote.rs"]
+mod remote_screen;
 
 /// Whether the GPU whose card is `path` is left asleep: NVIDIA's (beside
 /// the primary GPU), with no display plugged into it. Opening it (its
@@ -483,7 +489,7 @@ fn tell_input_thread(data: &mut AnvilState<UdevData>, handled: Option<u64>) {
     if !screens().eq(view.screens.iter().copied()) {
         view.screens = screens().collect();
     }
-    if data.pointer_constrained || data.touch_hides_pointer || data.dnd_icon.is_some() {
+    if data.pointer_constrained || data.touch_hides_pointer || data.dnd_icon.is_some() || data.remote_desktop.holds() {
         view.plane = None;
     }
     // (Holding the cursor while the loop was held: it can let go now.)
@@ -672,6 +678,7 @@ impl Backend for UdevData {
     }
 
     fn wake(&mut self, outputs: Option<&[Output]>) {
+        remote_screen::wake(self, outputs);
         let now = Instant::now();
         let mut due = Vec::new();
         for (node, gpu) in &mut self.backends {
@@ -726,6 +733,33 @@ impl Backend for UdevData {
         }
         for keyboard in self.keyboards.iter_mut() {
             keyboard.led_update(led_state.into());
+        }
+    }
+
+    fn add_remote_output(&mut self, output: &Output) -> Result<(), String> {
+        let mode = output.current_mode().ok_or("no mode")?;
+        let target = remote_screen::texture(self, (mode.size.w, mode.size.h))?;
+        remote_screen::stop(self);
+        self.remote = Some(remote_screen::RemoteScreen::new(output, target));
+        remote_screen::wake(self, None);
+        Ok(())
+    }
+
+    fn resize_remote_output(&mut self, output: &Output, size: (i32, i32)) -> Result<(), String> {
+        if self.remote.as_ref().is_none_or(|r| r.output() != output) {
+            return Ok(());
+        }
+        let target = remote_screen::texture(self, size)?;
+        if let Some(remote) = self.remote.as_mut() {
+            remote.resized(target);
+        }
+        remote_screen::wake(self, Some(std::slice::from_ref(output)));
+        Ok(())
+    }
+
+    fn remove_remote_output(&mut self, output: &Output) {
+        if self.remote.as_ref().is_some_and(|r| r.output() == output) {
+            remote_screen::stop(self);
         }
     }
 
@@ -1560,6 +1594,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 thread_pointers: Vec::new(),
                 thread_senders,
                 dormant: HashMap::new(),
+                remote: None,
             };
             let mut state = AnvilState::init(display, event_loop.handle(), data, true, running).map_err(|why| error!("{why}"))?;
             // (Before any display is set up: settings from before Olo fitted
@@ -3103,6 +3138,7 @@ impl AnvilState<UdevData> {
             self.space.unmap_output(&surface.output);
             self.mirrors.retain(|m| *m != surface.output);
             self.lid_hidden.retain(|o| *o != surface.output);
+            self.remote_desktop.forget(&surface.output);
             crate::render::set_mirror_source(&surface.output, None);
             self.space.refresh();
         }
@@ -3293,7 +3329,11 @@ impl AnvilState<UdevData> {
             self.handle.remove(timer_token);
         }
 
-        let output = if let Some(output) = self.space.outputs().find(|o| o.user_data().get::<UdevOutputId>() == Some(&UdevOutputId { device_id: surface.device_id, crtc })) {
+        // (A display out of the layout for a remote session shows the
+        // curtain: its frames are finished too.)
+        let output = if let Some(output) =
+            self.space.outputs().chain(self.remote_desktop.hidden.iter()).find(|o| o.user_data().get::<UdevOutputId>() == Some(&UdevOutputId { device_id: surface.device_id, crtc }))
+        {
             output.clone()
         } else {
             // somehow we got called with an invalid output
@@ -3489,6 +3529,15 @@ impl AnvilState<UdevData> {
 
         let screen = if let Some(output) = self.space.outputs().chain(self.mirrors.iter()).find(|o| o.user_data().get::<UdevOutputId>() == Some(&UdevOutputId { device_id: node, crtc })) {
             output.clone()
+        } else if let Some(output) = self.remote_desktop.hidden.iter().find(|o| o.user_data().get::<UdevOutputId>() == Some(&UdevOutputId { device_id: node, crtc })) {
+            // Out of the layout for a remote session: the curtain, or
+            // nothing. (Nothing on one switched off: a frame would turn
+            // it on.)
+            let output = output.clone();
+            if self.remote_desktop.curtained(&output) && !self.backend_data.outputs_off.contains(&output.name()) {
+                self.render_curtain(node, crtc, &output);
+            }
+            return;
         } else {
             // somehow we got called with an invalid output
             return;
@@ -3821,6 +3870,43 @@ impl AnvilState<UdevData> {
         }
 
         profiling::finish_frame!();
+    }
+}
+
+impl AnvilState<UdevData> {
+    /// The curtain on `output`, one of the computer's own displays out of
+    /// the layout while a remote device has the session: who is
+    /// connected, over black, and nothing else (no pointer, no window).
+    /// Drawn again only when woken (what it says changed).
+    fn render_curtain(&mut self, node: DrmNode, crtc: crtc::Handle, output: &Output) {
+        let words = self.curtain_words();
+        let primary_gpu = self.backend_data.primary_gpu;
+        let Some(surface) = self.backend_data.backends.get_mut(&node).and_then(|d| d.surfaces.get_mut(&crtc)) else { return };
+        if let Some(t) = surface.retest.take() {
+            cancel_look(&self.handle, t, Instant::now());
+        }
+        surface.last_look = Some(Instant::now());
+        surface.asleep = true;
+        let Ok(mut renderer) = (match surface.render_node {
+            Some(own) => self.backend_data.gpus.single_renderer(&own),
+            None => self.backend_data.gpus.single_renderer(&primary_gpu),
+        }) else {
+            return;
+        };
+        let elements: Vec<crate::render::FrameElements<_, WindowRenderElement<_>>> =
+            self.remote_desktop.curtain_elements(&mut renderer, output, &words).into_iter().map(|e| crate::render::FrameElements::Normal(OutputRenderElements::Custom(e))).collect();
+        match surface.drm_output.render_frame(&mut renderer, &elements, smithay::backend::renderer::Color32F::BLACK, FrameFlags::DEFAULT) {
+            Ok(r) if !r.is_empty => {
+                if let Err(e) = surface.drm_output.queue_frame(None) {
+                    warn!(output = output.name(), ?e, "remote desktop: the curtain couldn't be shown");
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                warn!(output = output.name(), ?e, "remote desktop: the curtain couldn't be drawn");
+                surface.drm_output.reset_buffers();
+            }
+        }
     }
 }
 

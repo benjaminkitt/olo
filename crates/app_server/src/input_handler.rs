@@ -2763,6 +2763,25 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             keyboard.input(self, keycode, KeyState::Released, SCOUNTER.next_serial(), InputTime::now(), |_, _, _| FilterResult::Forward::<bool>);
         }
     }
+
+    /// Every key let go of, by the keymap as well as by the seat: a
+    /// keyboard that stops reaching it (a remote device takes the
+    /// session). Its releases never come, so the keymap kept those keys
+    /// down: the device's first press of one was taken for a repeat and
+    /// dropped, and a ⌘ held at the computer made the device's keys
+    /// chords. What the keymap ends as it forgets them (a chord's guide,
+    /// a taken chord's release, Twitcher) goes where `physical_key` sends
+    /// it; the keys themselves the seat lets go of.
+    pub(crate) fn release_every_key(&mut self) {
+        for out in self.keymap.reset() {
+            match out {
+                crate::keymap::Out::Action(a) if !self.lock.locked() => self.keymap_action(a),
+                crate::keymap::Out::Grabbed(chord, pressed) if !self.lock.locked() && self.rescue.is_none() => self.key_grabbed(chord, pressed),
+                crate::keymap::Out::Key(..) | crate::keymap::Out::Action(_) | crate::keymap::Out::Recorded(_) | crate::keymap::Out::Grabbed(..) => {}
+            }
+        }
+        self.release_all_keys();
+    }
 }
 
 #[cfg(feature = "udev")]
@@ -2771,6 +2790,11 @@ impl AnvilState<UdevData> {
     where
         B::Device: TouchDevice,
     {
+        // A remote device has the session: the computer's own keys,
+        // pointer and touch reach no program (`remote_desktop`).
+        if self.remote_console_event(&event) {
+            return;
+        }
         // The pointer moving or scrolling changes only what is under it
         // (the pointer drawn, a scroll paced there): those displays look.
         // Anything else may show something of ours anywhere: every one.

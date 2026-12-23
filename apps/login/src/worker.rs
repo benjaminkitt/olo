@@ -66,12 +66,12 @@ pub fn run(setup: Setup) -> i32 {
     let mut p = match pam::Pam::start(&setup.service, &setup.user, confdir.as_deref(), converse) {
         Ok(p) => p,
         Err(reason) => {
-            say(&FromWorker::Failed { reason });
+            say(&FromWorker::Failed { reason, wrong: false });
             return 1;
         }
     };
     if let Err(reason) = p.authenticate() {
-        say(&FromWorker::Failed { reason });
+        say(&FromWorker::Failed { reason, wrong: p.wrong_answer() });
         return 1;
     }
     say(&FromWorker::Authenticated);
@@ -86,13 +86,13 @@ pub fn run(setup: Setup) -> i32 {
         let _ = p.set_tty(&tty);
     }
     if let Err(reason) = p.open_session() {
-        say(&FromWorker::Failed { reason: format!("the session couldn't open: {reason}") });
+        say(&FromWorker::Failed { reason: format!("the session couldn't open: {reason}"), wrong: false });
         return 1;
     }
-    let account = match account(&setup.user) {
+    let account = match account(&setup.user, setup.test.as_ref().map(|t| t.join("root")).as_deref()) {
         Some(a) => a,
         None => {
-            say(&FromWorker::Failed { reason: format!("{} has no account", setup.user) });
+            say(&FromWorker::Failed { reason: format!("{} has no account", setup.user), wrong: false });
             return 1;
         }
     };
@@ -152,10 +152,25 @@ pub fn run(setup: Setup) -> i32 {
             said(format!("the session isn't divided into the desktop and background work: no gate for its first process ({why}){}", undone(olo_system::session_groups::abandon(made, me, None))));
         }
     }
+    // Whether the session's command started: the child writes why it
+    // couldn't down this pipe, and an exec closes it unwritten. The session
+    // is said to have started only then: a child that ended before its exec
+    // (no such program, the terminal gone) was a session started, and a
+    // device that signed in was told so. (Without the pipe, as before.)
+    let mut told = [-1i32; 2];
+    // SAFETY: our array of two.
+    let told = (unsafe { libc::pipe2(told.as_mut_ptr(), libc::O_CLOEXEC) } == 0).then_some(told);
     // SAFETY: one thread (the worker never starts another), so the child
     // may do anything before it execs.
     let pid = unsafe { libc::fork() };
     if pid < 0 {
+        if let Some([read, write]) = told {
+            // SAFETY: our descriptors.
+            unsafe {
+                libc::close(read);
+                libc::close(write);
+            }
+        }
         if let Some(made) = groups.take() {
             unsafe {
                 libc::close(gate[0]);
@@ -165,14 +180,27 @@ pub fn run(setup: Setup) -> i32 {
                 said(format!("couldn't undo session groups after fork failed: {why}"));
             }
         }
-        say(&FromWorker::Failed { reason: "fork failed".into() });
+        say(&FromWorker::Failed { reason: "fork failed".into(), wrong: false });
         return 1;
     }
     if pid == 0 {
+        if let Some([read, _]) = told {
+            // SAFETY: the parent's end, ours since the fork.
+            unsafe { libc::close(read) };
+        }
         let why = become_and_exec(&setup, &account, &tty, &command, &vars, seat_entry, groups.is_some().then_some(gate));
         eprintln!("olo-login: the session couldn't start: {why}");
+        if let Some([_, write]) = told {
+            // SAFETY: our end of the pipe and our own bytes. (One write:
+            // the reason is far shorter than a pipe holds.)
+            unsafe { libc::write(write, why.as_ptr().cast(), why.len()) };
+        }
         // SAFETY: the child's own end, without the parent's destructors.
         unsafe { libc::_exit(127) };
+    }
+    if let Some([_, write]) = told {
+        // SAFETY: the child's end, which it has its own copy of.
+        unsafe { libc::close(write) };
     }
     // The session's first process into the desktop's group while it waits
     // at the gate; where that fails the division is taken apart again (a
@@ -190,6 +218,14 @@ pub fn run(setup: Setup) -> i32 {
             said(why);
         }
     }
+    // (After the gate: the child waits there before it execs.)
+    if let Some(why) = told.and_then(|[read, _]| exec_failed(read)) {
+        let mut status = 0;
+        // SAFETY: our child, which ends at once.
+        while unsafe { libc::waitpid(pid, &mut status, 0) } < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {}
+        say(&FromWorker::Failed { reason: format!("the session couldn't start: {why}"), wrong: false });
+        return 1;
+    }
     say(&FromWorker::Started { pid });
     let mut status = 0;
     // SAFETY: our child.
@@ -198,6 +234,27 @@ pub fn run(setup: Setup) -> i32 {
     // (Dropping the transaction closes the session and its credentials.)
     drop(p);
     0
+}
+
+/// What the child wrote on `read` before it ended (why its exec failed),
+/// once its end is closed; None when its exec closed it unwritten. Closes
+/// `read`.
+fn exec_failed(read: i32) -> Option<String> {
+    let mut why = Vec::new();
+    let mut buf = [0u8; 512];
+    loop {
+        // SAFETY: our descriptor and our buffer.
+        let n = unsafe { libc::read(read, buf.as_mut_ptr().cast(), buf.len()) };
+        match n {
+            0 => break,
+            n if n > 0 => why.extend_from_slice(&buf[..n as usize]),
+            _ if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) => {}
+            _ => break,
+        }
+    }
+    // SAFETY: our descriptor.
+    unsafe { libc::close(read) };
+    (!why.is_empty()).then(|| String::from_utf8_lossy(&why).into_owned())
 }
 
 /// Whether what a worker is about to start is a person's Olo session
@@ -226,7 +283,15 @@ struct Account {
     shell: String,
 }
 
-fn account(user: &str) -> Option<Account> {
+/// `user`'s account: the system's, or in a test the one in its own
+/// `root/etc/passwd` (`test_root`), where the daemon finds its people too.
+/// (A test's runner may have no entry in the system's database.)
+fn account(user: &str, test_root: Option<&std::path::Path>) -> Option<Account> {
+    if let Some(root) = test_root {
+        let text = std::fs::read_to_string(root.join("etc/passwd")).ok()?;
+        let f: Vec<&str> = text.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.len() >= 7 && f[0] == user)?;
+        return Some(Account { uid: f[2].parse().ok()?, gid: f[3].parse().ok()?, home: f[5].to_owned(), shell: f[6].to_owned() });
+    }
     let c = CString::new(user).ok()?;
     // SAFETY: getpwnam's static entry, copied at once.
     unsafe {

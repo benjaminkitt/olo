@@ -19069,6 +19069,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 This keyboard has no backlight.
 このキーボードにバックライトはありません。
 
+The keyboard’s backlight can’t be changed while a remote device is connected.
+リモートのデバイスが接続している間は、キーボードのバックライトを変更できません。
+
 This message had {n} files attached; only its words are filled in.
 other: このメッセージには {n} 個のファイルが添付されていました。本文のみ入力されます。
 
@@ -28090,6 +28093,12 @@ The login service isn't answering ({})
 its connection ended
 接続終了
 
+Connected from {}
+{}から接続中
+
+Connected from {} over {}
+{1}経由で{0}から接続中
+
 Can’t check passwords ({})
 パスワードを確認できません（{}）
 
@@ -36171,3 +36180,228 @@ It closes once it’s sent.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}が {} のフォルダーにまだ残っているかもしれません。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
+
+{} is using this computer
+{} がこのコンピューターを使用中です
+
+{} is signing in
+{} がサインイン中です
+
+Connected over {} since {}.
+{} 経由で {} から接続しています。
+
+Press Return to disconnect it and lock this computer.
+Return キーで切断し、このコンピューターをロックします。
+
+Press Return to disconnect it.
+Return キーで切断します。
+
+Remote Desktop
+リモートデスクトップ
+
+Lets another device use this computer when you turn it on.
+オンにすると、別のデバイスからこのコンピューターを使えるようにします。
+
+Wi-Fi “{}”
+Wi-Fi「{}」
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+任意のリモートデスクトップ（RDP）アプリを使って、別のデバイスからこのコンピューターを使えます。サーバーは Olo 自身が動かします。
+
+Allow Remote Desktop connections to this computer
+このコンピューターへのリモートデスクトップ接続を許可
+
+Turn off Remote Desktop?
+リモートデスクトップをオフにしますか？
+
+{} is connected and will be disconnected. This computer stays locked.
+{} が接続中で、切断されます。このコンピューターはロックされたままです。
+
+Remote Desktop isn’t available on this screen.
+この画面ではリモートデスクトップを使えません。
+
+Off. Nothing is listening.
+オフ。何も待ち受けていません。
+
+Can’t listen
+待ち受けできません
+
+The Remote Desktop password could not be read.
+リモートデスクトップのパスワードを読み取れませんでした。
+
+The Remote Desktop settings could not be read.
+リモートデスクトップの設定を読み取れませんでした。
+
+The Remote Desktop certificate could not be read.
+リモートデスクトップの証明書を読み取れませんでした。
+
+Tick a network under Listen On. Nothing is listening.
+「待ち受けるネットワーク」でネットワークを選んでください。何も待ち受けていません。
+
+Waiting for {} to connect. Nothing is listening.
+{} の接続を待っています。何も待ち受けていません。
+
+Another program is using port {} on {}.
+別のプログラムがポート {} を {} で使っています。
+
+This computer refused port {} on {}.
+このコンピューターがポート {} を {} で拒否しました。
+
+In use by {} since {}.
+{} が {} から使用中です。
+
+Ready. Listening on {}.
+準備完了。{} で待ち受けています。
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+{} から、{} より {} 経由で接続中。このコンピューター自身の画面は暗いまま、スピーカーは無音のままです。
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+{} から、{} より {} 経由で接続中。このコンピューター自身の画面は暗いままです。
+
+To Connect
+接続するには
+
+Port {}
+ポート {}
+
+New Password…
+新しいパスワード…
+
+Made when Remote Desktop is first turned on
+リモートデスクトップを初めてオンにしたときに作られます
+
+Made with the password
+パスワードと一緒に作られます
+
+Make a new Remote Desktop password?
+リモートデスクトップの新しいパスワードを作りますか？
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+古いパスワードを保存したデバイスには新しいパスワードが必要になります。いま接続中のデバイスは接続したままです。
+
+Make New Password
+新しいパスワードを作成
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+別のデバイスのアプリは、初めて接続するときにフィンガープリントを表示します。これと一致するか確認してください。
+
+Listen On
+待ち受けるネットワーク
+
+Remote Desktop answers only on the networks ticked here.
+リモートデスクトップは、ここでチェックしたネットワークでのみ応答します。
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+{} 上の誰でもリモートデスクトップのサインインに到達できます。
+
+Allow connections before sign-in
+サインイン前の接続を許可
+
+Answer before sign-in for {} instead of {}?
+サインイン前の応答を {} に切り替えますか？（現在は {}）
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+このコンピューターでサインイン前に応答できるのは、1 人のリモートデスクトップだけです。{} の応答は止まります。
+
+Switch
+切り替え
+
+Needs Olo’s login screen on this computer.
+このコンピューターに Olo のログイン画面が必要です。
+
+Your home folder is locked until you sign in.
+ホームフォルダーはサインインするまでロックされています。
+
+Play sound on the other device
+別のデバイスで音を再生
+
+The connected device didn’t ask for sound when it connected.
+接続中のデバイスは、接続時に音を要求しませんでした。
+
+Share the clipboard’s text
+クリップボードのテキストを共有
+
+Keep this computer awake while Remote Desktop is on
+リモートデスクトップがオンの間、このコンピューターをスリープさせない
+
+Every connection also needs your account password, at the lock screen or the login screen.
+どの接続でも、ロック画面かログイン画面でアカウントのパスワードも必要です。
+
+A new password could not be made.
+新しいパスワードを作成できませんでした。
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+新しいパスワードは保存されましたが、リモートデスクトップはまだ古いパスワードしか受け付けません。
+
+Connections before sign-in could not be allowed.
+サインイン前の接続を許可できませんでした。
+
+The change could not be saved.
+変更を保存できませんでした。
+
+{n} failed sign-ins
+other: サインイン失敗 {n} 回
+
+Refused: someone else is signed in
+拒否: 別の人がサインインしています
+
+Did not sign in
+サインインしませんでした
+
+Less than a minute
+1 分未満
+
+Connected now
+接続中
+
+Interrupted
+中断
+
+Recent Connections
+最近の接続
+
+{n} this week
+other: 今週 {n} 件
+
+Lasted
+時間
+
+No device has connected yet.
+まだどのデバイスも接続していません。
+
+{} is using this computer. Click to disconnect.
+{} がこのコンピューターを使用中です。クリックすると切断します。
+
+Remote Desktop Preferences…
+リモートデスクトップの環境設定…
+
+{} connected
+{} が接続しました
+
+{}, over {}. This computer’s own screens stay dark.
+{}、{} 経由。このコンピューター自身の画面は暗いままです。
+
+{} was connected
+{} が接続していました
+
+{}, over {}.
+{}、{} 経由。
+
+{n} remote sessions since you locked
+other: ロックしてからのリモートセッション {n} 件
+
+{}.
+{}。
+
+{}, from {}. It was refused for 10 minutes.
+{}、{} から。この接続元は 10 分間拒否されました。
+
+{} was connected from {} to {}
+{} が {} から {} まで接続していました
+
+{}, {} to {}
+{}、{}〜{}
+
+{}, {} to {}, {}
+{}、{}〜{}、{}

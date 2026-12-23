@@ -19155,6 +19155,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 This keyboard has no backlight.
 इस कीबोर्ड में बैकलाइट नहीं है।
 
+The keyboard’s backlight can’t be changed while a remote device is connected.
+जब तक कोई रिमोट डिवाइस कनेक्ट है, कीबोर्ड की बैकलाइट नहीं बदली जा सकती।
+
 This message had {n} files attached; only its words are filled in.
 one: इस संदेश के साथ {n} फ़ाइल जुड़ी थी; केवल इसके शब्द भरे गए हैं।
 other: इस संदेश के साथ {n} फ़ाइलें जुड़ी थीं; केवल इसके शब्द भरे गए हैं।
@@ -28366,6 +28369,12 @@ The login service isn't answering ({})
 its connection ended
 कनेक्शन बंद हो गया
 
+Connected from {}
+{} से जुड़ा है
+
+Connected from {} over {}
+{} से {} के ज़रिए जुड़ा है
+
 Can’t check passwords ({})
 पासवर्ड की जाँच नहीं हो सकी ({})
 
@@ -36515,3 +36524,231 @@ It closes once it’s sent.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {} शायद अब भी {} के फ़ोल्डर में हैं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
+
+{} is using this computer
+{} इस कंप्यूटर का इस्तेमाल कर रहा है
+
+{} is signing in
+{} लॉगिन कर रहा है
+
+Connected over {} since {}.
+{} के ज़रिए {} से जुड़ा है।
+
+Press Return to disconnect it and lock this computer.
+इसे डिस्कनेक्ट करने और इस कंप्यूटर को लॉक करने के लिए Enter दबाएँ।
+
+Press Return to disconnect it.
+इसे डिस्कनेक्ट करने के लिए Enter दबाएँ।
+
+Remote Desktop
+रिमोट डेस्कटॉप
+
+Lets another device use this computer when you turn it on.
+चालू करने पर किसी दूसरे डिवाइस को यह कंप्यूटर इस्तेमाल करने देता है।
+
+Wi-Fi “{}”
+Wi-Fi “{}”
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+किसी भी रिमोट डेस्कटॉप (RDP) ऐप से दूसरे डिवाइस से इस कंप्यूटर का इस्तेमाल करें। सर्वर Olo खुद चलाता है।
+
+Allow Remote Desktop connections to this computer
+इस कंप्यूटर पर रिमोट डेस्कटॉप कनेक्शन की अनुमति दें
+
+Turn off Remote Desktop?
+रिमोट डेस्कटॉप बंद करें?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} कनेक्ट है और डिस्कनेक्ट हो जाएगा। यह कंप्यूटर लॉक रहेगा।
+
+Remote Desktop isn’t available on this screen.
+इस स्क्रीन पर रिमोट डेस्कटॉप उपलब्ध नहीं है।
+
+Off. Nothing is listening.
+बंद। कुछ भी सुन नहीं रहा है।
+
+Can’t listen
+सुन नहीं सकता
+
+The Remote Desktop password could not be read.
+रिमोट डेस्कटॉप पासवर्ड पढ़ा नहीं जा सका।
+
+The Remote Desktop settings could not be read.
+रिमोट डेस्कटॉप सेटिंग्स पढ़ी नहीं जा सकीं।
+
+The Remote Desktop certificate could not be read.
+रिमोट डेस्कटॉप प्रमाणपत्र पढ़ा नहीं जा सका।
+
+Tick a network under Listen On. Nothing is listening.
+“इन पर सुनें” में कोई नेटवर्क चुनें। कुछ भी सुन नहीं रहा है।
+
+Waiting for {} to connect. Nothing is listening.
+{} के कनेक्ट होने की प्रतीक्षा है। कुछ भी सुन नहीं रहा है।
+
+Another program is using port {} on {}.
+पोर्ट {} को {} पर कोई दूसरा प्रोग्राम इस्तेमाल कर रहा है।
+
+This computer refused port {} on {}.
+इस कंप्यूटर ने पोर्ट {} को {} पर अस्वीकार कर दिया।
+
+In use by {} since {}.
+{} द्वारा {} से इस्तेमाल में।
+
+Ready. Listening on {}.
+तैयार। {} पर सुन रहा है।
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+{} से, {} से {} के ज़रिए। इस कंप्यूटर की अपनी स्क्रीन अंधेरी और स्पीकर चुप रहते हैं।
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+{} से, {} से {} के ज़रिए। इस कंप्यूटर की अपनी स्क्रीन अंधेरी रहती हैं।
+
+To Connect
+कनेक्ट करने के लिए
+
+Port {}
+पोर्ट {}
+
+New Password…
+नया पासवर्ड…
+
+Made when Remote Desktop is first turned on
+रिमोट डेस्कटॉप पहली बार चालू होने पर बनता है
+
+Made with the password
+पासवर्ड के साथ बनता है
+
+Make a new Remote Desktop password?
+नया रिमोट डेस्कटॉप पासवर्ड बनाएँ?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+जिन डिवाइस ने पुराना पासवर्ड सहेजा है, उन्हें नया चाहिए होगा। अभी कनेक्ट डिवाइस कनेक्ट रहेगा।
+
+Make New Password
+नया पासवर्ड बनाएँ
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+दूसरे डिवाइस का ऐप पहली बार कनेक्ट होने पर एक फ़िंगरप्रिंट दिखाता है। जाँच लें कि वह इससे मेल खाता है।
+
+Listen On
+इन पर सुनें
+
+Remote Desktop answers only on the networks ticked here.
+रिमोट डेस्कटॉप केवल यहाँ चुने गए नेटवर्क पर जवाब देता है।
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+{} पर कोई भी रिमोट डेस्कटॉप के साइन-इन तक पहुँच सकता है।
+
+Allow connections before sign-in
+साइन इन से पहले कनेक्शन की अनुमति दें
+
+Answer before sign-in for {} instead of {}?
+साइन इन से पहले {} के लिए जवाब दें, {} की जगह?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+इस कंप्यूटर पर साइन इन से पहले केवल एक व्यक्ति का रिमोट डेस्कटॉप जवाब दे सकता है। {} का रुक जाएगा।
+
+Switch
+बदलें
+
+Needs Olo’s login screen on this computer.
+इस कंप्यूटर पर Olo की लॉगिन स्क्रीन चाहिए।
+
+Your home folder is locked until you sign in.
+आपका होम फ़ोल्डर तब तक लॉक रहता है जब तक आप साइन इन नहीं करते।
+
+Play sound on the other device
+दूसरे डिवाइस पर आवाज़ चलाएँ
+
+The connected device didn’t ask for sound when it connected.
+कनेक्ट किए गए डिवाइस ने कनेक्ट होते समय आवाज़ नहीं माँगी।
+
+Share the clipboard’s text
+क्लिपबोर्ड का टेक्स्ट साझा करें
+
+Keep this computer awake while Remote Desktop is on
+रिमोट डेस्कटॉप चालू रहने तक इस कंप्यूटर को जगाए रखें
+
+Every connection also needs your account password, at the lock screen or the login screen.
+हर कनेक्शन के लिए आपके खाते का पासवर्ड भी चाहिए, लॉक स्क्रीन या लॉगिन स्क्रीन पर।
+
+A new password could not be made.
+नया पासवर्ड नहीं बनाया जा सका।
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+नया पासवर्ड सहेजा गया है, लेकिन रिमोट डेस्कटॉप अब भी केवल पुराना पासवर्ड स्वीकार करता है।
+
+Connections before sign-in could not be allowed.
+साइन इन से पहले कनेक्शन की अनुमति नहीं दी जा सकी।
+
+The change could not be saved.
+बदलाव सहेजा नहीं जा सका।
+
+{n} failed sign-ins
+one: {n} विफल साइन-इन
+other: {n} विफल साइन-इन
+
+Refused: someone else is signed in
+अस्वीकार: कोई और साइन इन है
+
+Did not sign in
+साइन इन नहीं हुआ
+
+Less than a minute
+एक मिनट से कम
+
+Connected now
+अभी कनेक्ट है
+
+Interrupted
+बाधित
+
+Recent Connections
+हाल के कनेक्शन
+
+{n} this week
+one: इस हफ़्ते {n}
+other: इस हफ़्ते {n}
+
+Lasted
+अवधि
+
+No device has connected yet.
+अभी तक कोई डिवाइस कनेक्ट नहीं हुआ है।
+
+{} is using this computer. Click to disconnect.
+{} इस कंप्यूटर का इस्तेमाल कर रहा है। डिस्कनेक्ट करने के लिए क्लिक करें।
+
+Remote Desktop Preferences…
+रिमोट डेस्कटॉप प्राथमिकताएँ…
+
+{} connected
+{} कनेक्ट हुआ
+
+{}, over {}. This computer’s own screens stay dark.
+{}, {} के ज़रिए। इस कंप्यूटर की अपनी स्क्रीन अंधेरी रहती हैं।
+
+{} was connected
+{} कनेक्ट था
+
+{}, over {}.
+{}, {} के ज़रिए।
+
+{n} remote sessions since you locked
+one: लॉक करने के बाद से {n} रिमोट सत्र
+other: लॉक करने के बाद से {n} रिमोट सत्र
+
+{}.
+{}।
+
+{}, from {}. It was refused for 10 minutes.
+{}, {} से। इसे 10 मिनट के लिए अस्वीकार किया गया।
+
+{} was connected from {} to {}
+{} {} से {} तक कनेक्ट था
+
+{}, {} to {}
+{}, {} से {} तक
+
+{}, {} to {}, {}
+{}, {} से {}, {} तक

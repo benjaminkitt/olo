@@ -15,7 +15,7 @@ base64 = "0.22"
 p256 = { version = "0.14", features = ["pkcs8"] }
 p384 = { version = "0.14", features = ["pkcs8"] }
 p521 = { version = "0.14", features = ["pkcs8"] }
-ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["std", "ed25519", "rsa", "p256", "p384", "p521"] }
-rsa = { version = "=0.10.0-rc.19", default-features = false, features = ["std", "encoding"] }
+ssh-key = { version = "0.7.1", default-features = false, features = ["std", "ed25519", "rsa", "p256", "p384", "p521"] }
+rsa = { version = "0.10.0", default-features = false, features = ["std", "encoding"] }
 signature = "3"
 zeroize = "1"

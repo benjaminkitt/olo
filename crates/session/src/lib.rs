@@ -85,7 +85,9 @@ const SHELL: &[&[&str]] = &[&["olo-deskbar"], &["olo-tracker", "--desktop"]];
 /// title service for coding agents listens on another loopback port;
 /// DiskBackup backs up this computer's disk (only the logged-in session's);
 /// Calendar's service reminds of the person's events, To-Do's of their
-/// to-dos.
+/// to-dos; Remote Desktop answers devices on the computer's own
+/// addresses and takes app_server's private socket, which only the
+/// person's session offers.
 const REAL_SHELL: &[&[&str]] = &[
     &["olo-polkit-agent"],
     &["olo-notifications"],
@@ -116,6 +118,10 @@ const REAL_SHELL: &[&[&str]] = &[
     // The coding agents' tab title tool, over loopback HTTP (they
     // reconnect to it by themselves; Terminal's agent_title.rs).
     &["olo-terminal", "--mcp-service"],
+    // Remote Desktop: asleep while it's off, when nothing listens; on,
+    // it answers on the ticked networks' own addresses. As it starts it
+    // puts back sound a crash left with it.
+    &["olo-remote-desktop"],
 ];
 /// Whether this version starts `program` (a name or a path) as one of a
 /// session's shell services: `SHELL`, `REAL_SHELL`, an agent screen's
@@ -253,12 +259,13 @@ pub fn run() {
             block_signals();
             take_tmpdir();
             let resume = take_resume();
+            let remote = take_remote();
             take_runtime_dir(resume.is_some());
             take_socket(resume.as_ref().map(|r| r.display.as_str()));
             // The session runs the shell: above apps and background work
             // (olo_protocol::performance::tier; -5, the shell's).
             let _ = olo_system::priority::raise_self(-5);
-            Session::start(args, links, resume).run()
+            Session::start(args, links, resume, remote).run()
         }
     }
 }
@@ -443,6 +450,13 @@ struct Resume {
     /// nobody collected the control on the first attempt.
     #[serde(default)]
     private_launch: bool,
+    /// The login screen's listening socket for Remote Desktop.
+    #[serde(default)]
+    remote_fd: Option<RawFd>,
+    /// A remote login's hold not yet noted for a restart
+    /// (`Session::remote_note_owed`).
+    #[serde(default)]
+    remote_note_owed: bool,
     #[serde(default)]
     proxy: Option<Proxy>,
     /// Then nudge the programs whose files were replaced (see `bridge`).
@@ -557,9 +571,47 @@ struct Session {
     greeter: bool,
     /// Where it is asked about its services (`services::Control`).
     control: Option<services::Control>,
+    /// The login screen's listening socket for Remote Desktop, handed to
+    /// each app_server it starts.
+    remote_listen: Option<RawFd>,
+    /// Its first app_server starts dark and held for a device that
+    /// signed in at the login screen.
+    remote_held: bool,
+    /// That hold still to be noted for a restart: the note couldn't be
+    /// written before the first app_server started (`start_server`).
+    remote_note_owed: bool,
 }
 
 const RESUME_ENV: &str = "OLO_SESSION_RESUME";
+
+/// What `olo-login` gives a session for Remote Desktop (`olo_greet::remote`).
+#[derive(Default)]
+struct Remote {
+    /// The login screen's: the listening socket its app_server takes
+    /// devices' connections on, which only root can reach.
+    listen: Option<RawFd>,
+    /// A person's session begun from a login over Remote Desktop: its
+    /// first app_server starts dark and held for the device.
+    held: bool,
+}
+
+/// [`Remote`], taken out of the environment so nothing this starts sees
+/// it, and the socket kept from what it starts. Read once, at the start,
+/// before any thread.
+fn take_remote() -> Remote {
+    use olo_protocol::remote_desktop::{HELD_ENV, LISTEN_FD_ENV};
+    let listen = std::env::var(LISTEN_FD_ENV).ok().and_then(|v| v.parse::<RawFd>().ok()).filter(|fd| *fd > 2 && unsafe { libc::fcntl(*fd, libc::F_GETFD) } >= 0);
+    let held = std::env::var_os(HELD_ENV).is_some();
+    // SAFETY: single-threaded start-up.
+    unsafe {
+        std::env::remove_var(LISTEN_FD_ENV);
+        std::env::remove_var(HELD_ENV);
+    }
+    if let Some(fd) = listen {
+        set_cloexec(fd, true);
+    }
+    Remote { listen, held }
+}
 
 /// What a session that upgraded in place left this one to carry on
 /// (`RESUME_ENV`), taken out of the environment so nothing this starts
@@ -573,7 +625,7 @@ fn take_resume() -> Option<Resume> {
 }
 
 impl Session {
-    fn start(args: Vec<String>, links: passwords::Reader, resume: Option<Resume>) -> Session {
+    fn start(args: Vec<String>, links: passwords::Reader, resume: Option<Resume>, remote: Remote) -> Session {
         if let Some(r) = resume {
             log(format!("upgraded in place; resuming session on {}", r.display));
             return Session::resume(r, links);
@@ -582,6 +634,14 @@ impl Session {
         // The login screen's (olo-login's greeter session): the greeter
         // alone, as its own user, none of a person's services.
         let greeter = args.iter().any(|a| a == "--greeter");
+        // (Only the login screen takes devices' connections from olo-login.)
+        let remote_listen = remote.listen.filter(|fd| {
+            if !greeter {
+                // SAFETY: inherited, ours, and not wanted here.
+                unsafe { libc::close(*fd) };
+            }
+            greeter
+        });
         // An agent screen's: a session bus of its own (`own_bus`).
         let own_bus = args.iter().position(|a| a == "--own-bus").and_then(|i| args.get(i + 1)).cloned();
         let mut args = args;
@@ -646,6 +706,9 @@ impl Session {
             starting: (real_start && !greeter) || std::env::var_os("OLO_STARTUP_VEIL").is_some(),
             greeter,
             control: None,
+            remote_listen,
+            remote_held: remote.held && !greeter,
+            remote_note_owed: false,
         };
         s.own_files();
         s.control = services::Control::bind(&olo_protocol::services::socket_path(&runtime_dir(), &s.display));
@@ -801,6 +864,9 @@ impl Session {
             starting: false,
             greeter,
             control,
+            remote_listen: r.remote_fd.filter(|_| greeter).inspect(|fd| set_cloexec(*fd, true)),
+            remote_held: false,
+            remote_note_owed: r.remote_note_owed,
         };
         s.own_files();
         // (A session from before the mark says so from this upgrade on:
@@ -934,6 +1000,36 @@ impl Session {
         }
         if let Some(fd) = fds.get(2) {
             env.push(("OLO_WAYLAND_PROXY_FD", fd.to_string().into()));
+        }
+        // The login screen's socket for Remote Desktop's devices, to each
+        // app_server; a remote login's hold, to the first.
+        if let Some(fd) = self.remote_listen {
+            env.push((olo_protocol::remote_desktop::LISTEN_FD_ENV, fd.to_string().into()));
+            fds.push(fd);
+        }
+        // The hold is noted on disk first, as app_server notes a remote
+        // session for its next start (`remote_desktop::restart_marker`).
+        // One that ends before it is up is followed by one that finds the
+        // note and comes back locked, dark and held, never by the desktop
+        // on the computer's own displays. A note that can't be written is
+        // written before the next app_server instead: that one is told
+        // nothing of the hold, and without the note it started unlocked
+        // on the computer's own displays. (Should the first have written
+        // its own and let the device go meanwhile, the next waits for a
+        // device that has gone, locked and dark for a minute at most: the
+        // safe way round.)
+        if std::mem::take(&mut self.remote_held) {
+            self.remote_note_owed = true;
+            env.push((olo_protocol::remote_desktop::HELD_ENV, "1".into()));
+        }
+        if self.remote_note_owed {
+            let marker = olo_protocol::remote_desktop::restart_marker(&runtime_dir(), &self.display);
+            // (Written whole beside it, then put in its place: truncated
+            // in place, a note read as none.)
+            match olo_xdg::replace_file(&marker, std::process::id().to_string().as_bytes()) {
+                Ok(()) => self.remote_note_owed = false,
+                Err(e) => log(format!("Remote Desktop's hold can't be noted for a restart ({}): {e}", marker.display())),
+            }
         }
         // The first app_server of a session starting shows Olo's start-up
         // screen; one restarted, the upgrade's veil.
@@ -1686,6 +1782,7 @@ impl Session {
         }
         let services_fd = self.control.as_ref().filter(|_| services::supports(exe(), services::LISTENER)).map(services::Control::fd);
         fds.extend(services_fd);
+        fds.extend(self.remote_listen);
         let saved = services_fd.and_then(|_| self.control.as_ref()?.save(exe()));
         // The record file must stay open until exec, including on error.
         let (services_clients, _record) = saved.unzip();
@@ -1710,6 +1807,8 @@ impl Session {
             proxy,
             nudge,
             greeter: self.greeter,
+            remote_fd: self.remote_listen,
+            remote_note_owed: self.remote_note_owed,
         };
         let Ok(state) = serde_json::to_string(&resume) else { return };
         for &fd in &fds {
@@ -2649,6 +2748,9 @@ mod service_restart_tests {
             starting: false,
             greeter: false,
             control: Some(services::Control::new(path("services"), socket("services"))),
+            remote_listen: None,
+            remote_held: false,
+            remote_note_owed: false,
         }
     }
 

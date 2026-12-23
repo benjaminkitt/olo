@@ -261,14 +261,14 @@ fn the_largest_copy_a_terminal_keeps_reaches_an_app_over_the_socket_and_quic() {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
         let (by_quic, quic_took) = rt.block_on(async {
             use tokio::io::AsyncBufReadExt as _;
-            let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+            let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .unwrap()
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(Pinned(pin)))
                 .with_no_client_auth();
             tls.alpn_protocols = vec![olo_armada_proto::QUIC_ALPN.to_vec()];
-            let crypto = quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls), olo_pqc::tls::quic_initial_suite()).unwrap();
+            let crypto = olo_pqc::quic::client(tls).unwrap();
             let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
             endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
             let conn = endpoint.connect(([127, 0, 0, 1], port).into(), "olo-armadad").unwrap().await.expect("the QUIC handshake");
@@ -477,14 +477,14 @@ fn a_jobs_log_crosses_both_bridges_whole() {
 }
 
 async fn connected(port: u16, pin: String) -> (quinn::Endpoint, quinn::Connection) {
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Pinned(pin)))
         .with_no_client_auth();
     tls.alpn_protocols = vec![olo_armada_proto::QUIC_ALPN.to_vec()];
-    let crypto = quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls), olo_pqc::tls::quic_initial_suite()).unwrap();
+    let crypto = olo_pqc::quic::client(tls).unwrap();
     let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
     endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
     let conn = endpoint.connect(([127, 0, 0, 1], port).into(), "olo-armadad").unwrap().await.expect("the QUIC handshake");

@@ -20,7 +20,7 @@ olo-screen-fill-wire.workspace = true
 olo-armada-pty.workspace = true
 olo-armada-core.workspace = true
 olo-armada-elevation-wire = { path = "../../crates/armada-elevation-wire" }
-olo-pqc = { workspace = true, features = ["tls"] }
+olo-pqc = { workspace = true, features = ["tls", "quic"] }
 olo-sync.workspace = true
 getrandom = "0.3"
 # (`oa pin set --picture` decodes each picture whole before it is sent, as the format its first

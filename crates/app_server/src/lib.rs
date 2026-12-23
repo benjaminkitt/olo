@@ -24,6 +24,7 @@ pub mod input_handler;
 #[cfg(feature = "udev")]
 pub mod input_thread;
 pub mod remote;
+pub mod remote_desktop;
 pub mod render;
 pub mod shell;
 pub mod state;

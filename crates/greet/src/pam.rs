@@ -16,6 +16,8 @@ use crate::PromptKind;
 
 const PAM_SUCCESS: c_int = 0;
 const PAM_BUF_ERR: c_int = 5;
+const PAM_AUTH_ERR: c_int = 7;
+const PAM_MAXTRIES: c_int = 11;
 const PAM_CONV_ERR: c_int = 19;
 const PAM_PROMPT_ECHO_OFF: c_int = 1;
 const PAM_PROMPT_ECHO_ON: c_int = 2;
@@ -188,6 +190,8 @@ pub struct Pam {
     credentials: bool,
     session: bool,
     last: c_int,
+    /// The last authentication refused the answers ([`Pam::wrong_answer`]).
+    wrong: bool,
 }
 
 impl Pam {
@@ -216,7 +220,7 @@ impl Pam {
         if r != PAM_SUCCESS || handle.is_null() {
             return Err(format!("PAM couldn't start {service} ({r})"));
         }
-        Ok(Pam { lib, handle, _talk: talk, _conv: conv, credentials: false, session: false, last: PAM_SUCCESS })
+        Ok(Pam { lib, handle, _talk: talk, _conv: conv, credentials: false, session: false, last: PAM_SUCCESS, wrong: false })
     }
 
     fn check(&mut self, r: c_int) -> Result<(), String> {
@@ -234,10 +238,22 @@ impl Pam {
     pub fn authenticate(&mut self) -> Result<(), String> {
         // SAFETY: our handle.
         let r = unsafe { (self.lib.authenticate)(self.handle, 0) };
+        self.wrong = matches!(r, PAM_AUTH_ERR | PAM_MAXTRIES);
         self.check(r)?;
+        // (The account's check says PAM_AUTH_ERR too, pam_deny's for one,
+        // about an account and not the answers: never a wrong answer.)
         // SAFETY: as above.
         let r = unsafe { (self.lib.acct_mgmt)(self.handle, 0) };
         self.check(r)
+    }
+
+    /// Whether the last [`Pam::authenticate`] failed on the answers
+    /// themselves (`PAM_AUTH_ERR` or `PAM_MAXTRIES` from the
+    /// authentication: a wrong password), rather than on the account
+    /// after a right one (expired, locked, out of hours, a new password
+    /// needed) or on PAM.
+    pub fn wrong_answer(&self) -> bool {
+        self.wrong
     }
 
     /// Set an item: the session's terminal (`tty1`) or display.

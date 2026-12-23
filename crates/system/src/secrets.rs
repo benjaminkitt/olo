@@ -75,9 +75,14 @@ pub const DISKBACKUP_KEY: Kept = Kept { label: "Olo DiskBackup", attributes: &[(
 /// and its refresh token (JSON), for the service.
 pub const DISKBACKUP_GOOGLE: Kept = Kept { label: "Olo DiskBackup Google Drive", attributes: &[("application", "olo"), ("purpose", "diskbackup-google")], what: "DiskBackup", carry: Carry::Anywhere };
 
+/// The Remote Desktop password, which a device signs in to this computer
+/// with (NLA). It belongs to this computer: devices saved it for this one.
+pub const REMOTE_DESKTOP: Kept =
+    Kept { label: "Olo Remote Desktop", attributes: &[("application", "olo"), ("purpose", "remote-desktop-password")], what: "Remote Desktop", carry: Carry::SameComputer };
+
 /// Every secret Olo keeps in the keyring. One added anywhere goes here,
 /// or a backup leaves it behind.
-pub const KEPT: &[Kept] = &[PASSWORDS_KEY, POOL_KEY, GITHUB, TELEGRAM_API, TELEGRAM_SESSION, SECRETS_KEY, DISKBACKUP_KEY, DISKBACKUP_GOOGLE];
+pub const KEPT: &[Kept] = &[PASSWORDS_KEY, POOL_KEY, GITHUB, TELEGRAM_API, TELEGRAM_SESSION, SECRETS_KEY, DISKBACKUP_KEY, DISKBACKUP_GOOGLE, REMOTE_DESKTOP];
 
 /// The keyring answering on the bus now, by its own name there (its
 /// unique one): every call of one operation goes to it, the search, the

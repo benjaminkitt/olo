@@ -19069,6 +19069,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 This keyboard has no backlight.
 이 키보드에는 백라이트가 없습니다.
 
+The keyboard’s backlight can’t be changed while a remote device is connected.
+원격 기기가 연결되어 있는 동안에는 키보드 백라이트를 변경할 수 없습니다.
+
 This message had {n} files attached; only its words are filled in.
 other: 이 메시지에는 파일 {n}개가 첨부되어 있었습니다. 글자만 채워집니다.
 
@@ -28090,6 +28093,12 @@ The login service isn't answering ({})
 its connection ended
 연결 종료
 
+Connected from {}
+{}에서 연결됨
+
+Connected from {} over {}
+{1}를 통해 {0}에서 연결됨
+
 Can’t check passwords ({})
 암호를 확인할 수 없습니다({})
 
@@ -36171,3 +36180,228 @@ It closes once it’s sent.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}가 {} 폴더에 아직 남아 있을 수 있습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
+
+{} is using this computer
+{}에서 이 컴퓨터를 사용하는 중입니다
+
+{} is signing in
+{}에서 로그인하는 중입니다
+
+Connected over {} since {}.
+{}을(를) 통해 {}부터 연결되어 있습니다.
+
+Press Return to disconnect it and lock this computer.
+Return 키로 연결을 끊고 이 컴퓨터를 잠급니다.
+
+Press Return to disconnect it.
+Return 키로 연결을 끊습니다.
+
+Remote Desktop
+원격 데스크톱
+
+Lets another device use this computer when you turn it on.
+켜 두면 다른 기기에서 이 컴퓨터를 사용할 수 있게 합니다.
+
+Wi-Fi “{}”
+Wi-Fi ‘{}’
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+원격 데스크톱(RDP) 앱만 있으면 다른 기기에서 이 컴퓨터를 사용할 수 있습니다. 서버는 Olo가 직접 실행합니다.
+
+Allow Remote Desktop connections to this computer
+이 컴퓨터에 원격 데스크톱 연결 허용
+
+Turn off Remote Desktop?
+원격 데스크톱을 끌까요?
+
+{} is connected and will be disconnected. This computer stays locked.
+{}이(가) 연결되어 있으며 연결이 끊깁니다. 이 컴퓨터는 잠긴 상태로 유지됩니다.
+
+Remote Desktop isn’t available on this screen.
+이 화면에서는 원격 데스크톱을 사용할 수 없습니다.
+
+Off. Nothing is listening.
+꺼짐. 수신 대기 중인 것이 없습니다.
+
+Can’t listen
+수신 대기할 수 없음
+
+The Remote Desktop password could not be read.
+원격 데스크톱 암호를 읽을 수 없습니다.
+
+The Remote Desktop settings could not be read.
+원격 데스크톱 설정을 읽을 수 없습니다.
+
+The Remote Desktop certificate could not be read.
+원격 데스크톱 인증서를 읽을 수 없습니다.
+
+Tick a network under Listen On. Nothing is listening.
+‘수신 대기 네트워크’에서 네트워크를 선택하세요. 수신 대기 중인 것이 없습니다.
+
+Waiting for {} to connect. Nothing is listening.
+{} 연결을 기다리는 중입니다. 수신 대기 중인 것이 없습니다.
+
+Another program is using port {} on {}.
+다른 프로그램이 포트 {}을(를) {}에서 사용하고 있습니다.
+
+This computer refused port {} on {}.
+이 컴퓨터가 포트 {}을(를) {}에서 거부했습니다.
+
+In use by {} since {}.
+{}에서 {}부터 사용 중입니다.
+
+Ready. Listening on {}.
+준비됨. {}에서 수신 대기 중입니다.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+{}부터, {}에서 {}을(를) 통해 연결됨. 이 컴퓨터의 화면은 꺼진 채로, 스피커는 무음으로 유지됩니다.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+{}부터, {}에서 {}을(를) 통해 연결됨. 이 컴퓨터의 화면은 꺼진 채로 유지됩니다.
+
+To Connect
+연결 정보
+
+Port {}
+포트 {}
+
+New Password…
+새 암호…
+
+Made when Remote Desktop is first turned on
+원격 데스크톱을 처음 켤 때 만들어집니다
+
+Made with the password
+암호와 함께 만들어집니다
+
+Make a new Remote Desktop password?
+새 원격 데스크톱 암호를 만들까요?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+이전 암호를 저장한 기기에는 새 암호가 필요합니다. 지금 연결된 기기는 연결이 유지됩니다.
+
+Make New Password
+새 암호 만들기
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+다른 기기의 앱은 처음 연결할 때 지문을 표시합니다. 이 지문과 일치하는지 확인하세요.
+
+Listen On
+수신 대기 네트워크
+
+Remote Desktop answers only on the networks ticked here.
+원격 데스크톱은 여기에서 선택한 네트워크에서만 응답합니다.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+{}에 있는 누구나 원격 데스크톱 로그인 화면에 접근할 수 있습니다.
+
+Allow connections before sign-in
+로그인 전 연결 허용
+
+Answer before sign-in for {} instead of {}?
+로그인 전 응답 대상을 {}(으)로 바꿀까요? 지금은 {}입니다.
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+이 컴퓨터에서는 한 사람의 원격 데스크톱만 로그인 전에 응답할 수 있습니다. {}의 응답은 중지됩니다.
+
+Switch
+전환
+
+Needs Olo’s login screen on this computer.
+이 컴퓨터에 Olo 로그인 화면이 필요합니다.
+
+Your home folder is locked until you sign in.
+로그인할 때까지 홈 폴더가 잠겨 있습니다.
+
+Play sound on the other device
+다른 기기에서 소리 재생
+
+The connected device didn’t ask for sound when it connected.
+연결된 기기가 연결할 때 소리를 요청하지 않았습니다.
+
+Share the clipboard’s text
+클립보드 텍스트 공유
+
+Keep this computer awake while Remote Desktop is on
+원격 데스크톱이 켜져 있는 동안 이 컴퓨터를 깨어 있게 유지
+
+Every connection also needs your account password, at the lock screen or the login screen.
+모든 연결에는 잠금 화면이나 로그인 화면에서 입력하는 계정 암호도 필요합니다.
+
+A new password could not be made.
+새 암호를 만들 수 없습니다.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+새 암호가 저장되었지만 원격 데스크톱은 아직 이전 암호만 받습니다.
+
+Connections before sign-in could not be allowed.
+로그인 전 연결을 허용할 수 없습니다.
+
+The change could not be saved.
+변경 사항을 저장할 수 없습니다.
+
+{n} failed sign-ins
+other: 로그인 실패 {n}회
+
+Refused: someone else is signed in
+거부됨: 다른 사람이 로그인되어 있음
+
+Did not sign in
+로그인하지 않음
+
+Less than a minute
+1분 미만
+
+Connected now
+지금 연결됨
+
+Interrupted
+중단됨
+
+Recent Connections
+최근 연결
+
+{n} this week
+other: 이번 주 {n}건
+
+Lasted
+지속 시간
+
+No device has connected yet.
+아직 연결한 기기가 없습니다.
+
+{} is using this computer. Click to disconnect.
+{}에서 이 컴퓨터를 사용하는 중입니다. 클릭하면 연결을 끊습니다.
+
+Remote Desktop Preferences…
+원격 데스크톱 환경설정…
+
+{} connected
+{} 연결됨
+
+{}, over {}. This computer’s own screens stay dark.
+{}, {}을(를) 통해 연결. 이 컴퓨터의 화면은 꺼진 채로 유지됩니다.
+
+{} was connected
+{} 연결되었음
+
+{}, over {}.
+{}, {}을(를) 통해.
+
+{n} remote sessions since you locked
+other: 잠근 후 원격 세션 {n}개
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, {}에서. 10분 동안 거부되었습니다.
+
+{} was connected from {} to {}
+{}이(가) {}부터 {}까지 연결되었습니다
+
+{}, {} to {}
+{}, {}~{}
+
+{}, {} to {}, {}
+{}, {}~{}, {}

@@ -42,6 +42,7 @@ pub mod notify;
 pub mod notify;
 pub mod numbers;
 pub mod places;
+pub mod remote_desktop;
 pub mod restore;
 pub mod review;
 pub mod search;

@@ -509,14 +509,14 @@ async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, max: u
 }
 
 fn build_quic_server_config(cert: &olo_pqc::tls::MlDsa87Cert) -> Result<quinn::ServerConfig, String> {
-    let mut tls_cfg = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+    let mut tls_cfg = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| format!("TLS13 config error: {e}"))?
         .with_no_client_auth()
         .with_single_cert(vec![cert.cert.clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key.clone_key()))
         .map_err(|e| format!("ML-DSA-87 cert config error: {e}"))?;
     tls_cfg.alpn_protocols = vec![QUIC_ALPN.to_vec()];
-    let quic_crypto = quinn::crypto::rustls::QuicServerConfig::with_initial(Arc::new(tls_cfg), olo_pqc::tls::quic_initial_suite()).map_err(|e| format!("QUIC crypto error: {e}"))?;
+    let quic_crypto = olo_pqc::quic::server(tls_cfg).map_err(|e| format!("QUIC crypto error: {e}"))?;
     let mut server_cfg = quinn::ServerConfig::with_crypto(Arc::new(quic_crypto));
     let mut transport = quinn::TransportConfig::default();
     transport.max_idle_timeout(Some(Duration::from_secs(60).try_into().unwrap()));

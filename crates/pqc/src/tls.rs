@@ -52,6 +52,14 @@ pub static PQ_PREFERRED_CIPHER_SUITES: &[SupportedCipherSuite] = &[
 /// CNSA 2.0 256-bit TLS 1.3 cipher suites only (zero 128-bit suites, zero TLS 1.2).
 pub static PQ_STRICT_CIPHER_SUITES: &[SupportedCipherSuite] = &[r_aws::cipher_suite::TLS13_AES_256_GCM_SHA384, r_aws::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256];
 
+/// [`PQ_STRICT_CIPHER_SUITES`] and then `TLS13_AES_128_GCM_SHA256`, last,
+/// for Olo-to-Olo QUIC. QUIC protects its Initial packets with that suite
+/// (RFC 9001 §5.2), and rustls 0.23.48 and later refuse a QUIC connection
+/// whose provider lacks it. It never protects a link's traffic: the
+/// [`crate::quic`] configs end a handshake whose ServerHello names it.
+pub static PQ_STRICT_QUIC_CIPHER_SUITES: &[SupportedCipherSuite] =
+    &[r_aws::cipher_suite::TLS13_AES_256_GCM_SHA384, r_aws::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256, r_aws::cipher_suite::TLS13_AES_128_GCM_SHA256];
+
 /// Post-quantum-preferred `rustls` `CryptoProvider` for general internet TLS
 /// (HTTPS, IMAP, CalDAV, Google APIs, GitHub, AI endpoints, Token Manager).
 pub fn provider() -> CryptoProvider {
@@ -71,9 +79,10 @@ pub fn provider_with_default_suite_order() -> CryptoProvider {
     p
 }
 
-/// Strict post-quantum `rustls` `CryptoProvider` for Olo-to-Olo TLS 1.3 / QUIC
+/// Strict post-quantum `rustls` `CryptoProvider` for Olo-to-Olo TLS 1.3
 /// links: ML-KEM key exchange only (`MLKEM1024` preferred) and 256-bit AEAD
-/// cipher suites only (`AES-256-GCM-SHA384`, `ChaCha20-Poly1305`).
+/// cipher suites only (`AES-256-GCM-SHA384`, `ChaCha20-Poly1305`). QUIC
+/// links use [`strict_quic_provider`].
 pub fn strict_provider() -> CryptoProvider {
     let mut p = r_aws::default_provider();
     p.kx_groups = PQ_STRICT_KX_GROUPS.to_vec();
@@ -81,10 +90,25 @@ pub fn strict_provider() -> CryptoProvider {
     p
 }
 
-/// RFC 9001 §5.2 initial packet suite (`TLS13_AES_128_GCM_SHA256`) passed to
-/// `quinn::crypto::rustls::QuicServerConfig::with_initial` /
-/// `QuicClientConfig::with_initial` so QUIC handshake & 1-RTT traffic keys
-/// stay strictly 256-bit (`strict_provider()` excludes AES-128 from traffic).
+/// [`strict_provider`] for Olo-to-Olo QUIC links, with
+/// `TLS13_AES_128_GCM_SHA256` last for the Initial packets alone
+/// ([`PQ_STRICT_QUIC_CIPHER_SUITES`]). Build the link's quinn config with
+/// [`crate::quic::server`] or [`crate::quic::client`], which keep that suite
+/// from protecting traffic.
+pub fn strict_quic_provider() -> CryptoProvider {
+    let mut p = strict_provider();
+    p.cipher_suites = PQ_STRICT_QUIC_CIPHER_SUITES.to_vec();
+    p
+}
+
+/// Whether `suite` is one of [`PQ_STRICT_CIPHER_SUITES`], the 256-bit TLS 1.3
+/// suites a strict link may use for its traffic.
+pub fn is_strict_cipher_suite(suite: rustls::CipherSuite) -> bool {
+    PQ_STRICT_CIPHER_SUITES.iter().any(|s| s.suite() == suite)
+}
+
+/// The RFC 9001 §5.2 Initial packet suite (`TLS13_AES_128_GCM_SHA256`) that
+/// quinn's `with_initial` takes. [`crate::quic`] passes it.
 pub fn quic_initial_suite() -> rustls::quic::Suite {
     r_aws::cipher_suite::TLS13_AES_128_GCM_SHA256.tls13().and_then(|s| s.quic_suite()).expect("aws-lc-rs TLS13_AES_128_GCM_SHA256 QUIC initial suite")
 }

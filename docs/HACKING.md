@@ -1576,6 +1576,7 @@ after a burst it says a change).
 | `crates/fakesound` | `olo-fakesound`: a sound server for tests (enough of the PulseAudio protocol for Olo's players, the sound panel and the AirPods service; it plays nothing and says what it hears: HACKING, "To test sound"). A package of its own with only what it uses (`pulseaudio`, `olo-crash`, `olo-sync`): as a binary of olo-preview it was built again, to the same bytes, for every change to anything olo-preview depends on. |
 | `crates/dnf-fake` | `olo-dnf-fake` (`dnf-fake`): a stand-in PackageKit for tests, OS Updates' updates and repositories on a bus of the test's own ("OS Updates", Testing). A package of its own for the same reason as olo-fakesound (it was olo-system's, which it doesn't use); its test drives olo-system's own client of it. |
 | `crates/pacman` | `olo-pacman`: Arch's packages read natively for OS Updates ("OS Updates on Arch"): pacman.conf and what it includes, the local database, a repository's list (tar, gzip's or zstd's), `vercmp` as pacman's, the updates as `pacman -Qu` finds them, the lists fetched into Olo's own copy (`refresh`), pacman's log as transactions (`history`), changes made through libalpm, opened with `dlopen` (`alpm`), Arch's security tracker read and matched (`security`), packaging histories from Arch's GitLab and CachyOS's GitHub (`changes`), and what follows an update (`care`: Arch's news, `.pacnew` files, orphans, the cache, services on replaced libraries). Nothing links libalpm: releases are built on Fedora. |
+| `crates/remote-desktop` | `olo-remote-desktop`: Remote Desktop's service (issue #152; see "Remote Desktop's service"). It speaks RDP with IronRDP's server on the ticked networks' own addresses, signs devices in with NLA and the Remote Desktop password from the login keyring, and sends `REMOTE-1` as H.264, the session's sound and its clipboard's text. app_server's private socket gives it the display. Its command line is behind `olo remote-desktop status`, `disconnect` and `off`. |
 | `crates/richtext` | `olo-richtext`: formatted text documents in and out, natively (zip and quick-xml): Word (`.docx`: styles, numbering, hyperlinks' relationships), OpenDocument text (`.odt`: automatic and named styles, nested lists, `text:s` for runs of spaces) and RTF (`rtf.rs`: a reader of groups and control words (font and colour tables, the style sheet's names for kinds or else `\outlinelevel`, lists from the list table or Word 95's `\pn`, links from `HYPERLINK` fields, tables from `\intbl` paragraphs, `\cell` and `\row` (`\trhdr` a header), any Windows code page by `\ansicpg` or a font's `\fcharset`, `\u` with its fallbacks skipped, surrogate pairs, PNG and JPEG pictures where they are in the text, the header and footer; notes, hidden text and unknown `\*` destinations left out), and a writer of plain ASCII with a style sheet, a list table per numbered list and every paragraph's look spelled out, as RTF readers take a paragraph's look from its own words, not its style; the reader takes each kind's look off again). A `Document` of `Paragraph`s (kind: body, title, heading 1–3, quote, code; a list, bulleted or numbered, and its level; an indent; alignment; a `Picture` alone, placed by the alignment; or a `Table` in the flow: rows of cells of paragraphs, the first row maybe a header, the columns' widths if they have their own (`widths`, shares of the table after `tidy`: Word's `w:gridCol`s, OpenDocument's column styles, RTF's first row's `\cellx` edges), and each cell's end (`ends`: the character formatting at the end of a cell, which a program that keeps a row as one line gives the tab between two cells; RTF writes one with formatting as a group that starts again from `\plain` around the cell's `\cell` (`{\plain\b \cell}`), and a plain one bare unless the cell's paragraph is code; Word writes it as the last paragraph's mark, `w:pPr`'s `w:rPr`, and the Word reader leaves out a tracked change's record of the formatting before it (`w:rPrChange`, `w:pPrChange`, a table's); OpenDocument has no place for it), written ruled across the page in each format) of `Span`s (bold, italic, underline, struck out, size, colour, font, monospace, link, or a picture in the line in place of text, in the span's style (a picture in a link takes no blue or underline from it): Word's inline `w:drawing` in its run, OpenDocument's `as-char` frame, RTF's `\pict` in its run's group, which starts again from `\plain` when the picture has formatting of its own or is in code, as a cell's end does; an OpenDocument frame outside any paragraph, anchored to the page, is read as a picture paragraph where it stands; a font family whose name says it is monospaced, such as Consolas or Fira Code, reads back as `monospace` with no family, in text and cells' ends alike, though the writers write it as named), indents beyond the levels in points (`left`, `first`, `right`; read as whole levels and the rest) and tab stops (`Tab`: left, centre, right, decimal), and the document's font. `read`/`write` go by the file's extension; `Document::tidy` runs same-styled spans together (never a picture span) and makes a line break a new paragraph (in cells too), gives every row a cell for each column and every cell a paragraph, keeps a cell's end for each cell (none when all are plain), and makes a paragraph that is one plain picture span, set only by its alignment, a picture paragraph, so a document has one form in the model whichever file it came from. Every RTF file the writer makes carries a mark right after its first line, `{\*\olomark1 <64 hex digits>}` and a line end: SHA-256 over the tag `olo-richtext rtf mark 1` and a zero byte, every byte before the mark and every byte after it. `check_mark` checks a file's mark against its bytes: the first line exactly as the writer writes it, the mark right after it and exactly as written, version 1, the mark's control word nowhere else (read as the reader reads, so `\\olomark` in the text is text), the digest equal, the file at most `MARK_LIMIT` (256 MiB), and the check not stopped (its `stop` is asked before each mebibyte read, inside a long control word or number too); otherwise `Unmarked` says why (`Absent`, `Version`, `Changed`, `Elsewhere`, `Twice`, `TooLarge`, `Stopped`). It says nothing of who wrote a file, since anyone can make the digest, and a file an older Olo wrote has no mark (`Absent`), as another program's has none. `testdata/rtf-mark-1.rtf` is a file this build wrote, kept: a build that changes the writer or the mark's version adds one of its own, and every one must still pass. Light on purpose (StyledEdit links it; `preview` is far heavier), and round-trip tested; its files open in LibreOffice as they look in StyledEdit (`OLO_RICHTEXT_OUT=dir cargo test -p olo-richtext writes_samples` writes a sample of each; `OLO_RICHTEXT_READ=file cargo test -p olo-richtext reads_named_file -- --nocapture` prints how another program's file reads). |
 | `crates/syntax` | `olo-syntax`: source code coloured by syntax, in process, for every place Olo shows code (StyledEdit, Quick Look and the Viewer, the palette's answers: one table, so a file is the same language and the same colours in each; Ben, 2026-12-02: "unify them to use the same probably tree sitter is best"). Tree-sitter's grammars for 79 languages and formats, each compiled in, with its highlight query (its crate's, or `queries/`: `queries/README.md` says whose each is) whose captures map to the palette's token classes (`class_of`: `function.method.call` a function, `variable` plain inside a string). Most grammars are crates; those with no crate Olo can use are kept in `grammars/` and compiled by `build.rs`: Olo's own (Alloy `.al`, EBNF `.ebnf`, `gitignore`, `gitattributes`, `dotenv`, `gherkin`, `udev`: a `grammar.js` each, its generated `src/parser.c` checked in, made again by `tools/dev/grammars` with tree-sitter's CLI of the crate's version) and casey's `just` as published. `LANGUAGES`; `detect(path, first_line)`: a whole name (`Makefile`, `.gitignore`), the extension, the longest the table has (`project.nuget.cache` is JSON by `nuget.cache`; a dot file's name is its extension), a name with more to it (`file_names` with a `*`: `Dockerfile.*`, `.env.*`, `requirements*.txt`), where it is (`.git/config`), then its first line (a `#!` line's interpreter, `env -S` and versions too; `<?xml`); an extension two languages share is told by the first line or the folder (`shared`: `.m` MATLAB or Objective-C, `.cls` LaTeX or Apex, `.pod` Perl's documentation or a Podman unit, `.rules` polkit's JavaScript or udev's). `by_name` (an id, alias or extension: what a Markdown fence says). A `Highlighter` keeps one text's tree: `edit(&Edit)` per change (`Edit::new` with the lines it's on, or `Edit::in_text` counting them), `job(text)` the parse to run on a worker (one out at a time; a language's query compiles in its first, up to half a second for Swift's; `run_unless(stop)` gives up when told), `done(parsed)` takes the tree (edits made meanwhile applied to it; what changed: `Changed`), `classes(text, range)` the query over just those bytes. `colour(lang, text, most, stop)` is all of that in one call, for a text shown whole and never edited (a preview, a snippet): each line's stretches. **Which rule wins**: what's inside paints over what it's in, and of two rules for the same node the later wins, as in tree-sitter's own highlighter and Neovim's (a query begins `(identifier) @variable` and goes on to the particular); a few grammars' queries were written when the first won (the rule for any name comes last in them), and the table marks those `first_wins` (Go, Nix, Pascal, Device Tree, JSON, Batch, Emacs Lisp); `queries/README.md` says how to tell. Until 2026-12-02 the first won for every language, so in Python, JavaScript, C, Java, Ruby, C# and Zig a function's name showed plain: read a new grammar's query for where its rule for any name sits, and give its sample a function's name to hold it (`samples_colour_in_each_language`). **A rule's own conditions**: `#eq?`, `#match?` and `#any-of?` are tree-sitter's; `#lua-match?` (a Lua pattern, made a regular expression), `#has-ancestor?` and `#has-parent?` are Neovim's, which many queries are written with, and are checked here (`Test`); a condition Olo doesn't know colours nothing rather than everything; `#set! priority` is kept. Joined queries go base first (C's, then C++'s; JavaScript's, then TypeScript's; HTML's, then Svelte's; CSS's, then SCSS's; C's, then what GLSL's file adds after its `; inherits: c`). The data formats (TOML, YAML, INI, properties, JSON, XML, `.env`) read alike: a key is an attribute, a section a heading (a few rules of Olo's after their own). **Adding a language**: its crate in `Cargo.toml` (it must build against the `tree-sitter` here: one that depends on an older `tree-sitter` can't be used, since two can't be linked; `tree-sitter-language` is fine), a line in `LANGUAGES` in its place by id, a sample with what must be coloured in the test, its names in `detect`'s test if they're unusual. With no crate: a grammar in `grammars/` (`grammars/README.md`). Each grammar is in every program that colours code (StyledEdit, the palette, Tracker, the Viewer): 79 come to some 80 MB of tables in each, read from disk only where used. 100,000 lines of Rust: parsed in a second, a keystroke's reparse 16 ms (both on the worker), a screenful coloured in 0.35 ms. The kit's `code` module puts it in the editor. |
 | `crates/print` | `olo-print`: printing, natively. `Page`s of `Item`s (text at a baseline with its font, size, colour, width and lines; rectangles; lines; pictures, a PNG, JPEG, GIF or WebP file's bytes in a box), in points from the top left, made into a PDF by `pdf` (krilla: fonts found by fontdb, Olo's own for text naming none, embedded and subset, text stays text; a character the font lacks drawn from a face that has it, `ttf-parser` telling; bold from a variable font's default instance stroked as well as filled, as browsers print it). `ipp`: CUPS spoken to over IPP on `/run/cups/cups.sock` (else `localhost:631`; `OLO_CUPS_SOCKET` for a test's stand-in, as `talks_to_cups` has): `printers()` (name, description, state, paper), `default_printer()`, `print(printer, pdf, &Job)` (copies, paper, pages, sides). `panel::PrintPanel`: the Print window (printer or PDF File, paper, copies, pages; the printers asked for on a worker); `Paper`, `PAPERS` and `local_paper()` (US Letter where it is used, else A4). |
@@ -1787,7 +1788,9 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   says when: nothing is asked meanwhile), until the `Watch` is dropped;
   `hold_on(display, clip)` serves `clip` there from a thread until
   something else is copied, taking it off again when the `Held` is
-  dropped unless `Held::keep`. Agent Screens joins a screen's clipboard
+  dropped unless `Held::keep`; `hold_on_while(display, clip, wanted)`
+  copies nothing (None) if `wanted` says no once the display has been
+  reached. Agent Screens joins a screen's clipboard
   to the person's with them.
 * **`pbcopy` and `pbpaste`** (`apps/pb`), as macOS's, for people and
   agents in any shell: `pbcopy` puts what it reads on the clipboard as
@@ -2687,6 +2690,12 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `olo_kit::watch_password_displays` hears app_server's displays in
   `olo_protocol::password_displays`' order (the main display first,
   dark ones last), now and on every change, on a thread of its own.
+* Remote Desktop's line under the lock and login screens' panel:
+  `olo_kit::remote_line(text)`, `REMOTE_LINE_GAP` below the panel, its
+  monitor `olo_kit::monitor_mark` (Preferences' panel of a device
+  connected draws it at 32 points). The words several programs say
+  (a network's name, “Connected from …”, when a session was) are
+  `olo_kit::remote_desktop`'s.
 * A window opened from another (`open_window_here`) that takes a
   parent (floating, a dialog: an alert)
   has **the window it was opened from** for its parent
@@ -9021,6 +9030,67 @@ with `--revert-plymouth`.
   (`$XDG_STATE_HOME/olo/greeter.json`, in `/var/lib/olo-greeter`). It
   used to put the panel on the first display in a hash map's order,
   which changed from one start to the next (2026-12-15).
+* **Remote Desktop before sign-in** (#152; the service's side is in
+  "Remote Desktop's service"). Olo Doctor enrols the person who allows
+  it, with an administrator's password (`olo-doctor
+  --remote-desktop-before-sign-in`, `Step::EnrolRemoteDesktop`): their
+  name in `/etc/olo/remote-desktop-before-sign-in` (root's, mode 0644,
+  one person a computer; `--status` prints it), and lingering turned on
+  for them so their user unit starts with the computer. Lingering is
+  turned on first and the name written after it, so a refused linger
+  leaves the enrolment as it was; where the name can't be written,
+  lingering turned on for it is turned off again (lingering that was on
+  before stays). Doctor exits 3 when the administrator's password isn't
+  given, which Preferences takes as a quiet cancel: only when pkexec says
+  its dialog was dismissed (exit 126). A helper that ended before it was
+  ready for any other reason (pkexec's 127, a crash) is a failure, exit
+  1, and Preferences says so.
+  Lingering stays on when the box is unticked, since other services of
+  theirs may need it. `olo-login` listens on `/run/olo-login/remote-desktop.sock` (mode
+  0666) and answers a request for the login screen only when the
+  caller's user is the enrolled person, its process runs in their
+  `olo-remote-desktop.service` (its cgroup), nobody is signed in, and
+  the greeter's session is up. Any other caller is answered and closed
+  in the accept thread as it connects, before a thread is spent on it;
+  at most four connections are open at once, a caller has 10 s to send
+  its request, and every refusal closes the connection. Errors from
+  `accept` (out of descriptors) pause it, from 10 ms doubling to 1 s.
+  A request while a login's session is starting is refused `busy`, and
+  one with no Olo session to start `no_olo_session`. A request that
+  finds an earlier device's connection already closed by the service
+  lets that device go and attaches the new one. The answer is `attached` with a
+  descriptor beside it: a connection to the login screen's app_server.
+  `olo-login` makes that connection on
+  `/run/olo-login/remote-greeter.sock`, a socket it binds afresh for
+  each greeter session (umask 0177) and hands down as an inherited
+  descriptor (`OLO_REMOTE_DESKTOP_FD`: the worker, `olo-session`, which
+  keeps it across a re-exec, then app_server). The service never
+  connects to the login screen itself. Any login under way stops as a
+  device attaches, so a password typed at the computer a moment before
+  can't carry the device into that session; a login whose session is
+  already starting is never stopped. While a device is attached, the
+  greeter is told (`Event::Remote`) and shows a line under its panel,
+  “Connected from sam-macbook over Tailscale” (or the address alone),
+  the user list holds the enrolled person alone, and the session list
+  Olo's alone (`sessions::OLO`), with no chooser shown; both lists come
+  back whole when the device goes, and a remote sign-in leaves the
+  session the greeter remembers as it was. `olo-login` refuses to begin
+  a login for anyone else, or any other session, whatever the greeter
+  shows. It tells the service of each wrong password (`wrong_password`;
+  only when PAM's authentication itself refused it, never an account
+  refused after the right password; the service counts them against the
+  device's address) and of the sign-in (`signed_in`). That session
+  starts with `OLO_REMOTE_HELD=1`, dark and held for the device, and
+  `signed_in` is sent once it has started, after the greeter has gone:
+  the service's capture of the login screen ends before it. A device
+  that signed in stays attached while its session starts; if the session
+  ends before it starts, the device goes without `signed_in` and the
+  login screen comes back. The worker says the session started only once
+  its program runs: the child writes why its exec failed down a pipe the
+  exec closes unwritten, so a session whose program isn't there, or
+  whose terminal can't be opened, is a failure and no sign-in.
+  `olo-login` passes sockets and counts only.
+  It never reads the Remote Desktop password or the service's files.
 * **Plymouth handed over as GDM does** (apps/login `plymouth.rs`,
   Plymouth's own protocol on its abstract socket): told to let go of the
   screen before the greeter's session takes it, then, once the greeter
@@ -9191,6 +9261,27 @@ computer: the firmware's own logo still comes first, before Linux.
 
 **Testing.** Never with the real PAM, the machine's seat or its boot:
 
+* `cargo test -p olo-login --test remote`
+  (`the_login_screen_goes_only_to_the_enrolled_persons_device`): the
+  daemon in `--test DIR` with `DIR/root/etc/olo/remote-desktop-before-sign-in`,
+  the test as the service (on `DIR/remote-desktop.sock`; in a test the
+  unit isn't checked) and as the login screen's app_server (listening on
+  `DIR/remote-greeter.sock`). Another person enrolled is refused; the
+  enrolled one gets the connection to the login screen, the greeter's
+  lists shrink to them and to Olo's session and come back after, and a
+  login for anyone else or any other session is refused; a password
+  accepted just before the device came doesn't start a session for it;
+  a wrong password reaches the service and an account refused after the
+  right one doesn't; the sign-in reaches the service; the session starts
+  held; a second request after the sign-in is refused; and each refused
+  connection is closed. `a_session_starting_is_never_stopped_for_a_device`:
+  a device that asks while a session starts is refused `busy`, and one
+  whose session never starts gets no `signed_in`. The greeter's
+  `a_remote_sign_in_keeps_the_remembered_session`. To picture the
+  greeter's line, run the daemon and the greeter as below and play the
+  device the same way: listen on `DIR/remote-greeter.sock`, then send
+  `{"type":"login_screen","device":{"name":…,"network":…}}` on
+  `DIR/remote-desktop.sock` and keep the connection open.
 * `cargo test -p olo-login` (`a_login_from_start_to_finish`: the daemon
   with `--test DIR`, a greeter asking who and which sessions, a wrong
   password and the right one through a worker's PAM conversation on a
@@ -16344,7 +16435,14 @@ zwp_idle_inhibit inhibitor, and IPC connections that asked
 `Request::KeepAwake` (for as long as they stay open: olo-portal holds one
 for each app's wake lock, through the Inhibit portal or
 `org.freedesktop.ScreenSaver`, `apps/portal/src/inhibit.rs`, released
-when the app lets go or leaves the bus) count as activity. `Request::PowerStatus` and
+when the app lets go or leaves the bus) count as activity. A `KeepAwake`
+with `sleep_only` holds off only the sleep: the displays dim, turn off
+and lock on their own timers, and nothing lights them as it comes.
+Sleep then counts from the later of the last input and the last tick
+that saw the hold, so a holder restarted by an upgrade doesn't put the
+computer to sleep in the gap (`keep_from_sleep`,
+`a_hold_on_sleep_alone_lets_the_displays_turn_off_and_lock`). Remote
+Desktop asks this way. `Request::PowerStatus` and
 `Event::PowerChanged` report it all, with the built-in display's brightness
 (`Request::SetBrightness`, perceptual 0–1). Brightness, volume and
 microphone keys are taken by app_server (the microphone key, a
@@ -18440,6 +18538,559 @@ frame's ordinary way). Not tried on a dock: a test's session has no
 connectors, so this is by reading and by the kernel's log of that day;
 TODO has what Ben is to try, and what isn't known (whether a forced
 probe says "disconnected" before the kernel gives up on the link).
+
+## Remote Desktop in app_server (app_server remote_desktop.rs, udev_remote.rs; `olo_protocol::remote_desktop`)
+
+Olo's Remote Desktop (issue #152) lets another device use the person's
+own session over RDP. The service, `olo-remote-desktop`, speaks RDP;
+app_server gives a signed-in device a display of its own and keeps the
+computer's own displays and input out of it. The two talk over a
+private socket, `$XDG_RUNTIME_DIR/olo-DISPLAY-remote`, in JSON lines:
+the service asks (`Ask`: `enter`, `resize`, `input`, `leave`) and
+app_server answers (`Said`: `entered`, `resized`, `locked`, `ended`,
+`refused`).
+
+Only one program may connect. app_server offers the socket only in the
+person's own session at the computer (no test desktop, Agent Screen or
+login screen), at mode 0600, and accepts a connection only from
+`olo-remote-desktop` installed beside it, run by the same user, and
+either started by the session that started app_server or inside
+`olo-remote-desktop.service` (its cgroup). A second connection is
+refused while one is open. A test desktop names the program it trusts
+in `OLO_REMOTE_DESKTOP_TEST_PEER` instead; the person's session ignores
+that variable.
+
+Entering (`remote_enter`), in this order:
+
+1. The session locks, so the device signs in at the lock screen, and
+   the marker for a restart (below) is written. A device is refused if
+   it can't be.
+2. The computer's displays go dark and its keyboard, pointer, touch
+   and tablet stop reaching programs (`remote_console_event`, first in
+   `process_input_event`; the input thread's pointer plane is cleared).
+   What is held down at the computer is let go (`remote_take_console`):
+   its keys, by the seat and by the keymap (`release_every_key`, or the
+   device's first press of one was taken for a repeat and dropped, and a
+   ⌘ held at the computer made the device's keys chords), its mouse
+   buttons (the window under them gets the release) and the power
+   button's hold, whose releases would otherwise never come.
+3. `REMOTE-1` is added at the device's size and scale
+   (`Size::fitted`: at least 1280 × 800 points, at most 3840 × 2160
+   pixels, the scale in quarters from 1 to 2; the shape is first kept
+   to what both limits allow, and the scale checked again after the
+   pixel cap), and the layout moves to it: every other display leaves
+   the layout as a closed lid's panel does (`remote_hide_others`), and
+   its windows go with it. Its texture is made before it takes the size
+   (`resize_remote_output`); if that fails, the device is refused, and a
+   later resize that fails is refused and keeps the old size.
+4. Only then does app_server answer `entered`, and the service may
+   capture `REMOTE-1` through the usual capture protocols.
+
+Leaving (`remote_leave`) runs the other way: the session locks first,
+then the computer's displays come back with their windows, `REMOTE-1`
+goes, and the displays light up at the lock screen. app_server leaves
+by itself when the socket closes for any reason, so a service that
+crashes leaves the computer locked.
+
+While a device is connected:
+
+- The computer's displays stay dark. Remote input is synthetic input
+  and lights nothing (`holds` in `power_activity`), not even under the
+  curtain; a backlight it would have lit is lit at the first input after
+  the device leaves (`Power::unlit`). Keys the device typed as
+  characters (`keysym_input`) are let go when it leaves, with the Shift
+  they added, each as the key it went down as: resolved again after the
+  layout changed (US to German), `y` let go of Z. A key pressed at the
+  computer shows the curtain for a minute: black, the slate monitor,
+  who is connected and since when, and “Press Return to disconnect it
+  and lock this computer.” Return (or the keypad's Enter) ends the
+  session. Nothing pressed at the computer reaches a program, not even
+  the release of a key let go after the session ended (Return's). On a
+  built-in display that slept for idleness, its backlight at 0, the
+  curtain is lit at the kept brightness as it goes up and put out again
+  as it goes (`curtain_backlight`), also once the device's input has
+  woken the displays for the session without lighting them (`unlit`);
+  the displays' sleep doesn't put it out while it shows.
+- The keys for the computer's own hardware do nothing
+  (`keys::THE_COMPUTERS` in power.rs, checked first in `media_key`):
+  brightness, the keyboard's light, airplane mode, sleep and the camera
+  key. They can only be the device's or a program's synthetic ones, and
+  they changed a backlight kept dark for the device or cut it off with
+  nobody at the computer. The volume, microphone and program keys still
+  work. For the same reason the power status reports neither the
+  backlight's level nor the keyboard light's while the device has the
+  session, so Preferences shows no slider for them, and the requests
+  that set them (`SetBrightness`, `SetKeyboardBacklight`,
+  `SetOutputBrightness` for one of the computer's own displays) are
+  refused with `KEPT_DARK`.
+- `REMOTE-1` is drawn offscreen (udev_remote.rs) into a texture on the
+  primary GPU, at most at 60 Hz and only when something on it changed.
+  It is never kept warm by the once-a-second redraw (`keep_warm`).
+- `REMOTE-1` doesn't count as an outside display (`is_outside_connector`),
+  so a closed lid still suspends the computer as it would without it.
+- A display plugged in meanwhile stays out of the layout too. One
+  unplugged meanwhile (a monitor's link can drop while the displays are
+  off) is forgotten (`RemoteDesktop::forget`, from `remove_connector`
+  and `test_display_gone`) and doesn't come back when the device leaves.
+  Brought back, it stood beside the new output udev gives the monitor
+  when it returns, two outputs of one name. The lock screen asked to
+  cover one of them twice and Smithay ended it. Its windows keep it as
+  their home (`move_off_display` leaves a home that isn't there alone),
+  so they go back to it when it is plugged in again.
+- The curtain is never drawn on a display switched off, and leaving
+  clears what the curtain cached (its pictures are keyed by the
+  display's width too).
+- Lines on the socket are read 64 KiB a wake, and a line longer than
+  1 MiB, finished or not, ends the connection. A connection that can't
+  be taken (out of descriptors or memory) turns the listening socket off
+  for a pause, 10 ms doubling to 1 s, instead of waking the loop again at
+  once; a signal or a caller gone before it was taken just moves on.
+- A marker beside the lock's, `olo-remote-DISPLAY`
+  (`olo_protocol::remote_desktop::restart_marker`, which app_server and
+  `olo-session` both use), holds the session's id. An app_server that restarts and finds it comes back locked, dark
+  and held off, and waits `HOLD_GUARD` (60 s) for the service before
+  it gives the computer back, locked. A session started from the login
+  screen over Remote Desktop gets `OLO_REMOTE_HELD=1` and starts the
+  same way, except that it is already signed in, so the device enters
+  unlocked once. `olo-session` writes the marker before it starts that
+  session's first app_server, so an app_server that crashes before the
+  device enters still comes back held; app_server drops
+  `OLO_REMOTE_HELD` before any thread starts, so one started again comes
+  back locked. Both write the marker whole beside it and rename it into
+  place (`olo_xdg::replace_file`): written in place, a write cut short
+  left an empty marker, which reads as none. Where `olo-session` can't
+  write it, it writes it before the next app_server instead; where
+  app_server can't, the signed-in session it holds is locked, and the
+  device signs in at the lock screen.
+
+At the login screen (`olo-session --greeter`) app_server listens on
+the socket `olo-login` gave it instead (`OLO_REMOTE_DESKTOP_FD`, taken
+by `main` before any thread starts and kept only if it is a listening
+Unix socket) and accepts only root, which is `olo-login`. For each
+connection it makes the login screen a Wayland connection of its own,
+a socket pair whose server end is an ordinary client (`ours` false),
+and sends the other end as the first line's descriptor (`capture`).
+The service captures the login screen through it, as it captures
+`REMOTE-1` in a session, and app_server closes that client when the
+control connection closes or when sending it fails. The login screen
+has no lock to enter at: app_server says `locked` and writes no marker.
+
+The tests: `remote_desktop_tests.rs` drives the order through a socket
+pair on the test rig (windows moved and given back, the session locked,
+the computer's keys, a key held at the computer and one held across a
+change of layout, a restart and a remote sign-in, also one whose hold
+can't be noted), olo-session's `tests/remote.rs` checks that a hold it
+couldn't note is noted before the next app_server starts, and
+`tests/remote_desktop.rs` connects to a headless app_server's real
+socket, as a stranger and as the trusted program, and, as the login
+screen's (`OLO_GREETER`, with a listener the test hands down), checks
+the capture connection with a Wayland round trip and its end when the
+control connection closes.
+
+## Remote Desktop's service (crates/remote-desktop, `olo-remote-desktop`)
+
+The service speaks RDP (IronRDP's server, versions pinned exactly in
+its `Cargo.toml`). It runs as the person, as a child of their session
+(`REAL_SHELL`), and costs nothing while Remote Desktop is off: no
+socket is open, and it sleeps until its settings, the keyring's lock
+or the network change. It follows each file itself with inotify, never
+its folder (the runtime folder changes several times a second), and a
+queue that overflowed reads them all again. One copy of each kind runs
+at a time: a second waits on the first's lock
+(`$XDG_RUNTIME_DIR/olo-remote-desktop.lock`, the unit's
+`olo-remote-desktop-unit.lock`) before it touches the sound or the
+state. Its notices and `--status` follow Olo's language and clock
+(`app_server.json`). Its files are in `olo_protocol::remote_desktop`:
+the settings (`remote-desktop.json`, only the Preferences panel writes
+them), the state it publishes for the panel, Deskbar and `olo
+remote-desktop status` (`$XDG_RUNTIME_DIR`), and the certificate,
+recent connections and sound marker in its kept folder. When the
+settings can't be read (a file written halfway, a read that fails), the
+service keeps the settings in force. A service that starts without them
+stays off, and leaves before sign-in as it is, until it can read them.
+Backup carries
+the settings, in one part with the password (“Remote Desktop”), which
+goes only in a sealed backup. It leaves the kept folder out
+(`state/remote-desktop`): the certificate and its key, `nla`, Recent
+Connections and the marks are this computer's, and another computer's
+certificate would change the fingerprint every device saved.
+
+- **Where it listens.** Only on the present addresses of the networks
+  ticked in Listen On (`net::present`: Tailscale by interface or by its
+  ranges, a Wi-Fi network by its interface and name from NetworkManager,
+  for every Wi-Fi adapter that joined one, wired Ethernet), each address
+  bound on its own, never `0.0.0.0`. It binds again when an address
+  comes or goes, closing a listener before it binds the same address
+  again. A signal's strength or a link's rate changing wakes nothing.
+  The service waits for NetworkManager to come on the bus (`until_up`).
+  If NetworkManager is there but can't be followed yet, the service
+  asks again after 1 s, doubling the wait each time, six times at
+  most, and then waits for NetworkManager to start again
+  (`network::follow_links`). An address another program holds
+  (`PortTaken`) is tried again the same way, six times at most, since
+  nothing says when it is let go. A listener waits out an error that
+  passes (out of descriptors for a moment) and reports one that doesn't,
+  which the status shows.
+  Connections accepted and not yet looked at are at most 16; more are
+  closed at once.
+- **Status.** Off, no network ticked, can't start (the password can't
+  be read from the keyring, or by the unit from the file written for
+  it, or the certificate can't be read: `CantStart`),
+  can't listen on an address, waiting for a network, or listening, in
+  that order. A certificate or key that can't be read is reported, not
+  made again; only one that isn't there is made.
+- **Signing in.** TLS with its own RSA certificate, then NLA
+  (CredSSP) and nothing else: a client that offers TLS alone is turned
+  away before anything is drawn. The account's user name and the
+  Remote Desktop password from the login keyring (`secrets::REMOTE_DESKTOP`,
+  20 letters and digits that can't be mistaken for each other) are
+  given to IronRDP as an NT hash (`$NTLM$:`), so the password itself
+  is never in its memory. Each connection gets a server of its own, so
+  a wrong password is told by the error's cause (`sspi`'s `LogonDenied`)
+  and counted against the address it came from: five in ten minutes
+  turn that address away for ten minutes (limits.rs). Recent Connections
+  keeps the wrong passwords from an address that count now on one row,
+  dated from the first of them, and those that have aged out stay on a
+  row of their own. After New Password the service reads its keys
+  again. If the keyring can't be read then, the old keys stay until the
+  keyring changes, and the service reads the new ones before it answers.
+- **One device at a time.** A device that signs in while another is
+  connected takes over: the first is let go, its session's task leaves
+  app_server and closes its socket, and only then does the second ask
+  app_server to `enter`. If the first hasn't given the computer back
+  within 30 s, the second is turned away. Its row in Recent Connections
+  says it passed the password and was turned away (`turned_away`, with
+  `did_not_sign_in`), and no notice says it was connected. Each
+  connection has a number of its own (`Connection::id`, from the clock,
+  so the session's copy and
+  the unit never give the same one), which its row in Recent
+  Connections, the state's `connected` and the lock screen's wrong
+  passwords carry. A row ends when its connection does, or when the
+  service stops. When Recent Connections can't be read, the service
+  adds nothing to them, so nothing already in them is lost.
+- **Input.** The device's keys and pointer go to app_server through a
+  queue of 1024 batches, at most 4096 events a line and 256 KiB a write,
+  well under app_server's 1 MiB line. A queue that stays full ends the
+  connection; nothing waits on app_server. The newest size the device
+  asks for is kept apart from the queue and written once app_server
+  reads again, so a full queue never drops it. Each app_server the device
+  enters gets a queue of its own: what was queued for the login screen
+  goes with it, and input that comes while the device moves into the
+  session goes nowhere. Leaving goes ahead of any input still queued,
+  and a write app_server isn't taking is given up, so the socket's end
+  reaches it at once. An app_server that hasn't closed its end 30 s
+  later (`LEAVE_GUARD`) is cut off (`Desktop::cut`), and the service
+  says the computer is free only after that: `Session::closed` answers
+  once the task that conducts the session lets go of its `Conducting`
+  hold, however that task ends. A connection that stops while it enters
+  the session signed in to gives that session back at once, and never
+  shows it.
+- **Pictures.** The capture thread asks for a frame of `REMOTE-1` only
+  when the screen changed, at most 30 times a second, and only while
+  fewer than two frames (or the device's own window, if smaller) are
+  taken and not yet acknowledged: the one waiting, the one being coded
+  and those sent. A still screen sends nothing. The coding thread
+  encodes H.264 in full-range BT.709 for RDP's graphics pipeline
+  (MS-RDPEGFX 3.3.8.3.1), AVC444 where the device offers it (luma
+  alone) and AVC420 otherwise, one codec for the surface's life. It
+  codes a frame only when the device's window has room. A frame that
+  doesn't go is coded again once from a key frame, so the last picture
+  of a still screen arrives. The two threads wait on one condition
+  variable, and every change to what they wait for (a frame, EGFX
+  ready, an acknowledgement, the end) is made under its lock. A device
+  without EGFX gets bitmaps; when the size changes, the connection is
+  activated again at the new size first. The pointer goes as its own
+  image.
+- **Sound.** While a device is in the person's session and “Play sound
+  on the other device” is ticked, the computer's speakers are silent:
+  the service adds an output of its own (`olo.remote-desktop`), makes it
+  the default and moves every stream to it. Once the device's sound
+  channel has started, it records that output's monitor
+  (`Capture::start_fixed_for`, which ends rather than move to another
+  source) and sends 16-bit PCM, at most ten 20 ms blocks queued or
+  unconfirmed. A device that asked for sound at the computer leaves it
+  there; one that asked for none, or opened no sound channel, still
+  silences the room. The box takes effect at once, both ways, and the
+  service publishes whether the speakers are silent (`speakers_silent`)
+  and where the device wants the sound (`takes_sound`) for the panel.
+  `speakers_silent` is true only once every stream is on Remote
+  Desktop's output: a program can ask that its stream never move, and
+  that stream goes on playing on the speakers. Unticking the box drops
+  the blocks not yet sent at once, before the sound thread hears of it.
+  Each connection has one `rd-sound` thread for all of this, woken
+  through an eventfd beside the sound server's events
+  (`Streams::wait_or`); RDP's handlers only tell it. Before it takes the
+  sound it holds an exclusive lock (`sound.lock`) and writes a marker
+  (`sound.json`: the default before, and each stream that played on
+  another output, to go back there), so a crash leaves nothing behind
+  that the next start doesn't put back (`sound::restore`, also
+  `olo-remote-desktop --restore-sound`, which leaves a sound another
+  process holds alone). A connection that wants the sound while another
+  has it (one before it in this process, or the other copy still putting
+  it back) waits: a thread of its own blocks on the lock and wakes the
+  sound thread once it has it. Taking the sound waits on the sound
+  server, so what the box and the device want is looked at again before
+  a stream moves or a block is sent. Giving it back checks where each
+  stream went; one that isn't on the output it played on (the sound
+  server refused the move, or sent it elsewhere) keeps the marker, and
+  the next restore or connection puts it back there. As the service
+  ends it waits up to 10 s for its connections to give the sound back
+  (`sound::settle`). It never changes
+  the speakers' volume or mute. WirePlumber makes a new output or
+  default a moment after it's asked, so `audio::add_output`,
+  `remove_output` and `make_default_output_for_now` return once the
+  server shows the change.
+- **Clipboard.** Text only, both ways, and only while the session is
+  unlocked and “Share the clipboard's text” is ticked; the box takes
+  effect at once. Each connection has an `rd-clipboard` thread that
+  follows the session's own display (`clipboard::watch_text`, which
+  reads only text, at most 4 MiB, and gives a program 5 s to hand it
+  over), answers the device and converts UTF-16. An `rd-clipboard-put`
+  thread puts the device's text on the session's clipboard
+  (`hold_on_while`); only the newest text waits for it, so a display slow
+  to take one holds up nothing else. A text goes on only while the box,
+  the lock and the device's place are as they were when it came;
+  unticking and ticking the box again counts as a change. The thread
+  checks that once the display has been reached, before it copies the
+  text there, and again after, taking the text off again if something
+  changed meanwhile. The device's own
+  text coming back is not offered to it again (the last four are
+  remembered); when the copied text goes, a device holding it is told
+  there is nothing to paste, also when it went while the session was
+  locked, as the session opens.
+- **Before sign-in.** With “Allow connections before sign-in” ticked
+  and the person enrolled (Doctor; see "Remote Desktop before sign-in"
+  under Olo's login screen), the service also runs as the user unit
+  `olo-remote-desktop.service` (`--before-sign-in`; `start_unit` writes
+  and enables it). The keyring is closed until sign-in, so the session's
+  copy writes the password's NT hash to `nla` in the kept folder (mode
+  0600) for the unit to read. Unticking removes the file and disables
+  the unit. One copy listens at a time. The session's copy stands by
+  only once `nla` is written and the unit has started; until then, or if
+  either fails, it goes on serving, and its state says that nothing
+  answers before sign-in (`before_sign_in_failed`) until the unit serves
+  or the box is unticked. As it stands by it closes its listeners and
+  ends any handshake under way. It follows the unit's process (a
+  pidfd), as the unit's state names it, or as systemd names the unit's
+  main process before the unit has written its state. When that process
+  ends and systemd says the unit stopped or failed, or names no process
+  for a minute, the session's copy serves again until the settings
+  change. A session's copy that starts while the unit serves (after an
+  upgrade, or signing in again) stands by at once and leaves the unit
+  and its state alone. The unit quits once the box is unticked or
+  someone else is enrolled (both copies follow
+  `/etc/olo/remote-desktop-before-sign-in`) and no device is connected.
+  Until its device has gone, a unit that isn't wanted any more takes no
+  one new: it closes its listeners and ends any handshake under way, so
+  no device reaches the login screen once the box is unticked, and
+  another account's copy can listen on the same addresses. The
+  session's copy stands by only when no device
+  is connected to it. After an upgrade the unit starts again as the new
+  program, in the same process, once no device is connected or at the
+  password (a device that passed it and is about to begin counts). The
+  unit also looks at its program's file once as it starts following
+  it, since an upgrade can come while it waits for its lock or puts the
+  sound back. A device the unit signs in goes to the
+  person's running session if there is one (`live_socket`: a listening
+  `olo-*-remote` socket in `/proc/net/unix`). Otherwise the unit asks
+  `olo-login` for the login screen. If someone else is signed in, the
+  device is sent IronRDP's “server denied connection” and the refusal
+  is recorded. A device turned away for any other reason (another
+  device there, no Olo session, `olo-login` out of reach) is sent the
+  same, and its row says it passed the password and was turned away.
+  At the login screen the picture comes through the login screen's
+  capture connection, and sound and the clipboard wait for the
+  session. When the device signs in, the service waits up to
+  `CARRY_GUARD` (60 s) for the new session's app_server and carries the
+  same RDP connection over to it at the same size. Recent Connections
+  marks a device that left the login screen without signing in
+  (`did_not_sign_in`).
+- **The panel.** Preferences ▸ Remote Desktop
+  (apps/preferences/src/remote_desktop.rs) writes the settings and
+  follows the state, Recent Connections, the certificate, who is
+  enrolled and `olo-login`'s socket with inotify, all on one worker
+  thread, so nothing waits on the disk while it draws (its window waits
+  for the first reading, `hold_first_show`, and says “Reading…” if it
+  is shown first). Nothing in it can be changed until the settings have
+  been read (`Shared::known`; a missing file is the defaults), since a
+  change before then would save the defaults over the person's
+  choices. Until then the status line says what the service does, and
+  a settings file that can't be read is logged. A change shows at once
+  and is saved on the worker,
+  which writes the settings as the panel shows them when it comes to
+  the save (`Job::Save` carries none), so a change from the enrolment's
+  thread and one from the window reach the disk in the order they were
+  made. A reading that comes before it is written leaves it as it is,
+  and one that can't be written says so under the status and puts back
+  what is in force. A save or a new password still on its way keeps the
+  program running after its window closes (`expect_window`). If the
+  worker can't be started, that is logged and nothing in the panel can
+  be changed. A job the worker can no longer
+  take, or an enrolment whose thread can't be started, is said under
+  its control, and a change is put back. Turned off with a device
+  connected, the box is unticked at once, and the status line and the
+  device's panel follow the service: “In use by …” and Disconnect until
+  the service says the device has gone (it publishes Off while one is
+  still leaving), “Ready. Listening on …” while it still listens. With
+  “Allow connections before sign-in” ticked, while the service says its
+  unit couldn't start or has stopped (`State::before_sign_in_failed`),
+  the box stays ticked with “Connections before sign-in could not be
+  allowed.” under it. `OLO_REMOTE_DESKTOP_DEMO=1` gives a test desktop
+  Olo's login screen and the person enrolled, for pictures of that part.
+  The worker's disk and keyring are behind `Io`, so the tests hold each
+  answer back or have it fail. The fingerprint it shows is the one the
+  service publishes, else the SHA-256 of the certificate's DER, as the service
+  gives it. The address is the Tailscale name while Tailscale is
+  ticked, else the address of the first network ticked and here.
+  “Play sound on the other device” and “Share the clipboard's text” sit
+  under To Connect, and change the session of a device connected now.
+  Sound ticked for a device that didn't ask for it (`takes_sound`) says
+  “The connected device didn’t ask for sound when it connected.” While
+  `REMOTE-1` is among the displays, Preferences ▸ Keyboard says “The
+  keyboard’s backlight can’t be changed while a remote device is
+  connected.” where it would say the keyboard has none. Recent Connections keeps an address's
+  wrong passwords as one row (“3 failed sign-ins”) until the fifth
+  turns that row into the refusal. The panel reads the password from
+  the keyring only on its worker thread, to show it or to copy it (as a
+  secret, taken off the clipboard after Passwords' time), and forgets it
+  when its window closes or Remote Desktop is turned off. A reading for
+  a Show that was hidden since is dropped (`Shared::shows`), as is one
+  that comes when the panel is off again (a save that failed put back
+  Off, where Hide can't be pressed). On an Agent Screen the service doesn't run,
+  and nothing in the panel can be used. New Password… makes a new
+  password in the keyring (`olo_system::remote_desktop::renew`) and
+  touches `$XDG_RUNTIME_DIR/olo-remote-desktop-password`
+  (`rd::tell_new_password`), so the service reads its keys again
+  without the settings being written. Where that file can't be written,
+  To Connect says “The new password is saved, but Remote Desktop still
+  accepts only the old one.” with Try Again beside it, which writes the
+  file again and makes no other password. A device connected keeps its
+  connection, and the old keys stay if the new ones can't be read.
+  While the unit serves, `nla` is written again first, and the keys are
+  kept only once it is, so a failed write is tried again.
+- **Deskbar.** While a device is connected (the state's `connected`,
+  read in the real session only), the tray shows the monitor with the
+  red dot that marks a program controlling the computer. Its menu has
+  Disconnect (`olo-remote-desktop --disconnect`) and the panel.
+- **Keeping awake.** With “Keep this computer awake” ticked, the
+  session's copy holds app_server's `KeepAwake` with `sleep_only` on a
+  connection of its own, made again when app_server starts again. The
+  computer doesn't sleep for idleness, and the displays still turn off
+  and the screen still locks on their own timers. The unit holds
+  logind's sleep lock as `block-weak` (so a person can still put the
+  computer to sleep) and an idle lock, and the same `KeepAwake` of the
+  session the person is signed in to, when there is one. The first
+  version held the screens' own `KeepAwake`, so while Remote Desktop
+  was on the displays never turned off and the screen never locked by
+  itself. A copy restarted by an upgrade under the lock screen lit the
+  displays again (2026-12-23). An app_server whose socket is there but
+  that doesn't take `KeepAwake` (busy, or starting) is asked again after
+  1 s, doubling the wait each time, six times at most, and after that
+  only once its socket changes.
+- **Notices.** The service posts “sam-macbook connected” once the
+  device has passed the lock screen (the desktop's `Locked { locked:
+  false }`: `Session::passed`). At the next unlock at the computer it
+  posts what happened since: one session, several in one notice, and
+  each address turned away after five wrong passwords (notices.rs).
+  That unlock is told by a mark, `seen` in the kept folder, holding the
+  time of the last unlock at the computer. olo-lock writes it on a
+  thread of its own when it is unlocked at the computer (a password
+  typed on one of the computer's own displays, a finger or a face; not a
+  password typed on `REMOTE-1`), in the person's own session
+  (`olo_xdg::session::real`: an Agent Screen's lock screen shares the
+  runtime folder and home, and writes nothing), once Remote Desktop has
+  been used here (its kept folder is there), on or off. Who unlocked is
+  decided as the unlock happens. When the thread decided it from who
+  was connected by then, a device that unlocked and left at once was
+  taken for the person, and a device that connected meanwhile kept the
+  person's return from being marked. The service writes the mark at
+  start when the person is at the computer. With
+  no mark yet there is nothing to tell, so the first one only sets the
+  time.
+- **The lock screen.** olo-lock appends a line with the connection's
+  number to `$XDG_RUNTIME_DIR/olo-remote-desktop-wrong` for each wrong
+  password typed on `REMOTE-1`, which only the lock screen of the session
+  the device is in covers (`Msg::Submit` names the display). The number
+  is the connection the lock screen last read as it was typed, and the
+  line is written only if that connection is still there once PAM has
+  answered: a device that took another's place meanwhile didn't type it,
+  and nobody is charged. A password typed on another display is the
+  person's at the computer, also in another session of theirs that
+  shares the runtime folder, and counts against no device. Only a
+  password PAM asked for and refused counts (`auth::try_password`'s
+  `wrong_password`): an account refused after the right one, or a
+  lockout, doesn't. pam_faillock's lockout is told by its message before
+  the prompt (“The account is locked due to 3 failed logins.”, looked up
+  in PAM's own catalog, so in whatever language it speaks), as the
+  password module then refuses the right password too. A lockout
+  configured `silent` (as Fedora's authselect sets up `with-faillock`)
+  says nothing, can't be told from a wrong password, and counts.
+  olo-lock reads Remote Desktop's files on a thread of its own, never
+  before the session is locked. The service counts the lines with the
+  number of the device connected now
+  against its address, like any other wrong password, and the fifth
+  ends the connection. olo-lock shows a line under its panel
+  (`olo_kit::remote_line`, the login screen's too): on `REMOTE-1`
+  “Connected from sam-macbook over Tailscale”, and on the computer's own
+  displays after a session, until the next unlock, “sam-macbook was
+  connected from 14:02 to 14:47”, in the person's own session only.
+  While `REMOTE-1` is among the displays it covers (`Lock::covered`, on
+  each `Outputs`), a device is connected to this session and only the
+  password unlocks it. The fingerprint reader isn't started, or is
+  stopped, and the camera isn't asked (`look`), so neither the device's
+  input, which woke the camera, nor a finger or a face at the computer
+  lets anyone into the session the device is using. What a stopped
+  listen still had on its way, a match too, isn't heard (`Lock::listen`),
+  nor a look begun before. The panel's hint is the one shown with no
+  reader enrolled (“Enter your password”) on every display. Once
+  `REMOTE-1` has gone, the reader listens and the camera looks again; the
+  new listen waits for the stopped one to let go of the reader, which
+  fprintd lets one program claim at a time. olo-lock tells by what it
+  covers, not by Remote Desktop's state, which an Agent Screen's lock
+  screen shares.
+
+`olo remote-desktop status [--json]`, `disconnect` and `off` (the `olo`
+script, only on the computer Olo runs on) run `olo-remote-desktop
+--status`, `--disconnect` (SIGUSR1 to the service) and `--off`. There is
+no way to turn it on, add a network or read the password from a
+command. The status says “Before sign-in: answers” only while the unit
+serves and listens (its state's process is in
+`olo-remote-desktop.service`). While the box is ticked and the session's
+copy answers instead, it says “doesn't answer, because its service isn't
+running (olo-remote-desktop.service)”, and otherwise “doesn't answer”.
+`--json` keeps `before_sign_in` (the box) and adds
+`answers_before_sign_in`.
+
+The tests (src/tests.rs) run the service in a world of its own
+(`service::World`): loopback addresses for the networks, a certificate
+and password made in the test, a stand-in for app_server's socket, and
+IronRDP's own client signing in as a device would, and reading why the
+service closed the connection where it says. They check that
+nothing listens while it is off or on a network that isn't ticked, that
+app_server is asked for nothing before the password passes (a wrong one,
+or a client without NLA), and that five wrong passwords turn an address
+away. Before sign-in, with a stand-in for `olo-login` (`Login` in the
+tests): a device that signs in at the login screen follows into the
+session, one is turned away with “server denied connection” while
+someone else is signed in, wrong
+passwords at the login screen count toward the limit, and the unit
+serves while the box is ticked and hands back once it is unticked. A new
+password signs the next device in while the old one is refused and the
+device connected stays; wrong passwords at the lock screen count toward
+the limit; and the person is told of each connection and refusal once,
+at the next unlock after it. Other tests drive what goes wrong for a
+moment or between two copies. A port another program held, settings or
+Recent Connections that can't be read, and a new password made while the
+keyring is locked or while the unit serves are among them. So are a
+password's file that can't be written, a unit that ends before it writes
+its state or that is no longer enrolled, a session's copy that starts
+while the unit serves, and an upgrade heard as a handshake finishes.
+tests/status.rs runs `--status` against files of its own.
+`sound_comes_back_after_a_crash` and the `sound::tests` are live tests,
+run in a private sound server (`tools/dev/pw-sandbox`) one at a time:
+each asserts `audio::sandbox()` first and takes the same lock.
+crates/system/tests/nm_follow.rs is a live test on a private bus
+(`dbus-daemon`).
 
 ## Each display on its own GPU (app_server udev.rs; Preferences ▸ Display ▸ Graphics)
 
@@ -43980,6 +44631,25 @@ the world": quinn, rustls with aws-lc, rcgen).
   the channel ended, a link up of any kind keeps it no longer than the
   wait or the first deadline: an app's own link dialled again has no
   token-checked stream yet when it is up.
+- *Its cipher suites* (this link and Armada's QUIC bridge, `olo_pqc::quic`;
+  2026-12-22, #152). ML-KEM key exchange, and AES-256-GCM or
+  ChaCha20-Poly1305 for the traffic. QUIC protects its Initial packets
+  with AES-128-GCM (RFC 9001), and rustls 0.23.48 and later refuse a QUIC
+  connection whose provider lacks it, so `strict_quic_provider()` lists it
+  last. The configs `olo_pqc::quic::server` and `client` make, from a
+  rustls config built with that provider, keep AES-128 to the Initial
+  packets of a link that connects. A handshake that would go on with it
+  ends before it completes, with no stream read or written (the server's
+  own handshake messages may be protected with it by then). The server
+  picks the first suite in its own list that the client offers. Each end
+  ends a handshake before it completes when its ServerHello, or a
+  HelloRetryRequest before it, names another suite, however the CRYPTO
+  frames split the message
+  (`olo_quic_links_agree_on_a_256_bit_suite`,
+  `a_peer_offering_only_aes_128_is_refused`,
+  `a_retried_handshake_split_into_bytes_ends_on_aes_256`,
+  `an_olo_client_refuses_aes_128_in_split_and_retried_hellos`).
+  `strict_provider()` has no AES-128, and isn't for QUIC.
 - *What goes over it.* Every stream to the host's Rex server opened
   while it is up (`SshSessionPool::open_rex_channel`): each a QUIC
   stream that the helper joins to a `rex … dial-stdio` of its own (as

@@ -547,6 +547,11 @@ fn warm_now(unattended: bool, drawn_ago: std::time::Duration) -> bool {
 /// or two each second (and one more as it goes), so the window still
 /// goes straight to the display between.
 fn keep_warm(output: &Output, fullscreen: bool) -> Option<smithay::backend::renderer::element::solid::SolidColorRenderElement> {
+    // (Never on Remote Desktop's display: a pixel changed every second
+    // would be a frame encoded and sent over the network every second.)
+    if output.name() == olo_protocol::remote_desktop::OUTPUT {
+        return None;
+    }
     WARM.with(|w| {
         let mut w = w.borrow_mut();
         let now = std::time::Instant::now();

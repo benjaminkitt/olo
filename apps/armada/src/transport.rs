@@ -3265,7 +3265,7 @@ async fn try_bootstrap_quic(
                 return Err(format!("the host's QUIC bridge bound loopback {bound_ip} only").into());
             }
 
-            let mut tls_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+            let mut tls_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .map_err(|e| format!("TLS13 client config: {e}"))?
                 .dangerous()
@@ -3273,7 +3273,7 @@ async fn try_bootstrap_quic(
                 .with_no_client_auth();
             tls_cfg.alpn_protocols = vec![QUIC_ALPN.to_vec()];
 
-            let quic_crypto = quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls_cfg), olo_pqc::tls::quic_initial_suite()).map_err(|e| format!("QUIC client crypto: {e}"))?;
+            let quic_crypto = olo_pqc::quic::client(tls_cfg).map_err(|e| format!("QUIC client crypto: {e}"))?;
             let mut client_cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
             let mut transport = quinn::TransportConfig::default();
             transport.keep_alive_interval(Some(Duration::from_secs(10)));
@@ -5308,14 +5308,14 @@ pub(crate) mod test_rpc {
             // In-process CNSA 2.0 QUIC server.
             let cert = olo_pqc::tls::generate_mldsa87_self_signed("olo-armadad").unwrap();
             let sha384 = cert.sha384_hex.clone();
-            let mut srv_tls = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+            let mut srv_tls = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .unwrap()
                 .with_no_client_auth()
                 .with_single_cert(vec![cert.cert.clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key.clone_key()))
                 .unwrap();
             srv_tls.alpn_protocols = vec![QUIC_ALPN.to_vec()];
-            let srv_crypto = quinn::crypto::rustls::QuicServerConfig::with_initial(Arc::new(srv_tls), olo_pqc::tls::quic_initial_suite()).unwrap();
+            let srv_crypto = olo_pqc::quic::server(srv_tls).unwrap();
             let srv_cfg = quinn::ServerConfig::with_crypto(Arc::new(srv_crypto));
             let srv_ep = quinn::Endpoint::server(srv_cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
             let quic_addr = srv_ep.local_addr().unwrap();
@@ -5387,15 +5387,15 @@ pub(crate) mod test_rpc {
                 }
             });
 
-            // Real client side using `Sha384PinVerifier` + `strict_provider` + `QUIC_ALPN`.
-            let mut cli_tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+            // Real client side using `Sha384PinVerifier` + `strict_quic_provider` + `QUIC_ALPN`.
+            let mut cli_tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .unwrap()
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(Sha384PinVerifier { expected_hex: sha384 }))
                 .with_no_client_auth();
             cli_tls.alpn_protocols = vec![QUIC_ALPN.to_vec()];
-            let cli_crypto = quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(cli_tls), olo_pqc::tls::quic_initial_suite()).unwrap();
+            let cli_crypto = olo_pqc::quic::client(cli_tls).unwrap();
             let cli_cfg = quinn::ClientConfig::new(Arc::new(cli_crypto));
             let mut cli_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
             cli_ep.set_default_client_config(cli_cfg);
@@ -5493,14 +5493,14 @@ pub(crate) mod test_rpc {
 
             let cert = olo_pqc::tls::generate_mldsa87_self_signed("olo-armadad").unwrap();
             let sha384 = cert.sha384_hex.clone();
-            let mut srv_tls = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+            let mut srv_tls = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .unwrap()
                 .with_no_client_auth()
                 .with_single_cert(vec![cert.cert.clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key.clone_key()))
                 .unwrap();
             srv_tls.alpn_protocols = vec![QUIC_ALPN.to_vec()];
-            let srv_crypto = quinn::crypto::rustls::QuicServerConfig::with_initial(Arc::new(srv_tls), olo_pqc::tls::quic_initial_suite()).unwrap();
+            let srv_crypto = olo_pqc::quic::server(srv_tls).unwrap();
             let mut srv_cfg = quinn::ServerConfig::with_crypto(Arc::new(srv_crypto));
             if let Some(rwnd) = stream_rwnd {
                 let mut transport = quinn::TransportConfig::default();
@@ -5526,14 +5526,14 @@ pub(crate) mod test_rpc {
                 }
             });
 
-            let mut cli_tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+            let mut cli_tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .unwrap()
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(Sha384PinVerifier { expected_hex: sha384 }))
                 .with_no_client_auth();
             cli_tls.alpn_protocols = vec![QUIC_ALPN.to_vec()];
-            let cli_crypto = quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(cli_tls), olo_pqc::tls::quic_initial_suite()).unwrap();
+            let cli_crypto = olo_pqc::quic::client(cli_tls).unwrap();
             let cli_cfg = quinn::ClientConfig::new(Arc::new(cli_crypto));
             let mut cli_ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
             cli_ep.set_default_client_config(cli_cfg);

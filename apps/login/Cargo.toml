@@ -18,3 +18,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 libc = "0.2"
+# (Reads a line and the descriptor beside it, as the service does.)
+olo-protocol.workspace = true
+# (Waits for a file the daemon or a session writes, as the kernel says.)
+olo-watch.workspace = true

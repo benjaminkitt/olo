@@ -2907,11 +2907,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.move_off_display(gone, &to);
     }
 
-    fn move_off_display(&mut self, gone: &Output, to: &Output) {
+    pub(crate) fn move_off_display(&mut self, gone: &Output, to: &Output) {
         let key = display_key(gone);
         self.auto.leave(&gone.name(), &key);
         let windows: Vec<WindowElement> = self.all_windows().into_iter().filter(|w| self.display_of(w).as_ref() == Some(gone)).collect();
         let mut by_workspace: std::collections::BTreeMap<u32, Vec<WindowElement>> = Default::default();
+        // (Remote Desktop's display coming or going: `remote_desktop`.)
+        let remote = [gone, to].iter().any(|o| o.name() == olo_protocol::remote_desktop::OUTPUT);
         for w in windows {
             let ws = self.workspace_of(&w);
             // A second monitor can leave before the lid opens. Keep the
@@ -2919,8 +2921,12 @@ impl<B: Backend + 'static> AnvilState<B> {
             // when the outside monitor goes back to mirroring the panel.
             // So too for a display switched off: it comes back, and a
             // second one going off meanwhile isn't the window's home.
+            // And for a monitor unplugged before or during a remote
+            // session: plugged in again, it has its windows back.
             let returning = w.meta().away.borrow().as_ref().is_some_and(|(home, _)| {
-                self.lid_hidden.iter().chain(self.space.outputs()).any(|o| is_internal(&o.name()) && display_key(o) == *home) || self.displays_off.iter().any(|o| o != gone && display_key(o) == *home)
+                self.lid_hidden.iter().chain(self.space.outputs()).any(|o| is_internal(&o.name()) && display_key(o) == *home)
+                    || self.displays_off.iter().any(|o| o != gone && display_key(o) == *home)
+                    || (remote && !self.has_display(home))
             });
             if w.meta().moved_on_purpose.replace(false) || !returning {
                 *w.meta().away.borrow_mut() = Some((key.clone(), ws));
@@ -2933,6 +2939,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// Whether the display `key` names is one of the computer's now: in
+    /// the layout, mirroring, switched off, or out of it for a closed lid
+    /// or a remote session.
+    fn has_display(&self, key: &str) -> bool {
+        self.space.outputs().chain(&self.mirrors).chain(&self.displays_off).chain(&self.lid_hidden).chain(&self.remote_desktop.hidden).any(|o| display_key(o) == key)
+    }
+
     fn restore_panels(&mut self) {
         for panel in std::mem::take(&mut self.lid_hidden) {
             if let Some(global) = panel.user_data().get::<OutputGlobal>() {
@@ -2942,7 +2955,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    fn clear_leftover_fullscreen(&mut self, output: &Output) {
+    pub(crate) fn clear_leftover_fullscreen(&mut self, output: &Output) {
         if let Some(w) = output.user_data().get::<crate::shell::FullscreenSurface>().and_then(crate::shell::FullscreenSurface::clear)
             && w.alive()
         {
@@ -3019,7 +3032,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// or offered again, its windows to the main display and back.
     pub fn plug_display(&mut self, name: &str, plugged: bool) -> Result<(), String> {
         let output = self.backend_data.test_display(name)?;
-        if plugged == self.space.outputs().chain(&self.mirrors).chain(&self.lid_hidden).any(|o| *o == output) {
+        // (One a remote session hid is still plugged in.)
+        if plugged == self.space.outputs().chain(&self.mirrors).chain(&self.lid_hidden).chain(&self.remote_desktop.hidden).any(|o| *o == output) {
             return Ok(());
         }
         let global = output.user_data().get::<OutputGlobal>();
@@ -3047,6 +3061,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.clear_leftover_fullscreen(output);
         self.mirrors.retain(|o| o != output);
         self.lid_hidden.retain(|o| o != output);
+        self.remote_desktop.forget(output);
         crate::render::set_mirror_source(output, None);
         self.space.unmap_output(output);
         self.space.refresh();
@@ -3345,6 +3360,13 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Apply the configured scale and rotation to an output.
     pub fn apply_output_settings(&self, output: &Output) {
+        // (Remote Desktop's display: at the scale its device asked for,
+        // never the person's saved settings.)
+        if let Some(scale) = self.remote_desktop.scale_of(output) {
+            self.set_output_scale(output, scale, Some(smithay::utils::Transform::Normal));
+            self.tell_scale(output);
+            return;
+        }
         let (key, name) = (display_key(output), output.name());
         let scale = self.settings.display.scale_for(&key, &name);
         // (The sensors' panel in tablet mode: as the computer is held.)

@@ -1,0 +1,825 @@
+//! What the device sees: REMOTE-1, asked of app_server once the device
+//! has passed the password, captured as it changes and coded as H.264
+//! for the graphics pipeline (EGFX), or sent as bitmaps to a device
+//! without it; the pointer apart, drawn by the device.
+//!
+//! Three parts, each waiting on what it needs and nothing else: the
+//! capture thread asks for a frame when the screen has changed, no more
+//! than [`FPS`] a second and only while fewer than [`IN_FLIGHT`] frames
+//! are taken and not yet acknowledged by the device (waiting to be coded,
+//! being coded, or sent); the coding thread takes the newest frame, and
+//! codes it only once the device's window has room for it, so every frame
+//! coded is sent; the session's task passes keys and sizes to app_server.
+//! A still screen sends nothing.
+//!
+//! Before sign-in the device sees the login screen. When the person signs
+//! in there, the same connection follows them into their new session:
+//! the session's task waits for its app_server's socket and enters it, and
+//! the capture starts again on its display.
+
+use std::{
+    num::{NonZeroU16, NonZeroUsize},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, atomic::Ordering::SeqCst},
+    time::{Duration, Instant},
+};
+
+use ironrdp_egfx::{
+    pdu::{Avc420Region, CapabilitiesAdvertisePdu, CapabilitySet},
+    server::{FrameSubmissionError, GraphicsPipelineHandler},
+};
+use ironrdp_server::{
+    BitmapUpdate, DesktopSize, DisplayContext, DisplayUpdate, EgfxServerMessage, GfxContext, GfxServerFactory, GfxServerHandle, PixelFormat, RGBAPointer, RdpServerDisplay, RdpServerDisplayUpdates,
+    ServerEvent, ServerEventSender, ServerResult,
+};
+use olo_capture::{Capture, Source};
+use olo_protocol::remote_desktop::{self as rd, Size};
+use tokio::sync::{mpsc, watch};
+
+use crate::{
+    desktop::{Desktop, Over},
+    session::{Attach, Conducting, Place, Session},
+};
+
+/// Frames a second, at most.
+const FPS: u32 = 30;
+/// Frames sent and not yet acknowledged by the device, at most: what
+/// keeps a slow link from filling with old pictures.
+const IN_FLIGHT: usize = 2;
+/// How long a device that opened EGFX may take to make it ready before
+/// its pictures go as bitmaps: only a guard.
+const GFX_GUARD: Duration = Duration::from_secs(10);
+/// The largest pointer RDP carries (a Large Pointer).
+const POINTER_MOST: u32 = 384;
+/// How long `olo-login` may take to say its last word once the login
+/// screen has gone (it waits for the session signed in to to start), and
+/// that session to offer its socket: only hang guards.
+const CARRY_GUARD: Duration = Duration::from_secs(60);
+/// How long the login screen's app_server may take to close its socket
+/// once its capture has ended, when it is going: one still there after
+/// that is there, and its capture failed. Only a guard against the two
+/// closing in either order.
+const GONE_GUARD: Duration = Duration::from_secs(2);
+/// How long app_server may take to give the computer back once the
+/// device has gone: past that its socket is cut off.
+const LEAVE_GUARD: Duration = Duration::from_secs(30);
+/// How long the socket's reader may take to see a socket it has cut
+/// off end: only a hang guard.
+const CUT_GUARD: Duration = Duration::from_secs(5);
+/// How long a device turned away may stay before its connection is
+/// closed anyway: only a guard for the disconnect already sent.
+const DENIED_GUARD: Duration = Duration::from_secs(30);
+
+// ---------- the graphics pipeline's handler ----------
+
+pub struct Gfx {
+    pub session: Arc<Session>,
+}
+
+impl ServerEventSender for Gfx {
+    fn set_sender(&mut self, sender: mpsc::UnboundedSender<ServerEvent>) {
+        *self.session.events.lock().unwrap() = Some(sender);
+    }
+}
+
+impl GfxServerFactory for Gfx {
+    fn build_gfx_handler(&self, _ctx: GfxContext) -> Box<dyn GraphicsPipelineHandler> {
+        Box::new(GfxHandler { session: Arc::clone(&self.session) })
+    }
+}
+
+struct GfxHandler {
+    session: Arc<Session>,
+}
+
+impl GraphicsPipelineHandler for GfxHandler {
+    fn capabilities_advertise(&mut self, _pdu: &CapabilitiesAdvertisePdu) {}
+
+    fn on_ready(&mut self, _negotiated: &CapabilitySet) {
+        self.session.gfx_ready.store(true, SeqCst);
+        self.session.wake.poke();
+        // (The coding thread may hold a frame for it.)
+        self.session.notify_frames();
+    }
+
+    fn on_frame_ack(&mut self, _frame_id: u32, _queue_depth: u32, _decoded: u32) {
+        // (One fewer in flight: the capture thread may ask for the next,
+        // and the coding thread code the one waiting for room.)
+        self.session.wake.poke();
+        self.session.notify_frames();
+    }
+}
+
+// ---------- the display ----------
+
+pub struct Display {
+    session: Arc<Session>,
+    size: DesktopSize,
+    /// The updates' one receiver, shared by every stream the server asks
+    /// for (it asks again after a reactivation).
+    updates: Option<Arc<tokio::sync::Mutex<mpsc::Receiver<DisplayUpdate>>>>,
+}
+
+impl Display {
+    pub fn new(session: Arc<Session>) -> Display {
+        Display { session, size: DesktopSize { width: 1280, height: 800 }, updates: None }
+    }
+}
+
+fn fitted(width: u16, height: u16, scale: f64) -> Size {
+    Size { width: u32::from(width), height: u32::from(height), scale }.fitted()
+}
+
+fn desktop(size: Size) -> DesktopSize {
+    DesktopSize { width: size.width as u16, height: size.height as u16 }
+}
+
+#[async_trait::async_trait]
+impl RdpServerDisplay for Display {
+    async fn size(&mut self) -> DesktopSize {
+        // (The size the picture went at last, once it has been resized.)
+        self.session.shown.lock().unwrap().map_or(self.size, |(width, height)| DesktopSize { width, height })
+    }
+
+    async fn request_initial_size(&mut self, client: DesktopSize) -> DesktopSize {
+        // (REMOTE-1's pixels don't depend on the scale: the scale comes
+        // later, with the connection's info.)
+        self.size = desktop(fitted(client.width, client.height, 1.0));
+        self.size
+    }
+
+    async fn updates(&mut self, ctx: DisplayContext) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
+        if let Some(rx) = &self.updates {
+            return Ok(Box::new(Updates { rx: Arc::clone(rx), session: Arc::clone(&self.session) }));
+        }
+        let scale = self.session.scale.lock().unwrap().map_or(1.0, |s| f64::from(s) / 100.0);
+        let asked = fitted(self.size.width, self.size.height, scale);
+        let failed = |e| <ironrdp_server::ServerError as ironrdp_server::ServerErrorExt>::reason("app_server", e);
+        let device = self.session.device();
+        let attach = self.session.attach.lock().unwrap().take();
+        // (At app_server from the ask on: the next device waits until the
+        // session's task has given the computer back, or the ask failed.)
+        // (The hold goes however this ends: the ask failing, the future
+        // dropped as the connection ends, or the task's end.)
+        let (desktop_conn, entered, on, place, runtime, conducting) = match attach {
+            Some(Attach::Desktop { socket, display }) => {
+                let conducting = self.session.conducting();
+                let (d, size) = Desktop::enter(&socket, device, asked).await.map_err(failed)?;
+                (d, size, CaptureOn::Display(display.clone()), Place::Desktop(display), None, conducting)
+            }
+            Some(Attach::LoginScreen { app_server, runtime }) => {
+                let conducting = self.session.conducting();
+                let (d, size, wayland) = Desktop::enter_login_screen(app_server, device, asked).await.map_err(failed)?;
+                (d, size, CaptureOn::LoginScreen(wayland), Place::LoginScreen, Some(runtime), conducting)
+            }
+            Some(Attach::Denied) | None => {
+                use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode};
+                self.session.send(ServerEvent::Disconnect(ErrorInfo::ProtocolIndependentCode(ProtocolIndependentCode::ServerDeniedConnection)));
+                return Ok(Box::new(Denied));
+            }
+        };
+        self.session.place.send_replace(place);
+        self.session.open.send_replace(true);
+        self.size = desktop(entered);
+        let (tx, rx) = mpsc::channel(8);
+        let rx = Arc::new(tokio::sync::Mutex::new(rx));
+        self.updates = Some(Arc::clone(&rx));
+        let (ended, capture_ended) = mpsc::unbounded_channel();
+        let pipeline = Pipeline { session: Arc::clone(&self.session), gfx: ctx.gfx_handle.clone(), tx, ended };
+        pipeline.capture(on);
+        pipeline.code(entered);
+        conduct(Arc::clone(&self.session), conducting, desktop_conn, pipeline, capture_ended, entered, runtime);
+        Ok(Box::new(Updates { rx, session: Arc::clone(&self.session) }))
+    }
+
+    fn request_layout(&mut self, layout: ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout) {
+        let Some(m) = layout.monitors().iter().find(|m| m.is_primary()).or(layout.monitors().first()) else { return };
+        let (w, h) = m.dimensions();
+        let scale = m.desktop_scale_factor().map_or(1.0, |s| f64::from(s) / 100.0);
+        let size = Size { width: w, height: h, scale }.fitted();
+        if let Some(tx) = self.session.resize.lock().unwrap().as_ref() {
+            tx.send_replace(size);
+        }
+    }
+}
+
+struct Updates {
+    rx: Arc<tokio::sync::Mutex<mpsc::Receiver<DisplayUpdate>>>,
+    session: Arc<Session>,
+}
+
+#[async_trait::async_trait]
+impl RdpServerDisplayUpdates for Updates {
+    async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
+        // (None, the end of the stream, ends the connection: once app_server
+        // has ended the remote session or the capture stopped.)
+        let mut open = self.session.open.subscribe();
+        let mut rx = self.rx.lock().await;
+        tokio::select! {
+            update = rx.recv() => Ok(update),
+            _ = open.wait_for(|open| !open) => Ok(None),
+        }
+    }
+}
+
+/// A device turned away: no picture, until the disconnect sent ends the
+/// connection.
+struct Denied;
+
+#[async_trait::async_trait]
+impl RdpServerDisplayUpdates for Denied {
+    async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
+        tokio::time::sleep(DENIED_GUARD).await;
+        Ok(None)
+    }
+}
+
+/// Why the session's task stopped passing things on to one app_server.
+#[derive(PartialEq, Eq)]
+enum Stint {
+    /// The connection stopped.
+    Stopped,
+    /// app_server ended the remote session (someone pressed Return at the
+    /// computer).
+    Over,
+    /// app_server went (it closed the socket).
+    Gone,
+    /// The login screen's capture ended, and its app_server went.
+    LoginScreenGone,
+    /// The login screen's capture ended while its app_server was still
+    /// there: nothing more can be shown.
+    CaptureFailed,
+}
+
+/// The stint's end as app_server's socket says it (None: still open).
+fn stint(over: Option<Over>) -> Stint {
+    match over {
+        Some(Over::Gone) => Stint::Gone,
+        Some(Over::AtTheComputer) => Stint::Over,
+        None => Stint::Stopped,
+    }
+}
+
+/// The session's task: the device's keys, pointer and sizes to
+/// app_server, and app_server's lock and end back, until the connection
+/// stops or app_server ends the session; then the socket is closed and
+/// app_server gives the computer back, locked. From the login screen
+/// (`runtime`: where the person's sessions offer their sockets) it
+/// follows the person into the session they signed in to.
+fn conduct(session: Arc<Session>, conducting: Conducting, desktop: Desktop, pipeline: Pipeline, mut capture_ended: mpsc::UnboundedReceiver<()>, mut size: Size, runtime: Option<PathBuf>) {
+    let (resize_tx, mut resize_rx) = watch::channel(size);
+    let mut input_rx = session.input_queue();
+    *session.resize.lock().unwrap() = Some(resize_tx);
+    tokio::spawn(async move {
+        // (Let go last, a panic too: the service waits for it.)
+        let _conducting = conducting;
+        let mut desktop = Some(desktop);
+        let mut passed = None;
+        while let Some(d) = &desktop {
+            let mut locked = d.locked();
+            let mut over = d.over();
+            passed = Some(d.passed());
+            let why = loop {
+                tokio::select! {
+                    // (app_server's own word first: a socket closed ends the
+                    // lock's watch too, and must read as the socket closed.)
+                    biased;
+                    // (Its word copied out at once: the watch's borrow is not
+                    // held while another arm waits.)
+                    why = async { over.wait_for(Option::is_some).await.ok().and_then(|w| *w) } => break stint(why),
+                    Some(()) = capture_ended.recv() => if *session.place.borrow() == Place::LoginScreen {
+                        // The login screen's app_server closes its socket as
+                        // it goes, in either order with the capture's.
+                        let went = tokio::time::timeout(GONE_GUARD, over.wait_for(Option::is_some)).await.is_ok_and(|w| w.is_ok());
+                        break if went { Stint::LoginScreenGone } else { Stint::CaptureFailed };
+                    },
+                    changed = locked.changed() => {
+                        if changed.is_err() {
+                            break stint(*over.borrow());
+                        }
+                        let now = *locked.borrow_and_update();
+                        session.locked.send_replace(now);
+                        if !now {
+                            session.passed.send_replace(true);
+                        }
+                    }
+                    // (No queue: the connection stopped before it was made.)
+                    events = async {
+                        match &mut input_rx {
+                            Some(rx) => rx.recv().await,
+                            None => None,
+                        }
+                    } => match events {
+                        Some(events) => if !d.input(events) {
+                            session.send(ServerEvent::Quit("app_server stopped taking the device's input".into()));
+                        },
+                        None => break Stint::Stopped,
+                    },
+                    changed = resize_rx.changed() => match changed {
+                        Ok(()) => {
+                            size = *resize_rx.borrow_and_update();
+                            d.resize(size);
+                        }
+                        Err(_) => break Stint::Stopped,
+                    },
+                }
+            };
+            let gone = matches!(why, Stint::Gone | Stint::LoginScreenGone);
+            let Some(runtime) = runtime.as_deref().filter(|_| gone && *session.place.borrow() == Place::LoginScreen) else { break };
+            // The login screen went: the person signed in, or it ended.
+            // olo-login says which before it closes its connection, once
+            // the session signed in to has started (so the wait is the
+            // carry-over's). Until the device is in that session, its input
+            // goes nowhere, and what was queued for the login screen goes
+            // with its queue. Its end ends the wait.
+            desktop = None;
+            session.no_input();
+            drop(input_rx.take());
+            let mut open = session.login_open.subscribe();
+            let said = async {
+                let _ = tokio::time::timeout(CARRY_GUARD, open.wait_for(|open| !open)).await;
+            };
+            if meanwhile(said, &session, &mut resize_rx, &mut size).await.is_none() || !session.signed_in.load(SeqCst) {
+                break;
+            }
+            let (socket, display) = match meanwhile(offered(runtime), &session, &mut resize_rx, &mut size).await {
+                // (The connection ended while it waited.)
+                None => break,
+                Some(Ok(found)) => found,
+                Some(Err(e)) => {
+                    eprintln!("olo-remote-desktop: the device can't follow into the session signed in to: {e}");
+                    break;
+                }
+            };
+            // Entering isn't cut short by the connection's end: a session
+            // entered is given back the usual way, whenever the device went.
+            match Desktop::enter(&socket, session.device(), size).await {
+                Ok((d, _)) => desktop = Some(d),
+                Err(e) => {
+                    eprintln!("olo-remote-desktop: the device can't follow into the session signed in to: {e}");
+                    break;
+                }
+            }
+            // Its input from here on is the session's. (Ended while it
+            // entered: given back at once, never shown.)
+            let Some(rx) = session.input_queue() else { break };
+            input_rx = Some(rx);
+            session.place.send_replace(Place::Desktop(Some(display.clone())));
+            pipeline.capture(CaptureOn::Display(Some(display)));
+        }
+        if let Some(d) = desktop {
+            let mut over = d.over();
+            if !over.borrow().is_some_and(|o| o == Over::Gone) {
+                d.leave();
+            }
+            // app_server closes its end once it has given the computer
+            // back. One that hasn't by then is cut off: the next device is
+            // never told the computer is free while this socket is open.
+            if tokio::time::timeout(LEAVE_GUARD, over.wait_for(Option::is_some)).await.is_err() {
+                d.cut();
+                let _ = tokio::time::timeout(CUT_GUARD, over.wait_for(Option::is_some)).await;
+            }
+        }
+        // (An unlock that came as the connection ended is in by now.)
+        if passed.is_some_and(|p| p.load(SeqCst)) {
+            session.passed.send_replace(true);
+        }
+        session.locked.send_replace(true);
+        session.stop();
+        session.close();
+        session.place.send_replace(Place::Nowhere);
+    });
+}
+
+/// `until`'s answer, while the size the device asks for is kept; None if
+/// the connection stops first, or as `until` answers.
+async fn meanwhile<T>(until: impl Future<Output = T>, session: &Session, resize: &mut watch::Receiver<Size>, size: &mut Size) -> Option<T> {
+    tokio::pin!(until);
+    let stopped = session.stopped();
+    tokio::pin!(stopped);
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut stopped => return None,
+            answer = &mut until => return Some(answer),
+            changed = resize.changed() => {
+                changed.ok()?;
+                *size = *resize.borrow_and_update();
+            }
+        };
+    }
+}
+
+/// The person signed in at the login screen: the socket the session that
+/// starts offers in their runtime folder, its app_server dark and held
+/// for the device, and its display.
+async fn offered(runtime: &Path) -> Result<(PathBuf, String), String> {
+    let (changed_tx, mut changed) = mpsc::unbounded_channel::<()>();
+    let _watch = olo_watch::watch([runtime.to_path_buf()], move |_| {
+        let _ = changed_tx.send(());
+    })
+    .ok_or("the runtime folder can't be watched")?;
+    tokio::time::timeout(CARRY_GUARD, async {
+        loop {
+            if let Some(found) = crate::service::live_socket(runtime) {
+                return Some(found);
+            }
+            changed.recv().await?;
+        }
+    })
+    .await
+    .map_err(|_| "no session offered its socket".to_owned())?
+    .ok_or_else(|| "the runtime folder can't be watched".to_owned())
+}
+
+// ---------- the pipeline ----------
+
+/// A frame for the coding thread: the newest wins.
+struct Frame {
+    data: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Default)]
+pub struct Slot {
+    frame: Option<Frame>,
+    spare: Option<Vec<u8>>,
+    /// The coding thread has taken a frame and not yet sent it.
+    coding: bool,
+    /// Counts each [`Session::notify_frames`], so the coding thread knows
+    /// whether anything happened since it last looked.
+    pub changes: u64,
+}
+
+/// The frame between the capture and coding threads, and what wakes the
+/// coding thread: a new frame, EGFX ready, an acknowledgement, the end.
+pub type Frames = Arc<(Mutex<Slot>, Condvar)>;
+
+/// Where the capture thread takes REMOTE-1 from.
+pub enum CaptureOn {
+    /// A session's app_server, by its Wayland display (None:
+    /// `WAYLAND_DISPLAY`'s).
+    Display(Option<String>),
+    /// The login screen's, over the Wayland connection it made for this
+    /// device.
+    LoginScreen(UnixStream),
+}
+
+/// What the capture and coding threads share, and what starts a capture
+/// again in the next place.
+#[derive(Clone)]
+struct Pipeline {
+    session: Arc<Session>,
+    gfx: Option<GfxServerHandle>,
+    tx: mpsc::Sender<DisplayUpdate>,
+    /// Told when a capture of the login screen ends.
+    ended: mpsc::UnboundedSender<()>,
+}
+
+impl Pipeline {
+    fn capture(&self, on: CaptureOn) {
+        let p = self.clone();
+        std::thread::Builder::new()
+            .name("rd-capture".into())
+            .spawn(move || {
+                let login_screen = matches!(on, CaptureOn::LoginScreen(_));
+                let result = capture(&p.session, p.gfx.as_ref(), &p.tx, on);
+                if login_screen {
+                    // (It goes when the person signs in: the session's
+                    // task decides what follows.)
+                    let _ = p.ended.send(());
+                } else {
+                    if let Err(e) = result {
+                        eprintln!("olo-remote-desktop: REMOTE-1 can't be captured: {e}");
+                    }
+                    // (The capture ended: so does the connection.)
+                    p.session.close();
+                }
+                p.session.notify_frames();
+            })
+            .expect("a thread");
+    }
+
+    fn code(&self, size: Size) {
+        let p = self.clone();
+        std::thread::Builder::new()
+            .name("rd-code".into())
+            .spawn(move || {
+                if let Err(e) = code(&p.session, p.gfx.as_ref(), &p.tx, size) {
+                    eprintln!("olo-remote-desktop: the picture can't be coded: {e}");
+                    p.session.close();
+                }
+            })
+            .expect("a thread");
+    }
+}
+
+/// Wait on the capture's connection and the wake pipe, `at_most` (None:
+/// until one of them).
+fn wait(conn: i32, wake: i32, at_most: Option<Duration>) {
+    let mut fds = [libc::pollfd { fd: conn, events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wake, events: libc::POLLIN, revents: 0 }];
+    let ms = at_most.map_or(-1, |d| d.as_millis().clamp(1, i32::MAX as u128) as i32);
+    // SAFETY: poll on two pollfds of ours.
+    unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
+}
+
+/// The device's window: frames sent and not yet acknowledged, and how
+/// many it takes (0: no limit).
+fn window(gfx: Option<&GfxServerHandle>) -> (usize, usize) {
+    gfx.map_or((0, 0), |g| {
+        let server = g.lock().unwrap();
+        (server.frames_in_flight() as usize, server.max_frames_in_flight() as usize)
+    })
+}
+
+/// Whether the device's window is full now.
+fn window_full(gfx: &GfxServerHandle) -> bool {
+    let (in_flight, most) = window(Some(gfx));
+    most != 0 && in_flight >= most
+}
+
+fn capture(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<DisplayUpdate>, on: CaptureOn) -> Result<(), String> {
+    use std::os::fd::AsRawFd as _;
+    let source = Source::Output(Some(rd::OUTPUT.into()));
+    let mut capture = match on {
+        CaptureOn::Display(Some(display)) => Capture::on(Some(&display), &source, false)?,
+        CaptureOn::Display(None) => Capture::new(&source, false)?,
+        CaptureOn::LoginScreen(stream) => Capture::on_socket(stream, &source, false)?,
+    };
+    let following = capture.follow_cursor().is_ok();
+    let conn = capture.fd()?;
+    let every = Duration::from_secs(1) / FPS;
+    let mut asked_at: Option<Instant> = None;
+    let mut pointer = Pointer::default();
+    loop {
+        session.wake.drain();
+        if session.stopping() || !*session.open.borrow() {
+            return Ok(());
+        }
+        if capture.stopped() {
+            return Err("app_server ended the capture".into());
+        }
+        if following
+            && let Some((cursor, true)) = capture.cursor()
+            && let Some(update) = pointer.update(&cursor, capture.cursor_image())
+        {
+            let _ = tx.blocking_send(update);
+        }
+        if !capture.waiting() {
+            // Every frame taken and not yet acknowledged counts: the one
+            // waiting to be coded, the one being coded, those sent.
+            let (busy, coding) = {
+                let held = session.frames.0.lock().unwrap();
+                (held.frame.is_some(), held.coding)
+            };
+            let (in_flight, most) = window(gfx);
+            let most = if most == 0 { IN_FLIGHT } else { IN_FLIGHT.min(most) };
+            let due = asked_at.map_or(Duration::ZERO, |a| (a + every).saturating_duration_since(Instant::now()));
+            if busy || in_flight + usize::from(coding) >= most {
+                wait(conn.as_raw_fd(), session.wake.fd(), None);
+            } else if due > Duration::ZERO {
+                wait(conn.as_raw_fd(), session.wake.fd(), Some(due));
+            } else {
+                capture.request()?;
+                asked_at = Some(Instant::now());
+                continue;
+            }
+            capture.poll().map_err(|e| format!("app_server: {e}"))?;
+            continue;
+        }
+        wait(conn.as_raw_fd(), session.wake.fd(), None);
+        // (Some(Err): a new size, which the next request takes.)
+        if let Some(Ok(())) = capture.poll().map_err(|e| format!("app_server: {e}"))? {
+            let Some((w, h)) = capture.frame_size() else { continue };
+            let (m, cv) = &*session.frames;
+            let mut held = m.lock().unwrap();
+            let mut data = held.frame.take().map(|f| f.data).or_else(|| held.spare.take()).unwrap_or_default();
+            data.resize(w as usize * h as usize * 4, 0);
+            capture.copy_into(&mut data, w as usize * 4)?;
+            held.frame = Some(Frame { data, width: w, height: h });
+            held.changes = held.changes.wrapping_add(1);
+            cv.notify_all();
+        }
+    }
+}
+
+/// The pointer as last sent, so only a change goes.
+#[derive(Default)]
+struct Pointer {
+    serial: u64,
+    hidden: bool,
+}
+
+impl Pointer {
+    fn update(&mut self, cursor: &olo_capture::Cursor, image: Option<&[u8]>) -> Option<DisplayUpdate> {
+        if cursor.position.is_none() {
+            if self.hidden {
+                return None;
+            }
+            self.hidden = true;
+            return Some(DisplayUpdate::HidePointer);
+        }
+        if cursor.serial == self.serial && !self.hidden {
+            return None;
+        }
+        let image = image?;
+        self.serial = cursor.serial;
+        self.hidden = false;
+        Some(rgba_pointer(image, cursor.size, cursor.hotspot).unwrap_or(DisplayUpdate::DefaultPointer))
+    }
+}
+
+/// app_server's pointer picture (premultiplied BGRA rows, top row first)
+/// as RDP's: straight alpha, bottom row first.
+fn rgba_pointer(image: &[u8], (w, h): (u32, u32), (hx, hy): (i32, i32)) -> Option<DisplayUpdate> {
+    if w == 0 || h == 0 || w > POINTER_MOST || h > POINTER_MOST || image.len() < (w * h * 4) as usize {
+        return None;
+    }
+    let row = w as usize * 4;
+    let mut data = Vec::with_capacity(row * h as usize);
+    for y in (0..h as usize).rev() {
+        for px in image[y * row..(y + 1) * row].as_chunks::<4>().0 {
+            let a = u16::from(px[3]);
+            let straight = |c: u8| (u16::from(c) * 255 + a / 2).checked_div(a).map_or(0, |v| v.min(255) as u8);
+            data.extend_from_slice(&[straight(px[0]), straight(px[1]), straight(px[2]), px[3]]);
+        }
+    }
+    let clamp = |v: i32, most: u32| v.clamp(0, most as i32 - 1) as u16;
+    Some(DisplayUpdate::RGBAPointer(RGBAPointer { cache_index: 0, width: w as u16, height: h as u16, hot_x: clamp(hx, w), hot_y: clamp(hy, h), data }))
+}
+
+/// How the picture goes: H.264 on an EGFX surface, which codec, or
+/// bitmaps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Codec {
+    /// AVC444 with its luma view alone (MS-RDPEGFX 3.3.8.3.2): full-range
+    /// BT.709 colour on every client that takes it.
+    Avc444,
+    Avc420,
+}
+
+struct Surface {
+    id: u16,
+    width: u32,
+    height: u32,
+    codec: Codec,
+}
+
+fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<DisplayUpdate>, size: Size) -> Result<(), String> {
+    let started = Instant::now();
+    let (m, cv) = &*session.frames;
+    let mut encoder: Option<olo_video::Encoder> = None;
+    let mut surface: Option<Surface> = None;
+    let mut size = (size.width, size.height);
+    // A frame that didn't go is coded again once (a still screen sends no
+    // other to take its place).
+    let mut again = false;
+    loop {
+        // The newest frame; while EGFX isn't ready yet, it's held.
+        let (frame, seen) = {
+            let mut held = m.lock().unwrap();
+            loop {
+                if session.stopping() || !*session.open.borrow() {
+                    return Ok(());
+                }
+                let gfx_left = GFX_GUARD.saturating_sub(started.elapsed());
+                let waiting_for_gfx = gfx.is_some() && !session.gfx_ready.load(SeqCst) && !gfx_left.is_zero();
+                if !waiting_for_gfx && let Some(frame) = held.frame.take() {
+                    held.coding = true;
+                    break (frame, held.changes);
+                }
+                held = if waiting_for_gfx { cv.wait_timeout(held, gfx_left).unwrap().0 } else { cv.wait(held).unwrap() };
+            }
+        };
+        // (A slot free: the capture thread may ask for the next.)
+        session.wake.poke();
+        let (w, h) = (frame.width & !1, frame.height & !1);
+        let egfx = gfx.filter(|g| session.gfx_ready.load(SeqCst) && g.lock().unwrap().is_ready());
+        let sent = if w == 0 || h == 0 {
+            Some(frame.data)
+        } else if let Some(g) = egfx {
+            // Room in the device's window first: a frame once coded must
+            // go, or the pictures coded after it go wrong. Until then it
+            // waits in the slot (where a newer one replaces it).
+            if window_full(g) {
+                let mut held = m.lock().unwrap();
+                held.coding = false;
+                if held.frame.is_none() {
+                    held.frame = Some(frame);
+                } else {
+                    held.spare = Some(frame.data);
+                }
+                while held.changes == seen && !session.stopping() && *session.open.borrow() {
+                    held = cv.wait(held).unwrap();
+                }
+                continue;
+            }
+            if encoder.as_ref().is_none_or(|e| e.size() != (w, h)) {
+                encoder = Some(olo_video::Encoder::for_remote_desktop(w, h, FPS)?);
+            }
+            let (coded, _key) = encoder.as_mut().unwrap().encode(&frame.data, frame.width as usize * 4, olo_video::Order::Bgra)?;
+            let resized = (w, h) != size;
+            let mut failed = None;
+            let messages = {
+                let mut server = g.lock().unwrap();
+                if surface.as_ref().is_none_or(|s| (s.width, s.height) != (w, h)) {
+                    // A new size resets the graphics, which deletes every
+                    // surface.
+                    server.resize(w as u16, h as u16);
+                    let codec = if server.supports_avc444() { Codec::Avc444 } else { Codec::Avc420 };
+                    let id = server.create_surface(w as u16, h as u16).ok_or("EGFX refused a surface")?;
+                    server.map_surface_to_output(id, 0, 0);
+                    surface = Some(Surface { id, width: w, height: h, codec });
+                }
+                let s = surface.as_ref().unwrap();
+                let region = Avc420Region { left: 0, top: 0, right: w as u16, bottom: h as u16, quantization_parameter: 22, quality: 100 };
+                let ts = started.elapsed().as_millis() as u32;
+                let queued = match s.codec {
+                    Codec::Avc444 => server.try_send_avc444_frame(s.id, &coded, &[region], None, None, ts),
+                    Codec::Avc420 => server.try_send_avc420_frame(s.id, &coded, &[region], ts),
+                };
+                if let Err(e) = queued {
+                    // (The pictures after a frame that didn't go would be
+                    // wrong: the next starts afresh, from a key frame, and
+                    // on a new surface unless only the window was full.)
+                    encoder = None;
+                    let full = matches!(e, FrameSubmissionError::Backpressured { .. });
+                    if !full {
+                        surface = None;
+                    }
+                    failed = Some((e, full));
+                }
+                let msgs = server.drain_output();
+                let channel = server.channel_id().ok_or("EGFX has no channel")?;
+                ironrdp_dvc::encode_dvc_messages(channel, msgs, ironrdp_svc::ChannelFlags::SHOW_PROTOCOL).map_err(|e| format!("{e:?}"))?
+            };
+            if !messages.is_empty() && !session.send(ServerEvent::Egfx(EgfxServerMessage::SendMessages { messages })) {
+                return Ok(());
+            }
+            if let Some((e, full)) = failed {
+                let mut held = m.lock().unwrap();
+                held.coding = false;
+                // Again, unless a newer frame is there already: at once on a
+                // new surface, or once the window has room.
+                let retry = full || !std::mem::replace(&mut again, true);
+                if !retry {
+                    eprintln!("olo-remote-desktop: a frame didn't go: {e}");
+                }
+                if held.frame.is_none() && retry {
+                    held.frame = Some(frame);
+                } else {
+                    held.spare = Some(frame.data);
+                }
+                while full && held.changes == seen && !session.stopping() && *session.open.borrow() {
+                    held = cv.wait(held).unwrap();
+                }
+                drop(held);
+                // (None being coded: the capture thread may ask for the next.)
+                session.wake.poke();
+                continue;
+            }
+            again = false;
+            if resized && surface.is_some() {
+                size = (w, h);
+                *session.shown.lock().unwrap() = Some((w as u16, h as u16));
+                if tx.blocking_send(DisplayUpdate::GraphicsResize(DesktopSize { width: w as u16, height: h as u16 })).is_err() {
+                    return Ok(());
+                }
+            }
+            Some(frame.data)
+        } else {
+            // Bitmaps; a new size reactivates the connection at it first
+            // (a device without EGFX may still ask for one).
+            if (w, h) != size {
+                size = (w, h);
+                *session.shown.lock().unwrap() = Some((w as u16, h as u16));
+                if tx.blocking_send(DisplayUpdate::Resize(DesktopSize { width: w as u16, height: h as u16 })).is_err() {
+                    return Ok(());
+                }
+            }
+            let bitmap = BitmapUpdate {
+                x: 0,
+                y: 0,
+                width: NonZeroU16::new(w as u16).ok_or("width")?,
+                height: NonZeroU16::new(h as u16).ok_or("height")?,
+                format: PixelFormat::BgrX32,
+                stride: NonZeroUsize::new(frame.width as usize * 4).ok_or("stride")?,
+                data: frame.data.into(),
+            };
+            if tx.blocking_send(DisplayUpdate::Bitmap(bitmap)).is_err() {
+                return Ok(());
+            }
+            None
+        };
+        let mut held = m.lock().unwrap();
+        held.coding = false;
+        if let Some(data) = sent {
+            held.spare = Some(data);
+        }
+        drop(held);
+        // (One fewer taken: the capture thread may ask for the next.)
+        session.wake.poke();
+    }
+}

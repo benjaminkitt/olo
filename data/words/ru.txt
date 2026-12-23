@@ -19327,6 +19327,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 This keyboard has no backlight.
 У этой клавиатуры нет подсветки.
 
+The keyboard’s backlight can’t be changed while a remote device is connected.
+Подсветку клавиатуры нельзя изменить, пока подключено удалённое устройство.
+
 This message had {n} files attached; only its words are filled in.
 one: К этому сообщению был прикреплён {n} файл; подставлен только текст.
 few: К этому сообщению было прикреплено {n} файла; подставлен только текст.
@@ -28918,6 +28921,12 @@ The login service isn't answering ({})
 its connection ended
 соединение закрыто
 
+Connected from {}
+Подключено с {}
+
+Connected from {} over {}
+Подключено с {} через {}
+
 Can’t check passwords ({})
 Не удалось проверить пароль ({})
 
@@ -37203,3 +37212,237 @@ It closes once it’s sent.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}, возможно, остались в папке {}: Агент ▸ Удалить вставленные файлы… удалит их.
+
+{} is using this computer
+{} использует этот компьютер
+
+{} is signing in
+{} выполняет вход
+
+Connected over {} since {}.
+Подключено через {} с {}.
+
+Press Return to disconnect it and lock this computer.
+Enter отключит его и заблокирует этот компьютер.
+
+Press Return to disconnect it.
+Enter отключит его.
+
+Remote Desktop
+Удалённый рабочий стол
+
+Lets another device use this computer when you turn it on.
+Позволяет другому устройству работать с этим компьютером, когда вы это включите.
+
+Wi-Fi “{}”
+Wi-Fi «{}»
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Пользуйтесь этим компьютером с другого устройства через любое приложение удалённого рабочего стола (RDP). Сервер Olo запускает сам.
+
+Allow Remote Desktop connections to this computer
+Разрешить подключения к этому компьютеру через удалённый рабочий стол
+
+Turn off Remote Desktop?
+Выключить удалённый рабочий стол?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} подключено и будет отключено. Компьютер останется заблокированным.
+
+Remote Desktop isn’t available on this screen.
+Удалённый рабочий стол недоступен на этом экране.
+
+Off. Nothing is listening.
+Выключено. Ничто не принимает подключения.
+
+Can’t listen
+Не удаётся принимать подключения
+
+The Remote Desktop password could not be read.
+Не удалось прочитать пароль удалённого рабочего стола.
+
+The Remote Desktop settings could not be read.
+Не удалось прочитать настройки удалённого рабочего стола.
+
+The Remote Desktop certificate could not be read.
+Не удалось прочитать сертификат удалённого рабочего стола.
+
+Tick a network under Listen On. Nothing is listening.
+Отметьте сеть в разделе «Сети для подключения». Ничто не принимает подключения.
+
+Waiting for {} to connect. Nothing is listening.
+Ожидание подключения {}. Ничто не принимает подключения.
+
+Another program is using port {} on {}.
+Другая программа занимает порт {} на {}.
+
+This computer refused port {} on {}.
+Этот компьютер не разрешил порт {} на {}.
+
+In use by {} since {}.
+Используется устройством {} с {}.
+
+Ready. Listening on {}.
+Готово. Принимает подключения через {}.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+С {}, с адреса {} через {}. Собственные экраны компьютера остаются тёмными, а динамики молчат.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+С {}, с адреса {} через {}. Собственные экраны компьютера остаются тёмными.
+
+To Connect
+Для подключения
+
+Port {}
+Порт {}
+
+New Password…
+Новый пароль…
+
+Made when Remote Desktop is first turned on
+Создаётся при первом включении удалённого рабочего стола
+
+Made with the password
+Создаётся вместе с паролем
+
+Make a new Remote Desktop password?
+Создать новый пароль удалённого рабочего стола?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+Устройствам, сохранившим старый пароль, понадобится новый. Подключённое сейчас устройство останется подключённым.
+
+Make New Password
+Создать новый пароль
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+Приложение на другом устройстве при первом подключении показывает отпечаток. Убедитесь, что он совпадает с этим.
+
+Listen On
+Сети для подключения
+
+Remote Desktop answers only on the networks ticked here.
+Удалённый рабочий стол отвечает только в сетях, отмеченных здесь.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+Любой в сети {} может добраться до входа в удалённый рабочий стол.
+
+Allow connections before sign-in
+Разрешить подключения до входа в систему
+
+Answer before sign-in for {} instead of {}?
+Отвечать до входа в систему для {} вместо {}?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+На этом компьютере до входа в систему может отвечать удалённый рабочий стол только одного человека. Удалённый рабочий стол {} перестанет отвечать.
+
+Switch
+Переключить
+
+Needs Olo’s login screen on this computer.
+Нужен экран входа Olo на этом компьютере.
+
+Your home folder is locked until you sign in.
+Ваша домашняя папка заблокирована, пока вы не войдёте в систему.
+
+Play sound on the other device
+Воспроизводить звук на другом устройстве
+
+The connected device didn’t ask for sound when it connected.
+Подключённое устройство не запросило звук при подключении.
+
+Share the clipboard’s text
+Общий текст буфера обмена
+
+Keep this computer awake while Remote Desktop is on
+Не давать компьютеру засыпать, пока включён удалённый рабочий стол
+
+Every connection also needs your account password, at the lock screen or the login screen.
+Для каждого подключения также нужен пароль вашей учётной записи, на экране блокировки или на экране входа.
+
+A new password could not be made.
+Не удалось создать новый пароль.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+Новый пароль сохранён, но удалённый рабочий стол по-прежнему принимает только старый.
+
+Connections before sign-in could not be allowed.
+Не удалось разрешить подключения до входа в систему.
+
+The change could not be saved.
+Не удалось сохранить изменение.
+
+{n} failed sign-ins
+one: {n} неудачный вход
+few: {n} неудачных входа
+many: {n} неудачных входов
+other: {n} неудачного входа
+
+Refused: someone else is signed in
+Отклонено: в системе другой пользователь
+
+Did not sign in
+Вход не выполнен
+
+Less than a minute
+Меньше минуты
+
+Connected now
+Подключено сейчас
+
+Interrupted
+Прервано
+
+Recent Connections
+Последние подключения
+
+{n} this week
+one: {n} на этой неделе
+few: {n} на этой неделе
+many: {n} на этой неделе
+other: {n} на этой неделе
+
+Lasted
+Длительность
+
+No device has connected yet.
+Ни одно устройство ещё не подключалось.
+
+{} is using this computer. Click to disconnect.
+{} использует этот компьютер. Нажмите, чтобы отключить.
+
+Remote Desktop Preferences…
+Настройки удалённого рабочего стола…
+
+{} connected
+{} подключено
+
+{}, over {}. This computer’s own screens stay dark.
+{}, через {}. Собственные экраны компьютера остаются тёмными.
+
+{} was connected
+{} было подключено
+
+{}, over {}.
+{}, через {}.
+
+{n} remote sessions since you locked
+one: {n} удалённый сеанс с момента блокировки
+few: {n} удалённых сеанса с момента блокировки
+many: {n} удалённых сеансов с момента блокировки
+other: {n} удалённого сеанса с момента блокировки
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, с адреса {}. Он был заблокирован на 10 минут.
+
+{} was connected from {} to {}
+{} было подключено с {} до {}
+
+{}, {} to {}
+{}, с {} до {}
+
+{}, {} to {}, {}
+{}, с {} до {}, {}

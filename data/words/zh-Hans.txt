@@ -19069,6 +19069,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 This keyboard has no backlight.
 此键盘没有背光。
 
+The keyboard’s backlight can’t be changed while a remote device is connected.
+远程设备连接期间无法更改键盘背光。
+
 This message had {n} files attached; only its words are filled in.
 other: 此消息附带了 {n} 个文件；仅填入文字内容。
 
@@ -28090,6 +28093,12 @@ The login service isn't answering ({})
 its connection ended
 连接已断开
 
+Connected from {}
+已从 {} 连接
+
+Connected from {} over {}
+已通过 {1} 从 {0} 连接
+
 Can’t check passwords ({})
 无法验证密码（{}）
 
@@ -36171,3 +36180,228 @@ It closes once it’s sent.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {}可能还留在 {} 的文件夹中：用智能体 ▸ 移除粘贴的文件… 移除它们。
+
+{} is using this computer
+{} 正在使用这台电脑
+
+{} is signing in
+{} 正在登录
+
+Connected over {} since {}.
+已通过 {} 连接，开始于 {}。
+
+Press Return to disconnect it and lock this computer.
+按回车键断开连接并锁定这台电脑。
+
+Press Return to disconnect it.
+按回车键断开连接。
+
+Remote Desktop
+远程桌面
+
+Lets another device use this computer when you turn it on.
+开启后，让另一台设备使用这台电脑。
+
+Wi-Fi “{}”
+Wi-Fi“{}”
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+用任意远程桌面（RDP）应用，从另一台设备使用这台电脑。服务器由 Olo 自己运行。
+
+Allow Remote Desktop connections to this computer
+允许远程桌面连接到这台电脑
+
+Turn off Remote Desktop?
+关闭远程桌面？
+
+{} is connected and will be disconnected. This computer stays locked.
+{} 已连接，将被断开。这台电脑保持锁定。
+
+Remote Desktop isn’t available on this screen.
+此屏幕上无法使用远程桌面。
+
+Off. Nothing is listening.
+已关闭。没有任何监听。
+
+Can’t listen
+无法监听
+
+The Remote Desktop password could not be read.
+无法读取远程桌面密码。
+
+The Remote Desktop settings could not be read.
+无法读取远程桌面设置。
+
+The Remote Desktop certificate could not be read.
+无法读取远程桌面证书。
+
+Tick a network under Listen On. Nothing is listening.
+请在“监听网络”下勾选一个网络。没有任何监听。
+
+Waiting for {} to connect. Nothing is listening.
+正在等待 {} 连接。没有任何监听。
+
+Another program is using port {} on {}.
+端口 {} 在 {} 上已被另一个程序占用。
+
+This computer refused port {} on {}.
+端口 {} 在 {} 上被这台电脑拒绝。
+
+In use by {} since {}.
+{} 自 {} 起正在使用。
+
+Ready. Listening on {}.
+就绪。正在 {} 上监听。
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+自 {} 起，从 {} 经由 {} 连接。这台电脑自己的屏幕保持黑屏，扬声器保持静音。
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+自 {} 起，从 {} 经由 {} 连接。这台电脑自己的屏幕保持黑屏。
+
+To Connect
+连接信息
+
+Port {}
+端口 {}
+
+New Password…
+新密码…
+
+Made when Remote Desktop is first turned on
+首次开启远程桌面时生成
+
+Made with the password
+与密码一同生成
+
+Make a new Remote Desktop password?
+生成新的远程桌面密码？
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+保存了旧密码的设备需要新密码。现在已连接的设备保持连接。
+
+Make New Password
+生成新密码
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+另一台设备上的应用首次连接时会显示指纹。请确认它与这里的一致。
+
+Listen On
+监听网络
+
+Remote Desktop answers only on the networks ticked here.
+远程桌面只在这里勾选的网络上应答。
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+{} 上的任何人都能访问远程桌面的登录。
+
+Allow connections before sign-in
+允许登录前连接
+
+Answer before sign-in for {} instead of {}?
+改为在登录前为 {} 应答，而不是 {}？
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+这台电脑在登录前只能由一个人的远程桌面应答。{} 的将停止。
+
+Switch
+切换
+
+Needs Olo’s login screen on this computer.
+需要这台电脑使用 Olo 的登录界面。
+
+Your home folder is locked until you sign in.
+您的主文件夹在登录前处于锁定状态。
+
+Play sound on the other device
+在另一台设备上播放声音
+
+The connected device didn’t ask for sound when it connected.
+已连接的设备在连接时没有请求声音。
+
+Share the clipboard’s text
+共享剪贴板文本
+
+Keep this computer awake while Remote Desktop is on
+远程桌面开启时让这台电脑保持唤醒
+
+Every connection also needs your account password, at the lock screen or the login screen.
+每次连接还需要在锁屏或登录界面输入您的账户密码。
+
+A new password could not be made.
+无法生成新密码。
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+新密码已保存，但远程桌面仍只接受旧密码。
+
+Connections before sign-in could not be allowed.
+无法允许登录前连接。
+
+The change could not be saved.
+无法保存更改。
+
+{n} failed sign-ins
+other: {n} 次登录失败
+
+Refused: someone else is signed in
+已拒绝：其他人已登录
+
+Did not sign in
+未登录
+
+Less than a minute
+不到一分钟
+
+Connected now
+当前已连接
+
+Interrupted
+已中断
+
+Recent Connections
+最近的连接
+
+{n} this week
+other: 本周 {n} 次
+
+Lasted
+时长
+
+No device has connected yet.
+还没有设备连接过。
+
+{} is using this computer. Click to disconnect.
+{} 正在使用这台电脑。点按即可断开连接。
+
+Remote Desktop Preferences…
+远程桌面偏好设置…
+
+{} connected
+{} 已连接
+
+{}, over {}. This computer’s own screens stay dark.
+{}，经由 {}。这台电脑自己的屏幕保持黑屏。
+
+{} was connected
+{} 曾连接
+
+{}, over {}.
+{}，经由 {}。
+
+{n} remote sessions since you locked
+other: 锁定后有 {n} 次远程会话
+
+{}.
+{}。
+
+{}, from {}. It was refused for 10 minutes.
+{}，来自 {}。该地址已被拒绝 10 分钟。
+
+{} was connected from {} to {}
+{} 曾于 {} 至 {} 连接
+
+{}, {} to {}
+{}，{} 至 {}
+
+{}, {} to {}, {}
+{}，{} 至 {}，{}

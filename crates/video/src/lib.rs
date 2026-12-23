@@ -27,8 +27,8 @@ use std::{
 
 use openh264::{
     OpenH264API,
-    encoder::{BitRate, Complexity, Encoder as OpenH264Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, RateControlMode, UsageType},
-    formats::{BgraSliceU8, RgbaSliceU8, YUVBuffer},
+    encoder::{BitRate, Complexity, Encoder as OpenH264Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, RateControlMode, UsageType, VuiConfig},
+    formats::{BgraSliceU8, RgbaSliceU8, YUVBuffer, YUVSlices},
 };
 
 /// A parameter set (or sequence header) kept for the sample entry: the
@@ -334,6 +334,23 @@ impl Encoder {
         }
     }
 
+    /// One for a Remote Desktop client (RDP's graphics pipeline): screen
+    /// content in full-range BT.709, as MS-RDPEGFX 3.3.8.3.1 says its
+    /// H.264 is, `width` × `height` (even) at up to `fps` a second.
+    /// Intel's or AMD's GPU where its driver encodes H.264, else the
+    /// processor. Never NVIDIA's: NVENC makes YUV of the pictures itself,
+    /// in its own range.
+    pub fn for_remote_desktop(width: u32, height: u32, fps: u32) -> Result<Encoder, String> {
+        let bps = bitrate(width, height, fps);
+        let vaapi = || {
+            let (nvenc::Rate::Quality(_, cap) | nvenc::Rate::Bitrate(cap)) = quality(Codec::H264, bps, Quality::High);
+            let mut e = vaapi::H264::new(None, width, height, fps, vaapi::h264::Rate::Quality(vaapi::h264::QUALITY, cap))?;
+            e.full_range();
+            Ok::<_, String>(Encoder::VaapiH264(e))
+        };
+        vaapi().or_else(|_| H264::for_remote_desktop(width, height, fps).map(Encoder::Cpu))
+    }
+
     /// Which encoder it is.
     pub fn choice(&self) -> Choice {
         match self {
@@ -473,6 +490,9 @@ pub struct H264 {
     packed: Vec<u8>,
     /// Each picture flipped left to right as it is packed.
     mirrored: bool,
+    /// Where pictures are made full-range BT.709 (Remote Desktop's), else
+    /// OpenH264 makes them limited-range BT.601.
+    full: Option<yuv::YuvPlanarImageMut<'static, u8>>,
 }
 
 /// `(w, h)` made even, as H.264 wants (the last column or row cut).
@@ -496,6 +516,15 @@ impl H264 {
         H264::open(width, height, fps, bps, UsageType::ScreenContentRealTime, RateControlMode::Quality)
     }
 
+    /// [`new`](Self::new) for a Remote Desktop client: full-range BT.709
+    /// (MS-RDPEGFX 3.3.8.3.1), the VUI saying so.
+    pub fn for_remote_desktop(width: u32, height: u32, fps: u32) -> Result<H264, String> {
+        let mut e = H264::open_with(width, height, fps, bitrate(width, height, fps.clamp(1, 120)), UsageType::ScreenContentRealTime, RateControlMode::Quality, Some(VuiConfig::bt709_full()))?;
+        e.full = Some(yuv::YuvPlanarImageMut::alloc(width, height, yuv::YuvChromaSubsampling::Yuv420));
+        e.packed = Vec::new();
+        Ok(e)
+    }
+
     /// An encoder for a camera's `width` × `height` pictures at up to
     /// `fps` a second: OpenH264's real-time camera mode, held to the
     /// bitrate [`bitrate`] gives (1920 × 1080 at 30 a second: 6.2 Mbit/s),
@@ -508,6 +537,10 @@ impl H264 {
     }
 
     fn open(width: u32, height: u32, fps: u32, bps: u32, usage: UsageType, rate: RateControlMode) -> Result<H264, String> {
+        H264::open_with(width, height, fps, bps, usage, rate, None)
+    }
+
+    fn open_with(width: u32, height: u32, fps: u32, bps: u32, usage: UsageType, rate: RateControlMode, vui: Option<VuiConfig>) -> Result<H264, String> {
         let (w, h) = (width as usize, height as usize);
         if w == 0 || h == 0 || w % 2 == 1 || h % 2 == 1 {
             return Err(format!("{w}×{h} isn't an even size"));
@@ -523,8 +556,12 @@ impl H264 {
             .skip_frames(false)
             // (OpenH264 says nothing of its own on stderr.)
             .debug(false);
+        let config = match vui {
+            Some(vui) => config.vui(vui),
+            None => config,
+        };
         let encoder = OpenH264Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
-        Ok(H264 { encoder, width: w, height: h, packed: vec![0; w * h * 4], mirrored: false })
+        Ok(H264 { encoder, width: w, height: h, packed: vec![0; w * h * 4], mirrored: false, full: None })
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -545,16 +582,30 @@ impl H264 {
         if stride < row || data.len() < stride * (self.height - 1) + row {
             return Err("the picture is smaller than the video".into());
         }
-        for (y, out) in self.packed.chunks_exact_mut(row).enumerate() {
-            let line = &data[y * stride..y * stride + row];
-            if self.mirrored {
-                for (o, i) in out.as_chunks_mut::<4>().0.iter_mut().zip(line.as_chunks::<4>().0.iter().rev()) {
-                    *o = *i;
-                }
+        if let Some(planes) = &mut self.full {
+            // (Straight from the picture, the conversion taking its stride;
+            // flipped, through the packed copy.)
+            let (data, stride) = if self.mirrored {
+                self.packed.resize(row * self.height, 0);
+                pack(&mut self.packed, data, stride, row, true);
+                (&self.packed[..], row)
             } else {
-                out.copy_from_slice(line);
-            }
+                (data, stride)
+            };
+            let convert = match order {
+                Order::Bgra => yuv::bgra_to_yuv420,
+                Order::Rgba => yuv::rgba_to_yuv420,
+            };
+            convert(planes, &data[..stride * (self.height - 1) + row], stride as u32, yuv::YuvRange::Full, yuv::YuvStandardMatrix::Bt709, yuv::YuvConversionMode::Balanced)
+                .map_err(|e| e.to_string())?;
+            let (w, h) = (self.width, self.height);
+            let slices =
+                YUVSlices::new((planes.y_plane.borrow(), planes.u_plane.borrow(), planes.v_plane.borrow()), (w, h), (planes.y_stride as usize, planes.u_stride as usize, planes.v_stride as usize));
+            let bits = self.encoder.encode(&slices).map_err(|e| e.to_string())?;
+            let key = matches!(bits.frame_type(), FrameType::IDR | FrameType::I);
+            return Ok((bits.to_vec(), key));
         }
+        pack(&mut self.packed, data, stride, row, self.mirrored);
         let size = (self.width, self.height);
         let yuv = match order {
             Order::Bgra => YUVBuffer::from_rgb_source(BgraSliceU8::new(&self.packed, size)),
@@ -563,6 +614,21 @@ impl H264 {
         let bits = self.encoder.encode(&yuv).map_err(|e| e.to_string())?;
         let key = matches!(bits.frame_type(), FrameType::IDR | FrameType::I);
         Ok((bits.to_vec(), key))
+    }
+}
+
+/// A picture's rows (`stride` bytes apart, `row` bytes of each taken)
+/// packed into `out`, each flipped left to right when `mirrored`.
+fn pack(out: &mut [u8], data: &[u8], stride: usize, row: usize, mirrored: bool) {
+    for (y, out) in out.chunks_exact_mut(row).enumerate() {
+        let line = &data[y * stride..y * stride + row];
+        if mirrored {
+            for (o, i) in out.as_chunks_mut::<4>().0.iter_mut().zip(line.as_chunks::<4>().0.iter().rev()) {
+                *o = *i;
+            }
+        } else {
+            out.copy_from_slice(line);
+        }
     }
 }
 
@@ -1064,6 +1130,33 @@ mod tests {
         let bps = bytes * 8 / 2;
         let wanted = bitrate(w, h, fps) as usize;
         assert!(bps < wanted * 3 / 2, "{bps} bits a second, for {wanted}");
+    }
+
+    /// The encoder Remote Desktop uses on the processor takes its frames
+    /// straight from the screen, in full range: flipped there too when
+    /// it's asked to mirror. (It once went out unflipped.)
+    #[test]
+    fn a_remote_desktop_encoder_mirrors_when_asked() {
+        use openh264::formats::YUVSource as _;
+        let (w, h) = (64u32, 48u32);
+        let mut e = H264::for_remote_desktop(w, h, 30).unwrap();
+        e.mirror(true);
+        // Bright on the left, dark on the right, rows with a stride wider
+        // than the picture.
+        let stride = w as usize * 4 + 16;
+        let mut px = vec![0u8; stride * h as usize];
+        for row in px.chunks_exact_mut(stride) {
+            for (x, p) in row[..w as usize * 4].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let ink = if x < w as usize / 2 { 235 } else { 20 };
+                *p = [ink, ink, ink, 255];
+            }
+        }
+        let (bits, _) = e.encode(&px, stride, Order::Bgra).unwrap();
+        let mut dec = openh264::decoder::Decoder::new().unwrap();
+        let picture = dec.decode(&bits).unwrap().expect("a picture");
+        let (y, y_stride) = (picture.y(), picture.strides().0);
+        let middle = &y[y_stride * (h as usize / 2)..][..w as usize];
+        assert!(middle[4] < 80 && middle[w as usize - 5] > 180, "not mirrored: {} on the left, {} on the right", middle[4], middle[w as usize - 5]);
     }
 
     #[test]

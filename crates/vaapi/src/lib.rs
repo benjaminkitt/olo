@@ -671,11 +671,16 @@ fn frame_header(f: &Frame, tiles: &Tiles, tile_size_bytes_minus_1: u32) -> Vec<u
     w.trailing()
 }
 
-/// BGRA (or RGBA) rows to NV12 (BT.709, limited range) in `y` and `uv`
-/// (`pitch_y`, `pitch_uv` bytes a row), on a few threads.
+/// BGRA (or RGBA) rows to NV12 (BT.709, limited range, or full range
+/// where `full`) in `y` and `uv` (`pitch_y`, `pitch_uv` bytes a row), on
+/// a few threads.
 #[allow(clippy::too_many_arguments)]
-fn to_nv12(data: &[u8], stride: usize, rgba: bool, width: usize, height: usize, y: &mut [u8], pitch_y: usize, uv: &mut [u8], pitch_uv: usize) {
+fn to_nv12(data: &[u8], stride: usize, rgba: bool, full: bool, width: usize, height: usize, y: &mut [u8], pitch_y: usize, uv: &mut [u8], pitch_uv: usize) {
     let (r, b) = if rgba { (0, 2) } else { (2, 0) };
+    // BT.709's weights in 16-bit fixed point: limited range scales luma to
+    // 16–235 and chroma to 16–240, full range keeps 0–255.
+    let (luma, offset, cb, cr, (low, high)) =
+        if full { ([13933, 46871, 4732], 0, [-7509, -25259, 32768], [32768, -29763, -3005], (0, 255)) } else { ([11966, 40254, 4064], 16, [-6596, -22189, 28785], [28785, -26145, -2640], (16, 240)) };
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
     // Pairs of rows, shared out.
     let pairs = height / 2;
@@ -697,7 +702,7 @@ fn to_nv12(data: &[u8], stride: usize, rgba: bool, width: usize, height: usize, 
                         for x in 0..width {
                             let px = &src[x * 4..x * 4 + 3];
                             let (rr, gg, bb) = (i32::from(px[r]), i32::from(px[1]), i32::from(px[b]));
-                            dst[x] = (((11966 * rr + 40254 * gg + 4064 * bb + 32768) >> 16) + 16) as u8;
+                            dst[x] = (((luma[0] * rr + luma[1] * gg + luma[2] * bb + 32768) >> 16) + offset) as u8;
                         }
                     }
                     let (a, c) = (&data[pair * 2 * stride..], &data[(pair * 2 + 1) * stride..]);
@@ -707,10 +712,10 @@ fn to_nv12(data: &[u8], stride: usize, rgba: bool, width: usize, height: usize, 
                         let sum = |i: usize| i32::from(a[o + i]) + i32::from(a[o + 4 + i]) + i32::from(c[o + i]) + i32::from(c[o + 4 + i]);
                         let (rr, gg, bb) = (sum(r), sum(1), sum(b));
                         // (Four pixels' sums: a quarter, with the scale.)
-                        let u = (-6596 * rr - 22189 * gg + 28785 * bb + (1 << 17)) >> 18;
-                        let v = (28785 * rr - 26145 * gg - 2640 * bb + (1 << 17)) >> 18;
-                        dst[x * 2] = (u + 128).clamp(16, 240) as u8;
-                        dst[x * 2 + 1] = (v + 128).clamp(16, 240) as u8;
+                        let u = (cb[0] * rr + cb[1] * gg + cb[2] * bb + (1 << 17)) >> 18;
+                        let v = (cr[0] * rr + cr[1] * gg + cr[2] * bb + (1 << 17)) >> 18;
+                        dst[x * 2] = (u + 128).clamp(low, high) as u8;
+                        dst[x * 2 + 1] = (v + 128).clamp(low, high) as u8;
                     }
                 }
             });
@@ -793,12 +798,14 @@ struct Input {
     /// Those pictures' buffers as surfaces, by their keys (a capture's
     /// few, used in turn), the newest last.
     imported: Vec<(u64, va::VASurfaceID)>,
+    /// Pictures made full range (0–255), else limited (16–235).
+    full: bool,
 }
 
 impl Input {
     /// `surface`, for `width` × `height` pictures; nothing made yet.
     fn new(surface: va::VASurfaceID, width: u32, height: u32) -> Input {
-        Input { surface, width, height, image: va::VAImage { image_id: va::VA_INVALID_ID, ..Default::default() }, derived: false, vpp: None, imported: Vec::new() }
+        Input { surface, width, height, image: va::VAImage { image_id: va::VA_INVALID_ID, ..Default::default() }, derived: false, vpp: None, imported: Vec::new(), full: false }
     }
 
     /// The way pictures in memory go in: the surface's own memory where
@@ -845,7 +852,7 @@ impl Input {
             let (a, b) = all.split_at_mut(y_off);
             (b, &mut a[uv_off..])
         };
-        to_nv12(data, stride, rgba, w, h, ys, pitch_y, uvs, pitch_uv);
+        to_nv12(data, stride, rgba, self.full, w, h, ys, pitch_y, uvs, pitch_uv);
         // SAFETY: as above.
         api.ok(unsafe { (api.unmap_buffer)(d.dpy, self.image.buf) }, "vaUnmapBuffer (picture)")?;
         if !self.derived {
@@ -857,7 +864,7 @@ impl Input {
     }
 
     /// `picture` into the surface as NV12, by the video processor
-    /// (BT.709, full range in, limited out, as the video says).
+    /// (BT.709, full range in, and out in the video's range).
     fn convert(&mut self, d: &Display, picture: &Prime) -> Result<(), String> {
         let ctx = match self.vpp {
             Some((_, ctx)) => ctx,
@@ -891,7 +898,7 @@ impl Input {
             ..Default::default()
         };
         pp.input_color_properties.color_range = va::VA_SOURCE_RANGE_FULL as u8;
-        pp.output_color_properties.color_range = va::VA_SOURCE_RANGE_REDUCED as u8;
+        pp.output_color_properties.color_range = if self.full { va::VA_SOURCE_RANGE_FULL } else { va::VA_SOURCE_RANGE_REDUCED } as u8;
         let mut buf = va::VA_INVALID_ID;
         // SAFETY: libva copies the parameters (the regions read while
         // rendering, which is done before they go).

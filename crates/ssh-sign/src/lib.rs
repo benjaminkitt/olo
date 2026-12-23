@@ -110,7 +110,7 @@ pub fn private_key(text: &str) -> Result<PrivateKey, String> {
         // one offered, Ben, 2026-11-23, "there are 3 keys in passwords
         // it should be offering them".)
         "BEGIN RSA PRIVATE KEY" => {
-            let rsa = <rsa::RsaPrivateKey as rsa::pkcs1::DecodeRsaPrivateKey>::from_pkcs1_der(&der).map_err(|e| e.to_string())?;
+            let rsa = <rsa::PrivateKey as rsa::pkcs1::DecodeRsaPrivateKey>::from_pkcs1_der(&der).map_err(|e| e.to_string())?;
             KeypairData::Rsa(RsaKeypair::try_from(rsa).map_err(|e| e.to_string())?)
         }
         "BEGIN EC PRIVATE KEY" => {
@@ -139,7 +139,7 @@ pub fn private_key(text: &str) -> Result<PrivateKey, String> {
             if ed25519 {
                 let seed: [u8; 32] = der[16..48].try_into().map_err(|_| "a short Ed25519 key")?;
                 KeypairData::Ed25519(Ed25519Keypair::from_seed(&seed))
-            } else if let Ok(rsa) = <rsa::RsaPrivateKey as rsa::pkcs8::DecodePrivateKey>::from_pkcs8_der(&der) {
+            } else if let Ok(rsa) = <rsa::PrivateKey as rsa::pkcs8::DecodePrivateKey>::from_pkcs8_der(&der) {
                 KeypairData::Rsa(RsaKeypair::try_from(rsa).map_err(|e| e.to_string())?)
             } else if let Ok(secret) = <p256::SecretKey as p256::pkcs8::DecodePrivateKey>::from_pkcs8_der(&der) {
                 ecdsa!(secret, p256, NistP256)
@@ -165,7 +165,7 @@ fn unread(der: &[u8]) -> String {
     let oid = info.algorithm.oid.to_string();
     let curve = info.algorithm.parameters_oid().map(|c| c.to_string()).unwrap_or_default();
     match oid.as_str() {
-        "1.2.840.113549.1.1.1" => match <rsa::RsaPrivateKey as rsa::pkcs8::DecodePrivateKey>::from_pkcs8_der(der) {
+        "1.2.840.113549.1.1.1" => match <rsa::PrivateKey as rsa::pkcs8::DecodePrivateKey>::from_pkcs8_der(der) {
             Err(why) => format!("an RSA key that can't be read ({why})"),
             Ok(_) => "an RSA key that can't be read".into(),
         },

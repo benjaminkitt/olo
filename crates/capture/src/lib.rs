@@ -283,6 +283,14 @@ impl Capture {
         Self::on_connection(conn, source, cursor)
     }
 
+    /// The same over `stream`, a Wayland connection app_server made for
+    /// the caller and handed over (the login screen's, for Remote
+    /// Desktop: `olo_protocol::remote_desktop::Said::Capture`).
+    pub fn on_socket(stream: std::os::unix::net::UnixStream, source: &Source, cursor: bool) -> Result<Capture, String> {
+        let conn = Connection::from_socket(stream).map_err(|e| format!("can't reach app_server: {e}"))?;
+        Self::on_connection(conn, source, cursor)
+    }
+
     fn on_connection(conn: Connection, source: &Source, cursor: bool) -> Result<Capture, String> {
         let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| e.to_string())?;
         let qh = queue.handle();

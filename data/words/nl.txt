@@ -19155,6 +19155,9 @@ Deze kernelbuild is nog niet gecontroleerd: Olo’s module blijft erbuiten tot e
 This keyboard has no backlight.
 Dit toetsenbord heeft geen achtergrondverlichting.
 
+The keyboard’s backlight can’t be changed while a remote device is connected.
+De achtergrondverlichting van het toetsenbord kan niet worden gewijzigd zolang er een extern apparaat verbonden is.
+
 This message had {n} files attached; only its words are filled in.
 one: Dit bericht had {n} bijgevoegd bestand; alleen de tekst wordt ingevuld.
 other: Dit bericht had {n} bijgevoegde bestanden; alleen de tekst wordt ingevuld.
@@ -28365,6 +28368,12 @@ Aanmeldservice reageert niet ({})
 its connection ended
 verbinding verbroken
 
+Connected from {}
+Verbonden vanaf {}
+
+Connected from {} over {}
+Verbonden vanaf {} via {}
+
 Can’t check passwords ({})
 Kan wachtwoord niet controleren ({})
 
@@ -36514,3 +36523,231 @@ Het sluit zodra het bericht is verzonden.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 Misschien staan er nog {} in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.
+
+{} is using this computer
+{} gebruikt deze computer
+
+{} is signing in
+{} meldt zich aan
+
+Connected over {} since {}.
+Verbonden via {} sinds {}.
+
+Press Return to disconnect it and lock this computer.
+Druk op Enter om de verbinding te verbreken en deze computer te vergrendelen.
+
+Press Return to disconnect it.
+Druk op Enter om de verbinding te verbreken.
+
+Remote Desktop
+Extern bureaublad
+
+Lets another device use this computer when you turn it on.
+Laat een ander apparaat deze computer gebruiken als u het inschakelt.
+
+Wi-Fi “{}”
+Wifi ‘{}’
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Gebruik deze computer vanaf een ander apparaat met elke app voor extern bureaublad (RDP). Olo draait de server zelf.
+
+Allow Remote Desktop connections to this computer
+Verbindingen via extern bureaublad met deze computer toestaan
+
+Turn off Remote Desktop?
+Extern bureaublad uitschakelen?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} is verbonden en wordt losgekoppeld. Deze computer blijft vergrendeld.
+
+Remote Desktop isn’t available on this screen.
+Extern bureaublad is niet beschikbaar op dit scherm.
+
+Off. Nothing is listening.
+Uit. Er luistert niets.
+
+Can’t listen
+Kan niet luisteren
+
+The Remote Desktop password could not be read.
+Het wachtwoord voor extern bureaublad kon niet worden gelezen.
+
+The Remote Desktop settings could not be read.
+De instellingen voor extern bureaublad konden niet worden gelezen.
+
+The Remote Desktop certificate could not be read.
+Het certificaat voor extern bureaublad kon niet worden gelezen.
+
+Tick a network under Listen On. Nothing is listening.
+Vink een netwerk aan onder ‘Luisteren op’. Er luistert niets.
+
+Waiting for {} to connect. Nothing is listening.
+Wachten tot {} verbinding maakt. Er luistert niets.
+
+Another program is using port {} on {}.
+Een ander programma gebruikt poort {} op {}.
+
+This computer refused port {} on {}.
+Deze computer heeft poort {} op {} geweigerd.
+
+In use by {} since {}.
+In gebruik door {} sinds {}.
+
+Ready. Listening on {}.
+Klaar. Luistert op {}.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+Sinds {}, vanaf {} via {}. De eigen schermen van deze computer blijven donker en de luidsprekers stil.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+Sinds {}, vanaf {} via {}. De eigen schermen van deze computer blijven donker.
+
+To Connect
+Verbinden
+
+Port {}
+Poort {}
+
+New Password…
+Nieuw wachtwoord…
+
+Made when Remote Desktop is first turned on
+Wordt gemaakt wanneer extern bureaublad voor het eerst wordt ingeschakeld
+
+Made with the password
+Wordt met het wachtwoord gemaakt
+
+Make a new Remote Desktop password?
+Een nieuw wachtwoord voor extern bureaublad maken?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+Apparaten die het oude hebben bewaard, hebben het nieuwe nodig. Een apparaat dat nu verbonden is, blijft verbonden.
+
+Make New Password
+Nieuw wachtwoord maken
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+De app op het andere apparaat toont de eerste keer dat hij verbinding maakt een vingerafdruk. Controleer of die overeenkomt met deze.
+
+Listen On
+Luisteren op
+
+Remote Desktop answers only on the networks ticked here.
+Extern bureaublad antwoordt alleen op de netwerken die hier zijn aangevinkt.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+Iedereen op {} kan de aanmelding van extern bureaublad bereiken.
+
+Allow connections before sign-in
+Verbindingen vóór het aanmelden toestaan
+
+Answer before sign-in for {} instead of {}?
+Vóór het aanmelden antwoorden voor {} in plaats van {}?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+Op deze computer kan vóór het aanmelden maar het extern bureaublad van één persoon antwoorden. Dat van {} stopt.
+
+Switch
+Wisselen
+
+Needs Olo’s login screen on this computer.
+Vereist het aanmeldscherm van Olo op deze computer.
+
+Your home folder is locked until you sign in.
+Uw thuismap is vergrendeld totdat u zich aanmeldt.
+
+Play sound on the other device
+Geluid afspelen op het andere apparaat
+
+The connected device didn’t ask for sound when it connected.
+Het verbonden apparaat heeft bij het verbinden geen geluid gevraagd.
+
+Share the clipboard’s text
+Tekst van het klembord delen
+
+Keep this computer awake while Remote Desktop is on
+Deze computer wakker houden zolang extern bureaublad aan staat
+
+Every connection also needs your account password, at the lock screen or the login screen.
+Elke verbinding vraagt ook uw accountwachtwoord, op het vergrendelscherm of het aanmeldscherm.
+
+A new password could not be made.
+Er kon geen nieuw wachtwoord worden gemaakt.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+Het nieuwe wachtwoord is bewaard, maar extern bureaublad accepteert nog alleen het oude.
+
+Connections before sign-in could not be allowed.
+Verbindingen vóór het aanmelden konden niet worden toegestaan.
+
+The change could not be saved.
+De wijziging kon niet worden opgeslagen.
+
+{n} failed sign-ins
+one: {n} mislukte aanmelding
+other: {n} mislukte aanmeldingen
+
+Refused: someone else is signed in
+Geweigerd: iemand anders is aangemeld
+
+Did not sign in
+Niet aangemeld
+
+Less than a minute
+Minder dan een minuut
+
+Connected now
+Nu verbonden
+
+Interrupted
+Onderbroken
+
+Recent Connections
+Recente verbindingen
+
+{n} this week
+one: {n} deze week
+other: {n} deze week
+
+Lasted
+Duur
+
+No device has connected yet.
+Er heeft nog geen apparaat verbinding gemaakt.
+
+{} is using this computer. Click to disconnect.
+{} gebruikt deze computer. Klik om de verbinding te verbreken.
+
+Remote Desktop Preferences…
+Voorkeuren voor extern bureaublad…
+
+{} connected
+{} verbonden
+
+{}, over {}. This computer’s own screens stay dark.
+{}, via {}. De eigen schermen van deze computer blijven donker.
+
+{} was connected
+{} was verbonden
+
+{}, over {}.
+{}, via {}.
+
+{n} remote sessions since you locked
+one: {n} externe sessie sinds het vergrendelen
+other: {n} externe sessies sinds het vergrendelen
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, vanaf {}. Dit adres is 10 minuten geweigerd.
+
+{} was connected from {} to {}
+{} was verbonden van {} tot {}
+
+{}, {} to {}
+{}, {} tot {}
+
+{}, {} to {}, {}
+{}, {} tot {}, {}

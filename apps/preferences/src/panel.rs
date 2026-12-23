@@ -21,7 +21,7 @@ use olo_protocol::Settings;
 
 use crate::{
     PanelView, about, ai, airplay, airpods, appearance, backup, bluetooth, datetime, default_apps, deskbar, display, form::Ui, integrations, keyboard, network, notifications, performance, phone,
-    power, prefs, rex, screensaver, security, services, sound, terminal, themes, touchpad, tracker, windows, workspaces,
+    power, prefs, remote_desktop, rex, screensaver, security, services, sound, terminal, themes, touchpad, tracker, windows, workspaces,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,9 @@ pub enum Panel {
     Performance,
     Phone,
     Power,
+    /// Using this computer from another device (RDP): on and off, the
+    /// networks, what a device needs to connect, the connections of late.
+    RemoteDesktop,
     Rex,
     ScreenSaver,
     Security,
@@ -307,6 +310,7 @@ impl Panel {
         Panel::Performance,
         Panel::Phone,
         Panel::Power,
+        Panel::RemoteDesktop,
         Panel::ScreenSaver,
         Panel::Security,
         Panel::Services,
@@ -522,6 +526,7 @@ impl Panel {
             "iphone" | "messages" | "sms" | "codes" | "one-time-codes" | "blueferry" => Some(Panel::Phone),
             "air-play" | "mirroring" | "screen-mirroring" | "apple-tv" | "tv" => Some(Panel::AirPlay),
             "wifi" | "wi-fi" | "networks" => Some(Panel::Network),
+            "rdp" | "remote" | "remote-access" | "screen-sharing" => Some(Panel::RemoteDesktop),
             "notification" | "dnd" | "do-not-disturb" => Some(Panel::Notifications),
             "supervisor" | "responsiveness" | "watchdog" | "pointer-thread" | "input-thread" | "kernel" | "kernel-tuning" | "writeback" | "dirty-writeback" | "nvme" | "nvme-scheduler" => {
                 Some(Panel::Performance)
@@ -578,6 +583,7 @@ impl Panel {
             Panel::Performance => "performance",
             Panel::Phone => "phone",
             Panel::Power => "power",
+            Panel::RemoteDesktop => "remote-desktop",
             Panel::Rex => "rex",
             Panel::ScreenSaver => "screensaver",
             Panel::Security => "security",
@@ -629,6 +635,7 @@ impl Panel {
             Panel::Performance => "Performance",
             Panel::Phone => "Phone",
             Panel::Power => "Power",
+            Panel::RemoteDesktop => "Remote Desktop",
             Panel::Rex => "Olo Rex Client",
             Panel::ScreenSaver => "Screen Saver",
             Panel::Security => "Security",
@@ -697,6 +704,7 @@ impl Panel {
             Panel::Performance => "performance",
             Panel::Phone => "phone",
             Panel::Power => "power",
+            Panel::RemoteDesktop => "remote-desktop",
             Panel::Rex => "rex",
             Panel::ScreenSaver => "screensaver",
             Panel::Security => "security",
@@ -750,6 +758,11 @@ impl Panel {
             // The receivers (their names, kinds and how each is), pairing's
             // code beneath while a receiver shows one.
             Panel::AirPlay => (500, 360),
+            // Two columns (what a device needs to connect; the networks
+            // and the options), the connections of late under them: as
+            // the design's mocks, taller by the device's panel while one
+            // is connected (`fits_content`).
+            Panel::RemoteDesktop => (900, 574),
             Panel::AirPods => (960, 622),
             Panel::Appearance => (472, 506),
             Panel::Backgrounds => (760, 720),
@@ -817,6 +830,7 @@ impl Panel {
                 | Panel::Backup
                 | Panel::Integrations
                 | Panel::DefaultApps
+                | Panel::RemoteDesktop
         )
     }
 
@@ -828,6 +842,7 @@ impl Panel {
                 | Panel::Services
                 | Panel::AirPlay
                 | Panel::AirPods
+                | Panel::RemoteDesktop
                 | Panel::Display
                 | Panel::Sound
                 | Panel::Network
@@ -946,6 +961,7 @@ impl Panel {
             | Panel::About
             | Panel::AirPlay
             | Panel::AirPods
+            | Panel::RemoteDesktop
             | Panel::Sound
             | Panel::Network
             | Panel::Bluetooth
@@ -995,6 +1011,7 @@ pub enum State {
     Bluetooth(Box<bluetooth::State>),
     AirPods(Box<airpods::State>),
     AirPlay(Box<airplay::State>),
+    RemoteDesktop(Box<remote_desktop::State>),
     Touchpad(touchpad::State),
     Power(power::State),
     Rex(rex::State),
@@ -1026,6 +1043,7 @@ impl State {
             Panel::Bluetooth => State::Bluetooth(Box::new(bluetooth::State::new(cx))),
             Panel::AirPods => State::AirPods(Box::new(airpods::State::new(cx))),
             Panel::AirPlay => State::AirPlay(Box::new(airplay::State::new(cx))),
+            Panel::RemoteDesktop => State::RemoteDesktop(Box::new(remote_desktop::State::new())),
             Panel::Touchpad => State::Touchpad(touchpad::State::new(cx)),
             Panel::Rex => State::Rex(rex::State::default()),
             Panel::Power => State::Power(power::State::new(cx)),
@@ -1153,7 +1171,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
                 (Panel::Appearance, _) => appearance::ui(&mut ui),
                 (Panel::Backgrounds, State::Backgrounds(st)) => workspaces::backgrounds_ui(&mut ui, st),
                 (Panel::Display, State::Display(st)) => display::ui(&mut ui, &outputs, power, &server, st),
-                (Panel::Keyboard, State::Keyboard(st)) => keyboard::ui(&mut ui, power, &server, st),
+                (Panel::Keyboard, State::Keyboard(st)) => keyboard::ui(&mut ui, &outputs, power, &server, st),
                 (Panel::Power, State::Power(st)) => power::ui(&mut ui, power, &server, st),
                 (Panel::ScreenSaver, State::ScreenSaver(st)) => screensaver::ui(&mut ui, &server, st, power.is_some_and(|p| p.policy.on_battery)),
                 (Panel::Sound, State::Sound(st)) => sound::ui(&mut ui, st),
@@ -1173,6 +1191,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
                 (Panel::Bluetooth, State::Bluetooth(st)) => bluetooth::ui(&mut ui, st),
                 (Panel::AirPods, State::AirPods(st)) => airpods::ui(&mut ui, st),
                 (Panel::AirPlay, State::AirPlay(st)) => airplay::ui(&mut ui, st),
+                (Panel::RemoteDesktop, State::RemoteDesktop(st)) => remote_desktop::ui(&mut ui, st),
                 (Panel::Touchpad, State::Touchpad(st)) => touchpad::ui(&mut ui, st),
                 (Panel::Services, State::Services(st)) => services::ui(&mut ui, st),
                 (Panel::Windows, _) => windows::ui(&mut ui, &outputs),
@@ -1202,7 +1221,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     let close = |enabled| Button::new("Close").enabled(enabled).on_click(|_, cx| cx.request_close());
     if !resettable || page.places_revert() {
         let close_network = matches!((page, &v.state), (Page::Network(route), State::Network(st)) if !st.has_actions(route));
-        if close_network || matches!(page, Page::Whole(Panel::DefaultApps | Panel::Performance)) || matches!(panel, Panel::Rex | Panel::Bluetooth | Panel::Phone | Panel::Sound) {
+        if close_network || matches!(page, Page::Whole(Panel::DefaultApps | Panel::Performance)) || matches!(panel, Panel::Rex | Panel::Bluetooth | Panel::Phone | Panel::Sound | Panel::RemoteDesktop) {
             let mut footer = div().flex().flex_row().px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
             if inspecting
                 && let State::Rex(st) = &mut v.state
@@ -1499,6 +1518,7 @@ mod tests {
             ("backup", Panel::Backup),
             ("notifications", Panel::Notifications),
             ("phone", Panel::Phone),
+            ("rdp", Panel::RemoteDesktop),
         ] {
             assert_eq!(Panel::from_arg(arg), Some(shows), "{arg}");
         }

@@ -4,7 +4,51 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-23
+
+### Remote Desktop: before sign-in that couldn't start
+
+*08:22* — Remote Desktop's panel while its service for before sign-in can't start. The box stays ticked, with “Connections before sign-in could not be allowed.” under it, until the service answers again or the box is unticked. Under “Play sound on the other device”, the note now says the connected device didn’t ask for sound, at the size of the panel's other notes.
+
+![Remote Desktop: before sign-in that couldn't start](2026-12-23/082200-remote-desktop-before-sign-in-that-couldn-t-star.png)
+
+### Remote Desktop: the review's fixes
+
+*04:22* — The panel after the review of pull request 226. Sound and clipboard sharing stay changeable while a device is connected, with a note when the connected device didn’t ask for sound. One warning names every open network that can reach the sign-in. The address follows the networks ticked in Listen On, and the password shows on one line. The panel reads its files off the UI thread, keeps unsaved changes when the files change, and says when a change could not be saved.
+
+![Remote Desktop: the review's fixes](2026-12-23/042238-remote-desktop-the-review-s-fixes.png)
+
 ## 2026-12-22
+
+### Remote Desktop's notices
+
+*17:55* — When you are back at the computer, Olo tells you what came while you were away: a device that was connected and when, and five wrong passwords from one address.
+
+![Remote Desktop's notices](2026-12-22/175537-remote-desktop-s-notices.png)
+
+### The lock screen names the last remote session
+
+*17:55* — After a device disconnects, the computer stays locked, and the lock screen says which device was connected and when.
+
+![The lock screen names the last remote session](2026-12-22/175537-the-lock-screen-names-the-last-remote-session.png)
+
+### Deskbar: a device using this computer
+
+*17:55* — While a device is connected over Remote Desktop, Deskbar's tray shows a monitor with a red dot. Its menu names the device and has Disconnect and Remote Desktop Preferences.
+
+![Deskbar: a device using this computer](2026-12-22/175537-deskbar-a-device-using-this-computer.png)
+
+### Preferences: Remote Desktop
+
+*17:55* — The new panel while a device is connected. The box at the top names the device and has Disconnect. Under it is what the other device needs (address, user name, password, fingerprint), the networks Remote Desktop answers on, its options and the last connections.
+
+![Preferences: Remote Desktop](2026-12-22/175537-preferences-remote-desktop.png)
+
+### Login screen: where a remote device is connected from
+
+*16:24* — While a device is at the login screen through Remote Desktop, a line under the panel says where it is connected from, and only the person allowed to sign in that way is offered (#152).
+
+![Login screen: where a remote device is connected from](2026-12-22/162426-login-screen-where-a-remote-device-is-connected-.png)
 
 ### The locked notice says when Authentication isn't running
 

@@ -435,7 +435,7 @@ In **Preferences ▸ Appearance**, choose Light, Dark or Automatic, which switc
 
 Open **Preferences ▸ Display** to arrange monitors on a map: drag any display and it snaps edge to edge. Set each screen’s resolution, refresh rate, scale and HDR independently. A new resolution or refresh rate, or HDR turned on, reverts by itself after 15 seconds unless you keep it, in case the screen goes dark.
 
-**Preferences ▸ Sound** puts outputs, microphones and volume in one window. Separate panels cover Bluetooth, AirPods, Security and Language & Region.
+**Preferences ▸ Sound** puts outputs, microphones and volume in one window. Separate panels cover Bluetooth, AirPods, Security and Language & Region. **Preferences ▸ Remote Desktop** lets another device use this computer with any RDP app: it answers only on the networks you tick, and every connection still needs your account password.
 
 > **Try This:** Warm this very page
 >

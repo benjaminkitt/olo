@@ -184,6 +184,7 @@ pub fn about(program: &str) -> (&str, &'static str) {
         "olo-passwords" => ("SSH Agent", "Your SSH keys from Passwords, for ssh and git."),
         "olo-secrets" => ("Login Keyring", "Keeps other apps’ passwords, unlocked as you log in."),
         "olo-terminal" => ("Agent Tab Titles", "Lets coding agents title their Terminal tab."),
+        "olo-remote-desktop" => ("Remote Desktop", "Lets another device use this computer when you turn it on."),
         "olo-bus" => ("Message Bus", "This screen’s own bus, for the programs on it."),
         "olo-greeter" => ("Login Window", "Asks who is logging in."),
         other => (other, ""),

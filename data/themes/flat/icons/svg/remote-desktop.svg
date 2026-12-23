@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Remote Desktop (Flat: seen straight on, plain faces). -->
+<style>.o{paint-order:stroke;stroke:none}</style>
+<rect x="20.6" y="33.6" width="8" height="6.4" fill="#94a3b8"/>
+<rect x="14.2" y="39.2" width="20.8" height="3.2" rx="1.6" fill="#94a3b8"/>
+<rect x="3" y="4" width="43.2" height="31.2" rx="3.2" fill="#334155"/>
+<rect x="5.4" y="6.4" width="38.4" height="26.4" rx="1.6" fill="#60a5fa"/>
+<rect x="25.6" y="30.2" width="36.4" height="27.4" rx="4.4" fill="#ffffff"/>
+<rect x="40.8" y="54.4" width="6" height="4.8" fill="#94a3b8"/>
+<rect x="36" y="58.6" width="15.6" height="2.4" rx="1.2" fill="#94a3b8"/>
+<rect x="27.6" y="32.2" width="32.4" height="23.4" rx="2.4" fill="#334155"/>
+<rect x="29.4" y="34" width="28.8" height="19.8" rx="1.2" fill="#60a5fa"/>
+</svg>

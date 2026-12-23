@@ -13,9 +13,10 @@ use std::{
 
 use olo_greet::{Event, PromptKind, Request, Way};
 
+/// Who runs the test, as its own `root/etc/passwd` names them (the worker
+/// reads its account there: the runner needs no entry in the system's).
 fn me() -> String {
-    // SAFETY: getpwuid's static entry, copied at once.
-    unsafe { std::ffi::CStr::from_ptr((*libc::getpwuid(libc::getuid())).pw_name).to_string_lossy().into_owned() }
+    "olo-test-me".into()
 }
 
 fn write(path: &Path, text: &str) {

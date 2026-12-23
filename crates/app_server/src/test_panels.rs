@@ -41,6 +41,10 @@ pub(crate) struct TestBackend {
     pub(crate) refused_refresh: Option<i32>,
     pub(crate) allow_resolution_change: bool,
     pub(crate) on_mode_commit: Option<ModeCommit>,
+    /// Every switch of the displays on (true) or off for idleness.
+    pub(crate) displays: Vec<bool>,
+    /// Remote Desktop's display, while it is drawn.
+    pub(crate) remote: Option<Output>,
     monitors: Vec<Output>,
 }
 
@@ -91,6 +95,18 @@ impl Backend for TestBackend {
     }
     fn test_display(&self, name: &str) -> Result<Output, String> {
         self.monitors.iter().find(|o| o.name() == name).cloned().ok_or_else(|| format!("no test monitor {name}"))
+    }
+    fn set_displays_on(&mut self, on: bool) {
+        self.displays.push(on);
+    }
+    fn add_remote_output(&mut self, output: &Output) -> Result<(), String> {
+        self.remote = Some(output.clone());
+        Ok(())
+    }
+    fn remove_remote_output(&mut self, output: &Output) {
+        if self.remote.as_ref() == Some(output) {
+            self.remote = None;
+        }
     }
     fn reset_buffers(&mut self, _: &Output) {}
     fn early_import(&mut self, _: &WlSurface) {}

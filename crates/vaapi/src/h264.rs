@@ -195,7 +195,7 @@ impl H264 {
         let level = level(mbs, fps, cap, profile.idc == 100);
         let (sw, sh) = (mbs.0 * 16, mbs.1 * 16);
         let made = d.encoding(profile.va, entry, &mut [(va::VAConfigAttribRateControl, rc), (va::VAConfigAttribEncPackedHeaders, want)], sw, sh)?;
-        let sps = sps(&profile, level, mbs, (sw - width, sh - height));
+        let sps = sps(&profile, level, mbs, (sw - width, sh - height), false);
         let pps = pps(&profile, init_qp);
         let mut e = H264 {
             config: made.config,
@@ -284,6 +284,15 @@ impl H264 {
         }
         self.input.convert(&self.d, picture)?;
         self.encode_input()
+    }
+
+    /// Code full-range BT.709 from now on (0–255, as an RDP client's
+    /// H.264 must be: MS-RDPEGFX 3.3.8.3.1), the sequence's VUI saying so.
+    /// Asked before the first picture; the default is limited range.
+    pub fn full_range(&mut self) {
+        let (sw, sh) = (self.mbs.0 * 16, self.mbs.1 * 16);
+        self.sps = sps(&self.profile, self.level, self.mbs, (sw - self.width, sh - self.height), true);
+        self.input.full = true;
     }
 
     /// The next frame a key frame, whenever the gap would be: a receiver
@@ -475,7 +484,7 @@ fn nal(kind: u8, rbsp: &[u8]) -> Vec<u8> {
 /// one reference frame, picture order from frame_num (type 2: nothing
 /// reordered), BT.709 in limited range, and a VUI that says each frame
 /// can be shown as it's decoded.
-fn sps(profile: &Profile, level: u8, mbs: (u32, u32), crop: (u32, u32)) -> Vec<u8> {
+fn sps(profile: &Profile, level: u8, mbs: (u32, u32), crop: (u32, u32), full: bool) -> Vec<u8> {
     let mut w = Writer::default();
     w.put(u64::from(profile.idc), 8);
     w.put(u64::from(profile.constraints), 8);
@@ -512,7 +521,7 @@ fn sps(profile: &Profile, level: u8, mbs: (u32, u32), crop: (u32, u32)) -> Vec<u
     w.flag(false); // overscan_info_present_flag
     w.flag(true); // video_signal_type_present_flag
     w.put(5, 3); // video_format: unspecified
-    w.flag(false); // video_full_range_flag: limited
+    w.flag(full); // video_full_range_flag
     w.flag(true); // colour_description_present_flag
     w.put(1, 8); // colour_primaries: BT.709
     w.put(1, 8); // transfer_characteristics: BT.709
@@ -669,7 +678,7 @@ mod tests {
         for (profile, (width, height)) in [(PROFILES[0], (1728u32, 1080u32)), (PROFILES[1], (1280, 800)), (PROFILES[2], (3840, 2160)), (PROFILES[0], (642, 362))] {
             let mbs = (width.div_ceil(16), height.div_ceil(16));
             let level = level(mbs, 60, Some(24_000_000), profile.idc == 100);
-            let mut both = sps(&profile, level, mbs, (mbs.0 * 16 - width, mbs.1 * 16 - height));
+            let mut both = sps(&profile, level, mbs, (mbs.0 * 16 - width, mbs.1 * 16 - height), false);
             both.extend(pps(&profile, 26));
             let mut parser = Parser::default();
             let mut cursor = std::io::Cursor::new(&both[..]);
@@ -695,7 +704,7 @@ mod tests {
 
     #[test]
     fn colour_is_read_from_the_sequence() {
-        let ours = sps(&PROFILES[0], 40, (80, 45), (0, 0));
+        let ours = sps(&PROFILES[0], 40, (80, 45), (0, 0), false);
         assert_eq!(colour(&ours), Some((1, false)));
         // An SPS that says nothing (OpenH264's): not said, limited.
         let mut w = Writer::default();

@@ -19155,6 +19155,9 @@ Dieser Kernel-Build wurde noch nicht geprüft: Olos Modul bleibt draußen, bis e
 This keyboard has no backlight.
 Diese Tastatur hat keine Hintergrundbeleuchtung.
 
+The keyboard’s backlight can’t be changed while a remote device is connected.
+Die Hintergrundbeleuchtung der Tastatur kann nicht geändert werden, solange ein entferntes Gerät verbunden ist.
+
 This message had {n} files attached; only its words are filled in.
 one: Diese Nachricht hatte {n} angehängte Datei; nur der Text wird eingefügt.
 other: Diese Nachricht hatte {n} angehängte Dateien; nur der Text wird eingefügt.
@@ -28365,6 +28368,12 @@ Anmeldedienst antwortet nicht ({})
 its connection ended
 Verbindung beendet
 
+Connected from {}
+Verbindung von {}
+
+Connected from {} over {}
+Verbindung von {} über {}
+
 Can’t check passwords ({})
 Passwortprüfung nicht möglich ({})
 
@@ -36514,3 +36523,231 @@ Es wird geschlossen, sobald die Nachricht gesendet ist.
 
 {} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
 {} sind vielleicht noch im Ordner von {}: Agent ▸ Eingefügte Dateien entfernen… entfernt sie.
+
+{} is using this computer
+{} verwendet diesen Computer
+
+{} is signing in
+{} meldet sich an
+
+Connected over {} since {}.
+Verbunden über {} seit {}.
+
+Press Return to disconnect it and lock this computer.
+Die Eingabetaste trennt die Verbindung und sperrt diesen Computer.
+
+Press Return to disconnect it.
+Die Eingabetaste trennt die Verbindung.
+
+Remote Desktop
+Remotedesktop
+
+Lets another device use this computer when you turn it on.
+Lässt ein anderes Gerät diesen Computer verwenden, wenn Sie es einschalten.
+
+Wi-Fi “{}”
+WLAN „{}“
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Verwenden Sie diesen Computer von einem anderen Gerät aus, mit jeder Remotedesktop-App (RDP). Olo betreibt den Server selbst.
+
+Allow Remote Desktop connections to this computer
+Remotedesktop-Verbindungen zu diesem Computer erlauben
+
+Turn off Remote Desktop?
+Remotedesktop ausschalten?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} ist verbunden und wird getrennt. Dieser Computer bleibt gesperrt.
+
+Remote Desktop isn’t available on this screen.
+Remotedesktop ist auf diesem Bildschirm nicht verfügbar.
+
+Off. Nothing is listening.
+Aus. Nichts wartet auf Verbindungen.
+
+Can’t listen
+Kann nicht auf Verbindungen warten
+
+The Remote Desktop password could not be read.
+Das Remotedesktop-Passwort konnte nicht gelesen werden.
+
+The Remote Desktop settings could not be read.
+Die Remotedesktop-Einstellungen konnten nicht gelesen werden.
+
+The Remote Desktop certificate could not be read.
+Das Remotedesktop-Zertifikat konnte nicht gelesen werden.
+
+Tick a network under Listen On. Nothing is listening.
+Wählen Sie unter „Erreichbar über“ ein Netzwerk. Nichts wartet auf Verbindungen.
+
+Waiting for {} to connect. Nothing is listening.
+Warten, bis {} verbunden ist. Nichts wartet auf Verbindungen.
+
+Another program is using port {} on {}.
+Ein anderes Programm verwendet Port {} auf {}.
+
+This computer refused port {} on {}.
+Dieser Computer hat Port {} auf {} verweigert.
+
+In use by {} since {}.
+Wird von {} verwendet, seit {}.
+
+Ready. Listening on {}.
+Bereit. Erreichbar über {}.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+Seit {}, von {} über {}. Die eigenen Bildschirme dieses Computers bleiben dunkel und seine Lautsprecher stumm.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+Seit {}, von {} über {}. Die eigenen Bildschirme dieses Computers bleiben dunkel.
+
+To Connect
+Zum Verbinden
+
+Port {}
+Port {}
+
+New Password…
+Neues Passwort…
+
+Made when Remote Desktop is first turned on
+Wird beim ersten Einschalten von Remotedesktop erstellt
+
+Made with the password
+Wird mit dem Passwort erstellt
+
+Make a new Remote Desktop password?
+Ein neues Remotedesktop-Passwort erstellen?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+Geräte, die das alte gespeichert haben, brauchen das neue. Ein jetzt verbundenes Gerät bleibt verbunden.
+
+Make New Password
+Neues Passwort erstellen
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+Die App auf dem anderen Gerät zeigt beim ersten Verbinden einen Fingerabdruck. Prüfen Sie, ob er mit diesem übereinstimmt.
+
+Listen On
+Erreichbar über
+
+Remote Desktop answers only on the networks ticked here.
+Remotedesktop antwortet nur in den hier angehakten Netzwerken.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+Über {} kann jeder die Anmeldung von Remotedesktop erreichen.
+
+Allow connections before sign-in
+Verbindungen vor der Anmeldung erlauben
+
+Answer before sign-in for {} instead of {}?
+Vor der Anmeldung für {} statt für {} antworten?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+Auf diesem Computer kann vor der Anmeldung nur der Remotedesktop einer Person antworten. Der von {} hört auf.
+
+Switch
+Wechseln
+
+Needs Olo’s login screen on this computer.
+Erfordert den Anmeldebildschirm von Olo auf diesem Computer.
+
+Your home folder is locked until you sign in.
+Ihr Benutzerordner ist gesperrt, bis Sie sich anmelden.
+
+Play sound on the other device
+Ton auf dem anderen Gerät wiedergeben
+
+The connected device didn’t ask for sound when it connected.
+Das verbundene Gerät hat beim Verbinden keinen Ton angefordert.
+
+Share the clipboard’s text
+Text der Zwischenablage teilen
+
+Keep this computer awake while Remote Desktop is on
+Diesen Computer wach halten, solange Remotedesktop eingeschaltet ist
+
+Every connection also needs your account password, at the lock screen or the login screen.
+Jede Verbindung braucht außerdem Ihr Kontopasswort, am Sperrbildschirm oder am Anmeldebildschirm.
+
+A new password could not be made.
+Es konnte kein neues Passwort erstellt werden.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+Das neue Passwort ist gespeichert, aber Remotedesktop akzeptiert weiterhin nur das alte.
+
+Connections before sign-in could not be allowed.
+Verbindungen vor der Anmeldung konnten nicht erlaubt werden.
+
+The change could not be saved.
+Die Änderung konnte nicht gespeichert werden.
+
+{n} failed sign-ins
+one: {n} fehlgeschlagene Anmeldung
+other: {n} fehlgeschlagene Anmeldungen
+
+Refused: someone else is signed in
+Abgelehnt: jemand anderes ist angemeldet
+
+Did not sign in
+Nicht angemeldet
+
+Less than a minute
+Weniger als eine Minute
+
+Connected now
+Jetzt verbunden
+
+Interrupted
+Unterbrochen
+
+Recent Connections
+Letzte Verbindungen
+
+{n} this week
+one: {n} diese Woche
+other: {n} diese Woche
+
+Lasted
+Dauer
+
+No device has connected yet.
+Noch hat sich kein Gerät verbunden.
+
+{} is using this computer. Click to disconnect.
+{} verwendet diesen Computer. Zum Trennen klicken.
+
+Remote Desktop Preferences…
+Remotedesktop-Einstellungen…
+
+{} connected
+{} verbunden
+
+{}, over {}. This computer’s own screens stay dark.
+{}, über {}. Die eigenen Bildschirme dieses Computers bleiben dunkel.
+
+{} was connected
+{} war verbunden
+
+{}, over {}.
+{}, über {}.
+
+{n} remote sessions since you locked
+one: {n} Remotedesktop-Sitzung seit dem Sperren
+other: {n} Remotedesktop-Sitzungen seit dem Sperren
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, von {}. Diese Adresse wurde für 10 Minuten abgewiesen.
+
+{} was connected from {} to {}
+{} war von {} bis {} verbunden
+
+{}, {} to {}
+{}, {} bis {}
+
+{}, {} to {}, {}
+{}, {} bis {}, {}

@@ -1757,6 +1757,10 @@ mod tests {
         assert!(!crate::relaunch_for(Some("olo-screenshot"), "delete", &v(&["--saved", "delete", "/home/a/s.png", "1-2-3"]), file, None), "a file not known as it came");
         assert!(!for_key("wipe", &["--saved", "delete", "/home/a/s.png", "1-2-3"]), "an action Screenshot doesn't have");
         assert!(crate::relaunch_for(Some("olo-terminal"), "default", &v(&["--show-shell", "17"]), None, None), "others' as before");
+        // Remote Desktop's notices open its panel, and Preferences is
+        // started for nothing else (a backup made, another panel).
+        assert!(crate::relaunch_for(Some("olo-preferences"), "default", &v(&["remote-desktop"]), None, None));
+        assert!(!ok("olo-preferences", &["--export", "/home/a/x.olo-backup"]) && !ok("olo-preferences", &["backup"]) && !ok("olo-preferences", &["remote-desktop", "x"]));
     }
 
     /// A Browser download notice's Show in Tracker (`x-olo-runs`: `--reveal` and a path) is kept for that app

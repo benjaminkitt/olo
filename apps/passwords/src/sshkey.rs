@@ -44,7 +44,7 @@ pub fn generate(kind: Kind) -> Result<String, String> {
             Ok(text)
         }
         Kind::Rsa(bits) => {
-            let key = rsa::RsaPrivateKey::new(&mut SystemRandom, bits).map_err(|e| e.to_string())?;
+            let key = rsa::PrivateKey::new(&mut SystemRandom, bits).map_err(|e| e.to_string())?;
             rsa_pkcs8(&key)
         }
     }
@@ -94,7 +94,7 @@ pub fn normalized(value: &str) -> String {
 pub fn kept(key: &PrivateKey) -> Result<String, String> {
     match key.key_data() {
         KeypairData::Ed25519(pair) => Ok(ed25519_pkcs8(&pair.private.to_bytes())),
-        KeypairData::Rsa(pair) => rsa_pkcs8(&rsa::RsaPrivateKey::try_from(pair).map_err(|e| e.to_string())?),
+        KeypairData::Rsa(pair) => rsa_pkcs8(&rsa::PrivateKey::try_from(pair).map_err(|e| e.to_string())?),
         _ => key.to_openssh(LineEnding::LF).map(|t| t.to_string()).map_err(|e| e.to_string()),
     }
 }
@@ -113,8 +113,8 @@ fn ed25519_pkcs8(seed: &[u8; 32]) -> String {
     text
 }
 
-fn rsa_pkcs8(key: &rsa::RsaPrivateKey) -> Result<String, String> {
-    <rsa::RsaPrivateKey as rsa::pkcs8::EncodePrivateKey>::to_pkcs8_pem(key, rsa::pkcs8::LineEnding::LF).map(|t| t.to_string()).map_err(|e| e.to_string())
+fn rsa_pkcs8(key: &rsa::PrivateKey) -> Result<String, String> {
+    <rsa::PrivateKey as rsa::pkcs8::EncodePrivateKey>::to_pkcs8_pem(key, rsa::pkcs8::LineEnding::LF).map(|t| t.to_string()).map_err(|e| e.to_string())
 }
 
 /// `der` as PEM's text, in lines of 64.

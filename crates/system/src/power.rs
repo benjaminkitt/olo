@@ -18,6 +18,13 @@ pub fn reboot() -> Result<()> {
     manager("Reboot")
 }
 
+/// Have account `uid`'s user manager start with the computer and stay
+/// when they log out (`loginctl enable-linger`), or not. Root's to ask:
+/// polkit isn't asked (`interactive` false).
+pub fn set_user_linger(uid: u32, on: bool) -> Result<()> {
+    bus::call::<_, ()>(bus::system()?, DEST, PATH, MANAGER, "SetUserLinger", &(uid, on, false))
+}
+
 pub fn power_off() -> Result<()> {
     manager("PowerOff")
 }
@@ -76,6 +83,24 @@ pub fn inhibit(what: &str, who: &str, why: &str, block: bool) -> Result<Inhibito
     inhibit_on(bus::system()?, what, who, why, block)
 }
 
+/// A lock that keeps the computer from going to sleep on its own while
+/// it lives, and still lets a person put it to sleep: logind's
+/// `block-weak` (since systemd 257 a `block` lock also stops its owner's
+/// explicit Sleep). Older logind rejects `block-weak` and allows Sleep
+/// with `block`, which is taken there.
+pub fn sleep_lock(who: &str, why: &str) -> Result<Inhibitor> {
+    sleep_lock_on(bus::system()?, who, why)
+}
+
+fn sleep_lock_on(conn: &zbus::blocking::Connection, who: &str, why: &str) -> Result<Inhibitor> {
+    match inhibit_mode(conn, "sleep", who, why, "block-weak") {
+        Err(zbus::Error::MethodError(name, Some(reason), _)) if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs" && reason == "Invalid mode specification block-weak" => {
+            inhibit_mode(conn, "sleep", who, why, "block")
+        }
+        answer => answer,
+    }
+}
+
 /// Keep each lock we can get, even if the other needs permission.
 pub struct StayAwake {
     _idle: Option<Inhibitor>,
@@ -84,16 +109,8 @@ pub struct StayAwake {
 
 pub fn stay_awake(lid: bool) -> Result<StayAwake> {
     let conn = bus::system()?;
-    let take = |what, mode| inhibit_mode(conn, what, "Olo", "Caffeinated", mode);
-    let idle = take(if lid { "idle:handle-lid-switch" } else { "idle" }, "block");
-    // Since systemd 257 a block lock also stops its owner's explicit
-    // Sleep. Older logind rejects block-weak and allows Sleep with block.
-    let sleep = match take("sleep", "block-weak") {
-        Err(zbus::Error::MethodError(name, Some(reason), _)) if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs" && reason == "Invalid mode specification block-weak" => {
-            take("sleep", "block")
-        }
-        answer => answer,
-    };
+    let idle = inhibit_mode(conn, if lid { "idle:handle-lid-switch" } else { "idle" }, "Olo", "Caffeinated", "block");
+    let sleep = sleep_lock_on(conn, "Olo", "Caffeinated");
     let _idle = idle.inspect_err(|e| tracing::warn!("Stay Awake: idle lock: {e}")).ok();
     let _sleep = sleep.inspect_err(|e| tracing::warn!("Stay Awake: sleep lock: {e}")).ok();
     Ok(StayAwake { _idle, _sleep })

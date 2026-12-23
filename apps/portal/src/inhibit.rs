@@ -26,7 +26,7 @@ pub struct Awake(#[allow(dead_code)] olo_protocol::Client);
 impl Awake {
     pub fn keep(why: &str) -> Option<Awake> {
         let mut c = olo_protocol::Client::connect().ok()?;
-        match c.request(&olo_protocol::Request::KeepAwake { why: why.to_owned() }) {
+        match c.request(&olo_protocol::Request::KeepAwake { why: why.to_owned(), sleep_only: false }) {
             Ok(_) => Some(Awake(c)),
             Err(e) => {
                 tracing::warn!("portal: app_server won't keep awake: {e}");

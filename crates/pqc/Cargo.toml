@@ -11,6 +11,8 @@ default = []
 tls = ["dep:rustls", "dep:aws-lc-rs", "dep:sha2", "dep:getrandom"]
 # WebPKI root certificates helper for reqwest / direct rustls clients.
 webpki-roots = ["tls", "dep:webpki-roots"]
+# quinn configs for Olo-to-Olo QUIC links that keep traffic off AES-128.
+quic = ["tls", "dep:quinn-proto"]
 # Pure-Rust FIPS 203 ML-KEM-1024 + HKDF-SHA-384 + XChaCha20-Poly1305 (no C deps).
 kem = ["dep:ml-kem", "dep:chacha20poly1305", "dep:hkdf", "dep:sha2", "dep:getrandom", "dep:zeroize"]
 
@@ -23,4 +25,9 @@ chacha20poly1305 = { version = "0.11", optional = true }
 hkdf = { version = "0.13", optional = true }
 sha2 = { version = "0.11", optional = true }
 getrandom = { version = "0.3", optional = true }
+quinn-proto = { version = "0.11", optional = true, default-features = false, features = ["rustls-aws-lc-rs"] }
 zeroize = { version = "1", optional = true }
+
+[dev-dependencies]
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "time"] }

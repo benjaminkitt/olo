@@ -1207,6 +1207,7 @@ pub fn run() {
         Some("--fans") => std::process::exit(crate::fans::from_the_command_line(&args[1..])),
         Some("--scheduler") => std::process::exit(crate::scheduler::from_the_command_line(&args[1..])),
         Some("--keep-core") => std::process::exit(crate::kept_core::from_the_command_line(&args[1..])),
+        Some("--remote-desktop-before-sign-in") => std::process::exit(crate::remote_desktop::from_the_command_line(&args[1..])),
         Some("--kernel") => std::process::exit(crate::kernel::from_the_command_line(&args[1..])),
         Some(flag @ ("--ignore" | "--unignore")) => std::process::exit(ignore_from_the_command_line(flag == "--ignore", &args[1..])),
         Some("--crashes") => return crate::crashes::print(args.get(1).is_some_and(|a| a == "--json")),

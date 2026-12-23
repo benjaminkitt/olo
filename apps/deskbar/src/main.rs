@@ -1973,6 +1973,10 @@ impl Deskbar {
                 }
             }
             Some(("share", session)) => spawn(&format!("olo-portal --stop {session}")),
+            // Remote Desktop: the service lets the device go (the session
+            // stays locked), or its panel opens.
+            Some(("remote-desktop", "disconnect")) => spawn("olo-remote-desktop --disconnect"),
+            Some(("remote-desktop", "preferences")) => spawn("olo-preferences remote-desktop"),
             // A film on an AirPlay receiver: its play is told (a process
             // of olo-airplay's, by its number), or every one.
             Some(("airplay", told)) => match told.split_once(':') {
@@ -2957,6 +2961,17 @@ fn screens_menu(screens: &[olo_kit::moving::RunningScreen], paired: &[olo_protoc
             m.submenu(each)
         }
     }
+}
+
+/// Remote Desktop's menu while `device` is connected: who, Disconnect,
+/// and the way to the panel.
+fn remote_desktop_menu(device: &olo_protocol::remote_desktop::Connected) -> Menu {
+    Menu::new("Remote Desktop")
+        .item(olo_kit::tr!("{} is using this computer", device.name), "")
+        .enabled(false)
+        .separator()
+        .item("Disconnect", "remote-desktop:disconnect")
+        .item("Remote Desktop Preferences…", "remote-desktop:preferences")
 }
 
 fn sharing_menu(shares: &[olo_protocol::sharing::Share]) -> Menu {
@@ -4227,6 +4242,7 @@ impl Deskbar {
                 status::upgrade_shown(&st),
                 st.recording.is_some(),
                 st.backup.is_some(),
+                st.remote_desktop.is_some(),
                 !st.sharing.is_empty(),
                 !st.airplay.is_empty(),
                 st.airpods.is_some(),
@@ -4528,6 +4544,19 @@ impl Deskbar {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
                     let mm = m.clone();
                     open_menu(cx, &v, "tray:backup", r, backup_menu(&clock), move |cmd, cx| run(&mm, cmd, cx));
+                }
+            }));
+        }
+        // A device using this computer through Remote Desktop: who, and
+        // Disconnect (the mark of a program controlling the computer).
+        if let Some(device) = st.remote_desktop.clone() {
+            let tip_text = olo_kit::tr!("{} is using this computer. Click to disconnect.", device.name);
+            let (r, h) = tray_item(&mut d, "remote-desktop", tip_text, Box::new(|g, r| status::draw_sharing(g, r, &theme::palette())));
+            let (m, v) = (model.clone(), *view);
+            d.hits.push(h.on_any_button(move |e, cx| {
+                if matches!(button(e), MouseButton::Left | MouseButton::Right) {
+                    let mm = m.clone();
+                    open_menu(cx, &v, "tray:remote-desktop", r, remote_desktop_menu(&device), move |cmd, cx| run(&mm, cmd, cx));
                 }
             }));
         }

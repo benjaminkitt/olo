@@ -108,6 +108,9 @@ pub struct Status {
     pub agent_screens: Vec<olo_kit::moving::RunningScreen>,
     /// Screens apps are sharing (olo-portal's).
     pub sharing: Vec<olo_protocol::sharing::Share>,
+    /// The device using this computer through Remote Desktop (the
+    /// service's state, in the person's real session alone).
+    pub remote_desktop: Option<olo_protocol::remote_desktop::Connected>,
     /// A recording of this display going (olo-screenshot's recorder).
     pub recording: Option<olo_protocol::recording::Going>,
     /// Films playing on AirPlay receivers, and screens shown live on
@@ -470,6 +473,7 @@ impl Status {
             notifications,
             agent_screens,
             sharing,
+            remote_desktop,
             recording,
             airplay,
             airplay_paired,
@@ -535,6 +539,12 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
     let phone = olo_protocol::phone::PhoneState::path();
     let voice = olo_protocol::voice::Settings::path();
     let doctor = olo_protocol::doctor::DoctorFound::path();
+    let remote = olo_protocol::remote_desktop::State::path();
+    let services = olo_xdg::session::real_display().is_some();
+    // (Remote Desktop's device uses the person's own session: an Agent
+    // Screen's Deskbar, which shares its runtime folder, neither shows it
+    // nor offers to disconnect it.)
+    let here = olo_xdg::session::real();
     let (backup_state, backup_settings) = (olo_protocol::diskbackup::State::path(), olo_protocol::diskbackup::Settings::path());
     let display = olo_protocol::recording::this_display();
     let recording = olo_protocol::recording::path_for(&display);
@@ -544,7 +554,7 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
     let read = {
         let (notes, screens, upgrades, sharing, shared) = (notes.clone(), screens.clone(), upgrades.clone(), sharing.clone(), shared.clone());
         let (perf, supervising, pods, voice, doctor) = (perf.clone(), supervising.clone(), pods.clone(), voice.clone(), doctor.clone());
-        let phone = phone.clone();
+        let (phone, remote) = (phone.clone(), remote.clone());
         let (recording, display, airplay, paired) = (recording.clone(), display.clone(), airplay.clone(), paired.clone());
         let (backup_state, backup_settings) = (backup_state.clone(), backup_settings.clone());
         move |changed: &[PathBuf]| {
@@ -554,6 +564,7 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
             let screens_changed = screen_inventory_changed(&screens, changed);
             let (state, n, up) = ((all || changed.contains(&notes)).then(NotificationState::load), (all || screens_changed).then(agent_screens), (all || changed.contains(&upgrades)).then(upgrade));
             let shares = (all || changed.contains(&sharing)).then(|| olo_protocol::SharingState::load().shares);
+            let remote_device = (all || changed.contains(&remote)).then(|| olo_protocol::remote_desktop::State::load().connected.filter(|_| here));
             let airpods = (all || changed.contains(&pods)).then(|| olo_protocol::airpods::AirPodsState::load().connected().cloned());
             let the_phone = (all || changed.contains(&phone)).then(|| Some(olo_protocol::phone::PhoneState::load()).filter(phone_shown));
             let voice_settings = (all || changed.contains(&voice)).then(olo_protocol::voice::Settings::load);
@@ -596,6 +607,9 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
                 if let Some(shares) = shares {
                     s.sharing = shares;
                 }
+                if let Some(device) = remote_device {
+                    s.remote_desktop = device;
+                }
                 if let Some(state) = state {
                     s.notifications = state;
                 }
@@ -621,9 +635,8 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
     // looked at again as its settings change). The Agent Screens' folder
     // always: a screen is started at any time, by any agent, and the first
     // makes it (no setting says one will).
-    let services = olo_xdg::session::real_display().is_some();
     let mut followed = vec![notes, screens, upgrades, sharing, perf, voice, recording, backup_settings.clone(), airplay, paired];
-    followed.extend(followed_service_paths([(supervising, installed), (pods, true), (phone, true), (doctor, true)], services));
+    followed.extend(followed_service_paths([(supervising, installed), (pods, true), (phone, true), (doctor, true), (remote, here)], services));
     let backup_following = Arc::new(Mutex::new(backup_shown_by(&olo_protocol::diskbackup::Settings::load())));
     let backup_followed = *backup_following.lock().unwrap_or_else(|e| e.into_inner());
     followed.extend(backup_followed.then_some(backup_state));
@@ -657,11 +670,12 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
         .spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(30));
-                // (Likewise a share whose portal died.) The lock let go
+                // (Likewise a share whose portal died, and Remote
+                // Desktop's service if it died with a device.) The lock let go
                 // before reading: `read` takes it again to publish.
                 let again = {
                     let g = counted.lock().unwrap();
-                    !g.0.agent_screens.is_empty() || !g.0.sharing.is_empty() || g.0.recording.is_some() || !g.0.airplay.is_empty()
+                    !g.0.agent_screens.is_empty() || !g.0.sharing.is_empty() || g.0.recording.is_some() || !g.0.airplay.is_empty() || g.0.remote_desktop.is_some()
                 };
                 if again {
                     read(&[]);

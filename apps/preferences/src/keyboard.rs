@@ -17,7 +17,7 @@ use olo_kit::{
     Child, Cx, ParentElement as _, SharedString, Styled as _, div, metrics as m, px,
     widgets::{Button, MenuField, Slider, TabView, TextControl, TextField},
 };
-use olo_protocol::{Client, CommandKey, Event, EventKind, KeyboardProfile, Platform, PowerStatus, Reply, Request, Settings};
+use olo_protocol::{Client, CommandKey, Event, EventKind, KeyboardProfile, OutputInfo, Platform, PowerStatus, Reply, Request, Settings};
 
 use crate::{Msg, PanelView, form::Ui, panel, server::Server};
 
@@ -281,10 +281,10 @@ fn keyboards(ui: &mut Ui, st: &State) {
     ui.note("On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.");
 }
 
-pub fn ui(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut State) {
+pub fn ui(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State) {
     ui.small_notes(true);
     let items = ui.collect(|ui| match st.tab {
-        0 => keyboard(ui, power, server, st),
+        0 => keyboard(ui, outputs, power, server, st),
         1 => crate::shortcuts::ui(ui, server, &mut st.shortcuts),
         2 => keyboards(ui, st),
         _ => power_button(ui),
@@ -306,7 +306,7 @@ pub fn ui(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut St
     crate::windows::tabbed(ui, tabs, items, ui.width());
 }
 
-fn keyboard(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut State) {
+fn keyboard(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State) {
     let k = ui.s.keyboard.clone();
     let mut names: Vec<SharedString> = LAYOUTS.iter().map(|(_, n)| SharedString::from(*n)).collect();
     let i = LAYOUTS.iter().position(|(id, _)| *id == k.layout).unwrap_or_else(|| {
@@ -366,6 +366,9 @@ fn keyboard(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut 
             });
             ui.add(Slider::new("backlight", v, 0.0..=1.0).step(1.0 / 64.0).label("Brightness").value_text(text).on_change(on));
         }
+        // (app_server doesn't say the keyboard light's level while a device
+        // has the session, and refuses to set it.)
+        None if outputs.iter().any(|o| o.name == olo_protocol::remote_desktop::OUTPUT) => ui.note("The keyboard’s backlight can’t be changed while a remote device is connected."),
         None => ui.note("This keyboard has no backlight."),
     });
 }

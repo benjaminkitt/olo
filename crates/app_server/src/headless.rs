@@ -288,6 +288,32 @@ impl Backend for HeadlessData {
         Ok(())
     }
 
+    fn add_remote_output(&mut self, output: &Output) -> Result<(), String> {
+        let mode = output.current_mode().ok_or("no mode")?;
+        let size: Size<i32, Buffer> = (mode.size.w, mode.size.h).into();
+        let target = self.renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| e.to_string())?;
+        let damage_tracker = OutputDamageTracker::from_output(output);
+        // (Resting, and woken below: its first frame now.)
+        let now = std::time::Instant::now();
+        self.screens.push(Screen { output: output.clone(), target, damage_tracker, due: now, drawn: None, idle_frames: 0, asleep: true, looked: None, vrr: false, hdr: None });
+        info!(output = output.name(), ?mode, "a screen for a remote device");
+        self.wake(Some(std::slice::from_ref(output)));
+        Ok(())
+    }
+
+    fn resize_remote_output(&mut self, output: &Output, size: (i32, i32)) -> Result<(), String> {
+        let Some(screen) = self.screens.iter_mut().find(|s| s.output == *output) else { return Ok(()) };
+        let size: Size<i32, Buffer> = size.into();
+        screen.target = self.renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| e.to_string())?;
+        screen.damage_tracker = OutputDamageTracker::from_output(output);
+        self.wake(Some(std::slice::from_ref(output)));
+        Ok(())
+    }
+
+    fn remove_remote_output(&mut self, output: &Output) {
+        self.screens.retain(|s| s.output != *output);
+    }
+
     fn set_mode(&mut self, output: &Output, mode: Mode) -> Result<(), String> {
         if !output.modes().contains(&mode) {
             return Err("the screen doesn't offer that mode".into());

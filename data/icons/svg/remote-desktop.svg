@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Remote Desktop: Display's monitor at the back, a smaller one in front at its lower right, both screens blue: this computer used from another. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow1" cx="22.76" cy="44.65" r="16.72" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 38.84) scale(1 .13)"><stop offset="0" stop-opacity=".32"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow2" cx="45.04" cy="60.14" r="11.88" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 52.32) scale(1 .13)"><stop offset="0" stop-opacity=".32"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="screen" x1="3" y1="3" x2="42" y2="28" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#62b1ff"/><stop offset=".5" stop-color="#2380f4"/><stop offset="1" stop-color="#1259d0"/></linearGradient>
+<linearGradient id="bezel" x1="0" y1="0" x2="46" y2="32" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5b5f69"/><stop offset="1" stop-color="#2d3038"/></linearGradient>
+<linearGradient id="steel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6f7f9"/><stop offset="1" stop-color="#a3a7b1"/></linearGradient>
+<linearGradient id="shine" x1="4" y1="4" x2="18" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<!-- This computer, at the back. -->
+<ellipse class="from48" cx="22.76" cy="44.65" rx="16.72" ry="2.58" fill="url(#shadow1)"/>
+<path class="o" fill="#8d919b" d="M11.36 41.3L30.36 36.59L36.44 39.63L36.44 41.15L17.44 45.86L11.36 42.82Z"/>
+<path fill="url(#steel)" d="M11.36 41.3L30.36 36.59L36.44 39.63L17.44 44.34Z"/>
+<path class="o" fill="url(#steel)" d="M20.1 32.41L26.94 30.7L28.08 38.26L21.24 39.97Z"/>
+<path class="o" fill="#22242b" d="M3 12.65Q3 11.66 3.99 11.44L36.97 3.23Q37.96 3 38.87 3.46L40.24 4.14Q41 4.52 41 5.43L41 28.38Q41 29.37 40.01 29.6L7.03 37.81Q6.04 38.04 5.13 37.58L3.76 36.9Q3 36.52 3 35.53Z"/>
+<g transform="matrix(0.76 -0.19 0 0.76 5.28 13.6)">
+<rect x="0" y="0" width="47" height="32" rx="1.4" fill="url(#bezel)"/>
+<rect x="2.6" y="2.6" width="41.8" height="26.8" rx=".6" fill="#111318"/>
+<rect x="3" y="3" width="41" height="26" rx=".4" fill="url(#screen)"/>
+<path class="from48" fill="url(#shine)" d="M3 3H24L6 29H3Z"/>
+<path class="h from48" stroke-opacity=".5" stroke-width="0.59" d="M.8 31V1.6Q.8 .8 1.6 .8H45.4"/>
+</g>
+<!-- The other device, in front. -->
+<ellipse class="from48" cx="45.04" cy="60.14" rx="11.88" ry="1.84" fill="url(#shadow2)"/>
+<path class="o" fill="#8d919b" d="M36.94 57.76L50.44 54.41L54.76 56.57L54.76 57.65L41.26 61L36.94 58.84Z"/>
+<path fill="url(#steel)" d="M36.94 57.76L50.44 54.41L54.76 56.57L41.26 59.92Z"/>
+<path class="o" fill="url(#steel)" d="M43.15 51.44L48.01 50.23L48.82 55.6L43.96 56.81Z"/>
+<path class="o" fill="#22242b" d="M31 37.4Q31 36.7 31.7 36.54L55.14 30.71Q55.84 30.54 56.49 30.87L57.46 31.35Q58 31.62 58 32.27L58 48.58Q58 49.28 57.3 49.44L33.86 55.28Q33.16 55.44 32.51 55.11L31.54 54.63Q31 54.36 31 53.66Z"/>
+<g transform="matrix(0.54 -0.14 0 0.54 32.62 38.08)">
+<rect x="0" y="0" width="47" height="32" rx="1.4" fill="url(#bezel)"/>
+<rect x="2.6" y="2.6" width="41.8" height="26.8" rx=".6" fill="#111318"/>
+<rect x="3" y="3" width="41" height="26" rx=".4" fill="url(#screen)"/>
+<path class="from48" fill="url(#shine)" d="M3 3H24L6 29H3Z"/>
+<path class="h from48" stroke-opacity=".5" stroke-width="0.83" d="M.8 31V1.6Q.8 .8 1.6 .8H45.4"/>
+</g>
+</svg>

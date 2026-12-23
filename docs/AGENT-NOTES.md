@@ -423,6 +423,15 @@ old time between showing the submitted text and reading the stored copy.
   your screen with `olo-screen run NAME env
   PULSE_SERVER=unix:/var/tmp/me/pw/run/pulse/native PROGRAM`. Chrome on
   Linux reads its devices when it starts: restart it to see new ones.
+- **Run a live sound test's binary under pw-sandbox's environment, not
+  Cargo.** The sandbox's `env` sets `HOME` to a folder of its own, so a
+  `cargo test` run under it finds no toolchain or registry: rustup
+  installs the pinned nightly again in the sandbox's home and Cargo
+  fetches every crate again (2.6 GB, 2026-12-23), then builds the whole
+  workspace with them. Build the tests outside the sandbox (`cargo test
+  -p PKG --no-run`, which prints each test binary's path), then run
+  that binary with `--ignored --test-threads=1` under `eval
+  "$(tools/dev/pw-sandbox DIR env)"`.
 - **tsession's clicks and crops are logical; its shots are device
   pixels** (divide by the scale). Anything that talks over a bus needs a
   private bus.
@@ -1052,6 +1061,91 @@ through `send_all` in the same file, which wakes the loop once there's
 room. A program with no file descriptor left can't watch for that, so
 `send_all` tries again every 20 ms there.
 
+### A failing `pam_exec` is a system error, not a wrong password (2026-12-23, #152)
+
+When the command `pam_exec` runs exits non-zero, the module returns
+`PAM_SYSTEM_ERR` (4), not `PAM_AUTH_ERR`. A stand-in stack that must
+look like a wrong password to the code under test (olo-login counts only
+`PAM_AUTH_ERR` and `PAM_MAXTRIES` from the authentication step) needs
+the script to skip a deny on success:
+
+```text
+auth [success=1 default=ignore] pam_exec.so quiet /path/to/script
+auth requisite pam_deny.so
+auth required pam_permit.so
+```
+
+`auth required pam_exec.so` alone fails every refusal as a system error.
+`pam_deny` in the account step returns `PAM_AUTH_ERR` too, so a check of
+"wrong password" has to ask which step refused (`Pam::wrong_answer`).
+
+### rustls 0.23.48 wants AES-128 in every QUIC provider (2026-12-22, #152)
+
+From rustls 0.23.48, `quic::ClientConnection::new` and
+`quic::ServerConnection::new` fail unless the config's provider has a
+QUIC-capable `TLS13_AES_128_GCM_SHA256`, the suite RFC 9001 uses for
+Initial packets ("a QUIC-compatible TLS13_AES_128_GCM_SHA256 is required
+for initial packets"). Passing the suite to quinn's `with_initial` no
+longer satisfies it, and quinn panics in `start_session` on the error.
+quinn 0.11 doesn't say which suite a connection negotiated (its
+`HandshakeData` has the ALPN and the server name alone), and no provider
+hook that rustls calls in a handshake can fail. So `olo_pqc::quic`
+wraps quinn's crypto session and reads the suite from the ServerHello.
+To make a server send a HelloRetryRequest in a test, give the client a
+`kx_selector` that selects no key share: listing X25519 first isn't
+enough, since rustls's default selector also sends a share for the
+first post-quantum group.
+Build a strict QUIC config with `olo_pqc::tls::strict_quic_provider()`
+and `olo_pqc::quic::server` or `client`, never with `strict_provider()`.
+
+### A new default output takes a moment in PipeWire (2026-12-22, #152)
+
+`audio::set_default_output_for_now` is acknowledged before the output is
+the default. PipeWire's PulseAudio server only records the choice
+(`default.configured.audio.sink`), and WirePlumber makes it the default
+a moment later. `Streams::default_output` read straight after it still
+names the old output. A test that needs the new default waits for the
+server's event (`Streams::wait`, which is subscribed to server changes)
+and reads again, as `sound_comes_back_after_a_crash` in
+`crates/remote-desktop/src/tests.rs` does.
+
+### IronRDP: what the documentation doesn't say (2026-12-22, #152)
+
+Found while building Remote Desktop's service on `ironrdp-server`
+0.15.0:
+
+- `RdpServer` is not `Send`. The service runs it on a current-thread
+  runtime inside a `LocalSet` (`spawn_local`).
+- The credential check's `on_authenticated` says only "CredSSP". A wrong
+  password shows only in the handshake's error: walk its `source()`
+  chain to an `sspi::Error` whose kind is `LogonDenied` or
+  `NoCredentials` (`service::wrong_password`). That works because each
+  connection has a server of its own.
+- The client's `ironrdp_connector::Config` has no `Default` and 47
+  fields. The connector's own tests have a whole one (`test_config` in
+  its `connection.rs`), and `crates/remote-desktop/src/tests.rs` builds
+  its client from it.
+- Microsoft's Windows App on a Mac drops the connection (error 0x200d)
+  when a graphics surface changes codec mid-session. Keep one codec per
+  surface and make a new surface to change it.
+- The pointer image IronRDP sends is BGRA with the bottom row first.
+  The capture's cursor is premultiplied, so divide the colour by alpha
+  before sending it.
+- To turn a device away after NLA, send
+  `ServerEvent::Disconnect(ErrorInfo::ProtocolIndependentCode(ServerDeniedConnection))`
+  and give the display an updates stream that never yields. The
+  server's `select!` is unbiased, so a stream that ends at once can end
+  the session before the reason goes out (`display::Denied`).
+
+### A listening Unix socket in /proc/net/unix (2026-12-22, #152)
+
+Remote Desktop's unit finds the person's running session by its
+app_server's socket (`service::live_socket`). A socket file left by an
+app_server that has gone still exists, and connecting to it only to
+check would count as a connection. `/proc/net/unix` lists every bound
+Unix socket with its flags; `00010000` (`__SO_ACCEPTCON`) marks one
+that is listening, and the last column is its path.
+
 ### Who sent a note, by its pidfd (2026-12-21, #162)
 
 The notifications service lets a note through Do Not Disturb only when
@@ -1365,6 +1459,15 @@ window (`windows`, `look`) and an empty tree. Give the app the screen's
 finds its daemon by `OLO_ARMADA_SOCK` (else `~/.local/state/olo-armada`)
 and reads `XDG_RUNTIME_DIR` only in a remote host's setup scripts
 (2026-12-10, jobs-view).
+
+Every session of one tsession shares that runtime folder (with
+`TSESSION_DIR` set, `$TSESSION_DIR/run`), so a service's state file
+there (`olo-remote-desktop.json`, `olo-real-session`) is read by every
+session's programs. Remote Desktop's service, run in one test desktop,
+wrote this computer's own Tailscale name and Wi-Fi over the fake state
+another desktop's Preferences was showing (2026-12-22, #152). Fake a
+service's files where no copy of that service runs, or give the faking
+session a `TSESSION_DIR` of its own.
 
 ### A session's name used before brings back its apps' settings (2026-12-09)
 

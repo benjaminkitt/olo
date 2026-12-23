@@ -2,13 +2,84 @@
 //! makes on every output, and on any output added while locked, until
 //! [`unlock_session`]. Over app_server's ext-session-lock. The displays a
 //! lock or login screen puts its password box on are followed by
-//! [`watch_password_displays`].
+//! [`watch_password_displays`]. Both screens draw the Remote Desktop
+//! line under their panel with [`remote_line`].
 
 use std::sync::Arc;
 
-use olo_interface::{AppCx, Cx, SessionLockEvent, View, WindowHandle};
+use olo_interface::{AppCx, Bounds, Cx, Element, FontWeight, IntoElement as _, Painter, SessionLockEvent, SharedString, Styled as _, View, WindowHandle, canvas, point, px};
 
-use crate::WindowOptions;
+use crate::{WindowOptions, style, theme};
+
+/// The Remote Desktop line under a lock or login screen's panel: its top
+/// below the panel's bottom edge, and its height (its mark's), in points.
+pub const REMOTE_LINE_GAP: f32 = 16.0;
+pub const REMOTE_LINE_HEIGHT: f32 = 16.0;
+/// Between the line's mark and its words (points).
+const REMOTE_MARK_GAP: f32 = 8.0;
+
+/// The Remote Desktop line: a monitor mark, then `text` (where a device
+/// is connected from, or when one was), centred together in the
+/// desktop's text colour. It fills its parent, [`REMOTE_LINE_HEIGHT`]
+/// tall, and `text` loses its middle when it is wider.
+pub fn remote_line(text: SharedString) -> Element {
+    canvas({
+        let text = text.clone();
+        move |g, b| {
+            let p = theme::palette();
+            let ink = style::c(p.desktop_text);
+            let font = style::ui_font(FontWeight::NORMAL);
+            let size = style::PLAIN_SIZE;
+            let room = b.size.width - px(REMOTE_LINE_HEIGHT + REMOTE_MARK_GAP);
+            let text = style::fit_middle(g, text.clone(), size, &font, room);
+            let width = px(REMOTE_LINE_HEIGHT + REMOTE_MARK_GAP) + style::text_width(text.clone(), size, font.clone());
+            let left = style::snap_coord(g, b.center().x - width / 2.0);
+            monitor_mark(g, point(left, b.top()), REMOTE_LINE_HEIGHT, ink);
+            let at = style::label(g, left + px(REMOTE_LINE_HEIGHT + REMOTE_MARK_GAP), b.center().y, style::Align::Left, text.clone(), size, font, ink);
+            g.agent(crate::agent::Node::label(text, at));
+        }
+    })
+    .paint_key(style::key(&text))
+    .size_full()
+    .into_element()
+}
+
+/// Remote Desktop's monitor in a `side`-point square at `at` (on whole
+/// device pixels: `style::snap_centred`), as app_server's curtain draws
+/// its own at 48: a frame round its glass, its neck and its foot. It is
+/// laid out in device pixels, so its frame is as thick on every side and
+/// its neck and foot are centred under it at every scale. The line under
+/// a lock or login screen's panel has it at 16, Preferences' panel of a
+/// device connected at 32.
+pub fn monitor_mark(g: &mut Painter, at: olo_interface::Point<olo_interface::Pixels>, side: f32, ink: olo_interface::Hsla) {
+    let s = g.scale_factor();
+    let k = side / 16.0 * s;
+    let d = |v: f32| (v * k).round();
+    let (ox, oy) = ((f32::from(at.x) * s).round(), (f32::from(at.y) * s).round());
+    let rect = |g: &mut Painter, l: f32, t: f32, w: f32, h: f32| {
+        let bounds = Bounds::new(point(px((ox + l) / s), px((oy + t) / s)), olo_interface::size(px(w / s), px(h / s)));
+        style::fill_rect(g, bounds, ink);
+    };
+    // The glass's frame, then the neck and the foot under its middle (a
+    // width with the same parity as the frame's, so the middle is a
+    // pixel's edge for both).
+    let (l, t, r, b) = (d(1.5), d(7.0 / 3.0), d(14.5), d(33.5 / 3.0));
+    let frame = d(1.25).max(1.0);
+    rect(g, l, t, r - l, frame);
+    rect(g, l, b - frame, r - l, frame);
+    rect(g, l, t, frame, b - t);
+    rect(g, r - frame, t, frame, b - t);
+    let centred = |w: f32| {
+        let w = w.max(1.0);
+        let w = if (r - l - w) % 2.0 == 0.0 { w } else { w + 1.0 };
+        (l + (r - l - w) / 2.0, w)
+    };
+    let (neck_x, neck_w) = centred(d(3.0));
+    let foot_top = d(12.5).max(b + 1.0);
+    rect(g, neck_x, b, neck_w, foot_top - b);
+    let (foot_x, foot_w) = centred(d(7.0));
+    rect(g, foot_x, foot_top, foot_w, d(1.0).max(1.0));
+}
 
 /// Locks the session: `build` makes the view covering each output
 /// (named), in a window on a looper of its own; `on_event` hears, on the

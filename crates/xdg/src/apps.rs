@@ -125,6 +125,7 @@ pub const PREFERENCE_PANELS: &[(&str, &str, &str)] = &[
     ("performance", "Performance", "performance"),
     ("phone", "Phone", "phone"),
     ("power", "Power", "power"),
+    ("remote-desktop", "Remote Desktop", "remote-desktop"),
     ("screensaver", "Screen Saver", "screensaver"),
     ("security", "Security", "security"),
     ("services", "Services", "process"),
