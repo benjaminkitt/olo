@@ -264,7 +264,9 @@ pub struct Client {
     /// keyed by `(xdg_surface, serial)` -> `(toplevel_id, fullscreen, maximized, state_seq)`.
     sent_toplevel_states: HashMap<(u32, u32), (u32, bool, bool, u64)>,
     /// Device → the surface it entered (pointer, keyboard, text input,
-    /// drag and drop).
+    /// drag and drop). A drag's entry stays when its surface goes, with
+    /// 0 for the surface (`unlink`), because `wl_data_device.leave` names
+    /// no surface. Only devices the program still has are here.
     focus: HashMap<u32, u32>,
     /// The program's touches, not made again on a new app_server until
     /// its seat says it has touch (`replay_objects`): (wl_touch, wl_seat).
@@ -824,6 +826,10 @@ impl Client {
 
     /// Undo an object's links to others as it goes.
     fn unlink(&mut self, id: u32) {
+        // A device's input ends with the device. Once its delete_id has
+        // come, the program can give its id to another object, and a
+        // leave sent at a restart would reach that object instead.
+        self.focus.remove(&id);
         if !self.seen.is_empty() && self.objs.get(&id).is_some_and(|o| matches!(o.iface.name, "wl_pointer" | "wl_keyboard")) {
             self.seen.retain(|(dev, _), _| *dev != id);
         }
@@ -862,6 +868,26 @@ impl Client {
                         c.sub = None;
                     }
                 }
+                // Input in it ends with it, unsaid: app_server tells no
+                // leave of a surface that's gone, and once its delete_id
+                // has come, libwayland takes an event naming the id for a
+                // fatal error ("unknown object"). Chrome ended at an
+                // upgrade on a text input's leave of a surface it had
+                // destroyed with the keyboard in it (2026-12-22). A drag
+                // over the surface stays noted while the program keeps its
+                // data device. The drag's leave names no surface, and the
+                // program waits for that leave to end the drag and destroy
+                // its offer. The drag keeps 0 for the surface. If it kept
+                // the surface's id, a new surface given that id would end
+                // the drag when its window moved (`take_out`).
+                self.focus.retain(|dev, surface| {
+                    if *surface != id {
+                        return true;
+                    }
+                    *surface = 0;
+                    self.objs.get(dev).is_some_and(|o| o.live() && o.iface.name == "wl_data_device")
+                });
+                self.seen.retain(|_, m| !matches!(m.args.get(1), Some(Arg::Object(surface)) if *surface == id));
             }
             _ => {}
         }
@@ -1187,16 +1213,29 @@ impl Client {
                     *busy = false;
                 }
             }
+            // Nothing is noted for a device the program has released.
+            // app_server sent these before it heard of the release, and
+            // `unlink` forgot the device's input when it went.
+            ("wl_pointer" | "wl_keyboard" | "zwp_text_input_v3" | "wl_data_device", "enter") | ("wl_keyboard", "keymap" | "repeat_info" | "modifiers")
+                if !self.objs.get(&msg.id).is_some_and(Obj::live) => {}
             ("wl_pointer" | "wl_keyboard", "enter") => {
-                self.focus.insert(msg.id, msg.uint(1));
-                self.note_seen(msg);
+                if self.note_focus(msg.id, msg.uint(1)) {
+                    self.note_seen(msg);
+                } else {
+                    self.seen.remove(&(msg.id, msg.op));
+                }
             }
             ("wl_keyboard", "keymap" | "repeat_info" | "modifiers") => self.note_seen(msg),
             ("zwp_text_input_v3", "enter") => {
-                self.focus.insert(msg.id, msg.uint(0));
+                self.note_focus(msg.id, msg.uint(0));
             }
+            // A drag is noted even over a surface the program has
+            // destroyed, with 0 for the surface (as in `unlink`). The
+            // program still has the drag's offer, and the leave that ends
+            // the drag names no surface.
             ("wl_data_device", "enter") => {
-                self.focus.insert(msg.id, msg.uint(1));
+                let surface = msg.uint(1);
+                self.focus.insert(msg.id, if self.has_surface(surface) { surface } else { 0 });
             }
             ("wl_pointer" | "wl_keyboard" | "zwp_text_input_v3" | "wl_data_device", "leave") | ("wl_data_device", "drop") => {
                 self.focus.remove(&msg.id);
@@ -1254,6 +1293,27 @@ impl Client {
             _ => {}
         }
         true
+    }
+
+    /// Pointer, keyboard or text input `dev` entered `surface`: noted, for
+    /// the leave the program is told when app_server goes (`lost`), only
+    /// while the program still has the surface. An enter can come after
+    /// the program destroyed it, on its way while the destroy went up;
+    /// true if noted.
+    fn note_focus(&mut self, dev: u32, surface: u32) -> bool {
+        let has = self.has_surface(surface);
+        if has {
+            self.focus.insert(dev, surface);
+        } else {
+            self.focus.remove(&dev);
+        }
+        has
+    }
+
+    /// Whether the program still has surface `id`: an event can name one
+    /// it has destroyed, sent while the destroy was on its way.
+    fn has_surface(&self, id: u32) -> bool {
+        self.objs.get(&id).is_some_and(|o| o.live() && o.iface.name == "wl_surface")
     }
 
     fn note_seen(&mut self, msg: &Msg) {
@@ -2489,5 +2549,206 @@ mod tests {
         client.read_client().unwrap();
         assert!(!client.objs[&7].slots.iter().any(|(s, ..)| *s == "fullscreen"), "compositor-revoked fullscreen ack must drop saved fullscreen slot");
         let _ = surf_if;
+    }
+
+    /// A program on app_server, with a compositor (3), a seat (4), a text
+    /// input manager (5) and a data device manager (6) bound.
+    struct Input {
+        client: Client,
+        down: Conn,
+        up: Conn,
+        /// What each of the program's ids is, as the program has it now.
+        kinds: HashMap<u32, &'static Interface>,
+        /// What the program has been told and not yet asked for.
+        heard: Vec<Msg>,
+    }
+
+    impl Input {
+        fn new() -> Input {
+            let (client, down, up, disp, reg) = setup_live_with_registry();
+            let mut p = Input { client, down, up, kinds: HashMap::from([(1, disp), (2, reg)]), heard: Vec::new() };
+            let globals: [(u32, &[u8], u32); 4] = [(1, b"wl_compositor", 4), (2, b"wl_seat", 7), (3, b"zwp_text_input_manager_v3", 1), (4, b"wl_data_device_manager", 3)];
+            p.server(globals.iter().map(|&(name, iface, version)| Msg::new(2, event(reg, "global"), vec![Arg::Uint(name), Arg::Str(Some(iface.to_vec())), Arg::Uint(version)])).collect());
+            p.program(
+                globals
+                    .iter()
+                    .zip(3..)
+                    .map(|(&(name, iface, version), id)| Msg::new(2, request(reg, "bind"), vec![Arg::Uint(name), Arg::Str(Some(iface.to_vec())), Arg::Uint(version), Arg::NewId(id)]))
+                    .collect(),
+            );
+            p
+        }
+
+        /// The program's requests, read by the proxy.
+        fn program(&mut self, msgs: Vec<Msg>) {
+            for m in msgs {
+                if let Some(new) = m.new_id() {
+                    let parent = self.kinds[&m.id];
+                    let kind = match parent.name {
+                        "wl_registry" => ifs::global(m.str(1)).unwrap(),
+                        _ => parent.requests[m.op as usize].child_interface.unwrap(),
+                    };
+                    self.kinds.insert(new, kind);
+                }
+                self.down.send(m);
+            }
+            self.down.flush().unwrap();
+            self.client.down.fill().unwrap();
+            self.client.read_client().unwrap();
+            self.hear();
+        }
+
+        /// app_server's events, read by the proxy.
+        fn server(&mut self, msgs: Vec<Msg>) {
+            for m in msgs {
+                self.up.send(m);
+            }
+            self.up.flush().unwrap();
+            self.client.up.as_mut().unwrap().fill().unwrap();
+            self.client.read_server().unwrap();
+            self.hear();
+        }
+
+        /// The program reads what the proxy told it, as it goes: an id it
+        /// gives to another object later was still the first one's then.
+        fn hear(&mut self) {
+            self.client.down.flush().unwrap();
+            let kinds = &self.kinds;
+            let heard = drain_events(&mut self.down, |id| kinds[&id]);
+            self.heard.extend(heard);
+        }
+
+        /// app_server goes: what the program is told then.
+        fn restart(&mut self) -> Vec<Msg> {
+            self.heard.clear();
+            assert!(self.client.lost());
+            self.hear();
+            std::mem::take(&mut self.heard)
+        }
+
+        fn req(&self, id: u32, name: &str, args: Vec<Arg>) -> Msg {
+            Msg::new(id, request(self.kinds[&id], name), args)
+        }
+
+        fn ev(&self, id: u32, name: &str, args: Vec<Arg>) -> Msg {
+            Msg::new(id, event(self.kinds[&id], name), args)
+        }
+
+        /// The program makes `new`: a surface (`create_surface`) or a
+        /// device of the seat (`get_pointer`, `get_keyboard`,
+        /// `get_text_input`, `get_data_device`).
+        fn make(&self, name: &str, new: u32) -> Msg {
+            match name {
+                "create_surface" => self.req(3, name, vec![Arg::NewId(new)]),
+                "get_pointer" | "get_keyboard" => self.req(4, name, vec![Arg::NewId(new)]),
+                "get_text_input" => self.req(5, name, vec![Arg::NewId(new), Arg::Object(4)]),
+                _ => self.req(6, name, vec![Arg::NewId(new), Arg::Object(4)]),
+            }
+        }
+
+        /// app_server's enter of device `dev` into `surface`.
+        fn enter(&self, dev: u32, surface: u32) -> Msg {
+            let args = match self.kinds[&dev].name {
+                "wl_pointer" => vec![Arg::Uint(1), Arg::Object(surface), Arg::Fixed(0), Arg::Fixed(0)],
+                "wl_keyboard" => vec![Arg::Uint(1), Arg::Object(surface), Arg::Array(Vec::new())],
+                "zwp_text_input_v3" => vec![Arg::Object(surface)],
+                // (A drag with no offer: one of the program's own, with no
+                // data source.)
+                _ => vec![Arg::Uint(1), Arg::Object(surface), Arg::Fixed(0), Arg::Fixed(0), Arg::Object(0)],
+            };
+            self.ev(dev, "enter", args)
+        }
+
+        fn delete_id(&self, id: u32) -> Msg {
+            self.ev(1, "delete_id", vec![Arg::Uint(id)])
+        }
+    }
+
+    /// When app_server goes away, the program hears its input leave only
+    /// surfaces it still has. A surface it destroyed while focused gets
+    /// no leave from app_server, and once its delete_id has come,
+    /// libwayland no longer knows the id: an event naming it is fatal
+    /// ("unknown object (79), message leave(o)" ended Chrome at an
+    /// upgrade, 2026-12-22). A drag over that surface still ends with
+    /// its data device's leave, which names no surface. The program
+    /// waits for that leave to end the drag and destroy its offer.
+    #[test]
+    fn input_leaves_at_a_restart_name_only_surfaces_the_program_has() {
+        let mut p = Input::new();
+        // Keyboard 7, text input 8, pointer 9, data devices 10, 11 and 12,
+        // surface A 13.
+        p.program(vec![
+            p.make("get_keyboard", 7),
+            p.make("get_text_input", 8),
+            p.make("get_pointer", 9),
+            p.make("get_data_device", 10),
+            p.make("get_data_device", 11),
+            p.make("get_data_device", 12),
+            p.make("create_surface", 13),
+        ]);
+
+        // A has the keyboard, the text input and a drag (10). The program
+        // destroys it, and app_server, with nothing left to name, sends
+        // no leave.
+        p.server(vec![p.enter(7, 13), p.enter(8, 13), p.enter(10, 13)]);
+        p.program(vec![p.req(13, "destroy", vec![])]);
+        // Two more drags come into A while its destroy is on its way, and
+        // one of them leaves again before app_server goes.
+        p.server(vec![p.enter(11, 13), p.enter(12, 13), p.ev(12, "leave", vec![]), p.delete_id(13)]);
+
+        // B (14) is destroyed while app_server's pointer enter into it is
+        // on its way.
+        p.program(vec![p.make("create_surface", 14)]);
+        p.program(vec![p.req(14, "destroy", vec![])]);
+        p.server(vec![p.enter(9, 14), p.delete_id(14)]);
+
+        // C (15) lives, and has the keyboard now.
+        p.program(vec![p.make("create_surface", 15)]);
+        p.server(vec![p.enter(7, 15)]);
+
+        let told = p.restart();
+        let named = |id: u32| told.iter().filter(|m| m.args.iter().any(|a| matches!(a, Arg::Object(o) if *o == id))).map(|m| (m.id, m.op)).collect::<Vec<_>>();
+        assert_eq!(named(13), [], "an event named A, which the program destroyed");
+        assert_eq!(named(14), [], "an event named B, which the program destroyed");
+        assert_eq!(named(15), [(7, event(p.kinds[&7], "leave"))], "the keyboard leaves C, which the program still has");
+        let to = |dev: u32| told.iter().filter(|m| m.id == dev).map(|m| m.op).collect::<Vec<_>>();
+        let leave = event(p.kinds[&10], "leave");
+        assert_eq!(to(10), [leave], "the drag over A, which the program destroyed, ends with its data device's leave");
+        assert_eq!(to(11), [leave], "so does a drag whose enter came while A's destroy was on its way");
+        assert_eq!(to(12), [] as [u16; 0], "a drag that has left heard a second leave");
+    }
+
+    /// When app_server goes away, only a device the program still has
+    /// hears a leave. Once a released device's delete_id has come, the
+    /// program can give its id to another object, which would hear the
+    /// leave instead, naming a surface it never entered. If the released
+    /// device was a drag over a surface the program has since destroyed,
+    /// the leave names a surface libwayland no longer knows, which is
+    /// fatal.
+    #[test]
+    fn leaves_at_a_restart_go_only_to_devices_the_program_still_has() {
+        let mut p = Input::new();
+        // Surfaces A 7 and B 8, data devices 9 and 10, pointer 11.
+        p.program(vec![p.make("create_surface", 7), p.make("create_surface", 8), p.make("get_data_device", 9), p.make("get_data_device", 10), p.make("get_pointer", 11)]);
+
+        // A drag over A stays noted when the program destroys A, until the
+        // program releases the drag's data device. Once the device's
+        // delete_id has come, the program gives its id to a text input.
+        p.server(vec![p.enter(9, 7)]);
+        p.program(vec![p.req(7, "destroy", vec![])]);
+        p.server(vec![p.delete_id(7)]);
+        p.program(vec![p.req(9, "release", vec![])]);
+        p.server(vec![p.delete_id(9)]);
+        p.program(vec![p.make("get_text_input", 9)]);
+
+        // The program releases data device 10 and the pointer while
+        // app_server's enters into B are on their way, then gives their
+        // ids to a pointer and a keyboard.
+        p.program(vec![p.req(10, "release", vec![]), p.req(11, "release", vec![])]);
+        p.server(vec![p.enter(10, 8), p.enter(11, 8), p.delete_id(10), p.delete_id(11)]);
+        p.program(vec![p.make("get_pointer", 10), p.make("get_keyboard", 11)]);
+
+        let told: Vec<(u32, u16)> = p.restart().iter().filter(|m| (9..=11).contains(&m.id)).map(|m| (m.id, m.op)).collect();
+        assert_eq!(told, [], "an object given a released device's id heard that device's leave");
     }
 }
