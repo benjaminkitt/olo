@@ -516,7 +516,16 @@ impl PlatformTextSystem for OloTextSystem {
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
-        FontAccess(self.0.write()).layout_line(text, font_size, runs)
+        FontAccess(self.0.write()).layout_line(text, font_size, runs, true)
+    }
+
+    fn layout_secret_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        FontAccess(self.0.write()).layout_line(text, font_size, runs, false)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn keeps_text(&self, text: &str) -> bool {
+        self.0.read().words.values().any(|(word, _)| word.contains(text))
     }
 
     /// Olo: draws `chars` of `font_id` at every subpixel offset without
@@ -768,7 +777,8 @@ impl FontAccess<'_> {
         source.and_then(|s| self.instance(s, weight, &[], None).ok()).unwrap_or(primary)
     }
 
-    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+    /// (`keep`: its words are kept for the next line that has them.)
+    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun], keep: bool) -> LineLayout {
         let mut runs: Vec<ShapedRun> = Vec::new();
         let mut x = 0.0f32;
         let (mut ascent, mut descent) = (0.0f32, 0.0f32);
@@ -798,7 +808,7 @@ impl FontAccess<'_> {
                 }
             }
             for (from, to, face) in pieces {
-                x = self.shape(text, from, to, face, size, x, &mut runs);
+                x = self.shape(text, from, to, face, size, x, &mut runs, keep);
             }
             start = end;
         }
@@ -808,9 +818,10 @@ impl FontAccess<'_> {
     /// Shapes `text[from..to]` in `face` from `x`; returns where it ends.
     /// Plain ASCII goes by words ([`State::words`]): each with the spaces
     /// after it shaped once (nothing joins or kerns across a space in
-    /// such text), the rest as a whole.
+    /// such text), the rest as a whole. A word not to be kept (`keep`)
+    /// is shaped each time.
     #[allow(clippy::too_many_arguments)]
-    fn shape(&mut self, text: &str, from: usize, to: usize, face: FontId, font_size: Pixels, mut x: f32, runs: &mut Vec<ShapedRun>) -> f32 {
+    fn shape(&mut self, text: &str, from: usize, to: usize, face: FontId, font_size: Pixels, mut x: f32, runs: &mut Vec<ShapedRun>, keep: bool) -> f32 {
         let instance = &self.instances[face.0];
         let source = &self.sources[instance.source];
         let scale = font_size.0 / instance.units_per_em;
@@ -846,6 +857,9 @@ impl FontAccess<'_> {
                     _ => {
                         let glyphs = self.shape_units(word, face);
                         place(&mut x, from + start, &glyphs);
+                        if !keep {
+                            continue;
+                        }
                         if self.words.len() >= WORDS {
                             self.words.clear();
                         }

@@ -1111,6 +1111,10 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                         Ok(json) => Response::Cli { json },
                         Err(message) => Response::Error { message },
                     },
+                    Request::Cli { query: CliQuery::FileGet { reference } } => match crate::cli_write::attachment(v, reference) {
+                        Ok(json) => Response::Cli { json },
+                        Err(message) => Response::Error { message },
+                    },
                     Request::Cli { query } => crate::cli::answer(&v.data, query),
                     _ => Response::Error { message: "unexpected".into() },
                 };

@@ -2377,6 +2377,13 @@ impl<'a> WindowCx<'a> {
         self.core.needs_commit = true;
     }
 
+    /// Whether nothing was given the keyboard: none has it, or the
+    /// window's fallback does.
+    pub(crate) fn keyboard_free(&self) -> bool {
+        let handle = |id| self.core.nodes.get(id).and_then(|n| n.inter.as_ref()).and_then(|i| i.focus_handle);
+        self.core.focus.is_none_or(|id| self.core.fallback_focus.is_some() && handle(id) == self.core.fallback_focus)
+    }
+
     /// Whether the keyboard is with the element a focus handle names
     /// (or, `within`, something in it).
     pub(crate) fn handle_has_focus(&self, handle: u64, within: bool) -> bool {

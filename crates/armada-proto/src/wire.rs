@@ -2390,6 +2390,47 @@ pub enum Request {
         item: VaultPrivateImport,
         options: crate::VaultOptions,
     },
+    /// Part `index` (from 0) of an attachment's content, sent before the
+    /// [`Request::VaultImportWhole`] that names `upload`. The daemon holds the parts in memory
+    /// until that import, and lets them go a few minutes after the last one came.
+    VaultFilePart {
+        upload: String,
+        index: u32,
+        /// The attachment has no more parts.
+        last: bool,
+        data: crate::VaultFileData,
+    },
+    /// The sender's attachments under `uploads`, whole or not, let go of: their import ended
+    /// before it named them.
+    VaultUploadsDrop {
+        uploads: Vec<String>,
+    },
+    /// An item imported whole: its fields with their sections and kinds, every web address
+    /// (fields of kind `website`), and its attachments, sent before in parts. A request of
+    /// its own, so that an older host refuses it unread rather than dropping what it doesn't
+    /// know. `options` as [`Request::VaultPut`]'s (sharing off unless they say), else shared
+    /// as `shared` says.
+    VaultImportWhole {
+        item: VaultPrivateImport,
+        shared: bool,
+        #[serde(default)]
+        options: Option<crate::VaultOptions>,
+        #[serde(default)]
+        files: Vec<crate::VaultFileUpload>,
+    },
+    /// What an item holds without its secrets ([`crate::VaultItemOutline`]).
+    VaultOutline {
+        tree_id: String,
+        item_id: String,
+    },
+    /// Part of an attachment's content, from `offset` ([`crate::VAULT_FILE_PART`] at most).
+    VaultReadFile {
+        tree_id: String,
+        item_id: String,
+        file: crate::VaultFileRef,
+        #[serde(default)]
+        offset: u64,
+    },
     VaultEdit {
         tree_id: String,
         item_ids: Vec<String>,
@@ -2916,6 +2957,10 @@ pub enum ResponseData {
     },
     VaultSecret(VaultSecretValue),
     VaultItemDetail(VaultItemDetail),
+    /// [`Request::VaultOutline`]'s answer.
+    VaultOutline(crate::VaultItemOutline),
+    /// [`Request::VaultReadFile`]'s answer.
+    VaultFile(crate::VaultFileContent),
     DirListing(DirListing),
     /// What a wait answers ([`Request::Wait`]).
     Waited(crate::wait::Waited),

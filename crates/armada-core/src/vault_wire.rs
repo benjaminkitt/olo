@@ -130,6 +130,20 @@ pub enum Call {
         access: VaultAccess,
     },
     Put { item: VaultItemSummary, fields: Vec<VaultFieldPayload>, options: olo_armada_proto::VaultOptions, access: VaultAccess },
+    /// An item put whole: its fields with their sections and kinds, and its attachments. As
+    /// `Put` where `options` are given, else as `Add`. Each attachment's content follows the
+    /// call, in its order, a frame of its own ([`olo_armada_proto::VaultFileData`]). A call
+    /// of its own, so that an older service refuses it unread rather than dropping anything.
+    PutWhole {
+        item: VaultItemSummary,
+        creator: Option<String>,
+        fields: Vec<VaultFieldPayload>,
+        files: Vec<super::vault_store::NewFile>,
+        options: Option<olo_armada_proto::VaultOptions>,
+        access: VaultAccess,
+    },
+    Outline { tree: String, item: String, access: VaultAccess },
+    ReadFile { tree: String, item: String, file: olo_armada_proto::VaultFileRef, offset: u64, access: VaultAccess },
     Edit { tree: String, items: Vec<String>, options: olo_armada_proto::VaultOptions, access: VaultAccess },
     CancelQuestion { tree: String, item: String, id: String, actor: String, denied: bool },
     // An older service must reject this operation even for an existing grant.
@@ -155,6 +169,8 @@ pub enum Reply {
     Added(VaultItemSummary),
     Ok,
     Read(VaultItemDetail),
+    Outline(olo_armada_proto::VaultItemOutline),
+    File(olo_armada_proto::VaultFileContent),
     Reserved(Option<String>),
     PublicKey(olo_armada_proto::VaultReleaseRole, String, String),
     Granted(Vec<olo_armada_proto::GrantedKey>),
@@ -204,6 +220,38 @@ pub fn ask(mut stream: impl Read + Write, request: Call) -> io::Result<Reply> {
     read_frame(&mut stream)
 }
 
+/// [`Call::PutWhole`] asked, its attachments' contents (`files`, in the call's order) sent
+/// after it.
+pub fn ask_with_files(mut stream: impl Read + Write, request: Call, files: &[Zeroizing<Vec<u8>>]) -> io::Result<Reply> {
+    write_frame(&mut stream, &Message { version: VERSION, request })?;
+    for content in files {
+        write_frame(&mut stream, &olo_armada_proto::VaultFileData::encode(content))?;
+    }
+    read_frame(&mut stream)
+}
+
+/// Attachments with their contents, as an item imported whole brings them.
+type FilesRead = Vec<(crate::vault_store::NewFile, Zeroizing<Vec<u8>>)>;
+
+/// The contents of attachments `files`, read from `stream` where they follow a
+/// [`Call::PutWhole`]: each a frame no larger than its size says.
+fn read_files(stream: &mut impl Read, files: &[crate::vault_store::NewFile]) -> Result<FilesRead, VaultError> {
+    if let Some(why) = crate::vault_store::NewFile::refusal(files) {
+        return Err(VaultError::Invalid(why));
+    }
+    let unread = || VaultError::Invalid("An attachment’s content could not be read.");
+    files
+        .iter()
+        .map(|file| {
+            // (Its base64, quoted, and the frame's length.)
+            let mut remaining = 4 + 2 + (file.size as usize).div_ceil(3) * 4;
+            let data: olo_armada_proto::VaultFileData = read_budgeted_frame(stream, &mut remaining).map_err(|_| unread())?;
+            let content = data.decode().filter(|content| content.len() as u64 == file.size).ok_or_else(unread)?;
+            Ok((file.clone(), content))
+        })
+        .collect()
+}
+
 pub fn move_legacy(mut stream: impl Read + Write, key: Zeroizing<[u8; 32]>, rows: &[StoredVaultItem]) -> Result<MoveReceipt, VaultError> {
     if rows.len() > MAX_ITEMS_IN_MOVE {
         return Err(VaultError::Invalid("The old Vault has too many items to move in one request."));
@@ -236,6 +284,7 @@ pub(crate) fn serve_with_move_limit(store: &VaultStore, mut stream: impl Read + 
             VaultError::Unshared => "vault_unshared",
             VaultError::NotCreator => "vault_forbidden",
             VaultError::Field => "vault_field_forbidden",
+            VaultError::File => "vault_file_missing",
             VaultError::SshKey => "vault_key_missing",
             _ => "vault_service_error",
         };
@@ -277,8 +326,24 @@ fn answer(store: &VaultStore, stream: &mut impl Read, request: Call, move_limit:
             }
             item.created_by = access.reported_actor;
             item.share = VaultShare::Off;
-            Reply::Added(store.put(item, None, &fields, options, at)?)
+            Reply::Added(store.put(item, None, &fields, &[], options, at)?)
         }
+        Call::PutWhole { mut item, creator, fields, files, options, access } => {
+            let files = read_files(stream, &files)?;
+            match options {
+                Some(options) => {
+                    if access.agent {
+                        return Err(VaultError::Invalid("Only a person can choose Key Use."));
+                    }
+                    item.created_by = access.reported_actor;
+                    item.share = VaultShare::Off;
+                    Reply::Added(store.put(item, None, &fields, &files, options, at)?)
+                }
+                None => Reply::Added(store.put(item, creator.as_deref(), &fields, &files, Default::default(), at)?),
+            }
+        }
+        Call::Outline { tree, item, access } => Reply::Outline(store.outline(&tree, &item, &access, at)?),
+        Call::ReadFile { tree, item, file, offset, access } => Reply::File(store.read_file(&tree, &item, &file, offset, &access, at)?),
         Call::Edit { tree, mut items, options, access } => {
             items.sort_unstable();
             items.dedup();
@@ -349,7 +414,7 @@ mod tests {
     }
 
     fn field(key: &str, value: &str) -> VaultFieldPayload {
-        VaultFieldPayload { key: key.to_owned(), label: key.to_owned(), value: value.to_owned(), secret: true }
+        VaultFieldPayload { key: key.to_owned(), label: key.to_owned(), value: value.to_owned(), secret: true, section: None, kind: None }
     }
 
     fn old_item(db: &Db, crypto: &VaultCrypto, tree: &str, id: &str, title: &str, field: VaultFieldPayload) {
@@ -656,6 +721,157 @@ mod tests {
             ask(client, Call::Read { tree: "docs".into(), item: "login".into(), field: Some("password".into()), access: VaultAccess { reported_actor: "kim".into(), agent: false }, use_for: FieldUse::Fill }).unwrap()
         });
         assert!(matches!(response, Reply::Read(item) if item.fields[0].value == "fixture-password"));
+    }
+
+    /// A username that is one of its item's secrets, kept in plain text by an import before
+    /// this one, is taken out of what the store lists when it opens, and out of what a move
+    /// brings: also of an item that can't be opened to see. One that is no secret stays, and
+    /// a second open changes nothing; and one that an earlier release adds after that, its
+    /// service put back for a while, is taken out too, whichever release it was. (Faults: a
+    /// token kept in a concealed `username` field was on the disk unsealed and in every list
+    /// of the Vault, for good; and so was one the release before this one added after the
+    /// first open, whose item had all else this one looked at.)
+    #[test]
+    fn a_secret_username_kept_in_plain_text_is_taken_out_when_the_store_opens() {
+        let test = scratch();
+        std::fs::create_dir_all(&test.0).unwrap();
+        let (old, dir) = (test.join("old"), test.join("new"));
+        let named = |title: &str, username: &str| olo_armada_proto::VaultItemSummary { username: Some(username.into()), ..new_item("site", title) };
+        let plain = |key: &str, value: &str| {
+            let mut plain = field(key, value);
+            plain.secret = false;
+            plain
+        };
+        let store = VaultStore::open(&dir).unwrap();
+        for (title, fields) in [("secret", vec![field("username", "tok-1")]), ("plain", vec![plain("username", "sam"), field("password", "p")]), ("damaged", vec![plain("username", "sam")])] {
+            store.add(new_item("site", title), None, &fields).unwrap();
+        }
+        drop(store);
+        // (As the release before this one, and any before it, kept them.)
+        let db = rusqlite::Connection::open(dir.join("vault.db")).unwrap();
+        for (title, username) in [("secret", "tok-1"), ("plain", "sam"), ("damaged", "tok-2")] {
+            db.execute("UPDATE items SET summary = json_set(summary, '$.username', ?1) WHERE json_extract(summary, '$.title') = ?2", [username, title]).unwrap();
+        }
+        db.execute_batch("UPDATE items SET sealed = x'00' WHERE json_extract(summary, '$.title') = 'damaged'; PRAGMA user_version = 2;").unwrap();
+        let _ = db.execute("ALTER TABLE items DROP COLUMN username_checked", []);
+
+        let store = VaultStore::open(&dir).unwrap();
+        let listed = |store: &VaultStore| {
+            let mut items: Vec<_> = store.list("site", false, now_ms()).unwrap().into_iter().map(|i| (i.title, i.username)).collect();
+            items.sort();
+            items
+        };
+        let expected = [("damaged".to_owned(), None), ("plain".to_owned(), Some("sam".to_owned())), ("secret".to_owned(), None)];
+        assert_eq!(listed(&store), expected);
+        drop(store);
+        let kept = || {
+            let rows: Vec<String> = db.prepare("SELECT summary FROM items ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+            (rows, db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)).unwrap())
+        };
+        let before = kept();
+        assert!(!before.0.concat().contains("tok-"), "a secret username is still in the store in plain text");
+        let store = VaultStore::open(&dir).unwrap();
+        assert_eq!((listed(&store).as_slice(), kept()), (&expected[..], before), "a second open changed something");
+        // (Each release's own insert: v2026.12.20 keeps an item's policy too, v2026.12.17
+        // knows of none.)
+        let late = ["v2026.12.20", "v2026.12.17"].map(|release| (release, store.add(new_item("site", release), None, &[field("username", "tok-5")]).unwrap().item_id));
+        drop(store);
+        for (release, id) in &late {
+            type Row = (String, String, String, Option<String>, Vec<u8>);
+            let row: Row = db
+                .query_row("DELETE FROM items WHERE id = ?1 RETURNING tree, id, json_set(summary, '$.username', 'tok-5'), creator, sealed", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+                .unwrap();
+            db.execute("INSERT INTO items (tree, id, summary, creator, sealed) VALUES (?1, ?2, ?3, ?4, ?5)", rusqlite::params![row.0, row.1, row.2, row.3, row.4]).unwrap();
+            if *release == "v2026.12.17" {
+                db.execute("DELETE FROM item_policy WHERE id = ?1", [id]).unwrap();
+            }
+        }
+        let store = VaultStore::open(&dir).unwrap();
+        for (release, _) in late {
+            assert!(listed(&store).contains(&(release.into(), None)), "added by {release}: {:?}", listed(&store));
+        }
+        // (Added by this release, which has looked at them, then written by one before it: what
+        // the first is listed by, and what the second holds. Neither knows it was looked at.)
+        for title in ["renamed", "refilled"] {
+            store.add(named(title, "sam"), None, &[plain("username", "sam"), field("password", "tok-6")]).unwrap();
+        }
+        drop(store);
+        let store = VaultStore::open(&dir).unwrap();
+        assert!(["renamed", "refilled"].iter().all(|title| listed(&store).contains(&((*title).into(), Some("sam".into())))), "{:?}", listed(&store));
+        assert_eq!(store.opened(), 0, "what was looked at is opened again at each start");
+        drop(store);
+        assert_eq!(db.execute("UPDATE items SET summary = json_set(summary, '$.username', 'tok-6') WHERE json_extract(summary, '$.title') = 'renamed'", []).unwrap(), 1);
+        assert_eq!(db.execute("UPDATE items SET sealed = x'00' WHERE json_extract(summary, '$.title') = 'refilled'", []).unwrap(), 1);
+        let store = VaultStore::open(&dir).unwrap();
+        assert!(["renamed", "refilled"].iter().all(|title| listed(&store).contains(&((*title).into(), None))), "written again by an earlier release: {:?}", listed(&store));
+
+        // Moved from a Vault not set up, whose rows stay as they are until the move is done.
+        let source = Db::open(old.join("armada.db")).unwrap();
+        let crypto = VaultCrypto::open(&old).unwrap();
+        let item = named("moved", "tok-3");
+        let sealed = crypto.seal_fields("site", &item.item_id, &[field("username", "tok-3")]).unwrap();
+        source.upsert_vault_item(&item.item_id, "site", "moved", "LOGIN", None, Some("tok-3"), None, &["username".into()], &sealed, ("dana", None)).unwrap();
+        source.move_legacy_vault(|key, rows| with_service(&store, |client| move_legacy(client, key, rows))).unwrap();
+        assert!(listed(&store).contains(&("moved".into(), None)), "{:?}", listed(&store));
+        // An older daemon's import, straight to the service.
+        assert_eq!(store.add(named("added", "tok-4"), None, &[field("username", "tok-4")]).unwrap().username, None);
+    }
+
+    /// An item that keeps a private key and, beside it, a field of the name its public key
+    /// is given by, has both, each under a key of its own. (Fault: both were
+    /// `private_key_public`, and the second could be neither read nor pointed at.)
+    #[test]
+    fn a_field_with_a_public_keys_name_is_still_read_as_itself() {
+        let test = scratch();
+        std::fs::create_dir_all(&test.0).unwrap();
+        let store = VaultStore::open(&test.join("vault")).unwrap();
+        let id = added(&store, "site", "Deploy", &[field("private_key", &ssh_pem()), field("Private_Key_Public", "a note")]);
+        let person = VaultAccess { reported_actor: "Dana".into(), agent: false };
+        let outline = store.outline("site", &id, &person, now_ms()).unwrap();
+        let keys: Vec<String> = outline.fields.iter().map(|f| f.key.clone()).collect();
+        assert_eq!(keys.len(), 2);
+        assert!(!keys[0].eq_ignore_ascii_case(&keys[1]), "{keys:?}");
+        let read = |key: &str| store.read("site", &id, Some(key), &person, FieldUse::Read, now_ms()).unwrap().fields.remove(0);
+        for (field, starts) in [(&outline.fields[0], "ssh-ed25519 "), (&outline.fields[1], "a note")] {
+            let got = read(&field.key);
+            assert_eq!(got.key, field.key);
+            assert!(got.value.starts_with(starts), "{} gives something else", field.key);
+        }
+        assert_eq!(keys[1], "Private_Key_Public", "the item's own field lost its name");
+    }
+
+    /// Fields an item was given under one key, as an import by an earlier release did, are each
+    /// outlined and read under a key of their own, the first under the one it has. No name that
+    /// found a field finds another for it. (Faults: an item's second one-time password was
+    /// outlined under the first's key, so its row in the app and every command gave the
+    /// first's; and a field found by its label, `TOTP_2`, no longer was, as the second
+    /// one-time password had been given that for its key.)
+    #[test]
+    fn fields_kept_under_one_key_are_each_read_by_a_key_of_their_own() {
+        let test = scratch();
+        std::fs::create_dir_all(&test.0).unwrap();
+        let store = VaultStore::open(&test.join("vault")).unwrap();
+        let values = ["one", "two", "three", "four"];
+        let kept: Vec<_> = ["totp", "totp", "totp_2", "TOTP"].iter().zip(values).map(|(key, value)| field(key, value)).collect();
+        let id = added(&store, "site", "Stripe", &kept);
+        let person = VaultAccess { reported_actor: "Dana".into(), agent: false };
+        let read = |key: Option<&str>| store.read("site", &id, key, &person, FieldUse::Read, now_ms()).unwrap().fields;
+        let keys: Vec<String> = store.outline("site", &id, &person, now_ms()).unwrap().fields.into_iter().map(|f| f.key).collect();
+        let got: Vec<_> = keys.iter().map(|key| read(Some(key)).remove(0)).map(|f| (f.key.clone(), f.value.clone())).collect();
+        assert_eq!(got, keys.iter().cloned().zip(values.map(str::to_owned)).collect::<Vec<_>>(), "each field by the key its outline gives");
+        assert_eq!((keys[0].as_str(), keys[2].as_str()), ("totp", "totp_2"), "a key that was its field's alone went to another");
+        assert_eq!(read(None).into_iter().map(|f| f.key.clone()).collect::<Vec<_>>(), keys, "the whole item's keys");
+
+        // Beside a field that commands, and what fills it in on a screen, find by its label.
+        let mut kept: Vec<_> = ["totp", "totp", "recovery"].iter().zip(values).map(|(key, value)| field(key, value)).collect();
+        kept[2].label = "TOTP_2".into();
+        let id = added(&store, "site", "Registry", &kept);
+        let read = |key: &str| store.read("site", &id, Some(key), &person, FieldUse::Read, now_ms()).unwrap().fields.remove(0).value.clone();
+        assert_eq!([read("TOTP_2"), read("totp_2")], ["three", "three"], "the label found another field");
+        let got: Vec<_> = store.outline("site", &id, &person, now_ms()).unwrap().fields.iter().map(|f| read(&f.key)).collect();
+        assert_eq!(got, values[..3], "each field by the key its outline gives");
     }
 
     #[test]

@@ -108,13 +108,47 @@ fn write_checked_cancel(
     cancel: crate::transfers::Cancel<'_>,
     progress: &mut dyn FnMut(u64),
 ) -> Result<PathBuf, String> {
+    write_with_mode(name, size, sha256, bytes, folder, cancel, progress, (0o644, olo_xdg::file::rename_new))
+}
+
+/// [`write_checked`] for a Vault item's attachment, which may be a key or a certificate:
+/// readable by the person alone (mode 0600) from the moment it is made, and given its name
+/// only in a way that can't replace a file of that name.
+pub(crate) fn write_private(name: &str, size: u64, sha256: &str, bytes: &mut dyn Read, folder: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
+    write_with_mode(name, size, sha256, bytes, folder, crate::transfers::Cancel::user(stop), progress, (0o600, published))
+}
+
+/// [`olo_xdg::file::publish_new`]. A file that has its name is saved, though the one it was
+/// written under couldn't be removed: taken for a failure, it would be saved again under the
+/// next name.
+fn published(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let olo_xdg::file::Published::Twice(why) = olo_xdg::file::publish_new(from, to)? {
+        tracing::warn!("saved {}, which is also still {}: {why}", to.display(), from.display());
+    }
+    Ok(())
+}
+
+/// How a file, once whole, is given its name in the folder.
+type Publish = fn(&Path, &Path) -> std::io::Result<()>;
+
+#[allow(clippy::too_many_arguments)]
+fn write_with_mode(
+    name: &str,
+    size: u64,
+    sha256: &str,
+    bytes: &mut dyn Read,
+    folder: &Path,
+    cancel: crate::transfers::Cancel<'_>,
+    progress: &mut dyn FnMut(u64),
+    (mode, publish): (u32, Publish),
+) -> Result<PathBuf, String> {
     #[cfg(test)]
     crate::picture_window::saved_io_test::reach(folder);
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let name = f::safe_name(name);
     let part = folder.join(format!(".{}.olo-part-{}", name.chars().take(40).collect::<String>(), olo_armada_proto::new_id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode_of(mode).open(&part).map_err(|e| e.to_string())?;
     let kept = (|| -> Result<PathBuf, String> {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode_0644().open(&part).map_err(|e| e.to_string())?;
         let mut hash = sha2::Sha256::new();
         let mut buf = vec![0u8; crate::transfers::COPY_BUF_BYTES];
         let (mut got, mut heard) = (0u64, Instant::now());
@@ -158,23 +192,27 @@ fn write_checked_cancel(
         if cancel.is_cancelled() {
             return Err(String::new());
         }
-        olo_xdg::trash::move_into_free(folder, &name, &part, |from, to| olo_xdg::file::rename_new(from, to).map_err(olo_xdg::trash::Moved::Nowhere)).map_err(|e| e.to_string())
+        olo_xdg::trash::move_into_free(folder, &name, &part, |from, to| publish(from, to).map_err(olo_xdg::trash::Moved::Nowhere)).map_err(|e| e.to_string())
     })();
-    if kept.is_err() {
-        let _ = std::fs::remove_file(&part);
+    if kept.is_err()
+        && let Err(why) = std::fs::remove_file(&part)
+        && why.kind() != std::io::ErrorKind::NotFound
+    {
+        // (Of a save the person stopped too, which ends with nothing to say to them.)
+        tracing::warn!("{name} was not saved, and some or all of it may still be in {}, which could not be removed: {why}", part.display());
     }
     kept
 }
 
-/// Made with mode 0644 whatever the umask asks of runnable bits: a file saved from
-/// Activity never runs by being opened.
-trait Mode0644 {
-    fn mode_0644(&mut self) -> &mut Self;
+/// Made with mode 0644 (0600 for a Vault attachment) whatever the umask asks of runnable
+/// bits: a file saved from Activity or the Vault never runs by being opened.
+trait SavedMode {
+    fn mode_of(&mut self, mode: u32) -> &mut Self;
 }
 
-impl Mode0644 for std::fs::OpenOptions {
-    fn mode_0644(&mut self) -> &mut Self {
-        std::os::unix::fs::OpenOptionsExt::mode(self, 0o644)
+impl SavedMode for std::fs::OpenOptions {
+    fn mode_of(&mut self, mode: u32) -> &mut Self {
+        std::os::unix::fs::OpenOptionsExt::mode(self, mode)
     }
 }
 
@@ -414,6 +452,76 @@ mod tests {
             owner: Default::default(),
             pixels: None,
         }
+    }
+
+    /// An attachment that couldn't be saved, whose hidden file couldn't be removed either, is
+    /// not saved for the reason it wasn't, and the log names the file, for its owner to remove.
+    /// (Fault: nothing said that a key or a password was still in the folder.)
+    #[test]
+    fn a_hidden_file_a_failed_save_leaves_is_named_in_the_log() {
+        /// The bytes of an attachment, whose folder nothing can be added to or removed from by
+        /// the time they come.
+        struct Shutting<'a>(&'a Path, &'a [u8]);
+        impl Read for Shutting<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::fs::set_permissions(self.0, std::os::unix::fs::PermissionsExt::from_mode(0o500))?;
+                self.1.read(buf)
+            }
+        }
+        static LOGGED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        struct Log;
+        impl tracing::field::Visit for Log {
+            fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                LOGGED.lock().unwrap().push_str(&format!("{value:?}\n"));
+            }
+        }
+        impl tracing::Subscriber for Log {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                event.record(&mut Log);
+            }
+            fn enter(&self, _: &tracing::span::Id) {}
+            fn exit(&self, _: &tracing::span::Id) {}
+        }
+        // (A process of its own: the log is the whole program's.)
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own("saving::tests::a_hidden_file_a_failed_save_leaves_is_named_in_the_log") else { return };
+        // SAFETY: geteuid has no preconditions.
+        assert_ne!(unsafe { libc::geteuid() }, 0, "root removes from any folder: run this as another user");
+        tracing::subscriber::set_global_default(Log).unwrap();
+        let sent = b"-----BEGIN PRIVATE KEY-----";
+        let digest: String = sha2::Sha256::digest(sent).iter().map(|b| format!("{b:02x}")).collect();
+        // (Whole, then stopped as it comes: that one ends with nothing to say to the person.)
+        for (stopped, sum) in [(false, digest.as_str()), (true, digest.as_str())] {
+            let folder = home.join(format!("saved-{stopped}"));
+            let stop = AtomicBool::new(false);
+            let why = write_private("a.key", sent.len() as u64, sum, &mut Shutting(&folder, sent), &folder, &stop, &mut |_| stop.store(stopped, Ordering::Relaxed)).unwrap_err();
+            std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+            assert_eq!(why.contains("Permission denied"), !stopped, "stopped: {stopped}: {why:?}");
+            let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
+            assert_eq!(left.len(), 1, "stopped: {stopped}: {left:?}");
+            let logged = std::mem::take(&mut *LOGGED.lock().unwrap());
+            assert!(logged.contains(&left[0].display().to_string()) && logged.contains("Permission denied") && !logged.contains("BEGIN"), "stopped: {stopped}: {logged:?}");
+        }
+        // (One whose hidden file couldn't be made has none to name: here nothing can be done in
+        // the folder, nor any file there looked for.)
+        let folder = home.join("shut");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        let made = write_private("a.key", sent.len() as u64, &digest, &mut &sent[..], &folder, &AtomicBool::new(false), &mut |_| {});
+        std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        assert!(made.is_err_and(|why| why.contains("Permission denied")));
+        assert_eq!((std::fs::read_dir(&folder).unwrap().count(), LOGGED.lock().unwrap().as_str()), (0, ""));
+        // (One that leaves nothing says nothing.)
+        let folder = home.join("cut");
+        assert!(write_private("a.key", 9, &digest, &mut &sent[..5], &folder, &AtomicBool::new(false), &mut |_| {}).is_err());
+        assert_eq!((std::fs::read_dir(&folder).unwrap().count(), LOGGED.lock().unwrap().as_str()), (0, ""));
     }
 
     /// What arrives whole is saved under a safe, free name, never runnable, never over a

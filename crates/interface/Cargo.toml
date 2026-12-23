@@ -21,6 +21,8 @@ doctest = false
 [features]
 default = []
 runtime_shaders = []
+# What another crate's tests ask of the text caches (`WindowTextSystem::keeps_text`).
+test-support = []
 
 [dependencies]
 olo-app = { workspace = true }

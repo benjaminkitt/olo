@@ -833,6 +833,7 @@ impl ArmadaApp {
                 }
                 self.start_screen_recheck(&id, generation, cx);
                 if self.helm.active { cx.invalidate(); }
+                self.import_windows_told();
                 self.file_managers_reached(&id, &home, cx);
                 self.visit_connected(&id, cx);
                 if probe {
@@ -923,6 +924,7 @@ impl ArmadaApp {
         };
         if Some(&tree) != active.as_ref() && trees.iter().any(|t| t.tree_id == tree) {
             live.projects.entry(tree).or_insert(*snap);
+            self.import_windows_told();
             self.sync_previews(id, cx);
         }
     }
@@ -953,12 +955,32 @@ impl ArmadaApp {
         Some(snap)
     }
 
+    /// The Vault of `host`'s project `tree` as last heard, in front or not, and the host's
+    /// connection now (`host` as [`ArmadaApp::host_key`] says it). None while it is away.
+    pub(super) fn held_vault(&self, host: &str, tree: &str) -> Option<(Arc<ArmadaConn>, &VaultSnapshot)> {
+        let front = self.host_key() == host;
+        let live = self.connections.hosts.iter().find(|(id, slot)| format!("{id}\n{}", slot.entry.address) == host).and_then(|(_, slot)| match &slot.state {
+            State::Live(live) => Some(live),
+            _ => None,
+        });
+        let conn = live.map(|live| live.payload.conn.clone()).or_else(|| self.conn.clone().filter(|_| front))?;
+        let vault = if front && self.active_tree.as_deref() == Some(tree) {
+            &self.vault
+        } else {
+            let live = live?;
+            let listing = &live.payload.snapshot;
+            if !front && listing.active_tree.as_deref() == Some(tree) { &listing.vault } else { &live.projects.get(tree)?.vault }
+        };
+        (vault.tree_id == tree).then_some((conn, vault))
+    }
+
     pub(super) fn host_push(&mut self, id: &str, generation: u64, push: Box<ServerPush>, cx: &mut Cx<Self>) {
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
         self.signing.observe(id, &live.payload.conn, &push, cx);
         live.remember(&push);
         live.update_project(&push);
+        let vault = matches!(*push, ServerPush::VaultUpdated(_));
         let watch = match &*push {
             ServerPush::AgentUpdated(a) if live.terminals.get(&a.tree_id).is_some_and(|t| !t.matches(a)) => {
                 live.terminals.remove(&a.tree_id);
@@ -981,6 +1003,9 @@ impl ArmadaApp {
             self.pin_draw_on(conn, ask, pin, owner, cx);
         } else {
             live.background(*push, cx);
+        }
+        if vault {
+            self.import_windows_told();
         }
         if watch {
             self.sync_previews(id, cx);

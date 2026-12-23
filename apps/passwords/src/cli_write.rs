@@ -153,6 +153,17 @@ pub fn document(v: &Vault, vault: Option<&str>, key: &str, include_archive: bool
     Ok(json!({ "file_name": doc.name, "content": base64::engine::general_purpose::STANDARD.encode(&content[..]) }))
 }
 
+/// `op read` of a file: the content of the attachment (or Document
+/// item's file) `reference` names. One that hasn't come yet is answered as
+/// `pending`: an error would say that nothing has the name, as `op` takes it.
+pub fn attachment(v: &Vault, reference: &str) -> Result<Value, String> {
+    let (id, name) = cli::attachment(&v.data, reference)?;
+    let Some(content) = v.file(&id) else {
+        return Ok(json!({ "pending": format!("“{name}” isn’t here yet: it comes with the next sync") }));
+    };
+    Ok(json!({ "file_name": name, "content": base64::engine::general_purpose::STANDARD.encode(&content[..]) }))
+}
+
 fn find_document<'a>(data: &'a Data, vault: Option<&str>, key: &str, include_archive: bool) -> Result<&'a Entry, String> {
     let e = cli::item_in(data, vault, key, include_archive)?;
     if e.item.category != ItemCategory::Document {
@@ -578,6 +589,21 @@ mod tests {
 
     fn query_change(assignments: &[&str]) -> ItemChange {
         ItemChange { assignments: assignments.iter().map(|a| Assignment::parse(a).unwrap()).collect(), ..Default::default() }
+    }
+
+    /// An attachment its item lists and no sync has brought is said to be on its way, and
+    /// one no item has is an error. (Fault: both were errors, which `op read` takes for a
+    /// reference to nothing.)
+    #[test]
+    fn an_attachment_that_has_not_come_yet_is_said_to_be_on_its_way() {
+        use onepassword::{FileAttributes, ItemFile};
+        let (mut v, _dir) = fixture();
+        let attributes = FileAttributes { name: "deploy.p12".into(), id: "f1".into(), size: 4 };
+        v.data.entries[0].item.files = vec![ItemFile { attributes, ..Default::default() }];
+        let of = format!("op://{}/{}", v.data.entries[0].item.vault_id, v.data.entries[0].item.id);
+        let answer = attachment(&v, &format!("{of}/f1")).unwrap();
+        assert!(answer["pending"].as_str().unwrap().contains("deploy.p12") && answer.get("content").is_none(), "{answer}");
+        assert!(attachment(&v, &format!("{of}/f2")).is_err());
     }
 
     /// `op item create`: a category's fields, the flags and the

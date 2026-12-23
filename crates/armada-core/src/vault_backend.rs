@@ -29,7 +29,15 @@ pub(crate) struct Vault {
     pub(crate) backend: RwLock<Backend>,
     wake: mpsc::SyncSender<()>,
     pub(crate) service_update: AtomicBool,
+    /// Attachments on their way in, until the import that names them.
+    pub(crate) uploads: std::sync::Mutex<crate::vault_uploads::Uploads>,
+    /// While the Vault isn't set up, the items of each project that have a username in their
+    /// rows: when each last changed, and whether it may be listed by that name.
+    pub(crate) listed_by_name: std::sync::Mutex<std::collections::HashMap<String, ListedByName>>,
 }
+
+/// Each item's last change, and whether its username may be listed.
+pub(crate) type ListedByName = std::collections::HashMap<String, (i64, bool)>;
 
 impl Vault {
     pub(crate) fn open(state: &Path, home: &Path, was_moved: bool) -> std::io::Result<(Self, mpsc::Receiver<()>)> {
@@ -46,7 +54,10 @@ impl Vault {
         if matches!(backend, Backend::Moving(_)) {
             let _ = wake.try_send(());
         }
-        Ok((Self { questions: Default::default(), backend: RwLock::new(backend), wake, service_update: AtomicBool::new(false) }, receiver))
+        Ok((
+            Self { questions: Default::default(), backend: RwLock::new(backend), wake, service_update: AtomicBool::new(false), uploads: Default::default(), listed_by_name: Default::default() },
+            receiver,
+        ))
     }
 
     pub(crate) fn activate(&self, state: &Path) -> Result<(), Refusal> {
@@ -74,6 +85,19 @@ impl Backend {
             Self::Moving(_) => VaultStorage::Moving,
             Self::Service(_) => VaultStorage::Service,
             Self::Unavailable => VaultStorage::Unavailable,
+        }
+    }
+
+    /// [`Call::PutWhole`] asked of the service, its attachments' contents sent after it.
+    pub(crate) fn call_with_files(&self, request: Call, files: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Reply, Refusal> {
+        let Self::Service(installation) = self else { return self.call(request) };
+        match installation.connect().and_then(|stream| vault_wire::ask_with_files(stream, request, files)) {
+            Ok(Reply::Refused { code, message }) => Err((code, message)),
+            Ok(reply) => Ok(reply),
+            Err(why) => {
+                tracing::debug!("Vault connection failed: {why}");
+                Err(unavailable())
+            }
         }
     }
 
@@ -125,18 +149,25 @@ pub(crate) fn worker(engine: &Arc<ArmadaEngine>, receiver: mpsc::Receiver<()>) -
     std::thread::Builder::new().name("vault".into()).spawn(move || {
         let mut next: Option<i64> = None;
         let mut retry: Option<Duration> = None;
+        // (When an attachment nobody finished sending is to be let go of.)
+        let mut uploads_due: Option<i64> = None;
         loop {
-            let wait = retry.or_else(|| next.map(|end| Duration::from_millis(end.saturating_sub(now_ms()).max(0) as u64)));
-            match wait {
-                Some(delay) => {
-                    if let Err(mpsc::RecvTimeoutError::Disconnected) = receiver.recv_timeout(delay) {
-                        break;
-                    }
-                }
+            let end = next.into_iter().chain(uploads_due).min();
+            let wait = retry.or_else(|| end.map(|end| Duration::from_millis(end.saturating_sub(now_ms()).max(0) as u64)));
+            let woken = match wait {
+                Some(delay) => match receiver.recv_timeout(delay) {
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => false,
+                    Ok(()) => true,
+                },
                 None if receiver.recv().is_err() => break,
-                None => {}
-            }
+                None => true,
+            };
             let Some(engine) = weak.upgrade() else { break };
+            uploads_due = engine.vault.uploads.lock().unwrap().sweep(now_ms());
+            if !woken && retry.is_none() && next.is_none_or(|end| end > now_ms()) {
+                continue;
+            }
             let moving = {
                 let backend = engine.vault.backend.read().unwrap();
                 match &*backend {

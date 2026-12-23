@@ -146,6 +146,8 @@ A Rex host can have a Token Manager of its own, with these accounts: Claude Code
 A Token Manager of the host’s own: agents there use its accounts, with this computer off.
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 A Vault is a project’s: launch a lead agent to make this host’s first project.
+A Vault item can have up to 100 attachments.
+A Vault item’s attachments can hold up to 64 MB in all.
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 A backup reads one file at a time, and leaves what it read out of memory: it never takes much of either.
 A battery kept full wears faster: for a computer that's mostly plugged in.
@@ -528,6 +530,8 @@ An agent starts a screen with olo-screen start, or name one below.
 An agent’s screens are filled from its project’s Vault.
 An app
 An application is keeping the display awake.
+An attachment can hold up to 8 MB.
+An attachment needs a name of one line, up to 255 characters.
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 An error occurred while {}: {}
 An etched line
@@ -763,6 +767,8 @@ Attach what's on the clipboard
 Attached files: {}
 Attaching terminal stream…
 Attachments
+Attachments and sections
+Attachments and tags
 Attach…
 Aug
 Auth Code:
@@ -1146,6 +1152,7 @@ Choose every update
 Choose how these alerts look and sound in Notifications.
 Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
+Choose one item alone to see its fields.
 Choose the accounts of this computer’s Token Manager to sync.
 Choose the files or folders to upload.
 Choose what to scan:
@@ -1390,10 +1397,15 @@ Coolest
 Cooling
 Copied
 Copied a reference to {}.
+Copied a reference to “{}” of “{}”.
+Copied a reference to “{}”.
 Copied from {0}’s terminal: {1} characters
+Copied references to {n} items.
 Copied the reference to “{}”’s {}.
 Copied the {}.
 Copied {}. It leaves the clipboard in {} seconds.
+Copied “{}”.
+Copied “{}”. It leaves the clipboard in {} seconds.
 Copied!
 Copies the olo-armadad this app carries into a new folder of root’s, checks the copy against its SHA-256 checksum, installs /usr/local/bin/olo-armadad from it, and links /usr/local/bin/oa.
 Copr project
@@ -1506,7 +1518,9 @@ Couldn’t reach {}
 Couldn’t read 1Password’s copy to compare, so yours wasn’t sent. {}
 Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
+Couldn’t read this item’s fields
 Couldn’t read your password store: {}
+Couldn’t read “{}”: {}.
 Couldn’t remove
 Couldn’t remove the account: {}
 Couldn’t remove the files pasted into {}: {}.
@@ -1516,6 +1530,8 @@ Couldn’t reset: {}
 Couldn’t restore: {}.
 Couldn’t save the settings: {}
 Couldn’t save your passwords: {}
+Couldn’t save {} from the Vault on {}: {}.
+Couldn’t save {} from this computer’s Vault: {}.
 Couldn’t save {}: {}.
 Couldn’t save “{}”: {}
 Couldn’t send it. {}
@@ -2191,6 +2207,7 @@ Finding what its agent may type…
 Find…
 Fine-tuned on your newest commands a minute after you type them
 Finger
+Fingerprint
 Fingerprint:
 Fingerprints can only be changed from a session logged in at this computer.
 Fingers moving
@@ -2495,6 +2512,7 @@ Hide
 Hide All
 Hide Chat List
 Hide Deskbar
+Hide Details
 Hide List
 Hide Others
 Hide Preview
@@ -2557,10 +2575,13 @@ ID
 IMAP
 IMAP over TLS is on port 993.
 INI
+Imported From
+Imported “{}” into the Vault without its {}.
 Its menu needs you: slow response
 Keep less scrollback on this computer?
 Keep less scrollback on {}?
 Keep {n} Lines
+Key Type
 Leftovers
 IP Address: {}
 IP address:
@@ -2828,6 +2849,10 @@ Next Camera
 No Camera
 No app can use it
 No built-in camera
+Not shown. Agents can sign in through SSH with it once it is shared.
+Not shown. Agents sign in through SSH with it.
+Not shown. Nothing uses it while Key Use is Disabled.
+Not shown. Only release signing uses it.
 Olo Doctor sets up this key
 Olo can’t verify the fan record
 Olo couldn’t confirm it’s the same camera
@@ -2844,6 +2869,9 @@ Olo’s fan curve
 Open Pictures Folder
 Open Videos Folder
 Photo
+Private Key
+Public Key
+Reading fields…
 Recording {}
 Remove Items
 Remove Items…
@@ -2853,11 +2881,13 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Reply withheld
 Reply withheld by the provider
+Reveal
 Rotate automatically in tablet mode
 Saving which Chrome to start…
 Scrollback on This Host
 Scrollback on this computer is now {n} lines.
 Scrollback on {} is now {n} lines.
+Select an item above to see its fields here.
 Setting up the Vault service…
 Share For
 Share with project’s agents
@@ -2885,15 +2915,27 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 Timer
 Timer:
+Update Olo on this computer to see this item’s other fields here.
+Update Olo on {} to see this item’s other fields here.
+Vault Details
 Video
 Remove the partial files from {n} interrupted downloads.
 Clean pacman’s package cache?
+Websites
 Your account can’t read {}.
+attachments
+attachments and sections
+attachments and tags
+attachments, sections and tags
 can't reach the sound server
 can't record
+couldn’t read its attachment “{}”: {}
 no windows open
+sections
+sections and tags
 the camera gave no picture before the video ended
 the camera stopped before it gave the picture
+the host answered something else
 the microphone the person agreed to couldn't be opened
 the microphone the person agreed to isn't connected any more
 the microphone was disconnected
@@ -3170,6 +3212,7 @@ Left Alt
 Left Arrow
 Left empty, the tab shows what runs in it again: its program’s or coding agent’s title.
 Left Half
+Left Out
 Left Third
 Left Two Thirds
 Left as a person chose another {}
@@ -5154,6 +5197,8 @@ Saved in {}.
 Saved the log as {}.
 Saved the vault “{}”.
 Saved to /etc/hosts.
+Saved {} from the Vault on {}.
+Saved {} from this computer’s Vault.
 Saved “{}”.
 Saved, but it can't be reopened: {}
 Saved: given to {} again at its next compaction.
@@ -5226,6 +5271,8 @@ Secondary click (three: middle)
 Section
 Section:
 Section: {}
+Sections
+Sections and tags
 Secure Note
 Security
 Security Keys
@@ -6288,6 +6335,8 @@ This computer is “{}” to AirPlay receivers.
 This computer is “{}”.
 This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
 This computer’s Token Manager
 This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
 This computer’s account: the name is their own word
@@ -6318,6 +6367,7 @@ This harness takes the new model at the next start.
 This holds words written right to left, which aren’t drawn here in the order they’d be copied: it isn’t offered to copy.
 This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
 This host isn’t connected.
 This host isn’t reached over SSH.
 This host isn’t reached over SSH: its account can’t be asked how it stands, or changed, from here.
@@ -6336,6 +6386,8 @@ This host’s Olo Agent Armada is older: only files are shown. To update it, cho
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 This host’s Olo Agent Armada is older: update it to see its files.
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
 This host’s daemon is older than Run Again: update Olo there.
 This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
@@ -6424,6 +6476,10 @@ Title:
 To
 To Do
 To allow it, you can also {}.
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
 To do
 To the next display
 To the previous display
@@ -7801,6 +7857,7 @@ your own picture
 {1} columns don’t fit: {0}
 {n} Background Processes Lowered
 {n} Events Found
+{n} Items Are Incomplete
 {n} Items Selected
 {n} Jobs Selected
 {n} More in Calendar…
@@ -8501,6 +8558,8 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {}{} · {} so far
 {}{}, plugged in: {}.
 {}–{}% performance range
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
 {}’s Screens Can’t Be Reached
 {}’s Token Manager is from an older Olo. Update it to see and manage it here.
 {}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
@@ -9196,6 +9255,7 @@ Added websites:
 Added tags:
 Notes appended from:
 Attachments carried over:
+Attachments, sections and tags
 Kept differing “{}” from “{}” under {}
 Deleting other items with attached files can’t be undone.
 {n} identical fields kept once.

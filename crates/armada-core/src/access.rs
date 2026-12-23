@@ -734,6 +734,7 @@ impl ArmadaEngine {
             | Request::VaultRemove { tree_id, .. }
             | Request::VaultGrant { tree_id, .. }
             | Request::VaultRevoke { tree_id, .. } => own(tree_id),
+            Request::VaultOutline { tree_id, .. } | Request::VaultReadFile { tree_id, .. } => own(tree_id),
             Request::VaultRead { tree_id, screen_id, .. } => {
                 own(tree_id)?;
                 // (A screen's program asks through its agent's socket: as that agent.)
@@ -767,6 +768,11 @@ impl ArmadaEngine {
             | Request::VaultAnswer { .. }
             | Request::VaultActivate
             | Request::VaultImportPrivate(_)
+            // (Only people import from a password store, and only they send an attachment's
+            // parts, which the daemon holds in memory until the import.)
+            | Request::VaultImportWhole { .. }
+            | Request::VaultFilePart { .. }
+            | Request::VaultUploadsDrop { .. }
             | Request::VaultRemoveMany { .. }
             | Request::TempClean { .. }
             | Request::MessageHistory { .. }

@@ -19,6 +19,8 @@ olo-armada-proto.workspace = true
 olo-screen-fill-wire.workspace = true
 olo-armada-pty.workspace = true
 olo-armada-core.workspace = true
+# (`oa vault get --out` puts a file under its name only where nothing has it.)
+olo-files.workspace = true
 olo-armada-elevation-wire = { path = "../../crates/armada-elevation-wire" }
 olo-pqc = { workspace = true, features = ["tls", "quic"] }
 olo-sync.workspace = true
@@ -38,6 +40,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-st
 toml = "1.1"
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
+# (`oa vault get --file` and `oa vault import` hold an attachment's bytes, wiped when let go of.)
+zeroize = "1"
 
 [dev-dependencies]
 unicode-width = "0.2"

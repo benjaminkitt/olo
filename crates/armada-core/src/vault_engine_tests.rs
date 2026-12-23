@@ -5,7 +5,7 @@ mod vault_service_tests {
     use olo_armada_proto::{VaultPrivateImport, VaultShare, VaultStorage};
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
     const HANG_GUARD: Duration = Duration::from_secs(30);
 
@@ -52,6 +52,10 @@ mod vault_service_tests {
         assert_eq!(refused(login(Some("op://Private/Login")).request(true)), "vault_forbidden");
         assert_eq!(refused(Request::VaultImportPrivate(login(None))), "forbidden");
         assert_eq!(refused(Request::VaultPut { item: login(None), options: Default::default() }), "forbidden");
+        // (An attachment's parts are held in the daemon's memory: a person's to send.)
+        let part = Request::VaultFilePart { upload: "u".into(), index: 0, last: true, data: olo_armada_proto::VaultFileData::encode(b"x") };
+        assert_eq!(refused(part), "forbidden");
+        assert_eq!(refused(Request::VaultImportWhole { item: login(None), shared: true, options: None, files: Vec::new() }), "forbidden");
         assert_eq!(refused(Request::VaultRemoveMany { tree_id: "website".into(), item_ids: vec!["a".into()] }), "forbidden");
         let reserve = Request::VaultReserve { tree_id: "website".into(), item_id: "a".into(), role: olo_armada_proto::VaultReleaseRole::Crx };
         assert_eq!(refused(reserve), "forbidden");
@@ -59,6 +63,117 @@ mod vault_service_tests {
         for how in [VaultShare::Off, VaultShare::Until(i64::MAX)] {
             assert_eq!(refused(login(None).with_share(how)), "vault_forbidden");
         }
+    }
+
+    /// An app from before this one sends a secret `username` field's value as the item's
+    /// username too: the Vault keeps and lists none, set up or not, and an item kept so
+    /// before is listed without it. (Fault: it was in plain text in every list of the
+    /// Vault, which the project's agents read, and in the daemon's database.)
+    #[test]
+    fn a_secret_username_is_in_no_list_of_the_vault() {
+        let (eng, _dir) = two_projects();
+        let person = CallerContext::operator();
+        let secret = || VaultPrivateImport { username: Some("tok-1".into()), fields: vec![vault_field("username", "tok-1")], ..login(None) };
+        let listed = |reply: RpcReply| serde_json::to_string(&reply).unwrap();
+        let list = || ask(&eng, &person, Request::VaultList { tree_id: "website".into(), agent_handle: None, from_shell: false });
+        for set_up in [false, true] {
+            let _service = set_up.then(|| Service::start(&eng, false));
+            let added = ask(&eng, &person, secret().request(true));
+            assert!(added.ok, "{:?}", added.error);
+            assert!(!listed(added).contains("tok-1") && !listed(list()).contains("tok-1"), "set up: {set_up}: the secret is listed");
+            if !set_up {
+                // (Kept so by the daemon before this one.)
+                let db = rusqlite::Connection::open(eng.state_dir.join("armada.db")).unwrap();
+                assert_eq!(db.execute("UPDATE vault_items SET username = 'tok-1'", []).unwrap(), 1);
+                assert!(!listed(list()).contains("tok-1"), "one kept before is listed with it");
+                let item_id = eng.build_vault_snapshot("website", false).unwrap().items[0].item_id.clone();
+                let outline = ask(&eng, &person, Request::VaultOutline { tree_id: "website".into(), item_id: item_id.clone() });
+                assert!(outline.ok && !listed(outline).contains("tok-1"), "its outline has it");
+                assert!(ask(&eng, &person, Request::VaultRemoveMany { tree_id: "website".into(), item_ids: vec![item_id] }).ok);
+            }
+        }
+    }
+
+    /// Items imported one by one into a Vault not set up are each opened once to see whether
+    /// their username is a secret, however often the Vault is listed after; one that changes
+    /// is looked at again, and one that can't be opened stays without. (Fault: every item
+    /// was opened for every list of the Vault, so the thousandth import opened a thousand.)
+    #[test]
+    fn a_legacy_vaults_items_are_opened_once_for_their_usernames() {
+        let (eng, _dir) = two_projects();
+        let person = CallerContext::operator();
+        let opened = || {
+            let backend = eng.vault.backend.read().unwrap();
+            let Backend::Legacy(crypto) = &*backend else { panic!("the Vault is set up") };
+            crypto.opened.load(Ordering::Relaxed)
+        };
+        let names = || eng.build_vault_snapshot("website", false).unwrap().items.into_iter().map(|i| i.username).collect::<Vec<_>>();
+        let plain = || VaultPrivateImport { username: Some("sam".into()), ..login(None) };
+        for _ in 0..12 {
+            assert!(ask(&eng, &person, plain().request(true)).ok);
+        }
+        assert_eq!(names(), vec![Some("sam".to_owned()); 12]);
+        assert_eq!(opened(), 12, "12 items, imported one by one");
+
+        // (One changed, and to what can't be opened.)
+        let db = rusqlite::Connection::open(eng.state_dir.join("armada.db")).unwrap();
+        db.execute_batch("UPDATE vault_items SET enc_fields = x'00', updated_at = updated_at + 1 WHERE item_id = (SELECT min(item_id) FROM vault_items)").unwrap();
+        for _ in 0..3 {
+            assert_eq!(names().iter().filter(|name| name.is_none()).count(), 1, "one item that can't be opened");
+        }
+        assert_eq!(opened(), 13, "the one that changed, once");
+    }
+
+    /// Lists of a Vault not set up that are asked for while its items change and more are
+    /// imported open an item once between them for each time it changed. (Fault: a list read
+    /// before a change, and ended after a later list, put what it knew in place of what that
+    /// one had found, so the next opened the items again.)
+    #[test]
+    fn lists_asked_for_at_once_open_no_item_twice() {
+        const ROUNDS: usize = 24;
+        /// Has the lists end once the changes have, or have failed: only then are they waited for.
+        struct Ends<'a>(&'a AtomicBool);
+        impl Drop for Ends<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let (eng, _dir) = two_projects();
+        let person = CallerContext::operator();
+        let import = || assert!(ask(&eng, &person, VaultPrivateImport { username: Some("sam".into()), ..login(None) }.request(true)).ok, "an item wasn't imported");
+        let db = rusqlite::Connection::open(eng.state_dir.join("armada.db")).unwrap();
+        db.busy_timeout(HANG_GUARD).unwrap();
+        (0..ROUNDS).for_each(|_| import());
+        // Each item as it was imported, and as it was after each change.
+        let mut kept = ROUNDS;
+        let (done, lists) = (AtomicBool::new(false), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            let _ends = Ends(&done);
+            let list = || {
+                while !done.load(Ordering::SeqCst) {
+                    eng.build_vault_snapshot("website", false).expect("a list");
+                    lists.fetch_add(1, Ordering::SeqCst);
+                }
+            };
+            let readers: Vec<_> = (0..8).map(|_| scope.spawn(list)).collect();
+            for round in 0..ROUNDS {
+                let changed = db.execute("UPDATE vault_items SET updated_at = updated_at + 1", []).expect("the items change");
+                assert_eq!(changed, ROUNDS + round, "items changed");
+                import();
+                kept += changed + 1;
+                // (More lists than there are readers end from here on: one of them began after
+                // the change. Lists that ended while it was being made say nothing of it.)
+                let before = lists.load(Ordering::SeqCst);
+                until("lists that begin after the change", HANG_GUARD.as_secs(), &|| lists.load(Ordering::SeqCst) > before + readers.len() || readers.iter().any(|reader| reader.is_finished()));
+                assert!(!readers.iter().any(|reader| reader.is_finished()), "a list failed");
+            }
+        });
+        let names = eng.build_vault_snapshot("website", false).unwrap().items.into_iter().filter(|i| i.username.as_deref() == Some("sam")).count();
+        let backend = eng.vault.backend.read().unwrap();
+        let Backend::Legacy(crypto) = &*backend else { panic!("the Vault is set up") };
+        let opened = crypto.opened.load(Ordering::Relaxed);
+        assert_eq!(names, 2 * ROUNDS, "items listed by name");
+        assert!(opened <= kept, "{opened} opened, of {kept} there were to look at");
     }
 
     #[test]
@@ -632,5 +747,187 @@ mod vault_service_tests {
                 break;
             }
         }
+    }
+
+    /// An item imported whole, as `oa vault import` and the app send it: every field (an
+    /// empty one too) in its section, each website, and attachments in parts, one larger
+    /// than a part. (Faults: empty fields, sections, all but the first website and every
+    /// attachment were dropped; an attachment's last bytes, a NUL and newlines, lost; a
+    /// read of the outline counted as a read of the secrets; a host that can't keep an
+    /// attachment keeping the item without it.)
+    #[test]
+    fn an_item_imported_whole_keeps_sections_websites_and_attachments_byte_for_byte() {
+        use olo_armada_proto::op_cli::{ImportedOpItem, OpFile, whole_import};
+        use olo_armada_proto::{VAULT_FILE_PART, VaultFieldPayload, VaultFileData, VaultFileRef};
+        let (eng, _dir) = two_projects();
+        let person = CallerContext::operator();
+        let qa = agent_caller(&eng, "website", "qa");
+        let mut big = vec![7u8; VAULT_FILE_PART];
+        big.extend_from_slice(b"\0\n\n");
+        let contents = [zeroize::Zeroizing::new(big.clone()), zeroize::Zeroizing::new(Vec::new())];
+        let file = |name: &str, size: usize, section: Option<&str>| OpFile { name: name.into(), size: Some(size as u64), section: section.map(str::to_owned), reference: String::new() };
+        let field = |key: &str, value: &str, secret, section: Option<&str>, kind: &str| VaultFieldPayload {
+            key: key.into(),
+            label: key.replace('_', " "),
+            value: value.into(),
+            secret,
+            section: section.map(str::to_owned),
+            kind: Some(kind.into()),
+        };
+        let item = || ImportedOpItem {
+            tags: Vec::new(),
+            title: "Stripe".into(),
+            category: "LOGIN".into(),
+            url: Some("https://b.example".into()),
+            username: Some("qa@example.com".into()),
+            source_op_ref: "op://Work/Stripe".into(),
+            fields: vec![
+                field("username", "qa@example.com", false, None, "string"),
+                field("password", "fixture", true, None, "concealed"),
+                field("recovery_code", "", true, Some("Production"), "concealed"),
+                field("website", "https://a.example", false, None, "website"),
+                field("website_2", "https://b.example", false, None, "website"),
+            ],
+            files: vec![file("cert.der", contents[0].len(), Some("Certificates")), file("empty.txt", 0, None)],
+        };
+        let import = |caller: &CallerContext, item: ImportedOpItem, contents: &[zeroize::Zeroizing<Vec<u8>>]| {
+            let mut last = None;
+            for request in whole_import("website", item, contents, true, None) {
+                last = Some(ask(&eng, caller, request));
+                if !last.as_ref().unwrap().ok {
+                    break;
+                }
+            }
+            last.unwrap()
+        };
+        let listed = || eng.build_vault_snapshot("website", false).unwrap().items.len();
+        let keeps = || {
+            let snapshot = eng.build_vault_snapshot("website", false).unwrap();
+            (snapshot.keeps_sections, snapshot.keeps_whole_items)
+        };
+        assert_eq!(keeps(), (true, false), "a legacy Vault says it keeps sections, and no attachment");
+
+        // The legacy Vault keeps sections but no attachment: the item is refused whole.
+        let refused = import(&person, item(), &contents);
+        assert_eq!(refused.error_code.as_deref(), Some("vault_setup_required"), "{:?}", refused.error);
+        assert_eq!(listed(), 0);
+
+        let _service = Service::start(&eng, false);
+        assert_eq!(keeps(), (true, true), "a current Vault service says it keeps items whole");
+        let Some(ResponseData::VaultItem(added)) = import(&person, item(), &contents).data else { panic!("whole import failed") };
+        let ask_outline = Request::VaultOutline { tree_id: "website".into(), item_id: added.item_id.clone() };
+        let Some(ResponseData::VaultOutline(outline)) = ask(&eng, &qa, ask_outline.clone()).data else { panic!("outline failed") };
+        let fields: Vec<_> = outline.fields.iter().map(|f| (f.key.as_str(), f.empty, f.section.as_deref(), f.kind.as_deref(), f.value.as_deref())).collect();
+        assert_eq!(
+            fields,
+            [
+                ("username", false, None, Some("string"), Some("qa@example.com")),
+                ("password", false, None, Some("concealed"), None),
+                ("recovery_code", true, Some("Production"), Some("concealed"), None),
+                ("website", false, None, Some("website"), Some("https://a.example")),
+                ("website_2", false, None, Some("website"), Some("https://b.example")),
+            ]
+        );
+        let files: Vec<_> = outline.files.iter().map(|f| (f.name.as_str(), f.size, f.section.as_deref())).collect();
+        assert_eq!(files, [("cert.der", big.len() as u64, Some("Certificates")), ("empty.txt", 0, None)]);
+
+        // An agent reads an attachment in parts, by its name, then by its id.
+        let read_of = |item: &str, file: VaultFileRef, offset| ask(&eng, &qa, Request::VaultReadFile { tree_id: "website".into(), item_id: item.into(), file, offset });
+        let read = |name: &str, offset| read_of(&added.item_id, VaultFileRef::Named(name.into()), offset);
+        let mut got = Vec::new();
+        let mut name = "cert.der".to_owned();
+        while got.len() < big.len() {
+            let Some(ResponseData::VaultFile(part)) = read(&name, got.len() as u64).data else { panic!("read failed at {}", got.len()) };
+            got.extend_from_slice(&part.data.decode().unwrap());
+            name = part.file.id;
+        }
+        assert_eq!(got, big);
+        assert!(matches!(read("empty.txt", 0).data, Some(ResponseData::VaultFile(part)) if part.data.decode().unwrap().is_empty()));
+        assert_eq!(read("missing.txt", 0).error_code.as_deref(), Some("vault_file_missing"));
+        let audit = rusqlite::Connection::open(eng.state_dir.join("service/vault.db")).unwrap();
+        let operations: Vec<String> = audit.prepare("SELECT operation FROM audit ORDER BY seq").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(operations, ["read_file", "read_file"], "the outline read a secret, or each part was logged");
+
+        // Asked for by its ID, an attachment is that one or none: not another item's, whose ID
+        // one here has for its name. (Fault: the app's Save…, which asks by ID, saved the one
+        // of that name.)
+        let other = outline.files[0].id.clone();
+        let named = ImportedOpItem { files: vec![file(&other, 0, None)], ..item() };
+        let Some(ResponseData::VaultItem(second)) = import(&person, named, &contents[1..]).data else { panic!("whole import failed") };
+        assert_eq!(read_of(&second.item_id, VaultFileRef::Id(other.clone()), 0).error_code.as_deref(), Some("vault_file_missing"));
+        assert!(read_of(&second.item_id, VaultFileRef::Named(other), 0).ok, "nor by its name");
+        assert!(ask(&eng, &person, Request::VaultRemove { tree_id: "website".into(), item_id: second.item_id }).ok);
+
+        // Unshared, the agent can neither outline it nor read an attachment.
+        assert!(ask(&eng, &person, Request::VaultShare { tree_id: "website".into(), item_ids: vec![added.item_id.clone()], share: VaultShare::Off }).ok);
+        assert_eq!(ask(&eng, &qa, ask_outline).error_code.as_deref(), Some("vault_unshared"));
+        assert_eq!(read("cert.der", 0).error_code.as_deref(), Some("vault_unshared"));
+
+        // Parts out of order, an attachment over 8 MB, and an import that names an upload
+        // that never all came are refused; nothing is added.
+        let part = |upload: &str, index, last, len| ask(&eng, &person, Request::VaultFilePart { upload: upload.into(), index, last, data: VaultFileData::encode(&vec![1; len]) });
+        assert_eq!(part("late", 1, true, 1).error_code.as_deref(), Some("invalid_request"));
+        for index in 0..4 {
+            assert!(part("huge", index, false, VAULT_FILE_PART).ok);
+        }
+        assert_eq!(part("huge", 4, true, 1).error_code.as_deref(), Some("vault_file_too_large"));
+        assert!(part("open", 0, false, 1).ok);
+        let unfinished =
+            Request::VaultImportWhole { item: login(None), shared: true, options: None, files: vec![olo_armada_proto::VaultFileUpload { upload: "open".into(), name: "a.txt".into(), section: None }] };
+        assert_eq!(ask(&eng, &person, unfinished).error_code.as_deref(), Some("vault_upload_missing"));
+        assert_eq!(listed(), 1);
+
+        // A service from the previous build would drop the attachments: refused till it's updated.
+        eng.vault.service_update.store(true, Ordering::Release);
+        assert_eq!(import(&person, item(), &contents).error_code.as_deref(), Some("vault_update_required"));
+        assert_eq!(listed(), 1);
+    }
+
+    fn upload(eng: &Arc<ArmadaEngine>, upload: &str, index: u32, last: bool, len: usize) -> Option<String> {
+        let data = olo_armada_proto::VaultFileData::encode(&vec![1; len]);
+        ask(eng, &CallerContext::operator(), Request::VaultFilePart { upload: upload.into(), index, last, data }).error_code
+    }
+
+    /// An import refused while the Vault service waits for its update lets go of the
+    /// attachments sent for it, one that sets tags too, and none is taken in till then.
+    /// (Fault: an import with tags left them held, up to 64 MB for five minutes, and the
+    /// next import was told the Vault was busy.)
+    #[test]
+    fn an_import_refused_during_an_update_keeps_none_of_its_attachments() {
+        let (eng, _dir) = two_projects();
+        let person = CallerContext::operator();
+        let _service = Service::start(&eng, false);
+        let import = |options: Option<olo_armada_proto::VaultOptions>| {
+            let files = vec![olo_armada_proto::VaultFileUpload { upload: "u".into(), name: "a.txt".into(), section: None }];
+            ask(&eng, &person, Request::VaultImportWhole { item: login(None), shared: false, options, files }).error_code
+        };
+        assert_eq!(upload(&eng, "u", 0, true, 1), None);
+        eng.vault.service_update.store(true, Ordering::Release);
+        let tagged = olo_armada_proto::VaultOptions { tags: Some(vec!["work".into()]), ..Default::default() };
+        assert_eq!(import(Some(tagged)).as_deref(), Some("vault_update_required"));
+        assert_eq!(upload(&eng, "v", 0, true, 1).as_deref(), Some("vault_update_required"), "an attachment was taken in for an import that would be refused");
+        eng.vault.service_update.store(false, Ordering::Release);
+        assert_eq!(import(None).as_deref(), Some("vault_upload_missing"), "the refused import's attachment is still held");
+    }
+
+    /// An import its sender ends gives back the room its attachments took. (Fault: stopped
+    /// or failed part way, its attachments stayed held for five minutes, and the next import
+    /// was told the Vault was busy.)
+    #[test]
+    fn attachments_let_go_of_by_their_sender_give_their_room_back() {
+        use olo_armada_proto::VAULT_FILE_PART;
+        let (eng, _dir) = two_projects();
+        let _service = Service::start(&eng, false);
+        let ids: Vec<String> = (0..8).map(|n| format!("u{n}")).collect();
+        for id in &ids {
+            for index in 0..4 {
+                assert_eq!(upload(&eng, id, index, index == 3, VAULT_FILE_PART), None);
+            }
+        }
+        assert_eq!(upload(&eng, "next", 0, true, 1).as_deref(), Some("vault_busy"));
+        assert!(ask(&eng, &person("sam"), Request::VaultUploadsDrop { uploads: ids.clone() }).ok);
+        assert_eq!(upload(&eng, "next", 0, true, 1).as_deref(), Some("vault_busy"), "one person's attachments were let go of by another");
+        assert!(ask(&eng, &CallerContext::operator(), Request::VaultUploadsDrop { uploads: ids }).ok);
+        assert_eq!(upload(&eng, "next", 0, true, 1), None);
     }
 }

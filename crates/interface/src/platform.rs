@@ -850,6 +850,16 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>>;
     fn rasterize_glyph(&self, params: &RenderGlyphParams, raster_bounds: Bounds<DevicePixels>) -> Result<(Size<DevicePixels>, Vec<u8>)>;
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
+    /// Olo: [`layout_line`](Self::layout_line) for a secret's text, with
+    /// no word of it kept for the next line that has it.
+    fn layout_secret_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        self.layout_line(text, font_size, runs)
+    }
+    /// Olo: whether a word kept holds `text`.
+    #[cfg(any(test, feature = "test-support"))]
+    fn keeps_text(&self, _text: &str) -> bool {
+        false
+    }
 }
 
 pub(crate) struct NoopTextSystem;

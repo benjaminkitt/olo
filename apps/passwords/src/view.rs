@@ -2149,7 +2149,7 @@ impl View for Detail {
             }
         }
         if !item.websites.is_empty() && !ask.narrows() {
-            col = col.child(section_heading("Websites".into(), None, &searched));
+            col = col.child(section_heading(olo_kit::words::tr("Websites").into(), None, &searched));
             for w in &item.websites {
                 let f = ItemField::new("", &w.label, ItemFieldType::Url, &w.url);
                 col = col.child(self.field_row(cx, &id, &f, format!("url:{}", w.url), true, mark.clone(), &searched));
@@ -2171,13 +2171,13 @@ impl View for Detail {
         if !item.notes.is_empty() && !ask.narrows() {
             let ink = c(p.document_text);
             col = col
-                .child(section_heading("Notes".into(), None, &searched))
+                .child(section_heading(olo_kit::words::tr("Notes").into(), None, &searched))
                 .child(div().px(px(m::WINDOW_INSET)).pt(px(m::TIGHT)).pb(px(m::SPACING)).child(StringView::new(item.notes.clone()).wrap(true).color(ink)));
         }
         if !item.tags.is_empty() && !ask.narrows() {
             let tags: SharedString = item.tags.join(", ").into();
             let key = style::key(&tags);
-            col = col.child(section_heading("Tags".into(), None, &searched)).child(
+            col = col.child(section_heading(olo_kit::words::tr("Tags").into(), None, &searched)).child(
                 canvas(move |g, b| {
                     let p = theme::palette();
                     let r = style::label_fit(

@@ -703,8 +703,10 @@ fn passphrase_rows(e: &Editor, form: &EditForm, f: &EditField, label_w: f32, min
 /// the same key.
 pub fn view(e: &Editor, form: &EditForm, vaults: &[VaultOverview], width: f32, same_key: &std::collections::HashMap<String, String>, cx: &mut Cx<Detail>) -> Element {
     let p = theme::palette();
-    let divider = 84.0;
-    let label_w = divider + 40.0;
+    // (As wide as the longest label is in the language chosen: “Schlagwörter:” pushed its own
+    // field out of line with the title's.)
+    let divider = olo_kit::widgets::divider_for(&["Title:", "Vault:", "Tags:"]).max(84.0);
+    let label_w = 124.0;
     let minus = m::CONTROL_HEIGHT + 8.0;
     let mut col = div().flex().flex_col().gap(px(m::SPACING)).child(TextControl::new(cx, &form.title).label("Title:").divider(divider));
     if vaults.len() > 1 {

@@ -445,6 +445,12 @@ A Vault is a project’s. Launch a lead agent to make this host’s first projec
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 금고는 프로젝트에 속합니다. 리드 에이전트를 시작해 이 호스트의 첫 프로젝트를 만드세요.
 
+A Vault item can have up to 100 attachments.
+금고 항목 하나에는 첨부 항목을 100개까지 넣을 수 있습니다.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+금고 항목 하나의 첨부 항목은 모두 합쳐 64 MB까지입니다.
+
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 서버나 wg-quick에서 받은 WireGuard 파일은 키와 함께 저장합니다. 연결 중에는 그 파일에 지정된 DNS 서버만 사용합니다.
 
@@ -1591,6 +1597,12 @@ An app
 An application is keeping the display awake.
 앱이 화면이 꺼지지 않게 유지하고 있습니다.
 
+An attachment can hold up to 8 MB.
+첨부 항목 하나는 8 MB까지입니다.
+
+An attachment needs a name of one line, up to 255 characters.
+첨부 항목에는 255자 이내의 한 줄짜리 이름이 필요합니다.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 호스트의 기록에 따르면 이전 설정이 여기서 olo-agent-armada에 암호 없는 sudo를 주었습니다. 그것이 있는 동안에는 샌드박스가 없으니 이 호스트의 모든 에이전트가 root가 될 수 있습니다.
 
@@ -2295,6 +2307,12 @@ Attaching terminal stream…
 
 Attachments
 첨부 항목
+
+Attachments and sections
+첨부 항목과 섹션
+
+Attachments and tags
+첨부 항목과 태그
 
 Attach…
 첨부…
@@ -3445,6 +3463,9 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 미리보려면 항목을 하나만 선택하세요.
 
+Choose one item alone to see its fields.
+필드를 보려면 항목을 하나만 선택하세요.
+
 Choose the accounts of this computer’s Token Manager to sync.
 동기화할 이 컴퓨터 Token Manager의 계정을 선택하세요.
 
@@ -4177,8 +4198,17 @@ Copied
 Copied a reference to {}.
 {} 참조를 복사했습니다.
 
+Copied a reference to “{}” of “{}”.
+“{1}”의 “{0}” 참조를 복사했습니다.
+
+Copied a reference to “{}”.
+“{}” 참조를 복사했습니다.
+
 Copied from {0}’s terminal: {1} characters
 other: {0}의 터미널에서 복사함: {1}자
+
+Copied references to {n} items.
+other: 항목 {n}개의 참조를 복사했습니다.
 
 Copied the reference to “{}”’s {}.
 ‘{}’의 {} 필드 참조를 복사했습니다.
@@ -4188,6 +4218,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} 복사 완료. {}초 후 클립보드에서 지웁니다.
+
+Copied “{}”.
+“{}” 복사 완료.
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+“{}” 복사 완료. {}초 뒤 클립보드에서 지워집니다.
 
 Copied!
 복사했습니다!
@@ -4525,8 +4561,14 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 키를 읽을 수 없습니다: {}
 
+Couldn’t read this item’s fields
+이 항목의 필드를 읽을 수 없습니다
+
 Couldn’t read your password store: {}
 암호 저장소를 읽을 수 없습니다: {}
+
+Couldn’t read “{}”: {}.
+“{}”을(를) 읽을 수 없습니다: {}.
 
 Couldn’t remove
 제거할 수 없음
@@ -4554,6 +4596,12 @@ Couldn’t save the settings: {}
 
 Couldn’t save your passwords: {}
 암호를 저장할 수 없습니다: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+{1}의 금고에서 {0}을(를) 저장할 수 없습니다: {2}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+이 컴퓨터의 금고에서 {}을(를) 저장할 수 없습니다: {}.
 
 Couldn’t save {}: {}.
 {}을(를) 저장할 수 없습니다: {}.
@@ -6580,6 +6628,9 @@ Fine-tuned on your newest commands a minute after you type them
 Finger
 손가락
 
+Fingerprint
+지문
+
 Fingerprint:
 지문:
 
@@ -7492,6 +7543,9 @@ Hide Chat List
 Hide Deskbar
 Deskbar 가리기
 
+Hide Details
+세부 사항 숨기기
+
 Hide List
 목록 가리기
 
@@ -7678,6 +7732,12 @@ TLS를 통한 IMAP은 포트 993을 씁니다.
 INI
 INI
 
+Imported From
+가져온 곳
+
+Imported “{}” into the Vault without its {}.
+“{}”을(를) {} 없이 금고로 가져왔습니다.
+
 Its menu needs you: slow response
 메뉴가 기다리고 있습니다: 응답 지연
 
@@ -7689,6 +7749,9 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n}줄 보관
+
+Key Type
+키 유형
 
 Leftovers
 남은 파일
@@ -8491,6 +8554,18 @@ No app can use it
 No built-in camera
 내장 카메라 없음
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+표시하지 않습니다. 공유하면 에이전트가 이 키로 SSH에 로그인할 수 있습니다.
+
+Not shown. Agents sign in through SSH with it.
+표시하지 않습니다. 에이전트가 이 키로 SSH에 로그인합니다.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+표시하지 않습니다. 키 용도가 ‘사용 안 함’인 동안에는 사용되지 않습니다.
+
+Not shown. Only release signing uses it.
+표시하지 않습니다. 릴리스 서명에만 사용됩니다.
+
 Olo Doctor sets up this key
 Olo Doctor에서 이 키를 설정합니다
 
@@ -8539,6 +8614,15 @@ Open Videos Folder
 Photo
 사진
 
+Private Key
+개인 키
+
+Public Key
+공개 키
+
+Reading fields…
+필드 읽는 중…
+
 Recording {}
 녹화 중 {}
 
@@ -8566,6 +8650,9 @@ Reply withheld
 Reply withheld by the provider
 제공자가 응답을 보류함
 
+Reveal
+표시
+
 Rotate automatically in tablet mode
 태블릿 모드에서 자동으로 회전
 
@@ -8580,6 +8667,9 @@ other: 이 컴퓨터의 스크롤 기록이 이제 {n}줄입니다.
 
 Scrollback on {} is now {n} lines.
 other: {}의 스크롤 기록이 이제 {n}줄입니다.
+
+Select an item above to see its fields here.
+위에서 항목을 선택하면 그 필드를 여기에서 봅니다.
 
 Setting up the Vault service…
 금고 서비스 설정 중…
@@ -8662,6 +8752,15 @@ Timer
 Timer:
 타이머:
 
+Update Olo on this computer to see this item’s other fields here.
+이 항목의 다른 필드를 여기에서 보려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Update Olo on {} to see this item’s other fields here.
+이 항목의 다른 필드를 여기에서 보려면 {}의 Olo를 업데이트하세요.
+
+Vault Details
+금고 세부 사항
+
 Video
 비디오
 
@@ -8671,8 +8770,23 @@ other: 중단된 다운로드 {n}개가 남긴 파일을 삭제합니다.
 Clean pacman’s package cache?
 pacman의 패키지 캐시를 정리할까요?
 
+Websites
+웹사이트
+
 Your account can’t read {}.
 사용자 계정에서 {}을(를) 읽을 수 없습니다.
+
+attachments
+첨부 항목
+
+attachments and sections
+첨부 항목과 섹션
+
+attachments and tags
+첨부 항목과 태그
+
+attachments, sections and tags
+첨부 항목, 섹션, 태그
 
 can't reach the sound server
 사운드 서버에 연결할 수 없습니다
@@ -8680,14 +8794,26 @@ can't reach the sound server
 can't record
 녹음할 수 없습니다
 
+couldn’t read its attachment “{}”: {}
+첨부 항목 “{}”을(를) 읽을 수 없습니다: {}
+
 no windows open
 열린 창 없음
+
+sections
+섹션
+
+sections and tags
+섹션과 태그
 
 the camera gave no picture before the video ended
 비디오가 끝나기 전에 카메라가 화면을 보내지 않았습니다
 
 the camera stopped before it gave the picture
 카메라가 화면을 보내기 전에 멈췄습니다
+
+the host answered something else
+호스트가 다른 응답을 보냈습니다
 
 the microphone the person agreed to couldn't be opened
 승인한 마이크를 열지 못했습니다
@@ -9516,6 +9642,9 @@ Left empty, the tab shows what runs in it again: its program’s or coding agent
 
 Left Half
 왼쪽 절반
+
+Left Out
+제외됨
 
 Left Third
 왼쪽 ⅓
@@ -15469,6 +15598,12 @@ Saved the vault “{}”.
 Saved to /etc/hosts.
 /etc/hosts에 저장했습니다.
 
+Saved {} from the Vault on {}.
+{1}의 금고에서 {0}을(를) 저장했습니다.
+
+Saved {} from this computer’s Vault.
+이 컴퓨터의 금고에서 {}을(를) 저장했습니다.
+
 Saved “{}”.
 ‘{}’을(를) 저장했습니다.
 
@@ -15684,6 +15819,12 @@ Section:
 
 Section: {}
 섹션: {}
+
+Sections
+섹션
+
+Sections and tags
+섹션과 태그
 
 Secure Note
 보안 메모
@@ -18871,6 +19012,12 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 이 컴퓨터의 센서는 앞에 사람이 있는지 감지합니다.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+이 컴퓨터의 Olo는 이전 버전이라 각 항목의 필드와 태그만 보관합니다. 첨부 항목과 섹션도 가져오려면 가져오기 전에 이 컴퓨터의 Olo를 업데이트하세요.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+이 컴퓨터의 Olo는 이전 버전이라 각 항목의 필드만 보관합니다. 첨부 항목, 섹션, 태그도 가져오려면 가져오기 전에 이 컴퓨터의 Olo를 업데이트하세요.
+
 This computer’s Token Manager
 이 컴퓨터의 Token Manager
 
@@ -18961,6 +19108,9 @@ This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
 표시되지 않는 {}이(가) 들어 있습니다: 복사할 수 없습니다.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+이제 이 호스트가 모든 내용을 보관할 수 있습니다. 나머지도 가져오려면 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
 This host isn’t connected.
 이 호스트는 연결되어 있지 않습니다.
 
@@ -19014,6 +19164,12 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 이 호스트의 Olo Agent Armada는 이전 버전입니다. {}(으)로 업데이트하면 여기에서 스킬을 설치할 수 있습니다.
+
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+이 호스트의 금고는 아직 첨부 항목과 태그를 보관할 수 없습니다. 함께 가져오려면 가져오기 전에 ‘설정…’으로 금고를 설정하세요.
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+이 호스트의 금고 서비스는 이전 버전이라 각 항목의 필드만 보관합니다. 첨부 항목, 섹션, 태그도 가져오려면 가져오기 전에 ‘업데이트…’로 업데이트하세요.
 
 This host’s daemon is older than Run Again: update Olo there.
 이 호스트의 데몬은 '다시 실행'보다 오래된 버전입니다. 그 호스트에서 Olo를 업데이트하세요.
@@ -19278,6 +19434,18 @@ To Do
 
 To allow it, you can also {}.
 {} 방법으로도 허용할 수 있습니다.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 ‘설정…’으로 이 호스트의 금고를 설정하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 이 컴퓨터의 Olo를 업데이트하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 {}의 Olo를 업데이트하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 ‘업데이트…’로 금고 서비스를 업데이트하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
 
 To do
 할 일
@@ -23410,6 +23578,9 @@ other: 백그라운드 프로세스 {n}개 우선순위 낮춤
 {n} Events Found
 other: 일정 {n}개 찾음
 
+{n} Items Are Incomplete
+other: 항목 {n}개가 불완전합니다
+
 {n} Items Selected
 other: 항목 {n}개 선택됨
 
@@ -25510,6 +25681,12 @@ RAM의 {}%
 {}–{}% performance range
 성능 범위 {}~{}%
 
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{0}의 Olo는 이전 버전이라 각 항목의 필드와 태그만 보관합니다. 첨부 항목과 섹션도 가져오려면 가져오기 전에 {1}의 Olo를 업데이트하세요.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+{0}의 Olo는 이전 버전이라 각 항목의 필드만 보관합니다. 첨부 항목, 섹션, 태그도 가져오려면 가져오기 전에 {1}의 Olo를 업데이트하세요.
+
 {}’s Screens Can’t Be Reached
 {}의 화면에 연결할 수 없습니다
 
@@ -27594,6 +27771,9 @@ Notes appended from:
 
 Attachments carried over:
 유지한 첨부 파일:
+
+Attachments, sections and tags
+첨부 항목, 섹션, 태그
 
 Kept differing “{}” from “{}” under {}
 “{}” 필드의 값이 달라 “{}”의 값을 “{}”에 보관했습니다

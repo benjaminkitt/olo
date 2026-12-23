@@ -64,6 +64,7 @@ zeroize = "1"
 olo-net.workspace = true
 
 [dev-dependencies]
+olo-interface = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 
 [build-dependencies]

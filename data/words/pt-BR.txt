@@ -448,6 +448,12 @@ Um cofre é de um projeto. Inicie um agente líder para criar o primeiro projeto
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 Um Cofre é de um projeto: inicie um agente líder para criar o primeiro projeto deste host.
 
+A Vault item can have up to 100 attachments.
+Um item do cofre pode ter até 100 anexos.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+Os anexos de um item do cofre podem ocupar até 64 MB no total.
+
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 O arquivo do WireGuard (do servidor ou do wg-quick) fica salvo com suas chaves. Enquanto a conexão estiver ativa, só os servidores DNS dela serão consultados.
 
@@ -1598,6 +1604,12 @@ Um app
 An application is keeping the display awake.
 Um aplicativo está mantendo a tela ligada.
 
+An attachment can hold up to 8 MB.
+Um anexo pode ocupar até 8 MB.
+
+An attachment needs a name of one line, up to 255 characters.
+Um anexo precisa de um nome de uma só linha, com até 255 caracteres.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 Uma configuração anterior deu a olo-agent-armada sudo sem senha aqui, como diz seu registro no host: enquanto o tiver, qualquer agente neste host pode ser root, sem sandbox.
 
@@ -2304,6 +2316,12 @@ Conectando fluxo do terminal…
 
 Attachments
 Anexos
+
+Attachments and sections
+Anexos e seções
+
+Attachments and tags
+Anexos e etiquetas
 
 Attach…
 Anexar…
@@ -3464,6 +3482,9 @@ Escolha a aparência e o som em Notificações.
 Choose one item alone to preview it.
 Escolha apenas um item para ver a prévia.
 
+Choose one item alone to see its fields.
+Escolha apenas um item para ver os campos dele.
+
 Choose the accounts of this computer’s Token Manager to sync.
 Escolha as contas do Token Manager deste computador para sincronizar.
 
@@ -4203,9 +4224,19 @@ Copiado
 Copied a reference to {}.
 Referência a {} copiada.
 
+Copied a reference to “{}” of “{}”.
+Referência a “{}” de “{}” copiada.
+
+Copied a reference to “{}”.
+Referência a “{}” copiada.
+
 Copied from {0}’s terminal: {1} characters
 one: Copiado do terminal de {0}: {1} caractere
 other: Copiado do terminal de {0}: {1} caracteres
+
+Copied references to {n} items.
+one: Referência a {n} item copiada.
+other: Referências a {n} itens copiadas.
 
 Copied the reference to “{}”’s {}.
 Referência ao campo {1} de “{0}” copiada.
@@ -4215,6 +4246,12 @@ Cópia de {} concluída.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} copiado. Será apagado da área de transferência em {} segundos.
+
+Copied “{}”.
+Cópia de “{}” concluída.
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+Cópia de “{}” concluída. Sai da área de transferência em {} segundos.
 
 Copied!
 Copiado!
@@ -4552,8 +4589,14 @@ Não foi possível ler os arquivos colados em {}: {}.
 Couldn’t read the key: {}
 Não foi possível ler a chave: {}
 
+Couldn’t read this item’s fields
+Não foi possível ler os campos deste item
+
 Couldn’t read your password store: {}
 Não foi possível ler seu cofre de senhas: {}
+
+Couldn’t read “{}”: {}.
+Não foi possível ler “{}”: {}.
 
 Couldn’t remove
 Não foi possível remover
@@ -4581,6 +4624,12 @@ Não foi possível salvar as configurações: {}
 
 Couldn’t save your passwords: {}
 Não foi possível salvar suas senhas: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+Não foi possível salvar {} do cofre de {}: {}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+Não foi possível salvar {} do cofre deste computador: {}.
 
 Couldn’t save {}: {}.
 Não foi possível salvar {}: {}.
@@ -6625,6 +6674,9 @@ Ajustado aos seus comandos mais recentes um minuto depois de você digitá-los
 Finger
 Dedo
 
+Fingerprint
+Impressão digital
+
 Fingerprint:
 Impressão digital:
 
@@ -7537,6 +7589,9 @@ Ocultar lista de conversas
 Hide Deskbar
 Ocultar Deskbar
 
+Hide Details
+Ocultar detalhes
+
 Hide List
 Ocultar lista
 
@@ -7723,6 +7778,12 @@ IMAP sobre TLS usa a porta 993.
 INI
 INI
 
+Imported From
+Importado de
+
+Imported “{}” into the Vault without its {}.
+“{}” importado para o Cofre sem seus {}.
+
 Its menu needs you: slow response
 O menu precisa de você: resposta lenta
 
@@ -7735,6 +7796,9 @@ Manter menos histórico de rolagem em {}?
 Keep {n} Lines
 one: Manter {n} linha
 other: Manter {n} linhas
+
+Key Type
+Tipo de chave
 
 Leftovers
 Restos
@@ -8541,6 +8605,18 @@ Nenhum app pode usá-la
 No built-in camera
 Nenhuma câmera integrada
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+Não exibida. Os agentes poderão usá-la para entrar por SSH quando for compartilhada.
+
+Not shown. Agents sign in through SSH with it.
+Não exibida. Os agentes a usam para entrar por SSH.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+Não exibida. Nada a usa enquanto “Uso da chave” estiver como “Desativada”.
+
+Not shown. Only release signing uses it.
+Não exibida. Só a assinatura de versões a usa.
+
 Olo Doctor sets up this key
 O Olo Doctor configura esta tecla
 
@@ -8589,6 +8665,15 @@ Abrir pasta Vídeos
 Photo
 Foto
 
+Private Key
+Chave privada
+
+Public Key
+Chave pública
+
+Reading fields…
+Lendo campos…
+
 Recording {}
 Gravando {}
 
@@ -8616,6 +8701,9 @@ Resposta retida
 Reply withheld by the provider
 Resposta retida pelo provedor
 
+Reveal
+Mostrar
+
 Rotate automatically in tablet mode
 Girar automaticamente no modo tablet
 
@@ -8632,6 +8720,9 @@ other: O histórico de rolagem deste computador agora é de {n} linhas.
 Scrollback on {} is now {n} lines.
 one: O histórico de rolagem de {} agora é de {n} linha.
 other: O histórico de rolagem de {} agora é de {n} linhas.
+
+Select an item above to see its fields here.
+Selecione um item acima para ver os campos dele aqui.
 
 Setting up the Vault service…
 Configurando o serviço do cofre…
@@ -8714,6 +8805,15 @@ Temporizador
 Timer:
 Temporizador:
 
+Update Olo on this computer to see this item’s other fields here.
+Atualize o Olo neste computador para ver aqui os outros campos deste item.
+
+Update Olo on {} to see this item’s other fields here.
+Atualize o Olo em {} para ver aqui os outros campos deste item.
+
+Vault Details
+Detalhes do Cofre
+
 Video
 Vídeo
 
@@ -8724,8 +8824,23 @@ other: O que {n} downloads interrompidos deixaram é removido.
 Clean pacman’s package cache?
 Limpar o cache de pacotes do pacman?
 
+Websites
+Sites
+
 Your account can’t read {}.
 Sua conta não consegue ler {}.
+
+attachments
+anexos
+
+attachments and sections
+anexos e seções
+
+attachments and tags
+anexos e etiquetas
+
+attachments, sections and tags
+anexos, seções e etiquetas
 
 can't reach the sound server
 não é possível acessar o servidor de som
@@ -8733,14 +8848,26 @@ não é possível acessar o servidor de som
 can't record
 não é possível gravar
 
+couldn’t read its attachment “{}”: {}
+não foi possível ler o anexo “{}”: {}
+
 no windows open
 nenhuma janela aberta
+
+sections
+seções
+
+sections and tags
+seções e etiquetas
 
 the camera gave no picture before the video ended
 a câmera não deu nenhuma imagem antes de o vídeo terminar
 
 the camera stopped before it gave the picture
 a câmera parou antes de dar a imagem
+
+the host answered something else
+o host respondeu outra coisa
 
 the microphone the person agreed to couldn't be opened
 não foi possível abrir o microfone aprovado
@@ -9573,6 +9700,9 @@ Se ficar vazio, a aba volta a mostrar o que roda nela: o título do programa ou 
 
 Left Half
 Metade esquerda
+
+Left Out
+Não incluído
 
 Left Third
 Terço esquerdo
@@ -15534,6 +15664,12 @@ O cofre “{}” foi salvo.
 Saved to /etc/hosts.
 Salvo em /etc/hosts.
 
+Saved {} from the Vault on {}.
+{} salvo do cofre de {}.
+
+Saved {} from this computer’s Vault.
+{} salvo do cofre deste computador.
+
 Saved “{}”.
 “{}” foi salvo.
 
@@ -15749,6 +15885,12 @@ Seção:
 
 Section: {}
 Seção: {}
+
+Sections
+Seções
+
+Sections and tags
+Seções e etiquetas
 
 Secure Note
 Nota segura
@@ -18946,6 +19088,12 @@ Este computador usa o Fedora {}.
 This computer's sensor sees when someone is in front of it.
 O sensor deste computador detecta quando há alguém à sua frente.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+O Olo deste computador é mais antigo e guarda só os campos e as etiquetas de cada item. Para trazer também os anexos e as seções, atualize o Olo neste computador antes de importar.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+O Olo deste computador é mais antigo e guarda só os campos de cada item. Para trazer também os anexos, as seções e as etiquetas, atualize o Olo neste computador antes de importar.
+
 This computer’s Token Manager
 Token Manager deste computador
 
@@ -19047,6 +19195,9 @@ Contém {}, que não aparece: não é oferecido para copiar.
 This holds {}, which don’t show: it isn’t offered to copy.
 Contém {}, que não aparecem: não é oferecido para copiar.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+Agora este host pode guardar tudo. Para trazer o resto, importe de novo. Isso adiciona itens novos; por isso, remova os incompletos.
+
 This host isn’t connected.
 Este host não está conectado.
 
@@ -19100,6 +19251,12 @@ O Olo Agent Armada deste host é mais antigo: atualize-o para ver os arquivos de
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 O Olo Agent Armada deste host é mais antigo: atualize-o com {} para instalar habilidades daqui.
+
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+O cofre deste host ainda não pode guardar anexos nem etiquetas. Para trazê-los também, configure-o com “Configurar…” antes de importar.
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+O serviço do cofre deste host é mais antigo e guarda só os campos de cada item. Para trazer também os anexos, as seções e as etiquetas, atualize-o com “Atualizar…” antes de importar.
 
 This host’s daemon is older than Run Again: update Olo there.
 O daemon deste host é anterior a “Executar de novo”: atualize o Olo lá.
@@ -19365,6 +19522,18 @@ A fazer
 
 To allow it, you can also {}.
 Para permitir, você também pode {}.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+Para trazer o resto, configure o cofre deste host com “Configurar…” e importe de novo. Isso adiciona itens novos; por isso, remova os incompletos.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+Para trazer o resto, atualize o Olo neste computador e importe de novo. Isso adiciona itens novos; por isso, remova os incompletos.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+Para trazer o resto, atualize o Olo em {} e importe de novo. Isso adiciona itens novos; por isso, remova os incompletos.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+Para trazer o resto, atualize o serviço do cofre com “Atualizar…” e importe de novo. Isso adiciona itens novos; por isso, remova os incompletos.
 
 To do
 A fazer
@@ -23524,6 +23693,10 @@ other: {n} processos em segundo plano com prioridade reduzida
 one: {n} evento encontrado
 other: {n} eventos encontrados
 
+{n} Items Are Incomplete
+one: {n} item está incompleto
+other: {n} itens estão incompletos
+
 {n} Items Selected
 one: {n} item selecionado
 other: {n} itens selecionados
@@ -25760,6 +25933,12 @@ cota de {1} de {0}
 {}–{}% performance range
 Faixa de desempenho de {} a {}%
 
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+O Olo de {} é mais antigo e guarda só os campos e as etiquetas de cada item. Para trazer também os anexos e as seções, atualize o Olo em {} antes de importar.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+O Olo de {} é mais antigo e guarda só os campos de cada item. Para trazer também os anexos, as seções e as etiquetas, atualize o Olo em {} antes de importar.
+
 {}’s Screens Can’t Be Reached
 Não é possível alcançar as telas de {}
 
@@ -27872,6 +28051,9 @@ Notas adicionadas de:
 
 Attachments carried over:
 Anexos mantidos:
+
+Attachments, sections and tags
+Anexos, seções e etiquetas
 
 Kept differing “{}” from “{}” under {}
 O valor diferente do campo “{}” de “{}” foi mantido em {}

@@ -85,8 +85,10 @@ mod transfers;
 mod transport;
 mod update_bar;
 mod vault_add_dialog;
+mod vault_details;
 mod vault_import_dialog;
 mod vault_key;
+mod vault_reference;
 mod vault_signing;
 mod vault_tab;
 
@@ -238,6 +240,10 @@ struct SavedWindowState {
     /// in what an older build saved).
     #[serde(default)]
     status_split: Option<(f32, bool)>,
+    /// The Vault tab's pane of the selected item: its height and whether it was put away
+    /// (none in what an older build saved).
+    #[serde(default)]
+    vault_split: Option<(f32, bool)>,
     /// The agents whose terminals the person unlocked (by their draft's key): kept through
     /// an in-place reload, which isn't the person leaving; never across quitting, nor onto
     /// an agent screen.
@@ -536,7 +542,9 @@ enum Msg {
     OpenVaultImportDialog,
     OpenVaultAddDialog,
     /// An item the host has put in the Vault, from this app: imported (true) or added by hand.
-    VaultItemLanded(u64, VaultItemSummary, bool),
+    /// An item in the Vault from a dialog: imported (or added), and what of it the host
+    /// didn't keep, in words ("attachments").
+    VaultItemLanded(u64, VaultItemSummary, bool, Option<&'static str>),
     RemoveSelectedVaultItem,
     /// The Vault tab's notice of the update that shared it with every agent, closed.
     CloseVaultNotice,
@@ -663,6 +671,10 @@ enum Msg {
     VaultShareAt { host: String, tree: String, items: Vec<String>, share: VaultShare },
     /// A row's own menu asked for in the Vault tab's table.
     VaultContext(usize, olo_kit::Point<olo_kit::Pixels>),
+    /// Copy Reference for the Vault items selected.
+    VaultReference,
+    /// The Vault tab's details pane.
+    VaultDetails(crate::vault_details::DetailsMsg),
     /// A tree's jobs and the daemon's slots, as just asked for.
     JobsLoaded(u64, String, Option<Vec<JobRecord>>, Option<Vec<SlotInfo>>, Option<Vec<LockInfo>>),
     Ports(ports_view::Action),
@@ -1529,7 +1541,7 @@ impl ArmadaApp {
             jobs_pane: crate::jobs_view::JobsPane::new(saved.as_ref().and_then(|s| s.jobs.as_ref()), jobs_look, cx),
             table_sorts: saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| !id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default(),
             signing: Default::default(),
-            vault_pane: crate::vault_tab::VaultPane::new(cx),
+            vault_pane: crate::vault_tab::VaultPane::new(cx, saved.as_ref().and_then(|s| s.vault_split)),
             integrations: integrations_tab::Pane::new(saved.as_ref().map(|s| s.integrations.clone()).unwrap_or_default(), cx),
             pins: Vec::new(),
             pictures: Default::default(),
@@ -1995,6 +2007,7 @@ impl ArmadaApp {
         match self.tab {
             MainTab::Board if crate::board::reading_view(self.board_pane.view) => Some(&self.status_split),
             MainTab::Activity if !self.activity.items.is_empty() && self.activity.reading.is_none() => Some(&self.activity.split),
+            MainTab::Vault => self.vault_split(),
             _ => None,
         }
     }
@@ -2378,7 +2391,7 @@ impl ArmadaApp {
         self.jobs = back.jobs;
         self.clear_vault_filter(cx);
         self.vault = back.vault;
-        self.selected_vault_items = back.selected_vault_items;
+        self.select_vault_items(back.selected_vault_items);
         self.vault_changed();
         // (As they were, not through `pins_came`: with the chosen project's pins not read
         // yet, it would take what is attached to them off as if each pin were removed.)
@@ -4045,6 +4058,7 @@ impl ArmadaApp {
             Some(target) => target.edit_state(cx),
             None if let Some(reader) = self.focused_reader(cx).map(|r| r.read(cx)) => (!reader.selected_text().is_empty(), false, !reader.text().is_empty()),
             None if self.focused_reference_agent(cx).is_some() => (true, false, false),
+            None if self.vault_details_copyable(cx).is_some() => (true, false, false),
             // (A file manager shown: its location's field takes Copy and Paste while it is
             // edited; Select All selects its items.)
             None if files_shown => {
@@ -4127,9 +4141,10 @@ impl ArmadaApp {
 
         let agent_menu = self.agent_menu();
 
+        let (hide, show) = if self.tab == MainTab::Vault { ("Hide Details", "Show Details") } else { ("Hide Preview", "Show Preview") };
         let (preview_label, preview_enabled) = match self.active_split() {
-            Some(split) => (if !split.collapsed() && !split.gave_way() { "Hide Preview" } else { "Show Preview" }, !split.gave_way()),
-            None => ("Show Preview", false),
+            Some(split) => (if !split.collapsed() && !split.gave_way() { hide } else { show }, !split.gave_way()),
+            None => (show, false),
         };
         let mut view_menu = Menu::new("View").item(sidebar_label, "sidebar").key("s").item(preview_label, "preview").enabled(preview_enabled).separator();
         view_menu = self
@@ -5670,6 +5685,7 @@ impl View for ArmadaApp {
             status_drafts: self.status_message.drafts(cx),
             pins_drafts: self.pins_message.drafts(cx),
             status_split: Some((self.status_split.height(), self.status_split.collapsed())),
+            vault_split: Some((self.vault_pane.details.split.height(), self.vault_pane.details.split.collapsed())),
             unlocked_terminals: self.unlocked_terminals.iter().cloned().collect(),
             file_managers: self.file_managers.iter().filter_map(crate::file_manager::FileManager::kept).collect(),
             file_manager_shown: self.selected_files.and_then(|id| self.file_managers.iter().filter(|f| f.kept().is_some()).position(|f| f.id == id)),
@@ -5759,6 +5775,7 @@ impl View for ArmadaApp {
                 self.copy_agent_reference(self.reference_text(agent), &handle, cx);
             }
             "terminal.copy" if let Some(target) = self.edit_field(cx) => target.copy(cx),
+            "terminal.copy" if let Some(copy) = self.vault_details_copyable(cx) => self.message(copy, cx),
             "terminal.copy" if let Some(reader) = self.focused_reader(cx) => {
                 let text = reader.read(cx).selected_text().to_owned();
                 if !text.is_empty() {
@@ -5949,6 +5966,7 @@ impl View for ArmadaApp {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         self.note_place(cx, false);
+        self.vault_details_keep();
         if self.helm.active {
             return self.helm_body(cx);
         }
@@ -7201,12 +7219,15 @@ impl ArmadaApp {
                 let messenger = cx.messenger();
                 let imported = matches!(which, Msg::OpenVaultImportDialog);
                 let project = self.project_generation;
-                let landed = Arc::new(move |item| {
-                    messenger.send(Msg::VaultItemLanded(project, item, imported));
-                });
                 if imported {
-                    VaultImportDialog::open(conn, tree_id, crate::vault_tab::VaultReach::of(&self.vault), landed);
+                    let landed = Arc::new(move |item, left_out| {
+                        messenger.send(Msg::VaultItemLanded(project, item, true, left_out));
+                    });
+                    self.open_vault_import(conn, tree_id, landed);
                 } else {
+                    let landed = Arc::new(move |item| {
+                        messenger.send(Msg::VaultItemLanded(project, item, false, None));
+                    });
                     crate::vault_add_dialog::VaultAddDialog::open(Arc::new(move |request| conn.call(request)), tree_id, crate::vault_tab::VaultReach::of(&self.vault), landed);
                 }
             }
@@ -7217,7 +7238,7 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
-            Msg::VaultItemLanded(project, item, imported) => {
+            Msg::VaultItemLanded(project, item, imported, left_out) => {
                 if project != self.project_generation {
                     return;
                 }
@@ -7226,10 +7247,13 @@ impl ArmadaApp {
                 if self.active_tree.as_deref() != Some(item.tree_id.as_str()) {
                     return;
                 }
-                let said = crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported);
+                let said = match left_out {
+                    Some(left_out) => olo_kit::tr!("Imported “{}” into the Vault without its {}.", item.title, left_out),
+                    None => crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported),
+                };
                 self.say(said, false, cx);
                 self.clear_vault_filter(cx);
-                self.selected_vault_items = vec![item.item_id.clone()];
+                self.select_vault_items(vec![item.item_id.clone()]);
                 self.keep_vault_question();
                 self.vault.items.retain(|i| i.item_id != item.item_id);
                 self.vault.items.push(item);
@@ -8289,6 +8313,8 @@ impl ArmadaApp {
             Msg::ArrivalsDue => self.arrivals_due(cx),
             Msg::Arrival(event) => self.arrival_event(event, cx),
             Msg::VaultPicked => self.vault_picked(cx),
+            Msg::VaultReference => self.copy_vault_references(cx),
+            Msg::VaultDetails(msg) => self.vault_details_message(msg, cx),
             Msg::VaultFilter => self.vault_filter(cx),
             Msg::VaultEdit => self.edit_vault(cx),
             Msg::VaultApply(generation, item, options) => self.apply_vault(generation, *item, options, cx),

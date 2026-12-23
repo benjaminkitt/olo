@@ -2,7 +2,7 @@
 //! and access to folders their owner's permissions would otherwise keep closed.
 
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{self, Read, Seek},
     os::{
         fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
@@ -199,6 +199,39 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     moving_own_folder(libc::AT_FDCWD, &from_c, || renamed(libc::AT_FDCWD, &from_c, libc::AT_FDCWD, &to_c))
 }
 
+/// How a file has the name [`publish_new`] gave it.
+#[derive(Debug)]
+#[must_use]
+pub enum Published {
+    /// That is its one name.
+    Alone,
+    /// It has the name it had before too, which couldn't be removed, and why.
+    Twice(io::Error),
+}
+
+/// `from`, a file, given the name `to`, never over anything there: [`rename_new`], and where
+/// the file system can't rename without replacing, a link under the new name (which such a
+/// file system refuses where the name is taken) before the old one goes. Where it can't do
+/// that either, its error, with `to` as it was: for a file that must never replace another,
+/// not even one made in the moment between a look and a rename. An error says `to` isn't
+/// this file: where only the old name couldn't be removed, that is [`Published::Twice`].
+pub fn publish_new(from: &Path, to: &Path) -> io::Result<Published> {
+    let (from_c, to_c) = (cstr(from.as_os_str())?, cstr(to.as_os_str())?);
+    match renamed(libc::AT_FDCWD, &from_c, libc::AT_FDCWD, &to_c) {
+        Err(e) if cannot_leave_alone(&e) => linked_new(from, to),
+        other => other.map(|()| Published::Alone),
+    }
+}
+
+/// [`publish_new`] by a link: `to` made a second name of `from`'s file, then `from` removed.
+fn linked_new(from: &Path, to: &Path) -> io::Result<Published> {
+    fs::hard_link(from, to)?;
+    match fs::remove_file(from) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => Ok(Published::Twice(why)),
+        _ => Ok(Published::Alone),
+    }
+}
+
 /// The names after `path` by Tracker's rule ([`crate::trash::unique`]):
 /// “NAME 2.png”, “NAME 3.png” and on, its ending kept, by the name's
 /// bytes. Looks at nothing: what makes a file under one must refuse it
@@ -236,10 +269,18 @@ fn renamed(dir: libc::c_int, name: &std::ffi::CStr, to_dir: libc::c_int, to: &st
     if unsafe { libc::renameat2(dir, name.as_ptr(), to_dir, to.as_ptr(), libc::RENAME_NOREPLACE) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
+/// Whether the file system says it can't rename without replacing.
+fn cannot_leave_alone(e: &io::Error) -> bool {
+    // (`EINVAL`: the flag isn't supported; `ENOSYS`: no `renameat2` at all;
+    // `EOPNOTSUPP`: likewise. A name taken is `EEXIST`, which is the caller's
+    // own to answer. vfat answers neither: it renames without replacing.)
+    matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::PathBuf};
+    use std::path::PathBuf;
 
     thread_local! {
         pub(super) static RENAME_ERROR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
@@ -329,6 +370,62 @@ mod tests {
     /// A directory's descriptor, as the Trash's and Tracker's stages open one.
     fn open_dir(p: &Path) -> File {
         fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p).unwrap()
+    }
+
+    /// Where the file system can't rename without replacing, a file gets its name by a link
+    /// (called directly: this one's takes the flag): a name taken in the moment between is
+    /// refused, both files as they were, and a free one has the file alone, its mode kept.
+    /// Where the file's first name can't be removed after, it has the new one all the same.
+    /// (Fault: that was an error as a taken name is, so the file was said not to be saved,
+    /// and saved again under the next name.)
+    #[test]
+    fn a_file_given_its_name_by_a_link_never_replaces_one() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = crate::test_dir::new("file-link-");
+        let dir = scratch.path();
+        let (part, name) = (dir.join("part"), dir.join("key.pem"));
+        fs::write(&part, b"ours").unwrap();
+        fs::set_permissions(&part, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&name, b"theirs").unwrap();
+        for publish in [linked_new, publish_new] {
+            assert_eq!(publish(&part, &name).unwrap_err().raw_os_error(), Some(libc::EEXIST));
+            assert_eq!((fs::read(&name).unwrap(), fs::read(&part).unwrap()), (b"theirs".to_vec(), b"ours".to_vec()));
+        }
+        fs::remove_file(&name).unwrap();
+        assert!(matches!(linked_new(&part, &name), Ok(Published::Alone)));
+        assert_eq!((fs::read(&name).unwrap(), fs::metadata(&name).unwrap().permissions().mode() & 0o777), (b"ours".to_vec(), 0o600));
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1, "the file has a second name left");
+        // (Several at once for one free name: one gets it, and the others keep their files. In
+        // the second half, but for root, the files are in a folder nothing can be removed from.)
+        let kept = dir.join("kept");
+        fs::create_dir(&kept).unwrap();
+        for n in 0..4 {
+            fs::write(kept.join(format!("part-{n}")), [n]).unwrap();
+        }
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o555)).unwrap();
+        // SAFETY: geteuid has no preconditions.
+        let rounds = if unsafe { libc::geteuid() } == 0 { 100 } else { 200 };
+        for round in 0..rounds {
+            let (name, ready) = (dir.join(format!("round-{round}")), std::sync::Barrier::new(4));
+            let from = if round < 100 { dir } else { &kept };
+            let named: Vec<bool> = std::thread::scope(|scope| {
+                let publish = |n: u8| {
+                    let (part, name, ready) = (from.join(format!("part-{n}")), &name, &ready);
+                    scope.spawn(move || {
+                        fs::write(&part, [n]).unwrap();
+                        ready.wait();
+                        let named = linked_new(&part, name);
+                        assert!(!matches!(named, Ok(Published::Alone)) || round < 100, "round {round}: the first name is gone");
+                        named.is_ok()
+                    })
+                };
+                let writers: Vec<_> = (0..4).map(publish).collect();
+                writers.into_iter().map(|w| w.join().unwrap()).collect()
+            });
+            assert_eq!(named.iter().filter(|ok| **ok).count(), 1, "round {round}: files that were given the one name: {named:?}");
+            assert_eq!(fs::read(&name).unwrap(), [named.iter().position(|ok| *ok).unwrap() as u8], "round {round}: the name has another's file");
+        }
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// A staged copy is published by the descriptor of the directory it was made

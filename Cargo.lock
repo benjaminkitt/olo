@@ -8119,6 +8119,7 @@ dependencies = [
  "olo-files",
  "olo-folder-view",
  "olo-host-setup",
+ "olo-interface",
  "olo-keychain",
  "olo-kit",
  "olo-kit-base",
@@ -8251,6 +8252,7 @@ dependencies = [
  "olo-armada-proto",
  "olo-armada-pty",
  "olo-crash",
+ "olo-files",
  "olo-pqc",
  "olo-pty",
  "olo-screen-fill-wire",
@@ -8267,6 +8269,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-width",
+ "zeroize",
 ]
 
 [[package]]

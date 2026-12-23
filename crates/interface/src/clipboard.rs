@@ -7,6 +7,8 @@
 //! there's text to paste ([`has_text`]) is as the display thread last
 //! heard, kept where any thread reads it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use olo_sync::RwLock;
 
 use crate::{
@@ -41,8 +43,20 @@ pub(crate) fn refresh(on: &OnDisplay) {
     *OFFER.write().unwrap_or_else(|e| e.into_inner()) = Offer { types, own };
 }
 
+/// How often this program has put something on the clipboard.
+static COPIES: AtomicU64 = AtomicU64::new(0);
+
+/// A count of what this program has put on the clipboard, by any means: another than before
+/// says something was copied since. (Not what other programs copy, which a window without
+/// the keyboard isn't told of.) For a copy that takes a while to have its text, so that it
+/// never takes the place of a later one.
+pub fn copies() -> u64 {
+    COPIES.load(Ordering::Acquire)
+}
+
 /// Puts `item` on the clipboard.
 pub fn write(item: ClipboardItem) {
+    COPIES.fetch_add(1, Ordering::AcqRel);
     display().post(move |on| {
         match on.client.wayland() {
             Some(client) => client.write_to_clipboard(item),

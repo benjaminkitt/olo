@@ -8930,7 +8930,7 @@ esac
                 url: None,
                 username: None,
                 source_op_ref: None,
-                fields: vec![VaultFieldPayload { key: "private_key".into(), label: "private key".into(), value: private, secret: true }],
+                fields: vec![VaultFieldPayload { key: "private_key".into(), label: "private key".into(), value: private, secret: true, section: None, kind: None }],
             });
             match imported {
                 Ok(ResponseData::VaultItem(summary)) => summary.item_id.clone(),

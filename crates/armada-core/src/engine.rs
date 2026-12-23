@@ -4419,6 +4419,8 @@ impl ArmadaEngine {
                 | Request::ProviderAccounts(olo_armada_proto::provider_accounts::Command::List { .. })
                 | Request::VaultList { .. }
                 | Request::VaultRead { .. }
+                | Request::VaultOutline { .. }
+                | Request::VaultReadFile { .. }
                 | Request::ScreenVaultList { .. }
                 | Request::TreeAdopt { from_fork: true, .. }
                 // (A fork's hooks say what it does, as its screen does: of itself alone.)
@@ -6734,7 +6736,12 @@ impl ArmadaEngine {
             | Request::VaultShare { .. }
             | Request::VaultGrant { .. }
             | Request::VaultRevoke { .. }
-            | Request::VaultRead { .. }) => self.vault_request(caller, req),
+            | Request::VaultRead { .. }
+            | Request::VaultFilePart { .. }
+            | Request::VaultUploadsDrop { .. }
+            | Request::VaultImportWhole { .. }
+            | Request::VaultOutline { .. }
+            | Request::VaultReadFile { .. }) => self.vault_request(caller, req),
             // (Answered before this, by `handle`: `files::request`.)
             Request::DeliveryList { .. } | Request::DeliveryRemove { .. } | Request::PastedList { .. } | Request::PastedRemove { .. } => {
                 Err(("bad_request".into(), "what was sent and pasted is answered by `files`".into()))
@@ -17076,7 +17083,7 @@ esac
                     url: None,
                     username: None,
                     source_op_ref: None,
-                    fields: vec![olo_armada_proto::VaultFieldPayload { key: "password".into(), label: "Password".into(), value: format!("pw-{n}"), secret: true }],
+                    fields: vec![olo_armada_proto::VaultFieldPayload { key: "password".into(), label: "Password".into(), value: format!("pw-{n}"), secret: true, section: None, kind: None }],
                 },
             });
             let Some(ResponseData::VaultItem(item)) = added.data else { panic!("item {n} was not added: {:?}", added.error) };
@@ -17918,7 +17925,14 @@ esac
                 url: None,
                 username: None,
                 source_op_ref: None,
-                fields: vec![olo_armada_proto::VaultFieldPayload { key: "private_key".into(), label: "private key".into(), value: olo_ssh_sign::test_keys::RSA_KEY.into(), secret: true }],
+                fields: vec![olo_armada_proto::VaultFieldPayload {
+                    key: "private_key".into(),
+                    label: "private key".into(),
+                    value: olo_ssh_sign::test_keys::RSA_KEY.into(),
+                    secret: true,
+                    section: None,
+                    kind: None,
+                }],
             },
         });
         // (A terminal has its project's Vault's keys, as every agent of the project.)
@@ -18722,7 +18736,7 @@ esac
     }
 
     fn vault_field(key: &str, value: &str) -> olo_armada_proto::VaultFieldPayload {
-        olo_armada_proto::VaultFieldPayload { key: key.into(), label: key.into(), value: value.into(), secret: true }
+        olo_armada_proto::VaultFieldPayload { key: key.into(), label: key.into(), value: value.into(), secret: true, section: None, kind: None }
     }
 
     /// One conversation with an agent's SSH agent (its `k.sock`, as `ssh` in its run has it):

@@ -617,6 +617,13 @@ impl LineLayoutCache {
         Self { previous_frame: Mutex::default(), current_frame: RwLock::default(), aged: Mutex::default(), platform_text_system }
     }
 
+    /// [`WindowTextSystem::keeps_text`](crate::WindowTextSystem::keeps_text).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn keeps_text(&self, text: &str) -> bool {
+        let holds = |frame: &FrameCache| frame.lines.keys().chain(frame.wrapped_lines.keys()).any(|key| key.text.contains(text));
+        holds(&self.current_frame.read()) || holds(&self.previous_frame.lock()) || self.aged.lock().lines.keys().any(|key| key.text.contains(text)) || self.platform_text_system.keeps_text(text)
+    }
+
     pub fn finish_frame(&self) {
         let mut curr_frame = self.current_frame.write();
         let mut prev_frame = self.previous_frame.lock();

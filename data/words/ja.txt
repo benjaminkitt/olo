@@ -445,6 +445,12 @@ A Vault is a project’s. Launch a lead agent to make this host’s first projec
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 保管庫はプロジェクトのものです。リードエージェントを起動して、このホストの最初のプロジェクトを作ってください。
 
+A Vault item can have up to 100 attachments.
+保管庫の 1 項目に付けられる添付項目は 100 個までです。
+
+A Vault item’s attachments can hold up to 64 MB in all.
+保管庫の 1 項目の添付項目は、合計 64 MB までです。
+
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 サーバーまたはwg-quickのWireGuard設定ファイルを鍵と一緒に保存します。接続中はその設定のDNSサーバーだけを使います。
 
@@ -1591,6 +1597,12 @@ An app
 An application is keeping the display awake.
 アプリがディスプレイのスリープを一時的に停止しています。
 
+An attachment can hold up to 8 MB.
+添付項目は 1 つ 8 MB までです。
+
+An attachment needs a name of one line, up to 255 characters.
+添付項目には、255 文字以内で 1 行の名前が必要です。
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 ホスト上の記録によると、以前の設定がここで olo-agent-armada にパスワードなしの sudo を与えました。それがある間は、サンドボックスがないので、このホストのどのエージェントも root になれます。
 
@@ -2295,6 +2307,12 @@ Attaching terminal stream…
 
 Attachments
 添付項目
+
+Attachments and sections
+添付項目とセクション
+
+Attachments and tags
+添付項目とタグ
 
 Attach…
 添付…
@@ -3445,6 +3463,9 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 プレビューするには項目を 1 つだけ選択してください。
 
+Choose one item alone to see its fields.
+フィールドを見るには項目を 1 つだけ選択してください。
+
 Choose the accounts of this computer’s Token Manager to sync.
 同期する、このコンピューターのToken Managerのアカウントを選んでください。
 
@@ -4177,8 +4198,17 @@ Copied
 Copied a reference to {}.
 {} への参照をコピーしました。
 
+Copied a reference to “{}” of “{}”.
+「{1}」の「{0}」への参照をコピーしました。
+
+Copied a reference to “{}”.
+「{}」への参照をコピーしました。
+
 Copied from {0}’s terminal: {1} characters
 other: {0}のターミナルからコピーしました：{1}文字
+
+Copied references to {n} items.
+other: {n}件の項目への参照をコピーしました。
 
 Copied the reference to “{}”’s {}.
 「{}」の{}への参照をコピーしました。
@@ -4188,6 +4218,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {}をコピーしました。{}秒後にクリップボードから消去します。
+
+Copied “{}”.
+「{}」をコピーしました。
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+「{}」をコピーしました。{}秒後にクリップボードから消えます。
 
 Copied!
 コピーしました！
@@ -4525,8 +4561,14 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 鍵を読み込めません：{}
 
+Couldn’t read this item’s fields
+この項目のフィールドを読めませんでした
+
 Couldn’t read your password store: {}
 パスワード保管場所を読めませんでした: {}
+
+Couldn’t read “{}”: {}.
+「{}」を読めませんでした：{}。
 
 Couldn’t remove
 削除失敗
@@ -4554,6 +4596,12 @@ Couldn’t save the settings: {}
 
 Couldn’t save your passwords: {}
 パスワードを保存できません：{}
+
+Couldn’t save {} from the Vault on {}: {}.
+{1}の保管庫から {0} を保存できませんでした：{2}。
+
+Couldn’t save {} from this computer’s Vault: {}.
+このコンピューターの保管庫から {} を保存できませんでした：{}。
 
 Couldn’t save {}: {}.
 {} を保存できませんでした：{}。
@@ -6580,6 +6628,9 @@ Fine-tuned on your newest commands a minute after you type them
 Finger
 指
 
+Fingerprint
+フィンガープリント
+
 Fingerprint:
 フィンガープリント:
 
@@ -7492,6 +7543,9 @@ Hide Chat List
 Hide Deskbar
 Deskbarを隠す
 
+Hide Details
+詳細を隠す
+
 Hide List
 一覧を隠す
 
@@ -7678,6 +7732,12 @@ TLS経由のIMAPはポート993です。
 INI
 INI
 
+Imported From
+読み込み元
+
+Imported “{}” into the Vault without its {}.
+「{}」を保管庫に読み込みました（{}は除く）。
+
 Its menu needs you: slow response
 メニューがあなたを待っています：応答が遅れています
 
@@ -7689,6 +7749,9 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n} 行を残す
+
+Key Type
+鍵の種類
 
 Leftovers
 残りファイル
@@ -8491,6 +8554,18 @@ No app can use it
 No built-in camera
 内蔵カメラがありません
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+表示しません。共有すると、エージェントがこの鍵で SSH にサインインできます。
+
+Not shown. Agents sign in through SSH with it.
+表示しません。エージェントはこの鍵で SSH にサインインします。
+
+Not shown. Nothing uses it while Key Use is Disabled.
+表示しません。「鍵の用途」が無効の間は使われません。
+
+Not shown. Only release signing uses it.
+表示しません。リリースの署名にのみ使います。
+
 Olo Doctor sets up this key
 このキーは Olo Doctor で設定します
 
@@ -8539,6 +8614,15 @@ Open Videos Folder
 Photo
 写真
 
+Private Key
+秘密鍵
+
+Public Key
+公開鍵
+
+Reading fields…
+フィールドを読み込み中…
+
 Recording {}
 録画中 {}
 
@@ -8566,6 +8650,9 @@ Reply withheld
 Reply withheld by the provider
 プロバイダーが応答を差し止めました
 
+Reveal
+表示
+
 Rotate automatically in tablet mode
 タブレットモードで自動的に回転
 
@@ -8580,6 +8667,9 @@ other: このコンピューターのスクロール履歴が {n} 行になり�
 
 Scrollback on {} is now {n} lines.
 other: {} のスクロール履歴が {n} 行になりました。
+
+Select an item above to see its fields here.
+上の項目を選ぶと、そのフィールドをここに表示します。
 
 Setting up the Vault service…
 保管庫サービスを設定中…
@@ -8662,6 +8752,15 @@ Timer
 Timer:
 タイマー:
 
+Update Olo on this computer to see this item’s other fields here.
+この項目のほかのフィールドをここに表示するには、このコンピューターの Olo をアップデートしてください。
+
+Update Olo on {} to see this item’s other fields here.
+この項目のほかのフィールドをここに表示するには、{}の Olo をアップデートしてください。
+
+Vault Details
+保管庫の詳細
+
 Video
 ビデオ
 
@@ -8671,8 +8770,23 @@ other: 中断された{n}件のダウンロードが残したものを削除し�
 Clean pacman’s package cache?
 pacmanのパッケージキャッシュを消去しますか？
 
+Websites
+Web サイト
+
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
+
+attachments
+添付項目
+
+attachments and sections
+添付項目とセクション
+
+attachments and tags
+添付項目とタグ
+
+attachments, sections and tags
+添付項目、セクション、タグ
 
 can't reach the sound server
 サウンドサーバーに接続できません
@@ -8680,14 +8794,26 @@ can't reach the sound server
 can't record
 録音できません
 
+couldn’t read its attachment “{}”: {}
+添付項目「{}」を読めませんでした：{}
+
 no windows open
 開いているウィンドウなし
+
+sections
+セクション
+
+sections and tags
+セクションとタグ
 
 the camera gave no picture before the video ended
 ビデオが終わるまでにカメラから画像が届きませんでした
 
 the camera stopped before it gave the picture
 カメラが画像を届ける前に止まりました
+
+the host answered something else
+ホストが別の内容を返しました
 
 the microphone the person agreed to couldn't be opened
 承認されたマイクを開けませんでした
@@ -9516,6 +9642,9 @@ Left empty, the tab shows what runs in it again: its program’s or coding agent
 
 Left Half
 左半分
+
+Left Out
+除外された内容
 
 Left Third
 左3分の1
@@ -15469,6 +15598,12 @@ Saved the vault “{}”.
 Saved to /etc/hosts.
 /etc/hostsに保存しました。
 
+Saved {} from the Vault on {}.
+{1}の保管庫から {0} を保存しました。
+
+Saved {} from this computer’s Vault.
+このコンピューターの保管庫から {} を保存しました。
+
 Saved “{}”.
 「{}」を保存しました。
 
@@ -15684,6 +15819,12 @@ Section:
 
 Section: {}
 セクション: {}
+
+Sections
+セクション
+
+Sections and tags
+セクションとタグ
 
 Secure Note
 セキュアノート
@@ -18871,6 +19012,12 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 このコンピューターのセンサーは、正面に人がいるかを検知します。
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+このコンピューターの Olo は古いため、各項目のフィールドとタグだけを保存します。添付項目とセクションも取り込むには、読み込む前にこのコンピューターの Olo をアップデートしてください。
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+このコンピューターの Olo は古いため、各項目のフィールドだけを保存します。添付項目、セクション、タグも取り込むには、読み込む前にこのコンピューターの Olo をアップデートしてください。
+
 This computer’s Token Manager
 このコンピュータの Token Manager
 
@@ -18961,6 +19108,9 @@ This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
 表示されない {} が含まれています。コピーはできません。
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+このホストはすべてを保存できるようになりました。残りも取り込むには、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
 This host isn’t connected.
 このホストは接続されていません。
 
@@ -19014,6 +19164,12 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 このホストの Olo Agent Armada は古いため、{} で更新すると、ここからスキルをインストールできます。
+
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+このホストの保管庫は、添付項目とタグをまだ保存できません。これらも取り込むには、読み込む前に「設定する…」で設定してください。
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+このホストの保管庫サービスは古いため、各項目のフィールドだけを保存します。添付項目、セクション、タグも取り込むには、読み込む前に「アップデート…」でアップデートしてください。
 
 This host’s daemon is older than Run Again: update Olo there.
 このホストのデーモンは「もう一度実行」より古いバージョンです。ホストのOloをアップデートしてください。
@@ -19278,6 +19434,18 @@ To Do
 
 To allow it, you can also {}.
 {}でも許可できます。
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、「設定する…」でこのホストの保管庫を設定し、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、このコンピューターの Olo をアップデートし、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、{}の Olo をアップデートし、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、「アップデート…」で保管庫サービスをアップデートし、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
 
 To do
 未着手
@@ -23410,6 +23578,9 @@ other: バックグラウンドプロセス{n}件の優先度を下げました
 {n} Events Found
 other: {n}件の予定が見つかりました
 
+{n} Items Are Incomplete
+other: {n} 項目が不完全です
+
 {n} Items Selected
 other: {n}件を選択中
 
@@ -25510,6 +25681,12 @@ Tailscale経由で{}
 {}–{}% performance range
 性能範囲 {}～{}%
 
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{0}の Olo は古いため、各項目のフィールドとタグだけを保存します。添付項目とセクションも取り込むには、読み込む前に{1}の Olo をアップデートしてください。
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+{0}の Olo は古いため、各項目のフィールドだけを保存します。添付項目、セクション、タグも取り込むには、読み込む前に{1}の Olo をアップデートしてください。
+
 {}’s Screens Can’t Be Reached
 {} の画面に到達できません
 
@@ -27594,6 +27771,9 @@ Notes appended from:
 
 Attachments carried over:
 引き継いだ添付ファイル:
+
+Attachments, sections and tags
+添付項目、セクション、タグ
 
 Kept differing “{}” from “{}” under {}
 フィールド「{}」の値が異なるため、「{}」の値を「{}」に残しました

@@ -448,6 +448,12 @@ Een kluis hoort bij een project. Start een hoofdagent om het eerste project van 
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 Een kluis hoort bij een project: start een hoofdagent om het eerste project van deze host te maken.
 
+A Vault item can have up to 100 attachments.
+Een kluisonderdeel kan maximaal 100 bijlagen hebben.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+De bijlagen van een kluisonderdeel kunnen samen maximaal 64 MB groot zijn.
+
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 Het WireGuard-bestand van de server of van wg-quick wordt met de sleutels bewaard. Zolang de verbinding actief is, worden alleen de bijbehorende DNS-servers gebruikt.
 
@@ -1598,6 +1604,12 @@ Een app
 An application is keeping the display awake.
 Een app houdt het scherm wakker.
 
+An attachment can hold up to 8 MB.
+Een bijlage kan maximaal 8 MB groot zijn.
+
+An attachment needs a name of one line, up to 255 characters.
+Een bijlage heeft een naam van één regel nodig, met maximaal 255 tekens.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 Een eerdere instelling gaf olo-agent-armada hier sudo zonder wachtwoord, zoals haar verslag op de host zegt: zolang het dat heeft, kan elke agent op deze host root zijn, zonder sandbox.
 
@@ -2304,6 +2316,12 @@ Terminalstream koppelen…
 
 Attachments
 Bijlagen
+
+Attachments and sections
+Bijlagen en secties
+
+Attachments and tags
+Bijlagen en labels
 
 Attach…
 Bijvoegen…
@@ -3464,6 +3482,9 @@ Stel uiterlijk en geluid in bij Meldingen.
 Choose one item alone to preview it.
 Kies één onderdeel voor een voorbeeld.
 
+Choose one item alone to see its fields.
+Kies één onderdeel om de velden ervan te zien.
+
 Choose the accounts of this computer’s Token Manager to sync.
 Kies de accounts van de Token Manager van deze computer om te synchroniseren.
 
@@ -4203,9 +4224,19 @@ Gekopieerd
 Copied a reference to {}.
 Verwijzing naar {} gekopieerd.
 
+Copied a reference to “{}” of “{}”.
+Verwijzing naar ‘{}’ van ‘{}’ gekopieerd.
+
+Copied a reference to “{}”.
+Verwijzing naar ‘{}’ gekopieerd.
+
 Copied from {0}’s terminal: {1} characters
 one: Gekopieerd uit de terminal van {0}: {1} teken
 other: Gekopieerd uit de terminal van {0}: {1} tekens
+
+Copied references to {n} items.
+one: Verwijzing naar {n} onderdeel gekopieerd.
+other: Verwijzingen naar {n} onderdelen gekopieerd.
 
 Copied the reference to “{}”’s {}.
 Verwijzing naar het veld {1} van ‘{0}’ gekopieerd.
@@ -4215,6 +4246,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} gekopieerd. Wordt over {} seconden van het klembord gewist.
+
+Copied “{}”.
+‘{}’ gekopieerd.
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+‘{}’ gekopieerd. Over {} seconden verdwijnt het van het klembord.
 
 Copied!
 Gekopieerd!
@@ -4552,8 +4589,14 @@ De in {} geplakte bestanden konden niet worden gelezen: {}.
 Couldn’t read the key: {}
 Sleutel lezen mislukt: {}
 
+Couldn’t read this item’s fields
+De velden van dit onderdeel konden niet worden gelezen
+
 Couldn’t read your password store: {}
 Je wachtwoordopslag kon niet worden gelezen: {}
+
+Couldn’t read “{}”: {}.
+‘{}’ kon niet worden gelezen: {}.
 
 Couldn’t remove
 Verwijderen mislukt
@@ -4581,6 +4624,12 @@ Instellingen opslaan mislukt: {}
 
 Couldn’t save your passwords: {}
 Uw wachtwoorden opslaan mislukt: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+{} kon niet worden opgeslagen uit de kluis op {}: {}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+{} kon niet worden opgeslagen uit de kluis van deze computer: {}.
 
 Couldn’t save {}: {}.
 {} kon niet worden opgeslagen: {}.
@@ -6625,6 +6674,9 @@ Leert van nieuwe opdrachten een minuut nadat u ze hebt getypt
 Finger
 Vinger
 
+Fingerprint
+Vingerafdruk
+
 Fingerprint:
 Vingerafdruk:
 
@@ -7537,6 +7589,9 @@ Chatlijst verbergen
 Hide Deskbar
 Deskbar verbergen
 
+Hide Details
+Details verbergen
+
 Hide List
 Lijst verbergen
 
@@ -7723,6 +7778,12 @@ IMAP over TLS gebruikt poort 993.
 INI
 INI
 
+Imported From
+Geïmporteerd uit
+
+Imported “{}” into the Vault without its {}.
+‘{}’ zonder {} in de kluis geïmporteerd.
+
 Its menu needs you: slow response
 Het menu heeft u nodig: trage reactie
 
@@ -7735,6 +7796,9 @@ Minder terugrolbuffer bewaren op {}?
 Keep {n} Lines
 one: {n} regel bewaren
 other: {n} regels bewaren
+
+Key Type
+Sleuteltype
 
 Leftovers
 Restanten
@@ -8541,6 +8605,18 @@ Geen app kan hem gebruiken
 No built-in camera
 Geen ingebouwde camera
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+Niet getoond. Agents kunnen er via SSH mee inloggen zodra deze is gedeeld.
+
+Not shown. Agents sign in through SSH with it.
+Niet getoond. Agents loggen er via SSH mee in.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+Niet getoond. Niets gebruikt deze zolang Sleutelgebruik is uitgeschakeld.
+
+Not shown. Only release signing uses it.
+Niet getoond. Alleen het ondertekenen van releases gebruikt deze.
+
 Olo Doctor sets up this key
 Olo Doctor stelt deze toets in
 
@@ -8589,6 +8665,15 @@ Map Video’s openen
 Photo
 Foto
 
+Private Key
+Privésleutel
+
+Public Key
+Openbare sleutel
+
+Reading fields…
+Velden lezen…
+
 Recording {}
 Opname {}
 
@@ -8616,6 +8701,9 @@ Antwoord tegengehouden
 Reply withheld by the provider
 Antwoord tegengehouden door de aanbieder
 
+Reveal
+Tonen
+
 Rotate automatically in tablet mode
 Automatisch draaien in tabletmodus
 
@@ -8632,6 +8720,9 @@ other: De terugrolbuffer op deze computer is nu {n} regels.
 Scrollback on {} is now {n} lines.
 one: De terugrolbuffer op {} is nu {n} regel.
 other: De terugrolbuffer op {} is nu {n} regels.
+
+Select an item above to see its fields here.
+Selecteer hierboven een onderdeel om de velden ervan hier te zien.
 
 Setting up the Vault service…
 Kluisdienst wordt ingesteld…
@@ -8714,6 +8805,15 @@ Zelfontspanner
 Timer:
 Zelfontspanner:
 
+Update Olo on this computer to see this item’s other fields here.
+Werk Olo op deze computer bij om hier de andere velden van dit onderdeel te zien.
+
+Update Olo on {} to see this item’s other fields here.
+Werk Olo op {} bij om hier de andere velden van dit onderdeel te zien.
+
+Vault Details
+Kluisdetails
+
 Video
 Video
 
@@ -8724,8 +8824,23 @@ other: Wat {n} onderbroken downloads achterlieten, wordt verwijderd.
 Clean pacman’s package cache?
 Pakketcache van pacman opschonen?
 
+Websites
+Websites
+
 Your account can’t read {}.
 Uw account kan {} niet lezen.
+
+attachments
+bijlagen
+
+attachments and sections
+bijlagen en secties
+
+attachments and tags
+bijlagen en labels
+
+attachments, sections and tags
+bijlagen, secties en labels
 
 can't reach the sound server
 de geluidsserver is niet bereikbaar
@@ -8733,14 +8848,26 @@ de geluidsserver is niet bereikbaar
 can't record
 opnemen lukt niet
 
+couldn’t read its attachment “{}”: {}
+de bijlage ‘{}’ kon niet worden gelezen: {}
+
 no windows open
 geen vensters open
+
+sections
+secties
+
+sections and tags
+secties en labels
 
 the camera gave no picture before the video ended
 de camera gaf geen beeld voordat de video eindigde
 
 the camera stopped before it gave the picture
 de camera stopte voordat hij het beeld gaf
+
+the host answered something else
+de host antwoordde iets anders
 
 the microphone the person agreed to couldn't be opened
 de goedgekeurde microfoon kon niet worden geopend
@@ -9573,6 +9700,9 @@ Leeg gelaten toont het tabblad weer wat erin draait: de titel van zijn programma
 
 Left Half
 Linkerhelft
+
+Left Out
+Weggelaten
 
 Left Third
 Linker derde
@@ -15534,6 +15664,12 @@ Kluis ‘{}’ opgeslagen.
 Saved to /etc/hosts.
 Opgeslagen in /etc/hosts.
 
+Saved {} from the Vault on {}.
+{} opgeslagen uit de kluis op {}.
+
+Saved {} from this computer’s Vault.
+{} opgeslagen uit de kluis van deze computer.
+
 Saved “{}”.
 ‘{}’ opgeslagen.
 
@@ -15749,6 +15885,12 @@ Onderdeel:
 
 Section: {}
 Onderdeel: {}
+
+Sections
+Secties
+
+Sections and tags
+Secties en labels
 
 Secure Note
 Beveiligde notitie
@@ -17559,7 +17701,7 @@ Tabs on Agent Screens are never given a code.
 Tabbladen op agentschermen krijgen nooit een code.
 
 Tag
-Tag
+Label
 
 Tags:
 Labels:
@@ -18946,6 +19088,12 @@ Deze computer draait Fedora {}.
 This computer's sensor sees when someone is in front of it.
 De sensor van deze computer detecteert of er iemand voor het scherm zit.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+Olo op deze computer is ouder en bewaart van elk onderdeel alleen de velden en labels. Werk Olo op deze computer bij voordat je importeert om ook bijlagen en secties mee te nemen.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+Olo op deze computer is ouder en bewaart van elk onderdeel alleen de velden. Werk Olo op deze computer bij voordat je importeert om ook bijlagen, secties en labels mee te nemen.
+
 This computer’s Token Manager
 Token Manager van deze computer
 
@@ -19047,6 +19195,9 @@ Dit bevat {}, dat niet zichtbaar is: het wordt niet aangeboden om te kopiëren.
 This holds {}, which don’t show: it isn’t offered to copy.
 Dit bevat {}, die niet zichtbaar zijn: het wordt niet aangeboden om te kopiëren.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+Deze host kan nu alles bewaren. Importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
 This host isn’t connected.
 Deze host is niet verbonden.
 
@@ -19100,6 +19251,12 @@ Olo Agent Armada op deze host is ouder: werk het bij om de bestanden te zien.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 De Olo Agent Armada van deze host is ouder: werk hem bij met {} om hier skills te installeren.
+
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+De kluis van deze host kan nog geen bijlagen of labels bewaren. Stel de kluis in met ‘Instellen…’ voordat je importeert om die ook mee te nemen.
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+De kluisdienst van deze host is ouder en bewaart van elk onderdeel alleen de velden. Werk de dienst bij met ‘Bijwerken…’ voordat je importeert om ook bijlagen, secties en labels mee te nemen.
 
 This host’s daemon is older than Run Again: update Olo there.
 De daemon van deze host is ouder dan ‘Opnieuw uitvoeren’: werk Olo daar bij.
@@ -19365,6 +19522,18 @@ Te doen
 
 To allow it, you can also {}.
 U kunt ook {} om dit toe te staan.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+Stel de kluis van deze host in met ‘Instellen…’ en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+Werk Olo op deze computer bij en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+Werk Olo op {} bij en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+Werk de kluisdienst bij met ‘Bijwerken…’ en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
 
 To do
 Te doen
@@ -23039,7 +23208,7 @@ systemd is required on the target host
 systemd is vereist op de doelhost
 
 tags
-tags
+labels
 
 taken as at least {}% busy
 geldt als minstens {}% bezet
@@ -23523,6 +23692,10 @@ other: {n} achtergrondprocessen hebben lagere prioriteit
 {n} Events Found
 one: {n} afspraak gevonden
 other: {n} afspraken gevonden
+
+{n} Items Are Incomplete
+one: {n} onderdeel is onvolledig
+other: {n} onderdelen zijn onvolledig
 
 {n} Items Selected
 one: {n} onderdeel geselecteerd
@@ -25760,6 +25933,12 @@ quotum {1} van {0}
 {}–{}% performance range
 Prestatiebereik {}–{}%
 
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+Olo op {} is ouder en bewaart van elk onderdeel alleen de velden en labels. Werk Olo op {} bij voordat je importeert om ook bijlagen en secties mee te nemen.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+Olo op {} is ouder en bewaart van elk onderdeel alleen de velden. Werk Olo op {} bij voordat je importeert om ook bijlagen, secties en labels mee te nemen.
+
 {}’s Screens Can’t Be Reached
 De schermen van {} zijn onbereikbaar
 
@@ -27835,8 +28014,8 @@ Merging…
 Bezig met samenvoegen…
 
 Merge {n} items into one. Passwords keeps each distinct field, website, tag and note.
-one: {n} onderdeel samenvoegen. Passwords bewaart alle unieke velden, websites, tags en notities.
-other: {n} onderdelen samenvoegen tot één onderdeel. Passwords bewaart alle unieke velden, websites, tags en notities.
+one: {n} onderdeel samenvoegen. Passwords bewaart alle unieke velden, websites, labels en notities.
+other: {n} onderdelen samenvoegen tot één onderdeel. Passwords bewaart alle unieke velden, websites, labels en notities.
 
 Primary item:
 Hoofdonderdeel:
@@ -27860,13 +28039,16 @@ Added websites:
 Toegevoegde websites:
 
 Added tags:
-Toegevoegde tags:
+Toegevoegde labels:
 
 Notes appended from:
 Notities toegevoegd uit:
 
 Attachments carried over:
 Bewaarde bijlagen:
+
+Attachments, sections and tags
+Bijlagen, secties en labels
 
 Kept differing “{}” from “{}” under {}
 Afwijkende waarde voor ‘{}’ uit ‘{}’ bewaard onder {}

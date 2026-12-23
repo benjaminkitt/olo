@@ -448,6 +448,12 @@ Un coffre appartient à un projet. Lancez un agent principal pour créer le prem
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 Un coffre appartient à un projet : lancez un agent principal pour créer le premier projet de cet hôte.
 
+A Vault item can have up to 100 attachments.
+Un élément du coffre peut avoir jusqu’à 100 pièces jointes.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+Les pièces jointes d’un élément du coffre peuvent occuper jusqu’à 64 Mo au total.
+
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 Un fichier WireGuard (du serveur ou de wg-quick) est conservé avec ses clés ; tant qu’il est connecté, seuls ses serveurs DNS sont interrogés.
 
@@ -1598,6 +1604,12 @@ Une app
 An application is keeping the display awake.
 Une application garde l’écran allumé.
 
+An attachment can hold up to 8 MB.
+Une pièce jointe peut occuper jusqu’à 8 Mo.
+
+An attachment needs a name of one line, up to 255 characters.
+Une pièce jointe doit avoir un nom d’une seule ligne, de 255 caractères au maximum.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 Une configuration antérieure a donné à olo-agent-armada sudo sans mot de passe ici, comme le dit son relevé sur l’hôte : tant qu’il l’a, chaque agent de cet hôte peut être root, sans bac à sable.
 
@@ -2304,6 +2316,12 @@ Connexion au flux du terminal…
 
 Attachments
 Pièces jointes
+
+Attachments and sections
+Pièces jointes et sections
+
+Attachments and tags
+Pièces jointes et étiquettes
 
 Attach…
 Joindre…
@@ -3464,6 +3482,9 @@ Choisissez leur apparence et leur son dans Notifications.
 Choose one item alone to preview it.
 Sélectionnez un seul élément pour l’afficher ici.
 
+Choose one item alone to see its fields.
+Sélectionnez un seul élément pour voir ses champs.
+
 Choose the accounts of this computer’s Token Manager to sync.
 Choisissez les comptes du Token Manager de cet ordinateur à synchroniser.
 
@@ -4203,9 +4224,19 @@ Copié
 Copied a reference to {}.
 Référence à {} copiée.
 
+Copied a reference to “{}” of “{}”.
+Référence à « {} » de « {} » copiée.
+
+Copied a reference to “{}”.
+Référence à « {} » copiée.
+
 Copied from {0}’s terminal: {1} characters
 one: Copié depuis le terminal de {0} : {1} caractère
 other: Copié depuis le terminal de {0} : {1} caractères
+
+Copied references to {n} items.
+one: Référence à {n} élément copiée.
+other: Références à {n} éléments copiées.
 
 Copied the reference to “{}”’s {}.
 Référence à {1} de « {0} » copiée.
@@ -4215,6 +4246,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} copié. Il quitte le presse-papiers dans {} secondes.
+
+Copied “{}”.
+« {} » copié.
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+« {} » copié. Il quittera le presse-papiers dans {} secondes.
 
 Copied!
 Copié !
@@ -4552,8 +4589,14 @@ Impossible de lire les fichiers collés dans {} : {}.
 Couldn’t read the key: {}
 Impossible de lire la clé : {}
 
+Couldn’t read this item’s fields
+Impossible de lire les champs de cet élément
+
 Couldn’t read your password store: {}
 Impossible de lire votre coffre de mots de passe : {}
+
+Couldn’t read “{}”: {}.
+Impossible de lire « {} » : {}.
 
 Couldn’t remove
 Retrait impossible
@@ -4581,6 +4624,12 @@ Impossible d’enregistrer les réglages : {}
 
 Couldn’t save your passwords: {}
 Impossible d’enregistrer vos mots de passe : {}
+
+Couldn’t save {} from the Vault on {}: {}.
+Impossible d’enregistrer {} depuis le coffre de {} : {}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+Impossible d’enregistrer {} depuis le coffre de cet ordinateur : {}.
 
 Couldn’t save {}: {}.
 Impossible d’enregistrer {} : {}.
@@ -6625,6 +6674,9 @@ Affiné sur vos commandes les plus récentes une minute après les avoir tapées
 Finger
 Doigt
 
+Fingerprint
+Empreinte
+
 Fingerprint:
 Empreinte :
 
@@ -7537,6 +7589,9 @@ Masquer la liste des discussions
 Hide Deskbar
 Masquer la Deskbar
 
+Hide Details
+Masquer les détails
+
 Hide List
 Masquer la liste
 
@@ -7723,6 +7778,12 @@ IMAP sur TLS utilise le port 993.
 INI
 INI
 
+Imported From
+Importé depuis
+
+Imported “{}” into the Vault without its {}.
+« {} » importé dans le coffre sans ses {}.
+
 Its menu needs you: slow response
 Son menu a besoin de vous : réponse lente
 
@@ -7735,6 +7796,9 @@ Garder moins d’historique de défilement sur {} ?
 Keep {n} Lines
 one: Garder {n} ligne
 other: Garder {n} lignes
+
+Key Type
+Type de clé
 
 Leftovers
 Restes
@@ -8541,6 +8605,18 @@ Aucune app ne peut l’utiliser
 No built-in camera
 Aucune caméra intégrée
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+Non affichée. Les agents pourront s’en servir pour se connecter en SSH une fois qu’elle sera partagée.
+
+Not shown. Agents sign in through SSH with it.
+Non affichée. Les agents s’en servent pour se connecter en SSH.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+Non affichée. Rien ne l’utilise tant que l’usage de la clé est désactivé.
+
+Not shown. Only release signing uses it.
+Non affichée. Seule la signature des versions l’utilise.
+
 Olo Doctor sets up this key
 Olo Doctor configure cette touche
 
@@ -8589,6 +8665,15 @@ Ouvrir le dossier Vidéos
 Photo
 Photo
 
+Private Key
+Clé privée
+
+Public Key
+Clé publique
+
+Reading fields…
+Lecture des champs…
+
 Recording {}
 Enregistrement {}
 
@@ -8616,6 +8701,9 @@ Réponse retenue
 Reply withheld by the provider
 Réponse retenue par le fournisseur
 
+Reveal
+Afficher
+
 Rotate automatically in tablet mode
 Faire pivoter automatiquement en mode tablette
 
@@ -8632,6 +8720,9 @@ other: L’historique de défilement de cet ordinateur est maintenant de {n} lig
 Scrollback on {} is now {n} lines.
 one: L’historique de défilement de {} est maintenant de {n} ligne.
 other: L’historique de défilement de {} est maintenant de {n} lignes.
+
+Select an item above to see its fields here.
+Sélectionnez un élément ci-dessus pour voir ses champs ici.
 
 Setting up the Vault service…
 Configuration du service du coffre…
@@ -8714,6 +8805,15 @@ Retardateur
 Timer:
 Retardateur :
 
+Update Olo on this computer to see this item’s other fields here.
+Mettez à jour Olo sur cet ordinateur pour voir ici les autres champs de cet élément.
+
+Update Olo on {} to see this item’s other fields here.
+Mettez à jour Olo sur {} pour voir ici les autres champs de cet élément.
+
+Vault Details
+Détails du coffre
+
 Video
 Vidéo
 
@@ -8724,8 +8824,23 @@ other: Ce qu’ont laissé {n} téléchargements interrompus est supprimé.
 Clean pacman’s package cache?
 Vider le cache des paquets de pacman ?
 
+Websites
+Sites web
+
 Your account can’t read {}.
 Votre compte ne peut pas lire {}.
+
+attachments
+pièces jointes
+
+attachments and sections
+pièces jointes et sections
+
+attachments and tags
+pièces jointes et étiquettes
+
+attachments, sections and tags
+pièces jointes, sections et étiquettes
 
 can't reach the sound server
 impossible de joindre le serveur audio
@@ -8733,14 +8848,26 @@ impossible de joindre le serveur audio
 can't record
 impossible d’enregistrer
 
+couldn’t read its attachment “{}”: {}
+impossible de lire sa pièce jointe « {} » : {}
+
 no windows open
 aucune fenêtre ouverte
+
+sections
+sections
+
+sections and tags
+sections et étiquettes
 
 the camera gave no picture before the video ended
 la caméra n’a donné aucune image avant la fin de la vidéo
 
 the camera stopped before it gave the picture
 la caméra s’est arrêtée avant de donner l’image
+
+the host answered something else
+l’hôte a répondu autre chose
 
 the microphone the person agreed to couldn't be opened
 impossible d’ouvrir le micro accepté
@@ -9573,6 +9700,9 @@ Laissé vide, l’onglet montre de nouveau ce qui y tourne : le titre de son pro
 
 Left Half
 Moitié gauche
+
+Left Out
+Non importé
 
 Left Third
 Tiers gauche
@@ -15534,6 +15664,12 @@ Coffre « {} » enregistré.
 Saved to /etc/hosts.
 Enregistré dans /etc/hosts.
 
+Saved {} from the Vault on {}.
+{} enregistré depuis le coffre de {}.
+
+Saved {} from this computer’s Vault.
+{} enregistré depuis le coffre de cet ordinateur.
+
 Saved “{}”.
 « {} » enregistré.
 
@@ -15749,6 +15885,12 @@ Section :
 
 Section: {}
 Section : {}
+
+Sections
+Sections
+
+Sections and tags
+Sections et étiquettes
 
 Secure Note
 Note sécurisée
@@ -18946,6 +19088,12 @@ Cet ordinateur exécute Fedora {}.
 This computer's sensor sees when someone is in front of it.
 Le capteur de cet ordinateur voit quand quelqu’un est devant.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+L’Olo de cet ordinateur est plus ancien et ne garde que les champs et les étiquettes de chaque élément. Pour importer aussi les pièces jointes et les sections, mettez à jour Olo sur cet ordinateur avant d’importer.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+L’Olo de cet ordinateur est plus ancien et ne garde que les champs de chaque élément. Pour importer aussi les pièces jointes, les sections et les étiquettes, mettez à jour Olo sur cet ordinateur avant d’importer.
+
 This computer’s Token Manager
 Token Manager de cet ordinateur
 
@@ -19047,6 +19195,9 @@ Ceci contient {}, qui ne s’affiche pas : ce n’est pas proposé à la copie
 This holds {}, which don’t show: it isn’t offered to copy.
 Ceci contient {}, qui ne s’affichent pas : ce n’est pas proposé à la copie.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+Cet hôte peut maintenant tout garder. Pour importer le reste, importez de nouveau. De nouveaux éléments seront ajoutés : retirez donc les éléments incomplets.
+
 This host isn’t connected.
 Cet hôte n’est pas connecté.
 
@@ -19100,6 +19251,12 @@ L’Olo Agent Armada de cet hôte est plus ancien : mettez-le à jour pour voi
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 L’Olo Agent Armada de cet hôte est plus ancien : mettez-le à jour avec {} pour installer les compétences d’ici.
+
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+Le coffre de cet hôte ne peut pas encore garder les pièces jointes ni les étiquettes. Pour les importer aussi, configurez-le avec « Configurer… » avant d’importer.
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+Le service du coffre de cet hôte est plus ancien et ne garde que les champs de chaque élément. Pour importer aussi les pièces jointes, les sections et les étiquettes, mettez-le à jour avec « Mettre à jour… » avant d’importer.
 
 This host’s daemon is older than Run Again: update Olo there.
 Le démon de cet hôte est antérieur à « Relancer » : mettez Olo à jour là-bas.
@@ -19365,6 +19522,18 @@ To Do
 
 To allow it, you can also {}.
 Pour l’autoriser, vous pouvez aussi {}.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+Pour importer le reste, configurez le coffre de cet hôte avec « Configurer… » et importez de nouveau. De nouveaux éléments seront ajoutés : retirez donc les éléments incomplets.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+Pour importer le reste, mettez à jour Olo sur cet ordinateur et importez de nouveau. De nouveaux éléments seront ajoutés : retirez donc les éléments incomplets.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+Pour importer le reste, mettez à jour Olo sur {} et importez de nouveau. De nouveaux éléments seront ajoutés : retirez donc les éléments incomplets.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+Pour importer le reste, mettez à jour le service du coffre avec « Mettre à jour… » et importez de nouveau. De nouveaux éléments seront ajoutés : retirez donc les éléments incomplets.
 
 To do
 À faire
@@ -23524,6 +23693,10 @@ other: {n} processus d’arrière-plan ralentis
 one: {n} événement trouvé
 other: {n} événements trouvés
 
+{n} Items Are Incomplete
+one: {n} élément est incomplet
+other: {n} éléments sont incomplets
+
 {n} Items Selected
 one: {n} élément sélectionné
 other: {n} éléments sélectionnés
@@ -25760,6 +25933,12 @@ quota de {}
 {}–{}% performance range
 plage de performances de {} à {} %
 
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+L’Olo de {} est plus ancien et ne garde que les champs et les étiquettes de chaque élément. Pour importer aussi les pièces jointes et les sections, mettez à jour Olo sur {} avant d’importer.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+L’Olo de {} est plus ancien et ne garde que les champs de chaque élément. Pour importer aussi les pièces jointes, les sections et les étiquettes, mettez à jour Olo sur {} avant d’importer.
+
 {}’s Screens Can’t Be Reached
 Les écrans de {} sont injoignables
 
@@ -27871,6 +28050,9 @@ Notes ajoutées depuis :
 
 Attachments carried over:
 Pièces jointes conservées :
+
+Attachments, sections and tags
+Pièces jointes, sections et étiquettes
 
 Kept differing “{}” from “{}” under {}
 La valeur différente du champ « {} » de « {} » est conservée sous {}

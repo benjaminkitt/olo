@@ -1,6 +1,7 @@
 //! A project's Vault table, sharing controls and Set Up offer.
 
 use super::*;
+use crate::vault_import_dialog::{Keeps, Target};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use olo_kit::search::{SearchEvent, SearchField, search_field};
 
@@ -47,10 +48,18 @@ fn share_menu(enabled: bool) -> Menu {
         .enabled(enabled)
 }
 
+/// An open Import dialog, and the Vault it was opened for: its host
+/// ([`ArmadaApp::host_key`]) and its project.
+struct ImportWindow {
+    host: String,
+    tree: String,
+    window: olo_kit::WindowHandle<VaultImportDialog>,
+}
+
 /// Keep the labels and their measured widths between draws.
 pub struct VaultPane {
-    items: ListModel,
-    search: Child<SearchField>,
+    pub(crate) items: ListModel,
+    pub(crate) search: Child<SearchField>,
     query: String,
     rows: Vec<usize>,
     tags: Vec<String>,
@@ -76,6 +85,11 @@ pub struct VaultPane {
     by_w: f32,
     added_w: f32,
     share_w: f32,
+    /// The selected item's pane under the table (issue #177).
+    pub(crate) details: crate::vault_details::VaultDetails,
+    /// How tall the room for the table and the pane was at the last layout.
+    middle_h: Option<f32>,
+    imports: Vec<ImportWindow>,
 }
 
 impl VaultPane {
@@ -83,10 +97,15 @@ impl VaultPane {
     pub(crate) fn main_list(&self) -> &ListModel {
         &self.items
     }
+
+    /// How the item at `at` (in the Vault's order) is shared, as the table says it.
+    pub(crate) fn shared_said(&self, at: usize) -> Option<String> {
+        self.sharing.get(at).cloned()
+    }
 }
 
 impl VaultPane {
-    pub(crate) fn new(cx: &mut Cx<ArmadaApp>) -> Self {
+    pub(crate) fn new(cx: &mut Cx<ArmadaApp>, kept_split: Option<(f32, bool)>) -> Self {
         let search = search_field(cx, "Search titles and tags");
         cx.subscribe(&search, |app: &mut ArmadaApp, event: &SearchEvent, cx| {
             if let SearchEvent::Changed = event {
@@ -114,6 +133,9 @@ impl VaultPane {
             by_w: 80.0,
             added_w: 70.0,
             share_w: 74.0,
+            details: crate::vault_details::VaultDetails::new(kept_split),
+            middle_h: None,
+            imports: Vec::new(),
         }
     }
 }
@@ -230,7 +252,7 @@ impl VaultReach {
     }
 }
 
-fn column_width<'a>(labels: impl Iterator<Item = &'a str>) -> f32 {
+pub(crate) fn column_width<'a>(labels: impl Iterator<Item = &'a str>) -> f32 {
     let widths = labels.map(|text| f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))));
     (widths.fold(0.0, f32::max) + 14.0).ceil()
 }
@@ -271,6 +293,42 @@ fn place_of(url: &str) -> String {
 }
 
 impl ArmadaApp {
+    /// The details pane's split: there while the tab lists items, none over a whole-page
+    /// state (the Vault moving or unavailable, no project, nothing in it).
+    pub(crate) fn vault_split(&self) -> Option<&olo_kit::widgets::Split> {
+        let listing = self.active_tree.is_some() && !self.vault.items.is_empty() && !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable);
+        listing.then_some(&self.vault_pane.details.split)
+    }
+
+    /// Import into the Vault's window, for project `tree_id`'s.
+    pub(crate) fn open_vault_import(&mut self, conn: Arc<ArmadaConn>, tree_id: String, landed: crate::vault_import_dialog::OnVaultImported) {
+        let host = self.host_key();
+        // (Where the Vault can't say what it keeps, an item is sent whole: refused, it is
+        // said why, and nothing is left out unsaid.)
+        let to = self.vault_import_target(&host, &tree_id).unwrap_or_else(|| Target { conn, host: self.vault_host_name(), reach: VaultReach::of(&self.vault), keeps: Keeps::Whole });
+        let window = VaultImportDialog::open(to, tree_id.clone(), landed);
+        self.vault_pane.imports.push(ImportWindow { host, tree: tree_id, window });
+    }
+
+    /// Where an import into the Vault of `host`'s project `tree` goes now, whether or not
+    /// this window shows it. None while the host is away, or can't say what it keeps.
+    fn vault_import_target(&self, host: &str, tree: &str) -> Option<Target> {
+        let (conn, vault) = self.held_vault(host, tree)?;
+        Some(Target { conn, host: self.host_named(host.split('\n').next()?), reach: VaultReach::of(vault), keeps: Keeps::of(vault)? })
+    }
+
+    /// Tells each open Import dialog of its Vault as it is now (one that has heard the same
+    /// does nothing). Its host may have been set up or updated since it opened, on a new
+    /// connection, and may not be the one this window shows.
+    pub(crate) fn import_windows_told(&mut self) {
+        self.vault_pane.imports.retain(|import| import.window.is_open());
+        for import in &self.vault_pane.imports {
+            if let Some(to) = self.vault_import_target(&import.host, &import.tree) {
+                let _ = import.window.messenger().send(crate::vault_import_dialog::VaultImportMsg::Told(to));
+            }
+        }
+    }
+
     fn can_install_vault(&self) -> bool {
         matches!(self.vault.storage, VaultStorage::Legacy | VaultStorage::Unavailable) || self.vault.service_update
     }
@@ -355,6 +413,7 @@ impl ArmadaApp {
         pane.user_w = column_width(self.vault.items.iter().filter_map(|i| i.username.as_deref())).clamp(90.0, 180.0);
         pane.place_w = column_width(pane.places.iter().map(String::as_str)).clamp(80.0, 180.0);
         pane.format = None;
+        self.import_windows_told();
     }
 
     pub(crate) fn clear_vault_filter(&mut self, cx: &mut Cx<Self>) {
@@ -380,11 +439,21 @@ impl ArmadaApp {
             .collect();
         if !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable) {
             let ids: HashSet<_> = pane.rows.iter().map(|&i| &self.vault.items[i].item_id).collect();
-            let before = self.selected_vault_items.len();
-            self.selected_vault_items.retain(|id| ids.contains(id));
-            if self.selected_vault_items.len() != before {
+            let still: Vec<String> = self.selected_vault_items.iter().filter(|id| ids.contains(id)).cloned().collect();
+            if still != self.selected_vault_items {
+                self.select_vault_items(still);
                 self.keep_vault_question();
             }
+        }
+    }
+
+    /// Items `ids` selected. What was read of the one selected before is forgotten here and
+    /// now, a secret still on its way too: the window may not draw before that one is
+    /// selected again.
+    pub(crate) fn select_vault_items(&mut self, ids: Vec<String>) {
+        if self.selected_vault_items != ids {
+            self.selected_vault_items = ids;
+            self.vault_pane.details.forget_secrets();
         }
     }
 
@@ -452,8 +521,9 @@ impl ArmadaApp {
 
     /// The table's selection changed.
     pub(crate) fn vault_picked(&mut self, cx: &mut Cx<Self>) {
-        self.selected_vault_items =
+        let picked =
             self.vault_pane.items.selected_rows().into_iter().filter_map(|row| self.vault_pane.rows.get(row).and_then(|&i| self.vault.items.get(i)).map(|item| item.item_id.clone())).collect();
+        self.select_vault_items(picked);
         self.keep_vault_question();
         cx.invalidate();
     }
@@ -463,7 +533,8 @@ impl ArmadaApp {
     pub(crate) fn vault_context(&mut self, row: usize, at: olo_kit::Point<olo_kit::Pixels>, cx: &mut Cx<Self>) {
         let Some(item) = self.vault_pane.rows.get(self.vault_pane.items.app_row(row)).and_then(|&i| self.vault.items.get(i)) else { return };
         if !self.selected_vault_items.contains(&item.item_id) {
-            self.selected_vault_items = vec![item.item_id.clone()];
+            let picked = vec![item.item_id.clone()];
+            self.select_vault_items(picked);
             self.keep_vault_question();
         }
         let idle = self.pending_confirm.is_none() && self.sheet == InlineSheet::None;
@@ -474,11 +545,12 @@ impl ArmadaApp {
         if self.vault.storage == VaultStorage::Service && idle {
             menu = menu.submenu(share_menu(true));
         }
-        let menu = menu.item(self.remove_vault_label(), "remove").enabled(idle);
+        let menu = menu.item(self.remove_vault_label(), "remove").enabled(idle).separator().item("Copy Reference", "reference");
         let view = cx.view_ref();
         olo_kit::menu::context_menu(cx, menu, at, move |command, wcx| match command {
             "edit" => view.send(wcx, Msg::VaultEdit),
             "remove" => view.send(wcx, Msg::RemoveSelectedVaultItem),
+            "reference" => view.send(wcx, Msg::VaultReference),
             other => {
                 if let Some(choice) = ShareChoice::from_command(other) {
                     view.send(wcx, Msg::VaultShareChoice(choice));
@@ -501,6 +573,7 @@ impl ArmadaApp {
             menu = menu.item("Edit…", "vault.edit").enabled(available && self.selected_vault_items.len() == 1);
         }
         menu = menu.item(self.remove_vault_label(), "vault.remove").enabled(available);
+        menu = menu.separator().item("Copy Reference", "vault.reference").enabled(available);
         if self.can_install_vault() {
             let label = match self.vault.storage {
                 VaultStorage::Legacy => "Set Up…",
@@ -521,6 +594,7 @@ impl ArmadaApp {
             "vault.remove" => Msg::RemoveSelectedVaultItem,
             "vault.setup" => Msg::VaultSetUp,
             "vault.retry" => Msg::VaultRetry,
+            "vault.reference" => Msg::VaultReference,
             _ => {
                 let Some(choice) = ShareChoice::from_command(command) else { return false };
                 Msg::VaultShareChoice(choice)
@@ -720,6 +794,39 @@ impl ArmadaApp {
             heading.into_element()
         };
 
+        // (Under the table, the selected item's pane, as Activity's preview is under its
+        // list; not over a whole-page state. The room for both is what the last layout gave,
+        // told as it is laid out: on the first, a guess, put right before anything is drawn.)
+        let show_split = self.vault_split().is_some();
+        let guess = (avail_h - 4.0 * (m::CONTROL_HEIGHT + m::STACK)).max(0.0);
+        let middle_h = self.vault_pane.middle_h.unwrap_or(guess);
+        let rest = olo_kit::widgets::list_height(3, m::LIST_ROW, true);
+        let split = self.vault_pane.details.split.clone();
+        let (pane_h, _) = if show_split { crate::board::split_heights(&split, middle_h, rest) } else { (0.0, middle_h) };
+        let behind_sidebar = self.side_pane.alone() && self.side_pane.showing();
+        self.vault_details_show(show_split && pane_h > 0.0 && !split.gave_way() && !behind_sidebar, cx);
+        let middle = if show_split {
+            let on_change = cx.msg(Msg::VaultDetails(crate::vault_details::DetailsMsg::SplitMoved));
+            let inner_w = avail_w - self.page_insets();
+            crate::board::split_under(&split, pane_h, "Vault Details", on_change, items, |h| self.build_vault_details(cx, inner_w, h))
+        } else {
+            div().flex_1().min_h_0().w_full().child(items).into_element()
+        };
+        let middle = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .on_bounds_changed(cx.listener(|this: &mut Self, b: &Bounds<Pixels>, cx| {
+                let h = f32::from(b.size.height);
+                if this.vault_pane.middle_h != Some(h) {
+                    this.vault_pane.middle_h = Some(h);
+                    cx.invalidate();
+                }
+            }))
+            .child(middle);
+
         let mut page =
             div().size_full().flex().flex_col().gap(px(m::STACK)).child(div().flex().flex_col().w_full().flex_shrink_0().gap(px(self.signing_gap(cx))).child(heading).children(self.signing_row(cx)));
         if self.can_install_vault() {
@@ -753,9 +860,12 @@ impl ArmadaApp {
         if let Some(notice) = notice {
             page = page.child(notice);
         }
-        page = page.child(div().flex_1().min_h_0().w_full().child(items));
+        page = page.child(middle);
         if let Some(alert) = self.build_confirm_alert_for_tab(MainTab::Vault, cx) {
             page = page.child(alert);
+        }
+        if let Some(bar) = self.vault_saving_bar(cx) {
+            page = page.child(bar);
         }
 
         // The footer: put one in by hand or from a person's store, take one out; when it was
@@ -883,6 +993,52 @@ mod tests {
         });
         let (folded, unfolded) = folded_and_not(&window, |nodes| columns(nodes).iter().any(|(title, _)| title == "Title"));
         assert_eq!(columns(&folded), columns(&unfolded), "the Vault's columns folded, and unfolded in a page as wide");
+        window.close();
+    }
+
+    /// An Import window that is open hears of its host's update as the app does. (Fault: it
+    /// went on saying what to do before an import that had been done since, and left out
+    /// what the host could keep by then.)
+    #[test]
+    fn an_open_import_window_hears_of_its_hosts_update() {
+        use crate::projects::test_host::{WAIT, comes_to_show};
+        const BEFORE: &str = "This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.";
+        if crate::pins::pin_files::tests::in_a_home_of_its_own("vault_tab::tests::an_open_import_window_hears_of_its_hosts_update").is_none() {
+            return;
+        }
+        // SAFETY: the process is this test's alone, with no window up yet. (The window asks
+        // the person's password store for its list: none here.)
+        unsafe { std::env::set_var("OLO_ARMADA_OP_BIN", "/bin/false") };
+        let _lint = olo_kit::lint::Lint::new();
+        let vault = |whole: bool| {
+            serde_json::from_value::<VaultSnapshot>(
+                serde_json::json!({ "tree_id": "t", "owner_handle": "", "supports_key_use": true, "keeps_whole_items": whole, "keeps_sections": whole, "items": [] }),
+            )
+            .unwrap()
+        };
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: "/nowhere".into(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let older = vault(false);
+        let import = ask(&window, move |app, _| {
+            app.connecting = false;
+            app.conn = Some(conn.clone());
+            app.active_tree = Some("t".into());
+            app.vault = older;
+            app.vault_changed();
+            app.open_vault_import(conn, "t".into(), Arc::new(|_, _| {}));
+            app.vault_pane.imports[0].window.clone()
+        });
+        assert!(comes_to_show(&import, BEFORE), "nothing is said of what an older Olo leaves out");
+        let news = vault(true);
+        ask(&window, move |app, cx| app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::VaultUpdated(news))), cx));
+        let until = std::time::Instant::now() + WAIT;
+        while crate::projects::test_host::shows(&import, BEFORE) {
+            assert!(std::time::Instant::now() < until, "the open window never heard of the update");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        import.close();
         window.close();
     }
 
@@ -1015,7 +1171,7 @@ mod tests {
         ask_outer();
         let came = ask(&window, |app, cx| {
             let landed: olo_armada_proto::VaultItemSummary = serde_json::from_value(item("v4", "Delta")).unwrap();
-            app.message(Msg::VaultItemLanded(app.project_generation, landed, false), cx);
+            app.message(Msg::VaultItemLanded(app.project_generation, landed, false, None), cx);
             let came = (app.pending_confirm.is_some(), app.selected_vault_items.clone());
             answer_late(app, cx);
             news(app, "", cx);

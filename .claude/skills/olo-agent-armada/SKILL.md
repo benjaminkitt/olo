@@ -1060,11 +1060,13 @@ All four are built into `oa` and the `Olo Agent Armada` desktop client (on Olo D
 # Agents can use the items shared with their project and can add shared items.
 oa vault list <TREE_ID> --json
 printf '%s' "$SECRET" | oa vault add <TREE_ID> "Staging Admin" --username qa@ex.com --password-stdin --url https://staging.ex.com
-oa vault get <TREE_ID> <ITEM_ID> --field password          # a field of an item you can use
+oa vault get <TREE_ID> <ITEM_ID> --field password          # a field of an item you can use (with no option: every field, its secrets too)
+oa vault get <TREE_ID> <ITEM_ID> --outline                 # its fields, sections, websites and attachments, no secret read
+oa vault get <TREE_ID> <ITEM_ID> --file <ID|NAME> --out <PATH>  # an attachment's bytes, to a new file only you can read
 # An SSH key in the Vault is never read (`--field private_key_public` gives its public key): your
 # `ssh` and `git` use it through your run's SSH agent (`SSH_AUTH_SOCK`).
 oa vault rm <TREE_ID> <ITEM_ID>                            # what you added (a person removes any item)
-oa vault import <TREE_ID> "op://Work/Staging Stripe"        # a person imports from Passwords or 1Password; use --private to keep sharing off
+oa vault import <TREE_ID> "op://Work/Staging Stripe"        # a person imports from Passwords or 1Password, the item whole; use --private to keep sharing off
 oa vault allow-ssh SHA256:…                                # a person clears a fingerprint after removing all reserved copies
 oa vault reserve <TREE_ID> <ITEM_ID> crx                   # only a person can reserve an unshared key (crx, ed25519 or ml-dsa-87)
 oa vault public TREE ITEM                                  # a person exports the public key and its fingerprint
@@ -1171,7 +1173,7 @@ A screen's name is letters, digits, `-` and `_`. **An agent's screens run in its
 state in its own folder, `OLO_SCREENS_STATE`) and are its own from their start (`oa screen start`, or `olo-screen start` there, which is the same); each
 counts against its `max_screens`. A screen is never given to another agent afterwards (`oa screen
 assign` is refused): start one for it instead.
-> Run `oa vault list` to see this project's shared items. You can remove items you added. People can use all items and change sharing. On hosts with the Vault service, the service keeps the database and keys in its own account and logs reads, fills and signatures. Older hosts share the whole project Vault. Use `--password-stdin` to add a password. Read it at the point of use and keep it out of commands, files and messages.
+> Run `oa vault list` to see this project's shared items. A person may give you a Vault reference: one line that names an item, a field, a website, an attachment or an SSH key, and ends with the `oa` command that reads it. Run that command. An item's command lists it with `--outline`, which reads no secret. Then read the field you need with `--field KEY`. Each website is a field (`website`, `website_2`). An attachment's command saves it to a new file with `--out NAME`. If two attachments have the same name, use the ID that `--outline` lists. An attachment holds up to 8 MB. You can remove items you added. People can use all items and change sharing. On hosts with the Vault service, the service keeps the database and keys in its own account and logs reads, fills and signatures. Older hosts share the whole project Vault. Use `--password-stdin` to add a password. Read it at the point of use and keep it out of commands, files and messages.
 > Never import a release key on a host with a legacy Vault. It cannot keep the key out of SSH. Set up the Vault service first.
 > Before sharing a release key, a person reserves it for its role. The Vault refuses SSH signatures with reserved keys, even on connections that listed the key earlier. Sharing a reserved item gives no permission to sign releases. Only the named run can use a signing grant. Use the release's public key fingerprint as PIN. The grant ends when sharing stops, the run ends, the Vault service restarts or a person revokes it. Every signature appears in Activity.
 > An agent of another project gets none of this project's Vault. The daemon checks sharing on every read, fill and signature. **Never connect to the Vault service's socket yourself.** The daemon and agents run as one account. The service treats any program that connects as that account as the daemon. No request can read an SSH private key.

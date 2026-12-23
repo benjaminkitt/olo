@@ -62,6 +62,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![The first login asks for the password in Olo's own window](2026-12-22/134533-the-first-login-asks-for-the-password-in-olo-s-o.png)
 
+### Armada: a Vault item’s details under the list
+
+*06:31* — Selecting an item in the Vault tab shows its username, websites, fields by section and attachments under the list, with its tags, who added it and where it came from beside them. A secret stays as dots until the person presses Reveal or Copy. Each row’s menu has Copy Reference, a line for an agent that names the field and the command that reads it, without the value. Import from Passwords now brings empty fields, every website, sections and attachments.
+
+![Armada: a Vault item’s details under the list](2026-12-22/063132-armada-a-vault-item-s-details-under-the-list.png)
+
 ### Helm's tiles use the terminal colours you chose
 
 *01:12* — Tiles in Helm now draw a lead's terminal in the scheme set in View ▸ Terminal, as the project view does. Here the desktop is light and terminals are Always Dark. Cedar Market's tile has the dark scheme's ground, text, ANSI colours and cursor. Dock Ledger is waiting for its first picture on the same ground. Billing is stopped, so its message stays in the window's colours. Before, the tiles took the desktop's colours, so terminals set to dark showed on white (issue 219).

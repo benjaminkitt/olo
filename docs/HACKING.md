@@ -53643,6 +53643,269 @@ before returning a signature. The daemon records the same details
 in its audit log and the project's Activity before replying to the agent.
 Neither record includes the manifest or the private key.
 
+#### Whole items: sections, websites and attachments (issues #177 and #187)
+
+Import brings an item over whole: every field, empty ones too, with its
+section and its kind (`concealed`, `string`, `otp` and so on), every
+website, and every attachment. Each website is a field of kind `website`
+(keys `website`, `website_2` and so on), and the primary one is also the
+item's `url`. When two of the store's fields would have the same key,
+the later one gets `_2`, `_3` and so on, so each can be read by its key.
+A number that would make another field's key is passed over, also where
+that field comes later. An earlier release kept such fields under one
+key. Such an item stays as it is stored, and its later field gets the
+next free key wherever the item is outlined or read (`vault_read_keys`),
+so no two fields of an outline have the same key. A field can be found
+by its label too, so a number that would make another field's label is
+passed over (`FieldKeys`): `--field TOTP_2` still finds the field
+labelled so. A field the store gives no ID gets its key from its label,
+in lower case with white space and control characters as `_`.
+`op_cli::fetch_item` reads the item, `op_cli::read_file` reads each
+attachment's bytes with `op read --no-newline` and keeps them exactly, and
+`op_cli::whole_import` turns both into the requests below. Olo Passwords'
+`op` lists attachments in `op item get` (`files`, each with its ID and
+section) and gives their bytes to `op read` (`CliQuery::FileGet`), as
+1Password's `op` does. Two attachments of an item can have the same name,
+so each is read by its ID, as `op://VAULT/ITEM/ID?attribute=content`,
+which names an attachment and never a field. Olo's `op read` still takes
+a plain `op://VAULT/ITEM/NAME` for a field, or for an attachment where
+no field has that name. An import fails if the store lists an attachment
+without a name, with the ID of another one in any case (1Password takes
+a reference in any case), or with an ID that can't be one part of a
+reference (blank, or with a `/` or an `é` in it, for example: 1Password
+documents only the letters and digits of ASCII, `-`, `_`, `.` and
+spaces, though Olo's `op` takes letters of any script). The IDs of its
+vault, its item and its section have to be such parts too, and a section
+that lists no ID is not taken for none. This is checked before anything
+is read (`files_named`), also where the host keeps no attachments. It
+also fails if an attachment has another size than the store listed. No
+more than the listed size and one byte is read, and `op` is ended there.
+After the last attachment the item is listed again, and the import fails
+if one that was read is no longer listed as it was, or if two have one
+ID by then: `op` looks for an attachment by its ID, then by its name, so
+one deleted meanwhile is given as another whose name is that ID, and one
+added meanwhile with the ID of another may be given for that.
+
+`op_cli::printed` runs `op` for an import. It reads both of its pipes on
+the import's own thread, asks every 100 ms whether the import was stopped,
+and ends `op` and waits for it wherever the reading stops early, so Stop
+works on an `op` that no longer answers. What it returns takes only the
+memory its bytes need, since an item's attachments are all held at once.
+
+The Vault keeps an item's username unsealed, to list it by. A username
+that is one of the item's secrets stays among its fields and is not
+listed (`vault_listed_username`). An earlier release listed it, so as the
+Vault service opens its store it takes such a username out. It keeps a
+hash of the username and the sealed fields it looked at in the row
+(`items.username_checked`), and looks again only at an item that no longer
+fits its hash. An earlier release's service knows nothing of that column,
+so what it adds or changes, put back for a while, is looked at when this
+release opens the store again. An item it can't unseal loses its username
+from the list too. A
+legacy Vault's rows stay as they are, since the move to the service
+checks every row, and the daemon leaves the username out of what it
+answers. It unseals each such row once, and again when the row changes
+(`Vault::listed_by_name`), not for every list. A list holds that lock from
+before it reads the rows, so one that began earlier can't put back what it
+knew over what a later one found.
+
+An attachment can hold up to 8 MB, and an item up to 100 attachments and
+64 MB of them. `armada-proto`'s `vault_files.rs` holds these limits, and
+the app and `oa` check them before they read an attachment from the store.
+A request line is at most 4 MiB, so the app and `oa`
+send each attachment in parts of up to 2 MiB (`VaultFilePart`), then the
+item with the attachments it names (`VaultImportWhole`). The daemon holds
+the parts in memory, keyed by who sent them and a random upload ID, up to
+8 MiB an attachment and 64 MiB in all, and wipes each part as it lets go
+of it. It lets go of an upload when the import takes it, when the import
+is refused or fails, when whoever sent it says so (`VaultUploadsDrop`,
+which the app and `oa` send after an import that didn't go through), or
+when no part has come for five minutes. The Vault worker wakes at that
+time, and not otherwise. Only people can send parts and import.
+The daemon passes the item to the service as `PutWhole`, with each
+attachment's content in a frame of its own after the call, and the
+service stores the item, its fields and its attachments in one
+transaction. It seals each attachment with associated data naming the
+project, item and attachment
+(`olo-armada-vault:v1:file:TREE:ITEM:FILE`).
+
+`oa vault get TREE ITEM --outline` (`VaultOutline`) lists an item's fields,
+sections, kinds and attachments with the values of non-secret fields alone.
+It reads no secret, so it is not logged as a read. An agent can outline
+only items shared with it. `oa vault get TREE ITEM --file ID|NAME`
+(`VaultReadFile`) reads an attachment 2 MiB at a time, by its ID from the
+second part on (`VaultFileRef`: an attachment can have another's ID for its
+name, so the app asks by ID alone), and writes it to `--out PATH` (a new
+file only its owner can read) or to a pipe, never to a terminal. The file
+gets its name once it is all on the disk, so a full disk leaves nothing at
+PATH and the same command can be run again. It is given its name by
+`olo_files::file::publish_new`, which can't replace a file, not even on a
+file system without `RENAME_NOREPLACE`. There the file gets PATH as a
+second name, by a link, and then loses its first. Where the first can't be
+removed the file is saved all the same (`Published::Twice`), and `oa` says
+which hidden file is left. It says so too when the save failed and the
+hidden file couldn't be removed, after the error. The app writes both to
+its log (`saving.rs`), also for a save the person stopped.
+
+`oa vault get` reads its arguments whole before it connects
+(`vault_cmd::Get`). It refuses an option it doesn't know, an empty value
+and two forms at once, with exit code 2 and nothing asked: with the
+option left out, the rest was a read of every secret of the item.
+The service logs the read once, at its first part. `oa` and the app read
+an attachment through `VaultFileReceiver`, which refuses a part of another
+item or attachment, one from the wrong place, one that is longer than it
+should be, and a size that changes between parts.
+
+What a host keeps depends on its Vault:
+
+- The Vault service of this release keeps all of it
+  (`VaultSnapshot::keeps_whole_items`).
+- A legacy Vault keeps sections and kinds. It refuses an item with
+  attachments: "Set up the Vault service to import attachments."
+- A Vault service from an earlier release would drop sections and
+  attachments. Until a person updates it, the daemon refuses an item
+  that has either: "Update the Vault service to import sections and
+  attachments." It keeps an item that has neither, without its fields'
+  kinds. Outlines and attachment reads are refused too.
+- A daemon from an earlier release refuses the new requests as unknown
+  (`invalid_json`, "unknown variant").
+
+The app's Import dialog (`vault_import_dialog::import_whole`) sends each
+host what it keeps (`ArmadaApp::vault_import_keeps`), as the Vault's
+snapshot says it: `keeps_whole_items` for attachments, `keeps_sections`
+for sections and kinds (a legacy Vault or a current Vault service, under
+a daemon of this release). It reads no
+attachment for a host that won't keep it, takes sections off the fields
+for one that drops them, and sends an older daemon the request it knew
+before. Where it kept less, the status line says what was left out of
+what the item had ("Imported “Stripe” into the Vault without its
+attachments."). For a host that keeps less, the dialog says what it leaves
+out and what to do about it before anything is chosen, in the place where
+it says who can use what is imported.
+
+The dialog stays open after an import that failed for an item or left
+something out of one. It lists each incomplete item with what was left out
+and says how to bring the rest. The list goes at Close or at the next
+Import. The app tells an open dialog when its Vault's snapshot or its
+host's connection changes (`ArmadaApp::vault_changed`), and each Import
+uses the latest of both. Stop and closing the window end what the import is
+reading from the store, and it sends nothing more. An item whose last
+request had gone out by then is still imported, and of any other nothing is
+kept. After Stop, the items that failed and those not yet tried stay
+selected, each by its own row: a store may list items without IDs. Search
+and the vault menu are off while an import runs, so the list still holds
+every item it was given. The store is read once at a time: a Reload during
+a read or an import does nothing, and an answer is taken only for the read
+under way (`VaultImportDialog::reads`). If the host changes what it offers for sharing,
+the dialog keeps the person's choice or a stricter one.
+Search gets the keyboard back at the end if it had it at the start and
+the person gave it to nothing else (`Child::focus_if_none`: a window's
+fallback, `FocusHandle::focus_if_none`, counts as nothing).
+
+#### The details pane and Copy Reference (issue #177)
+
+The Vault tab is laid out as Activity is: the table, the kit's `Split`
+("Vault Details", 240 points high at first, 132 at least) and the pane
+under it, then the footer. Its height and whether it is put away are
+saved with the window (`SavedWindowState::vault_split`), and View ▸ Hide
+Details puts it away. The table keeps its header and three rows: in a
+window too short for that, the pane gives way. There is no pane over the
+tab's whole-page states. The room for the table and the pane is what the
+last layout gave (`on_bounds_changed`), so nothing above them is
+estimated. `vault_details.rs` holds the pane.
+
+Selecting one item asks its outline on a worker (`VaultOutline`), which
+holds no secret. A reply to an earlier ask is dropped. Until it comes, and
+where the host can't give one (an older daemon, or a Vault service waiting
+for its update), the pane shows what the table already knows: the username
+and the first website. An imported SSH key keeps its own public key and
+key type as secrets, so the pane takes Public Key, Key Type and
+Fingerprint from the public key the daemon derives. The outline says which
+private key it stands for (`public_key_of`). Its key is `KEY_public`, or
+`KEY_public_2` and so on where the item has a field with that key
+(`vault_read_keys`). The private key's own row is never read: it says
+that agents sign in with the key, or why they can't (Key Use is Disabled,
+or the key isn't shared, as when a timed share has ended).
+
+The item's fields come first and About after them, in the order the Down
+key goes through them. A pane too narrow for two columns puts About
+under the fields, with one column of labels for both. Up to the first
+row scrolls to the item's title, and Down to the lowest row to the
+pane's very end. An empty field shows as "—", and an item without
+attachments has no Attachments heading. Field labels are the item's own,
+except that 1Password's `password` and `notesPlain` read Password and
+Notes. A row's highlight reaches 6 points past its words and buttons on
+both sides, and a website's address, not its whole row, takes the
+pointer's hand, the underline and the click that opens it.
+
+A secret is read only when the person presses Reveal or Copy, as
+`VaultRead` with the field's key, which the Vault logs as a read. The app
+keeps it in one zeroizing buffer (`SecretText`) and forgets it when the
+selection, the tab or the project changes, when the item is changed, when
+the pane is put away, and when the host is lost. Each button, menu command
+and key names what the pane was drawn of (`Stamp`: the connection, the
+project, the item and its last change) and does nothing once that is
+another, or once the pane is out of sight: a menu's choice can come after
+the person went to another tab, or to the agents' list where that covers
+the page in a narrow window. The value that comes has to be of the item
+and field asked for, and the pane has to show that item still. A copy is
+dropped when anything else is copied in the app before its value comes
+(`olo_kit::clipboard::copies` counts what this program copies). In the
+window's tree, a secret's row always says `••••••••`, revealed or not. A
+revealed value is painted line by line with nothing noted of it: no tip, no
+cut note, no review record. `TextSystem::layout_secret_line` lays it out,
+since the other layout calls keep the text of what they shape in caches
+that last as long as the program. A copied secret leaves the clipboard
+after Passwords' Preferences ▸ Security time (`clear_seconds`, read from
+the desktop's settings on the worker), or after 90 seconds where that can't
+be read.
+
+An attachment's Save… reads it part by part (`VaultReadFile`) and saves
+it where Activity saves a host's files, in Downloads ▸ Olo Agent Armada ▸
+HOST, under the next free name. The file is readable only by the person
+(`saving::write_private`, mode 0600) from the moment it is made, since an
+attachment can be a key or a certificate. A save belongs to its host and
+project: its progress and Stop show in that Vault alone, another Vault can
+save at the same time, and it goes on while the person looks elsewhere.
+When it ends there, the status line names the host.
+
+Copy Reference (the table's menu, View ▸ Actions, and each row's menu)
+copies one line for an agent, as an agent's reference does. It names the
+item, its project, kind and ID, the host where it isn't this computer,
+and says "not shared with agents" where sharing is off or its time has
+ended. It names a field by the item's own label, or by Olo's in English
+(Username, Password, Notes, Public Key, Fingerprint, Key Type) whatever
+the person's language. Then it gives the `oa` command that reads it. It
+never holds a secret's value:
+
+- An item: `oa vault get TREE ITEM --outline`.
+- A field or a website: `oa vault get TREE ITEM --field KEY`.
+- An attachment: `oa vault get TREE ITEM --file ID --out NAME`, which
+  writes a new file rather than putting its bytes in the agent's terminal.
+- An SSH key: `oa vault get TREE ITEM --field KEY`, with the field its
+  Public Key row shows: the item's own `public_key` where that isn't a
+  secret, else `KEY_public`. For a key reserved for release signing it is
+  `oa vault public TREE ITEM`. A key with neither is given as any item is,
+  with `--outline`. The reference says that agents sign with the key only
+  where the host could make a public key from it. The Private Key row's
+  names the public key made from that private key, or uses `--outline`.
+  While the app has no outline of the item as it is now (the pane is
+  hidden, several items are selected, or it hasn't come yet), the item
+  is given with `--outline`, and nothing is said of who signs. A host
+  too old to give outlines gives an imported key's public key as
+  `private_key_public`, so there the reference names that.
+
+Every argument is one shell word, and labels lose their line ends and
+control characters (`vault_reference.rs`). A field's key is given exactly
+(`vault_field_option`): as `--field=KEY` where it starts with `-`, since
+`oa` would take the word for another option, and in `$'…'` where it holds a
+line end or a control character, so the reference stays on one line. No
+command can be given a key that is blank or holds a NUL, which an earlier
+release may have kept. Its reference ends with `--outline`. An
+attachment in a section is named with it (“cert.der” … in section “ai”), as
+the pane's row shows it, and a `--out` name that starts with `-` is written
+`./-name`.
+
 The Vault tab offers Set Up on legacy hosts. One administrator approval
 creates the account and starts its systemd service. Set Up enables the
 move once the service is ready. The daemon verifies the

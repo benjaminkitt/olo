@@ -1975,6 +1975,13 @@ FILE…`, 2026-12-08): without it a `#[cfg(test)]` module, or a file of
 `tests/`, is read as the build sees it, and an error in it says nothing
 until `jato test` builds it.
 
+**`jato diag` over several packages can turn into a full check**
+(2026-12-22, "Cargo feature selection changed before", then `cargo check`
+of every package named). It runs outside the build slot and holds the
+folder, so a test queued in the same folder shows nothing but its first
+line until the check ends. Look for a `jato __diag-learn` of your own
+before you take the test for hung.
+
 **Since Jato 0.20.14 (2026-12-02) it asks the compiler itself when the
 analyzer is slow** ("Jato waited five seconds for analyzer diagnostics.
 Checking the remaining files with rustc."): about a minute for
@@ -8621,6 +8628,25 @@ above is of the days before). What met:
   `one:`/`other:` lines, a blank line after). A script that treats
   `en.txt` as blocks appends the new keys at its end; put each at its
   place in byte order instead, and check the order held.
+- **`en.txt` is out of byte order on `main`** (2026-12-21, at
+  `c49b85928`): 1,095 keys sit before a key that sorts ahead of them, and
+  one line is blank.
+  `words gather --write` sorts the whole file as it adds, so the diff
+  grows to about 1,100 lines in `en.txt` and 21,000 in each catalog that
+  `words merge` writes after it. To add words without that churn, insert
+  each new key before the first key that sorts after it, keep the blank
+  line, then run `words merge` for each language.
+- **The text system keeps the words it shapes** (2026-12-22, issue #177):
+  `State::words` in `crates/interface/src/platform/linux/text_system.rs`
+  holds each plain ASCII word until the program ends, whichever call laid
+  it out (`shape_line` and `layout_line_now` too), and the window's line
+  cache holds whole lines. Lay out a password with
+  `TextSystem::layout_secret_line` and paint its glyphs with
+  `paint_glyphs`. `keeps_text` (feature `test-support`) says in a test
+  whether either cache holds a text.
+- **`shape_line` stops a debug build at a line end in its text.** An
+  imported item's label, file name or note can hold one: pass it through
+  `style::one_line` first.
 - **`words gather --write` puts every word a draft's lint saw back in
   `en.txt`** (2026-12-08, B's rebase): on main's `en.txt` it added 648
   lines, not the branch's 8. To put a branch's words back after taking

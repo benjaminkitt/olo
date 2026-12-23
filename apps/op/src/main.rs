@@ -1066,10 +1066,51 @@ fn unsupported(e: &std::io::Error) -> bool {
     matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
 }
 
+/// Whether `reference` asks for a file's content (`?attribute=content`), as 1Password's op
+/// writes an attachment's: no field is what it names, not even one with the file's name.
+fn asks_for_content(reference: &str) -> bool {
+    let query = reference.split_once('?').map_or("", |(_, query)| query);
+    let attribute = query.split('&').filter_map(|pair| pair.split_once('=')).rfind(|(name, _)| matches!(*name, "attribute" | "attr"));
+    attribute.is_some_and(|(_, value)| value.eq_ignore_ascii_case("content"))
+}
+
 fn read(a: &Args, reference: &str) -> Result<ExitCode> {
     let reference = text::reference(reference, &environment().text)?;
     let output = Output::claim(a, Unforced::Asked)?;
-    let value = resolve(vec![reference])?.pop().unwrap_or_default();
+    // (Not a field's: an attachment's, its bytes as they are, as
+    // 1Password's op reads a file.)
+    let field = if asks_for_content(&reference) { None } else { Some(resolve(vec![reference.clone()])) };
+    let value = match field {
+        Some(Ok(mut values)) => values.pop().unwrap_or_default(),
+        not_a_field => {
+            let file = match (ask(CliQuery::FileGet { reference }), not_a_field) {
+                (Ok(file), _) => file,
+                (Err(_), Some(Err(not_a_field))) => return Err(not_a_field),
+                (Err(why), _) => return Err(why),
+            };
+            // (An attachment, and not here yet: that, and not that no field has its name.)
+            if let Some(why) = file["pending"].as_str() {
+                return Err(Fail::Says(why.into()));
+            }
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(s(&file, "content")).map_err(|e| Fail::Says(format!("Passwords sent the file oddly: {e}")))?;
+            match output {
+                Some(output) => {
+                    output.write(&bytes)?;
+                    if !output.is_stdout() {
+                        put(format!("{}\n", output.path))?;
+                    }
+                }
+                None => {
+                    if std::io::stdout().is_terminal() && !a.has(&["force", "f"]) && std::str::from_utf8(&bytes).is_err() {
+                        return Err(Fail::Says("The file isn’t text: save it with --out-file FILE, or print it anyway with --force".into()));
+                    }
+                    put(&bytes)?;
+                }
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+    };
     let newline = if a.has(&["no-newline", "n"]) { "" } else { "\n" };
     match output {
         Some(output) => {

@@ -445,6 +445,12 @@ A Vault is a project’s. Launch a lead agent to make this host’s first projec
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 保险库属于项目：启动一个主导代理来创建此主机的第一个项目。
 
+A Vault item can have up to 100 attachments.
+一个保险库项目最多可有 100 个附件。
+
+A Vault item’s attachments can hold up to 64 MB in all.
+一个保险库项目的附件总共不能超过 64 MB。
+
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 WireGuard 配置文件（来自服务器或 wg-quick）会与密钥一起保存。连接期间只使用其中指定的 DNS 服务器。
 
@@ -1591,6 +1597,12 @@ An app
 An application is keeping the display awake.
 有应用正在阻止显示器休眠。
 
+An attachment can hold up to 8 MB.
+一个附件不能超过 8 MB。
+
+An attachment needs a name of one line, up to 255 characters.
+附件需要一个单行名称，最多 255 个字符。
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 之前的一次设置在这里给了 olo-agent-armada 免密码的 sudo，主机上的记录这样写着：只要它还有，这台主机上的每个智能体都能成为 root，没有沙盒。
 
@@ -2295,6 +2307,12 @@ Attaching terminal stream…
 
 Attachments
 附件
+
+Attachments and sections
+附件和节
+
+Attachments and tags
+附件和标签
 
 Attach…
 附加…
@@ -3445,6 +3463,9 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 选择单个项目以在此预览。
 
+Choose one item alone to see its fields.
+选择单个项目以查看其字段。
+
 Choose the accounts of this computer’s Token Manager to sync.
 选择这台电脑 Token Manager 中要同步的账户。
 
@@ -4177,8 +4198,17 @@ Copied
 Copied a reference to {}.
 已复制对 {} 的引用。
 
+Copied a reference to “{}” of “{}”.
+已复制“{1}”中“{0}”的引用。
+
+Copied a reference to “{}”.
+已复制“{}”的引用。
+
 Copied from {0}’s terminal: {1} characters
 other: 已从 {0} 的终端复制：{1} 个字符
+
+Copied references to {n} items.
+other: 已复制 {n} 个项目的引用。
 
 Copied the reference to “{}”’s {}.
 已复制“{}”的“{}”字段引用。
@@ -4188,6 +4218,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 已复制{}。{} 秒后会从剪贴板清除。
+
+Copied “{}”.
+已复制“{}”。
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+已复制“{}”。它将在 {} 秒后从剪贴板中清除。
 
 Copied!
 已复制！
@@ -4525,8 +4561,14 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 无法读取密钥：{}
 
+Couldn’t read this item’s fields
+无法读取此项目的字段
+
 Couldn’t read your password store: {}
 无法读取你的密码库：{}
+
+Couldn’t read “{}”: {}.
+无法读取“{}”：{}。
 
 Couldn’t remove
 未能移除
@@ -4554,6 +4596,12 @@ Couldn’t save the settings: {}
 
 Couldn’t save your passwords: {}
 无法保存密码：{}
+
+Couldn’t save {} from the Vault on {}: {}.
+无法从 {1} 的保险库保存 {0}：{2}。
+
+Couldn’t save {} from this computer’s Vault: {}.
+无法从此电脑的保险库保存 {}：{}。
 
 Couldn’t save {}: {}.
 无法保存 {}：{}。
@@ -6580,6 +6628,9 @@ Fine-tuned on your newest commands a minute after you type them
 Finger
 手指
 
+Fingerprint
+指纹
+
 Fingerprint:
 指纹：
 
@@ -7492,6 +7543,9 @@ Hide Chat List
 Hide Deskbar
 隐藏 Deskbar
 
+Hide Details
+隐藏详情
+
 Hide List
 隐藏列表
 
@@ -7678,6 +7732,12 @@ IMAP over TLS is on port 993.
 INI
 INI
 
+Imported From
+导入来源
+
+Imported “{}” into the Vault without its {}.
+已将“{}”导入保险库，未包含其{}。
+
 Its menu needs you: slow response
 其菜单需要您：响应缓慢
 
@@ -7689,6 +7749,9 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: 保留 {n} 行
+
+Key Type
+密钥类型
 
 Leftovers
 残留文件
@@ -8491,6 +8554,18 @@ No app can use it
 No built-in camera
 没有内置摄像头
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+不显示。共享后，代理可用它通过 SSH 登录。
+
+Not shown. Agents sign in through SSH with it.
+不显示。代理用它通过 SSH 登录。
+
+Not shown. Nothing uses it while Key Use is Disabled.
+不显示。“密钥用途”为“已停用”时，不会使用它。
+
+Not shown. Only release signing uses it.
+不显示。仅用于发布签名。
+
 Olo Doctor sets up this key
 Olo Doctor 可设置此键
 
@@ -8539,6 +8614,15 @@ Open Videos Folder
 Photo
 照片
 
+Private Key
+私钥
+
+Public Key
+公钥
+
+Reading fields…
+正在读取字段…
+
 Recording {}
 正在录制 {}
 
@@ -8566,6 +8650,9 @@ Reply withheld
 Reply withheld by the provider
 提供方扣留了回复
 
+Reveal
+显示
+
 Rotate automatically in tablet mode
 在平板模式下自动旋转
 
@@ -8580,6 +8667,9 @@ other: 这台电脑的回滚缓冲区现在为 {n} 行。
 
 Scrollback on {} is now {n} lines.
 other: {} 的回滚缓冲区现在为 {n} 行。
+
+Select an item above to see its fields here.
+在上方选择一项，以在此查看其字段。
 
 Setting up the Vault service…
 正在设置保险库服务…
@@ -8662,6 +8752,15 @@ Timer
 Timer:
 定时器：
 
+Update Olo on this computer to see this item’s other fields here.
+在此电脑上更新 Olo，即可在此查看此项目的其他字段。
+
+Update Olo on {} to see this item’s other fields here.
+在 {} 上更新 Olo，即可在此查看此项目的其他字段。
+
+Vault Details
+保险库详情
+
 Video
 视频
 
@@ -8671,8 +8770,23 @@ other: {n} 个中断的下载留下的文件会被删除。
 Clean pacman’s package cache?
 清理 pacman 的软件包缓存？
 
+Websites
+网站
+
 Your account can’t read {}.
 你的账户无法读取 {}。
+
+attachments
+附件
+
+attachments and sections
+附件和节
+
+attachments and tags
+附件和标签
+
+attachments, sections and tags
+附件、节和标签
 
 can't reach the sound server
 无法连接声音服务器
@@ -8680,14 +8794,26 @@ can't reach the sound server
 can't record
 无法录制
 
+couldn’t read its attachment “{}”: {}
+无法读取其附件“{}”：{}
+
 no windows open
 没有打开的窗口
+
+sections
+节
+
+sections and tags
+节和标签
 
 the camera gave no picture before the video ended
 视频结束前相机没有给出画面
 
 the camera stopped before it gave the picture
 相机在给出画面之前停止了
+
+the host answered something else
+主机返回了其他内容
 
 the microphone the person agreed to couldn't be opened
 无法打开已同意的麦克风
@@ -9516,6 +9642,9 @@ Left empty, the tab shows what runs in it again: its program’s or coding agent
 
 Left Half
 左半部分
+
+Left Out
+未包含
 
 Left Third
 左侧三分之一区域
@@ -15469,6 +15598,12 @@ Saved the vault “{}”.
 Saved to /etc/hosts.
 已保存到 /etc/hosts。
 
+Saved {} from the Vault on {}.
+已从 {1} 的保险库保存 {0}。
+
+Saved {} from this computer’s Vault.
+已从此电脑的保险库保存 {}。
+
 Saved “{}”.
 已保存“{}”。
 
@@ -15684,6 +15819,12 @@ Section:
 
 Section: {}
 节：{}
+
+Sections
+节
+
+Sections and tags
+节和标签
 
 Secure Note
 安全备注
@@ -18871,6 +19012,12 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 本机的传感器可以检测电脑前是否有人。
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+此电脑上的 Olo 版本较旧，只保留每个项目的字段和标签。如需同时导入附件和节，请在导入前更新此电脑上的 Olo。
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+此电脑上的 Olo 版本较旧，只保留每个项目的字段。如需同时导入附件、节和标签，请在导入前更新此电脑上的 Olo。
+
 This computer’s Token Manager
 此电脑的 Token Manager
 
@@ -18961,6 +19108,9 @@ This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
 其中含有不可见的 {}：不提供复制。
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+此主机现在可以保留全部内容。如需导入其余内容，请重新导入。这会添加新项目，因此请移除不完整的项目。
+
 This host isn’t connected.
 此主机未连接。
 
@@ -19014,6 +19164,12 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 此主机上的 Olo Agent Armada 版本较旧：请用 {} 更新它，即可从这里安装技能。
+
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+此主机的保险库尚不能保留附件或标签。如需同时导入，请在导入前用“设置…”设置保险库。
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+此主机的保险库服务版本较旧，只保留每个项目的字段。如需同时导入附件、节和标签，请在导入前用“更新…”更新该服务。
 
 This host’s daemon is older than Run Again: update Olo there.
 此主机的守护进程版本早于“再次运行”：请在该主机上更新 Olo。
@@ -19278,6 +19434,18 @@ To Do
 
 To allow it, you can also {}.
 也可以通过{}来授权。
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+如需导入其余内容，请用“设置…”设置此主机的保险库，然后重新导入。这会添加新项目，因此请移除不完整的项目。
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+如需导入其余内容，请更新此电脑上的 Olo，然后重新导入。这会添加新项目，因此请移除不完整的项目。
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+如需导入其余内容，请更新 {} 上的 Olo，然后重新导入。这会添加新项目，因此请移除不完整的项目。
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+如需导入其余内容，请用“更新…”更新保险库服务，然后重新导入。这会添加新项目，因此请移除不完整的项目。
 
 To do
 待办
@@ -23410,6 +23578,9 @@ other: 已降低 {n} 个后台进程的优先级
 {n} Events Found
 other: 找到 {n} 个日程
 
+{n} Items Are Incomplete
+other: {n} 个项目不完整
+
 {n} Items Selected
 other: 已选择 {n} 项
 
@@ -25510,6 +25681,12 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 {}–{}% performance range
 性能范围 {}–{}%
 
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{} 上的 Olo 版本较旧，只保留每个项目的字段和标签。如需同时导入附件和节，请在导入前更新 {} 上的 Olo。
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+{} 上的 Olo 版本较旧，只保留每个项目的字段。如需同时导入附件、节和标签，请在导入前更新 {} 上的 Olo。
+
 {}’s Screens Can’t Be Reached
 无法访问 {} 的屏幕
 
@@ -27594,6 +27771,9 @@ Notes appended from:
 
 Attachments carried over:
 保留的附件：
+
+Attachments, sections and tags
+附件、节和标签
 
 Kept differing “{}” from “{}” under {}
 “{}”字段的值不同，已将“{}”中的值保存在“{}”下

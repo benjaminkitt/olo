@@ -108,9 +108,25 @@ impl TextSystem {
     }
 
     /// Olo: lays out a line as [`WindowTextSystem::layout_line`] does,
-    /// but on any thread and kept nowhere (a document set on pages for
-    /// printing, on a worker).
+    /// but on any thread and in no window's cache (a document set on
+    /// pages for printing, on a worker). Its words are kept as shaped for
+    /// the next line that has them: a secret's text goes through
+    /// [`layout_secret_line`](Self::layout_secret_line).
     pub fn layout_line_now(&self, text: &str, font_size: Pixels, runs: &[TextRun]) -> LineLayout {
+        self.platform_text_system.layout_line(text, font_size, &self.font_runs(runs))
+    }
+
+    /// Olo: lays out a line of a secret (a password shown on request) as
+    /// [`layout_line_now`](Self::layout_line_now) does, with nothing of
+    /// its text kept: the caches outlive what showed it. Paint it with
+    /// [`Painter::paint_glyphs`](crate::Painter::paint_glyphs), never as
+    /// a `ShapedLine`, which holds its text.
+    pub fn layout_secret_line(&self, text: &str, font_size: Pixels, runs: &[TextRun]) -> LineLayout {
+        self.platform_text_system.layout_secret_line(text, font_size, &self.font_runs(runs))
+    }
+
+    /// `runs`, with their faces found.
+    fn font_runs(&self, runs: &[TextRun]) -> Vec<FontRun> {
         let mut font_runs: Vec<FontRun> = Vec::with_capacity(runs.len());
         let mut last = None;
         for run in runs {
@@ -120,7 +136,7 @@ impl TextSystem {
                 _ => font_runs.push(FontRun { len: run.len, font_id, size: run.size }),
             }
         }
-        self.platform_text_system.layout_line(text, font_size, &font_runs)
+        font_runs
     }
 
     /// Olo: reads the system's fonts on this thread (a worker), so that
@@ -575,6 +591,14 @@ impl WindowTextSystem {
 
     pub(crate) fn new(text_system: Arc<TextSystem>) -> Self {
         Self { line_layout_cache: LineLayoutCache::new(text_system.platform_text_system.clone()), text_system }
+    }
+
+    /// Olo: whether anything kept of the lines laid out holds `text`: a
+    /// window's lines (this frame's, the last's and older ones) or the
+    /// program's shaped words. For the test of what shows a secret.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn keeps_text(&self, text: &str) -> bool {
+        self.line_layout_cache.keeps_text(text)
     }
 
     /// Shape the given line, at the given font_size, for painting to the screen.

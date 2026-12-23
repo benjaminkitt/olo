@@ -14,6 +14,7 @@ pub mod server;
 mod status;
 pub mod stdio_bridge;
 mod vault_service;
+pub mod vault_cmd;
 #[cfg(test)]
 mod test_dir;
 
