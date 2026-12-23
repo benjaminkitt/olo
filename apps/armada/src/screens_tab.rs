@@ -425,6 +425,17 @@ impl Feed {
         feed
     }
 
+    fn is_not_asked(&self) -> bool {
+        matches!(self.helper, Helper::NotAsked)
+    }
+
+    fn stop_agent_follows(&mut self) {
+        for following in self.agent_follows.values() {
+            following.stop();
+        }
+        self.agent_follows.clear();
+    }
+
     fn owns(&self, from: &std::sync::Weak<ArmadaScreens>) -> bool {
         self.opener.as_ref().is_some_and(|o| std::ptr::eq(from.as_ptr(), Arc::as_ptr(o)))
     }
@@ -694,6 +705,12 @@ pub struct ScreensPane {
     /// an agent's screen lists them again.)
     pick_first: bool,
     pane: Option<Child<ScreenPane>>,
+    /// Last visibility state propagated to `pane` via `ScreenPane::set_visible`.
+    pane_visible: bool,
+    /// True when `LastUsed` metadata arrived for the shown screen while hidden.
+    shown_info_stale: bool,
+    /// True when the compact screens list is hiding the preview pane in a narrow tile.
+    compact_list_hiding_pane: bool,
     /// The screen the pane shows: its name, and when it was started; and its source.
     shown: Option<(String, Option<u64>)>,
     shown_source: Option<Arc<StreamScreenSource>>,
@@ -776,6 +793,9 @@ impl ScreensPane {
             before: (Vec::new(), None, None),
             pick_first: true,
             pane: None,
+            pane_visible: false,
+            shown_info_stale: false,
+            compact_list_hiding_pane: false,
             shown: None,
             shown_source: None,
             caps: Arc::new(HostProtocolCache::new()),
@@ -818,7 +838,12 @@ impl ScreensPane {
         self.cursor = None;
         self.before = (Vec::new(), None, None);
         self.pick_first = true;
-        self.pane = None;
+        if let Some(pane) = self.pane.take() {
+            pane.update(cx, |p, cx| p.stop_all(cx));
+        }
+        self.pane_visible = false;
+        self.shown_info_stale = false;
+        self.compact_list_hiding_pane = false;
         self.shown = None;
         self.shown_source = None;
         self.caps = Arc::new(HostProtocolCache::new());
@@ -860,8 +885,45 @@ impl ScreensPane {
         }
     }
 
-    pub(super) fn park(&mut self) -> Feed {
-        std::mem::take(&mut self.feed)
+    pub(super) fn park(&mut self, cx: &mut Cx<ArmadaApp>) -> Feed {
+        if let Some(pane) = &self.pane {
+            self.pane_visible = false;
+            pane.update(cx, |p, cx| {
+                p.set_visible(false, cx);
+                p.release_live_now(cx);
+            });
+        }
+        let mut feed = std::mem::take(&mut self.feed);
+        // Parked background hosts must not hold per-agent screen-relay SSH channels.
+        feed.stop_agent_follows();
+        feed
+    }
+
+    pub(super) fn stop_all(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if let Some(pane) = self.pane.take() {
+            pane.update(cx, |p, cx| p.stop_all(cx));
+        }
+        self.pane_visible = false;
+        self.shown_info_stale = false;
+        self.shown = None;
+        self.shown_source = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn install_test_pane(&mut self, pane: Child<ScreenPane>) {
+        self.feed.helper = Helper::Ready(Default::default());
+        self.feed.status = Some(HostScreenStatus { installed: Some("0.1".into()), not_set_up_reason: None, ..Default::default() });
+        self.pane = Some(pane);
+        self.pane_visible = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_pane_visible(&self) -> bool {
+        self.pane_visible
+    }
+
+    pub(super) fn feed_is_not_asked(&self) -> bool {
+        self.feed.is_not_asked()
     }
 
     pub(super) fn resume(&mut self, id: String, mut feed: Feed, cx: &mut Cx<ArmadaApp>) {
@@ -1426,6 +1488,57 @@ impl ArmadaApp {
         }
     }
 
+    /// Whether the Agent Screens preview pane is currently visible on screen.
+    pub(crate) fn screens_pane_visible(&self) -> bool {
+        self.window_visible
+            && !self.helm.active
+            && self.tab == MainTab::Screens
+            && !self.is_disconnected()
+            && self.screens_ready()
+            && self.screens_pane.install.is_none()
+            && !(self.side_pane.alone() && self.side_pane.showing())
+            && !self.screens_pane.compact_list_hiding_pane
+    }
+
+    /// Propagate current visibility to the embedded `ScreenPane` so off-screen
+    /// panes immediately pause (and tear down after grace) instead of streaming
+    /// live tiles off-tab or in Helm.
+    pub(crate) fn sync_screens_visibility(&mut self, cx: &mut Cx<Self>) {
+        let vis = self.screens_pane_visible();
+        if self.screens_pane.pane_visible == vis {
+            return;
+        }
+        self.screens_pane.pane_visible = vis;
+        if vis && std::mem::take(&mut self.screens_pane.shown_info_stale) {
+            self.screens_show_selected(cx);
+        }
+        if let Some(pane) = &self.screens_pane.pane {
+            pane.update(cx, |p, cx| p.set_visible(vis, cx));
+        }
+    }
+
+    /// Propagate host disconnect to the embedded `ScreenPane` so `sync_watch`
+    /// drops its dead live stream handle immediately instead of spinning retries.
+    pub(crate) fn screens_host_disconnected(&mut self, cx: &mut Cx<Self>) {
+        self.screens_pane.pane_visible = false;
+        if let Some(pane) = &self.screens_pane.pane {
+            if let Some((name, _)) = &self.screens_pane.shown
+                && let Some(screen) = self.screens_pane.screens.iter().find(|s| s.name == *name).cloned()
+            {
+                let info = self.screen_info(&screen);
+                pane.update(cx, |p, cx| {
+                    p.set_visible(false, cx);
+                    p.update_info(info, cx);
+                });
+            } else {
+                pane.update(cx, |p, cx| {
+                    p.set_visible(false, cx);
+                    p.release_live_now(cx);
+                });
+            }
+        }
+    }
+
     /// The pane shows the screen selected: given its source when that is another screen
     /// (or the same started again), told what changed of it otherwise.
     fn screens_show_selected(&mut self, cx: &mut Cx<Self>) {
@@ -1441,16 +1554,25 @@ impl ArmadaApp {
         if !matches!(self.screens_pane.feed.helper, Helper::Ready(_)) {
             return;
         }
+        let visible = self.screens_pane_visible();
         if self.screens_pane.pane.is_none() {
             let pane = cx.new_view(|cx| {
                 let mut pane = ScreenPane::new(Tab::Live, cx);
+                pane.set_visible(visible, cx);
                 pane.set_raw_shortcuts(true);
                 pane.set_physical_command_check(shortcuts::command_held);
                 pane
             });
             self.screens_pane.pane = Some(pane);
+            self.screens_pane.pane_visible = visible;
+        } else if self.screens_pane.pane_visible != visible {
+            self.screens_pane.pane_visible = visible;
+            if let Some(pane) = &self.screens_pane.pane {
+                pane.update(cx, |p, cx| p.set_visible(visible, cx));
+            }
         }
         let Some(pane) = &self.screens_pane.pane else { return };
+        self.screens_pane.shown_info_stale = false;
         match selected {
             None => {
                 if self.screens_pane.shown.take().is_some() {
@@ -1576,6 +1698,7 @@ impl ArmadaApp {
         self.screens_pane.want = Some(target.id.clone());
         self.screens_pane.open_live = Some((target, control));
         self.screens_pane.compact_screen_open = true;
+        self.screens_pane.compact_list_hiding_pane = false;
         self.screens_listed(cx);
     }
 
@@ -1585,6 +1708,7 @@ impl ArmadaApp {
         if let Some(pane) = &self.screens_pane.pane {
             pane.update(cx, |p, cx| p.stop_controlling(cx));
         }
+        self.sync_screens_visibility(cx);
     }
 
     /// Whether the tab lists the host's screens (its helper there, and Olo on the host able
@@ -2065,7 +2189,9 @@ impl ArmadaApp {
         }
         pane.mark_selection();
         self.screens_show_selected(cx);
-        cx.invalidate();
+        if !self.helm.active {
+            cx.invalidate();
+        }
     }
 
     pub(crate) fn screens_message(&mut self, msg: ScreensMsg, cx: &mut Cx<Self>) {
@@ -2110,6 +2236,31 @@ impl ArmadaApp {
                     }
                     return;
                 }
+                if let FollowEvent::LastUsed { name, last_used, actions } = *event {
+                    let pane = &mut self.screens_pane;
+                    pane.feed.heard(FollowEvent::LastUsed { name: name.clone(), last_used, actions }, pane.install.is_some(), cx);
+                    if let Some(screen) = pane.screens.iter_mut().find(|s| s.name == name) {
+                        screen.last_used = Some(last_used);
+                        if actions.is_some() {
+                            screen.actions = actions;
+                        }
+                    }
+                    if let Some(screen) = pane.project_screens.get_mut(&name) {
+                        screen.last_used = Some(last_used);
+                        if actions.is_some() {
+                            screen.actions = actions;
+                        }
+                    }
+                    if self.screens_pane.shown.as_ref().is_some_and(|(n, _)| n == &name) {
+                        if self.screens_pane_visible() {
+                            self.screens_show_selected(cx);
+                            cx.invalidate();
+                        } else {
+                            self.screens_pane.shown_info_stale = true;
+                        }
+                    }
+                    return;
+                }
                 let pane = &mut self.screens_pane;
                 pane.feed.heard(*event, pane.install.is_some(), cx);
                 self.screens_listed(cx);
@@ -2138,12 +2289,36 @@ impl ArmadaApp {
                         }
                     }
                     FollowEvent::LastUsed { name, last_used, actions } => {
-                        if let Some(screen) = told.get_mut(&id(&name)) {
+                        let key = id(&name);
+                        if let Some(screen) = told.get_mut(&key) {
                             screen.last_used = Some(last_used);
                             if actions.is_some() {
                                 screen.actions = actions;
                             }
                         }
+                        if front {
+                            if let Some(screen) = self.screens_pane.screens.iter_mut().find(|s| s.name == key) {
+                                screen.last_used = Some(last_used);
+                                if actions.is_some() {
+                                    screen.actions = actions;
+                                }
+                            }
+                            if let Some(screen) = self.screens_pane.project_screens.get_mut(&key) {
+                                screen.last_used = Some(last_used);
+                                if actions.is_some() {
+                                    screen.actions = actions;
+                                }
+                            }
+                            if self.screens_pane.shown.as_ref().is_some_and(|(n, _)| n == &key) {
+                                if self.screens_pane_visible() {
+                                    self.screens_show_selected(cx);
+                                    cx.invalidate();
+                                } else {
+                                    self.screens_pane.shown_info_stale = true;
+                                }
+                            }
+                        }
+                        return;
                     }
                     FollowEvent::Gone { name } => {
                         told.remove(&id(&name));
@@ -2186,6 +2361,7 @@ impl ArmadaApp {
             }
             ScreensMsg::ShowList => {
                 self.screens_pane.compact_screen_open = false;
+                self.screens_pane.compact_list_hiding_pane = true;
                 self.screens_left(cx);
                 self.screens_pane.main_list().focus(cx);
                 cx.invalidate();
@@ -2440,18 +2616,9 @@ impl ArmadaApp {
                 self.screens_pane.busy = Some("Starting".into());
                 self.screens_pane.failed = None;
                 self.screens_pane.want = Some(name.clone());
-                let tree = self.active_tree.clone();
-                let asked = Some(self.pushed.count());
-                let helper_revision = self.screens_pane.account_revision();
-                let messenger = cx.messenger();
-                let from = std::sync::Arc::downgrade(&conn);
                 cx.work(
                     move || {
                         conn.call(Request::ScreenCreate { name, width: 1280, height: 800, assign_agent: None, initial_command: None })?;
-                        if let Ok(mut snap) = fetch_snapshot(&conn, tree, asked) {
-                            snap.screens_inventory_revision = Some(helper_revision);
-                            messenger.send(Msg::Refreshed(from, Ok(Box::new(snap))));
-                        }
                         Ok(())
                     },
                     |ran| Msg::Screens(ScreensMsg::Started(ran)),
@@ -2724,6 +2891,11 @@ impl ArmadaApp {
         let side_by_side = page_w >= 604.0 || short_beside;
         let compact_list = !side_by_side && !filling && !olo_screen_pane::pane::fits_tab_rows(page_w, stacked_pane_room);
         let compact_preview = compact_list && self.screens_pane.compact_screen_open && selected.is_some();
+        let compact_hiding = compact_list && !compact_preview && !filling && !self.screens_pane.screens.is_empty();
+        if self.screens_pane.compact_list_hiding_pane != compact_hiding {
+            self.screens_pane.compact_list_hiding_pane = compact_hiding;
+            self.sync_screens_visibility(cx);
+        }
         let section_back = compact_preview && self.tabs_folded && self.side_pane.alone();
         self.screens_pane.compact_back_in_section = section_back;
         let hide_preview_footer = compact_preview && self.screens_pane.busy.is_none() && self.screens_pane.failed.is_none();
@@ -4952,7 +5124,7 @@ mod tests {
         });
         for installed in [false, true] {
             screen_tree_ask(&window, move |app, cx| {
-                let mut feed = app.screens_pane.park();
+                let mut feed = app.screens_pane.park(cx);
                 let status = HostScreenStatus { installed: installed.then(|| "0.2.0".into()), ..Default::default() };
                 feed.heard(FollowEvent::Status { status }, false, cx);
                 app.screens_pane.resume("work".into(), feed, cx);
@@ -4973,7 +5145,7 @@ mod tests {
             let (window, _, _dir) = screens_on_a_host(|_| (true, "{}".into()));
             screen_tree_ask(&window, move |app, cx| {
                 let from = Arc::downgrade(app.screens_pane.feed.opener.as_ref().unwrap());
-                let mut away = parked.then(|| app.screens_pane.park());
+                let mut away = parked.then(|| app.screens_pane.park(cx));
                 let change = |feed: &mut Feed, v: &str, cx: &mut Cx<ArmadaApp>| {
                     let status = HostScreenStatus { installed: Some(v.into()), ..Default::default() };
                     feed.heard(FollowEvent::Status { status }, false, cx);
@@ -5001,7 +5173,7 @@ mod tests {
                 assert!(matches!(&app.screens_pane.feed.helper, Helper::Ready(s) if s.host.control_lock));
                 assert!(app.screens_caps().can_control);
                 let last = change(&mut app.screens_pane.feed, "4", cx);
-                away = parked.then(|| app.screens_pane.park());
+                away = parked.then(|| app.screens_pane.park(cx));
                 away.as_mut().unwrap_or(&mut app.screens_pane.feed).ended();
                 answer(app, &mut away, last, Ok(current_helper_says()), cx);
                 if let Some(feed) = away {
@@ -7545,5 +7717,60 @@ mod tests {
             assert_eq!(app.toast, Some((expected, false)));
         });
         window.close();
+    }
+
+    #[test]
+    fn hidden_last_used_refreshes_screen_pane_metadata_on_reveal() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("hidden-last-used");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Hidden LastUsed", 960., 640.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn.clone());
+            app.window_visible = true;
+            app.tab = MainTab::Screens;
+            let opener = Arc::new(ArmadaScreens::new(crate::transport::HostShell::Test(crate::transport::test_roads::ShellAnswers::command_only(|_| (true, String::new())))));
+            let from = Arc::downgrade(&opener);
+            app.screens_pane.feed.opener = Some(opener);
+            app.screens_pane.feed.helper = Helper::Ready(Default::default());
+            app.screens_pane.feed.status = Some(HostScreenStatus { installed: Some("0.1".into()), not_set_up_reason: None, ..Default::default() });
+            let initial = HostScreen {
+                name: "web".into(),
+                title: Some("Web".into()),
+                state: HostScreenState::Running,
+                width: 1280,
+                height: 800,
+                scale: 1.0,
+                sound: false,
+                pid: Some(42),
+                started: Some(10),
+                last_used: Some(100),
+                actions: Some(3),
+                controlled: false,
+                started_by: None,
+                owner: None,
+            };
+            app.screens_pane.screens = vec![initial.clone()];
+            app.screens_pane.picked = vec!["web".into()];
+            app.screens_show_selected(cx);
+            let before = app.screens_pane.pane.as_ref().and_then(|p| p.read(cx).info().map(|i| (i.actions, i.last_used_ms)));
+            // Hide the window, deliver LastUsed advancing actions from 3 to 4, then reveal.
+            app.window_shown(false, cx);
+            app.screens_message(
+                ScreensMsg::Told(from, Box::new(FollowEvent::LastUsed { name: "web".into(), last_used: 250, actions: Some(4) })),
+                cx,
+            );
+            app.window_shown(true, cx);
+            let after = app.screens_pane.pane.as_ref().and_then(|p| p.read(cx).info().map(|i| (i.actions, i.last_used_ms)));
+            let _ = tx.send((before, after));
+        });
+        let (before, after) = rx.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        window.close();
+        assert_eq!(before, Some((Some(3), Some(100))));
+        assert_eq!(after, Some((Some(4), Some(250))), "revealing window after hidden LastUsed must refresh ScreenPane info metadata");
     }
 }

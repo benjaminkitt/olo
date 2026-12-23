@@ -36511,3 +36511,6 @@ Es wird geschlossen, sobald die Nachricht gesendet ist.
 
 {} · Recorder
 {} · Bildschirmrekorder
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} sind vielleicht noch im Ordner von {}: Agent ▸ Eingefügte Dateien entfernen… entfernt sie.

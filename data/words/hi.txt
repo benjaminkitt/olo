@@ -12809,7 +12809,7 @@ One differs from the next by
 अगले से अंतर
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-एक फ़ाइल शायद अब भी {} के फ़ोल्डर में है: Agent ▸ चिपकाई गई फ़ाइलें हटाएँ… उसे हटाता है।
+एक फ़ाइल शायद अब भी {} के फ़ोल्डर में है: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उसे हटाता है।
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 उसी ऐप की समान शीर्षक और टेक्स्ट वाली सूचना, पुरानी सूचना की जगह लेगी अगर वह अभी दिख रही है या अपठित है।
@@ -20399,7 +20399,7 @@ Upload failed. {}
 अपलोड विफल। {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-अपलोड रोका गया, पर {} जो पहले से {} के फ़ोल्डर में थीं, हटाई नहीं जा सकीं: Agent ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
+अपलोड रोका गया, पर {} जो पहले से {} के फ़ोल्डर में थीं, हटाई नहीं जा सकीं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
 
 Upload stopped.
 अपलोड रोक दिया गया।
@@ -36512,3 +36512,6 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · स्क्रीन रिकॉर्डर
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} शायद अब भी {} के फ़ोल्डर में हैं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।

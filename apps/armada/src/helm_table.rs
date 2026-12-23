@@ -436,13 +436,26 @@ enum Field {
 // Measure each age format in the window's language. Using the ages in
 // the current rows would move the columns when a host sends an update.
 fn age_width() -> f32 {
-    let font = style::ui_font(FontWeight::NORMAL);
-    let widest = [0, 58 * 60, 23 * 3600, 8888 * 86_400]
-        .into_iter()
-        .map(|seconds| board::said_of_age(Duration::from_secs(seconds)))
-        .map(|label| f32::from(style::text_width(label, style::PLAIN_SIZE, font.clone())))
-        .fold(0., f32::max);
-    widest.ceil() + 2. * m::CELL_INSET + 1.
+    thread_local! {
+        static CACHE: std::cell::RefCell<Option<(&'static str, f32)>> = const { std::cell::RefCell::new(None) };
+    }
+    let lang = olo_kit::words::current().code;
+    CACHE.with(|cache| {
+        if let Some((cached_lang, w)) = *cache.borrow()
+            && cached_lang == lang
+        {
+            return w;
+        }
+        let font = style::ui_font(FontWeight::NORMAL);
+        let widest = [0, 58 * 60, 23 * 3600, 8888 * 86_400]
+            .into_iter()
+            .map(|seconds| board::said_of_age(Duration::from_secs(seconds)))
+            .map(|label| f32::from(style::text_width(label, style::PLAIN_SIZE, font.clone())))
+            .fold(0., f32::max);
+        let w = widest.ceil() + 2. * m::CELL_INSET + 1.;
+        *cache.borrow_mut() = Some((lang, w));
+        w
+    })
 }
 
 /// The Projects table's columns `width` wide, its Project column with room for accent
@@ -901,7 +914,18 @@ impl ArmadaApp {
             } else {
                 ("Filters hide the selected leads", "", Some(("Clear Filters", Message::ClearFilters)))
             };
-            let look = grid::Look::of(&self.config.terminal);
+            let scale = olo_kit::scale_factor();
+            let font_size = (self.config.terminal.font_size - 2.).max(10.);
+            let mkey = (scale.to_bits(), font_size.to_bits());
+            let metrics = match &self.helm.tile_metrics {
+                Some((s, f, m)) if (*s, *f) == mkey => m.clone(),
+                _ => {
+                    let m = olo_rex_term::terminal_pane::Metrics::new(scale, None, font_size, 1., 0.);
+                    self.helm.tile_metrics = Some((mkey.0, mkey.1, m.clone()));
+                    m
+                }
+            };
+            let look = grid::Look::with_metrics(&self.config.terminal, metrics);
             let strip = tiles::Strip { cards: rows.cards, complete: !rows.waiting, requests: count, empty };
             let tight = f32::from(cx.viewport_size().height).max(MIN_HEIGHT) < TIGHT_WINDOW_H;
             let content = self.helm.deck.body(strip, &self.connections, look, room, tight, cx);

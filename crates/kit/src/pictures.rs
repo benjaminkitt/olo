@@ -162,15 +162,15 @@ pub fn premultiply(rgba: &mut [u8]) {
     }
 }
 
-/// Premultiplied RGBA pixels, `from` in size, resampled to `to` device
-/// pixels (Lanczos made smaller; Catmull-Rom made bigger, as sharp to the
-/// eye at a third of the cost), as a picture to draw a texel a device
-/// pixel. Off the window's looper: it's milliseconds for a big one.
-pub fn resampled(rgba: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Arc<RenderImage>> {
+fn resampled_inner(rgba: &[u8], from: (u32, u32), to: (u32, u32), opaque: bool) -> Option<Arc<RenderImage>> {
+    use std::cell::RefCell;
     use fast_image_resize::{
         FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
         images::{Image, ImageRef},
     };
+    thread_local! {
+        static RESIZER: RefCell<Resizer> = RefCell::new(Resizer::new());
+    }
     let ((sw, sh), (w, h)) = (from, to);
     let mut out = if (sw, sh) == (w, h) {
         rgba.to_vec()
@@ -178,21 +178,42 @@ pub fn resampled(rgba: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Arc<Re
         let from = ImageRef::new(sw, sh, rgba, PixelType::U8x4).ok()?;
         let mut to = Image::new(w, h, PixelType::U8x4);
         let filter = if w > sw || h > sh { FilterType::CatmullRom } else { FilterType::Lanczos3 };
-        Resizer::new().resize(&from, &mut to, &ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter)).use_alpha(false)).ok()?;
+        let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter)).use_alpha(false);
+        RESIZER.with(|cell| cell.borrow_mut().resize(&from, &mut to, &opts)).ok()?;
         to.into_vec()
     };
     // (Straight BGRA: as the Interface Kit draws it.)
-    for p in out.as_chunks_mut::<4>().0 {
-        let a = p[3];
-        if a != 0 && a != 255 {
-            let k = 255.0 / f32::from(a);
-            for c in &mut p[..3] {
-                *c = (f32::from(*c) * k).round().min(255.0) as u8;
-            }
+    if opaque {
+        for p in out.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
         }
-        p.swap(0, 2);
+    } else {
+        for p in out.as_chunks_mut::<4>().0 {
+            let a = p[3];
+            if a != 0 && a != 255 {
+                let k = 255.0 / f32::from(a);
+                for c in &mut p[..3] {
+                    *c = (f32::from(*c) * k).round().min(255.0) as u8;
+                }
+            }
+            p.swap(0, 2);
+        }
     }
     Some(Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::from_raw(w, h, out)?)])))
+}
+
+/// Premultiplied RGBA pixels, `from` in size, resampled to `to` device
+/// pixels (Lanczos made smaller; Catmull-Rom made bigger, as sharp to the
+/// eye at a third of the cost), as a picture to draw a texel a device
+/// pixel. Off the window's looper: it's milliseconds for a big one.
+pub fn resampled(rgba: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Arc<RenderImage>> {
+    resampled_inner(rgba, from, to, false)
+}
+
+/// Opaque RGBA pixels resampled to `to` device pixels with the same filter
+/// choices as [`resampled`], skipping per-pixel alpha un-premultiplication.
+pub fn resampled_opaque(rgba: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Arc<RenderImage>> {
+    resampled_inner(rgba, from, to, true)
 }
 
 fn get(g: &mut Painter, path: &Path, (w, h): (u32, u32)) -> Option<Arc<RenderImage>> {

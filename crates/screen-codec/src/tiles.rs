@@ -10,7 +10,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    MAX_OLOT_DATA_BYTES, canonical_grid_count, checked_net_frame_bytes, decode_zstd_exact, encode_zstd_bounded,
+    MAX_OLOT_DATA_BYTES, canonical_grid_count, checked_net_frame_bytes, compress_with_compressor, decode_zstd_exact_into, decompress_exact_with_decompressor, encode_zstd_bounded_into,
+    new_bounded_compressor, new_bounded_decompressor,
     olof::{Frame, TILE},
     validate_canonical_tile,
 };
@@ -88,8 +89,12 @@ pub fn encode_delta(frame: &Frame, before: Option<&Frame>, encoding: TileEncodin
         match encoding {
             TileEncoding::PerTile => {
                 let mut out = Vec::with_capacity(changed.len() * 512);
+                let mut raw_tile = Vec::with_capacity(TILE * TILE * 4);
+                let mut packed = Vec::new();
                 for &r in &changed {
-                    let packed = encode_zstd_bounded(&frame.tile(r)[..], level)?;
+                    raw_tile.clear();
+                    frame.copy_tile_into(r, &mut raw_tile);
+                    encode_zstd_bounded_into(&raw_tile, level, &mut packed)?;
                     out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
                     out.extend_from_slice(&packed);
                 }
@@ -99,9 +104,11 @@ pub fn encode_delta(frame: &Frame, before: Option<&Frame>, encoding: TileEncodin
                 let raw_len: usize = changed.iter().map(|&(_, _, w, h)| w * h * 4).sum();
                 let mut raw = Vec::with_capacity(raw_len);
                 for &r in &changed {
-                    raw.extend_from_slice(&frame.tile(r));
+                    frame.copy_tile_into(r, &mut raw);
                 }
-                encode_zstd_bounded(&raw[..], level)?
+                let mut out = Vec::new();
+                encode_zstd_bounded_into(&raw, level, &mut out)?;
+                out
             }
         }
     };
@@ -163,27 +170,33 @@ pub fn apply_delta(delta: &EncodedDelta, dst: &mut Frame) -> Result<(), String> 
             if p != delta.data.len() {
                 return Err("trailing bytes in per-tile payload".to_owned());
             }
-            // Decompress all tiles up front into a bounded staging buffer so a failing tile
+            // Decompress all tiles up front into a single bounded staging buffer so a failing tile
             // never leaves `dst` partially overwritten or resized on error.
-            let mut decoded = Vec::with_capacity(delta.rects.len());
+            let mut tile_buf = Vec::new();
+            let mut decoded_pixels = Vec::with_capacity(expect_total);
+            let mut decoded_ranges = Vec::with_capacity(delta.rects.len());
             let mut p = 0usize;
             for r in &delta.rects {
                 let clen = u32::from_le_bytes(delta.data[p..p + 4].try_into().unwrap()) as usize;
                 let compressed = &delta.data[p + 4..p + 4 + clen];
                 p += 4 + clen;
-                let pixels = decode_zstd_exact(compressed, r.byte_len()).map_err(|e| format!("zstd decode tile: {e}"))?;
-                decoded.push((r, pixels));
+                let expect = r.byte_len();
+                decode_zstd_exact_into(compressed, expect, &mut tile_buf).map_err(|e| format!("zstd decode tile: {e}"))?;
+                let start = decoded_pixels.len();
+                decoded_pixels.extend_from_slice(&tile_buf);
+                decoded_ranges.push((r, start..start + expect));
             }
             if delta.keyframe && (dst.width != w || dst.height != h || dst.rgba.len() != total_bytes) {
                 *dst = Frame { width: w, height: h, rgba: vec![0; total_bytes] };
             }
-            for (r, pixels) in decoded {
-                dst.put_tile((usize::from(r.x), usize::from(r.y), usize::from(r.width), usize::from(r.height)), &pixels);
+            for (r, range) in decoded_ranges {
+                dst.put_tile((usize::from(r.x), usize::from(r.y), usize::from(r.width), usize::from(r.height)), &decoded_pixels[range]);
             }
             Ok(())
         }
         TileEncoding::PackedStream => {
-            let pixels = decode_zstd_exact(&delta.data[..], expect_total).map_err(|e| format!("zstd decode packed frame: {e}"))?;
+            let mut pixels = Vec::new();
+            decode_zstd_exact_into(&delta.data[..], expect_total, &mut pixels).map_err(|e| format!("zstd decode packed frame: {e}"))?;
             if delta.keyframe && (dst.width != w || dst.height != h || dst.rgba.len() != total_bytes) {
                 *dst = Frame { width: w, height: h, rgba: vec![0; total_bytes] };
             }
@@ -365,6 +378,357 @@ impl EncodedDelta {
             rem -= n;
         }
         Ok(EncodedDelta { width, height, keyframe, encoding, rects, data })
+    }
+}
+
+/// Metadata reported by [`DeltaEncoder::encode_into_wire`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncodeSummary {
+    pub width: u32,
+    pub height: u32,
+    pub keyframe: bool,
+    pub tile_count: usize,
+    pub raw_bytes: usize,
+    pub data_bytes: usize,
+}
+
+/// Reusable tile-delta encoder keeping its zstd compression context and scratch
+/// buffers alive across frames so steady-state streaming does not allocate.
+pub struct DeltaEncoder {
+    compressor: zstd::bulk::Compressor<'static>,
+    raw: Vec<u8>,
+    packed: Vec<u8>,
+    changed: Vec<(usize, usize, usize, usize)>,
+}
+
+impl DeltaEncoder {
+    pub fn new(level: i32) -> std::io::Result<Self> {
+        Ok(Self { compressor: new_bounded_compressor(level)?, raw: Vec::new(), packed: Vec::new(), changed: Vec::new() })
+    }
+
+    /// Diff `frame` against `before` and append a complete `OLOT` payload
+    /// directly onto `out`, reusing internal zstd and pixel scratch buffers.
+    /// When `emit_empty` is false and no tiles changed (`tile_count == 0`),
+    /// `out` is left untouched; when `emit_empty` is true, a valid 24-byte
+    /// zero-tile `OLOT` frame is appended.
+    pub fn append_wire(&mut self, frame: &Frame, before: Option<&Frame>, encoding: TileEncoding, emit_empty: bool, out: &mut Vec<u8>) -> std::io::Result<EncodeSummary> {
+        let expect = checked_net_frame_bytes(frame.width, frame.height).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        if frame.rgba.len() != expect {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("frame pixel length {} != expected {expect}", frame.rgba.len())));
+        }
+        if let Some(b) = before
+            && b.width == frame.width
+            && b.height == frame.height
+            && b.rgba.len() != expect
+        {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("reference frame pixel length {} != expected {expect}", b.rgba.len())));
+        }
+        let keyframe = before.is_none_or(|b| b.width != frame.width || b.height != frame.height);
+        self.changed.clear();
+        let same_size = !keyframe;
+        for ty in (0..frame.height).step_by(TILE) {
+            for tx in (0..frame.width).step_by(TILE) {
+                let (w, h) = (TILE.min(frame.width - tx), TILE.min(frame.height - ty));
+                let differs = !same_size
+                    || (ty..ty + h).any(|y| {
+                        let row = (y * frame.width + tx) * 4;
+                        frame.rgba[row..row + w * 4] != before.unwrap().rgba[row..row + w * 4]
+                    });
+                if differs {
+                    self.changed.push((tx, ty, w, h));
+                }
+            }
+        }
+        let tile_count = self.changed.len();
+        if tile_count == 0 && !emit_empty {
+            return Ok(EncodeSummary { width: frame.width as u32, height: frame.height as u32, keyframe, tile_count: 0, raw_bytes: 0, data_bytes: 0 });
+        }
+
+        let start = out.len();
+        let raw_bytes: usize = self.changed.iter().map(|&(_, _, w, h)| w * h * 4).sum();
+        out.reserve(24 + tile_count * 8 + raw_bytes.min(64 << 10));
+        out.extend_from_slice(MAGIC);
+        out.push(VERSION);
+        out.push(encoding as u8);
+        out.push(u8::from(keyframe));
+        out.push(0);
+        out.extend_from_slice(&(frame.width as u32).to_le_bytes());
+        out.extend_from_slice(&(frame.height as u32).to_le_bytes());
+        out.extend_from_slice(&(tile_count as u32).to_le_bytes());
+        for &(x, y, w, h) in &self.changed {
+            out.extend_from_slice(&(x as u16).to_le_bytes());
+            out.extend_from_slice(&(y as u16).to_le_bytes());
+            out.extend_from_slice(&(w as u16).to_le_bytes());
+            out.extend_from_slice(&(h as u16).to_le_bytes());
+        }
+        let data_len_pos = out.len();
+        out.extend_from_slice(&0u32.to_le_bytes());
+        if tile_count == 0 {
+            return Ok(EncodeSummary { width: frame.width as u32, height: frame.height as u32, keyframe, tile_count: 0, raw_bytes: 0, data_bytes: 0 });
+        }
+        let data_start = out.len();
+        let compressed_res = match encoding {
+            TileEncoding::PerTile => (|| -> std::io::Result<()> {
+                for &r in &self.changed {
+                    self.raw.clear();
+                    frame.copy_tile_into(r, &mut self.raw);
+                    compress_with_compressor(&mut self.compressor, &self.raw, &mut self.packed)?;
+                    out.extend_from_slice(&(self.packed.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&self.packed);
+                }
+                Ok(())
+            })(),
+            TileEncoding::PackedStream => {
+                self.raw.clear();
+                self.raw.reserve(raw_bytes);
+                for &r in &self.changed {
+                    frame.copy_tile_into(r, &mut self.raw);
+                }
+                compress_with_compressor(&mut self.compressor, &self.raw, &mut self.packed).map(|()| {
+                    out.extend_from_slice(&self.packed);
+                })
+            }
+        };
+        if let Err(err) = compressed_res {
+            out.truncate(start);
+            return Err(err);
+        }
+        let data_bytes = out.len() - data_start;
+        if data_bytes > MAX_OLOT_DATA_BYTES {
+            out.truncate(start);
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("OLOT payload {data_bytes} bytes exceeds limit {MAX_OLOT_DATA_BYTES}")));
+        }
+        out[data_len_pos..data_len_pos + 4].copy_from_slice(&(data_bytes as u32).to_le_bytes());
+        Ok(EncodeSummary { width: frame.width as u32, height: frame.height as u32, keyframe, tile_count, raw_bytes, data_bytes })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ParsedDeltaMeta {
+    w: usize,
+    h: usize,
+    total_bytes: usize,
+    keyframe: bool,
+    encoding: TileEncoding,
+    expect_total: usize,
+}
+
+/// Reusable tile-delta decoder keeping its zstd decompression context and
+/// scratch buffers alive across frames and validating each tile rect once.
+pub struct DeltaDecoder {
+    decompressor: zstd::bulk::Decompressor<'static>,
+    rect_buf: Vec<u8>,
+    rects: Vec<TileRect>,
+    seen: Vec<u64>,
+    compressed: Vec<u8>,
+    decoded: Vec<u8>,
+    tile_buf: Vec<u8>,
+}
+
+impl DeltaDecoder {
+    pub fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            decompressor: new_bounded_decompressor()?,
+            rect_buf: Vec::new(),
+            rects: Vec::new(),
+            seen: Vec::new(),
+            compressed: Vec::new(),
+            decoded: Vec::new(),
+            tile_buf: Vec::new(),
+        })
+    }
+
+    /// Decode an `OLOT` payload directly from `r` (of exact wire length
+    /// `exact_len`) and apply it onto `dst` in a single validation pass.
+    ///
+    /// When `skip_unless_keyframe` is true and the frame is not a keyframe,
+    /// its wire bytes are validated and drained without mutating `dst`,
+    /// returning `Ok(false)`. Returns `Ok(true)` when a frame was applied.
+    pub fn decode_and_apply_reader<R: std::io::Read>(&mut self, r: &mut R, exact_len: usize, dst: &mut Frame, skip_unless_keyframe: bool) -> Result<bool, String> {
+        if exact_len < 24 {
+            return Err("not an OLOT tile frame".into());
+        }
+        let mut head = [0u8; 20];
+        r.read_exact(&mut head).map_err(|e| format!("truncated OLOT header: {e}"))?;
+        if &head[0..4] != MAGIC {
+            return Err("not an OLOT tile frame".into());
+        }
+        if head[4] != VERSION {
+            return Err(format!("unsupported OLOT version {}", head[4]));
+        }
+        let encoding = TileEncoding::from_u8(head[5]).ok_or_else(|| format!("unknown tile encoding {}", head[5]))?;
+        let keyframe = head[6] != 0;
+        let width = u32::from_le_bytes(head[8..12].try_into().unwrap());
+        let height = u32::from_le_bytes(head[12..16].try_into().unwrap());
+        let (w, h) = (width as usize, height as usize);
+        let total_bytes = checked_net_frame_bytes(w, h)?;
+        let grid_count = canonical_grid_count(w, h);
+        let rect_count = u32::from_le_bytes(head[16..20].try_into().unwrap()) as usize;
+        if rect_count > grid_count {
+            return Err(format!("OLOT rect count {rect_count} exceeds grid cell count {grid_count} for {w}x{h}"));
+        }
+        if keyframe && rect_count != grid_count {
+            return Err(format!("OLOT keyframe has {rect_count} tiles, expected full {grid_count} grid tiles"));
+        }
+        let rects_bytes = rect_count.checked_mul(8).ok_or("rect count overflow")?;
+        let data_len_end = 20usize.checked_add(rects_bytes).and_then(|v| v.checked_add(4)).ok_or("rect header overflow")?;
+        if exact_len < data_len_end {
+            return Err("truncated OLOT rect list".into());
+        }
+        self.rect_buf.resize(rects_bytes + 4, 0);
+        r.read_exact(&mut self.rect_buf).map_err(|e| format!("truncated OLOT rect list: {e}"))?;
+        let data_len = u32::from_le_bytes(self.rect_buf[rects_bytes..rects_bytes + 4].try_into().unwrap()) as usize;
+        if data_len > MAX_OLOT_DATA_BYTES {
+            return Err(format!("OLOT payload {data_len} bytes exceeds limit {MAX_OLOT_DATA_BYTES}"));
+        }
+        if rect_count == 0 && data_len != 0 {
+            return Err("unexpected OLOT data with zero rects".into());
+        }
+        let data_end = data_len_end.checked_add(data_len).ok_or("data length overflow")?;
+        if data_end != exact_len {
+            return Err(if data_end > exact_len { "truncated OLOT data".into() } else { "trailing bytes in OLOT frame".into() });
+        }
+
+        let seen_words = grid_count.div_ceil(64);
+        self.seen.clear();
+        self.seen.resize(seen_words, 0);
+        self.rects.clear();
+        self.rects.reserve(rect_count);
+        let mut expect_total = 0usize;
+        for chunk in self.rect_buf[..rects_bytes].as_chunks::<8>().0 {
+            let rect = TileRect {
+                x: u16::from_le_bytes([chunk[0], chunk[1]]),
+                y: u16::from_le_bytes([chunk[2], chunk[3]]),
+                width: u16::from_le_bytes([chunk[4], chunk[5]]),
+                height: u16::from_le_bytes([chunk[6], chunk[7]]),
+            };
+            let tile_bytes = validate_canonical_tile(w, h, usize::from(rect.x), usize::from(rect.y), usize::from(rect.width), usize::from(rect.height), &mut self.seen)?;
+            expect_total = expect_total.checked_add(tile_bytes).ok_or_else(|| "total tile bytes overflow".to_owned())?;
+            if expect_total > total_bytes {
+                return Err(format!("tiles total {expect_total} bytes exceeds frame size {total_bytes}"));
+            }
+            self.rects.push(rect);
+        }
+
+        // Read compressed bytes incrementally in bounded chunks so a lying header
+        // never triggers a giant upfront allocation before EOF.
+        self.compressed.clear();
+        let mut rem = data_len;
+        let mut chunk = [0u8; 64 << 10];
+        while rem > 0 {
+            let want = rem.min(chunk.len());
+            let n = r.read(&mut chunk[..want]).map_err(|e| format!("truncated OLOT data: {e}"))?;
+            if n == 0 {
+                return Err("truncated OLOT data".into());
+            }
+            if !skip_unless_keyframe || keyframe {
+                self.compressed.extend_from_slice(&chunk[..n]);
+            }
+            rem -= n;
+        }
+
+        if skip_unless_keyframe && !keyframe {
+            return Ok(false);
+        }
+        if !keyframe && (dst.width != w || dst.height != h || dst.rgba.len() != total_bytes) {
+            return Err(format!("delta for {w}x{h} requires matching base frame (have {}x{}, {} bytes)", dst.width, dst.height, dst.rgba.len()));
+        }
+        if self.rects.is_empty() {
+            return Ok(true);
+        }
+
+        self.apply_parsed(ParsedDeltaMeta { w, h, total_bytes, keyframe, encoding, expect_total }, dst)?;
+        Ok(true)
+    }
+
+    /// Apply an already-decoded [`EncodedDelta`] onto `dst`, reusing internal
+    /// zstd and scratch buffers.
+    pub fn apply_delta(&mut self, delta: &EncodedDelta, dst: &mut Frame) -> Result<(), String> {
+        let (w, h) = (delta.width as usize, delta.height as usize);
+        let total_bytes = checked_net_frame_bytes(w, h)?;
+        let grid_count = canonical_grid_count(w, h);
+        if delta.rects.len() > grid_count {
+            return Err(format!("tile count {} exceeds grid cell count {grid_count} for {w}x{h}", delta.rects.len()));
+        }
+        if delta.data.len() > MAX_OLOT_DATA_BYTES {
+            return Err(format!("OLOT payload {} bytes exceeds limit {MAX_OLOT_DATA_BYTES}", delta.data.len()));
+        }
+        if delta.keyframe {
+            if delta.rects.len() != grid_count {
+                return Err(format!("keyframe has {} tiles, expected full {grid_count} grid tiles for {w}x{h}", delta.rects.len()));
+            }
+        } else if dst.width != w || dst.height != h || dst.rgba.len() != total_bytes {
+            return Err(format!("delta for {w}x{h} requires matching base frame (have {}x{}, {} bytes)", dst.width, dst.height, dst.rgba.len()));
+        }
+        let seen_words = grid_count.div_ceil(64);
+        self.seen.clear();
+        self.seen.resize(seen_words, 0);
+        let mut expect_total = 0usize;
+        for r in &delta.rects {
+            let tile_bytes = validate_canonical_tile(w, h, usize::from(r.x), usize::from(r.y), usize::from(r.width), usize::from(r.height), &mut self.seen)?;
+            expect_total = expect_total.checked_add(tile_bytes).ok_or_else(|| "total tile bytes overflow".to_owned())?;
+            if expect_total > total_bytes {
+                return Err(format!("tiles total {expect_total} bytes exceeds frame size {total_bytes}"));
+            }
+        }
+        if delta.rects.is_empty() {
+            if !delta.data.is_empty() {
+                return Err("unexpected tile data with zero rects".to_owned());
+            }
+            return Ok(());
+        }
+        self.rects.clear();
+        self.rects.extend_from_slice(&delta.rects);
+        self.compressed.clear();
+        self.compressed.extend_from_slice(&delta.data);
+        self.apply_parsed(ParsedDeltaMeta { w, h, total_bytes, keyframe: delta.keyframe, encoding: delta.encoding, expect_total }, dst)
+    }
+
+    fn apply_parsed(&mut self, meta: ParsedDeltaMeta, dst: &mut Frame) -> Result<(), String> {
+        let ParsedDeltaMeta { w, h, total_bytes, keyframe, encoding, expect_total } = meta;
+        match encoding {
+            TileEncoding::PerTile => {
+                let mut p = 0usize;
+                for _ in &self.rects {
+                    let p4 = p.checked_add(4).ok_or_else(|| "per-tile header overflow".to_owned())?;
+                    let clen_bytes = self.compressed.get(p..p4).ok_or_else(|| "truncated per-tile header".to_owned())?;
+                    let clen = u32::from_le_bytes(clen_bytes.try_into().unwrap()) as usize;
+                    let end = p4.checked_add(clen).ok_or_else(|| "per-tile payload length overflow".to_owned())?;
+                    if end > self.compressed.len() {
+                        return Err("truncated per-tile payload".to_owned());
+                    }
+                    p = end;
+                }
+                if p != self.compressed.len() {
+                    return Err("trailing bytes in per-tile payload".to_owned());
+                }
+                self.decoded.clear();
+                self.decoded.reserve(expect_total);
+                let mut p = 0usize;
+                for &r in &self.rects {
+                    let clen = u32::from_le_bytes(self.compressed[p..p + 4].try_into().unwrap()) as usize;
+                    let slice = &self.compressed[p + 4..p + 4 + clen];
+                    p += 4 + clen;
+                    decompress_exact_with_decompressor(&mut self.decompressor, slice, r.byte_len(), &mut self.tile_buf).map_err(|e| format!("zstd decode tile: {e}"))?;
+                    self.decoded.extend_from_slice(&self.tile_buf);
+                }
+            }
+            TileEncoding::PackedStream => {
+                decompress_exact_with_decompressor(&mut self.decompressor, &self.compressed, expect_total, &mut self.decoded).map_err(|e| format!("zstd decode packed frame: {e}"))?;
+            }
+        }
+        if keyframe && (dst.width != w || dst.height != h || dst.rgba.len() != total_bytes) {
+            dst.width = w;
+            dst.height = h;
+            dst.rgba.resize(total_bytes, 0);
+        }
+        let mut p = 0usize;
+        for &r in &self.rects {
+            let len = r.byte_len();
+            dst.put_tile((usize::from(r.x), usize::from(r.y), usize::from(r.width), usize::from(r.height)), &self.decoded[p..p + len]);
+            p += len;
+        }
+        Ok(())
     }
 }
 
@@ -687,5 +1051,49 @@ mod tests {
         let mut cur = std::io::Cursor::new(&trunc[..]);
         let err = EncodedDelta::decode_from_reader(&mut cur, declared_total).unwrap_err();
         assert!(err.contains("truncated"), "expected truncation error, got: {err}");
+    }
+
+    #[test]
+    fn delta_encoder_decoder_roundtrip_zero_tile_and_skip_non_keyframe() {
+        let mut enc = DeltaEncoder::new(1).unwrap();
+        let mut dec = DeltaDecoder::new().unwrap();
+        let f1 = desktop_frame(192, 128, 0, None);
+        let f2 = desktop_frame(192, 128, 0, Some(2));
+        let mut wire = Vec::new();
+
+        // 1. Keyframe roundtrip matches pixel-for-pixel.
+        let s1 = enc.append_wire(&f1, None, TileEncoding::PackedStream, false, &mut wire).unwrap();
+        assert!(s1.keyframe && s1.tile_count > 0);
+        let mut dst = Frame { width: 0, height: 0, rgba: Vec::new() };
+        let applied = dec.decode_and_apply_reader(&mut std::io::Cursor::new(&wire), wire.len(), &mut dst, true).unwrap();
+        assert!(applied);
+        assert_eq!(dst, f1);
+
+        // 2. Identical frame with emit_empty = false writes 0 bytes; emit_empty = true writes valid 24-byte 0-tile OLOT.
+        wire.clear();
+        let s_skip = enc.append_wire(&f1, Some(&f1), TileEncoding::PackedStream, false, &mut wire).unwrap();
+        assert_eq!((s_skip.tile_count, wire.len()), (0, 0));
+        let s_hist = enc.append_wire(&f1, Some(&f1), TileEncoding::PackedStream, true, &mut wire).unwrap();
+        assert_eq!((s_hist.tile_count, wire.len()), (0, 24));
+        let applied_zero = dec.decode_and_apply_reader(&mut std::io::Cursor::new(&wire), wire.len(), &mut dst, false).unwrap();
+        assert!(applied_zero);
+        assert_eq!(dst, f1);
+
+        // 3. Partial delta with skip_unless_keyframe = true drains cleanly without mutating dst; false applies it.
+        wire.clear();
+        let s2 = enc.append_wire(&f2, Some(&f1), TileEncoding::PackedStream, false, &mut wire).unwrap();
+        assert!(!s2.keyframe && s2.tile_count > 0);
+        let skipped = dec.decode_and_apply_reader(&mut std::io::Cursor::new(&wire), wire.len(), &mut dst, true).unwrap();
+        assert!(!skipped);
+        assert_eq!(dst, f1);
+        let applied2 = dec.decode_and_apply_reader(&mut std::io::Cursor::new(&wire), wire.len(), &mut dst, false).unwrap();
+        assert!(applied2);
+        assert_eq!(dst, f2);
+
+        // 4. Error leaves pre-existing prefix bytes in `out` untouched.
+        let mut prefixed = b"KEEP-PREFIX".to_vec();
+        let bad = Frame { width: 64, height: 64, rgba: vec![0u8; 10] };
+        assert!(enc.append_wire(&bad, None, TileEncoding::PackedStream, false, &mut prefixed).is_err());
+        assert_eq!(prefixed, b"KEEP-PREFIX");
     }
 }

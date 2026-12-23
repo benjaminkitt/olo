@@ -339,14 +339,37 @@ impl PinPictures {
     }
 }
 
+/// Bounds concurrent SSH stdio picture downloads per underlying SSH connection
+/// to at most 2 channels so a burst of pin screenshots never exhausts OpenSSH
+/// `MaxSessions` on one host while never starving unrelated SSH hosts.
+struct SshPictureGuard(Arc<crate::transport::SshPictureGate>);
+
+impl SshPictureGuard {
+    fn acquire(gate: Arc<crate::transport::SshPictureGate>) -> Self {
+        const MAX_SSH_PICTURE_FETCHES: usize = 2;
+        gate.acquire_slot(MAX_SSH_PICTURE_FETCHES);
+        Self(gate)
+    }
+}
+
+impl Drop for SshPictureGuard {
+    fn drop(&mut self) {
+        self.0.release_slot();
+    }
+}
+
 /// Item `item_id` of tree `tree_id`, fetched over `conn`: its bytes, checked against
 /// `sha256`; or why not, in words.
 pub(crate) fn fetch(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &str) -> Result<Vec<u8>, Failure> {
+    let _ssh_guard = conn.ssh_picture_gate().map(SshPictureGuard::acquire);
     let link = |why: String| Failure { why, link: true };
     let refused = |why: String| Failure { why, link: false };
-    let stream = conn.open_files(FileAsk::Get { tree_id: tree_id.to_owned(), item_id: item_id.to_owned() }).map_err(link)?;
+    let (stream, quic_cancel) = conn.open_files_cancellable(FileAsk::Get { tree_id: tree_id.to_owned(), item_id: item_id.to_owned() }).map_err(link)?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::with_capacity(64 * 1024, stream);
+    // Declared AFTER `reader` so early returns drop `quic_guard` first and reset the QUIC
+    // stream before closing the local socketpair signals EOF.
+    let mut quic_guard = crate::transport::CancelOnDrop::arm(quic_cancel);
     let mut line = String::new();
     reader.by_ref().take(MAX_FILES_HEADER as u64).read_line(&mut line).map_err(|e| link(e.to_string()))?;
     if line.is_empty() {
@@ -368,6 +391,7 @@ pub(crate) fn fetch(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &st
     if digest != sha256 {
         return Err(refused(olo_kit::tr!("its bytes aren’t the ones its pin names").to_owned()));
     }
+    quic_guard.disarm();
     Ok(bytes)
 }
 
@@ -416,4 +440,80 @@ pub(crate) const TALLEST: f32 = 480.0;
 /// (A word for its tip, for agents.)
 pub(crate) fn said_of(name: &str, width: u32, height: u32, size: u64, sha256: &str) -> SharedString {
     SharedString::from(format!("{name} · {width} × {height} · {} · SHA-256 {sha256}", olo_armada_proto::files::size_said(size)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_picture_fetch_gate_is_scoped_per_ssh_connection() {
+        use crate::transport::test_rpc::{MockRpcController, ssh_conn};
+        use std::sync::atomic::Ordering::SeqCst;
+        const HANG: Duration = Duration::from_secs(10);
+
+        let ctrl_a = MockRpcController::new();
+        ctrl_a.set_keep_commands_open(true);
+        let conn_a = ssh_conn(ctrl_a.clone());
+
+        let payload = b"ping";
+        let sha: String = sha2::Sha256::digest(payload).iter().map(|b| format!("{b:02x}")).collect();
+        let ctrl_b = MockRpcController::new();
+        ctrl_b.set_stdout(vec![format!("{{\"ok\":true,\"size\":{}}}\n", payload.len()).into_bytes(), payload.to_vec()]);
+        let conn_b = ssh_conn(ctrl_b.clone());
+
+        // Start 2 stalled SSH picture downloads on host A, saturating host A's 2 permits.
+        let mut stalled_a = Vec::new();
+        for i in 0..2 {
+            let ca = conn_a.clone();
+            let sha_a = sha.clone();
+            stalled_a.push(std::thread::spawn(move || fetch(&ca, "site", &format!("item-{i}"), &sha_a)));
+        }
+        ctrl_a.wait_until("two SSH picture fetches active on host A", HANG, |c| c.streams_opened.load(SeqCst) == 2);
+
+        // A 3rd fetch on a clone of host A must block deterministically on host A's 2-permit gate.
+        let gate_a = conn_a.ssh_picture_gate().expect("SSH connection has picture gate");
+        let ca_third = conn_a.clone();
+        let sha_third = sha.clone();
+        let third_a = std::thread::spawn(move || fetch(&ca_third, "site", "item-2", &sha_third));
+        assert!(gate_a.wait_for_waiters(1, HANG), "3rd fetch on host A must reach the 2-permit wait");
+        assert_eq!(ctrl_a.streams_opened.load(SeqCst), 2, "3rd fetch on same SSH connection must wait on its 2-permit gate");
+
+        // An unrelated SSH host B must progress and finish while host A stays full at 2.
+        let (b_tx, b_rx) = std::sync::mpsc::channel();
+        let cb = conn_b.clone();
+        let sha_b = sha.clone();
+        let b_thread = std::thread::spawn(move || {
+            let _ = b_tx.send(fetch(&cb, "site", "b-item", &sha_b));
+        });
+        let b_res = b_rx.recv_timeout(HANG);
+        assert_eq!(ctrl_a.streams_opened.load(SeqCst), 2, "host A must still hold the 3rd fetch while both A permits are active");
+
+        // Release ONE stalled session on host A and confirm the 3rd fetch immediately takes the freed permit.
+        let sessions = ctrl_a.sessions.lock().unwrap().clone();
+        let rt_close = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt_close.block_on(async {
+            if let Some(first) = sessions.first() {
+                let _ = first.handle.eof(first.id).await;
+                let _ = first.handle.close(first.id).await;
+            }
+        });
+        ctrl_a.wait_until("3rd fetch opened on host A after one permit freed", HANG, |c| c.streams_opened.load(SeqCst) == 3);
+
+        // Close remaining host A sessions so cleanup threads exit promptly.
+        let sessions_rest = ctrl_a.sessions.lock().unwrap().clone();
+        rt_close.block_on(async {
+            for s in sessions_rest {
+                let _ = s.handle.eof(s.id).await;
+                let _ = s.handle.close(s.id).await;
+            }
+        });
+        for h in stalled_a {
+            let _ = h.join();
+        }
+        let _ = third_a.join();
+        let _ = b_thread.join();
+
+        assert_eq!(b_res.expect("host B must not be blocked by host A's SSH picture gate").unwrap(), payload);
+    }
 }

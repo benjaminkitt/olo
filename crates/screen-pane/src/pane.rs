@@ -1485,6 +1485,9 @@ pub enum PaneMsg {
     },
     /// A picture of the screen at the time shown saved (or why not).
     Shot(u64, Result<PathBuf, String>),
+    /// Grace timer elapsed while hidden (`!self.state.visible`): release the live
+    /// stream handle so hidden panes do not hold remote SSH channels open.
+    HideGraceElapsed(u64),
 }
 
 struct QueuedPicture {
@@ -1601,6 +1604,13 @@ pub struct ScreenPane {
     show_header_size: bool,
     /// The screen the Live tab shows, being watched `(id, watch_seq, paused, handle)`.
     watching: Option<(ScreenId, u64, bool, Box<dyn LiveHandle>)>,
+    /// Grace window before tearing down a paused live stream while `!visible`
+    /// (default 5 s; configurable for deterministic tests).
+    hide_close_delay: Duration,
+    /// Active one-shot timer scheduled while `!visible` with `watching.is_some()`.
+    hide_close_timer: Option<olo_kit::TimerId>,
+    /// Generation counter cancelling stale `HideGraceElapsed` messages.
+    hide_close_gen: u64,
     /// Single-slot mailbox holding only the newest RGBA frame from `watch_live`
     /// so a behind UI never queues older frames.
     pending_live: PendingLiveFrame,
@@ -1661,6 +1671,9 @@ impl ScreenPane {
             beside_sheet: false,
             show_header_size: true,
             watching: None,
+            hide_close_delay: Duration::from_secs(5),
+            hide_close_timer: None,
+            hide_close_gen: 0,
             pending_live: Arc::new(Mutex::new(None)),
             live_frame_queued: Arc::new(AtomicBool::new(false)),
             live_gen: LiveGenTracker::default(),
@@ -1830,6 +1843,7 @@ impl ScreenPane {
             // read-only when rebinding the SAME screen across disconnect/reconnect
             // — Final pass B.6 / Astra #10, #13, #28.)
             self.renaming = None;
+            self.cancel_hide_timer(cx);
             self.watching = None;
             self.forget_live(cx);
             if prev_id.is_some()
@@ -1976,10 +1990,14 @@ impl ScreenPane {
     }
 
     /// Tell the pane whether it is currently visible (e.g. its host window or
-    /// sidebar panel is shown). When `false`, the live stream is paused, any
-    /// lazy remote history stream is closed (unless exporting), and Take
-    /// Control is released until visible again.
+    /// sidebar panel is shown). When `false`, the live stream is paused
+    /// immediately (and closed after the hide grace window to free remote
+    /// channels), any lazy remote history stream is closed (unless exporting),
+    /// and Take Control is released until visible again.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Cx<Self>) {
+        if self.state.visible == visible {
+            return;
+        }
         if !visible {
             self.pending_take_control = false;
         }
@@ -1990,7 +2008,33 @@ impl ScreenPane {
         }
         self.sync_watch(cx);
         self.sync_history(cx);
-        cx.invalidate();
+        if visible {
+            cx.invalidate();
+        }
+    }
+
+    /// Override the grace delay before a hidden pane closes its paused live
+    /// stream handle (default 5 s; set to a small value or `Duration::ZERO` in
+    /// tests).
+    pub fn set_hide_close_delay(&mut self, delay: Duration) {
+        self.hide_close_delay = delay;
+    }
+
+    /// Immediately drop the live stream handle and clear the live buffer
+    /// without touching active video exports or cached replay history (used
+    /// when leaving a host or hiding the window).
+    pub fn release_live_now(&mut self, cx: &mut Cx<Self>) {
+        self.cancel_hide_timer(cx);
+        if self.watching.take().is_some() {
+            self.forget_live(cx);
+        }
+    }
+
+    fn cancel_hide_timer(&mut self, cx: &mut Cx<Self>) {
+        self.hide_close_gen = self.hide_close_gen.wrapping_add(1);
+        if let Some(timer) = self.hide_close_timer.take() {
+            cx.cancel(timer);
+        }
     }
 
     pub fn controlling(&self) -> bool {
@@ -2040,6 +2084,7 @@ impl ScreenPane {
     /// host window, quitting, or unmounting this pane from a long-lived window).
     pub fn stop_all(&mut self, cx: &mut Cx<Self>) {
         self.stop_controlling(cx);
+        self.cancel_hide_timer(cx);
         self.state.cancel_all_shots();
         self.watching = None;
         self.forget_live(cx);
@@ -2261,10 +2306,15 @@ impl ScreenPane {
         let host_disconnected = self.state.info().is_some_and(|i| i.capabilities.host_disconnected);
         let running_id = if host_disconnected { None } else { self.state.running_screen_id() };
         let want_live = self.state.should_watch_live();
+        if self.state.visible {
+            self.cancel_hide_timer(cx);
+        }
         if self.watching.as_ref().map(|(id, _, _, _)| id) != running_id.as_ref() && self.watching.take().is_some() {
+            self.cancel_hide_timer(cx);
             self.forget_live(cx);
         }
         if want_live.is_some() && self.watching.as_ref().is_some_and(|(_, _, paused, handle)| *paused && handle.reopen_on_resume()) {
+            self.cancel_hide_timer(cx);
             self.watching = None;
             self.forget_live(cx);
         }
@@ -2276,6 +2326,19 @@ impl ScreenPane {
             if *paused != should_pause {
                 *paused = should_pause;
                 handle.set_paused(should_pause);
+            }
+        }
+        if !self.state.visible && self.watching.is_some() {
+            if self.hide_close_delay.is_zero() {
+                self.cancel_hide_timer(cx);
+                self.watching = None;
+                self.forget_live(cx);
+            } else if self.hide_close_timer.is_none() {
+                self.hide_close_gen = self.hide_close_gen.wrapping_add(1);
+                let hide_gen = self.hide_close_gen;
+                self.hide_close_timer = Some(cx.after_do(self.hide_close_delay, move |pane, cx| {
+                    pane.told(PaneMsg::HideGraceElapsed(hide_gen), cx);
+                }));
             }
         }
         let shape = self.state.info().and_then(|i| i.size).map(|(w, h)| (w as f32, h as f32));
@@ -3688,6 +3751,15 @@ impl ScreenPane {
 
     fn told(&mut self, msg: PaneMsg, cx: &mut Cx<Self>) {
         match msg {
+            PaneMsg::HideGraceElapsed(hide_gen) => {
+                if hide_gen == self.hide_close_gen {
+                    self.hide_close_timer = None;
+                    if !self.state.visible && self.watching.take().is_some() {
+                        self.forget_live(cx);
+                    }
+                }
+                return;
+            }
             PaneMsg::LiveSized => {
                 if let Some(cb) = self.live_scale_cb.clone() {
                     cb(cx);
@@ -5823,5 +5895,115 @@ mod tests {
         assert!(!resolved_linux.requires_physical_command);
         let k_ctrl = Keystroke { key: "k".into(), key_char: None, modifiers: Modifiers { control: true, ..Modifiers::default() } };
         assert!(match_resolved_control_shortcuts(&[resolved_linux], &k_ctrl, false), "Linux Ctrl+K must match");
+    }
+
+    #[test]
+    fn hidden_pane_pauses_immediately_tears_down_after_grace_and_cancels_on_show() {
+        let _lint = olo_kit::lint::Lint::new();
+        let events: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        struct RecordingLive(Arc<Mutex<Vec<&'static str>>>);
+        impl LiveHandle for RecordingLive {
+            fn set_paused(&mut self, paused: bool) {
+                self.0.lock().unwrap().push(if paused { "pause" } else { "resume" });
+            }
+            fn stop(&mut self) {
+                self.0.lock().unwrap().push("stop");
+            }
+        }
+        impl Drop for RecordingLive {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().push("drop");
+            }
+        }
+        struct RecordingSource {
+            inner: Arc<MockSource>,
+            events: Arc<Mutex<Vec<&'static str>>>,
+        }
+        impl ScreenSource for RecordingSource {
+            fn id(&self) -> &ScreenId {
+                self.inner.id()
+            }
+            fn info(&self) -> ScreenInfo {
+                self.inner.info()
+            }
+            fn watch_live(&self, _: Vec<u64>, _: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
+                self.events.lock().unwrap().push("watch");
+                Box::new(RecordingLive(self.events.clone()))
+            }
+            fn set_controlled(&self, on: bool) -> Result<(), String> {
+                self.inner.set_controlled(on)
+            }
+            fn send_input(&self, evs: Vec<SyntheticEvent>) {
+                self.inner.send_input(evs)
+            }
+            fn join_clipboard(&self) -> Option<Box<dyn Send>> {
+                self.inner.join_clipboard()
+            }
+            fn follow_history(&self, cb: Box<dyn Fn(HistoryEvent) + Send + Sync>) -> Box<dyn HistoryHandle> {
+                self.inner.follow_history(cb)
+            }
+            fn frame_at(&self, at_ms: u64) -> Result<Option<(u64, Frame)>, String> {
+                self.inner.frame_at(at_ms)
+            }
+            fn export_video(&self, actions: Option<&[usize]>, zoom: usize, out: &Path, progress: &mut dyn FnMut(f32) -> bool) -> Result<export::Made, String> {
+                self.inner.export_video(actions, zoom, out, progress)
+            }
+            fn start(&self) -> Result<ScreenInfo, String> {
+                self.inner.start()
+            }
+            fn stop(&self) -> Result<(), String> {
+                self.inner.stop()
+            }
+            fn clear_history(&self) -> Result<(), String> {
+                self.inner.clear_history()
+            }
+            fn rename(&self, title: Option<&str>) -> Result<(), String> {
+                self.inner.rename(title)
+            }
+        }
+        let source = Arc::new(RecordingSource {
+            inner: MockSource::remote_running("h1", "Host", "qa", true, None),
+            events: events.clone(),
+        });
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Visibility test", 640.0, 480.0), |cx| ScreenPane::new(Tab::Live, cx));
+        // 1. Setting source while hidden must NOT open a live stream.
+        change_pane(&window, {
+            let source = source.clone();
+            move |pane, cx| {
+                pane.set_hide_close_delay(Duration::from_millis(30));
+                pane.set_visible(false, cx);
+                pane.set_source(Some(source), cx);
+            }
+        });
+        assert_eq!(*events.lock().unwrap(), Vec::<&str>::new(), "hidden pane must not start watch_live");
+
+        // 2. Showing opens the live stream; hiding pauses immediately; quick show cancels grace without dropping.
+        change_pane(&window, |pane, cx| {
+            pane.set_visible(true, cx);
+            assert!(pane.watching.is_some());
+            pane.set_visible(false, cx);
+            assert!(pane.watching.is_some(), "grace period keeps stream paused briefly");
+            assert!(pane.hide_close_timer.is_some(), "grace timer must be armed");
+            pane.set_visible(true, cx);
+            assert!(pane.hide_close_timer.is_none(), "showing cancels grace timer");
+            assert!(pane.watching.is_some());
+        });
+        assert_eq!(*events.lock().unwrap(), vec!["watch", "pause", "resume"]);
+
+        // 3. Hiding past the injected 30 ms grace drops the live stream while keeping active exports alive.
+        let export_cancel = ExportCancel::new();
+        change_pane(&window, {
+            let cancel = export_cancel.clone();
+            let id = source.id().clone();
+            move |pane, cx| {
+                pane.state.exports.insert(id, ActiveExport { _path: PathBuf::from("out.mp4"), done: 0.25, cancel });
+                pane.set_visible(false, cx);
+            }
+        });
+        olo_kit::lint::until_drawn(&window, "live stream released after short hide grace", |pane, _| pane.watching.is_none());
+        let recorded = events.lock().unwrap().clone();
+        assert!(recorded.ends_with(&["pause", "stop", "drop"]) || recorded.ends_with(&["pause", "drop"]), "expected pause then teardown, got {recorded:?}");
+        assert!(!export_cancel.is_cancelled(), "active export must survive live stream hide teardown");
+        window.close();
     }
 }

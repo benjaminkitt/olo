@@ -29,8 +29,10 @@ pub(crate) struct Pushed {
     trees: u64,
     /// The host's scrollback ([`ServerPush::ScrollbackChanged`]).
     scrollback: u64,
-    /// Of the project shown, since it was chosen: its board, pins and vault, its jobs and
-    /// slots asked for again, and each of its agents, by id.
+    slots: u64,
+    locks: u64,
+    /// Of the project shown, since it was chosen: its board, pins and vault, its jobs loaded
+    /// from `JobsLoaded`, and each of its agents, by id.
     board: u64,
     pins: u64,
     vault: u64,
@@ -97,10 +99,50 @@ impl Pushed {
         self.scrollback > asked
     }
 
-    /// The project's jobs, slots and locks asked for again, for the push just applied (a job or a
-    /// place changed, which is told, not pushed): the answer is newer than a listing's.
-    pub(crate) fn jobs_asked(&mut self) {
-        self.jobs = self.count;
+    /// Whether the active project's pins were pushed since a request asked at `asked`.
+    pub(crate) fn pins_since(&self, asked: u64) -> bool {
+        self.pins > asked
+    }
+
+    /// Whether the active project's vault was pushed since a request asked at `asked`.
+    pub(crate) fn vault_since(&self, asked: u64) -> bool {
+        self.vault > asked
+    }
+
+    /// Advance the monotonic push/read sequence when issuing a snapshot or jobs/slots/locks read.
+    pub(crate) fn ask(&mut self) -> u64 {
+        self.count += 1;
+        self.count
+    }
+
+    /// Whether a `JobList` issued after `asked` has already succeeded and applied to the active project.
+    pub(crate) fn jobs_since(&self, asked: u64) -> bool {
+        self.jobs > asked
+    }
+
+    /// Whether a host-wide `SlotList` issued after `asked` has already succeeded and applied.
+    pub(crate) fn slots_since(&self, asked: u64) -> bool {
+        self.slots > asked
+    }
+
+    /// Whether a host-wide `LockList` issued after `asked` has already succeeded and applied.
+    pub(crate) fn locks_since(&self, asked: u64) -> bool {
+        self.locks > asked
+    }
+
+    /// Record that a `JobList` issued at `asked` succeeded and applied to the active project.
+    pub(crate) fn jobs_loaded(&mut self, asked: u64) {
+        self.jobs = self.jobs.max(asked);
+    }
+
+    /// Record that a host-wide `SlotList` issued at `asked` succeeded and applied.
+    pub(crate) fn slots_loaded(&mut self, asked: u64) {
+        self.slots = self.slots.max(asked);
+    }
+
+    /// Record that a host-wide `LockList` issued at `asked` succeeded and applied.
+    pub(crate) fn locks_loaded(&mut self, asked: u64) {
+        self.locks = self.locks.max(asked);
     }
 
     /// Another project chosen: what the window has is of none pushed of this one before.
@@ -229,6 +271,14 @@ impl ArmadaApp {
         if let Some(status) = &mut listed.status {
             self.scrollback_as_pushed(status, asked);
         }
+        if since(pushed.slots) {
+            listed.slots.clone_from(&self.slots);
+            listed.slots_failed = false;
+        }
+        if since(pushed.locks) {
+            listed.locks.clone_from(&self.locks);
+            listed.locks_failed = false;
+        }
         if listed.active_tree.is_none() || listed.active_tree != self.active_tree {
             return true;
         }
@@ -242,22 +292,31 @@ impl ArmadaApp {
             listed.vault = self.vault.clone();
         }
         if since(pushed.jobs) {
-            listed.jobs.clone_from(&self.jobs);
-            listed.slots.clone_from(&self.slots);
-            listed.locks.clone_from(&self.locks);
+            listed.jobs.clear();
+            listed.jobs_failed = false;
+            listed.jobs_kept = true;
         }
+        listed.agents = self.merge_listed_agents(std::mem::take(&mut listed.agents), asked);
+        true
+    }
+
+    /// Merge a targeted or snapshot `AgentList` requested at push count `asked`
+    /// with every `AgentUpdated` / `AgentRemoved` push applied since, using the
+    /// same `newest_views` ordering rules as the full snapshot path.
+    pub(crate) fn merge_listed_agents(&self, mut listed: Vec<olo_armada_proto::AgentView>, asked: u64) -> Vec<olo_armada_proto::AgentView> {
+        let since = |n: u64| n > asked;
         let ordered = self.views_ordered();
-        for (id, _) in pushed.agents.iter().filter(|(_, n)| since(**n)) {
+        for (id, _) in self.pushed.agents.iter().filter(|(_, n)| since(**n)) {
             let shown = self.agents.iter().find(|a| a.agent_id == *id);
-            match (listed.agents.iter().position(|a| a.agent_id == *id), shown) {
-                (Some(at), Some(shown)) if !ordered => listed.agents[at] = shown.clone(),
+            match (listed.iter().position(|a| a.agent_id == *id), shown) {
+                (Some(at), Some(shown)) if !ordered => listed[at] = shown.clone(),
                 (Some(at), None) => {
-                    listed.agents.remove(at);
+                    listed.remove(at);
                 }
-                (None, Some(shown)) => listed.agents.push(shown.clone()),
+                (None, Some(shown)) => listed.push(shown.clone()),
                 _ => {}
             }
         }
-        true
+        if ordered { olo_armada_proto::newest_views(listed, &self.agents) } else { listed }
     }
 }

@@ -21,6 +21,8 @@ pub(super) struct Signing {
     offsets: HashMap<String, i64>,
     entries: Vec<Pending>,
     deadline: Option<(i64, olo_kit::TimerId)>,
+    #[cfg(test)]
+    invalidations: usize,
 }
 
 pub(super) struct Ticket {
@@ -74,60 +76,108 @@ pub(super) enum Message {
 
 impl Signing {
     pub(super) fn start(&mut self, host: &str, conn: &Arc<ArmadaConn>, initial: Option<Initial>, cx: &mut Cx<ArmadaApp>) {
+        let before = self.entries.len();
         self.entries.retain(|e| e.ticket.host != host);
+        let mut changed = self.entries.len() != before;
         self.offsets.remove(host);
         if let Some(initial) = initial {
             self.offsets.insert(host.into(), initial.offset);
             for (tree, q) in initial.questions {
-                self.add(host, conn, &tree, q);
+                if self.add(host, conn, &tree, q) {
+                    changed = true;
+                }
             }
         }
-        self.schedule(cx);
+        self.schedule_changed(cx, changed);
     }
 
     pub(super) fn local_time(&self, host: &str, time: i64) -> i64 {
         time.saturating_add(self.offsets.get(host).copied().unwrap_or_default())
     }
 
-    fn add(&mut self, host: &str, conn: &Arc<ArmadaConn>, tree: &str, question: SigningQuestion) {
+    fn add(&mut self, host: &str, conn: &Arc<ArmadaConn>, tree: &str, question: SigningQuestion) -> bool {
         if self.entries.iter().filter(|e| e.ticket.host == host && e.state != State::Withdrawn).count() >= 32
             || self.entries.iter().any(|e| e.ticket.host == host && e.ticket.tree == tree && e.ticket.question.id == question.id)
         {
-            return;
+            return false;
         }
         let expires = self.local_time(host, question.expires);
         let ticket = Arc::new(Ticket { expires, host: host.into(), tree: tree.into(), conn: Arc::downgrade(conn), question });
         self.entries.push(Pending { ticket, sheet: None, state: State::Open });
+        true
     }
 
     pub(super) fn observe(&mut self, host: &str, conn: &Arc<ArmadaConn>, push: &ServerPush, cx: &mut Cx<ArmadaApp>) {
-        match push {
+        let changed = match push {
             ServerPush::VaultUpdated(v) if self.offsets.contains_key(host) => {
-                self.entries.retain_mut(|e| e.ticket.host != host || e.ticket.tree != v.tree_id || v.signing_questions.contains(&e.ticket.question) || e.withdraw());
+                let mut changed = false;
+                self.entries.retain_mut(|e| {
+                    if e.ticket.host != host || e.ticket.tree != v.tree_id || v.signing_questions.contains(&e.ticket.question) {
+                        return true;
+                    }
+                    if e.state != State::Withdrawn {
+                        changed = true;
+                    }
+                    e.withdraw()
+                });
                 for q in &v.signing_questions {
-                    self.add(host, conn, &v.tree_id, q.clone());
+                    if self.add(host, conn, &v.tree_id, q.clone()) {
+                        changed = true;
+                    }
                 }
+                changed
             }
-            ServerPush::TreesUpdated(trees) => self.entries.retain(|e| e.ticket.host != host || trees.iter().any(|t| t.tree_id == e.ticket.tree)),
+            ServerPush::TreesUpdated(trees) => {
+                let before = self.entries.len();
+                self.entries.retain(|e| e.ticket.host != host || trees.iter().any(|t| t.tree_id == e.ticket.tree));
+                self.entries.len() != before
+            }
             _ => return,
+        };
+        if changed {
+            self.schedule_changed(cx, true);
         }
-        self.schedule(cx);
     }
 
     pub(super) fn remove_host(&mut self, host: &str, cx: &mut Cx<ArmadaApp>) {
         self.offsets.remove(host);
+        let before = self.entries.len();
         self.entries.retain(|e| e.ticket.host != host);
-        self.schedule(cx);
+        let changed = self.entries.len() != before;
+        if changed || self.deadline.is_some() {
+            self.schedule_changed(cx, changed);
+        }
     }
 
     fn schedule(&mut self, cx: &mut Cx<ArmadaApp>) {
+        self.schedule_changed(cx, false);
+    }
+
+    fn schedule_changed(&mut self, cx: &mut Cx<ArmadaApp>, membership_changed: bool) {
         if self.entries.is_empty() && self.deadline.is_none() {
+            if membership_changed {
+                #[cfg(test)]
+                {
+                    self.invalidations += 1;
+                }
+                cx.invalidate();
+            }
             return;
         }
         let now = olo_armada_proto::now_ms();
-        self.entries.retain_mut(|e| e.ticket.expires > now || e.withdraw());
+        let mut expired = false;
+        self.entries.retain_mut(|e| {
+            if e.ticket.expires > now {
+                return true;
+            }
+            if e.state != State::Withdrawn {
+                expired = true;
+            }
+            e.withdraw()
+        });
         let earliest = self.entries.iter().filter(|e| e.state != State::Withdrawn).map(|e| e.ticket.expires).min();
-        if earliest != self.deadline.as_ref().map(|&(end, _)| end) {
+        let deadline_changed = earliest != self.deadline.as_ref().map(|&(end, _)| end);
+        if deadline_changed {
             if let Some((_, timer)) = self.deadline.take() {
                 cx.cancel(timer);
             }
@@ -139,7 +189,13 @@ impl Signing {
                 self.deadline = Some((end, timer));
             }
         }
-        cx.invalidate();
+        if membership_changed || deadline_changed || expired {
+            #[cfg(test)]
+            {
+                self.invalidations += 1;
+            }
+            cx.invalidate();
+        }
     }
 
     pub(super) fn project<'a>(&'a self, host: &'a str, tree: &'a str) -> impl Iterator<Item = &'a SigningQuestion> + Clone {
@@ -541,4 +597,61 @@ fn a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one() {
         assert!(ask(&window, |app, _| app.toast.as_ref().is_some_and(|(line, failed)| !failed && line.contains("sam/site"))));
         window.close();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn observe_invalidates_on_second_host_later_deadline_and_same_count_replacement() {
+    use crate::projects::test_host::WAIT;
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("signing-multi-replace");
+    let sock = dir.join("unused.sock");
+    let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+    let conn_a = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user: user.clone(), next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+    let conn_b = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+    let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+    let window = open_window(WindowOptions::new("Signing Multi", 800., 600.), move |cx| ArmadaApp::with_config(None, config, cx));
+    let (tx, rx) = std::sync::mpsc::channel();
+    window.update(move |app, cx| {
+        let now = olo_armada_proto::now_ms();
+        app.signing.offsets.insert("A".into(), 0);
+        app.signing.offsets.insert("B".into(), 0);
+        let mk = |id: &str, exp: i64| SigningQuestion {
+            requested_at: now,
+            id: id.into(),
+            spawn: 1,
+            item_id: "rel".into(),
+            handle: "pub".into(),
+            role: olo_armada_proto::VaultReleaseRole::Ed25519,
+            fingerprint: "SHA256:x".into(),
+            repo: "r/a".into(),
+            tag: "v1".into(),
+            digest: "ab".repeat(32),
+            expires: exp,
+        };
+        let t1_exp = now + 60_000;
+        let t1b_exp = now + 180_000;
+        let t2_exp = now + 120_000;
+        // Host A adds ticket 1 (expires at +60s).
+        app.signing.observe("A", &conn_a, &ServerPush::VaultUpdated(VaultSnapshot { tree_id: "site".into(), signing_questions: vec![mk("q1", t1_exp)], ..Default::default() }), cx);
+        let d_after_1 = app.signing.deadline.map(|(end, _)| end);
+        let inv_after_1 = app.signing.invalidations;
+        // Host B adds ticket 2 with a LATER deadline (+120s): must invalidate even though earliest deadline is unchanged.
+        app.signing.observe("B", &conn_b, &ServerPush::VaultUpdated(VaultSnapshot { tree_id: "site".into(), signing_questions: vec![mk("q2", t2_exp)], ..Default::default() }), cx);
+        let open_after_b = app.signing.entries.iter().filter(|e| e.state != State::Withdrawn).count();
+        let inv_after_b = app.signing.invalidations;
+        // Host A replaces ticket 1 (+60s) with ticket 1b (+180s) in one VaultUpdated (same open count!).
+        app.signing.observe("A", &conn_a, &ServerPush::VaultUpdated(VaultSnapshot { tree_id: "site".into(), signing_questions: vec![mk("q1b", t1b_exp)], ..Default::default() }), cx);
+        // Earliest open deadline must now move from +60s to +120s (Host B's q2) and invalidate again.
+        let d_after_replace = app.signing.deadline.map(|(end, _)| end);
+        let inv_after_replace = app.signing.invalidations;
+        let _ = tx.send((d_after_1, open_after_b, d_after_replace, t1_exp, t2_exp, inv_after_1, inv_after_b, inv_after_replace));
+    });
+    let (d1, open_b, d_rep, t1_exp, t2_exp, inv1, inv_b, inv_rep) = rx.recv_timeout(WAIT).unwrap();
+    window.close();
+    assert_eq!(d1, Some(t1_exp));
+    assert_eq!(open_b, 2);
+    assert!(inv_b > inv1, "adding a second host's ticket with a later deadline must invalidate ({inv1} -> {inv_b})");
+    assert_eq!(d_rep, Some(t2_exp), "same-count ticket replacement must reschedule deadline from {t1_exp} to {t2_exp}");
+    assert!(inv_rep > inv_b, "same-count ticket replacement must invalidate ({inv_b} -> {inv_rep})");
 }

@@ -566,6 +566,8 @@ struct LiveWatch {
 struct CaptureWake {
     dirty: bool,
     generation: CaptureGeneration,
+    #[cfg(test)]
+    waiting: bool,
 }
 
 impl LiveWatch {
@@ -615,6 +617,28 @@ impl LiveWatch {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
         true
+    }
+
+    fn wait_pacing(&self, delay: Duration) {
+        if delay.is_zero() {
+            return;
+        }
+        let deadline = Instant::now() + delay;
+        let mut g = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        {
+            g.waiting = true;
+            self.dirty.1.notify_all();
+        }
+        while !self.stop.load(Ordering::Acquire) && !self.paused.load(Ordering::Acquire) {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else { break };
+            let (next, _) = self.dirty.1.wait_timeout(g, rem).unwrap_or_else(|e| e.into_inner());
+            g = next;
+        }
+        #[cfg(test)]
+        {
+            g.waiting = false;
+        }
     }
 
     fn fail_closed(&self, message: String, on_event: &(dyn Fn(LiveEvent) + Send + Sync)) {
@@ -1210,7 +1234,7 @@ impl ScreenSource for LocalScreenSource {
                     }
                     Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
                 }
-                std::thread::sleep(period.saturating_sub(began.elapsed()));
+                watch.wait_pacing(period.saturating_sub(began.elapsed()));
             }
         });
         if let Err(e) = spawned {
@@ -3151,5 +3175,53 @@ mod tests {
         src.finish_control_session_with_timeout(Vec::new(), true, LONG_ENOUGH).expect("release completes once worker finishes");
         server.join().unwrap();
         assert!(!ctrl_path.exists(), ".control must be unlinked once pending release finishes");
+    }
+
+    #[test]
+    fn live_watch_wait_pacing_wakes_immediately_on_stop_and_pause() {
+        let make = || {
+            Arc::new(LiveWatch {
+                stop: AtomicBool::new(false),
+                paused: AtomicBool::new(false),
+                dirty: (Mutex::new(CaptureWake::default()), Condvar::new()),
+                live: Mutex::new(None),
+                events: Mutex::new(None),
+                shot_closer: Mutex::new(None),
+                delivery: Mutex::new(()),
+            })
+        };
+
+        let wait_entered = |w: &Arc<LiveWatch>| {
+            let g = w.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+            let (g, _) = w.dirty.1.wait_timeout_while(g, Duration::from_secs(5), |st| !st.waiting).unwrap_or_else(|e| e.into_inner());
+            assert!(g.waiting, "wait_pacing did not enter wait loop");
+        };
+
+        // 1. Shutdown wakes a 30 s pacing wait immediately.
+        let w = make();
+        let w2 = w.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            w2.wait_pacing(Duration::from_secs(30));
+            let _ = done_tx.send(());
+        });
+        wait_entered(&w);
+        w.shutdown();
+        done_rx.recv_timeout(Duration::from_secs(5)).expect("wait_pacing did not wake on shutdown");
+        t.join().unwrap();
+
+        // 2. Actual `LocalLiveHandle::set_paused(true)` wakes a 30 s pacing wait immediately too.
+        let w = make();
+        let w2 = w.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            w2.wait_pacing(Duration::from_secs(30));
+            let _ = done_tx.send(());
+        });
+        wait_entered(&w);
+        let mut handle = LocalLiveHandle { watch: w.clone(), reopen_on_resume: false };
+        handle.set_paused(true);
+        done_rx.recv_timeout(Duration::from_secs(5)).expect("wait_pacing did not wake on set_paused(true)");
+        t.join().unwrap();
     }
 }

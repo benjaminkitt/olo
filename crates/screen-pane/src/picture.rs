@@ -48,6 +48,8 @@ pub(crate) enum Msg {
     Made(Made, Option<Arc<RenderImage>>),
 }
 
+type LastDevice = ([usize; 2], (u32, u32));
+
 pub(crate) struct PictureWell {
     shot: Option<Arc<Shot>>,
     /// Counts screen/connection bindings; advances on every `clear` and
@@ -63,6 +65,11 @@ pub(crate) struct PictureWell {
     text: Option<SharedString>,
     exact: Option<(Made, Arc<RenderImage>)>,
     making: Option<Made>,
+    /// Latest resample request coalesced while one worker job is already in flight.
+    pending_want: Option<Made>,
+    /// Last painted `(shot_size, device_size)` so steady-state `set_shot` frames
+    /// start resampling immediately without waiting for an extra paint round-trip.
+    last_device: std::cell::Cell<Option<LastDevice>>,
     /// What the last drawing lacked (a drawing can only look): made by
     /// the view, off its looper.
     asked: std::cell::Cell<Option<Made>>,
@@ -90,6 +97,8 @@ impl PictureWell {
             text: None,
             exact: None,
             making: None,
+            pending_want: None,
+            last_device: Default::default(),
             asked: Default::default(),
             me: cx.messenger(),
             shown: Default::default(),
@@ -116,6 +125,8 @@ impl PictureWell {
             self.binding_gen = self.binding_gen.wrapping_add(1);
             self.generation += 1;
             self.making = None;
+            self.pending_want = None;
+            self.last_device.set(None);
             self.exact = None;
             self.asked.set(None);
             cx.invalidate();
@@ -129,11 +140,46 @@ impl PictureWell {
 
     /// Show `shot` (a new frame).
     pub(crate) fn set_shot(&mut self, shot: Arc<Shot>, cx: &mut Cx<Self>) {
+        let had_text = self.text.is_some();
+        let shot_size = shot.size;
         self.shot = Some(shot);
         self.live = None;
         self.generation += 1;
         self.text = None;
+        // Steady-state fast path: when we already painted a frame of the same
+        // resolution at a known device size and are showing an image from the
+        // current binding, kick off resampling immediately so each incoming
+        // frame paints once (when `Msg::Made` arrives) instead of twice.
+        if !had_text
+            && self.exact.as_ref().is_some_and(|(m, _)| m.0 == self.binding_gen)
+            && let Some((prev_size, dev)) = self.last_device.get()
+            && prev_size == shot_size
+        {
+            let want = (self.binding_gen, self.generation, dev);
+            self.asked.set(None);
+            self.request_resample(want, cx);
+            return;
+        }
         cx.invalidate();
+    }
+
+    fn request_resample(&mut self, want: Made, cx: &mut Cx<Self>) {
+        if want.0 != self.binding_gen || want.1 != self.generation || self.making == Some(want) {
+            return;
+        }
+        if self.exact.as_ref().is_some_and(|(made, _)| *made == want) {
+            self.pending_want = None;
+            return;
+        }
+        if self.making.is_some() {
+            self.pending_want = Some(want);
+            return;
+        }
+        let Some(src) = self.shot.clone() else { return };
+        self.making = Some(want);
+        self.pending_want = None;
+        let from = (src.size[0] as u32, src.size[1] as u32);
+        cx.work(move || olo_kit::pictures::resampled_opaque(&src.rgba, from, want.2), move |img| Msg::Made(want, img));
     }
 
     /// Show nothing: `text` in its place (None: just the well).
@@ -144,6 +190,8 @@ impl PictureWell {
             self.binding_gen = self.binding_gen.wrapping_add(1);
             self.generation += 1;
             self.making = None;
+            self.pending_want = None;
+            self.last_device.set(None);
             self.exact = None;
             self.asked.set(None);
             self.text = text;
@@ -251,6 +299,7 @@ impl PictureWell {
         style::fill_rect(g, frame, style::c(p.control_border));
         let s = g.scale_factor();
         let device = ((f32::from(pic.size.width) * s).round().max(1.0) as u32, (f32::from(pic.size.height) * s).round().max(1.0) as u32);
+        self.last_device.set(Some((shot.size, device)));
         let want = (self.binding_gen, self.generation, device);
         // Made for this binding at this size: drawn as it is. Else only an
         // image from the SAME binding generation stands in while resizing
@@ -260,7 +309,7 @@ impl PictureWell {
         {
             let _ = g.paint_image(pic, Default::default(), img.clone(), 0, false);
         }
-        if self.exact.as_ref().is_none_or(|(made, _)| *made != want) && self.making != Some(want) && self.asked.replace(Some(want)) != Some(want) {
+        if self.exact.as_ref().is_none_or(|(made, _)| *made != want) && self.making != Some(want) && self.pending_want != Some(want) && self.asked.replace(Some(want)) != Some(want) {
             self.me.send(Msg::Asked);
         }
         agent::record(
@@ -291,9 +340,10 @@ fn fit_picture(room: Bounds<Pixels>, aspect: f32) -> Option<Bounds<Pixels>> {
 
 /// Pure acceptance rule for async resize completions (Astra #5): a completed
 /// image may only be installed if it belongs to the well's current binding
-/// generation and the well currently holds a `shot`.
-fn should_accept_made(current_binding_gen: u64, has_shot: bool, want: Made) -> bool {
-    has_shot && want.0 == current_binding_gen
+/// generation, is not older than the currently displayed frame generation, and
+/// the well currently holds a `shot`.
+fn should_accept_made(current_binding_gen: u64, current_exact_gen: Option<u64>, has_shot: bool, want: Made) -> bool {
+    has_shot && want.0 == current_binding_gen && current_exact_gen.is_none_or(|g| want.1 >= g)
 }
 
 impl View for PictureWell {
@@ -303,20 +353,21 @@ impl View for PictureWell {
         match msg {
             Msg::Asked => {
                 let Some(want) = self.asked.take() else { return };
-                let Some(src) = self.shot.clone().filter(|_| want.0 == self.binding_gen && want.1 == self.generation && self.making != Some(want)) else { return };
-                self.making = Some(want);
-                let from = (src.size[0] as u32, src.size[1] as u32);
-                cx.work(move || olo_kit::pictures::resampled(&src.rgba, from, want.2), move |img| Msg::Made(want, img));
+                self.request_resample(want, cx);
             }
             Msg::Made(want, img) => {
                 if self.making == Some(want) {
                     self.making = None;
                 }
-                if should_accept_made(self.binding_gen, self.shot.is_some(), want)
+                let exact_gen = self.exact.as_ref().filter(|(m, _)| m.0 == self.binding_gen).map(|(m, _)| m.1);
+                if should_accept_made(self.binding_gen, exact_gen, self.shot.is_some(), want)
                     && let Some(img) = img
                 {
                     self.exact = Some((want, img));
                     cx.invalidate();
+                }
+                if let Some(next) = self.pending_want.take() {
+                    self.request_resample(next, cx);
                 }
             }
         }
@@ -348,10 +399,16 @@ mod tests {
     fn final_pass_b1_f5_stale_binding_resize_is_rejected() {
         let screen_a_want: Made = (1, 5, (640, 400));
         let screen_b_want: Made = (2, 7, (640, 400));
+        let screen_b_older: Made = (2, 6, (640, 400));
+        let screen_b_resized: Made = (2, 7, (800, 500));
         // After clear() advances binding_gen from 1 to 2 and screen B's raw frame arrives,
         // screen A's late Msg::Made MUST be rejected while screen B's is accepted.
-        assert!(!should_accept_made(2, true, screen_a_want));
-        assert!(should_accept_made(2, true, screen_b_want));
-        assert!(!should_accept_made(2, false, screen_b_want));
+        assert!(!should_accept_made(2, None, true, screen_a_want));
+        assert!(should_accept_made(2, None, true, screen_b_want));
+        assert!(!should_accept_made(2, None, false, screen_b_want));
+        // Out-of-order older frame within the same binding must never overwrite a newer frame.
+        assert!(!should_accept_made(2, Some(7), true, screen_b_older));
+        // Same-generation resize finishes cleanly.
+        assert!(should_accept_made(2, Some(7), true, screen_b_resized));
     }
 }

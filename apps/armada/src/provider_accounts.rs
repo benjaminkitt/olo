@@ -14,6 +14,7 @@ pub(super) struct Pane {
     again: bool,
     failed: bool,
     sending: bool,
+    refresh_due: bool,
     timer: Option<olo_kit::TimerId>,
     login: Arc<Mutex<Option<Login>>>,
 }
@@ -21,7 +22,7 @@ pub(super) struct Pane {
 impl Default for Pane {
     fn default() -> Self {
         Self { programs: Vec::new(), selected: None, list: ListModel::new(false), loading: false, again: false,
-            failed: false, sending: false, timer: None, login: Default::default() }
+            failed: false, sending: false, refresh_due: false, timer: None, login: Default::default() }
     }
 }
 
@@ -189,12 +190,23 @@ impl ArmadaApp {
         *self.accounts.login.lock().unwrap() = self.connected_host.clone().filter(|_| !ticket.is_empty()).map(|host| (host, Arc::downgrade(conn), ticket.into()));
     }
 
+    pub(super) fn note_accounts_refresh_due(&mut self) {
+        self.accounts.refresh_due = true;
+    }
+
+    pub(super) fn flush_accounts_refresh(&mut self, cx: &mut Cx<Self>) {
+        if !self.helm.active && std::mem::take(&mut self.accounts.refresh_due) {
+            self.list_accounts(cx);
+        }
+    }
+
     pub(super) fn list_accounts(&mut self, cx: &mut Cx<Self>) {
         if !self.account_capable() {
             if self.accounts_loaded() || self.accounts.failed { self.forget_accounts(cx); }
             return;
         }
         let Some(conn) = self.conn.clone() else { return };
+        self.accounts.refresh_due = false;
         if self.accounts.loading {
             self.accounts.again = true;
             return;
@@ -216,11 +228,19 @@ impl ArmadaApp {
         if let Some(next) = self.accounts.programs.iter().filter_map(|p| p.refresh_after_ms)
             .filter(|&ms| ms > 0).filter_map(|ms| at.checked_add(Duration::from_millis(ms))).min()
         {
-            let wait = next.saturating_duration_since(Instant::now());
-            self.accounts.timer = Some(cx.after_do(wait, |app: &mut Self, cx| {
-                app.accounts.timer = None;
-                app.list_accounts(cx);
-            }));
+            if self.helm.active {
+                self.accounts.refresh_due = true;
+            } else {
+                let wait = next.saturating_duration_since(Instant::now());
+                self.accounts.timer = Some(cx.after_do(wait, |app: &mut Self, cx| {
+                    app.accounts.timer = None;
+                    if app.helm.active {
+                        app.accounts.refresh_due = true;
+                    } else {
+                        app.list_accounts(cx);
+                    }
+                }));
+            }
         }
         if let Some((cli, id)) = &self.accounts.selected {
             let index = self.account_program(*cli).and_then(|p| p.accounts.iter().position(|a| a.id == *id));
@@ -240,7 +260,13 @@ impl ArmadaApp {
         match e {
             Event::Clear(n, ..) | Event::Listed(n, ..) | Event::Request(n, ..) | Event::Answer(n, ..) if n != visit => return,
             Event::Refresh => self.list_accounts(cx),
-            Event::Listed(_, at, snapshot) => self.show_accounts(at, snapshot, cx),
+            Event::Listed(_, at, snapshot) => {
+                let old_faults = self.provider_faults();
+                self.show_accounts(at, snapshot, cx);
+                if self.helm.active || (self.tab != MainTab::TokenPool && self.provider_faults() == old_faults) {
+                    return;
+                }
+            }
             Event::Program(i) => {
                 let Some(&cli) = crate::providers::PROGRAMS.get(i) else { return };
                 self.program_list.select_row(i);
@@ -664,5 +690,54 @@ impl ArmadaApp {
     pub(super) fn uses_account_page(&self, cli: CliKind) -> bool {
         cli != CliKind::Pi && self.account_capable()
             && !matches!(self.account_program(cli).and_then(|p| p.mode), Some(Mode::Direct | Mode::TokenPool))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accounts_refresh_due_in_helm_runs_on_leaving_helm() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("accounts-helm-refresh");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Accounts Helm", 800., 600.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn);
+            let mut st = crate::projects::test_host::status(true);
+            st.account_pool_revision = Some(1);
+            app.status = Some(st);
+            app.helm.active = true;
+            let prog = Program {
+                cli: CliKind::Claude,
+                mode: Some(Mode::AccountPool),
+                phase: Phase::Ready,
+                generation: Some(1),
+                change_id: None,
+                counts: Counts { projects: 0, runs: 0, jobs: 0, pending: 0, paused: 0, missing: 0, stopped: 0, saved: 0 },
+                waiting: Vec::new(),
+                refresh_after_ms: Some(500),
+                next_account: None,
+                wake: None,
+                expected_reset: None,
+                reason: None,
+                fault: false,
+                mode_failure: None,
+                actions: Vec::new(),
+                accounts: Vec::new(),
+            };
+            app.show_accounts(Instant::now(), Some(Snapshot { revision: 1, programs: vec![prog] }), cx);
+            // Leaving Helm must run the missed refresh (`accounts.loading` becomes true).
+            app.switch_helm(false, cx);
+            let _ = tx.send(app.accounts.loading);
+        });
+        let loading = rx.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        window.close();
+        assert!(loading, "leaving Helm after a refresh_after_ms snapshot arrived in Helm must refresh accounts");
     }
 }

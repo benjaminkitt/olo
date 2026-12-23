@@ -16,7 +16,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MAX_RECORD_BYTES, canonical_grid_count, checked_local_frame_bytes, decode_zstd_exact, encode_zstd_bounded, validate_canonical_tile};
+use crate::{MAX_RECORD_BYTES, canonical_grid_count, checked_local_frame_bytes, decode_zstd_exact_into, encode_zstd_bounded_into, validate_canonical_tile};
 
 #[cfg(target_os = "linux")]
 const O_NONBLOCK_FLAG: i32 = 0x800;
@@ -93,13 +93,19 @@ impl Frame {
         out
     }
 
-    /// Copy the RGBA pixels of tile `(x, y, w, h)` into a contiguous buffer.
-    pub fn tile(&self, (x, y, w, h): (usize, usize, usize, usize)) -> Vec<u8> {
-        let mut out = Vec::with_capacity(w * h * 4);
+    /// Append the RGBA pixels of tile `(x, y, w, h)` directly into `out` without allocating per tile.
+    pub fn copy_tile_into(&self, (x, y, w, h): (usize, usize, usize, usize), out: &mut Vec<u8>) {
+        out.reserve(w * h * 4);
         for row in y..y + h {
             let at = (row * self.width + x) * 4;
             out.extend_from_slice(&self.rgba[at..at + w * 4]);
         }
+    }
+
+    /// Copy the RGBA pixels of tile `(x, y, w, h)` into a contiguous buffer.
+    pub fn tile(&self, rect: (usize, usize, usize, usize)) -> Vec<u8> {
+        let mut out = Vec::with_capacity(rect.2 * rect.3 * 4);
+        self.copy_tile_into(rect, &mut out);
         out
     }
 
@@ -592,21 +598,25 @@ fn apply_from(f: &mut std::fs::File, offset: u64, frame: &mut Frame) -> Option<u
         return None;
     }
     // Decode all tiles before mutating `frame`, capping each decompression at its tile's pixels.
-    let mut decoded = Vec::with_capacity(tiles);
+    let mut tile_buf = Vec::new();
+    let mut decoded_pixels = Vec::new();
+    let mut decoded_rects = Vec::with_capacity(tiles);
     let mut p = RECORD_HEADER_BYTES;
     for _ in 0..tiles {
         let (x, y, tw, th) = (u16_at(p)?, u16_at(p + 2)?, u16_at(p + 4)?, u16_at(p + 6)?);
         let clen = u32::from_le_bytes(rec[p + 8..p + 12].try_into().ok()?) as usize;
         let expect = tw * th * 4;
-        let pixels = decode_zstd_exact(&rec[p + 12..p + 12 + clen], expect).ok()?;
-        decoded.push(((x, y, tw, th), pixels));
+        decode_zstd_exact_into(&rec[p + 12..p + 12 + clen], expect, &mut tile_buf).ok()?;
+        let start = decoded_pixels.len();
+        decoded_pixels.extend_from_slice(&tile_buf);
+        decoded_rects.push(((x, y, tw, th), start..start + expect));
         p += 12 + clen;
     }
     if frame.width != w || frame.height != h || frame.rgba.len() != frame_bytes {
         *frame = Frame { width: w, height: h, rgba: vec![0; frame_bytes] };
     }
-    for (rect, pixels) in decoded {
-        frame.put_tile(rect, &pixels);
+    for (rect, range) in decoded_rects {
+        frame.put_tile(rect, &decoded_pixels[range]);
     }
     Some(at)
 }
@@ -909,8 +919,12 @@ impl Writer {
         rec.extend_from_slice(&(frame.height as u32).to_le_bytes());
         rec.push(u8::from(key));
         rec.extend_from_slice(&(tiles.len() as u32).to_le_bytes());
+        let mut raw_tile = Vec::with_capacity(TILE * TILE * 4);
+        let mut packed = Vec::new();
         for t in &tiles {
-            let packed = encode_zstd_bounded(&frame.tile(*t)[..], 3)?;
+            raw_tile.clear();
+            frame.copy_tile_into(*t, &mut raw_tile);
+            encode_zstd_bounded_into(&raw_tile, 3, &mut packed)?;
             for v in [t.0, t.1, t.2, t.3] {
                 rec.extend_from_slice(&(v as u16).to_le_bytes());
             }

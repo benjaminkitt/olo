@@ -12809,7 +12809,7 @@ One differs from the next by
 Varía de una a otra en
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Puede que quede un archivo en la carpeta de {}: Agent ▸ Quitar archivos pegados… lo quita.
+Puede que quede un archivo en la carpeta de {}: Agente ▸ Quitar archivos pegados… lo quita.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Otra igual de la misma app (mismo título y texto) sustituye a la anterior mientras esta siga visible o sin leer.
@@ -20399,7 +20399,7 @@ Upload failed. {}
 No se pudo subir. {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Subida detenida, pero {} ya en la carpeta de {} no se pudieron quitar: Agent ▸ Quitar archivos pegados… los quita.
+Subida detenida, pero {} ya en la carpeta de {} no se pudieron quitar: Agente ▸ Quitar archivos pegados… los quita.
 
 Upload stopped.
 Se detuvo la subida.
@@ -36516,3 +36516,6 @@ Se cerrará cuando se haya enviado el mensaje.
 
 {} · Recorder
 {} · Grabador de pantalla
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+Puede que queden {} en la carpeta de {}: Agente ▸ Quitar archivos pegados… los quita.

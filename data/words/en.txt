@@ -12055,3 +12055,4 @@ Viewer can’t write {n} pictures in their original format, so they are saved be
 The {n} edited videos are exported beside the originals as the MP4s shown.
 It closes once it’s sent.
 {} · Recorder
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.

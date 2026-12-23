@@ -565,6 +565,11 @@ impl RenderState {
 
         let mut cells: Vec<RenderCell> = Vec::with_capacity(cols);
         let mut previous_scalar = None;
+        let bits = style_id_bits();
+        // Per-row style cache: within a single row every cell sharing a style_id resolves to
+        // the exact same (fg, style_bg, style), avoiding repeated Ghostty style/color FFI lookups.
+        let mut style_cache = [(0u16, None::<Rgb>, None::<Rgb>, CellStyle::default()); 16];
+        let mut style_cache_len = 0usize;
         // SAFETY: The populated row iterator remains valid until the next render state update.
         while unsafe { ffi::ghostty_render_state_row_cells_next(self.row_cells) } {
             let mut raw_cell: ffi::GhosttyCell = 0;
@@ -581,12 +586,142 @@ impl RenderState {
                 cells.push(RenderCell { grapheme: String::new(), ..*previous });
                 continue;
             }
-            let (cell, tag) = self.cell_here(raw_cell, palette)?;
+            let (cell, tag) = self.cell_here_cached(raw_cell, palette, bits, &mut style_cache, &mut style_cache_len)?;
             previous_scalar = (tag != ffi::GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME).then_some(raw_cell);
             cells.push(cell);
         }
 
         Ok(cells)
+    }
+
+    fn read_cell_bg(&mut self) -> Result<Option<Rgb>, VtError> {
+        let mut bg_raw = ffi::GhosttyColorRgb::default();
+        // SAFETY: The iterator is on a valid cell and the color output is a GhosttyColorRgb.
+        match unsafe { ffi::ghostty_render_state_row_cells_get(self.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, ptr::from_mut(&mut bg_raw).cast::<c_void>()) } {
+            ffi::GHOSTTY_SUCCESS => Ok(Some(Rgb::from_ffi(bg_raw))),
+            ffi::GHOSTTY_NO_VALUE => Ok(None),
+            code => Err(VtError::from_ffi(code)),
+        }
+    }
+
+    fn read_inline_bg_palette(raw_cell: ffi::GhosttyCell, content_tag: ffi::GhosttyCellContentTag) -> Result<Option<u8>, VtError> {
+        // (A cell that is only a background carries it in its word, over its style's.)
+        if content_tag == ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE {
+            let mut index: ffi::GhosttyColorPaletteIndex = 0;
+            // SAFETY: COLOR_PALETTE writes one palette index, and is asked only of a cell with that content tag.
+            unsafe {
+                check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_COLOR_PALETTE, ptr::from_mut(&mut index).cast::<c_void>()))?;
+            }
+            Ok(Some(index))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn read_cell_fg_and_style(&mut self, palette: &[Rgb; 256]) -> Result<(Option<Rgb>, CellStyle), VtError> {
+        let mut fg_raw = ffi::GhosttyColorRgb::default();
+        // SAFETY: The iterator is on a valid cell and the color output is a GhosttyColorRgb.
+        let fg = match unsafe { ffi::ghostty_render_state_row_cells_get(self.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, ptr::from_mut(&mut fg_raw).cast::<c_void>()) } {
+            ffi::GHOSTTY_SUCCESS => Some(Rgb::from_ffi(fg_raw)),
+            ffi::GHOSTTY_NO_VALUE => None,
+            code => return Err(VtError::from_ffi(code)),
+        };
+
+        let mut st = ffi::GhosttyStyle::default();
+        // SAFETY: STYLE writes a fixed-layout GhosttyStyle from this cell's page.
+        unsafe {
+            check(ffi::ghostty_render_state_row_cells_get(self.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, ptr::from_mut(&mut st).cast::<c_void>()))?;
+        }
+
+        let underline_color = resolve_style_color(st.underline_color, palette);
+        let fg_palette_index = palette_index(st.fg_color);
+        let bg_palette_index = palette_index(st.bg_color);
+        let flags = st.flags;
+        let style = CellStyle {
+            bold: (flags & (1 << 0)) != 0,
+            italic: (flags & (1 << 1)) != 0,
+            faint: (flags & (1 << 2)) != 0,
+            blink: (flags & (1 << 3)) != 0,
+            inverse: (flags & (1 << 4)) != 0,
+            invisible: (flags & (1 << 5)) != 0,
+            strikethrough: (flags & (1 << 6)) != 0,
+            overline: (flags & (1 << 7)) != 0,
+            underline: UnderlineStyle::from_flags(flags),
+            underline_color,
+            fg_palette_index,
+            bg_palette_index,
+            underline_palette_index: palette_index(st.underline_color),
+        };
+        Ok((fg, style))
+    }
+
+    fn cell_here_cached(
+        &mut self,
+        raw_cell: ffi::GhosttyCell,
+        palette: &[Rgb; 256],
+        bits: Option<(u32, u64)>,
+        style_cache: &mut [(u16, Option<Rgb>, Option<Rgb>, CellStyle); 16],
+        style_cache_len: &mut usize,
+    ) -> Result<(RenderCell, ffi::GhosttyCellContentTag), VtError> {
+        let mut content_tag = ffi::GHOSTTY_CELL_CONTENT_CODEPOINT;
+        let mut wide_raw = ffi::GHOSTTY_CELL_WIDE_NARROW;
+        let mut codepoint = 0u32;
+        let mut has_styling = false;
+        let mut hyperlink = false;
+        // SAFETY: The packed cell getters write the content and width enums, uint32_t scalar and two bool flags.
+        unsafe {
+            check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_CONTENT_TAG, ptr::from_mut(&mut content_tag).cast::<c_void>()))?;
+            check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_WIDE, ptr::from_mut(&mut wide_raw).cast::<c_void>()))?;
+            check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_CODEPOINT, ptr::from_mut(&mut codepoint).cast::<c_void>()))?;
+            check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_HAS_STYLING, ptr::from_mut(&mut has_styling).cast::<c_void>()))?;
+            check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_HAS_HYPERLINK, ptr::from_mut(&mut hyperlink).cast::<c_void>()))?;
+        }
+
+        let wide = match wide_raw {
+            ffi::GHOSTTY_CELL_WIDE_WIDE => CellWide::Wide,
+            ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL => CellWide::SpacerTail,
+            ffi::GHOSTTY_CELL_WIDE_SPACER_HEAD => CellWide::SpacerHead,
+            _ => CellWide::Narrow,
+        };
+
+        let grapheme = if content_tag == ffi::GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME { self.read_grapheme_utf8()? } else { String::new() };
+        let inline_bg = matches!(content_tag, ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE | ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_RGB);
+
+        let (fg, bg, style) = if !has_styling {
+            let bg = if inline_bg { self.read_cell_bg()? } else { None };
+            debug_assert_eq!(self.read_cell_bg().ok().flatten(), bg);
+            let bg_palette_index = Self::read_inline_bg_palette(raw_cell, content_tag)?;
+            (None, bg, CellStyle { bg_palette_index, ..CellStyle::default() })
+        } else {
+            let style_id = match bits {
+                Some((lsb, mask)) => ((raw_cell >> lsb) & mask) as u16,
+                None => style_id_asked(raw_cell)?,
+            };
+            if let Some(&(_, cached_fg, cached_bg, cached_style)) = style_cache[..*style_cache_len].iter().find(|entry| entry.0 == style_id) {
+                let (bg, style) = if inline_bg {
+                    let mut style = cached_style;
+                    style.bg_palette_index = Self::read_inline_bg_palette(raw_cell, content_tag)?;
+                    (self.read_cell_bg()?, style)
+                } else {
+                    (cached_bg, cached_style)
+                };
+                (cached_fg, bg, style)
+            } else {
+                let bg = self.read_cell_bg()?;
+                let (fg, mut style) = self.read_cell_fg_and_style(palette)?;
+                // Only cache bg from cells whose bg comes from the style (not inline cell-word bg).
+                if !inline_bg && style_id != 0 && *style_cache_len < style_cache.len() {
+                    style_cache[*style_cache_len] = (style_id, fg, bg, style);
+                    *style_cache_len += 1;
+                }
+                if inline_bg {
+                    style.bg_palette_index = Self::read_inline_bg_palette(raw_cell, content_tag)?;
+                }
+                (fg, bg, style)
+            }
+        };
+
+        Ok((RenderCell { codepoint, grapheme, wide, fg, bg, style, hyperlink }, content_tag))
     }
 
     /// Olo: the cell the row's cell iterator is on (`raw_cell`, its
@@ -616,65 +751,13 @@ impl RenderState {
         };
 
         let grapheme = if content_tag == ffi::GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME { self.read_grapheme_utf8()? } else { String::new() };
-
-        let mut bg_raw = ffi::GhosttyColorRgb::default();
-        // SAFETY: The iterator is on a valid cell and the color output is a GhosttyColorRgb.
-        let bg = match unsafe { ffi::ghostty_render_state_row_cells_get(self.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, ptr::from_mut(&mut bg_raw).cast::<c_void>()) } {
-            ffi::GHOSTTY_SUCCESS => Some(Rgb::from_ffi(bg_raw)),
-            ffi::GHOSTTY_NO_VALUE => None,
-            code => return Err(VtError::from_ffi(code)),
-        };
-        // (A cell that is only a background carries it in its word, over its style's.)
-        let mut bg_palette_index = None;
-        if content_tag == ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE {
-            let mut index: ffi::GhosttyColorPaletteIndex = 0;
-            // SAFETY: COLOR_PALETTE writes one palette index, and is asked only of a cell with that content tag.
-            unsafe {
-                check(ffi::ghostty_cell_get(raw_cell, ffi::GHOSTTY_CELL_DATA_COLOR_PALETTE, ptr::from_mut(&mut index).cast::<c_void>()))?;
-            }
-            bg_palette_index = Some(index);
+        let bg = self.read_cell_bg()?;
+        let inline_bg = matches!(content_tag, ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE | ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_RGB);
+        let inline_bg_palette = Self::read_inline_bg_palette(raw_cell, content_tag)?;
+        let (fg, mut style) = if has_styling { self.read_cell_fg_and_style(palette)? } else { (None, CellStyle::default()) };
+        if inline_bg {
+            style.bg_palette_index = inline_bg_palette;
         }
-
-        let (fg, style) = if has_styling {
-            let mut fg_raw = ffi::GhosttyColorRgb::default();
-            // SAFETY: The iterator is on a valid cell and the color output is a GhosttyColorRgb.
-            let fg = match unsafe { ffi::ghostty_render_state_row_cells_get(self.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, ptr::from_mut(&mut fg_raw).cast::<c_void>()) } {
-                ffi::GHOSTTY_SUCCESS => Some(Rgb::from_ffi(fg_raw)),
-                ffi::GHOSTTY_NO_VALUE => None,
-                code => return Err(VtError::from_ffi(code)),
-            };
-
-            let mut st = ffi::GhosttyStyle::default();
-            // SAFETY: STYLE writes a fixed-layout GhosttyStyle from this cell's page.
-            unsafe {
-                check(ffi::ghostty_render_state_row_cells_get(self.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, ptr::from_mut(&mut st).cast::<c_void>()))?;
-            }
-
-            let underline_color = resolve_style_color(st.underline_color, palette);
-            let fg_palette_index = palette_index(st.fg_color);
-            if content_tag != ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE && content_tag != ffi::GHOSTTY_CELL_CONTENT_BG_COLOR_RGB {
-                bg_palette_index = palette_index(st.bg_color);
-            }
-            let flags = st.flags;
-            let style = CellStyle {
-                bold: (flags & (1 << 0)) != 0,
-                italic: (flags & (1 << 1)) != 0,
-                faint: (flags & (1 << 2)) != 0,
-                blink: (flags & (1 << 3)) != 0,
-                inverse: (flags & (1 << 4)) != 0,
-                invisible: (flags & (1 << 5)) != 0,
-                strikethrough: (flags & (1 << 6)) != 0,
-                overline: (flags & (1 << 7)) != 0,
-                underline: UnderlineStyle::from_flags(flags),
-                underline_color,
-                fg_palette_index,
-                bg_palette_index,
-                underline_palette_index: palette_index(st.underline_color),
-            };
-            (fg, style)
-        } else {
-            (None, CellStyle { bg_palette_index, ..CellStyle::default() })
-        };
 
         Ok((RenderCell { codepoint, grapheme, wide, fg, bg, style, hyperlink }, content_tag))
     }
@@ -1017,5 +1100,39 @@ mod tests {
         }
         assert_eq!(cells, 40 * 12);
         assert!(styled >= 12 * 16 && ids.len() > 8, "{styled} cells with a style, {} styles", ids.len());
+    }
+
+    #[test]
+    fn style_cached_row_extraction_matches_uncached_cell_here() {
+        let mut t = GhosttyTerminal::new(60, 8).unwrap();
+        // Mix plain ASCII, repeated styled runs, 256-color/RGB fg+bg, inline bg-only spaces,
+        // underline styles/colors, wide CJK, combining graphemes, and OSC 8 hyperlinks.
+        t.vt_write(b"\x1b[1;1Hplain \x1b[1;31;44mboldred\x1b[0m \x1b[38;5;208;48;2;10;20;30mrgb \x1b[4:3;58;2;255;0;128mcurly\x1b[0m");
+        t.vt_write("\x1b[2;1H\x1b[42m   \x1b[0m 日本語 e\u{0301} \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\".as_bytes());
+        t.vt_write(b"\x1b[3;1H\x1b[7;2;3;9mrev-faint-it-strike\x1b[0m \x1b[1;31;44magain\x1b[0m");
+        let mut state = RenderState::new().unwrap();
+        state.update(&t).unwrap();
+        let colors = state.colors();
+        let cached_rows = state.extract_rows(&colors.palette, false).unwrap();
+
+        // Walk the exact same render state with uncached `cell_here` and compare every cell.
+        check(unsafe { ffi::ghostty_render_state_get(state.raw, ffi::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, ptr::from_mut(&mut state.row_iter).cast::<c_void>()) }).unwrap();
+        let mut row_idx = 0usize;
+        while unsafe { ffi::ghostty_render_state_row_iterator_next(state.row_iter) } {
+            check(unsafe { ffi::ghostty_render_state_row_get(state.row_iter, ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, ptr::from_mut(&mut state.row_cells).cast::<c_void>()) }).unwrap();
+            let mut uncached = Vec::new();
+            while unsafe { ffi::ghostty_render_state_row_cells_next(state.row_cells) } {
+                let mut raw_cell: ffi::GhosttyCell = 0;
+                unsafe {
+                    check(ffi::ghostty_render_state_row_cells_get(state.row_cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, ptr::from_mut(&mut raw_cell).cast::<c_void>()))
+                        .unwrap();
+                }
+                let (cell, _) = state.cell_here(raw_cell, &colors.palette).unwrap();
+                uncached.push(cell);
+            }
+            assert_eq!(cached_rows[row_idx].cells, uncached, "row {row_idx} mismatch between cached and uncached extraction");
+            row_idx += 1;
+        }
+        assert_eq!(row_idx, cached_rows.len());
     }
 }

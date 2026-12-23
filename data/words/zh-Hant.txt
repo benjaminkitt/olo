@@ -12752,7 +12752,7 @@ One differs from the next by
 相鄰兩項之差
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} 的資料夾中可能還留有一個檔案：用 Agent ▸ 移除貼上的檔案… 移除它。
+{} 的資料夾中可能還留有一個檔案：用代理程式 ▸ 移除貼上的檔案… 移除它。
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同一應用程式發來標題和正文均相同的通知時，會替換仍在顯示或尚未讀過的舊通知。
@@ -20312,7 +20312,7 @@ Upload failed. {}
 上傳失敗。{}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-上傳已停止，但 {} 已在 {} 的資料夾中，無法移除：用 Agent ▸ 移除貼上的檔案… 移除它們。
+上傳已停止，但 {}已在 {} 的資料夾中，無法移除：用代理程式 ▸ 移除貼上的檔案… 移除它們。
 
 Upload stopped.
 上傳已停止。
@@ -36168,3 +36168,6 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · 螢幕錄製
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{}可能還留在 {} 的資料夾中：用代理程式 ▸ 移除貼上的檔案… 移除它們。

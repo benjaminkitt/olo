@@ -36511,3 +36511,6 @@ Het sluit zodra het bericht is verzonden.
 
 {} · Recorder
 {} · Schermrecorder
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+Misschien staan er nog {} in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.

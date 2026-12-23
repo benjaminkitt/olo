@@ -150,8 +150,8 @@ pub struct Uploaded {
     pub failed: Option<String>,
     pub stopped: bool,
     pub left: Vec<String>,
-    /// One the host was told was taken and never said it kept: it may be there or not.
-    unsure: Option<String>,
+    /// Files the host was told were taken and never confirmed kept: they may be there or not.
+    unsure: Vec<String>,
 }
 
 /// An upload under way.
@@ -241,12 +241,17 @@ fn remove_named(conn: &Arc<ArmadaConn>, here: &PastedHere) -> Result<(), String>
     take_away(conn, &here.tree_id, &here.handle, here.files.iter().map(|p| p.name.clone()).collect(), TAKE_AWAY_WITHIN)
 }
 
-/// The files of `sources` put in `target`'s agent's folder on the host, one after another,
-/// `progress` told as they go (at most ten times a second); stopped where `stop` is set, and
-/// then what had arrived of them taken away too: a stopped paste leaves nothing. (What
-/// couldn't be taken away in [`TAKE_AWAY_WITHIN`] is named in `left`.)
-fn upload(conn: &Arc<ArmadaConn>, target: &Target, sources: Vec<Source>, stop: &AtomicBool, progress: &dyn Fn(Progress)) -> Uploaded {
-    let mut out = put_each(conn, target, sources, stop, progress);
+/// The files of `sources` put in `target`'s agent's folder on the host (up to 6 parallel
+/// streams over QUIC, serial over SSH and local Unix, with returned `paths` preserving
+/// input order), `progress` told as they go (at most ten times a second); stopped where
+/// `stop` is set, and then what had arrived of them taken away too: a stopped paste leaves
+/// nothing. (What couldn't be taken away in [`TAKE_AWAY_WITHIN`] is named in `left`.)
+fn upload(conn: &Arc<ArmadaConn>, target: &Target, sources: Vec<Source>, stop: &AtomicBool, progress: &(dyn Fn(Progress) + Sync)) -> Uploaded {
+    upload_with_progress_interval(conn, target, sources, stop, Duration::from_millis(100), progress)
+}
+
+fn upload_with_progress_interval(conn: &Arc<ArmadaConn>, target: &Target, sources: Vec<Source>, stop: &AtomicBool, progress_interval: Duration, progress: &(dyn Fn(Progress) + Sync)) -> Uploaded {
+    let mut out = put_each_with_progress_interval(conn, target, sources, stop, progress_interval, progress);
     let name = |path: &String| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
     // (The one under way the host takes away itself; and where the paste failed, the one
     // whose end the host never said, which it may have kept.)
@@ -259,10 +264,11 @@ fn upload(conn: &Arc<ArmadaConn>, target: &Target, sources: Vec<Source>, stop: &
 
 /// Files `files` (attached: this computer's, or a pasted picture's bytes) put in agent
 /// `handle`'s own folder for what names them (the bar's message, a pin's press), as a paste
-/// puts them: one after another, each read as it is now, `progress` told as they go; what
-/// arrived of one that failed taken away. The paths on the host of those put. (Nothing is
-/// typed: what goes with them names them.)
-pub(crate) fn put_for_message(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, files: Vec<crate::attachments::Attached>, stop: &AtomicBool, progress: &dyn Fn(Progress)) -> Uploaded {
+/// puts them (up to 6 parallel streams over QUIC, serial over SSH and local Unix, with
+/// returned `paths` preserving input order), each read as it is now, `progress` told as
+/// they go; what arrived of one that failed taken away. The paths on the host of those put.
+/// (Nothing is typed: what goes with them names them.)
+pub(crate) fn put_for_message(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, files: Vec<crate::attachments::Attached>, stop: &AtomicBool, progress: &(dyn Fn(Progress) + Sync)) -> Uploaded {
     let target = Target { host: String::new(), tree_id: tree_id.to_owned(), handle: handle.to_owned(), pty_id: None, into: Dest::Terminal };
     let mut out = upload(conn, &target, files.into_iter().map(crate::attachments::Attached::into_source).collect(), stop, progress);
     // (A message's files are all or none: those put before one failed, taken away.)
@@ -316,7 +322,188 @@ pub(crate) fn take_away(conn: &Arc<ArmadaConn>, tree_id: &str, handle: &str, nam
     heard.recv_timeout(within).unwrap_or_else(|_| Err(olo_kit::tr!("the host said nothing for {} seconds", within.as_secs())))
 }
 
-fn put_each(conn: &ArmadaConn, target: &Target, sources: Vec<Source>, stop: &AtomicBool, progress: &dyn Fn(Progress)) -> Uploaded {
+/// Small files (`<= 64 KiB`) pipeline their payload immediately after the `Put` header,
+/// eliminating 1 WAN RTT while still reading `first` `FileAnswer` before returning any
+/// write error so server refusals are never masked by `EPIPE`/`ECONNRESET`.
+const PIPELINE_MAX: u64 = 64 * 1024;
+/// Buffer size for file upload byte streaming (256 KiB).
+pub(crate) const COPY_BUF_BYTES: usize = 256 * 1024;
+
+trait ReadSeek: std::io::Read + std::io::Seek + Send {}
+impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T {}
+
+struct PutFile {
+    name: String,
+    size: u64,
+    bytes: Box<dyn ReadSeek>,
+}
+
+/// Cancellation signal distinguishing explicit user Stop from a peer-worker
+/// error abort inside a parallel QUIC batch.
+#[derive(Clone, Copy)]
+pub(crate) struct Cancel<'a> {
+    user: &'a AtomicBool,
+    abort: Option<&'a AtomicBool>,
+}
+
+impl<'a> Cancel<'a> {
+    pub(crate) fn user(stop: &'a AtomicBool) -> Self {
+        Self { user: stop, abort: None }
+    }
+
+    pub(crate) fn with_abort(stop: &'a AtomicBool, abort: &'a AtomicBool) -> Self {
+        Self { user: stop, abort: Some(abort) }
+    }
+
+    pub(crate) fn is_stopped(self) -> bool {
+        self.user.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_cancelled(self) -> bool {
+        self.is_stopped() || self.abort.is_some_and(|a| a.load(Ordering::Relaxed))
+    }
+}
+
+/// Typed failure from reading a `FileAnswer` line on a file transfer stream,
+/// keeping stream-ended/EOF distinct from other errors independent of locale.
+pub(crate) enum AnswerError {
+    Ended(String),
+    Other(String),
+}
+
+impl AnswerError {
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Ended(m) | Self::Other(m) => m,
+        }
+    }
+}
+
+enum PutOutcome {
+    Done(Option<String>),
+    Stopped(Option<String>),
+    /// Cancelled by a sibling worker's error (not user Stop); carries any path
+    /// already confirmed `TAKEN` so the caller removes it cleanly.
+    Aborted { unsure: Option<String> },
+    /// Refused with `code == "full"` during parallel flight; rewind and retry
+    /// serially once in-flight siblings release their daemon reservations.
+    QuotaRetry(PutFile),
+    Failed { why: String, unsure: Option<String> },
+}
+
+fn put_one(conn: &ArmadaConn, target: &Target, file: PutFile, cancel: Cancel<'_>, copy_buf: &mut [u8], allow_quota_retry: bool, mut on_delta: impl FnMut(u64)) -> PutOutcome {
+    let cancelled = |path: Option<String>| if cancel.is_stopped() { PutOutcome::Stopped(path) } else { PutOutcome::Aborted { unsure: path } };
+    if cancel.is_cancelled() {
+        return cancelled(None);
+    }
+    let PutFile { name, size, mut bytes } = file;
+    let failed = |why: String| olo_kit::tr!("Couldn’t upload “{}”: {}.", name, olo_kit_base::words::of_said(why.trim_end_matches('.')));
+    let put = FileAsk::Put { tree_id: target.tree_id.clone(), handle: target.handle.clone(), name: name.clone(), size, confirms: true };
+    let (stream, quic_cancel) = match conn.open_files_cancellable(put) {
+        Ok(opened) => opened,
+        Err(e) => return PutOutcome::Failed { why: failed(e), unsure: None },
+    };
+    // (Written and read a little at a time: a host that stops taking it, or answering,
+    // paused or its network stalled, mustn't keep Stop from being heard.)
+    let _ = stream.set_read_timeout(Some(STOP_HEARD));
+    let _ = stream.set_write_timeout(Some(STOP_HEARD));
+    let Ok(mut to_host) = stream.try_clone() else {
+        quic_cancel.cancel();
+        return PutOutcome::Failed { why: failed(olo_kit::tr!("the host couldn’t be reached").into()), unsure: None };
+    };
+    let mut answers = BufReader::with_capacity(16 * 1024, stream);
+    // Declared AFTER `to_host` and `answers` so early returns drop `quic_guard` first and
+    // reset the QUIC stream before closing the local socketpair signals EOF.
+    let mut quic_guard = crate::transport::CancelOnDrop::arm(quic_cancel);
+    let mut prev_sent = 0u64;
+    let pipelined = size <= PIPELINE_MAX;
+    let write_res = if pipelined {
+        send_bytes_cancel(&mut bytes, &mut to_host, size, cancel, copy_buf, |_, sent| {
+            let delta = sent.saturating_sub(prev_sent);
+            if delta > 0 {
+                prev_sent = sent;
+                on_delta(delta);
+            }
+        })
+    } else {
+        Ok(true)
+    };
+    // Always read the server's first FileAnswer before acting on a pipelined write error so
+    // an early refusal + socket close surfaces the exact server error instead of broken pipe.
+    match answer_typed(&mut answers, cancel) {
+        Ok(Some(first)) if first.ok => {}
+        Ok(Some(first)) if allow_quota_retry && first.code.as_deref() == Some("full") => {
+            return PutOutcome::QuotaRetry(PutFile { name, size, bytes });
+        }
+        Ok(Some(first)) => return PutOutcome::Failed { why: failed(first.why()), unsure: None },
+        Ok(None) => return cancelled(None),
+        Err(e) => {
+            let why = match (write_res, e) {
+                (Err(w), AnswerError::Ended(_)) => w,
+                (_, e) => e.into_message(),
+            };
+            return PutOutcome::Failed { why: failed(why), unsure: None };
+        }
+    }
+    if pipelined {
+        match write_res {
+            Ok(true) => {}
+            Ok(false) => return cancelled(None),
+            Err(why) => return PutOutcome::Failed { why: failed(why), unsure: None },
+        }
+    } else {
+        match send_bytes_cancel(&mut bytes, &mut to_host, size, cancel, copy_buf, |_, sent| {
+            let delta = sent.saturating_sub(prev_sent);
+            if delta > 0 {
+                prev_sent = sent;
+                on_delta(delta);
+            }
+        }) {
+            Ok(true) => {}
+            Ok(false) => return cancelled(None),
+            Err(why) => return PutOutcome::Failed { why: failed(why), unsure: None },
+        }
+    }
+    match answer_typed(&mut answers, cancel) {
+        // (The host keeps it once it hears we have its path, and says so: one stopped
+        // before then is taken away there, as nothing of it would be told here.)
+        Ok(Some(last)) if last.ok && last.confirm => {
+            if cancel.is_cancelled() {
+                return cancelled(None);
+            }
+            if to_host.write_all(format!("{}\n", f::TAKEN).as_bytes()).is_err() {
+                return PutOutcome::Failed { why: failed(olo_kit::tr!("the connection ended").to_owned()), unsure: None };
+            }
+            match answer_typed(&mut answers, cancel) {
+                Ok(Some(kept)) if kept.ok => {
+                    quic_guard.disarm();
+                    PutOutcome::Done(last.path)
+                }
+                // (Taken, so kept there: taken away with the rest of what arrived.)
+                Ok(None) => cancelled(last.path),
+                // (Said taken, and its end never said: it may be there, and is taken away.)
+                Ok(Some(kept)) => PutOutcome::Failed { why: failed(kept.why()), unsure: last.path },
+                Err(e) => PutOutcome::Failed { why: failed(e.into_message()), unsure: last.path },
+            }
+        }
+        Ok(Some(last)) if last.ok => {
+            quic_guard.disarm();
+            PutOutcome::Done(last.path)
+        }
+        Ok(Some(last)) => PutOutcome::Failed { why: failed(last.why()), unsure: None },
+        Ok(None) => cancelled(None),
+        Err(e) => PutOutcome::Failed { why: failed(e.into_message()), unsure: None },
+    }
+}
+
+fn put_each_with_progress_interval(
+    conn: &ArmadaConn,
+    target: &Target,
+    sources: Vec<Source>,
+    stop: &AtomicBool,
+    progress_interval: Duration,
+    progress: &(dyn Fn(Progress) + Sync),
+) -> Uploaded {
     let mut out = Uploaded::default();
     // (Each opened first: a folder, or one not there, is said before anything goes.)
     let mut opened = Vec::new();
@@ -340,7 +527,7 @@ fn put_each(conn: &ArmadaConn, target: &Target, sources: Vec<Source>, stop: &Ato
                     }
                 };
                 match file.metadata() {
-                    Ok(meta) if meta.is_file() => opened.push((name, meta.len(), Box::new(file) as Box<dyn std::io::Read + Send>)),
+                    Ok(meta) if meta.is_file() => opened.push((name, meta.len(), Box::new(file) as Box<dyn ReadSeek>)),
                     Ok(meta) if meta.is_dir() => {
                         out.failed = Some(olo_kit::tr!("“{}” is a folder: Olo Agent Armada pastes files. Paste the files in it, or an archive of it.", name));
                         return out;
@@ -351,128 +538,235 @@ fn put_each(conn: &ArmadaConn, target: &Target, sources: Vec<Source>, stop: &Ato
                     }
                 }
             }
-            Source::Bytes { name, bytes } => opened.push((name, bytes.len() as u64, Box::new(std::io::Cursor::new(bytes)) as Box<dyn std::io::Read + Send>)),
+            Source::Bytes { name, bytes } => opened.push((name, bytes.len() as u64, Box::new(std::io::Cursor::new(bytes)) as Box<dyn ReadSeek>)),
         }
     }
     let total: u64 = opened.iter().map(|(_, size, _)| size).sum();
     let count = opened.len();
-    let mut done = 0u64;
-    let mut told = Instant::now();
-    for (index, (name, size, mut bytes)) in opened.into_iter().enumerate() {
-        let tell = |done: u64| progress(Progress { name: name.clone(), index: index + 1, count, done, total });
-        tell(done);
-        let failed = |why: String| Some(olo_kit::tr!("Couldn’t upload “{}”: {}.", name, olo_kit_base::words::of_said(why.trim_end_matches('.'))));
-        let put = FileAsk::Put { tree_id: target.tree_id.clone(), handle: target.handle.clone(), name: name.clone(), size, confirms: true };
-        let stream = match conn.open_files(put) {
-            Ok(stream) => stream,
-            Err(e) => {
-                out.failed = failed(e);
-                return out;
-            }
-        };
-        // (Written and read a little at a time: a host that stops taking it, or answering,
-        // paused or its network stalled, mustn't keep Stop from being heard.)
-        let _ = stream.set_read_timeout(Some(STOP_HEARD));
-        let _ = stream.set_write_timeout(Some(STOP_HEARD));
-        let Ok(mut to_host) = stream.try_clone() else {
-            out.failed = failed(olo_kit::tr!("the host couldn’t be reached").into());
-            return out;
-        };
-        let mut answers = BufReader::new(stream);
-        match answer(&mut answers, stop) {
-            Ok(Some(first)) if first.ok => {}
-            Ok(Some(first)) => {
-                out.failed = failed(first.why());
-                return out;
-            }
-            Ok(None) => {
-                out.stopped = true;
-                return out;
-            }
-            Err(e) => {
-                out.failed = failed(e);
-                return out;
-            }
-        }
-        let mut reported = 0;
-        match send_bytes(&mut bytes, &mut to_host, size, stop, |_, sent| {
-            if sent > reported && told.elapsed() >= Duration::from_millis(100) {
-                reported = sent;
-                told = Instant::now();
-                tell(done + sent);
-            }
-        }) {
-            Ok(true) => {}
-            Ok(false) => {
-                out.stopped = true;
-                return out;
-            }
-            Err(why) => {
-                out.failed = failed(why);
-                return out;
-            }
-        }
-        done += size;
-        match answer(&mut answers, stop) {
-            // (The host keeps it once it hears we have its path, and says so: one stopped
-            // before then is taken away there, as nothing of it would be told here.)
-            Ok(Some(last)) if last.ok && last.confirm => {
-                if to_host.write_all(format!("{}\n", f::TAKEN).as_bytes()).is_err() {
-                    out.failed = failed(olo_kit::tr!("the connection ended").to_owned());
+    let concurrency = conn.file_upload_concurrency().min(count.max(1));
+    if concurrency <= 1 {
+        let mut done = 0u64;
+        let mut told = Instant::now();
+        let mut copy_buf = vec![0u8; COPY_BUF_BYTES];
+        for (index, (name, size, bytes)) in opened.into_iter().enumerate() {
+            let tell = |done: u64| progress(Progress { name: name.clone(), index: index + 1, count, done, total });
+            tell(done);
+            let mut file_done = 0u64;
+            let outcome = put_one(conn, target, PutFile { name: name.clone(), size, bytes }, Cancel::user(stop), &mut copy_buf, false, |delta| {
+                file_done += delta;
+                if told.elapsed() >= progress_interval {
+                    told = Instant::now();
+                    tell(done + file_done);
+                }
+            });
+            done += size;
+            match outcome {
+                PutOutcome::Done(path) => out.paths.extend(path),
+                PutOutcome::Stopped(path) => {
+                    out.paths.extend(path);
+                    out.stopped = true;
                     return out;
                 }
-                match answer(&mut answers, stop) {
-                    Ok(Some(kept)) if kept.ok => out.paths.extend(last.path),
-                    // (Taken, so kept there: taken away with the rest of what arrived.)
-                    Ok(None) => {
-                        out.paths.extend(last.path);
-                        out.stopped = true;
-                        return out;
-                    }
-                    // (Said taken, and its end never said: it may be there, and is taken away.)
-                    Ok(Some(kept)) => {
-                        out.unsure = last.path;
-                        out.failed = failed(kept.why());
-                        return out;
-                    }
-                    Err(e) => {
-                        out.unsure = last.path;
-                        out.failed = failed(e);
-                        return out;
-                    }
+                PutOutcome::Aborted { unsure } => {
+                    out.unsure.extend(unsure);
+                    return out;
+                }
+                PutOutcome::QuotaRetry(_) => unreachable!("serial upload does not return QuotaRetry"),
+                PutOutcome::Failed { why, unsure } => {
+                    out.unsure.extend(unsure);
+                    out.failed = Some(why);
+                    return out;
                 }
             }
-            Ok(Some(last)) if last.ok => out.paths.extend(last.path),
-            Ok(Some(last)) => {
-                out.failed = failed(last.why());
-                return out;
+        }
+        return out;
+    }
+
+    // Parallel bounded uploads (QUIC only): preserve original `out.paths` ordering, stop
+    // dequeuing new files on first failure or Stop, collect every ambiguous file into
+    // `out.unsure` so `upload` cleans them all up, and fall back serially if concurrent
+    // reservations hit a tight daemon folder quota (`code == "full"`).
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+
+    let queue: Mutex<VecDeque<(usize, PutFile)>> = Mutex::new(
+        opened.into_iter().enumerate().map(|(i, (name, size, bytes))| (i, PutFile { name, size, bytes })).collect(),
+    );
+    let results: Mutex<Vec<Option<PutOutcome>>> = Mutex::new((0..count).map(|_| None).collect());
+    let quota_retries: Mutex<Vec<(usize, PutFile)>> = Mutex::new(Vec::new());
+    let abort = AtomicBool::new(false);
+    let serial_fallback = AtomicBool::new(false);
+    let done_bytes = AtomicU64::new(0);
+    // Per-source high-water byte count already credited into `done_bytes` so a
+    // quota retry never moves displayed progress backwards or double-counts.
+    let credited: Vec<AtomicU64> = (0..count).map(|_| AtomicU64::new(0)).collect();
+    let finished_files = AtomicUsize::new(0);
+    let last_told = Mutex::new(Instant::now() - Duration::from_secs(1));
+
+    let cancel = Cancel::with_abort(stop, &abort);
+    std::thread::scope(|scope| {
+        for _ in 0..concurrency {
+            scope.spawn(|| {
+                let mut copy_buf = vec![0u8; COPY_BUF_BYTES];
+                loop {
+                    if cancel.is_cancelled() || serial_fallback.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let next = queue.lock().unwrap().pop_front();
+                    let Some((index, file)) = next else { break };
+                    let name = file.name.clone();
+                    {
+                        let mut guard = last_told.lock().unwrap();
+                        if guard.elapsed() >= progress_interval || index == 0 {
+                            *guard = Instant::now();
+                            let shown_idx = (finished_files.load(Ordering::Relaxed) + 1).min(count);
+                            progress(Progress { name: name.clone(), index: shown_idx, count, done: done_bytes.load(Ordering::Relaxed).min(total), total });
+                        }
+                    }
+                    let mut file_sent = 0u64;
+                    let outcome = put_one(conn, target, file, cancel, &mut copy_buf, true, |delta| {
+                        file_sent += delta;
+                        credited[index].store(file_sent, Ordering::Relaxed);
+                        done_bytes.fetch_add(delta, Ordering::Relaxed);
+                        if let Ok(mut guard) = last_told.try_lock()
+                            && guard.elapsed() >= progress_interval
+                        {
+                            *guard = Instant::now();
+                            let shown_idx = (finished_files.load(Ordering::Relaxed) + 1).min(count);
+                            progress(Progress { name: name.clone(), index: shown_idx, count, done: done_bytes.load(Ordering::Relaxed).min(total), total });
+                        }
+                    });
+                    if let PutOutcome::QuotaRetry(file) = outcome {
+                        serial_fallback.store(true, Ordering::Relaxed);
+                        quota_retries.lock().unwrap().push((index, file));
+                        break;
+                    }
+                    let failed_or_stopped = matches!(outcome, PutOutcome::Failed { .. } | PutOutcome::Stopped(_));
+                    let aborted = matches!(outcome, PutOutcome::Aborted { .. });
+                    finished_files.fetch_add(1, Ordering::Relaxed);
+                    results.lock().unwrap()[index] = Some(outcome);
+                    if failed_or_stopped {
+                        abort.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    if aborted {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    let mut results = results.into_inner().unwrap();
+    if serial_fallback.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) && !abort.load(Ordering::Relaxed) {
+        // In-flight parallel siblings have finished and released their daemon `Held`
+        // reservations. Rewind refused files and upload the remaining batch serially,
+        // storing outcomes back into `results[index]` to preserve exact file ordering.
+        let mut remaining = quota_retries.into_inner().unwrap();
+        remaining.extend(queue.into_inner().unwrap());
+        remaining.sort_by_key(|(idx, _)| *idx);
+        let mut copy_buf = vec![0u8; COPY_BUF_BYTES];
+        let mut told = last_told.into_inner().unwrap();
+        for (index, mut file) in remaining {
+            if stop.load(Ordering::Relaxed) {
+                break;
             }
-            Ok(None) => {
-                out.stopped = true;
-                return out;
+            if let Err(e) = file.bytes.seek(std::io::SeekFrom::Start(0)) {
+                results[index] = Some(PutOutcome::Failed {
+                    why: olo_kit::tr!("Couldn’t upload “{}”: {}.", file.name, olo_kit_base::words::of_said(e.to_string().trim_end_matches('.'))),
+                    unsure: None,
+                });
+                break;
             }
-            Err(e) => {
-                out.failed = failed(e);
-                return out;
+            let name = file.name.clone();
+            if told.elapsed() >= progress_interval {
+                told = Instant::now();
+                let shown_idx = (finished_files.load(Ordering::Relaxed) + 1).min(count);
+                progress(Progress { name: name.clone(), index: shown_idx, count, done: done_bytes.load(Ordering::Relaxed).min(total), total });
+            }
+            let prev = credited[index].load(Ordering::Relaxed);
+            let mut file_sent = 0u64;
+            let outcome = put_one(conn, target, file, Cancel::user(stop), &mut copy_buf, false, |delta| {
+                let before = file_sent.max(prev);
+                file_sent += delta;
+                let after = file_sent.max(prev);
+                let add = after - before;
+                if add > 0 {
+                    credited[index].store(after, Ordering::Relaxed);
+                    done_bytes.fetch_add(add, Ordering::Relaxed);
+                }
+                if told.elapsed() >= progress_interval {
+                    told = Instant::now();
+                    let shown_idx = (finished_files.load(Ordering::Relaxed) + 1).min(count);
+                    progress(Progress { name: name.clone(), index: shown_idx, count, done: done_bytes.load(Ordering::Relaxed).min(total), total });
+                }
+            });
+            let end_serial = !matches!(outcome, PutOutcome::Done(_));
+            finished_files.fetch_add(1, Ordering::Relaxed);
+            results[index] = Some(outcome);
+            if end_serial {
+                break;
             }
         }
+    }
+
+    for slot in results.into_iter().flatten() {
+        match slot {
+            PutOutcome::Done(path) => out.paths.extend(path),
+            PutOutcome::Stopped(path) => {
+                out.paths.extend(path);
+                out.stopped = true;
+            }
+            PutOutcome::Aborted { unsure } => {
+                out.unsure.extend(unsure);
+            }
+            PutOutcome::QuotaRetry(_) => {}
+            PutOutcome::Failed { why, unsure } => {
+                out.unsure.extend(unsure);
+                if out.failed.is_none() {
+                    out.failed = Some(why);
+                }
+            }
+        }
+    }
+    if stop.load(Ordering::Relaxed) {
+        out.stopped = true;
     }
     out
 }
 
-/// The host's next answer on a file's stream; none where `stop` was set as it waited. Read
-/// a quarter second at a time (the stream's read timeout, [`STOP_HEARD`]), `stop` looked at
-/// between: [`HOST_SILENT`] of nothing is a failure.
-pub(crate) fn answer(from: &mut BufReader<std::os::unix::net::UnixStream>, stop: &AtomicBool) -> Result<Option<FileAnswer>, String> {
-    read_frame(from, stop, f::MAX_FILES_HEADER)
+/// The host's next answer on a file's stream; none where `cancel` was triggered as it
+/// waited. Read a quarter second at a time (the stream's read timeout, [`STOP_HEARD`]),
+/// `cancel` looked at between: [`HOST_SILENT`] of nothing is a failure.
+pub(crate) fn answer_typed(from: &mut BufReader<std::os::unix::net::UnixStream>, cancel: Cancel<'_>) -> Result<Option<FileAnswer>, AnswerError> {
+    read_frame_typed(from, cancel, f::MAX_FILES_HEADER)
 }
 
-/// The FILES byte pump, shared by terminal pastes and File Manager uploads.
-pub(crate) fn send_bytes(file: &mut impl std::io::Read, to: &mut std::os::unix::net::UnixStream, size: u64, stop: &AtomicBool, mut sent_bytes: impl FnMut(&[u8], u64)) -> Result<bool, String> {
-    let mut buf = vec![0u8; size.min(64 * 1024) as usize];
+/// The FILES byte pump, shared by terminal pastes and File Manager uploads,
+/// using a caller-owned buffer so multi-file batches reuse one 256 KiB buffer.
+pub(crate) fn send_bytes_with_buf(
+    file: &mut impl std::io::Read,
+    to: &mut std::os::unix::net::UnixStream,
+    size: u64,
+    stop: &AtomicBool,
+    buf: &mut [u8],
+    sent_bytes: impl FnMut(&[u8], u64),
+) -> Result<bool, String> {
+    send_bytes_cancel(file, to, size, Cancel::user(stop), buf, sent_bytes)
+}
+
+fn send_bytes_cancel(
+    file: &mut impl std::io::Read,
+    to: &mut std::os::unix::net::UnixStream,
+    size: u64,
+    cancel: Cancel<'_>,
+    buf: &mut [u8],
+    mut sent_bytes: impl FnMut(&[u8], u64),
+) -> Result<bool, String> {
     let mut sent = 0u64;
     while sent < size {
-        if stop.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Ok(false);
         }
         let want = (size - sent).min(buf.len() as u64) as usize;
@@ -482,7 +776,7 @@ pub(crate) fn send_bytes(file: &mut impl std::io::Read, to: &mut std::os::unix::
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.to_string()),
         };
-        if !write_pieces(to, &buf[..n], stop, |written| {
+        if !write_pieces_cancel(to, &buf[..n], cancel, |written| {
             sent += written.len() as u64;
             sent_bytes(written, sent);
         })? {
@@ -496,13 +790,13 @@ pub(crate) fn send_bytes(file: &mut impl std::io::Read, to: &mut std::os::unix::
 }
 
 pub(crate) fn write_bytes(to: &mut std::os::unix::net::UnixStream, bytes: &[u8], stop: &AtomicBool) -> Result<bool, String> {
-    write_pieces(to, bytes, stop, |_| {})
+    write_pieces_cancel(to, bytes, Cancel::user(stop), |_| {})
 }
 
-fn write_pieces(to: &mut std::os::unix::net::UnixStream, mut bytes: &[u8], stop: &AtomicBool, mut progress: impl FnMut(&[u8])) -> Result<bool, String> {
+fn write_pieces_cancel(to: &mut std::os::unix::net::UnixStream, mut bytes: &[u8], cancel: Cancel<'_>, mut progress: impl FnMut(&[u8])) -> Result<bool, String> {
     let mut took = Instant::now();
     while !bytes.is_empty() {
-        if stop.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Ok(false);
         }
         match to.write(bytes) {
@@ -528,12 +822,16 @@ fn write_pieces(to: &mut std::os::unix::net::UnixStream, mut bytes: &[u8], stop:
 }
 
 pub(crate) fn read_frame<T: serde::de::DeserializeOwned>(from: &mut BufReader<std::os::unix::net::UnixStream>, stop: &AtomicBool, limit: usize) -> Result<Option<T>, String> {
-    let Some(line) = read_line(from, stop, limit)? else { return Ok(None) };
+    read_frame_typed(from, Cancel::user(stop), limit).map_err(AnswerError::into_message)
+}
+
+fn read_frame_typed<T: serde::de::DeserializeOwned>(from: &mut BufReader<std::os::unix::net::UnixStream>, cancel: Cancel<'_>, limit: usize) -> Result<Option<T>, AnswerError> {
+    let Some(line) = read_line_cancel(from, cancel, limit).map_err(AnswerError::Other)? else { return Ok(None) };
     let line = String::from_utf8_lossy(&line);
     if line.trim().is_empty() {
-        return Err(olo_kit::tr!("the host ended the upload").into());
+        return Err(AnswerError::Ended(olo_kit::tr!("the host ended the upload").into()));
     }
-    serde_json::from_str(&line).map(Some).map_err(|e| olo_kit::tr!("the host’s answer wasn’t understood ({})", e))
+    serde_json::from_str(&line).map(Some).map_err(|e| AnswerError::Other(olo_kit::tr!("the host’s answer wasn’t understood ({})", e)))
 }
 
 /// The host's next line on a file's stream, at most `limit` bytes of it; none where `stop`
@@ -542,11 +840,16 @@ pub(crate) fn read_frame<T: serde::de::DeserializeOwned>(from: &mut BufReader<st
 /// read waits a quarter second at most (the stream's read timeout, [`STOP_HEARD`]);
 /// [`HOST_SILENT`] of nothing is a failure. What follows the newline, or the limit, stays
 /// in `from` for the next reader.
+#[allow(dead_code)]
 pub(crate) fn read_line<R: Read>(from: &mut BufReader<R>, stop: &AtomicBool, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    read_line_cancel(from, Cancel::user(stop), limit)
+}
+
+pub(crate) fn read_line_cancel<R: Read>(from: &mut BufReader<R>, cancel: Cancel<'_>, limit: usize) -> Result<Option<Vec<u8>>, String> {
     let mut line = Vec::new();
     let mut heard = Instant::now();
     while line.len() < limit {
-        if stop.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Ok(None);
         }
         if heard.elapsed() >= HOST_SILENT {
@@ -860,11 +1163,19 @@ impl ArmadaApp {
         }
         let paths = if uploaded.paths.is_empty() { None } else { self.give_paths(&target, &uploaded.paths, cx) };
         if let Some(why) = uploaded.failed {
-            // (The one whose end the host never said, which couldn't be taken away either.)
-            let said = if uploaded.left.is_empty() {
-                why
-            } else {
-                format!("{why} {}", olo_kit::tr!("One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.", target.handle))
+            // (The one(s) whose end the host never said, which couldn't be taken away either.)
+            let left = uploaded.left.len();
+            let said = match left {
+                0 => why,
+                1 => format!("{why} {}", olo_kit::tr!("One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.", target.handle)),
+                n => format!(
+                    "{why} {}",
+                    olo_kit::tr!(
+                        "{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.",
+                        olo_kit::words::count(n as u64, "1 file", "{n} files"),
+                        target.handle
+                    )
+                ),
             };
             let said = match paths {
                 Some(paths) => format!("{said} {paths}"),
@@ -1261,5 +1572,624 @@ mod tests {
 
     fn say(stream: &mut std::os::unix::net::UnixStream, answer: &olo_armada_proto::files::FileAnswer) {
         stream.write_all(format!("{}\n", serde_json::to_string(answer).unwrap()).as_bytes()).unwrap();
+    }
+
+    /// GO note #4: A server that refuses a pipelined small `Put` and immediately closes the
+    /// stream BEFORE draining the pipelined payload provokes `EPIPE`/`ECONNRESET` on the
+    /// client's write. `put_one` must still read `first` `FileAnswer` and surface the exact
+    /// refusal text verbatim rather than masking it as a broken pipe.
+    #[test]
+    fn pipelined_put_refusal_before_draining_surfaces_exact_server_error() {
+        let dir = crate::test_dir::TestDir::new("put-pipeline-refusal");
+        let sock = dir.join("d.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel::<()>();
+        let srv = std::thread::spawn(move || {
+            // Connection 1: barrier-synchronized deterministic EPIPE mid-write.
+            let (mut stream, _) = listener.accept().unwrap();
+            header(&mut stream);
+            say(&mut stream, &olo_armada_proto::files::FileAnswer::refused("full", "agent folder quota reached"));
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            drop(stream);
+            let _ = closed_tx.send(());
+
+            // Connection 2: end-to-end `upload` with 48 KiB small file refused before draining.
+            let (mut stream2, _) = listener.accept().unwrap();
+            header(&mut stream2);
+            say(&mut stream2, &olo_armada_proto::files::FileAnswer::refused("disk_full", "not enough free disk space"));
+            let _ = stream2.shutdown(std::net::Shutdown::Both);
+            drop(stream2);
+        });
+
+        struct WaitThenWrite {
+            first_done: bool,
+            closed_rx: std::sync::mpsc::Receiver<()>,
+            rem: usize,
+        }
+        impl Read for WaitThenWrite {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.first_done {
+                    self.first_done = true;
+                    buf[0] = b'a';
+                    return Ok(1);
+                }
+                if self.rem == 0 {
+                    return Ok(0);
+                }
+                self.closed_rx.recv_timeout(Duration::from_secs(5)).expect("mock server must close socket before client resumes writing");
+                let n = self.rem.min(buf.len());
+                buf[..n].fill(b'b');
+                self.rem -= n;
+                Ok(n)
+            }
+        }
+        impl std::io::Seek for WaitThenWrite {
+            fn seek(&mut self, _: std::io::SeekFrom) -> std::io::Result<u64> {
+                Ok(0)
+            }
+        }
+
+        let conn = conn(sock);
+        let stop = AtomicBool::new(false);
+        let mut copy_buf = vec![0u8; COPY_BUF_BYTES];
+        let reader = Box::new(WaitThenWrite { first_done: false, closed_rx, rem: 32 * 1024 });
+        match put_one(&conn, &target(), PutFile { name: "doc.txt".into(), size: 32 * 1024 + 1, bytes: reader }, Cancel::user(&stop), &mut copy_buf, false, |_| {}) {
+            PutOutcome::Failed { why, .. } => {
+                assert!(why.contains("agent folder quota reached"), "expected exact server refusal, got: {why}");
+                assert!(!why.to_lowercase().contains("broken pipe"), "must not mask refusal as broken pipe: {why}");
+            }
+            other => panic!("expected Failed refusal, got {:?}", matches!(other, PutOutcome::Done(_))),
+        }
+
+        let done = upload(&conn, &target(), vec![Source::Bytes { name: "note.bin".into(), bytes: vec![0x42; 48 * 1024].into() }], &stop, &|_| {});
+        assert!(!done.stopped && done.paths.is_empty());
+        let why = done.failed.expect("expected refusal error");
+        assert!(why.contains("not enough free disk space"), "expected exact server refusal, got: {why}");
+        srv.join().unwrap();
+    }
+
+    /// Parallel QUIC uploads open multiple streams concurrently while preserving exact
+    /// original `out.paths` order even when later files finish before earlier ones.
+    #[test]
+    fn quic_parallel_put_preserves_exact_order_and_local_stays_serial() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+
+        // Concurrency policy check.
+        let dir = crate::test_dir::TestDir::new("put-quic-parallel");
+        let local = conn(dir.join("unused.sock"));
+        assert_eq!(local.file_upload_concurrency(), 1);
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let active_s = active.clone();
+        let max_s = max_active.clone();
+        let qconn = crate::transport::test_rpc::quic_files_conn(move |mut send, recv| {
+            let active_s = active_s.clone();
+            let max_s = max_s.clone();
+            async move {
+                let cur = active_s.fetch_add(1, Ordering::SeqCst) + 1;
+                max_s.fetch_max(cur, Ordering::SeqCst);
+                let mut reader = tokio::io::BufReader::new(recv);
+                let mut auth = String::new();
+                let mut hdr_line = String::new();
+                if reader.read_line(&mut auth).await.unwrap_or(0) > 0 && reader.read_line(&mut hdr_line).await.unwrap_or(0) > 0 {
+                    let hdr: olo_armada_proto::files::FileHeader = serde_json::from_str(hdr_line.trim()).unwrap();
+                    if let FileAsk::Put { name, size, confirms, .. } = hdr.ask {
+                        // Stagger delays so later files finish first while keeping streams overlapping.
+                        let idx: u64 = name.trim_start_matches("f-").trim_end_matches(".bin").parse().unwrap_or(0);
+                        tokio::time::sleep(Duration::from_millis((8 - idx.min(7)) * 12)).await;
+                        let _ = send.write_all(b"{\"ok\":true}\n").await;
+                        let mut buf = vec![0u8; size as usize];
+                        if reader.read_exact(&mut buf).await.is_ok() {
+                            let ans = FileAnswer { ok: true, path: Some(format!("/files/{name}")), confirm: confirms, size, ..Default::default() };
+                            let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                            if confirms {
+                                let mut taken = String::new();
+                                if reader.read_line(&mut taken).await.unwrap_or(0) > 0 {
+                                    let _ = send.write_all(b"{\"ok\":true}\n").await;
+                                }
+                            }
+                        }
+                    }
+                }
+                let _ = send.finish();
+                active_s.fetch_sub(1, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(qconn.file_upload_concurrency(), 6);
+
+        let sources: Vec<Source> = (0..8).map(|i| Source::Bytes { name: format!("f-{i}.bin"), bytes: vec![i as u8; 1024].into() }).collect();
+        let stop = AtomicBool::new(false);
+        let done = upload(&qconn, &target(), sources, &stop, &|_| {});
+        assert!(done.failed.is_none() && !done.stopped, "{done:?}");
+        let expected: Vec<String> = (0..8).map(|i| format!("/files/f-{i}.bin")).collect();
+        assert_eq!(done.paths, expected, "parallel QUIC put must preserve exact original path order");
+        assert!(max_active.load(Ordering::SeqCst) > 1, "expected concurrent QUIC upload streams, saw max_active={}", max_active.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn pipelined_put_eof_without_answer_surfaces_write_error_in_german_locale() {
+        if !crate::projects::test_host::alone_in("de", "transfers::tests::pipelined_put_eof_without_answer_surfaces_write_error_in_german_locale") {
+            return;
+        }
+        use std::io::BufRead as _;
+        olo_kit_base::words::start("");
+        assert_eq!(olo_kit::words::current().code, "de");
+        assert_eq!(olo_kit::words::tr("the host ended the upload"), "der Host hat das Hochladen beendet");
+        // Verify `answer_typed` returns `AnswerError::Ended` on bare EOF in German (used by both
+        // `transfers::put_one` and `home_upload::Work::send`).
+        let (eof_a, eof_b) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(eof_b);
+        let stop0 = AtomicBool::new(false);
+        let mut eof_r = BufReader::new(eof_a);
+        match answer_typed(&mut eof_r, Cancel::user(&stop0)) {
+            Err(AnswerError::Ended(msg)) => assert!(msg.contains("Hochladen beendet"), "expected German EOF message, got: {msg}"),
+            other => panic!("expected AnswerError::Ended, got {:?}", other.err().map(AnswerError::into_message)),
+        }
+        let dir = crate::test_dir::TestDir::new("put-eof-de");
+        let sock = dir.join("d.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel::<()>();
+        let srv = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            // Close immediately without writing a FileAnswer.
+            drop(reader);
+            let _ = closed_tx.send(());
+        });
+
+        struct WaitThenWrite {
+            waited: bool,
+            closed_rx: std::sync::mpsc::Receiver<()>,
+            rem: usize,
+        }
+        impl std::io::Read for WaitThenWrite {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.waited {
+                    self.waited = true;
+                    self.closed_rx.recv_timeout(Duration::from_secs(5)).expect("mock server must close socket before client writes");
+                }
+                if self.rem == 0 {
+                    return Ok(0);
+                }
+                let n = self.rem.min(buf.len());
+                buf[..n].fill(b'y');
+                self.rem -= n;
+                Ok(n)
+            }
+        }
+        impl std::io::Seek for WaitThenWrite {
+            fn seek(&mut self, _: std::io::SeekFrom) -> std::io::Result<u64> {
+                Ok(0)
+            }
+        }
+
+        let conn = conn(sock);
+        let stop = AtomicBool::new(false);
+        let mut copy_buf = vec![0u8; COPY_BUF_BYTES];
+        let reader = Box::new(WaitThenWrite { waited: false, closed_rx, rem: 32 * 1024 });
+        match put_one(&conn, &target(), PutFile { name: "doc.txt".into(), size: 32 * 1024, bytes: reader }, Cancel::user(&stop), &mut copy_buf, false, |_| {}) {
+            PutOutcome::Failed { why, .. } => {
+                // Must surface the write error ("die Verbindung wurde beendet (...)"), not the
+                // bare German EOF fallback ("der Host hat das Hochladen beendet").
+                assert!(!why.contains("Hochladen beendet"), "English substring check failed in German locale: {why}");
+                assert!(why.contains("Verbindung wurde beendet"), "expected localized write error, got: {why}");
+            }
+            _ => panic!("expected Failed outcome"),
+        }
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn quic_parallel_put_failure_cancels_stalled_sibling_without_marking_stopped() {
+        use tokio::io::AsyncBufReadExt as _;
+        let (rel_tx, rel_rx) = tokio::sync::watch::channel(false);
+        let (stalled_ready_tx, stalled_ready_rx) = tokio::sync::watch::channel(false);
+        let (refuse_tx, refuse_rx) = tokio::sync::watch::channel(false);
+        let qconn = crate::transport::test_rpc::quic_files_conn(move |mut send, recv| {
+            let mut rel_rx = rel_rx.clone();
+            let stalled_ready_tx = stalled_ready_tx.clone();
+            let mut refuse_rx = refuse_rx.clone();
+            async move {
+                let mut reader = tokio::io::BufReader::new(recv);
+                let mut auth = String::new();
+                let mut hdr_line = String::new();
+                if reader.read_line(&mut auth).await.unwrap_or(0) > 0 && reader.read_line(&mut hdr_line).await.unwrap_or(0) > 0 {
+                    let hdr: olo_armada_proto::files::FileHeader = serde_json::from_str(hdr_line.trim()).unwrap();
+                    if let FileAsk::Put { name, .. } = hdr.ask {
+                        if name == "fail.bin" {
+                            // Refuse only after `stalled.bin` is actively waiting on its first answer.
+                            let _ = tokio::time::timeout(Duration::from_secs(5), refuse_rx.wait_for(|v| *v)).await;
+                            let ans = FileAnswer::refused("quota", "quota exceeded");
+                            let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                            let _ = send.finish();
+                            return;
+                        }
+                        // Stalled sibling: signal active wait, then never send first FileAnswer until released.
+                        let _ = stalled_ready_tx.send(true);
+                        let _ = tokio::time::timeout(Duration::from_secs(10), rel_rx.changed()).await;
+                    }
+                }
+                let _ = send.finish();
+            }
+        });
+        let sources = vec![
+            Source::Bytes { name: "fail.bin".into(), bytes: vec![1u8; 1024].into() },
+            Source::Bytes { name: "stalled.bin".into(), bytes: vec![2u8; 128 * 1024].into() },
+        ];
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_t = stop.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let res = upload(&qconn, &target(), sources, &stop_t, &|_| {});
+            let _ = done_tx.send(res);
+        });
+        // Wait until stalled sibling is genuinely active before releasing the refusal and starting the deadline.
+        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        while !*stalled_ready_rx.borrow() {
+            assert!(Instant::now() < wait_deadline, "stalled sibling never reached host");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = refuse_tx.send(true);
+        let res = done_rx.recv_timeout(Duration::from_secs(2));
+        let _ = rel_tx.send(true);
+        let _ = worker.join();
+        let done = res.expect("stalled sibling must cancel promptly when file 0 fails");
+        assert!(!done.stopped, "error abort must not mark user stopped");
+        assert!(done.failed.as_deref().is_some_and(|w| w.contains("quota exceeded")), "{done:?}");
+    }
+
+    #[test]
+    fn quic_parallel_put_succeeds_under_tight_host_quota_and_refuses_true_overflow() {
+        use std::sync::Mutex;
+        use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+
+        // Replicate daemon `files.rs:280-322`: `there` includes in-progress/placed bytes on disk,
+        // while `held` keeps the full reservation until `TAKEN` completes, so concurrent uploads
+        // double-count against a tight quota unless the client falls back cleanly.
+        struct QuotaState {
+            limit: u64,
+            there: u64,
+            held: u64,
+            in_flight: usize,
+            refused_full: usize,
+        }
+        let quota = Arc::new(Mutex::new(QuotaState {
+            limit: 1000 * 1024,
+            // Prefill leaving room for exactly 4 x 64 KiB = 256 KiB, with zero double-count slack.
+            there: 1000 * 1024 - 4 * 64 * 1024,
+            held: 0,
+            in_flight: 0,
+            refused_full: 0,
+        }));
+        let quota_s = quota.clone();
+        let (first_placed_tx, first_placed_rx) = tokio::sync::watch::channel(false);
+        let qconn = crate::transport::test_rpc::quic_files_conn(move |mut send, recv| {
+            let quota_s = quota_s.clone();
+            let first_placed_tx = first_placed_tx.clone();
+            let mut first_placed_rx = first_placed_rx.clone();
+            async move {
+                let mut reader = tokio::io::BufReader::new(recv);
+                let mut auth = String::new();
+                let mut hdr_line = String::new();
+                if reader.read_line(&mut auth).await.unwrap_or(0) == 0 || reader.read_line(&mut hdr_line).await.unwrap_or(0) == 0 {
+                    let _ = send.finish();
+                    return;
+                }
+                let hdr: olo_armada_proto::files::FileHeader = serde_json::from_str(hdr_line.trim()).unwrap();
+                let FileAsk::Put { name, size, confirms, .. } = hdr.ask else {
+                    let _ = send.finish();
+                    return;
+                };
+                // Force `q-1.bin` to check quota right while `q-0.bin` has placed its bytes on disk
+                // (`there += size`) and STILL holds `held += size` waiting for `TAKEN` (the exact
+                // double-count window in `crates/armada-core/src/files.rs:280-322`).
+                if name == "q-1.bin" {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), first_placed_rx.wait_for(|v| *v)).await;
+                }
+                let admitted = {
+                    let mut st = quota_s.lock().unwrap();
+                    let used = st.there + st.held;
+                    if used.saturating_add(size) > st.limit {
+                        st.refused_full += 1;
+                        false
+                    } else {
+                        st.held += size;
+                        st.in_flight += 1;
+                        true
+                    }
+                };
+                if !admitted {
+                    let ans = FileAnswer::refused("full", "folder quota reached");
+                    let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                    let _ = send.finish();
+                    return;
+                }
+                let _ = send.write_all(b"{\"ok\":true}\n").await;
+                let mut buf = vec![0u8; size as usize];
+                let got = reader.read_exact(&mut buf).await.is_ok();
+                if got {
+                    // File bytes now exist on disk (`there`) while `held` stays reserved until `TAKEN` completes.
+                    quota_s.lock().unwrap().there += size;
+                    if name == "q-0.bin" {
+                        let _ = first_placed_tx.send(true);
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                    }
+                    let ans = FileAnswer { ok: true, path: Some(format!("/files/{name}")), confirm: confirms, size, ..Default::default() };
+                    let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                    if confirms {
+                        let mut taken = String::new();
+                        let _ = reader.read_line(&mut taken).await;
+                        let _ = send.write_all(b"{\"ok\":true}\n").await;
+                    }
+                }
+                let mut st = quota_s.lock().unwrap();
+                st.held -= size;
+                st.in_flight -= 1;
+                let _ = send.finish();
+            }
+        });
+
+        let sources: Vec<Source> = (0..4).map(|i| Source::Bytes { name: format!("q-{i}.bin"), bytes: vec![i as u8; 64 * 1024].into() }).collect();
+        let stop = AtomicBool::new(false);
+        let done = upload(&qconn, &target(), sources, &stop, &|_| {});
+        assert!(done.failed.is_none() && !done.stopped, "tight-quota batch must succeed cleanly: {done:?}");
+        let expected: Vec<String> = (0..4).map(|i| format!("/files/q-{i}.bin")).collect();
+        assert_eq!(done.paths, expected, "fallback must preserve original file ordering");
+
+        // Now quota is completely full: one more file must still return exact `"full"` refusal.
+        let over = upload(&qconn, &target(), vec![Source::Bytes { name: "over.bin".into(), bytes: vec![9u8; 1024].into() }], &stop, &|_| {});
+        assert!(over.failed.as_deref().is_some_and(|w| w.contains("folder quota reached")), "true overflow must fail: {over:?}");
+    }
+
+    #[test]
+    fn quic_parallel_put_cancel_resets_stalled_send_backpressure_stream() {
+        let (big_ready_tx, big_ready_rx) = tokio::sync::watch::channel(false);
+        let (refuse_sent_tx, refuse_sent_rx) = std::sync::mpsc::channel::<()>();
+        let refuse_sent_tx = Arc::new(std::sync::Mutex::new(Some(refuse_sent_tx)));
+        let (big_ended_tx, big_ended_rx) = std::sync::mpsc::channel::<bool>();
+        let big_ended_tx = Arc::new(std::sync::Mutex::new(Some(big_ended_tx)));
+        let (rel_tx, rel_rx) = tokio::sync::watch::channel(false);
+        let qconn = crate::transport::test_rpc::quic_files_conn(move |mut send, mut recv| {
+            let big_ready_tx = big_ready_tx.clone();
+            let mut big_ready_rx = big_ready_rx.clone();
+            let refuse_sent_tx = refuse_sent_tx.clone();
+            let big_ended_tx = big_ended_tx.clone();
+            let mut rel_rx = rel_rx.clone();
+            async move {
+                // Read auth + header lines manually so we can stop reading the recv stream
+                // completely once accepted and fill the QUIC send flow-control window.
+                let mut hdr_bytes = Vec::new();
+                let mut newlines = 0;
+                let mut byte = [0u8; 1];
+                while newlines < 2 {
+                    match recv.read(&mut byte).await {
+                        Ok(Some(1)) => {
+                            hdr_bytes.push(byte[0]);
+                            if byte[0] == b'\n' {
+                                newlines += 1;
+                            }
+                        }
+                        _ => return,
+                    }
+                }
+                let hdr_text = String::from_utf8_lossy(&hdr_bytes);
+                let hdr_line = hdr_text.lines().nth(1).unwrap_or("");
+                let hdr: olo_armada_proto::files::FileHeader = serde_json::from_str(hdr_line.trim()).unwrap();
+                let FileAsk::Put { name, .. } = hdr.ask else { return };
+                if name == "fail.bin" {
+                    // Wait until big.bin is accepted and backpressuring, then refuse fail.bin.
+                    let _ = tokio::time::timeout(Duration::from_secs(15), big_ready_rx.wait_for(|v| *v)).await;
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    let ans = FileAnswer::refused("quota", "quota exceeded");
+                    let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                    let _ = send.finish();
+                    if let Some(tx) = refuse_sent_tx.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    return;
+                }
+                // Accept big.bin, keep `send` open, and STOP reading `recv` so the QUIC send
+                // window fills and stalls `copy_buf` on the client side. Wait for stream reset
+                // without calling `read()` (checking `stopped()` / `received_reset()`).
+                let _ = send.write_all(b"{\"ok\":true}\n").await;
+                let _ = big_ready_tx.send(true);
+                let reset = tokio::select! {
+                    res = recv.received_reset() => matches!(res, Ok(Some(_)) | Err(_)),
+                    _ = rel_rx.changed() => false,
+                };
+                if let Some(tx) = big_ended_tx.lock().unwrap().take() {
+                    let _ = tx.send(reset);
+                }
+                let _ = send.finish();
+            }
+        });
+        // 12 MiB exceeds the 8 MiB per-stream QUIC receive window, stalling `copy_buf`.
+        let sources = vec![
+            Source::Bytes { name: "fail.bin".into(), bytes: vec![1u8; 1024].into() },
+            Source::Bytes { name: "big.bin".into(), bytes: vec![2u8; 12 * 1024 * 1024].into() },
+        ];
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_t = stop.clone();
+        // Keep `qconn` alive on the test thread so dropping it after `upload` returns
+        // cannot tear down the loopback QUIC server runtime before `big_ended_tx` fires.
+        let qconn_t = qconn.clone();
+        let worker = std::thread::spawn(move || upload(&qconn_t, &target(), sources, &stop_t, &|_| {}));
+        refuse_sent_rx.recv_timeout(Duration::from_secs(15)).expect("refusal must be sent once big.bin is active");
+        let got_reset = big_ended_rx.recv_timeout(Duration::from_secs(5));
+        let _ = rel_tx.send(true);
+        let done = worker.join().unwrap();
+        drop(qconn);
+        assert!(done.failed.as_deref().is_some_and(|w| w.contains("quota exceeded")), "{done:?}");
+        assert_eq!(got_reset, Ok(true), "peer must observe QUIC stream reset promptly under send backpressure");
+    }
+
+    #[test]
+    fn quic_pipelined_put_stop_sending_still_reads_delayed_full_answer_for_quota_retry() {
+        use std::sync::atomic::AtomicUsize;
+
+        let retry_attempts = Arc::new(AtomicUsize::new(0));
+        let retry_attempts_s = retry_attempts.clone();
+        // Gate `full` strictly on the client's `DrainReplyOnPeerReset` pump observing the
+        // stopped send (independent of progress) AND on progress observing >= 64 KiB (with
+        // Duration::ZERO progress interval), bounding every server wait to 5 s.
+        let (retry_payload_tx, retry_payload_rx) = tokio::sync::watch::channel(false);
+        let (peer_reset_tx, peer_reset_rx) = tokio::sync::watch::channel(0usize);
+        let peer_reset_rx_check = peer_reset_rx.clone();
+        let (credited_tx, credited_rx) = tokio::sync::watch::channel(false);
+        let (full_sent_tx, full_sent_rx) = tokio::sync::watch::channel(false);
+        let full_sent_flag = Arc::new(AtomicBool::new(false));
+        let full_sent_flag_s = full_sent_flag.clone();
+        let stop_ok = Arc::new(AtomicBool::new(false));
+        let stop_ok_s = stop_ok.clone();
+        let qconn = crate::transport::test_rpc::quic_files_conn_with_window(Some(8 * 1024), move |mut send, mut recv| {
+            let retry_attempts_s = retry_attempts_s.clone();
+            let retry_payload_tx = retry_payload_tx.clone();
+            let mut retry_payload_rx = retry_payload_rx.clone();
+            let mut peer_reset_rx = peer_reset_rx.clone();
+            let mut credited_rx = credited_rx.clone();
+            let full_sent_tx = full_sent_tx.clone();
+            let mut full_sent_rx = full_sent_rx.clone();
+            let full_sent_flag_s = full_sent_flag_s.clone();
+            let stop_ok_s = stop_ok_s.clone();
+            async move {
+                const SERVER_WAIT: Duration = Duration::from_secs(5);
+                let mut hdr_bytes = Vec::new();
+                let mut newlines = 0;
+                let mut byte = [0u8; 1];
+                while newlines < 2 {
+                    match recv.read(&mut byte).await {
+                        Ok(Some(1)) => {
+                            hdr_bytes.push(byte[0]);
+                            if byte[0] == b'\n' {
+                                newlines += 1;
+                            }
+                        }
+                        _ => return,
+                    }
+                }
+                let hdr_text = String::from_utf8_lossy(&hdr_bytes);
+                let hdr_line = hdr_text.lines().nth(1).unwrap_or("");
+                let hdr: olo_armada_proto::files::FileHeader = serde_json::from_str(hdr_line.trim()).unwrap();
+                let FileAsk::Put { name, size, .. } = hdr.ask else { return };
+                if name == "retry.bin" && retry_attempts_s.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // Read 1 payload byte, then send STOP_SENDING while 65,535 bytes stay
+                    // backpressured in the 8 KiB window; check the stop result and synchronize
+                    // the delayed `full` answer on the client pump observing the stopped send.
+                    if !matches!(recv.read(&mut byte).await, Ok(Some(1))) {
+                        return;
+                    }
+                    let stopped = recv.stop(0u32.into()).is_ok();
+                    stop_ok_s.store(stopped, Ordering::SeqCst);
+                    if !stopped {
+                        return;
+                    }
+                    let _ = retry_payload_tx.send(true);
+                    if !matches!(tokio::time::timeout(SERVER_WAIT, peer_reset_rx.wait_for(|&n| n >= 1)).await, Ok(Ok(_))) {
+                        return;
+                    }
+                    if !matches!(tokio::time::timeout(SERVER_WAIT, credited_rx.wait_for(|v| *v)).await, Ok(Ok(_))) {
+                        return;
+                    }
+                    full_sent_flag_s.store(true, Ordering::SeqCst);
+                    let ans = FileAnswer::refused("full", "folder quota reached");
+                    let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                    let _ = send.finish();
+                    let _ = full_sent_tx.send(true);
+                    return;
+                }
+                let _ = send.write_all(b"{\"ok\":true}\n").await;
+                let mut left = size as usize;
+                let mut buf = [0u8; 8192];
+                while left > 0 {
+                    let take = left.min(buf.len());
+                    match recv.read(&mut buf[..take]).await {
+                        Ok(Some(n)) if n > 0 => left -= n,
+                        _ => return,
+                    }
+                }
+                if name == "hold-0.bin" {
+                    // Hold until `credited_rx` opens (then wait for `full_sent_rx`), or release
+                    // `hold-0.bin` after a short fallback if `retry.bin` hit `try_lock` contention
+                    // so `probe.bin` publishes via its blocking `last_told.lock()`.
+                    if !matches!(tokio::time::timeout(SERVER_WAIT, retry_payload_rx.wait_for(|v| *v)).await, Ok(Ok(_))) {
+                        return;
+                    }
+                    let wait_full = tokio::select! {
+                        res = credited_rx.wait_for(|v| *v) => {
+                            if res.is_err() {
+                                return;
+                            }
+                            true
+                        }
+                        () = tokio::time::sleep(Duration::from_millis(50)) => false,
+                    };
+                    if wait_full && !matches!(tokio::time::timeout(SERVER_WAIT, full_sent_rx.wait_for(|v| *v)).await, Ok(Ok(_))) {
+                        return;
+                    }
+                } else if (name.starts_with("hold-") || name == "probe.bin") && !matches!(tokio::time::timeout(SERVER_WAIT, full_sent_rx.wait_for(|v| *v)).await, Ok(Ok(_))) {
+                    return;
+                }
+                let stored = FileAnswer { ok: true, path: Some(format!("/files/{name}")), confirm: true, size, ..Default::default() };
+                let _ = send.write_all(format!("{}\n", serde_json::to_string(&stored).unwrap()).as_bytes()).await;
+                let mut taken = Vec::new();
+                while !taken.ends_with(b"\n") {
+                    match recv.read(&mut byte).await {
+                        Ok(Some(1)) => taken.push(byte[0]),
+                        _ => return,
+                    }
+                }
+                let _ = send.write_all(b"{\"ok\":true}\n").await;
+                let _ = send.finish();
+            }
+        });
+        let _reset_guard = crate::transport::test_rpc::register_drain_reply_peer_reset(&qconn, peer_reset_tx);
+        let sources = vec![
+            Source::Bytes { name: "retry.bin".into(), bytes: vec![2u8; 64 * 1024].into() },
+            Source::Bytes { name: "hold-0.bin".into(), bytes: vec![1u8; 1024].into() },
+            Source::Bytes { name: "hold-1.bin".into(), bytes: vec![1u8; 1024].into() },
+            Source::Bytes { name: "hold-2.bin".into(), bytes: vec![1u8; 1024].into() },
+            Source::Bytes { name: "hold-3.bin".into(), bytes: vec![1u8; 1024].into() },
+            Source::Bytes { name: "hold-4.bin".into(), bytes: vec![1u8; 1024].into() },
+            Source::Bytes { name: "probe.bin".into(), bytes: vec![3u8; 1024].into() },
+        ];
+        let total_bytes = (64 + 6) * 1024u64;
+        let stop = AtomicBool::new(false);
+        let pre_full_high_water = AtomicBool::new(false);
+        let saw_serial_retry_progress = AtomicBool::new(false);
+        let seen = std::sync::Mutex::new(Vec::<(String, u64)>::new());
+        let done = upload_with_progress_interval(&qconn, &target(), sources, &stop, Duration::ZERO, &|p| {
+            let full_sent = full_sent_flag.load(Ordering::SeqCst);
+            if p.done >= 64 * 1024 {
+                if !full_sent {
+                    pre_full_high_water.store(true, Ordering::SeqCst);
+                }
+                let _ = credited_tx.send(true);
+            }
+            if full_sent && p.name == "retry.bin" && p.done >= 64 * 1024 {
+                saw_serial_retry_progress.store(true, Ordering::SeqCst);
+            }
+            seen.lock().unwrap().push((p.name, p.done));
+        });
+        let progress = seen.into_inner().unwrap();
+        let progress_done: Vec<u64> = progress.iter().map(|(_, d)| *d).collect();
+        assert!(stop_ok.load(Ordering::SeqCst), "server recv.stop(0) must succeed on retry.bin");
+        assert!(*peer_reset_rx_check.borrow() >= 1, "client DrainReplyOnPeerReset pump must observe stopped send before delayed full answer");
+        assert!(done.failed.is_none() && !done.stopped, "delayed `full` after STOP_SENDING must trigger serial retry: {done:?}");
+        assert_eq!(
+            done.paths,
+            vec!["/files/retry.bin", "/files/hold-0.bin", "/files/hold-1.bin", "/files/hold-2.bin", "/files/hold-3.bin", "/files/hold-4.bin", "/files/probe.bin"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(retry_attempts.load(Ordering::SeqCst), 2, "retry.bin must be retried once serially");
+        assert!(pre_full_high_water.load(Ordering::SeqCst), "expected progress >= 64 KiB before server sent `full`, got {progress:?}");
+        assert!(saw_serial_retry_progress.load(Ordering::SeqCst), "expected serial-retry progress update for retry.bin at >= 64 KiB, got {progress:?}");
+        assert!(progress_done.windows(2).all(|w| w[1] >= w[0]), "quota retry must never move reported upload progress backwards: {progress:?}");
+        assert!(progress_done.iter().all(|&d| d <= total_bytes), "reported progress must never exceed total bytes: {progress:?}");
     }
 }

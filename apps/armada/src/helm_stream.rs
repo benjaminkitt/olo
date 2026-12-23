@@ -156,7 +156,7 @@ impl Channel {
             let _ = socket.set_write_timeout(Some(std::time::Duration::from_secs(10)));
             std::thread::scope(|scope| {
                 scope.spawn(|| {
-                    let mut input = BufReader::new(&socket);
+                    let mut input = BufReader::with_capacity(64 << 10, &socket);
                     let mut line = Vec::new();
                     let mut decoder = Decoder::default();
                     loop {
@@ -199,6 +199,7 @@ impl Channel {
 
     fn send(&self, mut socket: &UnixStream) {
         let mut sent = 0;
+        let mut out_buf: Vec<u8> = Vec::with_capacity(4096);
         loop {
             let mut state = self.write.wait_while(self.state.lock().unwrap(), |s| !s.lost && s.watch == sent && s.receipts.is_empty()).unwrap();
             if state.lost {
@@ -218,12 +219,15 @@ impl Channel {
                 std::mem::take(&mut state.receipts)
             };
             drop(state);
+            out_buf.clear();
             for command in commands {
-                let Ok(mut bytes) = serde_json::to_vec(&command) else { return };
-                bytes.push(b'\n');
-                if socket.write_all(&bytes).is_err() {
+                if serde_json::to_writer(&mut out_buf, &command).is_err() {
                     return;
                 }
+                out_buf.push(b'\n');
+            }
+            if !out_buf.is_empty() && socket.write_all(&out_buf).is_err() {
+                return;
             }
             if done {
                 return;
@@ -260,6 +264,11 @@ impl Lease {
         if state.windows.get_mut(&self.id).unwrap().shown.take().is_some() {
             state.arrange(&self.channel.write);
         }
+    }
+
+    #[cfg(test)]
+    pub fn shown(&self) -> Option<Tile> {
+        self.channel.state.lock().unwrap().windows.get(&self.id).and_then(|w| w.shown.clone())
     }
 
     pub fn watch(&self, tiles: Vec<Tile>, shown: Option<Tile>, presence: Option<u64>) {

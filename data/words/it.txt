@@ -12809,7 +12809,7 @@ One differs from the next by
 Differenza tra valori consecutivi
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Un file potrebbe essere ancora nella cartella di {}: Agent ▸ Rimuovi file incollati… lo rimuove.
+Un file potrebbe essere ancora nella cartella di {}: Agente ▸ Rimuovi file incollati… lo rimuove.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Se app, titolo e testo coincidono, la nuova notifica sostituisce quella ancora visibile o da leggere.
@@ -20399,7 +20399,7 @@ Upload failed. {}
 Caricamento non riuscito. {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Caricamento fermato, ma {} già nella cartella di {} non si sono potuti rimuovere: Agent ▸ Rimuovi file incollati… li rimuove.
+Caricamento fermato, ma {} già nella cartella di {} non si sono potuti rimuovere: Agente ▸ Rimuovi file incollati… li rimuove.
 
 Upload stopped.
 Caricamento interrotto.
@@ -36516,3 +36516,6 @@ Si chiuderà appena il messaggio sarà partito.
 
 {} · Recorder
 {} · Registratore schermo
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} potrebbero essere ancora nella cartella di {}: Agente ▸ Rimuovi file incollati… li rimuove.

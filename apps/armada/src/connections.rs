@@ -54,7 +54,9 @@ struct Live {
     present: Option<u64>,
     ready: Option<olo_armada_proto::quick::Notice>,
     ports: Option<Box<ServerPush>>,
-    dirty: bool,
+    dirty_trees: bool,
+    dirty_jobs: bool,
+    dirty_slots: bool,
     unread: bool,
     projects: HashMap<String, FullSnapshot>,
     loading: HashMap<String, HashMap<Part, Box<ServerPush>>>,
@@ -389,7 +391,7 @@ impl Live {
             ServerPush::AgentRemoved { tree_id, agent_id, .. } if ours(&tree_id) => snap.agents.retain(|a| a.agent_id != agent_id),
             ServerPush::TreesUpdated(trees) => {
                 snap.trees = trees;
-                self.dirty = true;
+                self.dirty_trees = true;
             }
             ServerPush::BoardUpdated { tree_id, entries } if ours(&tree_id) => snap.board = entries,
             ServerPush::PinsUpdated { tree_id, pins } if ours(&tree_id) => snap.pins = pins,
@@ -421,9 +423,29 @@ impl Live {
                     status.scrollback_lines = Some(lines);
                 }
             }
-            ServerPush::SlotsChanged | ServerPush::RemindersChanged { .. } => self.dirty = true,
+            ServerPush::SlotsChanged => self.dirty_slots = true,
+            ServerPush::RemindersChanged { .. } => {}
             ServerPush::ActivityRead { read, of } if read >= of => self.unread = true,
-            ServerPush::Notification(_) | ServerPush::Event(_) | ServerPush::PinNews { .. } | ServerPush::DeliveriesUpdated { .. } => {
+            ServerPush::Event(ev) => {
+                use olo_armada_proto::EventKind;
+                match ev.kind {
+                    EventKind::SlotAcquired | EventKind::SlotReleased | EventKind::SlotSet => {
+                        self.dirty_slots = true;
+                    }
+                    EventKind::JobStarted | EventKind::JobFinished => {
+                        self.dirty_slots = true;
+                        if ours(&ev.tree_id) {
+                            self.dirty_jobs = true;
+                        }
+                    }
+                    EventKind::JobAsking | EventKind::JobArchived if ours(&ev.tree_id) => {
+                        self.dirty_jobs = true;
+                    }
+                    _ => {}
+                }
+                self.unread = true;
+            }
+            ServerPush::Notification(_) | ServerPush::PinNews { .. } | ServerPush::DeliveriesUpdated { .. } => {
                 self.unread = true;
             }
             _ => {}
@@ -482,6 +504,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
         let ResponseData::Hello { status, profile, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
         (status, Some(profile))
     };
+    conn.set_daemon_wire(status.wire);
     let line = if let Some(line) = local {
         line
     } else {
@@ -491,7 +514,9 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     };
     // Listen first so changes during the listing arrive on top of it.
     let hearing = conn.hear_until(status.presence_channel, replaces, transport::remaining(deadline)?, sign_in)?;
-    // The profile and pending questions need no answers from the lists.
+    // Read authoritative post-subscribe `DaemonStatus` inside the same pipelined batch
+    // (zero extra RTT) so host piece/update or elevation changes between `Hello` and
+    // subscription are never missed.
     let mut requests = Vec::from(host_requests());
     if status.vault_pending {
         requests.push(Request::VaultPending);
@@ -528,6 +553,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     let mut snapshot = snapshot_from_host(&conn, requested, None, deadline, Some(sign_in), replies)?;
     snapshot.screens_inventory_revision = Some(revision);
     snapshot.screens_helper_revision = snapshot.screen_completeness.verified_account().then_some(revision);
+    let status = snapshot.status.clone().unwrap_or(status);
     let daemon_behind = crate::host_setup::daemon_is_behind(&status);
     Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, snapshot, pending, hearing, navigation_line: Some(line) }))
 }
@@ -569,7 +595,7 @@ impl ArmadaApp {
             return;
         }
         let front = self.connected_host_id.as_deref() == Some(id);
-        let shown = if front { self.agent_in_front().and_then(|_| terminal(self.current_agent_ref()?)) } else { None };
+        let shown = if front && self.window_visible { self.agent_in_front().and_then(|_| terminal(self.current_agent_ref()?)) } else { None };
         let host = self.connections.hosts.get_mut(id).unwrap();
         let State::Live(live) = &mut host.state else { return };
         let (agents, trees, active) = if front {
@@ -720,21 +746,17 @@ impl ArmadaApp {
                 }
                 let out = payload.hearing.take_out();
                 let helm = helm::Watch::start(id.clone(), generation, payload.conn.clone(), payload.status.helm, cx.messenger());
-                let mut screens = {
-                    #[cfg(test)]
-                    let enabled = !payload.host.is_local() || transport::test_roads::answers_shell(&payload.host);
-                    #[cfg(not(test))]
-                    let enabled = true;
-                    if enabled { screens_tab::Feed::start(&payload.conn, cx) } else { Default::default() }
-                };
+                // Defer Agent Screens `Feed::start` and Token Manager `probe_host`
+                // until a host actually enters the foreground so background hosts
+                // and Helm-only sessions do not open extra SSH channels at startup.
+                let mut screens = screens_tab::Feed::default();
                 let mut carried = std::mem::take(&mut slot.carried_account);
                 if let Some(previous) = self.screens_pane.carried_account(&id) {
                     carried.merge(previous);
                 }
                 screens.restore_account(carried);
                 screens.account_inventory(&payload.snapshot.screens, &payload.snapshot.screen_completeness, payload.snapshot.screens_inventory_revision.unwrap_or(0));
-                let mut pool = PoolPane::default();
-                pool.probe_host(&payload.host, &payload.conn, crate::providers::Asked::WithListing, cx);
+                let pool = PoolPane::default();
                 let mut live = Box::new(Live {
                     loading: HashMap::new(),
                     terminals: HashMap::new(),
@@ -756,7 +778,9 @@ impl ArmadaApp {
                     present: None,
                     ready: None,
                     ports: None,
-                    dirty: false,
+                    dirty_trees: false,
+                    dirty_jobs: false,
+                    dirty_slots: false,
                     unread: false,
                     projects: HashMap::new(),
                     recolouring: HashMap::new(),
@@ -977,7 +1001,10 @@ impl ArmadaApp {
         };
         let heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
-        let refresh = std::mem::take(&mut live.dirty) | std::mem::take(&mut live.unread);
+        let dirty_trees = std::mem::take(&mut live.dirty_trees);
+        let dirty_jobs = std::mem::take(&mut live.dirty_jobs);
+        let dirty_slots = std::mem::take(&mut live.dirty_slots);
+        let dirty_unread = std::mem::take(&mut live.unread);
         self.presence_out = live.out.clone();
         let snapshot = std::mem::take(&mut live.payload.snapshot);
         let mut payload = live.payload.clone();
@@ -988,9 +1015,36 @@ impl ArmadaApp {
         payload.conn = Arc::new((*payload.conn).clone());
         self.screens_pane.resume(id.to_owned(), std::mem::take(&mut live.screens), cx);
         self.pool_pane = std::mem::take(&mut live.pool);
+        #[cfg(test)]
+        let host_for_start = payload.host.clone();
         self.show_connected(payload, heard, cx);
-        if refresh {
-            self.refresh_live(cx);
+        if self.screens_pane.feed_is_not_asked() {
+            #[cfg(test)]
+            let enabled = !host_for_start.is_local() || transport::test_roads::answers_shell(&host_for_start);
+            #[cfg(not(test))]
+            let enabled = true;
+            if enabled {
+                self.screens_begin(cx);
+            }
+        }
+        if self.pool_pane.stands.is_none() && self.pool_pane.probe.is_none() {
+            self.probe_pool(crate::providers::Asked::WithListing, cx);
+        }
+        self.sync_screens_visibility(cx);
+        if dirty_trees {
+            self.ask_status(cx);
+        }
+        if dirty_jobs {
+            self.board_pane.fleet.jobs_dirty = true;
+        }
+        if dirty_slots {
+            self.board_pane.fleet.slots_dirty = true;
+        }
+        self.flush_jobs_dirty(cx);
+        if dirty_unread
+            && let Some(tree) = self.active_tree.clone()
+        {
+            self.activity_poke(&tree, cx);
         }
     }
 
@@ -1011,7 +1065,12 @@ impl ArmadaApp {
                 // A lost foreground visit can outlast a new connection to the same host.
                 if self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls())) {
                     host.project = self.active_tree.clone();
-                    live.screens = self.screens_pane.park();
+                    // Carry deferred or in-flight jobs/slots refreshes onto the parked host so
+                    // returning via `SelectHost` flushes them once Board > Jobs/Fleet is open.
+                    let pending_reload = self.board_pane.fleet.has_pending_reload();
+                    live.dirty_jobs |= self.board_pane.fleet.jobs_dirty || pending_reload;
+                    live.dirty_slots |= self.board_pane.fleet.slots_dirty || pending_reload;
+                    live.screens = self.screens_pane.park(cx);
                     live.pool.stands = self.pool_pane.stands.take();
                     live.pool.probe = self.pool_pane.probe.take();
                     if let Some(status) = &self.status {
@@ -1080,6 +1139,7 @@ impl ArmadaApp {
         self.reconnect_try = 0;
         self.connecting = false;
         self.actions_out = 0;
+        self.board_pane.fleet.new_connection();
         self.waiting_said = false;
         if let Some(timer) = self.waiting_timer.take() {
             cx.cancel(timer);
@@ -1189,6 +1249,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn close_hosts(&mut self, cx: &mut Cx<Self>) {
+        self.screens_pane.stop_all(cx);
         self.detach_agent_pty();
         self.jobs_pane.let_go();
         self.presence_out = None;
@@ -1278,9 +1339,11 @@ impl ArmadaApp {
             self.people.gone();
             self.people_changed();
             self.typing_through_conn();
+            self.screens_host_disconnected(cx);
         }
         self.quick_visit();
         self.actions_out = 0;
+        self.board_pane.fleet.new_connection();
         self.waiting_said = false;
         self.connecting = self.connected_host_id.is_some() && tries < 4;
         self.reconnect_try = tries;
@@ -1625,5 +1688,133 @@ mod tests {
             assert!(unchanged && unproven_kept && proven_reconciled, "parked unproven stamp unchanged={unchanged}, helper kept={unproven_kept}, modern account reconciled={proven_reconciled}");
         });
         window.close();
+    }
+}
+
+#[cfg(test)]
+impl Connections {
+    pub(super) fn set_test_book(&mut self, host_id: &str, live: bool, projects: Vec<Arc<olo_armada_proto::helm::Project>>) {
+        let slot = self.hosts.get_mut(host_id).unwrap();
+        slot.book.live = live;
+        slot.book.projects = projects;
+    }
+}
+
+#[cfg(test)]
+mod fix2_tests {
+    use super::*;
+
+    #[test]
+    fn dial_lands_post_subscribe_daemon_status_after_hello() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = crate::test_dir::TestDir::new("dial-post-sub-status");
+        let sock = dir.join("host.sock");
+        let status_calls = Arc::new(AtomicUsize::new(0));
+        let sc = status_calls.clone();
+        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+            let mut st_hello = crate::projects::test_host::status(true);
+            st_hello.system_elevation = true;
+            let mut st_after = crate::projects::test_host::status(true);
+            st_after.system_elevation = false;
+            let trees = vec![crate::projects::test_host::project("site", "Site", 0)];
+            Ok(match req {
+                Request::Hello { .. } => ResponseData::Hello { status: st_hello, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: Vec::new() },
+                Request::DaemonStatus => {
+                    sc.fetch_add(1, Ordering::SeqCst);
+                    ResponseData::DaemonStatus(st_after)
+                }
+                Request::TreeList => ResponseData::Trees(trees),
+                Request::AgentList { .. } => ResponseData::Agents(Vec::new()),
+                Request::BoardGet { .. } => ResponseData::Board(Vec::new()),
+                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                Request::SlotList => ResponseData::Slots(Vec::new()),
+                Request::LockList => ResponseData::Locks(Vec::new()),
+                Request::VaultList { .. } => ResponseData::VaultSnapshot(VaultSnapshot { tree_id: "site".into(), ..Default::default() }),
+                Request::PinList { .. } => ResponseData::Pins(Vec::new()),
+                Request::PoolStatus => ResponseData::PoolStatus(Default::default()),
+                Request::ProviderList => ResponseData::Providers(Vec::new()),
+                Request::AgyAuthStatus => ResponseData::AgyAuthStatus(Default::default()),
+                Request::ScreenList => ResponseData::Screens(Vec::new()),
+                Request::PresenceList => ResponseData::Presence(Vec::new()),
+                _ => ResponseData::Ok,
+            })
+        });
+        let entry: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
+        let user = LocalUserConfig { handle: "dana".into(), ..Default::default() };
+        let sign_in = transport::SignIn::default();
+        let payload = dial(entry, user, &sign_in, Some("site".into()), None, false).expect("dial succeeds");
+        assert!(status_calls.load(Ordering::SeqCst) >= 1, "dial must read post-subscribe DaemonStatus");
+        assert!(!payload.status.system_elevation, "dial must use authoritative post-subscribe DaemonStatus");
+    }
+
+    #[test]
+    fn hidden_window_keeps_foreground_preview_hidden_across_trees_and_present() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("hidden-preview-shown");
+        let sock = dir.join("host.sock");
+        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+            let mut st = crate::projects::test_host::status(true);
+            st.helm_preview = olo_armada_proto::helm_preview::VERSION;
+            let trees = vec![crate::projects::test_host::project("site", "Site", 1)];
+            let ag: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-a", "handle": "lead", "tree_id": "site", "cli": CliKind::Claude,
+                "cwd": "/tmp/site", "state": AgentState::Working, "has_pty": true, "pty_id": "p1", "updated_at": 100
+            })).unwrap();
+            Ok(match req {
+                Request::Hello { .. } => ResponseData::Hello { status: st, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: Vec::new() },
+                Request::DaemonStatus => ResponseData::DaemonStatus(st),
+                Request::TreeList => ResponseData::Trees(trees),
+                Request::AgentList { .. } => ResponseData::Agents(vec![ag]),
+                Request::BoardGet { .. } => ResponseData::Board(Vec::new()),
+                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                Request::SlotList => ResponseData::Slots(Vec::new()),
+                Request::LockList => ResponseData::Locks(Vec::new()),
+                Request::VaultList { .. } => ResponseData::VaultSnapshot(VaultSnapshot { tree_id: "site".into(), ..Default::default() }),
+                Request::PinList { .. } => ResponseData::Pins(Vec::new()),
+                Request::PoolStatus => ResponseData::PoolStatus(Default::default()),
+                Request::ProviderList => ResponseData::Providers(Vec::new()),
+                Request::AgyAuthStatus => ResponseData::AgyAuthStatus(Default::default()),
+                Request::ScreenList => ResponseData::Screens(Vec::new()),
+                Request::PresenceList => ResponseData::Presence(Vec::new()),
+                _ => ResponseData::Ok,
+            })
+        });
+        let entry: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
+        let config = ClientConfig { active_host_id: Some("A".into()), hosts: vec![entry], user: LocalUserConfig { handle: "dana".into(), ..Default::default() }, ..Default::default() };
+        let window = open_window(WindowOptions::new("Hidden Preview", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        // Wait until host A is connected and live with `lead`.
+        let deadline = Instant::now() + crate::projects::test_host::WAIT;
+        loop {
+            let ready = crate::projects::test_host::ask(&window, |app, _| {
+                app.connected_host_id.as_deref() == Some("A") && app.agents.iter().any(|a| a.handle == "lead")
+            });
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < deadline, "host A did not connect");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (shown_hidden, shown_visible) = crate::projects::test_host::ask(&window, |app, cx| {
+            app.connections.set_test_book("A", true, Vec::new());
+            app.selected_agent = Some("lead".into());
+            app.tab = MainTab::Agent;
+            app.sync_previews("A", cx);
+            app.window_shown(false, cx);
+            // Simulate TreesUpdated / Present triggering sync_previews while window is hidden.
+            app.sync_previews("A", cx);
+            let while_hidden = app.connections.hosts.get("A").and_then(|h| match &h.state {
+                State::Live(live) => live.pictures.as_ref().and_then(|p| p.shown()),
+                _ => None,
+            });
+            app.window_shown(true, cx);
+            let after_shown = app.connections.hosts.get("A").and_then(|h| match &h.state {
+                State::Live(live) => live.pictures.as_ref().and_then(|p| p.shown()),
+                _ => None,
+            });
+            (while_hidden, after_shown)
+        });
+        window.close();
+        assert!(shown_hidden.is_none(), "sync_previews must keep shown=None while window is hidden");
+        assert!(shown_visible.is_some(), "window_shown(true) must restore shown preview");
     }
 }

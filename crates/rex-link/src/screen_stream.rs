@@ -46,8 +46,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use olo_rex_link::screen_wire::{ClientMsg, MAX_CLIENT_PAYLOAD, MAX_DIM, MAX_FRAME_PIXELS, ServerMsg, StreamStatus, decode_client_msg, encode_server_msg, validate_client_header};
-use olo_screen_codec::{Frame, TileEncoding, tiles::encode_delta};
+use olo_rex_link::screen_wire::{
+    ClientMsg, MAX_CLIENT_PAYLOAD, MAX_DIM, MAX_FRAME_PIXELS, MAX_SERVER_PAYLOAD, MSG_FRAME, ServerMsg, StreamStatus, decode_client_msg, encode_server_msg, validate_client_header,
+};
+use olo_screen_codec::{DeltaEncoder, Frame, TileEncoding, tiles::encode_delta};
 use serde_json::{Value, json};
 
 use crate::screens::{
@@ -442,6 +444,13 @@ impl Shared {
         frame.extend_from_slice(&payload);
         let _guard = self.stdout_lock.lock().unwrap_or_else(|e| e.into_inner());
         write_all_cancellable(1, &frame, &[CancelFd::Readable(self.stop_rd.raw())])
+    }
+
+    /// Write a pre-framed binary message directly to non-blocking stdout,
+    /// aborting immediately on `trigger_stop()`.
+    fn send_raw_wire_res(&self, frame: &[u8]) -> io::Result<()> {
+        let _guard = self.stdout_lock.lock().unwrap_or_else(|e| e.into_inner());
+        write_all_cancellable(1, frame, &[CancelFd::Readable(self.stop_rd.raw())])
     }
 
     fn send_server(&self, msg: &ServerMsg) -> bool {
@@ -1502,9 +1511,10 @@ enum RgbaReadError {
 }
 
 /// Validate the 8-byte `(width, height)` header and exact file length BEFORE
-/// allocating or reading RGBA pixels (rejecting sparse, truncated, FIFO, or
-/// over-limit files cleanly).
-fn read_rgba_frame_bounded(path: &Path) -> Result<Frame, RgbaReadError> {
+/// reading RGBA pixels into `dst` (reusing `dst.rgba`'s allocation across
+/// same-sized captures and rejecting sparse, truncated, FIFO, or over-limit
+/// files cleanly).
+fn read_rgba_frame_into(path: &Path, dst: &mut Frame) -> Result<(), RgbaReadError> {
     let (mut file, meta) = open_regular_nonblock(path).map_err(|_| RgbaReadError::IoOrCorrupt)?;
     let mut head = [0u8; 8];
     file.read_exact(&mut head).map_err(|_| RgbaReadError::IoOrCorrupt)?;
@@ -1526,9 +1536,13 @@ fn read_rgba_frame_bounded(path: &Path) -> Result<Frame, RgbaReadError> {
     if meta.len() != expected_len {
         return Err(RgbaReadError::IoOrCorrupt);
     }
-    let mut rgba = vec![0u8; pixel_bytes];
-    file.read_exact(&mut rgba).map_err(|_| RgbaReadError::IoOrCorrupt)?;
-    Ok(Frame { width: w as usize, height: h as usize, rgba })
+    if dst.rgba.len() != pixel_bytes {
+        dst.rgba.resize(pixel_bytes, 0);
+    }
+    file.read_exact(&mut dst.rgba).map_err(|_| RgbaReadError::IoOrCorrupt)?;
+    dst.width = w as usize;
+    dst.height = h as usize;
+    Ok(())
 }
 
 pub fn run(args: &[String]) -> ! {
@@ -1639,7 +1653,21 @@ fn stream_loop(name: &str) -> i32 {
 
     let mut last_capture_at: Option<Instant> = None;
     let mut last_sent_done_at: Option<Instant> = None;
-    let mut prev_frame: Option<Frame> = None;
+    let mut cur_frame = Frame { width: 0, height: 0, rgba: Vec::new() };
+    let mut prev_frame = Frame { width: 0, height: 0, rgba: Vec::new() };
+    let mut has_prev = false;
+    let mut encoder = match DeltaEncoder::new(1) {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = shared.send_server(&ServerMsg::ScreenGone { reason: format!("encoder init failed: {e}") });
+            shared.trigger_stop();
+            let _ = stdin_handle.join();
+            shared.close_input();
+            let _ = input_handle.join();
+            return 1;
+        }
+    };
+    let mut wire_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
     let mut current_gen: u64 = 1;
     let mut read_failures: u32 = 0;
     let mut shot_app_errors: u32 = 0;
@@ -1733,6 +1761,7 @@ fn stream_loop(name: &str) -> i32 {
                     let rem = dl.saturating_duration_since(Instant::now()).max(Duration::from_millis(200));
                     shot_conn = IpcConn::connect_verified_cancellable(&new_screen.olo_socket, initial.pid, name, rem, Some(shared.stop_rd.raw())).ok();
                     current_gen += 1;
+                    has_prev = false;
                     read_failures = 0;
                     shot_app_errors = 0;
                     {
@@ -1843,15 +1872,14 @@ fn stream_loop(name: &str) -> i32 {
             }
         }
 
-        // 2. Read the RGBA file back with upfront header & size validation.
+        // 2. Read the RGBA file back with upfront header & size validation into `cur_frame`.
         let t_read = Instant::now();
-        let read_res = read_rgba_frame_bounded(&capture_path);
+        let read_res = read_rgba_frame_into(&capture_path, &mut cur_frame);
         let read_us = t_read.elapsed().as_micros() as u64;
         last_capture_at = Some(Instant::now());
-        let frame = match read_res {
-            Ok(f) => {
+        match read_res {
+            Ok(()) => {
                 read_failures = 0;
-                f
             }
             Err(RgbaReadError::TooLarge(w, h)) => {
                 let _ = shared.send_server(&ServerMsg::Warning { message: format!("Screen picture {w}×{h} exceeds stream size limits.") });
@@ -1879,18 +1907,21 @@ fn stream_loop(name: &str) -> i32 {
             }
         };
 
-        // 3. Diff + compress via the single shared `olo-screen-codec` (`PackedStream`, zstd level 1).
-        let before = (!keyframe).then_some(prev_frame.as_ref()).flatten();
+        // 3. Diff + compress via the reusable `DeltaEncoder` (`PackedStream`, zstd level 1)
+        // directly into `wire_buf` prefixed with `[MSG_FRAME][len:4][seq:8]`.
+        let before = (!keyframe && has_prev).then_some(&prev_frame);
         let diff_us = if stats_on {
             let td = Instant::now();
-            let _ = frame.changed(before);
+            let _ = cur_frame.changed(before);
             td.elapsed().as_micros() as u64
         } else {
             0
         };
         let t_enc = Instant::now();
-        let delta = match encode_delta(&frame, before, TileEncoding::PackedStream, 1) {
-            Ok(d) => d,
+        wire_buf.clear();
+        wire_buf.resize(5 + 8, 0);
+        let summary = match encoder.append_wire(&cur_frame, before, TileEncoding::PackedStream, false, &mut wire_buf) {
+            Ok(s) => s,
             Err(e) => {
                 let _ = shared.send_server(&ServerMsg::Warning { message: format!("Couldn't encode the screen's picture: {e}") });
                 let mut s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1899,29 +1930,42 @@ fn stream_loop(name: &str) -> i32 {
             }
         };
         let enc_us = t_enc.elapsed().as_micros() as u64;
-        if delta.rects.is_empty() {
+        if summary.tile_count == 0 {
             // Finding 22: `last_capture_at` was already recorded above so
             // unchanged-pixel repaints obey pacing instead of spinning at 120 Hz.
             continue;
         }
-        let tile_count = delta.rects.len();
-        let raw_bytes: usize = delta.rects.iter().map(|r| r.byte_len()).sum();
-        let force_key = delta.keyframe;
-        let width = delta.width;
-        let height = delta.height;
-        let olot = delta.encode_bytes();
-        let whole_wire_bytes = 5 + 8 + olot.len();
+        let tile_count = summary.tile_count;
+        let raw_bytes = summary.raw_bytes;
+        let force_key = summary.keyframe;
+        let width = summary.width;
+        let height = summary.height;
+        let payload_len = wire_buf.len() - 5;
+        let whole_wire_bytes = wire_buf.len();
 
         let (pt_wire, pt_enc_us) = if stats_on {
             let tp = Instant::now();
-            let pt = encode_delta(&frame, before, TileEncoding::PerTile, 1).ok();
+            let pt = encode_delta(&cur_frame, before, TileEncoding::PerTile, 1).ok();
             let us = tp.elapsed().as_micros() as u64;
             (pt.map_or(0, |d| 5 + 8 + d.encode_bytes().len()), us)
         } else {
             (0, 0)
         };
 
-        // 4. Reserve sequence number and write the binary frame.
+        if payload_len > MAX_SERVER_PAYLOAD as usize {
+            {
+                let mut s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.need_keyframe = true;
+            }
+            let _ = shared.send_server(&ServerMsg::Status(StreamStatus {
+                message: format!("Screen picture exceeds wire limit: frame payload {payload_len} exceeds {MAX_SERVER_PAYLOAD}"),
+                reconnecting: false,
+                error: !is_controlling,
+            }));
+            continue;
+        }
+
+        // 4. Reserve sequence number, stamp header, and write the binary frame.
         let seq = {
             let mut s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             if s.stop {
@@ -1930,24 +1974,13 @@ fn stream_loop(name: &str) -> i32 {
             s.seq_sent += 1;
             s.seq_sent
         };
+        wire_buf[0] = MSG_FRAME;
+        wire_buf[1..5].copy_from_slice(&(payload_len as u32).to_le_bytes());
+        wire_buf[5..13].copy_from_slice(&seq.to_le_bytes());
         let t_write = Instant::now();
-        match shared.send_server_res(&ServerMsg::Frame { seq, delta: olot }) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                // Undo the unsent seq reservation and report the wire-limit error
-                // cleanly instead of terminating with a silent EOF (Finding 17).
-                {
-                    let mut s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-                    s.seq_sent = s.seq_sent.saturating_sub(1);
-                    s.need_keyframe = true;
-                }
-                let _ = shared.send_server(&ServerMsg::Status(StreamStatus { message: format!("Screen picture exceeds wire limit: {e}"), reconnecting: false, error: !is_controlling }));
-                continue;
-            }
-            Err(_) => {
-                shared.trigger_stop();
-                break;
-            }
+        if shared.send_raw_wire_res(&wire_buf).is_err() {
+            shared.trigger_stop();
+            break;
         }
         let write_us = t_write.elapsed().as_micros() as u64;
         last_sent_done_at = Some(Instant::now());
@@ -1986,8 +2019,9 @@ fn stream_loop(name: &str) -> i32 {
             );
         }
 
-        // Save current frame as reference for the next delta.
-        prev_frame = Some(frame);
+        // Swap current frame into `prev_frame` (reusing the old reference buffer next time).
+        std::mem::swap(&mut prev_frame, &mut cur_frame);
+        has_prev = true;
     }
 
     // Orderly teardown: stop threads, let `screen-input` flush queued commands,

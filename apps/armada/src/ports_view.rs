@@ -8,6 +8,7 @@ pub(super) struct Pane {
     ticket: String,
     worker: Option<ports::Worker>,
     rows: Vec<Forward>,
+    project_order: Vec<usize>,
     addresses: HashMap<String, Option<u16>>,
     list: ListModel,
     selected: Option<String>,
@@ -15,7 +16,7 @@ pub(super) struct Pane {
 
 impl Default for Pane {
     fn default() -> Self {
-        Self { ticket: String::new(), worker: None, rows: vec![], addresses: HashMap::new(), list: ListModel::new(false), selected: None }
+        Self { ticket: String::new(), worker: None, rows: vec![], project_order: vec![], addresses: HashMap::new(), list: ListModel::new(false), selected: None }
     }
 }
 
@@ -34,6 +35,9 @@ impl ArmadaApp {
     pub(super) fn ports_changed(&mut self, ticket: String, forwards: Vec<Forward>, cx: &mut Cx<Self>) {
         let Some(conn) = self.conn.clone() else { return };
         self.account_ticket(&conn, &ticket);
+        if self.ports.ticket == ticket && self.ports.rows == forwards {
+            return;
+        }
         if self.ports.ticket != ticket {
             self.ports = Pane { ticket: ticket.clone(), ..Default::default() };
         }
@@ -60,7 +64,9 @@ impl ArmadaApp {
                 worker.update(pane.rows.clone());
             }
         }
-        cx.invalidate();
+        if !self.helm.active && self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Ports {
+            cx.invalidate();
+        }
     }
 
     fn project_ports(&self) -> impl Iterator<Item = &Forward> {
@@ -137,11 +143,17 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
-    pub(super) fn build_ports(&self, cx: &mut Cx<Self>, width: f32, height: f32) -> Element {
+    pub(super) fn build_ports(&mut self, cx: &mut Cx<Self>, width: f32, height: f32) -> Element {
+        self.ports.project_order.clear();
+        for (i, r) in self.ports.rows.iter().enumerate() {
+            if Some(&r.tree_id) == self.active_tree.as_ref() {
+                self.ports.project_order.push(i);
+            }
+        }
         let pane = &self.ports;
-        let rows = self.project_ports().count();
-        let picked = self.project_ports().position(|f| Some(&f.id) == pane.selected.as_ref());
-        let available = self.selected_port().and_then(|f| pane.addresses.get(&f.id)).is_some_and(Option::is_some);
+        let rows = pane.project_order.len();
+        let picked = pane.project_order.iter().position(|&i| Some(&pane.rows[i].id) == pane.selected.as_ref());
+        let available = picked.and_then(|pos| pane.addresses.get(&pane.rows[pane.project_order[pos]].id)).is_some_and(Option::is_some);
         let body_height = height - m::CONTROL_HEIGHT - m::SPACING;
         let body = if rows == 0 {
             let hint = if self.status.as_ref().is_some_and(|s| s.ports != olo_armada_proto::ports::VERSION) {
@@ -160,9 +172,9 @@ impl ArmadaApp {
             }
             let room = width - 4.0 - olo_kit::widgets::SCROLL_BAR;
             let cols = fit_titles(vec![Column::new("Host Port", 92.0).no_sort(), Column::new("Local Address", 158.0).no_sort(), Column::new("Added By", room - 250.0).no_sort()], 2, 60.0);
-            let has_people = self.project_ports().any(|f| f.creator.starts_with('@'));
+            let has_people = pane.project_order.iter().any(|&i| pane.rows[i].creator.starts_with('@'));
             ColumnListView::new(cx, "ports", &pane.list, cols, rows, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
-                let Some(f) = this.project_ports().nth(cell.row) else { return };
+                let Some(f) = this.ports.project_order.get(cell.row).and_then(|&i| this.ports.rows.get(i)) else { return };
                 let value = match cell.column {
                     0 => f.port.to_string(),
                     1 => match this.ports.addresses.get(&f.id) {
@@ -176,6 +188,16 @@ impl ArmadaApp {
                     }
                 };
                 cell.text(g, value);
+            })
+            .row_key(move |this: &Self, row: usize| {
+                let Some(f) = this.ports.project_order.get(row).and_then(|&i| this.ports.rows.get(i)) else {
+                    return style::key(("ports-missing", row));
+                };
+                let person = f.creator.strip_prefix('@').map(|h| {
+                    let s = this.people.named(h, None);
+                    (s.handle, s.name, s.tip)
+                });
+                style::key(("ports-row", has_people, f.port, this.ports.addresses.get(&f.id), &f.creator, person))
             })
             .on_select(cx.msg(Msg::Ports(Action::Select)))
             .into_element()

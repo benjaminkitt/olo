@@ -12923,7 +12923,7 @@ One differs from the next by
 Разница между соседними:
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Один файл, возможно, остался в папке {}: Agent ▸ Удалить вставленные файлы… удалит его.
+Один файл, возможно, остался в папке {}: Агент ▸ Удалить вставленные файлы… удалит его.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Если уведомление видно или не прочитано, такое же (приложение, заголовок и текст) заменит его.
@@ -20573,7 +20573,7 @@ Upload failed. {}
 Не удалось загрузить. {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Отправка остановлена, но {} уже в папке {} удалить не удалось: Agent ▸ Удалить вставленные файлы… удалит их.
+Отправка остановлена, но {} уже в папке {} удалить не удалось: Агент ▸ Удалить вставленные файлы… удалит их.
 
 Upload stopped.
 Загрузка остановлена.
@@ -37200,3 +37200,6 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · Запись экрана
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{}, возможно, остались в папке {}: Агент ▸ Удалить вставленные файлы… удалит их.

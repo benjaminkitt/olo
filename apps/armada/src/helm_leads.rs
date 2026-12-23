@@ -214,10 +214,12 @@ impl ArmadaApp {
             if !project.requests.is_empty() {
                 let count = project.requests.len().to_string();
                 let wide = style::count_width(&count);
+                let count_key = style::key(("helm-lead-count", &count));
                 status = status.child(
                     canvas(move |g, r| {
                         style::count(g, r.left(), r.center().y, &count, style::c(WARNING_AMBER), style::ink_on(WARNING_AMBER), (r.top(), r.bottom()));
                     })
+                    .paint_key(count_key)
                     .w(px(wide))
                     .h(px(18.)),
                 );

@@ -12809,7 +12809,7 @@ One differs from the next by
 Diferença entre valores sucessivos
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Um arquivo pode ainda estar na pasta de {}: Agent ▸ Remover arquivos colados… o remove.
+Um arquivo pode ainda estar na pasta de {}: Agente ▸ Remover arquivos colados… o remove.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Se o app repetir título e texto, a nova substitui a anterior visível ou não lida.
@@ -20399,7 +20399,7 @@ Upload failed. {}
 Não foi possível enviar. {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Envio parado, mas {} já na pasta de {} não puderam ser removidos: Agent ▸ Remover arquivos colados… os remove.
+Envio parado, mas {} já na pasta de {} não puderam ser removidos: Agente ▸ Remover arquivos colados… os remove.
 
 Upload stopped.
 Envio interrompido.
@@ -36516,3 +36516,6 @@ Fecha assim que a mensagem sair.
 
 {} · Recorder
 {} · Gravador de tela
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} podem ainda estar na pasta de {}: Agente ▸ Remover arquivos colados… os remove.

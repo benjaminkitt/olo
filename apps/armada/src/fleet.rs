@@ -45,7 +45,7 @@ use super::*;
 use crate::board::BoardMsg;
 
 /// Something on the chart that can be gone to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Spot {
     Agent(String),
     Screen(String),
@@ -329,6 +329,23 @@ pub struct Fleet {
     /// meanwhile, to be asked once more as that answer comes ([`ArmadaApp::reload_jobs`]).
     jobs_asking: bool,
     jobs_again: bool,
+    /// Project generation when `reload_jobs` started (`None` when not in flight).
+    pub(crate) jobs_asking_gen: Option<u64>,
+    /// Monotonic issue sequence from `Pushed::ask` for the in-flight `reload_jobs` batch.
+    pub(crate) jobs_asking_seq: Option<u64>,
+    /// Bounds automatic recovery after a transient `reload_jobs` failure on a visible Jobs/Fleet page.
+    pub(crate) jobs_retry_used: bool,
+    /// Deferred per-project jobs reload set when job events arrive off Jobs/Fleet or in Helm.
+    pub(crate) jobs_dirty: bool,
+    /// Deferred host-wide slots/locks reload; preserved across same-host project switches.
+    pub(crate) slots_dirty: bool,
+    /// Action follow-ups on their first attempt in the currently in-flight `reload_jobs` batch.
+    jobs_action_waits_in_flight: usize,
+    /// Failed action follow-ups carried into their single automatic/coalesced recovery batch.
+    jobs_action_waits_retried: usize,
+    /// Action follow-ups queued while a `reload_jobs` batch was already in flight,
+    /// to be covered by the follow-up `jobs_again` batch.
+    jobs_action_waits_queued: usize,
 }
 
 impl Fleet {
@@ -338,11 +355,33 @@ impl Fleet {
         self.signals.clear();
         self.flows.clear();
         self.hover = None;
+        self.jobs_dirty = false;
+        self.jobs_retry_used = false;
+    }
+
+    pub fn clear_action_waits(&mut self) {
+        self.jobs_action_waits_in_flight = 0;
+        self.jobs_action_waits_retried = 0;
+        self.jobs_action_waits_queued = 0;
+    }
+
+    pub(crate) fn has_pending_reload(&self) -> bool {
+        self.jobs_asking || self.jobs_again
+    }
+
+    pub(crate) fn is_reloading_project(&self, project_gen: u64) -> bool {
+        self.jobs_asking && self.jobs_asking_gen == Some(project_gen)
     }
 
     pub fn new_connection(&mut self) {
         self.jobs_asking = false;
         self.jobs_again = false;
+        self.jobs_asking_gen = None;
+        self.jobs_asking_seq = None;
+        self.jobs_retry_used = false;
+        self.jobs_dirty = false;
+        self.slots_dirty = false;
+        self.clear_action_waits();
     }
 }
 
@@ -669,8 +708,9 @@ impl ArmadaApp {
                 }
             }
             EventKind::JobStarted | EventKind::JobFinished => {
-                // (The jobs and the slots they hold are not told of as they change: asked for.)
-                self.reload_jobs(cx);
+                // (The jobs and the slots they hold are not told of as they change: asked for
+                // when Jobs or Fleet is visible, or marked dirty until shown.)
+                self.mark_jobs_dirty(cx);
                 let name = ev.payload.get("name").and_then(|n| n.as_str()).unwrap_or(olo_kit::words::tr("a job"));
                 let by = ev.handle.as_deref().map(|h| format!(" ({h})")).unwrap_or_default();
                 if ev.kind == EventKind::JobStarted {
@@ -690,13 +730,17 @@ impl ArmadaApp {
             }
             // (A job asking at its terminal, or writing again: its record changed, its row's
             // "Asking" with it. Activity has the line.)
-            EventKind::SlotAcquired | EventKind::SlotReleased | EventKind::JobAsking | EventKind::JobArchived => {
-                self.reload_jobs(cx);
+            EventKind::SlotAcquired | EventKind::SlotReleased => {
+                self.mark_slots_dirty(cx);
+                return;
+            }
+            EventKind::JobAsking | EventKind::JobArchived => {
+                self.mark_jobs_dirty(cx);
                 return;
             }
             // (A slot's new size, told in every tree: the slots' table shows it, the list says it.)
             EventKind::SlotSet => {
-                self.reload_jobs(cx);
+                self.mark_slots_dirty(cx);
                 (None, ev.summary.clone())
             }
             EventKind::ApprovalNeeded | EventKind::QuestionNeeded | EventKind::Escalation | EventKind::CutOff => (agent(&ev.handle).map(|at| (at.clone(), at, true)), ev.summary.clone()),
@@ -719,34 +763,132 @@ impl ArmadaApp {
         }
     }
 
+    pub(crate) fn viewing_jobs_or_fleet(&self) -> bool {
+        !self.helm.active && self.tab == MainTab::Board && matches!(self.board_pane.view, crate::board::BoardView::Jobs | crate::board::BoardView::Fleet)
+    }
+
+    pub(crate) fn viewing_fleet(&self) -> bool {
+        !self.helm.active && self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Fleet
+    }
+
+    pub(crate) fn can_reload_jobs_now(&self) -> bool {
+        self.viewing_jobs_or_fleet() && self.conn.is_some() && self.active_tree.is_some()
+    }
+
+    pub(crate) fn mark_jobs_dirty(&mut self, cx: &mut Cx<Self>) {
+        if self.can_reload_jobs_now() {
+            self.reload_jobs(cx);
+        } else {
+            self.board_pane.fleet.jobs_dirty = true;
+            self.board_pane.fleet.jobs_retry_used = false;
+        }
+    }
+
+    pub(crate) fn mark_slots_dirty(&mut self, cx: &mut Cx<Self>) {
+        if self.can_reload_jobs_now() {
+            self.reload_jobs(cx);
+        } else {
+            self.board_pane.fleet.slots_dirty = true;
+            self.board_pane.fleet.jobs_retry_used = false;
+        }
+    }
+
+    pub(crate) fn mark_jobs_dirty_for_action(&mut self, cx: &mut Cx<Self>) {
+        if self.can_reload_jobs_now() {
+            self.actions_out += 1;
+            if self.board_pane.fleet.jobs_asking {
+                self.board_pane.fleet.jobs_action_waits_queued += 1;
+            } else {
+                self.board_pane.fleet.jobs_action_waits_in_flight += 1;
+            }
+            self.reload_jobs(cx);
+        } else {
+            self.board_pane.fleet.jobs_dirty = true;
+            self.board_pane.fleet.slots_dirty = true;
+            self.board_pane.fleet.jobs_retry_used = false;
+        }
+    }
+
+    pub(crate) fn flush_jobs_dirty(&mut self, cx: &mut Cx<Self>) {
+        if self.can_reload_jobs_now() && (self.board_pane.fleet.jobs_dirty || self.board_pane.fleet.slots_dirty) {
+            self.reload_jobs(cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fleet_placed_unders(&self) -> Vec<String> {
+        self.board_pane.fleet.placed.borrow().iter().map(|p| p.under.to_string()).collect()
+    }
+
     /// The tree's jobs and the daemon's slots, asked for again: one ask at a time, a burst of
     /// changes (places taken and given back as builds start and end) asked for once more
     /// after the one out, never once each.
     pub(crate) fn reload_jobs(&mut self, cx: &mut Cx<Self>) {
-        let (Some(conn), Some(tree_id)) = (self.conn.clone(), self.active_tree.clone()) else { return };
-        self.pushed.jobs_asked();
+        if self.conn.is_none() || self.active_tree.is_none() {
+            return;
+        }
         let fleet = &mut self.board_pane.fleet;
+        fleet.jobs_dirty = false;
+        fleet.slots_dirty = false;
         if fleet.jobs_asking {
             fleet.jobs_again = true;
             return;
         }
+        fleet.jobs_retry_used = false;
+        self.start_jobs_reload(cx);
+    }
+
+    fn start_jobs_reload(&mut self, cx: &mut Cx<Self>) {
+        let (Some(conn), Some(tree_id)) = (self.conn.clone(), self.active_tree.clone()) else { return };
+        let asked = self.pushed.ask();
+        let fleet = &mut self.board_pane.fleet;
+        fleet.jobs_dirty = false;
+        fleet.slots_dirty = false;
         fleet.jobs_asking = true;
+        fleet.jobs_asking_gen = Some(self.project_generation);
+        fleet.jobs_asking_seq = Some(asked);
         let visit = self.connect_generation;
         cx.work(
             move || {
                 // (The archived too: the list leaves them out unless its search names them. A
                 // daemon older than archiving reads no `listed`, and has none archived.)
-                let jobs = match conn.call(Request::JobList { tree_id: tree_id.clone(), listed: olo_armada_proto::JobsListed::Both }) {
-                    Ok(ResponseData::Jobs(jobs)) => Some(jobs),
-                    _ => None,
-                };
-                let slots = match conn.call(Request::SlotList) {
-                    Ok(ResponseData::Slots(slots)) => Some(slots),
-                    _ => None,
-                };
-                let locks = match conn.call(Request::LockList) {
-                    Ok(ResponseData::Locks(locks)) => Some(locks),
-                    _ => None,
+                let reqs = [
+                    Request::JobList { tree_id: tree_id.clone(), listed: olo_armada_proto::JobsListed::Both },
+                    Request::SlotList,
+                    Request::LockList,
+                ];
+                let (jobs, slots, locks) = if let Some(line) = conn.navigation_line()
+                    && let Ok(replies) = line.batch(reqs, crate::transport::ANSWER_WAIT)
+                    && replies.len() == 3
+                {
+                    let mut it = replies.into_iter().map(|r| r.ok.then_some(r.data).flatten());
+                    let jobs = match it.next().flatten() {
+                        Some(ResponseData::Jobs(j)) => Some(j),
+                        _ => None,
+                    };
+                    let slots = match it.next().flatten() {
+                        Some(ResponseData::Slots(s)) => Some(s),
+                        _ => None,
+                    };
+                    let locks = match it.next().flatten() {
+                        Some(ResponseData::Locks(l)) => Some(l),
+                        _ => None,
+                    };
+                    (jobs, slots, locks)
+                } else {
+                    let jobs = match conn.call(Request::JobList { tree_id: tree_id.clone(), listed: olo_armada_proto::JobsListed::Both }) {
+                        Ok(ResponseData::Jobs(jobs)) => Some(jobs),
+                        _ => None,
+                    };
+                    let slots = match conn.call(Request::SlotList) {
+                        Ok(ResponseData::Slots(slots)) => Some(slots),
+                        _ => None,
+                    };
+                    let locks = match conn.call(Request::LockList) {
+                        Ok(ResponseData::Locks(locks)) => Some(locks),
+                        _ => None,
+                    };
+                    (jobs, slots, locks)
                 };
                 (tree_id, jobs, slots, locks)
             },
@@ -755,11 +897,60 @@ impl ArmadaApp {
     }
 
     /// An ask of [`Self::reload_jobs`] answered: the next made, where one was asked meanwhile.
-    pub(crate) fn jobs_answered(&mut self, cx: &mut Cx<Self>) {
+    pub(crate) fn jobs_answered(&mut self, batch_failed: bool, cx: &mut Cx<Self>) {
         let fleet = &mut self.board_pane.fleet;
-        fleet.jobs_asking = false;
-        if std::mem::take(&mut fleet.jobs_again) {
-            self.reload_jobs(cx);
+        let was_asking = std::mem::replace(&mut fleet.jobs_asking, false);
+        fleet.jobs_asking_gen = None;
+        fleet.jobs_asking_seq = None;
+        let jobs_again = std::mem::take(&mut fleet.jobs_again);
+        let retried = std::mem::take(&mut fleet.jobs_action_waits_retried);
+        let in_flight = std::mem::take(&mut fleet.jobs_action_waits_in_flight);
+        if retried > 0 {
+            self.finish_actions_out(retried, cx);
+        }
+        if jobs_again {
+            if self.can_reload_jobs_now() {
+                let queued = std::mem::take(&mut self.board_pane.fleet.jobs_action_waits_queued);
+                if was_asking && batch_failed {
+                    // Carry a failed action follow-up across its first coalesced recovery batch
+                    // so `actions_out` stays held until recovery answers, then finishes either way.
+                    self.board_pane.fleet.jobs_action_waits_retried = in_flight;
+                } else if in_flight > 0 {
+                    self.finish_actions_out(in_flight, cx);
+                }
+                self.board_pane.fleet.jobs_action_waits_in_flight = queued;
+                self.board_pane.fleet.jobs_retry_used = false;
+                self.start_jobs_reload(cx);
+                return;
+            }
+            if in_flight > 0 {
+                self.finish_actions_out(in_flight, cx);
+            }
+            self.board_pane.fleet.jobs_dirty = true;
+            self.board_pane.fleet.slots_dirty = true;
+        } else {
+            let fleet = &self.board_pane.fleet;
+            let retry_needed = was_asking && (fleet.jobs_dirty || fleet.slots_dirty) && !fleet.jobs_retry_used;
+            if retry_needed && self.can_reload_jobs_now() {
+                // One bounded automatic retry on a visible Jobs/Fleet page after a transient
+                // batch failure (such as daemon busy once), keeping any failed in-flight action
+                // count held through that first recovery without spinning on persistent errors.
+                if batch_failed {
+                    self.board_pane.fleet.jobs_action_waits_retried = in_flight;
+                } else if in_flight > 0 {
+                    self.finish_actions_out(in_flight, cx);
+                }
+                self.board_pane.fleet.jobs_retry_used = true;
+                self.start_jobs_reload(cx);
+                return;
+            }
+            if in_flight > 0 {
+                self.finish_actions_out(in_flight, cx);
+            }
+        }
+        let leftover = std::mem::take(&mut self.board_pane.fleet.jobs_action_waits_queued);
+        if leftover > 0 {
+            self.finish_actions_out(leftover, cx);
         }
     }
 
@@ -1598,10 +1789,21 @@ impl ArmadaApp {
                 let lift = (f32::from(to.at.x - from.x).hypot(f32::from(to.at.y - from.y)) * 0.28).max(18.0);
                 Some((vec![cubic_of(from, point((from.x + to.at.x) / 2.0, (from.y + to.at.y) / 2.0 - px(lift)), to.at)], fade))
             };
-            for flow in fleet.flows.iter().filter(|f| !f.ring) {
-                if let Some((pieces, fade)) = way(flow) {
+            let flow_ways: Vec<_> = fleet
+                .flows
+                .iter()
+                .map(|flow| {
+                    if flow.ring {
+                        return None;
+                    }
+                    let (pieces, fade) = way(flow)?;
+                    Some((pieces, fade, flow.began.elapsed()))
+                })
+                .collect();
+            for (flow, computed) in fleet.flows.iter().zip(&flow_ways) {
+                if let Some((pieces, fade, _)) = computed {
                     let ends: Vec<&Spot> = [&flow.from, &flow.to].into_iter().filter_map(|e| if let End::Spot(s) = e { Some(s) } else { None }).collect();
-                    dashed_way(g, &pieces, tie.opacity(0.9 * fade), 1.5, &keep(&ends));
+                    dashed_way(g, pieces, tie.opacity(0.9 * *fade), 1.5, &keep(&ends));
                 }
             }
 
@@ -1688,10 +1890,10 @@ impl ArmadaApp {
             }
 
             // What passes just now: a warning's ring, and each passage's lamp on its way.
-            for flow in &fleet.flows {
-                let age = flow.began.elapsed();
+            for (flow, computed) in fleet.flows.iter().zip(&flow_ways) {
                 if flow.ring {
                     // (A warning's: amber, as the mark under the ship is.)
+                    let age = flow.began.elapsed();
                     let t = (age.as_secs_f32() / PASSAGE.as_secs_f32()).fract();
                     let fade = if age > PASSAGE { 1.0 - ((age - PASSAGE).as_secs_f32() / TRACE.as_secs_f32()).clamp(0.0, 1.0) } else { 1.0 };
                     if let Some(item) = find(&flow.to) {
@@ -1699,11 +1901,11 @@ impl ArmadaApp {
                     }
                     continue;
                 }
-                let Some((pieces, _)) = way(flow) else { continue };
-                if age <= PASSAGE {
+                let Some((pieces, _, age)) = computed else { continue };
+                if *age <= PASSAGE {
                     // (Eased: away slowly, arriving slowly.)
                     let t = age.as_secs_f32() / PASSAGE.as_secs_f32();
-                    let at = along_way(&flattened(&pieces), t * t * (3.0 - 2.0 * t));
+                    let at = along_way(&flattened(pieces), t * t * (3.0 - 2.0 * t));
                     let lamp = style::snap(g, Bounds { origin: point(at.x - px(5.0), at.y - px(5.0)), size: size(px(10.0), px(10.0)) });
                     g.paint_quad(fill(lamp, style::c(olo_theme::WHITE)).corner_radii(px(5.0)).border_widths(px(1.5)).border_color(tie));
                 }
@@ -1768,6 +1970,66 @@ impl ArmadaApp {
         *fleet.placed.borrow_mut() = placed;
     }
 
+    fn fleet_paint_key(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        olo_kit::words::current().code.hash(&mut h);
+        self.active_tree.hash(&mut h);
+        let project_root = self.shown_project().map(|t| t.root_cwd.as_str());
+        self.shown_project().map(|t| (t.name.as_str(), t.root_cwd.as_str())).hash(&mut h);
+        self.selected_agent.hash(&mut h);
+        self.board_pane.fleet.hover.hash(&mut h);
+        self.pool.running.hash(&mut h);
+        self.pool.accounts.len().hash(&mut h);
+        self.vault.items.len().hash(&mut h);
+        let running = self.jobs.iter().filter(|j| j.status == JobStatus::Running).count();
+        let waiting = self.jobs.iter().filter(|j| j.status == JobStatus::Queued).count();
+        (running, waiting).hash(&mut h);
+        self.agents.len().hash(&mut h);
+        for a in &self.agents {
+            a.handle.hash(&mut h);
+            a.parent_handle.hash(&mut h);
+            a.role.hash(&mut h);
+            a.cwd.hash(&mut h);
+            a.cli.as_str().hash(&mut h);
+            a.model.hash(&mut h);
+            a.effort.hash(&mut h);
+            a.status_note.hash(&mut h);
+            a.needs_someone().hash(&mut h);
+            a.state.is_live().hash(&mut h);
+            matches!(a.state, AgentState::Working | AgentState::Starting).hash(&mut h);
+            std::mem::discriminant(&a.state).hash(&mut h);
+            if let olo_armada_proto::WaitState::WaitingForLane(lane) = &a.wait_state {
+                (1u8, lane.as_str()).hash(&mut h);
+            } else {
+                (0u8, std::mem::discriminant(&a.wait_state)).hash(&mut h);
+            }
+            a.waiting_on.hash(&mut h);
+            a.auto_answer.as_ref().map(|aa| (aa.approval_id.as_str(), aa.request, aa.words.as_str(), aa.yes)).hash(&mut h);
+            a.start_waits.as_ref().map(|sw| (sw.at_ms, sw.why.as_str())).hash(&mut h);
+            a.lineage.read_only_fork.hash(&mut h);
+            ((a.usage.context_pct > 0.0).then(|| a.usage.context_pct.round() as u32)).hash(&mut h);
+            agent_subline_in(a, project_root).hash(&mut h);
+            agent_state_mark(a).hash(&mut h);
+            a.account_hold.is_some().hash(&mut h);
+            a.refused.as_ref().map(crate::refused_line).hash(&mut h);
+            a.cut_off.hash(&mut h);
+            a.has_pty.hash(&mut h);
+        }
+        self.board.len().hash(&mut h);
+        for e in &self.board {
+            (e.section, &e.owner, &e.text).hash(&mut h);
+        }
+        self.screens.len().hash(&mut h);
+        for s in &self.screens {
+            (&s.screen_id, &s.name, &s.assigned_agent, &s.tree_id, s.running).hash(&mut h);
+        }
+        for other in self.people.others() {
+            (other.someone.handle.as_ref(), other.someone.name.as_ref(), other.where_said.as_str()).hash(&mut h);
+        }
+        h.finish()
+    }
+
     pub(crate) fn build_fleet_view(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
         if self.agents.is_empty() {
             return armada_empty_well(
@@ -1778,6 +2040,8 @@ impl ArmadaApp {
             );
         }
         let over = self.board_pane.fleet.hover.is_some();
+        let fleet_key = self.fleet_paint_key();
+        let animated = !self.board_pane.fleet.flows.is_empty();
         // Over the chart, a drawing of its own for each mark that turns (an agent at work,
         // starting or draining; the crane while a job runs), where the chart last put it: a
         // turn draws that ring again, alone. (Drawn after the chart in every flush that draws
@@ -1785,13 +2049,20 @@ impl ArmadaApp {
         // nothing, and asks nothing.
         let turning: Vec<Spot> =
             self.agents.iter().filter(|a| agent_state_mark(a) == StatusMark::Busy).map(|a| Spot::Agent(a.handle.clone())).chain(std::iter::once(Spot::Quay)).collect();
+        let mut base_canvas = cx.canvas(|this: &Self, g, b| this.paint_fleet(g, b)).absolute().inset_0();
+        if !animated {
+            base_canvas = base_canvas.paint_key(fleet_key);
+        }
         let mut chart = div()
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(cx.canvas(|this: &Self, g, b| this.paint_fleet(g, b)).absolute().inset_0())
-            .children(turning.into_iter().map(|spot| cx.canvas(move |this: &Self, g, _| this.paint_fleet_turning(g, &spot)).absolute().inset_0()))
+            .child(base_canvas)
+            .children(turning.into_iter().map(|spot| {
+                let turn_key = style::key(("fleet-turn", &spot, fleet_key));
+                cx.canvas(move |this: &Self, g, _| this.paint_fleet_turning(g, &spot)).paint_key(turn_key).absolute().inset_0()
+            }))
             .on_mouse_move(cx.listener(|this: &mut Self, e: &MouseMoveEvent, cx| this.message(Msg::Board(BoardMsg::Fleet(FleetMsg::Over(e.position))), cx)))
             .on_hover(cx.listener(|this: &mut Self, over: &bool, cx| {
                 if !*over {
@@ -1978,5 +2249,63 @@ pub(crate) fn two_lines(text: &str, width: f32, size: f32, font: &olo_kit::Font)
     match at {
         Some(i) => (text[..i].to_owned(), Some(text[i + 1..].to_owned())),
         None => (text.to_owned(), None),
+    }
+}
+
+#[cfg(test)]
+mod paint_key_tests {
+    use super::*;
+    use crate::config::ClientConfig;
+    use crate::projects::test_host::{ask, project};
+    use olo_kit::WindowOptions;
+
+    #[test]
+    fn fleet_paint_key_tracks_all_painted_agent_and_project_fields() {
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Fleet paint key test", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, _| {
+            let agent: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-1",
+                "handle": "lead",
+                "tree_id": "site",
+                "role": "lead",
+                "cli": CliKind::Claude,
+                "cwd": "/home/dana/src/site",
+                "state": AgentState::Idle,
+                "updated_at": 100
+            }))
+            .unwrap();
+            app.active_tree = Some("site".into());
+            app.trees = vec![project("site", "Site", 1)];
+            app.agents = vec![agent];
+
+            let k0 = app.fleet_paint_key();
+
+            app.agents[0].waiting_on = vec!["builder-1".into()];
+            let k_wait = app.fleet_paint_key();
+            assert_ne!(k0, k_wait, "waiting_on change must change fleet_paint_key");
+            app.agents[0].waiting_on.clear();
+
+            app.agents[0].effort = Some(olo_armada_proto::Effort::High);
+            let k_eff = app.fleet_paint_key();
+            assert_ne!(k0, k_eff, "effort change must change fleet_paint_key");
+            app.agents[0].effort = None;
+
+            app.agents[0].usage.context_pct = 55.0;
+            let k_ctx = app.fleet_paint_key();
+            assert_ne!(k0, k_ctx, "rounded context_pct change must change fleet_paint_key");
+            app.agents[0].usage.context_pct = 0.0;
+
+            app.agents[0].lineage.read_only_fork = true;
+            let k_ro = app.fleet_paint_key();
+            assert_ne!(k0, k_ro, "read_only_fork change must change fleet_paint_key");
+            app.agents[0].lineage.read_only_fork = false;
+
+            app.trees[0].name = "Renamed Site".into();
+            let k_name = app.fleet_paint_key();
+            assert_ne!(k0, k_name, "project name change must change fleet_paint_key");
+        });
+        window.close();
     }
 }

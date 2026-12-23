@@ -19,6 +19,7 @@
 //! was ever started.)
 
 use std::{
+    os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
     os::unix::net::UnixStream,
     process::{Command, Stdio},
     sync::{
@@ -181,26 +182,39 @@ pub fn follow(shell: &HostShell, following: &Following, run: Option<&str>, mut t
         }
         HostShell::Ssh(ssh) => {
             shell_runtime().block_on(async {
-                let Ok(mut channel) = ssh.channel_open_session().await else { return };
-                if crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await.is_err() {
-                    return;
-                }
-                while !following.stopped.load(Ordering::Acquire) {
-                    tokio::select! {
-                        msg = channel.wait() => match msg {
-                            Some(russh::ChannelMsg::Data { data }) => {
-                                if !take(&data) {
-                                    break;
-                                }
-                            }
-                            Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => break,
-                            Some(_) => {}
-                        },
-                        () = following.wake.notified() => break,
+                let stop_fut = async {
+                    loop {
+                        let notified = following.wake.notified();
+                        if following.stopped.load(Ordering::Acquire) {
+                            return;
+                        }
+                        notified.await;
                     }
+                };
+                tokio::select! {
+                    biased;
+                    () = stop_fut => {}
+                    () = async {
+                        let Ok(channel) = ssh.channel_open_session().await else { return };
+                        let mut channel = crate::transport::Closing::new(channel);
+                        if crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await.is_err() {
+                            return;
+                        }
+                        while !following.stopped.load(Ordering::Acquire) {
+                            match channel.wait().await {
+                                Some(russh::ChannelMsg::Data { data }) => {
+                                    if !take(&data) {
+                                        break;
+                                    }
+                                }
+                                Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => break,
+                                Some(_) => {}
+                            }
+                        }
+                        // Dropping `Closing` closes the SSH channel ahead of any stalled
+                        // outbound queue so `MaxSessions` slots free immediately.
+                    } => {}
                 }
-                let _ = channel.eof().await;
-                let _ = channel.close().await;
             });
         }
         // (A test's host runs no helper: nothing begins.)
@@ -264,76 +278,88 @@ impl ArmadaScreens {
                 let mut child = Command::new("/bin/sh").arg("-c").arg(crate::transport::one_argument("Olo's screen helper", command)?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("sh: {e}"))?;
                 let writer = child.stdin.take().ok_or("the helper has no input")?;
                 let reader = child.stdout.take().ok_or("the helper has no output")?;
-                let child = Arc::new(std::sync::Mutex::new(child));
-                let reaped = child.clone();
-                // (Ended when the pane lets go of it; and waited for, so none is left a zombie.)
-                std::thread::Builder::new()
-                    .name("armada-screen-stream".into())
-                    .spawn(move || {
-                        loop {
-                            match reaped.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
-                                Ok(None) => {}
-                                _ => break,
-                            }
-                            std::thread::sleep(Duration::from_millis(500));
+                // Pin the child via Linux `pidfd_open` before handing `child` to a
+                // blocking `child.wait()` reaper so shutdown kills the exact child
+                // without PID-reuse races or a 500 ms `try_wait()` polling loop.
+                // If `pidfd_open` is unavailable, fall back safely to `Child::kill`.
+                let raw_pid = child.id() as libc::pid_t;
+                // SAFETY: `pidfd_open` on a live child PID before `wait()`.
+                let pidfd_raw = unsafe { libc::syscall(libc::SYS_pidfd_open, raw_pid, 0 as libc::c_uint) as libc::c_int };
+                if pidfd_raw >= 0 {
+                    // SAFETY: `pidfd_raw` is a freshly opened owned file descriptor.
+                    let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd_raw) };
+                    std::thread::Builder::new()
+                        .name("armada-screen-stream".into())
+                        .spawn(move || {
+                            let _ = child.wait();
+                        })
+                        .map_err(|e| e.to_string())?;
+                    Ok(LiveStream::with_cancel(reader, writer, move || {
+                        // SAFETY: `pidfd_send_signal` targets only the pinned process;
+                        // returns ESRCH harmlessly once reaped.
+                        unsafe {
+                            libc::syscall(libc::SYS_pidfd_send_signal, pidfd.as_raw_fd(), libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0 as libc::c_uint);
                         }
-                    })
-                    .map_err(|e| e.to_string())?;
-                Ok(LiveStream::with_cancel(reader, writer, move || {
-                    let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
-                }))
+                    }))
+                } else {
+                    let child = Arc::new(std::sync::Mutex::new(child));
+                    let reaped = child.clone();
+                    std::thread::Builder::new()
+                        .name("armada-screen-stream".into())
+                        .spawn(move || {
+                            loop {
+                                match reaped.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
+                                    Ok(None) => {}
+                                    _ => break,
+                                }
+                                std::thread::sleep(Duration::from_millis(500));
+                            }
+                        })
+                        .map_err(|e| e.to_string())?;
+                    Ok(LiveStream::with_cancel(reader, writer, move || {
+                        let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+                    }))
+                }
             }
             #[cfg(test)]
             HostShell::Test(_) => Err("a test's host runs no screen helper".into()),
             HostShell::Ssh(ssh) => {
-                use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
                 let rt = shell_runtime();
                 let ssh = ssh.clone();
                 // The channel is opened before this answers: a host that can't run the
-                // command is an error here, not a stream that ends at once.
-                let mut channel = rt.block_on(async {
-                    let channel = ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?;
-                    crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await?;
-                    Ok::<_, String>(channel)
+                // command is an error here, not a stream that ends at once. Race setup
+                // against `cancelled` so a cancelled open/exec does not pin an SSH slot.
+                let channel = rt.block_on(async {
+                    let cancel_poll = async {
+                        while !cancelled.load(Ordering::Acquire) {
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        () = cancel_poll => Err("cancelled".to_owned()),
+                        res = async {
+                            let channel = crate::transport::Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
+                            crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await?;
+                            Ok::<_, String>(channel)
+                        } => res,
+                    }
                 })?;
                 let (ours, theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
                 theirs.set_nonblocking(true).map_err(|e| e.to_string())?;
+                let cancel_flag = Arc::new(AtomicBool::new(false));
+                let cancel_notify = Arc::new(tokio::sync::Notify::new());
+                let cancel_flag_bg = cancel_flag.clone();
+                let cancel_notify_bg = cancel_notify.clone();
                 rt.spawn(async move {
                     let Ok(theirs) = tokio::net::UnixStream::from_std(theirs) else { return };
-                    let (mut from_pane, mut to_pane) = theirs.into_split();
-                    let mut typed = vec![0u8; 64 << 10];
-                    let mut pane_open = true;
-                    loop {
-                        tokio::select! {
-                            said = channel.wait() => match said {
-                                Some(russh::ChannelMsg::Data { data }) => {
-                                    if to_pane.write_all(&data).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => break,
-                                Some(_) => {}
-                            },
-                            read = from_pane.read(&mut typed), if pane_open => match read {
-                                // (The pane closed its writing end, or the whole stream.)
-                                Ok(0) | Err(_) => {
-                                    pane_open = false;
-                                    let _ = channel.eof().await;
-                                }
-                                Ok(n) => {
-                                    if channel.data(&typed[..n]).await.is_err() {
-                                        break;
-                                    }
-                                }
-                            },
-                        }
-                    }
-                    let _ = channel.close().await;
-                    let _ = to_pane.shutdown().await;
+                    pump_ssh_stream(channel, theirs, cancel_flag_bg, cancel_notify_bg).await;
                 });
                 let reader = ours.try_clone().map_err(|e| e.to_string())?;
                 let writer = HalfClose(ours.try_clone().map_err(|e| e.to_string())?);
                 Ok(LiveStream::with_cancel(reader, writer, move || {
+                    cancel_flag.store(true, Ordering::Release);
+                    cancel_notify.notify_waiters();
                     let _ = ours.shutdown(std::net::Shutdown::Both);
                 }))
             }
@@ -432,4 +458,146 @@ pub fn protocol(opener: &ArmadaScreens) -> Result<HelperSays, String> {
         capabilities: names("capabilities"),
         host: olo_screen_pane::HostCapabilities::parse_protocol_json(&out.stdout).unwrap_or_else(|_| olo_screen_pane::HostCapabilities::legacy()),
     })
+}
+
+trait SshPumpChannel {
+    fn next_msg(&mut self) -> impl std::future::Future<Output = Option<russh::ChannelMsg>> + '_;
+    fn send_data<'a>(&'a mut self, bytes: &'a [u8]) -> impl std::future::Future<Output = Result<(), ()>> + 'a;
+    fn send_eof(&mut self) -> impl std::future::Future<Output = Result<(), ()>> + '_;
+}
+
+impl SshPumpChannel for crate::transport::Closing {
+    async fn next_msg(&mut self) -> Option<russh::ChannelMsg> {
+        self.wait().await
+    }
+
+    async fn send_data<'a>(&'a mut self, bytes: &'a [u8]) -> Result<(), ()> {
+        self.data(bytes).await.map_err(|_| ())
+    }
+
+    async fn send_eof(&mut self) -> Result<(), ()> {
+        self.eof().await.map_err(|_| ())
+    }
+}
+
+/// Pump bytes between an SSH screen channel and a local Unix socket pair while
+/// racing cancellation against the ENTIRE pump (including stalled `send_data`,
+/// `send_eof`, and `to_pane.write_all`) so dropping `channel` frees the SSH
+/// `MaxSessions` slot immediately on cancel.
+async fn pump_ssh_stream<C: SshPumpChannel>(
+    mut channel: C,
+    theirs: tokio::net::UnixStream,
+    cancel_flag: Arc<AtomicBool>,
+    cancel_notify: Arc<tokio::sync::Notify>,
+) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (mut from_pane, mut to_pane) = theirs.into_split();
+    let cancel_fut = async {
+        loop {
+            let notified = cancel_notify.notified();
+            if cancel_flag.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = cancel_fut => {}
+        () = async {
+            let mut typed = vec![0u8; 64 << 10];
+            let mut pane_open = true;
+            loop {
+                tokio::select! {
+                    said = channel.next_msg() => match said {
+                        Some(russh::ChannelMsg::Data { data }) => {
+                            if to_pane.write_all(&data).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => break,
+                        Some(_) => {}
+                    },
+                    read = from_pane.read(&mut typed), if pane_open => match read {
+                        // (The pane closed its writing end, or the whole stream.)
+                        Ok(0) | Err(_) => {
+                            pane_open = false;
+                            let _ = channel.send_eof().await;
+                        }
+                        Ok(n) => {
+                            if channel.send_data(&typed[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                    },
+                }
+            }
+        } => {}
+    }
+    drop(channel);
+    let _ = to_pane.shutdown().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_screen_stream_cancel_interrupts_stalled_channel_data_and_eof() {
+        use std::io::Write as _;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            for stall_eof in [false, true] {
+                let dropped = Arc::new(AtomicBool::new(false));
+                let entered = Arc::new(tokio::sync::Notify::new());
+                struct StalledChannel {
+                    stall_eof: bool,
+                    entered: Arc<tokio::sync::Notify>,
+                    dropped: Arc<AtomicBool>,
+                }
+                impl Drop for StalledChannel {
+                    fn drop(&mut self) {
+                        self.dropped.store(true, Ordering::Release);
+                    }
+                }
+                impl SshPumpChannel for StalledChannel {
+                    async fn next_msg(&mut self) -> Option<russh::ChannelMsg> {
+                        std::future::pending().await
+                    }
+                    async fn send_data<'a>(&'a mut self, _bytes: &'a [u8]) -> Result<(), ()> {
+                        self.entered.notify_one();
+                        std::future::pending().await
+                    }
+                    async fn send_eof(&mut self) -> Result<(), ()> {
+                        if self.stall_eof {
+                            self.entered.notify_one();
+                            std::future::pending().await
+                        } else {
+                            Ok(())
+                        }
+                    }
+                }
+
+                let (mut ours, theirs) = UnixStream::pair().unwrap();
+                theirs.set_nonblocking(true).unwrap();
+                let theirs = tokio::net::UnixStream::from_std(theirs).unwrap();
+                let cancel_flag = Arc::new(AtomicBool::new(false));
+                let cancel_notify = Arc::new(tokio::sync::Notify::new());
+                let ch = StalledChannel { stall_eof, entered: entered.clone(), dropped: dropped.clone() };
+                let task = tokio::spawn(pump_ssh_stream(ch, theirs, cancel_flag.clone(), cancel_notify.clone()));
+
+                if stall_eof {
+                    let _ = ours.shutdown(std::net::Shutdown::Write);
+                } else {
+                    ours.write_all(b"pause").unwrap();
+                }
+                tokio::time::timeout(Duration::from_secs(2), entered.notified()).await.expect("pump entered stalled send/eof");
+
+                cancel_flag.store(true, Ordering::Release);
+                cancel_notify.notify_waiters();
+                tokio::time::timeout(Duration::from_secs(2), task).await.expect("cancel must interrupt stalled channel.data/eof promptly").unwrap();
+                assert!(dropped.load(Ordering::Acquire), "channel must be dropped immediately on cancel");
+            }
+        });
+    }
 }

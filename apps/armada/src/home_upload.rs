@@ -69,17 +69,19 @@ struct Gate {
 #[derive(Default)]
 struct Control {
     socket: Option<UnixStream>,
+    quic_cancel: Option<crate::transport::StreamCancel>,
     choice: Option<wire::Choice>,
     committing: bool,
 }
 
 impl Gate {
-    fn attach(&self, socket: &UnixStream) -> Result<(), String> {
+    fn attach(&self, socket: &UnixStream, quic_cancel: crate::transport::StreamCancel) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         if self.stopped.load(Ordering::Relaxed) {
             return Err(String::new());
         }
         state.socket = Some(socket.try_clone().map_err(|e| e.to_string())?);
+        state.quic_cancel = Some(quic_cancel);
         Ok(())
     }
 
@@ -89,6 +91,9 @@ impl Gate {
             return false;
         }
         self.stopped.store(true, Ordering::Relaxed);
+        if let Some(cancel) = state.quic_cancel.take() {
+            cancel.cancel();
+        }
         if let Some(socket) = state.socket.take() {
             let _ = socket.shutdown(Shutdown::Both);
         }
@@ -122,11 +127,14 @@ impl Gate {
         }
         state.committing = true;
         state.socket.take();
+        state.quic_cancel.take();
         true
     }
 
     fn clear_socket(&self) {
-        self.state.lock().unwrap().socket.take();
+        let mut state = self.state.lock().unwrap();
+        state.socket.take();
+        state.quic_cancel.take();
     }
 }
 
@@ -184,24 +192,121 @@ impl Work {
     }
 
     fn send(&self, manifest: Manifest) -> Result<End, String> {
+        const MANIFEST_PIPELINE_MAX: usize = 64 * 1024;
         let stop = &self.gate.stopped;
-        let stream = self.conn.open_files(FileAsk::HomePut { dir: self.dir.clone() })?;
-        self.gate.attach(&stream)?;
+        if stop.load(Ordering::Relaxed) {
+            return Ok(End::Stopped);
+        }
+        let compact = self.conn.daemon_wire() >= olo_armada_proto::COMPACT_BYTES_WIRE;
+        // Build at most one bounded 64 KiB batch before opening the stream so small
+        // manifests pipeline in 1 RTT while huge manifests never serialize unboundedly
+        // or skip Stop checks before streaming.
+        let end_line = wire::Ask::EndManifest.to_json_line(compact).map_err(|e| e.to_string())?;
+        let mut batch = Vec::with_capacity(manifest.entries.len().min(600).saturating_mul(96).min(MANIFEST_PIPELINE_MAX) + 64);
+        let mut next_idx = 0usize;
+        let mut overflow_line: Option<String> = None;
+        while next_idx < manifest.entries.len() {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(End::Stopped);
+            }
+            let line = wire::Ask::Entry(manifest.entries[next_idx].wire.clone()).to_json_line(compact).map_err(|e| e.to_string())?;
+            if !batch.is_empty() && batch.len() + line.len() + 1 + end_line.len() + 1 > MANIFEST_PIPELINE_MAX {
+                overflow_line = Some(line);
+                break;
+            }
+            batch.extend_from_slice(line.as_bytes());
+            batch.push(b'\n');
+            next_idx += 1;
+            if batch.len() + end_line.len() + 1 > MANIFEST_PIPELINE_MAX {
+                break;
+            }
+        }
+        let pipelined = overflow_line.is_none() && next_idx == manifest.entries.len() && batch.len() + end_line.len() < MANIFEST_PIPELINE_MAX;
+        if pipelined {
+            batch.extend_from_slice(end_line.as_bytes());
+            batch.push(b'\n');
+        }
+
+        let (stream, quic_cancel) = self.conn.open_files_cancellable(FileAsk::HomePut { dir: self.dir.clone() })?;
+        if let Err(e) = self.gate.attach(&stream, quic_cancel.clone()) {
+            quic_cancel.cancel();
+            return Err(e);
+        }
         let _ = stream.set_read_timeout(Some(transfers::STOP_HEARD));
         let _ = stream.set_write_timeout(Some(transfers::STOP_HEARD));
-        let mut out = stream.try_clone().map_err(|e| e.to_string())?;
-        let mut incoming = BufReader::new(stream);
-        match transfers::answer(&mut incoming, stop)? {
-            Some(first) if first.ok => {}
-            Some(first) => return Err(olo_kit_base::words::of_said(&first.why())),
-            None => return Ok(End::Stopped),
+        let mut out = match stream.try_clone() {
+            Ok(out) => out,
+            Err(e) => {
+                quic_cancel.cancel();
+                return Err(e.to_string());
+            }
+        };
+        let mut incoming = BufReader::with_capacity(64 * 1024, stream);
+        // Declared AFTER `out` and `incoming` so early returns drop `quic_guard` first and
+        // reset the QUIC stream before closing the local socketpair signals EOF.
+        let mut quic_guard = crate::transport::CancelOnDrop::arm(quic_cancel);
+        let write_res = if pipelined {
+            transfers::write_bytes(&mut out, &batch, stop)
+        } else {
+            Ok(true)
+        };
+        // Always read the server's first FileAnswer before acting on a pipelined write error so
+        // an early refusal + socket close surfaces the exact refusal instead of broken pipe.
+        match transfers::answer_typed(&mut incoming, transfers::Cancel::user(stop)) {
+            Ok(Some(first)) if first.ok => {}
+            Ok(Some(first)) => return Err(olo_kit_base::words::of_said(&first.why())),
+            Ok(None) => return Ok(End::Stopped),
+            Err(transfers::AnswerError::Ended(e)) => {
+                return Err(match write_res {
+                    Err(w) => w,
+                    _ => e,
+                });
+            }
+            Err(transfers::AnswerError::Other(e)) => return Err(e),
         }
-        for entry in &manifest.entries {
-            write(&mut out, wire::Ask::Entry(entry.wire.clone()), stop)?;
+        if pipelined {
+            if !write_res? {
+                return Ok(End::Stopped);
+            }
+        } else {
+            if !batch.is_empty() && !transfers::write_bytes(&mut out, &batch, stop)? {
+                return Ok(End::Stopped);
+            }
+            batch.clear();
+            if let Some(line) = overflow_line.take() {
+                batch.extend_from_slice(line.as_bytes());
+                batch.push(b'\n');
+                next_idx += 1;
+            }
+            for entry in &manifest.entries[next_idx..] {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(End::Stopped);
+                }
+                let line = wire::Ask::Entry(entry.wire.clone()).to_json_line(compact).map_err(|e| e.to_string())?;
+                if !batch.is_empty() && batch.len() + line.len() + 1 > MANIFEST_PIPELINE_MAX {
+                    if !transfers::write_bytes(&mut out, &batch, stop)? {
+                        return Ok(End::Stopped);
+                    }
+                    batch.clear();
+                }
+                batch.extend_from_slice(line.as_bytes());
+                batch.push(b'\n');
+            }
+            if !batch.is_empty() && batch.len() + end_line.len() + 1 > MANIFEST_PIPELINE_MAX {
+                if !transfers::write_bytes(&mut out, &batch, stop)? {
+                    return Ok(End::Stopped);
+                }
+                batch.clear();
+            }
+            batch.extend_from_slice(end_line.as_bytes());
+            batch.push(b'\n');
+            if !transfers::write_bytes(&mut out, &batch, stop)? {
+                return Ok(End::Stopped);
+            }
         }
-        write(&mut out, wire::Ask::EndManifest, stop)?;
+        drop(batch);
         let choice = self.conflicts(&manifest, &mut incoming)?;
-        write(&mut out, wire::Ask::Choice { choice }, stop)?;
+        write(&mut out, wire::Ask::Choice { choice }, compact, stop)?;
         if choice == wire::Choice::Stop {
             return Ok(End::Stopped);
         }
@@ -239,6 +344,7 @@ impl Work {
         let mut index = 0;
         let mut told = Instant::now();
         let mut reported = None;
+        let mut copy_buf = vec![0u8; transfers::COPY_BUF_BYTES];
         for entry in &manifest.entries {
             if take[entry.wire.root].is_none() {
                 continue;
@@ -271,11 +377,11 @@ impl Work {
             let root = &manifest.roots[entry.wire.root];
             let mut sent = sent;
             let complete = match &root.source {
-                Source::Bytes { bytes, .. } => transfers::send_bytes(&mut Cursor::new(bytes.as_ref()), &mut out, size, stop, |bytes, n| sent(&mut digest, bytes, n))?,
+                Source::Bytes { bytes, .. } => transfers::send_bytes_with_buf(&mut Cursor::new(bytes.as_ref()), &mut out, size, stop, &mut copy_buf, |bytes, n| sent(&mut digest, bytes, n))?,
                 Source::Path(source) => {
                     let stamp = manifest.entries[root.offset].stamp;
                     let mut file = reopen(stamp, entry, source).map_err(|e| file_error(source, e))?;
-                    let complete = transfers::send_bytes(&mut file, &mut out, size, stop, |bytes, n| sent(&mut digest, bytes, n))?;
+                    let complete = transfers::send_bytes_with_buf(&mut file, &mut out, size, stop, &mut copy_buf, |bytes, n| sent(&mut digest, bytes, n))?;
                     if complete && entry.stamp != Some(Stamp::of(&file.metadata().map_err(|e| file_error(source, e))?)) {
                         return Err(olo_kit::tr!("“{}” changed while it was read. Start the upload again.", name));
                     }
@@ -285,7 +391,7 @@ impl Work {
             if !complete {
                 return Ok(End::Stopped);
             }
-            write(&mut out, wire::Ask::Digest { sha256: files::digest_hex(&digest.finalize()) }, stop)?;
+            write(&mut out, wire::Ask::Digest { sha256: files::digest_hex(&digest.finalize()) }, compact, stop)?;
             done += size;
             if index == count {
                 tell(done);
@@ -302,7 +408,10 @@ impl Work {
             return Ok(End::Unknown);
         }
         Ok(match transfers::read_frame(&mut incoming, stop, wire::MAX_FRAME) {
-            Ok(Some(wire::Reply::Committed)) => End::Uploaded(take.into_iter().flatten().collect()),
+            Ok(Some(wire::Reply::Committed)) => {
+                quic_guard.disarm();
+                End::Uploaded(take.into_iter().flatten().collect())
+            }
             Ok(Some(wire::Reply::Refused { error, .. })) => End::Failed(olo_kit_base::words::of_said(&error)),
             _ => End::Unknown,
         })
@@ -333,8 +442,8 @@ impl Work {
     }
 }
 
-fn write(out: &mut UnixStream, ask: wire::Ask, stop: &AtomicBool) -> Result<(), String> {
-    let mut line = serde_json::to_vec(&ask).map_err(|e| e.to_string())?;
+fn write(out: &mut UnixStream, ask: wire::Ask, compact: bool, stop: &AtomicBool) -> Result<(), String> {
+    let mut line = ask.to_json_line(compact).map_err(|e| e.to_string())?.into_bytes();
     line.push(b'\n');
     transfers::write_bytes(out, &line, stop).map(|_| ())
 }
@@ -805,5 +914,115 @@ mod tests {
         });
         assert!(read.recv_timeout(HANG_GUARD).expect("the File Manager window paints the upload result"));
         window.close();
+    }
+
+    /// GO note #4: When a server refuses `FileAsk::HomePut` and immediately closes the socket
+    /// BEFORE draining a pipelined small manifest (provoking `EPIPE`/`ECONNRESET` on the
+    /// client's write), `Work::send` must read the server's `FileAnswer` refusal and return
+    /// that exact refusal text instead of a broken pipe error.
+    #[test]
+    fn pipelined_home_put_refusal_before_draining_surfaces_exact_server_error() {
+        use std::io::{BufRead as _, Write as _};
+        let dir = crate::test_dir::TestDir::new("homeput-pipeline-refusal");
+        let sock = dir.join("d.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let srv = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut out = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let refusal = serde_json::to_string(&olo_armada_proto::files::FileAnswer::refused("not_a_folder", "Choose a folder to upload into.")).unwrap();
+            let _ = out.write_all(format!("{refusal}\n").as_bytes());
+            let _ = out.shutdown(Shutdown::Both);
+        });
+
+        let user = olo_armada_proto::UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        conn.set_daemon_wire(olo_armada_proto::WIRE_LEVEL);
+        // Build a ~40 KiB pipelined manifest (<= 64 KiB) of 200 entries so it pipelines right after HomePut.
+        let sources: Vec<Source> = (0..200).map(|i| Source::Bytes { name: format!("nested_upload_item_{i:04}.txt"), bytes: b"hi".to_vec().into() }).collect();
+        let manifest = Manifest::read(sources, &AtomicBool::new(false)).unwrap();
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("HomePut Refusal", 320.0, 200.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |_, cx| {
+            let work = Work { id: 1, dir: "not-a-dir".into(), conn, sources: Vec::new(), gate: Arc::default(), to: cx.messenger() };
+            let _ = tx.send(work);
+        });
+        let work = rx.recv_timeout(HANG_GUARD).unwrap();
+        let Err(err) = work.send(manifest) else { panic!("expected refusal") };
+        assert!(err.contains("Choose a folder to upload into."), "expected exact server refusal, got: {err}");
+        assert!(!err.to_lowercase().contains("broken pipe"), "must not mask refusal as broken pipe: {err}");
+        srv.join().unwrap();
+        window.close();
+    }
+
+    #[test]
+    fn home_put_uses_compact_base64_manifest_on_wire_5_and_legacy_on_wire_4() {
+        use std::io::{BufRead as _, Write as _};
+        for (wire_level, expect_base64) in [(olo_armada_proto::COMPACT_BYTES_WIRE, true), (olo_armada_proto::COMPACT_BYTES_WIRE - 1, false)] {
+            let dir = crate::test_dir::TestDir::new(&format!("homeput-wire-{wire_level}"));
+            let sock = dir.join("d.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            let srv = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut out = stream.try_clone().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                out.write_all(b"{\"ok\":true}\n").unwrap();
+                let mut entry_line = String::new();
+                reader.read_line(&mut entry_line).unwrap();
+                let mut end_line = String::new();
+                reader.read_line(&mut end_line).unwrap();
+                let _ = out.write_all(b"{\"upload\":\"refused\",\"code\":\"stop\",\"error\":\"done\"}\n");
+                entry_line
+            });
+            let user = olo_armada_proto::UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+            let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+            conn.set_daemon_wire(wire_level);
+            let manifest = Manifest::read(vec![Source::Bytes { name: "hello.txt".into(), bytes: b"ok".to_vec().into() }], &AtomicBool::new(false)).unwrap();
+            let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("HomePut Wire", 320.0, 200.0), move |cx| ArmadaApp::with_config(None, config, cx));
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |_, cx| {
+                let _ = tx.send(Work { id: 1, dir: ".".into(), conn, sources: Vec::new(), gate: Arc::default(), to: cx.messenger() });
+            });
+            let work = rx.recv_timeout(HANG_GUARD).unwrap();
+            let _ = work.send(manifest);
+            let entry_line = srv.join().unwrap();
+            window.close();
+            if expect_base64 {
+                assert!(entry_line.contains("\"path\":\"aGVsbG8udHh0\""), "expected base64 path on wire {wire_level}, got {entry_line}");
+            } else {
+                assert!(entry_line.contains("\"path\":[104,101,108,108,111,46,116,120,116]"), "expected legacy byte array on wire {wire_level}, got {entry_line}");
+            }
+        }
+    }
+
+    #[test]
+    fn large_manifest_checks_stop_before_opening_or_buffering_all_entries() {
+        let dir = crate::test_dir::TestDir::new("homeput-large-stop");
+        // Missing socket: if Work::send checks `stop` while building the initial bounded batch
+        // it returns `Ok(End::Stopped)` without ever calling `open_files` or buffering all entries.
+        let sock = dir.join("never-opened.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        conn.set_daemon_wire(olo_armada_proto::WIRE_LEVEL);
+        let sources: Vec<Source> = (0..2500).map(|i| Source::Bytes { name: format!("sub_dir_entry_{i:05}_payload.txt"), bytes: b"x".to_vec().into() }).collect();
+        let manifest = Manifest::read(sources, &AtomicBool::new(false)).unwrap();
+        let gate = Arc::new(Gate::default());
+        gate.stopped.store(true, Ordering::Relaxed);
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("HomePut Stop", 320.0, 200.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |_, cx| {
+            let _ = tx.send(Work { id: 1, dir: ".".into(), conn, sources: Vec::new(), gate, to: cx.messenger() });
+        });
+        let work = rx.recv_timeout(HANG_GUARD).unwrap();
+        let res = work.send(manifest);
+        window.close();
+        assert!(matches!(res, Ok(End::Stopped)), "stopped Work::send must exit cleanly before opening stream, got err={:?}", res.err());
     }
 }

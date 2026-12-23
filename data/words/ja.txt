@@ -12752,7 +12752,7 @@ One differs from the next by
 隣り合う値の差
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} のフォルダーにファイルが 1 つ残っているかもしれません。Agent ▸ 貼り付けたファイルを削除… で削除できます。
+{} のフォルダーにファイルが 1 つ残っているかもしれません。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同じアプリでタイトルと本文が同じなら、表示中・未読の通知を置き換えます。
@@ -20312,7 +20312,7 @@ Upload failed. {}
 アップロードに失敗しました。{}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-アップロードを停止しましたが、{} が {} のフォルダーに残り、削除できませんでした。Agent ▸ 貼り付けたファイルを削除… で削除できます。
+アップロードを停止しましたが、{}が {} のフォルダーに残り、削除できませんでした。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
 
 Upload stopped.
 アップロードを停止しました。
@@ -36168,3 +36168,6 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · 画面記録
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{}が {} のフォルダーにまだ残っているかもしれません。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
