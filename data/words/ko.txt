@@ -67,6 +67,9 @@ other: (그 밖에 {n}개도 거부되었습니다.)
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+other: +{n}
+
 +{n} more
 other: 외 {n}개
 
@@ -2352,6 +2355,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 자동 승인: {}초 후 허용
+
+Auto Approve: {}
+자동 승인: {}
 
 Auto approved
 자동 승인됨
@@ -6130,6 +6136,12 @@ Every step ran, and it still needs: {}.
 Every step ran.
 모든 단계를 실행했습니다.
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+other: 이 컴퓨터의 모든 터미널은 최근 {n}줄만 보관합니다. 그보다 오래된 줄은 이 터미널을 쓰는 모든 사람에게서 삭제됩니다.
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+other: 이 호스트의 모든 터미널은 최근 {n}줄만 보관합니다. 그보다 오래된 줄은 이 터미널을 쓰는 모든 사람에게서 삭제됩니다.
+
 Every week
 매주
 
@@ -7663,6 +7675,18 @@ TLS를 통한 IMAP은 포트 993을 씁니다.
 INI
 INI
 
+Its menu needs you: slow response
+메뉴가 기다리고 있습니다: 응답 지연
+
+Keep less scrollback on this computer?
+이 컴퓨터의 스크롤 기록을 줄일까요?
+
+Keep less scrollback on {}?
+{}의 스크롤 기록을 줄일까요?
+
+Keep {n} Lines
+other: {n}줄 보관
+
 Leftovers
 남은 파일
 
@@ -8527,11 +8551,26 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 이 계정을 제거하면 이 호스트의 금고에 있는 암호와 키가 영구 삭제됩니다.
 
+Reply withheld
+응답 보류됨
+
+Reply withheld by the provider
+제공자가 응답을 보류함
+
 Rotate automatically in tablet mode
 태블릿 모드에서 자동으로 회전
 
 Saving which Chrome to start…
 실행할 Chrome 선택을 저장하는 중…
+
+Scrollback on This Host
+이 호스트의 스크롤 기록
+
+Scrollback on this computer is now {n} lines.
+other: 이 컴퓨터의 스크롤 기록이 이제 {n}줄입니다.
+
+Scrollback on {} is now {n} lines.
+other: {}의 스크롤 기록이 이제 {n}줄입니다.
 
 Setting up the Vault service…
 금고 서비스 설정 중…
@@ -8556,6 +8595,9 @@ The Vault service and its passwords and keys stay on this host.
 
 The camera stopped as the video started.
 비디오가 시작될 때 카메라가 멈췄습니다.
+
+The host answered something else.
+호스트가 다른 것을 응답했습니다.
 
 The photo couldn’t be saved: {}
 사진을 저장하지 못했습니다: {}
@@ -8679,6 +8721,9 @@ there was no microphone
 
 Update the Service
 서비스 업데이트
+
+{n} Lines
+other: {n}줄
 
 {n} interrupted downloads
 other: 중단된 다운로드 {n}개
@@ -24838,6 +24883,9 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 {} sessions with {} are back on {}.
 세션 {}개({})가 {}에 돌아왔습니다.
 
+{} set scrollback on this host to {n} lines.
+other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니다.
+
 {} shared with this screen
 이 화면과 {} 공유 중
 
@@ -27660,9 +27708,6 @@ Agent Details
 
 Agent Details…
 에이전트 세부 정보…
-
-Content filtered
-콘텐츠 필터링됨
 
 Context
 컨텍스트
@@ -32166,6 +32211,9 @@ Content filter
 
 Cut off
 연결 끊김
+
+Cut off: start it again
+끊김: 다시 시작하세요
 
 {} cut off at logout
 {}개 로그아웃 시 끊김

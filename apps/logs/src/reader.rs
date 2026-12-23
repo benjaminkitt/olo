@@ -76,6 +76,47 @@ fn wait_for(woken: &std::sync::mpsc::Receiver<()>, wait: Duration) {
     }
 }
 
+/// How long a follower waits for a change before it looks: `look` while
+/// its watch covers `path`, else `poll`. Asked at each wait, as the
+/// kernel can refuse a watch the path needs later (all in use, as a log
+/// is rotated): the follower then waited 30 s for what it couldn't hear.
+fn wait_for_more(watch: Option<&olo_kit_base::watch::Watch>, path: &std::path::Path, look: Duration, poll: Option<Duration>) -> Duration {
+    if watch.is_some_and(|w| w.covers(path)) { look } else { poll.expect("a watch, the only thing to wake this follower") }
+}
+
+/// How a follower waits for more: for a change its watch tells of, and
+/// a look every `look` at most when it hears of none
+/// ([`Wake::default`]: `LOOK`). The watch is given the only sender, so
+/// a watch gone disconnects it, and the follower looks every `poll`
+/// (`POLL`); one with no watch at all does too, and one whose watch
+/// doesn't cover what it follows ([`wait_for_more`]).
+pub struct Wake {
+    look: Duration,
+    /// None: a watch is needed, and a follower without one panics.
+    poll: Option<Duration>,
+    tx: std::sync::mpsc::Sender<()>,
+    rx: std::sync::mpsc::Receiver<()>,
+}
+
+impl Wake {
+    /// Woken only by what the watch hears of, never by a look, and a
+    /// follower that can't watch panics: a test of following, which
+    /// passed on looks where the kernel gave no watch. Its sender wakes
+    /// the follower to end.
+    #[cfg(test)]
+    pub fn heard_only() -> Wake {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Wake { look: Duration::MAX, poll: None, tx, rx }
+    }
+}
+
+impl Default for Wake {
+    fn default() -> Wake {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Wake { look: LOOK, poll: Some(POLL), tx, rx }
+    }
+}
+
 /// How much of `bytes` can be given as text: all of it but a UTF-8
 /// character begun at its end and not yet whole (at most 3 bytes, kept
 /// for the rest of it). Bytes that can't begin or end a character are
@@ -114,8 +155,8 @@ fn holds(f: &std::fs::File, at: u64, tail: &[u8]) -> std::io::Result<bool> {
 /// Read the journal, giving `on` each update; with `follow`, keep going
 /// as it is written. Stops when `on` returns false. `from`: nothing
 /// older than this (microseconds since the epoch) is wanted, so a file
-/// that ends before it isn't read.
-pub fn run(follow: bool, from: Option<u64>, on: &mut dyn FnMut(Update) -> bool) {
+/// that ends before it isn't read. Followed, it waits as `wake` says.
+pub fn run(follow: bool, from: Option<u64>, wake: Wake, on: &mut dyn FnMut(Update) -> bool) {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     let files = journal::user_files(uid);
@@ -123,19 +164,30 @@ pub fn run(follow: bool, from: Option<u64>, on: &mut dyn FnMut(Update) -> bool) 
         on(Update::Failed(olo_kit::words::tr("There is no journal for this user to read (in /var/log/journal or /run/log/journal).").into()));
         return;
     }
-    run_files(&files, follow, from, on)
+    run_files(&files, follow, from, wake, on)
 }
 
-/// [`run`] of these files (oldest first, the one being written last).
-fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, on: &mut dyn FnMut(Update) -> bool) {
+/// [`run`] of these files (oldest first, the one being written last),
+/// following as `wake` says.
+///
+/// A file that can't be read is passed over when it's an older one (what
+/// was read of it is kept); the one being written fails the read, with
+/// what was read of it given first, and a look that found nothing more,
+/// so `--print` writes the line it held back. (It was taken for the end:
+/// a journal that had stopped being read showed as all there was.) So
+/// does a file that can't be opened, the one being written or the one
+/// that took its place, except while that one is still being made.
+fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, wake: Wake, on: &mut dyn FnMut(Update) -> bool) {
     // Where each begins: a file ends before the next one's first entry,
-    // so one whose next begins at or before `from` holds nothing wanted.
+    // so one whose next begins before `from` holds nothing wanted (one
+    // that begins at `from` may have an entry of that microsecond before
+    // it, which `from` takes in).
     let begins: Vec<u64> = match from {
         Some(_) => files.iter().map(|p| Journal::open(p).map_or(0, |j| j.head_realtime())).collect(),
         None => Vec::new(),
     };
     let wanted = |i: usize| match (from, begins.get(i + 1)) {
-        (Some(from), Some(&next)) => next == 0 || next > from,
+        (Some(from), Some(&next)) => next == 0 || next >= from,
         _ => true,
     };
     let mut builder = Builder::default();
@@ -151,20 +203,24 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, on: 
         let mut j = match Journal::open(path) {
             Ok(j) => j,
             Err(e) if i == last => {
-                on(Update::Failed(olo_kit::tr!("The journal couldn't be read: {}", e)));
+                failed(pending, &e, on);
                 return;
             }
             Err(_) => continue,
         };
         loop {
             entries.clear();
-            if j.read_new(BATCH, &mut entries).is_err() {
-                break;
-            }
-            if entries.is_empty() {
-                break;
-            }
+            let read = j.read_new(BATCH, &mut entries);
             pending.add(&mut builder, &entries);
+            match read {
+                Err(e) if i == last => {
+                    failed(pending, &e, on);
+                    return;
+                }
+                Err(_) => break,
+                Ok(()) if entries.is_empty() => break,
+                Ok(()) => {}
+            }
             if sent.is_none_or(|t| t.elapsed() >= PACE) {
                 if !on(std::mem::replace(&mut pending, Pending::new(&builder)).update()) {
                     return;
@@ -183,24 +239,30 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, on: 
         return;
     }
     let Some(mut j) = active else { return };
-    let (tx, woken) = std::sync::mpsc::channel();
-    let watch = olo_kit_base::watch::watch([j.path.clone()], move |_| {
+    let Wake { look, poll, tx, rx: woken } = wake;
+    let watched = j.path.clone();
+    let watch = olo_kit_base::watch::watch([watched.clone()], move |_| {
         let _ = tx.send(());
     });
-    let wait = if watch.is_some() { LOOK } else { POLL };
     // (What was written before the watch began is read at once.)
     let mut first = true;
     let mut last_read: Option<std::time::Instant> = None;
     loop {
         if !std::mem::take(&mut first) {
-            wait_for(&woken, wait);
+            wait_for(&woken, wait_for_more(watch.as_ref(), &watched, look, poll));
             pace(last_read);
         }
         while woken.try_recv().is_ok() {}
         last_read = Some(std::time::Instant::now());
         loop {
             entries.clear();
-            if j.read_new(BATCH, &mut entries).is_err() || entries.is_empty() {
+            if let Err(e) = j.read_new(BATCH, &mut entries) {
+                let mut p = Pending::new(&builder);
+                p.add(&mut builder, &entries);
+                failed(p, &e, on);
+                return;
+            }
+            if entries.is_empty() {
                 break;
             }
             if !on(build(&mut builder, &entries)) {
@@ -208,17 +270,41 @@ fn run_files(files: &[std::path::PathBuf], follow: bool, from: Option<u64>, on: 
             }
         }
         // Rotated: what was written to the old file is read above (we
-        // still have it open); go on with the new one.
-        if j.replaced()
-            && let Ok(new) = Journal::open(&j.path)
-        {
-            j = new;
+        // still have it open); go on with the new one, and read what it
+        // holds already at once. (The change that told of it was taken
+        // with this look: the new file's entries waited for the next, or
+        // the half minute of `LOOK`.)
+        if j.replaced() {
+            match Journal::open(&j.path) {
+                Ok(new) => {
+                    j = new;
+                    first = true;
+                }
+                // (Moved away and not made again yet, or its header not
+                // all written: the next change tells of it.)
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::UnexpectedEof) => {}
+                // (It stayed on the old file for good.)
+                Err(e) => {
+                    failed(Pending::new(&builder), &e, on);
+                    return;
+                }
+            }
         }
         // Nothing new: check the receiver is still there.
         if !on(Update::Lines { new: Vec::new(), more: Vec::new() }) {
             return;
         }
     }
+}
+
+/// The journal being written couldn't be read or opened (`e`): what was
+/// read before (`pending`), a look that found nothing more, then the
+/// failure.
+fn failed(pending: Pending, e: &std::io::Error, on: &mut dyn FnMut(Update) -> bool) {
+    if (!pending.is_empty() && !on(pending.update())) || !on(Update::Lines { new: Vec::new(), more: Vec::new() }) {
+        return;
+    }
+    on(Update::Failed(olo_kit::tr!("The journal couldn't be read: {}", e)));
 }
 
 fn build(builder: &mut Builder, entries: &[journal::Entry]) -> Update {
@@ -300,14 +386,14 @@ fn open_log(path: &std::path::Path) -> Result<(std::fs::File, (u64, u64)), Unope
 /// given. Read once, its last line comes though it isn't ended. Only a
 /// regular file is read. Its lines are its name's, said on one line;
 /// those without a time of their own take the file's (as first read) or
-/// the time they came.
-pub fn run_file(path: &std::path::Path, follow: bool, on: &mut dyn FnMut(Update) -> bool) {
-    run_file_with(path, follow, on, &mut || ());
+/// the time they came. Followed, it waits as `wake` says.
+pub fn run_file(path: &std::path::Path, follow: bool, wake: Wake, on: &mut dyn FnMut(Update) -> bool) {
+    run_file_with(path, follow, wake, on, &mut || ());
 }
 
 /// [`run_file`], with `seen` run once another file is seen at the name
 /// followed, before it is opened (a test's way in).
-fn run_file_with(path: &std::path::Path, follow: bool, on: &mut dyn FnMut(Update) -> bool, seen: &mut dyn FnMut()) {
+fn run_file_with(path: &std::path::Path, follow: bool, wake: Wake, on: &mut dyn FnMut(Update) -> bool, seen: &mut dyn FnMut()) {
     use std::os::unix::fs::{FileExt as _, MetadataExt as _};
     // (On one line: a name can hold a line break, which `--print` wrote
     // as the start of a line of its own.)
@@ -465,17 +551,16 @@ fn run_file_with(path: &std::path::Path, follow: bool, on: &mut dyn FnMut(Update
     if !on(Update::Loaded) {
         return;
     }
-    let (tx, woken) = std::sync::mpsc::channel();
+    let Wake { look, poll, tx, rx: woken } = wake;
     let watch = olo_kit_base::watch::watch([path.to_path_buf()], move |_| {
         let _ = tx.send(());
     });
-    let wait = if watch.is_some() { LOOK } else { POLL };
     // (What was written before the watch began is read at once.)
     let mut first = true;
     let mut last_read: Option<std::time::Instant> = None;
     loop {
         if !std::mem::take(&mut first) {
-            wait_for(&woken, wait);
+            wait_for(&woken, wait_for_more(watch.as_ref(), path, look, poll));
             pace(last_read);
         }
         while woken.try_recv().is_ok() {}
@@ -541,7 +626,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = 1_000_000u64;
         let mut files = Vec::new();
-        for (name, times) in [("old", [100, 200]), ("middle", [300, 400]), ("written", [500, 600])] {
+        for (name, times) in [("old", [100, 200]), ("middle", [300, 500]), ("written", [500, 600])] {
             let path = dir.path().join(format!("{name}.journal"));
             let said: Vec<String> = times.iter().map(|t| format!("{name} at {t}")).collect();
             let entries: Vec<(u64, Vec<(&str, &str)>)> = times.iter().zip(&said).map(|(t, m)| (t * s, vec![("MESSAGE", m.as_str()), ("_COMM", "olo-app-serv")])).collect();
@@ -551,7 +636,7 @@ mod tests {
         }
         let read = |from: Option<u64>| {
             let mut messages = Vec::new();
-            run_files(&files, false, from, &mut |u| {
+            run_files(&files, false, from, Wake::default(), &mut |u| {
                 if let Update::Lines { new, .. } = u {
                     messages.extend(new.into_iter().map(|l| l.message));
                 }
@@ -559,13 +644,161 @@ mod tests {
             });
             messages
         };
-        // (From 450 s: the file being written, and the one before it, which may reach that far.)
-        assert_eq!(read(Some(450 * s)), ["middle at 300", "middle at 400", "written at 500", "written at 600"]);
+        // (From 450 s: the file being written, and the one before it, which may reach that far;
+        // from 500 s, the one before it too, whose last is of that microsecond.)
+        let both = ["middle at 300", "middle at 500", "written at 500", "written at 600"];
+        assert_eq!(read(Some(450 * s)), both);
+        assert_eq!(read(Some(500 * s)), both, "a file whose next begins where the read does");
         assert_eq!(read(Some(700 * s)), ["written at 500", "written at 600"], "the file being written is always read");
         assert_eq!(read(None).len(), 6);
     }
 
     const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    /// How [`journal_of`] spoils the file it writes.
+    #[derive(Clone, Copy)]
+    enum Damage {
+        Not,
+        /// Its first entry array isn't one.
+        Array,
+        /// Its header, all there, isn't a journal's.
+        Header,
+    }
+
+    /// A journal file of `said`, a second apart from `at` seconds.
+    fn journal_of(path: &std::path::Path, at: u64, said: &[&str], damage: Damage) {
+        let fields: Vec<Vec<(&str, &str)>> = said.iter().map(|m| vec![("MESSAGE", *m), ("_COMM", "olo-app-serv")]).collect();
+        let entries: Vec<(u64, &[(&str, &str)])> = fields.iter().enumerate().map(|(i, f)| ((at + i as u64) * 1_000_000, f.as_slice())).collect();
+        journal::tests::write_journal(path, false, false, &entries);
+        let mut bytes = std::fs::read(path).unwrap();
+        match damage {
+            Damage::Not => return,
+            Damage::Array => {
+                let array = u64::from_le_bytes(bytes[176..184].try_into().unwrap()) as usize;
+                bytes[array] = 0xEE;
+            }
+            Damage::Header => bytes[..8].copy_from_slice(b"NOTAJRNL"),
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// What following the journal at `path` gives, on a thread of its
+    /// own, doing `steps` one at a time, each at a look that found nothing
+    /// more: each line's text, and why it failed, until it failed or
+    /// `lines` have come. None: it went on past the hang guard (the reader
+    /// is then woken to end, and waited for).
+    fn journal_followed(path: &std::path::Path, steps: Vec<Box<dyn FnOnce() + Send>>, lines: usize) -> Option<(Vec<String>, Failed)> {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let wake = Wake::heard_only();
+        let poke = wake.tx.clone();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let (done, finished) = std::sync::mpsc::channel();
+        let path = path.to_owned();
+        std::thread::spawn(move || {
+            let mut steps = steps.into_iter();
+            let (mut said, mut failed, mut looked) = (Vec::new(), None, false);
+            run_files(std::slice::from_ref(&path), true, None, wake, &mut |u| match u {
+                _ if stopped.load(Relaxed) => false,
+                Update::Lines { new, more } => {
+                    looked = new.is_empty() && more.is_empty();
+                    said.extend(new.into_iter().map(|l| l.message));
+                    if looked && let Some(step) = steps.next() {
+                        step();
+                    }
+                    said.len() < lines
+                }
+                Update::Failed(why) => {
+                    failed = Some((why, looked));
+                    false
+                }
+                Update::Loaded => true,
+            });
+            let _ = done.send((said, failed));
+        });
+        ended(&finished, &stop, &poke)
+    }
+
+    /// What the reader on another thread sent `finished`, within the hang
+    /// guard; past it, the reader is told to `stop`, woken to see it, and
+    /// waited for (as long again at most), so a test that failed ends.
+    fn ended<T>(finished: &std::sync::mpsc::Receiver<T>, stop: &std::sync::atomic::AtomicBool, poke: &std::sync::mpsc::Sender<()>) -> Option<T> {
+        let read = finished.recv_timeout(HANG_GUARD).ok();
+        if read.is_none() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = poke.send(());
+            let _ = finished.recv_timeout(HANG_GUARD);
+        }
+        read
+    }
+
+    /// A journal followed and replaced: by a file with entries already
+    /// (as journald does), read at once; moved away and made again a bit
+    /// at a time (no file, an empty one, then all of it), waited for; by
+    /// a file that isn't a journal, a look that found nothing more, then
+    /// the failure. The new file's entries waited for the next change, or
+    /// the half minute of `LOOK` (here the reader waits only for what it
+    /// hears of, so they never came), and a replacement that couldn't be
+    /// opened was passed over for good.
+    #[test]
+    fn a_journal_replaced_is_read_or_waited_for_or_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("user-1000.journal");
+        let (good, bad) = (dir.path().join("good.journal"), dir.path().join("bad.journal"));
+        let after = || ["before", "after one", "after two"].map(String::from).to_vec();
+        journal_of(&path, 100, &["before"], Damage::Not);
+        journal_of(&good, 200, &["after one", "after two"], Damage::Not);
+        let whole = std::fs::read(&good).unwrap();
+        let (from, to) = (good.clone(), path.clone());
+        let read = journal_followed(&path, vec![Box::new(move || std::fs::rename(from, to).unwrap())], 3);
+        assert_eq!(read, Some((after(), None)), "a file with entries put in its place");
+        journal_of(&path, 100, &["before"], Damage::Not);
+        let (away, empty, written) = (path.clone(), path.clone(), path.clone());
+        let steps: Vec<Box<dyn FnOnce() + Send>> = vec![
+            Box::new(move || std::fs::rename(&away, away.with_extension("journal~")).unwrap()),
+            Box::new(move || std::fs::write(empty, b"").unwrap()),
+            Box::new(move || std::fs::write(written, whole).unwrap()),
+        ];
+        assert_eq!(journal_followed(&path, steps, 3), Some((after(), None)), "made again a bit at a time");
+        journal_of(&path, 100, &["before"], Damage::Not);
+        journal_of(&bad, 200, &["after one"], Damage::Header);
+        let (from, to) = (bad.clone(), path.clone());
+        let read = journal_followed(&path, vec![Box::new(move || std::fs::rename(from, to).unwrap())], 3);
+        let why = "The journal couldn't be read: not a journal file".to_owned();
+        assert_eq!(read, Some((vec!["before".to_owned()], Some((why, true)))), "a file that isn't a journal put in its place");
+    }
+
+    /// A journal file that can't be read: the one being written fails the
+    /// read, after what was read before it and a look that found nothing
+    /// more (so `--print` writes the line it held back); an older one is
+    /// passed over. It was taken for the end, and the journal showed as
+    /// all there was.
+    #[test]
+    fn a_journal_that_cant_be_read_fails_the_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |old: (&str, Damage), written: (&str, Damage)| {
+            let files = [dir.path().join("old.journal"), dir.path().join("written.journal")];
+            journal_of(&files[0], 100, &[old.0], old.1);
+            journal_of(&files[1], 200, &[written.0], written.1);
+            let (mut said, mut failed, mut idle): (Vec<String>, Failed, bool) = (Vec::new(), None, false);
+            run_files(&files, false, None, Wake::default(), &mut |u| {
+                match u {
+                    Update::Lines { new, more } => {
+                        idle = new.is_empty() && more.is_empty();
+                        said.extend(new.into_iter().map(|l| l.message));
+                    }
+                    Update::Failed(why) => failed = Some((why, idle)),
+                    Update::Loaded => idle = false,
+                }
+                true
+            });
+            (said, failed)
+        };
+        let failed = |why: &str| (vec!["kept".to_owned()], Some((format!("The journal couldn't be read: {why}"), true)));
+        assert_eq!(read(("kept", Damage::Not), ("lost", Damage::Array)), failed("an entry array that isn't one"), "the file being written");
+        assert_eq!(read(("lost", Damage::Array), ("kept", Damage::Not)), (vec!["kept".to_owned()], None), "an older file");
+        assert_eq!(read(("kept", Damage::Not), ("lost", Damage::Header)), failed("not a journal file"), "the file being written, not a journal's");
+    }
 
     /// Why a followed log failed, and whether an update with no lines (a
     /// look that found nothing more, which lets `--print` write the line
@@ -575,8 +808,10 @@ mod tests {
     /// What reading `path` (following it) gives, on a thread of its own:
     /// each line's text, and why it failed, until `more` says that's all.
     /// `on_loaded` runs once it's read, and `seen` once another file is
-    /// seen at its name. None: it went on past the hang guard (and the
-    /// reader then ends at its next update).
+    /// seen at its name. The reader looks only when it hears of a change,
+    /// never on the clock, so a change it doesn't hear of fails the test.
+    /// None: it went on past the hang guard (the reader is then woken to
+    /// end, and waited for).
     fn followed(
         path: &std::path::Path,
         mut on_loaded: impl FnMut() + Send + 'static,
@@ -588,11 +823,14 @@ mod tests {
         let path = path.to_owned();
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let wake = Wake::heard_only();
+        let poke = wake.tx.clone();
         std::thread::spawn(move || {
             let (mut said, mut failed, mut looked) = (Vec::new(), None, false);
             run_file_with(
                 &path,
                 true,
+                wake,
                 &mut |u| match u {
                     _ if stopped.load(Relaxed) => false,
                     Update::Lines { new, .. } => {
@@ -613,9 +851,7 @@ mod tests {
             );
             let _ = done.send((said, failed));
         });
-        let read = finished.recv_timeout(HANG_GUARD).ok();
-        stop.store(true, Relaxed);
-        read
+        ended(&finished, &stop, &poke)
     }
 
     /// A FIFO made at `path`.
@@ -830,7 +1066,7 @@ mod tests {
             let log = path.clone();
             std::thread::spawn(move || {
                 let (mut given, mut k) = (Vec::new(), 0);
-                run_file(&log, false, &mut |u| {
+                run_file(&log, false, Wake::default(), &mut |u| {
                     if let Update::Lines { new, .. } = u {
                         given.extend(new.into_iter().map(|l| l.message));
                         if k == 0 || every {
@@ -879,7 +1115,7 @@ mod tests {
             let piece = |m: &String| (LONGEST - 3..=LONGEST).contains(&m.chars().count()) && !(is_text && m.contains('\u{FFFD}'));
             let mut given = Vec::new();
             // (Up to the first piece.)
-            run_file(&path, false, &mut |u| {
+            run_file(&path, false, Wake::default(), &mut |u| {
                 if let Update::Lines { new, .. } = u {
                     given.extend(new.into_iter().map(|l| l.message));
                 }

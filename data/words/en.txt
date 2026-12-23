@@ -20,6 +20,7 @@
 ({} by their size)
 *.qcow2, *.vdi, *.vmdk (large, changing while in use)
 *.swp, *~, .#*
++{n}
 +{n} more
 /etc/hosts can't be read: {}
 /etc/sudoers.d/olo-agent-armada removed
@@ -782,6 +783,7 @@ Auto Approve in “{}”
 Auto Approve turns off.
 Auto Approve {}’s boxes
 Auto Approve: Yes in {} s
+Auto Approve: {}
 Auto approved
 Auto mode refused {n} actions: {}
 Auto mode refused {n} commands: {}
@@ -2041,6 +2043,8 @@ Every program Olo Agent Armada starts has ~/tmp as its temporary folder (TMPDIR)
 Every regular account
 Every step ran, and it still needs: {}.
 Every step ran.
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
 Every week
 Every weekday
 Every window a column of its own width, in a strip that scrolls to the active one.
@@ -2552,6 +2556,10 @@ ID
 IMAP
 IMAP over TLS is on port 993.
 INI
+Its menu needs you: slow response
+Keep less scrollback on this computer?
+Keep less scrollback on {}?
+Keep {n} Lines
 Leftovers
 IP Address: {}
 IP address:
@@ -2840,8 +2848,13 @@ Remove the olo-agent-armada account, its home and the Vault
 Remove {} Vault items?
 Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
+Reply withheld
+Reply withheld by the provider
 Rotate automatically in tablet mode
 Saving which Chrome to start…
+Scrollback on This Host
+Scrollback on this computer is now {n} lines.
+Scrollback on {} is now {n} lines.
 Setting up the Vault service…
 Share For
 Share with project’s agents
@@ -2850,6 +2863,7 @@ Take Photo
 That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 The camera stopped as the video started.
+The host answered something else.
 The photo couldn’t be saved: {}
 The camera key can turn the camera off
 The camera key can't turn the camera off
@@ -2891,6 +2905,7 @@ the sound server didn't say which microphone it opened for “{}”
 the sound server stopped
 there was no microphone
 Update the Service
+{n} Lines
 {n} interrupted downloads
 {} from {} replaces {}, which is removed.
 Don’t Replace
@@ -8277,6 +8292,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} sent {} ({})
 {} sent “{}”
 {} sessions with {} are back on {}.
+{} set scrollback on this host to {n} lines.
 {} shared with this screen
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} signed in. Quit agy now.
@@ -9218,7 +9234,6 @@ No such forward in this project.
 Connect to the host first.
 Agent Details
 Agent Details…
-Content filtered
 Context
 Entry model
 Needs approval
@@ -10720,6 +10735,7 @@ Choose a conversation
 Choose a response
 Content filter
 Cut off
+Cut off: start it again
 {} cut off at logout
 {} disconnected
 Decision

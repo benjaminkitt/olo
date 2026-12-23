@@ -1034,7 +1034,7 @@ fn place(folder: &HeldDir, part: &str, name: &str) -> std::io::Result<String> {
 }
 
 /// `from` renamed `to` in `folder`; where `fresh`, never over one there (`AlreadyExists`).
-fn rename_at(folder: &HeldDir, from: &str, to: &str, fresh: bool) -> std::io::Result<()> {
+pub(super) fn rename_at(folder: &HeldDir, from: &str, to: &str, fresh: bool) -> std::io::Result<()> {
     let (from, to) = (HeldDir::name(from)?, HeldDir::name(to)?);
     let fd = folder.0.as_raw_fd();
     // SAFETY: a descriptor we hold, names of ours.
@@ -1042,11 +1042,26 @@ fn rename_at(folder: &HeldDir, from: &str, to: &str, fresh: bool) -> std::io::Re
     if done == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
-fn unlink(folder: &HeldDir, name: &str) {
-    if let Ok(c) = HeldDir::name(name) {
-        // SAFETY: a descriptor we hold, a name of ours.
-        unsafe { libc::unlinkat(folder.0.as_raw_fd(), c.as_ptr(), 0) };
+/// Whatever is at `name` in `folder`, if anything, renamed `name.kept-ID` beside it: whole, as
+/// one file or folder still, and never over another. Its new name, where there was something.
+pub(super) fn set_aside(folder: &HeldDir, name: &str) -> std::io::Result<Option<String>> {
+    let kept = format!("{name}.kept-{}", new_id());
+    match rename_at(folder, name, &kept, true) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        done => done.map(|()| Some(kept)),
     }
+}
+
+pub(super) fn unlink(folder: &HeldDir, name: &str) {
+    let _ = remove_at(folder, name, 0);
+}
+
+/// `name` taken out of `folder`: a file or a link, or with `AT_REMOVEDIR` an empty folder.
+pub(super) fn remove_at(folder: &HeldDir, name: &str, flags: libc::c_int) -> std::io::Result<()> {
+    let name = HeldDir::name(name)?;
+    // SAFETY: a descriptor we hold, a name of ours.
+    let done = unsafe { libc::unlinkat(folder.0.as_raw_fd(), name.as_ptr(), flags) };
+    if done == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
 /// What `name` in `folder` is, never through a link.

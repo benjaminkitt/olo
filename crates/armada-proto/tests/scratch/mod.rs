@@ -27,7 +27,8 @@ impl TestDir {
             base
         } else {
             let base = root();
-            if base.as_os_str().len() <= max_parent { base } else { PathBuf::from("/var/tmp") }
+            // (Tests give the daemon paths under it as text.)
+            if base.as_os_str().len() <= max_parent && base.to_str().is_some() { base } else { PathBuf::from("/var/tmp") }
         };
         // Drop the descriptive tag before giving up space for the random name.
         let tag = if base.as_os_str().len() + tag.len() <= max_parent { tag } else { "" };

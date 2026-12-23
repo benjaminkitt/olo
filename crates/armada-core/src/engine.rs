@@ -101,6 +101,8 @@ pub(crate) use pin_source::source_refusal as pin_source_refusal;
 mod prune;
 #[path = "runs.rs"]
 pub mod runs;
+#[path = "scrollback.rs"]
+mod scrollback;
 #[path = "sent_about.rs"]
 mod sent_about;
 #[path = "slot_size.rs"]
@@ -515,6 +517,12 @@ pub struct ArmadaEngine {
     /// end): one changing it never puts back what another changed meanwhile, a source taken
     /// off or set among it. Before the sources' own lock, never after it.
     pin_writes: Mutex<()>,
+    /// Held through a change of the host's scrollback, from the check of what it keeps to
+    /// the push saying the new number (`scrollback`): two people changing it at once are
+    /// taken one after the other, so neither lowers it unasked, the store and the terminals
+    /// end on the same number, and the pushes leave in the order of the changes. Takes no
+    /// other of the engine's locks but the store's and the push subscribers'.
+    pub(crate) scrollback_change: Mutex<()>,
     /// Which agents may owe an answer to a press on their pins (`pin_press`).
     presses_owed: pin_press::Owed,
     /// The pins (project, name) whose questions the ask limits held from the person, each
@@ -557,6 +565,14 @@ pub struct ArmadaEngine {
     /// Where a test holds an agent's typed road between its read and its take.
     #[cfg(test)]
     typing_hold: deliver::AgentHold,
+    /// Where a test holds a change of the host's scrollback between its store and its
+    /// terminals, keyed by the lines asked ("scrollback", "25000").
+    #[cfg(test)]
+    pub(crate) scrollback_hold: deliver::AgentHold,
+    /// Told "waiting" where a test watches and a change of the host's scrollback has to wait
+    /// for another's to end ([`Self::scrollback_change`]).
+    #[cfg(test)]
+    pub(crate) scrollback_waits: Mutex<Option<mpsc::Sender<&'static str>>>,
     /// A test can draw a chooser after the paste and before the submit check.
     #[cfg(test)]
     submit_hold: deliver::AgentHold,
@@ -1355,6 +1371,8 @@ impl ArmadaEngine {
         let db = Arc::new(Db::open(state_dir.join("armada.db"))?);
         let push_subs = Arc::new(Mutex::new(Vec::new()));
         let ptys = Arc::new(PtyManager::new());
+        // (Before any terminal is started or taken up from the build before.)
+        ptys.set_scrollback(scrollback::kept(&db) as usize);
         let jobs = Arc::new(JobRunner::new(db.clone(), state_dir.clone(), push_subs.clone(), ptys.clone()));
         let screens = Arc::new(ScreenManager::new(db.clone(), &home_dir, runtime));
         let agy_auth = Arc::new(AgyAuthManager::new(state_dir.clone(), home_dir.clone()));
@@ -1453,6 +1471,10 @@ impl ArmadaEngine {
             #[cfg(test)]
             typing_hold: deliver::AgentHold::default(),
             #[cfg(test)]
+            scrollback_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            scrollback_waits: Mutex::new(None),
+            #[cfg(test)]
             submit_hold: deliver::AgentHold::default(),
             #[cfg(test)]
             start_hold: deliver::AgentHold::default(),
@@ -1469,6 +1491,7 @@ impl ArmadaEngine {
             pin_draws: pin_draw::PinDraws::default(),
             sources: Arc::default(),
             pin_writes: Mutex::new(()),
+            scrollback_change: Mutex::new(()),
             presses_owed: pin_press::Owed::default(),
             held_tells: Mutex::new(std::collections::BTreeSet::new()),
             marks_carried: Mutex::new(HashSet::new()),
@@ -1630,6 +1653,7 @@ impl ArmadaEngine {
                             send(ServerPush::PtyOutput { tree_id, handle, bytes, pty_id: Some(pty_id), seq: Some(seq) });
                         }
                         Some(PtyEvent::Resized { pty_id, tree_id, handle, seq, cols, rows }) => send(ServerPush::PtyResized { tree_id, handle, pty_id, seq, cols, rows }),
+                        Some(PtyEvent::Scrollback { pty_id, tree_id, handle, seq, lines }) => send(ServerPush::PtyScrollback { tree_id, handle, pty_id, seq, lines }),
                         Some(PtyEvent::Exited { pty_id, tree_id, handle, code }) => {
                             if !is_job && let Some(engine) = engine_weak.upgrade() {
                                 engine.end_pin_updates(&tree_id, &handle);
@@ -1677,12 +1701,12 @@ impl ArmadaEngine {
         Ok(pty_tx)
     }
 
-    /// A job's terminal's push (its output, its size, its end, a copy offered) sent to the presence
-    /// channels attached to it alone; a channel that didn't take it (gone, or too far behind)
-    /// evicted cleanly outside all locks; none left once it has ended.
+    /// A job's terminal's push (its output, size and scrollback, its end, a copy offered) sent
+    /// to the presence channels attached to it alone; a channel that didn't take it (gone, or
+    /// too far behind) evicted cleanly outside all locks; none left once it has ended.
     fn to_viewers(&self, push: ServerPush) {
         let (handle, ended) = match &push {
-            ServerPush::PtyOutput { handle, .. } | ServerPush::PtyResized { handle, .. } | ServerPush::PtyCopied { handle, .. } => (handle, false),
+            ServerPush::PtyOutput { handle, .. } | ServerPush::PtyResized { handle, .. } | ServerPush::PtyScrollback { handle, .. } | ServerPush::PtyCopied { handle, .. } => (handle, false),
             ServerPush::PtyExited { handle, .. } => (handle, true),
             _ => return,
         };
@@ -1708,6 +1732,7 @@ impl ArmadaEngine {
         let (tree_id, handle) = match &push {
             ServerPush::PtyOutput { tree_id, handle, .. }
             | ServerPush::PtyResized { tree_id, handle, .. }
+            | ServerPush::PtyScrollback { tree_id, handle, .. }
             | ServerPush::PtyCopied { tree_id, handle, .. }
             | ServerPush::PtyExited { tree_id, handle, .. } => (tree_id.clone(), handle.clone()),
             _ => return,
@@ -4288,7 +4313,7 @@ impl ArmadaEngine {
     fn daemon_status_for(&self, caller: &CallerContext) -> DaemonStatus {
         let mut status = self.daemon_status();
         if caller.include_token_pool {
-            status.token_pool = Some(self.cached_pool_switches());
+            status.token_pool = Some(self.pool_for_requests().switches());
         }
         if matches!(caller.principal, olo_armada_proto::Principal::Operator) {
             let probes = self.cached_status_probes();
@@ -5401,6 +5426,7 @@ impl ArmadaEngine {
                 let _ = self.db.record_audit(caller.user.as_ref(), "daemon_hold", "daemon", serde_json::json!({ "until": until_epoch_ms, "reason": reason }));
                 Ok(ResponseData::DaemonStatus(self.daemon_status()))
             }
+            Request::DaemonScrollback { lines, lower } => self.set_scrollback(caller, lines, lower),
 
             Request::HostSyncRetry => {
                 if let Some(agent) = self.resolve_caller_agent(caller)? {
@@ -8433,7 +8459,7 @@ impl ArmadaEngine {
             return Err(("start_failed".into(), why));
         }
 
-        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv).and_then(|_| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &mut argv)) {
+        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv).and_then(|_| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &ep.run, &mut argv)) {
             self.endpoints.retire_run(tree_id, handle, ep.spawn);
             return Err(reason);
         }
@@ -9318,9 +9344,12 @@ impl ArmadaEngine {
         // (Read as asked: lingering turned off under a running daemon is said at the next.)
         let (sockets_in_logins, cut_off) = self.endpoints.standing();
         let rel = self.host_sync.release();
+        // (A hold that comes later then reaches each agent's row as the pool's files change,
+        // not at the next status.)
+        self.watch_account_files();
         DaemonStatus {
             account_pool_revision: Some(olo_armada_proto::ACCOUNT_POOL_REVISION),
-            account_holds: self.cached_account_holds().into_iter().filter(|h| self.report_hold(h)).collect(),
+            account_holds: self.account_holds().into_iter().filter(|h| self.report_hold(h)).collect(),
             wire: olo_armada_proto::WIRE_LEVEL,
             version: env!("CARGO_PKG_VERSION").into(),
             protocol_version: PROTOCOL_VERSION,
@@ -9334,6 +9363,7 @@ impl ArmadaEngine {
             elevation_holder: self.elevation.holder(),
             upgrade_hold_until: hold_until,
             upgrade_hold_reason: hold_reason,
+            scrollback_lines: Some(self.scrollback_lines()),
             trees: trees_count,
             live_agents,
             connected_users: self.people.entries().len(),
@@ -10477,6 +10507,28 @@ impl ArmadaEngine {
         );
     }
 
+    /// The folders a conversation's record names, in words: not those the daemon added to its
+    /// agent's workspace, which Antigravity's names with the agent's own. They are an agent's
+    /// rules folder (`STATE/agents/ID/rules`) and a run's of skills or servers
+    /// (`ROOT/r/RUN/skills`, `mcp`), told by its layout, since its root may have been another
+    /// daemon's or another build's.
+    fn folders_named(&self, folders: &[PathBuf]) -> String {
+        let agents = self.state_dir.join("agents");
+        let whole = std::path::absolute(&agents).ok();
+        let added = |folder: &std::path::Path| {
+            let mut up = folder.iter().rev().map(|name| name.to_str().unwrap_or_default());
+            let (last, id, above) = (up.next(), up.next().unwrap_or_default(), up.next());
+            let of_run = above == Some("r") && id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            match last {
+                Some("rules") => folder.ancestors().nth(2).is_some_and(|above| above == agents || Some(above) == whole.as_deref()),
+                Some("skills" | "mcp") => of_run,
+                _ => false,
+            }
+        };
+        let named: Vec<_> = folders.iter().filter(|f| !added(f)).map(|f| f.display().to_string()).collect();
+        if named.is_empty() { "another folder".into() } else { named.join(" and ") }
+    }
+
     /// The conversation `cid` that `stored` would resume, checked as its own by its harness's
     /// record ([`crate::conversations::owner`]): one naming other folders, never its own, is
     /// forgotten, said in its events and the audit with its id, record and the folders it
@@ -10496,10 +10548,6 @@ impl ArmadaEngine {
                 }
                 let said = serde_json::json!({ "conversation_id": cid, "record": record, "folders": folders, "cwd": cwd });
                 let _ = self.db.record_audit(caller.user.as_ref(), "resume_refused", &format!("{tree_id}/{handle}"), said.clone());
-                // (In words, the folders it was begun in: not the daemon's own an agent is
-                // started with, Antigravity's rules folder, which its record names first.)
-                let theirs: Vec<&PathBuf> = folders.iter().filter(|f| !f.starts_with(&self.state_dir)).collect();
-                let named = if theirs.is_empty() { folders.iter().collect() } else { theirs };
                 let _ = self.emit(
                     &tree_id,
                     Some(&stored.agent_id),
@@ -10507,7 +10555,7 @@ impl ArmadaEngine {
                     EventKind::DaemonNotice,
                     format!(
                         "{handle}'s recorded conversation {cid} is of {} by its record ({}), not of {cwd}: not resumed, and forgotten. It starts afresh.",
-                        named.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" and "),
+                        self.folders_named(&folders),
                         record.display()
                     ),
                     said,
@@ -10920,6 +10968,7 @@ pub(crate) mod tests {
     mod codex_restart_resume_tests;
     mod tree_restore;
     mod account_path;
+    mod rules_folder;
     use super::*;
     use olo_armada_proto::{AuthLevel, BoardSection, CliKind, Effort, InboxKind, PresenceEntry, TreeManifest, UserIdentity, UserProfile, WaitState};
 
@@ -11183,17 +11232,17 @@ for i in range(0, len(args), 2):
 
     /// Whether this is test `name` (of this module) run again in a process of its own; where
     /// it isn't, it is run so first, and must pass there. (For a test that changes what its
-    /// process has, which every other test there would meet.)
+    /// process has, which every other test there would meet: so the name in the environment
+    /// is not enough, and it must be this one's parent that ran it, for that test alone.)
     fn alone(name: &str) -> bool {
         const ALONE: &str = "OLO_ARMADA_TEST_ALONE";
-        if std::env::var_os(ALONE).is_some_and(|n| n == name) {
+        let test = format!("engine::tests::{name}");
+        let args = ["--exact", &test, "--nocapture", "--test-threads=1"];
+        let run_by = |parent: u32| format!("{parent} {name}");
+        if std::env::var_os(ALONE).is_some_and(|said| said == *run_by(std::os::unix::process::parent_id())) && std::env::args_os().skip(1).eq(args) {
             return true;
         }
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &format!("engine::tests::{name}"), "--nocapture", "--test-threads=1"])
-            .env(ALONE, name)
-            .output()
-            .unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(args).env(ALONE, run_by(std::process::id())).output().unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && said.contains("1 passed"), "in a process of its own:\n{said}{}", String::from_utf8_lossy(&out.stderr));
         false
@@ -12912,14 +12961,14 @@ for i in range(0, len(args), 2):
 
     /// A job runs on a terminal of its own: what its program writes goes to the windows that
     /// show it (attached on their own presence channel) and no others, a person's own
-    /// channel alone, till it is let go, and its sizes too, numbered after the snapshot as an
-    /// agent's terminal's changes are; what a person types reaches the program, and is kept
-    /// nowhere: the record says who typed and how much, once a burst (ended by an Enter, or
-    /// a quiet second). An agent attaches to none. (The fault each catches: a job's output
-    /// sent to every app, as an agent's terminal's is, or to a window that left it; its size
-    /// told to none, its copy never the host's size; one person's window made to show
-    /// another's; an answer typed (a password) written in the daemon's state; each key an
-    /// event of the project, its rhythm told.)
+    /// channel alone, till it is let go, and its sizes and the lines it keeps too, numbered
+    /// after the snapshot as an agent's terminal's changes are; what a person types reaches
+    /// the program, and is kept nowhere: the record says who typed and how much, once a burst
+    /// (ended by an Enter, or a quiet second). An agent attaches to none. (The fault each
+    /// catches: a job's output sent to every app, as an agent's terminal's is, or to a window
+    /// that left it; its size or its scrollback told to none, its copy never the host's; one
+    /// person's window made to show another's; an answer typed (a password) written in the
+    /// daemon's state; each key an event of the project, its rhythm told.)
     #[test]
     fn a_jobs_terminal_is_shown_where_it_is_attached_alone_and_what_is_typed_is_kept_nowhere() {
         let (eng, dir) = test_engine();
@@ -12961,6 +13010,16 @@ for i in range(0, len(args), 2):
             }
         };
         assert!(resized.as_ref().is_some_and(|(p, seq)| *p == pty_id && *seq > at), "its size wasn't told where it is shown, after its snapshot: {resized:?}");
+        assert!(ask(&eng, &dana, Request::DaemonScrollback { lines: 25_000, lower: false }).ok);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let kept = loop {
+            match shown_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(ServerPush::PtyScrollback { handle: h, pty_id: p, seq, lines: 25_000, .. }) if h == handle => break Some((p, seq)),
+                Ok(_) => {}
+                Err(_) => break None,
+            }
+        };
+        assert!(kept.as_ref().is_some_and(|(p, seq)| *p == pty_id && resized.is_some_and(|(_, size)| *seq > size)), "the lines it keeps weren't told where it is shown, after its size: {kept:?}");
         let typed = |bytes: &[u8]| {
             let reply = ask(&eng, &dana, Request::PtyInput { tree_id: "t".into(), handle: handle.clone(), bytes: bytes.to_vec(), writer: None, seq: 0, typed: true, pty_id: Some(pty_id.clone()), keys: Vec::new() });
             assert!(reply.ok, "{:?}", reply.error);
@@ -19718,11 +19777,16 @@ done
         let line = serde_json::json!({"type":"user","sessionId":"session","cwd":dir.to_str().unwrap(),
             "message":{"role":"user","content":"Paint the gate."}});
         std::fs::write(&path, format!("{line}\n")).unwrap();
-        let mut agent = eng.db.get_agent("t", "kim").unwrap();
-        agent.lineage.conversation_id = Some("session".into());
-        agent.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
-        agent.lineage.fresh_unconfirmed = false;
-        eng.db.save_agent(&mut agent).unwrap();
+        let agent = eng
+            .db
+            .update_agent("t", "kim", |a| {
+                a.lineage.conversation_id = Some("session".into());
+                // (With its run token, as a hook sets them: a look under way can't put the old one back.)
+                a.lineage.cli_session_id = Some("session".into());
+                a.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
+                a.lineage.fresh_unconfirmed = false;
+            })
+            .unwrap();
         eng.account_conversation(&agent);
         eng.before_restart(&agent).unwrap();
         eng.hold_clock();
@@ -20103,11 +20167,16 @@ open('reply','wb').write(s.makefile('rb').readline())
         let path = managed.join("projects").join(crate::harness::claude_project_key(dir.to_str().unwrap())).join("session.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "{\"sessionId\":\"session\"}\n").unwrap();
-        let mut agent = eng.db.get_agent("t","sam").unwrap();
-        agent.lineage.conversation_id = Some("session".into());
-        agent.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
-        agent.lineage.fresh_unconfirmed = false;
-        eng.db.save_agent(&mut agent).unwrap();
+        let agent = eng
+            .db
+            .update_agent("t", "sam", |a| {
+                a.lineage.conversation_id = Some("session".into());
+                // (With its run token, as a hook sets them: a look under way can't put the old one back.)
+                a.lineage.cli_session_id = Some("session".into());
+                a.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
+                a.lineage.fresh_unconfirmed = false;
+            })
+            .unwrap();
         eng.account_conversation(&agent);
         let failure = serde_json::json!({"hook_event_name":"StopFailure","session_id":"session",
             "error":"rate_limit","error_details":"You've hit your weekly limit"});
@@ -25684,11 +25753,8 @@ exec cat > "$PWD/keys""#;
         let record = eng.store_of(&manifest).agy_log(cid);
         std::fs::create_dir_all(record.parent().unwrap()).unwrap();
         std::fs::write(&record, "{\"type\":\"USER_INPUT\",\"content\":\"first\"}\n{\"type\":\"PLANNER_RESPONSE\",\"content\":\"ok\"}\n").unwrap();
-        until("its conversation recorded", 10, &|| {
-            let _ = eng.db.update_agent("site", "ag", |a| a.lineage.conversation_id = Some(cid.into()));
-            std::thread::sleep(Duration::from_millis(600));
-            eng.db.get_agent("site", "ag").unwrap().lineage.conversation_id.as_deref() == Some(cid)
-        });
+        // (With its run token, as a hook sets them: a look under way can't put the old one back.)
+        eng.db.update_agent("site", "ag", |a| (a.lineage.conversation_id, a.lineage.cli_session_id) = (Some(cid.into()), Some(cid.into()))).unwrap();
         std::fs::OpenOptions::new().append(true).open(&record).and_then(|mut f| std::io::Write::write_all(&mut f, b"{\"type\":\"USER_INPUT\",\"content\":\"third\"}\n")).unwrap();
         show(&work, 2, &screen);
         until("its line read a third time", 30, &|| matches!(state(), AgentState::QuotaExhausted { .. }));
@@ -25698,6 +25764,7 @@ exec cat > "$PWD/keys""#;
         until("idle past its reset", 30, &|| state() == AgentState::Idle);
         std::thread::sleep(Duration::from_millis(1500));
         assert_eq!(state(), AgentState::Idle, "its record's turn read as work past its reset");
+        assert_eq!(eng.db.get_agent("site", "ag").unwrap().lineage.conversation_id.as_deref(), Some(cid), "without its conversation, no record was read");
         assert!(ask(&eng, &lead, Request::SendKey { tree_id: "site".into(), handle: "ag".into(), key: "x".into() }).ok);
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "ag".into(), tree_subtree: false });
 
@@ -26394,7 +26461,10 @@ exec cat > "$PWD/keys""#;
 
     /// Request 56. An app can receive pushes on both sides of the snapshot before
     /// it loads it. Replaying only later numbers must give it the host's screen,
-    /// including a resize by another client.
+    /// including a resize by another client, and its history, as a person changes
+    /// the host's scrollback while the program writes. (The change was told apart
+    /// from the output: a copy let go of its oldest lines at another place than
+    /// the host, and kept lines the host had not, or lost some it had.)
     #[test]
     fn a_copy_from_any_attach_with_what_is_pushed_after_it_is_the_hosts_screen() {
         use olo_armada_pty::session::ON_SNAPSHOT_WAIT;
@@ -26420,7 +26490,7 @@ exec cat > "$PWD/keys""#;
         let sess = eng.ptys.get("site", "words").expect("its terminal");
         let next = || loop {
             let push = pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("hang guard waiting for the terminal's next push");
-            if matches!(&push, ServerPush::PtyOutput { handle, .. } | ServerPush::PtyResized { handle, .. } if handle == "words") {
+            if matches!(&push, ServerPush::PtyOutput { handle, .. } | ServerPush::PtyResized { handle, .. } | ServerPush::PtyScrollback { handle, .. } if handle == "words") {
                 break push;
             }
         };
@@ -26466,12 +26536,52 @@ exec cat > "$PWD/keys""#;
         write("red─", Some("inside UTF-8"), 110, 33);
         writer.write_all(b"!").unwrap();
         heard.push(next());
+        assert!(sess.plain_text(0).contains("first red─!"));
+
+        // The program writes numbered lines, a hundred at a time, each hundred heard before
+        // the next: a subscriber whose queue fills is told nothing more.
+        let mut written = 0;
+        let mut more = |heard: &mut Vec<ServerPush>, hundreds: usize| {
+            for _ in 0..hundreds {
+                let out: String = (written + 1..=written + 100).map(|n| format!("line {n}\n")).collect();
+                written += 100;
+                writer.write_all(out.as_bytes()).unwrap();
+                let (last, mut tail) = (format!("line {written}\r\n"), Vec::new());
+                while !tail.ends_with(last.as_bytes()) {
+                    let push = next();
+                    if let ServerPush::PtyOutput { bytes, .. } = &push {
+                        tail.extend_from_slice(bytes);
+                    }
+                    heard.push(push);
+                }
+            }
+        };
+        more(&mut heard, 100);
+        // The host comes to keep `lines` lines as the program writes, from before the change
+        // is asked for till after it is made.
+        let mut keep = |heard: &mut Vec<ServerPush>, lines: u32| {
+            let host = eng.clone();
+            let change = std::thread::spawn(move || ask(&host, &CallerContext::operator(), Request::DaemonScrollback { lines, lower: true }).ok);
+            while !change.is_finished() {
+                more(heard, 1);
+            }
+            assert!(change.join().unwrap());
+            more(heard, 50);
+            let told = heard.iter().rev().find_map(|p| if let ServerPush::PtyScrollback { lines, .. } = p { Some(*lines) } else { None });
+            assert_eq!(told, Some(lines), "the change was never told");
+        };
+        keep(&mut heard, 50_000);
+        attached.push(attach("with a long history", heard.len()));
+        keep(&mut heard, 10_000);
+        attached.push(attach("with fewer lines kept", heard.len()));
+        keep(&mut heard, 50_000);
         attached.push(attach("after last push", heard.len()));
         let (_, _, at, cols, rows) = *attached.last().unwrap();
         let host = sess.plain_text(0);
         drop(writer);
         sess.terminate(Duration::from_millis(300));
-        assert!(host.contains("first red─!"), "{host:?}");
+        let kept = host.lines().count();
+        assert!(kept > 11_000 && !host.lines().any(|l| l.trim_end() == "line 1000"), "the host's history, lowered then raised: {kept} lines from {:?}", host.lines().next());
         for (point, snapshot, seq, c, r) in attached {
             let (mut copy, _) = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(snapshot, false, None).expect("its snapshot decodes");
             assert_eq!(copy.size(), (c, r));
@@ -26486,6 +26596,11 @@ exec cat > "$PWD/keys""#;
                     ServerPush::PtyResized { seq: q, cols, rows, .. } if *q > now => {
                         assert_eq!(*q, now + 1, "attach {point}: a number missing");
                         copy.resize(*cols, *rows, 9, 18).unwrap();
+                        now = *q;
+                    }
+                    ServerPush::PtyScrollback { seq: q, lines, .. } if *q > now => {
+                        assert_eq!(*q, now + 1, "attach {point}: a number missing");
+                        copy.set_scrollback_lines(*lines as usize).unwrap();
                         now = *q;
                     }
                     _ => {}

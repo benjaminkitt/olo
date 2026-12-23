@@ -15,6 +15,10 @@ pub const MAX_AXIS: u16 = 4096;
 pub const IMAGE_BYTES: usize = 64 << 20;
 pub const SNAPSHOT_BYTES: usize = 128 << 20;
 pub const HISTORY_BYTES: usize = 128 << 20;
+/// How many lines of history a terminal keeps unless it is told otherwise
+/// ([`crate::GhosttyTerminal::set_scrollback_lines`]), and never more than
+/// [`HISTORY_BYTES`] of them.
+pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 pub const HEAP_BYTES: usize = 256 << 20;
 
 pub fn grid(cols: u16, rows: u16) -> Result<(), VtError> {

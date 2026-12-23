@@ -594,12 +594,7 @@ fn build_cached_row(
         {
             fg = ansi16[(idx + 8) as usize];
         }
-        if cell.style.faint {
-            fg = themes::mix(fg, bg, 0.55);
-        }
-        if cell.style.inverse {
-            std::mem::swap(&mut fg, &mut bg);
-        }
+        (fg, bg) = themes::cell_colors(fg, bg, cell.style.faint, cell.style.inverse);
         let selected = row.selection.is_some_and(|(a, b)| (a as usize) <= col && col <= (b as usize));
         if selected {
             bg = selection_bg;
@@ -646,48 +641,9 @@ fn build_cached_row(
         let x = col as f32 * cw;
         let w = cw * span as f32;
 
-        // Underlines (all 5 styles!).
         if cell.style.underline != UnderlineStyle::None {
-            let uc = cell.style.underline_color.map(hsla).unwrap_or(st.fg);
-            let uy = m.baseline + (m.row * 0.12).max(1.0);
-            let t = (m.size / 12.0).round().max(1.0) * line_px;
-            match cell.style.underline {
-                UnderlineStyle::None => {}
-                UnderlineStyle::Single => shapes.push(Shape::Rect(x, uy, w, t, uc)),
-                UnderlineStyle::Double => {
-                    shapes.push(Shape::Rect(x, uy, w, t, uc));
-                    shapes.push(Shape::Rect(x, uy + 2.0 * t, w, t, uc));
-                }
-                UnderlineStyle::Curly => {
-                    let amp = (t * 1.35).max(1.0);
-                    let steps = 8usize;
-                    let mut pts = Vec::with_capacity(steps + 1);
-                    for i in 0..=steps {
-                        let frac = i as f32 / steps as f32;
-                        let px_ = x + w * frac;
-                        let py_ = uy + (frac * std::f32::consts::TAU).sin() * amp;
-                        pts.push((px_, py_));
-                    }
-                    shapes.push(Shape::Line(pts, t, uc));
-                }
-                UnderlineStyle::Dotted => {
-                    let dot = (t * 1.4).max(1.0);
-                    let mut dx = x;
-                    while dx < x + w {
-                        shapes.push(Shape::Rect(dx, uy, dot.min(x + w - dx), t, uc));
-                        dx += dot * 2.0;
-                    }
-                }
-                UnderlineStyle::Dashed => {
-                    let dash = (w * 0.36).max(2.0);
-                    let gap = (w * 0.16).max(1.0);
-                    let mut dx = x;
-                    while dx < x + w {
-                        shapes.push(Shape::Rect(dx, uy, dash.min(x + w - dx), t, uc));
-                        dx += dash + gap;
-                    }
-                }
-            }
+            let color = cell.style.underline_color.map(hsla).unwrap_or(st.fg);
+            underline(&mut shapes, cell.style.underline, m, x, w, color);
         }
 
         if cell.style.strikethrough {
@@ -853,6 +809,60 @@ pub fn rgba_to_render_image(rgba: &[u8], width: u32, height: u32) -> Option<Arc<
 fn wants_color_emoji(cluster: &str, wide: bool) -> bool {
     let Some(first) = cluster.chars().next() else { return false };
     (wide && !first.is_ascii()) || cluster.contains('\u{FE0F}') || ('\u{1F1E6}'..='\u{1F1FF}').contains(&first)
+}
+
+/// The underline of the cell `x` along its row and `w` wide, in one of the five styles.
+fn underline(shapes: &mut Vec<Shape>, style: UnderlineStyle, m: &Metrics, x: f32, w: f32, uc: Hsla) {
+    let line_px = (1.0 / m.scale).max(0.5);
+    let uy = m.baseline + (m.row * 0.12).max(1.0);
+    let t = (m.size / 12.0).round().max(1.0) * line_px;
+    match style {
+        UnderlineStyle::None => {}
+        UnderlineStyle::Single => shapes.push(Shape::Rect(x, uy, w, t, uc)),
+        UnderlineStyle::Double => {
+            shapes.push(Shape::Rect(x, uy, w, t, uc));
+            shapes.push(Shape::Rect(x, uy + 2.0 * t, w, t, uc));
+        }
+        UnderlineStyle::Curly => {
+            let amp = (t * 1.35).max(1.0);
+            let steps = 8usize;
+            let mut pts = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let frac = i as f32 / steps as f32;
+                let px_ = x + w * frac;
+                let py_ = uy + (frac * std::f32::consts::TAU).sin() * amp;
+                pts.push((px_, py_));
+            }
+            shapes.push(Shape::Line(pts, t, uc));
+        }
+        UnderlineStyle::Dotted => {
+            let dot = (t * 1.4).max(1.0);
+            let mut dx = x;
+            while dx < x + w {
+                shapes.push(Shape::Rect(dx, uy, dot.min(x + w - dx), t, uc));
+                dx += dot * 2.0;
+            }
+        }
+        UnderlineStyle::Dashed => {
+            let dash = (w * 0.36).max(2.0);
+            let gap = (w * 0.16).max(1.0);
+            let mut dx = x;
+            while dx < x + w {
+                shapes.push(Shape::Rect(dx, uy, dash.min(x + w - dx), t, uc));
+                dx += dash + gap;
+            }
+        }
+    }
+}
+
+/// Underlines `cells` cells from (`x`, `y`), each `w` wide, as the pane does its own: for a
+/// picture of a terminal.
+pub fn paint_underline(g: &mut Painter, m: &Metrics, at: (f32, f32), w: f32, cells: usize, style: UnderlineStyle, color: Hsla) {
+    let mut shapes = Vec::new();
+    for i in 0..cells {
+        underline(&mut shapes, style, m, i as f32 * w, w, color);
+    }
+    paint_shapes(g, &shapes, at);
 }
 
 fn is_box_char(c: char) -> bool {

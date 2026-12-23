@@ -920,6 +920,7 @@ mod tests {
                     elevation_holder: None,
                     upgrade_hold_until: None,
                     upgrade_hold_reason: None,
+                    scrollback_lines: None,
                     trees: 1,
                     live_agents: 1,
                     connected_users: 0,

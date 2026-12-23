@@ -202,17 +202,17 @@ pub mod shared {
     /// it, `olo-screen history`) something done there that wasn't an
     /// action of `olo-screen`'s: a passkey used without asking. One line
     /// of its `actions.jsonl`, as olo-screen writes its own (when, a kind,
-    /// its arguments); quietly nothing if it can't be written.
+    /// its arguments). The append runs in the background.
     pub fn log(screen: &str, kind: &str, args: &[String]) {
-        use std::io::Write as _;
-        let dir = screens_dir().join(screen);
+        let _ = log_queued(screen, kind, args);
+    }
+
+    /// Queue a history row and return a receipt for callers that need
+    /// to know when the append finishes.
+    pub fn log_queued(screen: &str, kind: &str, args: &[String]) -> std::io::Result<olo_screen_codec::history_files::ActionReceipt> {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let line = serde_json::json!({"at": at, "ms": 0, "kind": kind, "args": args});
-        if std::fs::create_dir_all(&dir).is_ok()
-            && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("actions.jsonl"))
-        {
-            let _ = writeln!(f, "{line}");
-        }
+        olo_screen_codec::history_files::queue_action(screens_dir(), screen.to_owned(), line.to_string())
     }
 
     /// Whether process `pid` runs on an agent screen.

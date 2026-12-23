@@ -11,10 +11,13 @@ fn activity(agent: &AgentView) -> String {
     if let Some(hold) = &agent.account_hold {
         return account_hold_action(hold).to_owned();
     }
+    // (Cut off, or its box about to be answered for it: its row's own words, below.)
+    let own_words = crate::sidebar_filter::cut_off_live(agent) || crate::sidebar_filter::auto_approving(agent);
     match &agent.state {
-        AgentState::WaitingApproval(b) if agent.cut_off.is_none() && b.tool.as_deref() != Some(olo_armada_proto::FOLDER_TRUST_TOOL) => return olo_kit::tr!("Needs approval").into(),
+        _ if own_words => {}
+        AgentState::WaitingApproval(b) if b.tool.as_deref() != Some(olo_armada_proto::FOLDER_TRUST_TOOL) => return olo_kit::tr!("Needs approval").into(),
         AgentState::SlowResponseMenu { .. } => return olo_kit::tr!("Slow response").into(),
-        AgentState::ContentFiltered { .. } => return olo_kit::tr!("Content filtered").into(),
+        AgentState::ContentFiltered { .. } => return olo_kit::tr!("Reply withheld").into(),
         _ => {}
     }
     if let Some(said) = agent_attention(agent) {
@@ -145,9 +148,9 @@ impl ArmadaApp {
         let state = activity(agent);
         let p = theme::palette();
         let mut word = StringView::new(state.clone()).cut_words(true).height(HEAD_ROW);
-        use crate::sidebar_filter::{AttentionSeverity, agent_attention_severity};
-        let severity = if agent.account_hold.is_some() { AttentionSeverity::Error } else { agent_attention_severity(agent) };
-        word = match severity {
+        use crate::sidebar_filter::AttentionSeverity;
+        // (In the ink its row's line has in the tree.)
+        word = match crate::sidebar_filter::row_attention(agent) {
             AttentionSeverity::Error => word.color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))),
             AttentionSeverity::Warning => word.color(warning_ink_on(p.panel_background, &p)),
             AttentionSeverity::None => word,

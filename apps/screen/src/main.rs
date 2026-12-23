@@ -15,6 +15,7 @@ mod sidebar;
 mod viewer;
 
 pub(crate) use olo_screen_pane::{export, history, moving, record, screens};
+use olo_screen_pane::screens::proc_start_ticks as proc_start_ticks_of;
 mod screen_fill;
 
 use std::{path::PathBuf, time::Duration};
@@ -193,7 +194,7 @@ fn stayed_why(o: &moving::Outcome) -> String {
     }
 }
 
-/// JSON payload printed by `olo-screen take`, including `"pid"` and `"started"`
+/// JSON payload printed by `olo-screen take`, including the launch identity
 /// so bridged `take --new` callers (and Rex's desktop owner tracker) always
 /// observe the newly started screen's exact session generation (`agyrev-da27b4f6e1` #3).
 fn take_result_json(s: &screens::Screen, outcome: &moving::Outcome) -> serde_json::Value {
@@ -201,6 +202,7 @@ fn take_result_json(s: &screens::Screen, outcome: &moving::Outcome) -> serde_jso
         "name": s.name,
         "pid": s.pid,
         "started": s.started,
+        "launch_token": s.launch_token,
         "went": outcome.went,
         "stayed": outcome.stayed,
     })
@@ -253,16 +255,21 @@ fn strip_quick_flag(command: &str, raw_rest: &[String]) -> (Vec<String>, bool) {
     (rest, quick)
 }
 
-/// Extract screen session `(pid, started)` ONLY from replies whose JSON
+/// Extract the screen generation from replies whose JSON
 /// describes the screen session itself (`start` and `take`), NEVER from
 /// `run` / `record-video` whose `"pid"` is the launched child program (Astra #9).
-fn answer_screen_gen(command: &str, answer: Option<&serde_json::Value>) -> (Option<i32>, Option<u64>) {
+fn answer_screen_gen(command: &str, answer: Option<&serde_json::Value>) -> Option<ScreenGen> {
     if !matches!(command, "start" | "take") {
-        return (None, None);
+        return None;
     }
-    let pid = answer.and_then(|v| v["pid"].as_i64()).and_then(|p| i32::try_from(p).ok());
-    let started = answer.and_then(|v| v["started"].as_u64());
-    (pid, started)
+    let answer = answer?;
+    let pid = answer["pid"].as_i64().and_then(|p| i32::try_from(p).ok()).filter(|&pid| pid > 0)?;
+    let started = answer["started"].as_u64()?;
+    let launch_token = match answer.get("launch_token") {
+        Some(token) => serde_json::from_value::<Option<[u8; 16]>>(token.clone()).ok()?,
+        None => None,
+    };
+    Some(ScreenGen { pid, started, start_ticks: proc_start_ticks_of(pid), launch_token })
 }
 
 /// Read Rex pane attribution environment variables consistently with
@@ -287,60 +294,137 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
     let (norm_rest, _) = strip_quick_flag(&command, &args[1..]);
     let named = norm_rest.first().filter(|a| !a.starts_with("--")).cloned();
     let is_start = command == "start" || (command == "take" && has(&norm_rest, "--new"));
-    let is_stop_or_delete = matches!(command.as_str(), "stop" | "delete");
+    let is_history = history::ACTIONS.contains(&command.as_str());
     // Neon #6: match `rex-link`/`screens_sock` — `rename` never transfers ownership.
     let is_mutating =
         is_start || matches!(command.as_str(), "maximize" | "take") || (history::ACTIONS.contains(&command.as_str()) && !matches!(command.as_str(), "stop" | "delete" | "archive" | "unarchive"));
-    // Capture the runtime session generation BEFORE executing a mutating or
-    // stop/delete command so a delayed completion can verify under lock that
-    // the same generation is still present (Astra #10).
-    let pre_gen = if (is_mutating || is_stop_or_delete) && !is_start { named.as_deref().filter(|n| screens::valid_name(n)).and_then(|n| read_runtime_screen_gen_in(&screens::dir(), n)) } else { None };
-
-    // (A stop takes a running screen that has no history yet out of the
-    // list, and its stop is its history still: whether it was one is asked
-    // before, for a stop alone. Everything else is asked after, so a
-    // screen deleted meanwhile isn't written back.)
-    let stopped_was_a_screen = command == "stop" && named.as_deref().is_some_and(|n| screens::valid_name(n) && (history::has(n) || screens::get(n).is_ok()));
+    let lease_action = !matches!(command.as_str(), "start" | "stop" | "take" | "give") && (is_history || command == "maximize");
+    // The person's named window transfers are allowed during Take Control.
+    // Keep lifecycle through the move and its history so Stop cannot pass
+    // the last-used check while the transfer is still being recorded.
+    let transfer = matches!(command.as_str(), "take" | "give");
+    let hold_lifecycle = transfer && !is_start;
+    let rt_dir = screens::dir();
+    let state_root = history::root();
+    let (before, action_lease, held_lifecycle) = if (is_mutating || is_history)
+        && let Some(name) = named.as_deref().filter(|n| screens::valid_name(n))
+    {
+        match snapshot_direct_screen_in(&rt_dir, &state_root, name, lease_action) {
+            Ok(snapshot) => (snapshot.before, snapshot.action_lease, hold_lifecycle.then_some(snapshot.lifecycle)),
+            Err(error) if lease_action || hold_lifecycle || error.kind() == std::io::ErrorKind::TimedOut => return Some(Err(format!("couldn't verify screen {name:?} before {command}: {error}"))),
+            Err(error) => (Err(error), Ok(None), None),
+        }
+    } else {
+        (Ok(DirectScreenBefore::NoDescriptor), Ok(None), None)
+    };
+    #[cfg(test)]
+    if action_lease.is_err() {
+        tests::after_direct_lease_refusal();
+    }
+    if let Err(error) = &before
+        && error.kind() == std::io::ErrorKind::TimedOut
+    {
+        return Some(Err(action_lease.err().unwrap_or_else(|| format!("couldn't verify screen {:?} before {command}: {error}", named.as_deref().unwrap_or_default()))));
+    }
     let at = history::now_ms();
     ANSWER.with(|a| a.borrow_mut().take());
-    let result = run_command(args)?;
-    let answer = ANSWER.with(|a| a.borrow_mut().take()).map(for_history);
+    let result = if let Err(error) = &action_lease {
+        Err(error.clone())
+    } else if hold_lifecycle
+        && let Some(name) = named.as_deref().filter(|n| screens::valid_name(n))
+        && !matches!(&before, Ok(DirectScreenBefore::Running(_)))
+    {
+        Err(match &before {
+            Err(error) => format!("couldn't verify screen {name:?} before {command}: {error}"),
+            _ => format!("there's no screen {name:?} (olo-screen list)"),
+        })
+    } else {
+        #[cfg(test)]
+        let result = tests::run_cli_fixture(args, at)?;
+        #[cfg(not(test))]
+        let result = run_command(args, at)?;
+        result
+    };
+    let raw_answer = ANSWER.with(|a| a.borrow_mut().take());
+    let deferred_answer = if transfer { raw_answer.clone() } else { None };
+    let answer = raw_answer.map(for_history);
+    // Stop records its successful action and removes its runtime owner under
+    // the actual Stop lock. Delete also cleans up there.
+    if command == "stop" && result.is_ok() || (!is_mutating && !is_history) {
+        return Some(result);
+    }
     // The screen: as named, or the one `start` / `take --new` chose.
     let name = if matches!(command.as_str(), "start" | "take") { answer.as_ref().and_then(|v| v["name"].as_str().map(str::to_owned)).or(named.clone()) } else { named.clone() };
-    if result.is_ok()
-        && let Some(ref target_name) = name
-        && screens::valid_name(target_name)
-    {
-        let (ans_pid, ans_started) = answer_screen_gen(&command, answer.as_ref());
-        let expected_gen = if is_start { ans_pid.map(|pid| ScreenGen { pid, started: ans_started, start_ticks: proc_start_ticks_of(pid) }) } else { pre_gen };
-        if let Err(e) = record_direct_cli_owner(&command, &norm_rest, target_name, expected_gen) {
-            eprintln!("olo-screen: warning: couldn't update Rex owner metadata for {target_name:?}: {e}");
-        }
-    }
-    // A history is a screen's: one this command started or stopped, one
-    // with a history the lists show, or one running. A
-    // command that names no screen there is (a name mistyped, a refusal
-    // tried by a test) is told its error and leaves no history. (Recording
-    // writes the screen's actions, and a folder with actions in it is a
-    // stopped screen in every list: `olo-screen click qaa 5 5` made a
-    // screen "qaa" whose whole History was that failure.)
-    let is_a_screen = |n: &str| (is_start && result.is_ok()) || (stopped_was_a_screen && result.is_ok() && named.as_deref() == Some(n)) || history::has(n) || screens::get(n).is_ok();
-    if history::ACTIONS.contains(&command.as_str())
-        && let Some(name) = name.filter(|n| is_a_screen(n))
-    {
+    let Some(name) = name.filter(|name| screens::valid_name(name)) else {
+        drop(held_lifecycle);
+        drop(action_lease);
+        return Some(finish_transfer_reply(deferred_answer, result));
+    };
+    let returned = is_start.then(|| answer_screen_gen(&command, answer.as_ref())).flatten();
+    let expected = if let Some(launch) = returned {
+        Ok(DirectScreenBefore::Running(launch))
+    } else if is_start && result.is_ok() || named.as_deref() != Some(name.as_str()) {
+        Ok(DirectScreenBefore::NoDescriptor)
+    } else {
+        before
+    };
+    let action = if is_history {
         let mut args = if named.is_some() { norm_rest[1..].to_vec() } else { norm_rest.clone() };
         if command == "browser" {
             // Keep URLs and any credentials in their query strings out of history.
             args.retain(|s| matches!(s.as_str(), "--engine" | "chrome" | "browser"));
         }
-        let action = history::Action { at, ms: history::now_ms().saturating_sub(at), kind: command, args, result: answer, error: result.as_ref().err().cloned(), ..Default::default() };
-        history::record(&name, &action);
-        // (Its frames kept too, if what kept them has gone.)
-        if !matches!(action.kind.as_str(), "start" | "stop" | "delete" | "archive") {
-            screens::ensure_recorder(&name);
+        Some(history::Action { at, ms: history::now_ms().saturating_sub(at), kind: command, args, result: answer, error: result.as_ref().err().cloned(), ..Default::default() })
+    } else {
+        None
+    };
+    let update_owner = result.is_ok() && is_mutating;
+    let completion = expected.and_then(|before| match held_lifecycle {
+        Some(lifecycle) => verify_direct_screen_locked(lifecycle, &rt_dir, &state_root, &name, &before, DIRECT_OWNER_LOCK_TIMEOUT),
+        None => lock_verified_direct_screen(&rt_dir, &state_root, &name, &before, DIRECT_LIFECYCLE_LOCK_TIMEOUT, DIRECT_OWNER_LOCK_TIMEOUT),
+    });
+    let mut warning = None;
+    match completion {
+        Ok(Some(mut locked)) => {
+            if update_owner {
+                let (block, session, socket) = read_direct_rex_env(|key| std::env::var(key).ok());
+                if let Err(error) = record_direct_owner_locked_in(&locked, &state_root, &name, is_start, block.as_deref(), &session, socket.as_deref(), DIRECT_OWNER_LOCK_TIMEOUT) {
+                    warning = Some(format!("olo-screen: warning: couldn't update Rex owner metadata for {name:?}: {error}"));
+                }
+            }
+            // The state pin was verified while the owner lock was held. Keep
+            // the lifecycle lock for the append, without nesting action and owner locks.
+            drop(locked.stopped_owner_lock.take());
+            if let Some(action) = action {
+                match &locked.screen {
+                    VerifiedDirectScreen::Running(_) => {
+                        history::record(&name, &action);
+                        if !matches!(action.kind.as_str(), "start" | "stop" | "delete" | "archive") {
+                            screens::ensure_recorder(&name);
+                        }
+                    }
+                    VerifiedDirectScreen::Stopped { dir, listed: true } => history::record_in_dir(dir, &action),
+                    VerifiedDirectScreen::Stopped { .. } => {}
+                }
+            }
         }
+        Err(error) if is_history => warning = Some(format!("olo-screen: warning: couldn't record history for {name:?}: {error}")),
+        Err(error) if update_owner => warning = Some(format!("olo-screen: warning: couldn't update Rex owner metadata for {name:?}: {error}")),
+        _ => {}
     }
-    Some(result)
+    drop(action_lease);
+    if let Some(warning) = warning {
+        #[cfg(test)]
+        tests::before_owner_warning();
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), "{warning}");
+    }
+    Some(finish_transfer_reply(deferred_answer, result))
+}
+
+fn finish_transfer_reply(answer: Option<serde_json::Value>, result: Result<(), String>) -> Result<(), String> {
+    let output = answer.as_ref().map(write_json_reply).transpose().map_err(|error| format!("couldn't write screen reply: {error}"));
+    result.and(output.map(|_| ()))
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -371,37 +455,66 @@ struct DirectScreenOwner {
     screen_start_ticks: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rex_socket: Option<String>,
+    #[serde(default)]
     at: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ScreenGen {
     pid: i32,
-    started: Option<u64>,
+    started: u64,
     start_ticks: Option<u64>,
+    launch_token: Option<[u8; 16]>,
 }
 
+enum DirectScreenBefore {
+    Running(ScreenGen),
+    Stopped(Box<history::StoppedStateIdentity>),
+    NoDescriptor,
+}
+
+struct DirectScreenSnapshot {
+    before: std::io::Result<DirectScreenBefore>,
+    action_lease: Result<Option<screens::ActionLease>, String>,
+    lifecycle: DirectLifecycle,
+}
+
+struct DirectLifecycle {
+    rt_fd: std::os::fd::OwnedFd,
+    lock: std::os::fd::OwnedFd,
+}
+
+enum VerifiedDirectScreen {
+    Running(ScreenGen),
+    Stopped { dir: std::os::fd::OwnedFd, listed: bool },
+}
+
+struct LockedDirectScreen {
+    rt_fd: std::os::fd::OwnedFd,
+    _life: std::os::fd::OwnedFd,
+    stopped_owner_lock: Option<std::os::fd::OwnedFd>,
+    screen: VerifiedDirectScreen,
+}
+
+// Start holds this lock (and the adjacent settings name's) while it waits
+// up to 20 seconds for the session's compositor.
+const DIRECT_LIFECYCLE_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 const DIRECT_OWNER_LOCK_TIMEOUT: Duration = Duration::from_millis(500);
 static DIRECT_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-fn proc_start_ticks_of(pid: i32) -> Option<u64> {
-    if pid <= 0 {
-        return None;
-    }
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
-}
 
 fn direct_euid() -> libc::uid_t {
     // SAFETY: `geteuid()` has no preconditions.
     unsafe { libc::geteuid() }
 }
 
-fn direct_c_name(name: &str) -> std::io::Result<std::ffi::CString> {
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+fn direct_c_name(name: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = name.as_ref();
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes == b"." || bytes == b".." || bytes.contains(&b'/') || bytes.contains(&0) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("invalid filename {name:?}")));
     }
-    std::ffi::CString::new(name).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in filename"))
+    std::ffi::CString::new(bytes).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in filename"))
 }
 
 /// Whether a folder owned by `owner` is the host's root's as a user namespace that maps no
@@ -491,7 +604,7 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
     // Canonicalize the parent (following trusted system symlinks like `/home -> /var/home`),
     // then open and verify each component under `/` or the canonical parent with `O_NOFOLLOW`.
     let parent = dir.parent().unwrap_or_else(|| std::path::Path::new("/"));
-    let leaf = dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("invalid dir {}", dir.display())))?;
+    let leaf = dir.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("invalid dir {}", dir.display())))?;
     let canon_parent = std::fs::canonicalize(parent)?;
     let mut cur_fd = {
         let root_c = std::ffi::CString::new("/").unwrap();
@@ -505,8 +618,7 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
     for comp in canon_parent.components() {
         let std::path::Component::Normal(seg) = comp else { continue };
         at.push(seg);
-        let seg_str = seg.to_str().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "non-utf8 path component"))?;
-        let cseg = direct_c_name(seg_str)?;
+        let cseg = direct_c_name(seg)?;
         let raw = unsafe { libc::openat(cur_fd.as_raw_fd(), cseg.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
         if raw < 0 {
             return Err(std::io::Error::last_os_error());
@@ -519,7 +631,7 @@ fn direct_open_verified_owned_dir(dir: &std::path::Path, create_if_missing: bool
         let safe_root = (st.st_uid == 0 || direct_root_unmapped_owner(&at, st.st_uid)) && ((st.st_mode & 0o022) == 0 || (st.st_mode & libc::S_ISVTX) != 0);
         let safe_self = st.st_uid == uid && (st.st_mode & 0o002) == 0;
         if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || (!safe_root && !safe_self) {
-            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe ancestor component {seg_str:?}")));
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe ancestor component {seg:?}")));
         }
         cur_fd = next_fd;
     }
@@ -572,25 +684,29 @@ fn direct_open_verified_subdir_at(parent_fd: &std::os::fd::OwnedFd, name: &str, 
     Ok(fd)
 }
 
-fn direct_read_bounded_regular_at(dir_fd: &std::os::fd::OwnedFd, file_name: &str, max_bytes: usize) -> Option<Vec<u8>> {
+fn direct_read_bounded_regular_at_checked(dir_fd: &std::os::fd::OwnedFd, file_name: &str, max_bytes: usize) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::Read as _;
     use std::os::fd::{AsRawFd as _, FromRawFd as _};
     use std::os::unix::fs::MetadataExt as _;
-    let cname = direct_c_name(file_name).ok()?;
+    let cname = direct_c_name(file_name)?;
     // SAFETY: valid dirfd and single component name.
     let raw = unsafe { libc::openat(dir_fd.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
     if raw < 0 {
-        return None;
+        let error = std::io::Error::last_os_error();
+        return if error.kind() == std::io::ErrorKind::NotFound { Ok(None) } else { Err(error) };
     }
     // SAFETY: freshly opened owned descriptor.
     let f = unsafe { std::fs::File::from_raw_fd(raw) };
-    let meta = f.metadata().ok()?;
+    let meta = f.metadata()?;
     if !meta.file_type().is_file() || meta.len() > max_bytes as u64 || meta.uid() != direct_euid() {
-        return None;
+        return Err(std::io::ErrorKind::InvalidData.into());
     }
     let mut buf = Vec::with_capacity((meta.len() as usize).min(64 << 10));
-    f.take(max_bytes as u64 + 1).read_to_end(&mut buf).ok()?;
-    (buf.len() <= max_bytes).then_some(buf)
+    f.take(max_bytes as u64 + 1).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(buf))
 }
 
 fn direct_write_file_atomic_at(dir_fd: &std::os::fd::OwnedFd, file_name: &str, bytes: &[u8]) -> std::io::Result<()> {
@@ -600,7 +716,7 @@ fn direct_write_file_atomic_at(dir_fd: &std::os::fd::OwnedFd, file_name: &str, b
     let target_c = direct_c_name(file_name)?;
     let seq = DIRECT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_name = format!(".{file_name}.tmp.{}.{seq}", std::process::id());
-    let tmp_c = direct_c_name(&tmp_name)?;
+    let tmp_c = direct_c_name(tmp_name)?;
     // SAFETY: valid dirfd and single component name; O_CREAT | O_EXCL | O_NOFOLLOW guarantees exclusive creation.
     let raw = unsafe { libc::openat(dir_fd.as_raw_fd(), tmp_c.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600 as libc::c_uint) };
     if raw < 0 {
@@ -655,6 +771,8 @@ fn direct_acquire_lock_at(dir_fd: &std::os::fd::OwnedFd, lock_name: &str, timeou
     if (st.st_mode & libc::S_IFMT) != libc::S_IFREG || st.st_uid != uid {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("unsafe lock file {lock_name:?}")));
     }
+    #[cfg(test)]
+    let timeout = tests::direct_lock_timeout(timeout);
     let deadline = std::time::Instant::now() + timeout;
     loop {
         // SAFETY: valid open regular file descriptor.
@@ -668,8 +786,12 @@ fn direct_acquire_lock_at(dir_fd: &std::os::fd::OwnedFd, lock_name: &str, timeou
         if err.kind() != std::io::ErrorKind::WouldBlock {
             return Err(err);
         }
+        #[cfg(test)]
+        tests::direct_lock_contended();
         let now = std::time::Instant::now();
         if now >= deadline {
+            #[cfg(test)]
+            tests::direct_lock_timed_out();
             return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("timed out waiting for lock {lock_name:?}")));
         }
         std::thread::sleep(Duration::from_millis(10).min(deadline - now));
@@ -677,9 +799,19 @@ fn direct_acquire_lock_at(dir_fd: &std::os::fd::OwnedFd, lock_name: &str, timeou
 }
 
 fn read_direct_owner_at(dir_fd: &std::os::fd::OwnedFd, file_name: &str) -> Option<DirectScreenOwner> {
-    let buf = direct_read_bounded_regular_at(dir_fd, file_name, 64 * 1024)?;
-    let o = serde_json::from_slice::<DirectScreenOwner>(&buf).ok()?;
-    (!o.block_id.is_empty()).then_some(o)
+    read_direct_owner_checked_at(dir_fd, file_name).ok().flatten()
+}
+
+fn read_direct_owner_checked_at(dir_fd: &std::os::fd::OwnedFd, file_name: &str) -> std::io::Result<Option<DirectScreenOwner>> {
+    let Some(buf) = direct_read_bounded_regular_at_checked(dir_fd, file_name, 64 * 1024)? else { return Ok(None) };
+    if buf.iter().copied().find(|&byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) != Some(b'{') {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let owner = serde_json::from_slice::<DirectScreenOwner>(&buf).map_err(std::io::Error::other)?;
+    if owner.block_id.is_empty() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(owner))
 }
 
 #[cfg(test)]
@@ -690,37 +822,156 @@ fn read_direct_owner(path: &std::path::Path) -> Option<DirectScreenOwner> {
     read_direct_owner_at(&dir_fd, fname)
 }
 
-fn read_runtime_screen_gen_at(rt_fd: &std::os::fd::OwnedFd, name: &str) -> Option<ScreenGen> {
+fn read_runtime_screen_gen_at(rt_fd: &std::os::fd::OwnedFd, name: &str) -> std::io::Result<Option<ScreenGen>> {
     #[derive(serde::Deserialize)]
     struct RtGen {
         name: String,
         pid: i32,
-        #[serde(default)]
         started: u64,
         #[serde(default)]
         start_ticks: Option<u64>,
+        #[serde(default)]
+        launch_token: Option<[u8; 16]>,
     }
-    let buf = direct_read_bounded_regular_at(rt_fd, &format!("{name}.json"), 64 * 1024)?;
-    let g = serde_json::from_slice::<RtGen>(&buf).ok()?;
+    let Some(buf) = direct_read_bounded_regular_at_checked(rt_fd, &format!("{name}.json"), 64 * 1024)? else { return Ok(None) };
+    if buf.iter().copied().find(|&byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) != Some(b'{') {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let g = serde_json::from_slice::<RtGen>(&buf).map_err(std::io::Error::other)?;
     if g.name != name || g.pid <= 0 {
-        return None;
+        return Err(std::io::ErrorKind::InvalidData.into());
     }
     let start_ticks = g.start_ticks.or_else(|| proc_start_ticks_of(g.pid));
-    Some(ScreenGen { pid: g.pid, started: (g.started > 0).then_some(g.started), start_ticks })
+    Ok(Some(ScreenGen { pid: g.pid, started: g.started, start_ticks, launch_token: g.launch_token }))
 }
 
-fn read_runtime_screen_gen_in(rt_dir: &std::path::Path, name: &str) -> Option<ScreenGen> {
-    let rt_fd = direct_open_verified_owned_dir(rt_dir, false).ok()?;
-    read_runtime_screen_gen_at(&rt_fd, name)
+fn direct_open_state_dir(state_root: &std::path::Path, name: &str, create: bool) -> std::io::Result<Option<std::os::fd::OwnedFd>> {
+    match direct_open_verified_owned_dir(state_root, create) {
+        Ok(root) => match direct_open_verified_subdir_at(&root, name, create) {
+            Ok(fd) => Ok(Some(fd)),
+            Err(error) if !create && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        },
+        Err(error) if !create && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn direct_generation_running(rt_dir: &std::path::Path, name: &str, generation: ScreenGen) -> bool {
+    direct_generation_presence(rt_dir, name, generation) == screens::SessionPresence::Running
+}
+
+fn direct_generation_presence(rt_dir: &std::path::Path, name: &str, generation: ScreenGen) -> screens::SessionPresence {
+    #[cfg(test)]
+    if let Some(presence) = tests::direct_presence_override() {
+        return presence;
+    }
+    if generation.start_ticks.is_none() {
+        return screens::SessionPresence::Unverified;
+    }
+    screens::screen_session_presence_in(rt_dir, generation.pid, name, generation.start_ticks)
+}
+
+fn lock_direct_lifecycle(rt_dir: &std::path::Path, name: &str, timeout: Duration) -> std::io::Result<DirectLifecycle> {
+    let rt_fd = direct_open_verified_owned_dir(rt_dir, true)?;
+    let lock = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), timeout)?;
+    Ok(DirectLifecycle { rt_fd, lock })
+}
+
+fn snapshot_direct_screen_in(rt_dir: &std::path::Path, state_root: &std::path::Path, name: &str, lease_action: bool) -> std::io::Result<DirectScreenSnapshot> {
+    let lifecycle = lock_direct_lifecycle(rt_dir, name, DIRECT_LIFECYCLE_LOCK_TIMEOUT)?;
+    let before = read_runtime_screen_gen_at(&lifecycle.rt_fd, name).and_then(|descriptor| match descriptor {
+        Some(generation) if direct_generation_running(rt_dir, name, generation) => Ok(DirectScreenBefore::Running(generation)),
+        Some(_) => Err(std::io::ErrorKind::InvalidData.into()),
+        None => match direct_open_state_dir(state_root, name, false)? {
+            Some(dir) => {
+                let _owner = direct_acquire_lock_at(&dir, ".owner.lock", DIRECT_OWNER_LOCK_TIMEOUT)?;
+                Ok(DirectScreenBefore::Stopped(Box::new(history::StoppedStateIdentity::capture(dir)?)))
+            }
+            None => Ok(DirectScreenBefore::NoDescriptor),
+        },
+    });
+    // Bind a control refusal to the screen we observed under the lifecycle
+    // lock. A successful shared lease stays held through CLI completion.
+    // Stop and Take Control try exclusive control without waiting.
+    let action_lease = if lease_action { screens::acquire_action_lease(name).map(Some).map_err(|_| screens::controlled_answer(name)) } else { Ok(None) };
+    Ok(DirectScreenSnapshot { before, action_lease, lifecycle })
+}
+
+fn lock_verified_direct_screen(
+    rt_dir: &std::path::Path,
+    state_root: &std::path::Path,
+    name: &str,
+    before: &DirectScreenBefore,
+    lifecycle_timeout: Duration,
+    owner_timeout: Duration,
+) -> std::io::Result<Option<LockedDirectScreen>> {
+    if matches!(before, DirectScreenBefore::NoDescriptor) || !screens::valid_name(name) {
+        return Ok(None);
+    }
+    let lifecycle = lock_direct_lifecycle(rt_dir, name, lifecycle_timeout)?;
+    verify_direct_screen_locked(lifecycle, rt_dir, state_root, name, before, owner_timeout)
+}
+
+fn verify_direct_screen_locked(
+    lifecycle: DirectLifecycle,
+    rt_dir: &std::path::Path,
+    state_root: &std::path::Path,
+    name: &str,
+    before: &DirectScreenBefore,
+    owner_timeout: Duration,
+) -> std::io::Result<Option<LockedDirectScreen>> {
+    if matches!(before, DirectScreenBefore::NoDescriptor) || !screens::valid_name(name) {
+        return Ok(None);
+    }
+    let DirectLifecycle { rt_fd, lock: life } = lifecycle;
+    let (verified, stopped_owner_lock) = match before {
+        DirectScreenBefore::Running(expected) => {
+            let Some(current) = verify_direct_running_locked(&rt_fd, rt_dir, name, *expected)? else { return Ok(None) };
+            (VerifiedDirectScreen::Running(current), None)
+        }
+        DirectScreenBefore::Stopped(before) => {
+            if read_runtime_screen_gen_at(&rt_fd, name)?.is_some() {
+                return Ok(None);
+            }
+            let Some(dir) = direct_open_state_dir(state_root, name, false)? else { return Ok(None) };
+            let owner = direct_acquire_lock_at(&dir, ".owner.lock", owner_timeout)?;
+            if !before.matches(&dir)? {
+                return Ok(None);
+            }
+            (VerifiedDirectScreen::Stopped { dir, listed: before.was_listed() }, Some(owner))
+        }
+        DirectScreenBefore::NoDescriptor => return Ok(None),
+    };
+    Ok(Some(LockedDirectScreen { rt_fd, _life: life, stopped_owner_lock, screen: verified }))
+}
+
+/// A matching session can be briefly unreadable while it re-execs. The
+/// lifecycle lock prevents another Start or Stop while we retry its identity.
+fn verify_direct_running_locked(rt_fd: &std::os::fd::OwnedFd, rt_dir: &std::path::Path, name: &str, expected: ScreenGen) -> std::io::Result<Option<ScreenGen>> {
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let Some(current) = read_runtime_screen_gen_at(rt_fd, name)? else { return Ok(None) };
+        if !screen_gens_match(expected, current) {
+            return Ok(None);
+        }
+        let generation = ScreenGen { start_ticks: expected.start_ticks.or(current.start_ticks), ..current };
+        match direct_generation_presence(rt_dir, name, generation) {
+            screens::SessionPresence::Running => return Ok(Some(generation)),
+            screens::SessionPresence::Gone => return Ok(None),
+            screens::SessionPresence::Unverified => {
+                let remaining = until.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, format!("couldn't verify session for screen {name:?}")));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(20)));
+            }
+        }
+    }
 }
 
 fn screen_gens_match(expected: ScreenGen, actual: ScreenGen) -> bool {
-    if expected.pid != actual.pid {
-        return false;
-    }
-    if let (Some(e), Some(a)) = (expected.started, actual.started)
-        && e != a
-    {
+    if expected.pid != actual.pid || expected.started != actual.started || expected.launch_token != actual.launch_token {
         return false;
     }
     if let (Some(e), Some(a)) = (expected.start_ticks, actual.start_ticks)
@@ -737,8 +988,8 @@ fn owner_matches_gen(o: &DirectScreenOwner, g: ScreenGen) -> bool {
     {
         return false;
     }
-    if let (Some(os), Some(gs)) = (o.screen_started, g.started)
-        && os != gs
+    if let Some(os) = o.screen_started
+        && os != g.started
     {
         return false;
     }
@@ -750,15 +1001,11 @@ fn owner_matches_gen(o: &DirectScreenOwner, g: ScreenGen) -> bool {
     true
 }
 
-/// Record or clean up desktop screen ownership sidecars (`NAME.owner.json` in
-/// runtime dir + `owner.json` in state dir) when `olo-screen` is invoked directly
-/// inside a local Rex terminal pane (Astra #7–#12, #14, #24).
-fn record_direct_cli_owner(command: &str, rest: &[String], name: &str, expected_gen: Option<ScreenGen>) -> std::io::Result<()> {
-    let rt_dir = screens::dir();
-    let state_root = history::dir(name).parent().map(std::path::Path::to_path_buf).unwrap_or_else(olo_xdg::screens_state_dir);
-    record_direct_cli_owner_with_env(&rt_dir, &state_root, command, rest, name, expected_gen, DIRECT_OWNER_LOCK_TIMEOUT, |k| std::env::var(k).ok())
+fn owner_matches_current_gen(owner: &DirectScreenOwner, generation: ScreenGen) -> bool {
+    owner.screen_pid == Some(generation.pid) && owner.screen_started == Some(generation.started) && generation.start_ticks.is_some() && owner.screen_start_ticks == generation.start_ticks
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn record_direct_cli_owner_with_env(
     rt_dir: &std::path::Path,
@@ -771,13 +1018,9 @@ fn record_direct_cli_owner_with_env(
     get_env: impl Fn(&str) -> Option<String>,
 ) -> std::io::Result<()> {
     let is_start = command == "start" || (command == "take" && has(rest, "--new"));
-    let is_stop_or_delete = matches!(command, "stop" | "delete");
     let is_mutating = is_start || matches!(command, "maximize" | "take") || (history::ACTIONS.contains(&command) && !matches!(command, "stop" | "delete" | "archive" | "unarchive"));
-    if !is_mutating && !is_stop_or_delete {
+    if !is_mutating {
         return Ok(());
-    }
-    if is_stop_or_delete {
-        return unlink_direct_runtime_owner_in(rt_dir, state_root, name, expected_gen, lock_timeout);
     }
     let (env_block, env_session, env_socket) = read_direct_rex_env(get_env);
     // Astra #8: skip irrelevant mutating actions outside Rex BEFORE opening any lock.
@@ -787,41 +1030,7 @@ fn record_direct_cli_owner_with_env(
     record_direct_owner_in(rt_dir, state_root, name, is_start, env_block.as_deref(), &env_session, env_socket.as_deref(), expected_gen, lock_timeout)
 }
 
-fn unlink_direct_runtime_owner_in(rt_dir: &std::path::Path, state_root: &std::path::Path, name: &str, expected_gen: Option<ScreenGen>, lock_timeout: Duration) -> std::io::Result<()> {
-    if !screens::valid_name(name) {
-        return Ok(());
-    }
-    let rt_fd = match direct_open_verified_owned_dir(rt_dir, false) {
-        Ok(fd) => fd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    let _life_lock = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), lock_timeout)?;
-    let state_dir_fd = match direct_open_verified_owned_dir(state_root, false) {
-        Ok(root_fd) => match direct_open_verified_subdir_at(&root_fd, name, false) {
-            Ok(fd) => Some(fd),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    let _owner_lock =
-        if let Some(ref sfd) = state_dir_fd { direct_acquire_lock_at(sfd, ".owner.lock", lock_timeout)? } else { direct_acquire_lock_at(&rt_fd, &format!(".{name}.owner.lock"), lock_timeout)? };
-    // Never unlink if a running descriptor is present (e.g. a replacement started concurrently).
-    if read_runtime_screen_gen_at(&rt_fd, name).is_some() {
-        return Ok(());
-    }
-    let rt_owner_name = format!("{name}.owner.json");
-    if let Some(exp) = expected_gen
-        && let Some(existing) = read_direct_owner_at(&rt_fd, &rt_owner_name)
-        && !owner_matches_gen(&existing, exp)
-    {
-        return Ok(());
-    }
-    direct_unlink_at_ignore_enoent(&rt_fd, &rt_owner_name)
-}
-
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn record_direct_owner_in(
     rt_dir: &std::path::Path,
@@ -834,130 +1043,127 @@ fn record_direct_owner_in(
     expected_gen: Option<ScreenGen>,
     lock_timeout: Duration,
 ) -> std::io::Result<()> {
-    if !screens::valid_name(name) {
+    if !is_start && env_block.is_none() {
         return Ok(());
     }
+    let before = expected_gen.map_or(DirectScreenBefore::NoDescriptor, DirectScreenBefore::Running);
+    let Some(locked) = lock_verified_direct_screen(rt_dir, state_root, name, &before, lock_timeout, lock_timeout)? else { return Ok(()) };
+    record_direct_owner_locked_in(&locked, state_root, name, is_start, env_block, env_session, env_socket, lock_timeout)
+}
+
+/// Keep the lifecycle lock supplied by the checked completion until all
+/// metadata and history work for this invocation has finished.
+#[allow(clippy::too_many_arguments)]
+fn record_direct_owner_locked_in(
+    locked: &LockedDirectScreen,
+    state_root: &std::path::Path,
+    name: &str,
+    is_start: bool,
+    env_block: Option<&str>,
+    env_session: &str,
+    env_socket: Option<&str>,
+    lock_timeout: Duration,
+) -> std::io::Result<()> {
+    let rt_fd = &locked.rt_fd;
     let block_opt = env_block.filter(|b| !b.is_empty());
-    // Astra #8: skip irrelevant non-start actions outside Rex before touching any lock.
     if !is_start && block_opt.is_none() {
         return Ok(());
     }
-
-    let rt_fd = match direct_open_verified_owned_dir(rt_dir, is_start) {
-        Ok(fd) => fd,
-        Err(e) if !is_start && e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    // Acquire lifecycle lock first (same lock ordering everywhere) to verify
-    // runtime session generation atomically against Start/Stop (Astra #10).
-    let _life_lock = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), lock_timeout)?;
-
-    let create_state = is_start && block_opt.is_some();
-    let state_dir_fd = match direct_open_verified_owned_dir(state_root, create_state) {
-        Ok(root_fd) => match direct_open_verified_subdir_at(&root_fd, name, create_state) {
-            Ok(fd) => Some(fd),
-            Err(e) if !create_state && e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        },
-        Err(e) if !create_state && e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-
-    let _owner_lock =
-        if let Some(ref sfd) = state_dir_fd { direct_acquire_lock_at(sfd, ".owner.lock", lock_timeout)? } else { direct_acquire_lock_at(&rt_fd, &format!(".{name}.owner.lock"), lock_timeout)? };
-
-    let rt_gen = read_runtime_screen_gen_at(&rt_fd, name);
     let rt_owner_name = format!("{name}.owner.json");
-
-    // Astra #10: verify under both locks that the runtime generation still
-    // matches what this invocation started or acted on before writing/unlinking.
-    if is_start {
-        if let Some(exp) = expected_gen {
-            let Some(cur) = rt_gen else { return Ok(()) };
-            if !screen_gens_match(exp, cur) {
-                return Ok(());
-            }
+    let (rt_gen, state_dir_fd) = match &locked.screen {
+        VerifiedDirectScreen::Running(generation) => {
+            let create_state = is_start && (block_opt.is_some() || read_direct_owner_checked_at(rt_fd, &rt_owner_name)?.is_some_and(|owner| owner_matches_current_gen(&owner, *generation)));
+            (Some(*generation), direct_open_state_dir(state_root, name, create_state)?)
         }
-    } else if let Some(exp) = expected_gen {
-        let Some(cur) = rt_gen else { return Ok(()) };
-        if !screen_gens_match(exp, cur) {
+        VerifiedDirectScreen::Stopped { dir, .. } if !is_start => (None, Some(dir.try_clone()?)),
+        VerifiedDirectScreen::Stopped { .. } => return Ok(()),
+    };
+    let _owner_lock = if locked.stopped_owner_lock.is_some() {
+        None
+    } else if let Some(sfd) = &state_dir_fd {
+        Some(direct_acquire_lock_at(sfd, ".owner.lock", lock_timeout)?)
+    } else {
+        Some(direct_acquire_lock_at(rt_fd, &format!(".{name}.owner.lock"), lock_timeout)?)
+    };
+
+    let rt_existing = if is_start { read_direct_owner_checked_at(rt_fd, &rt_owner_name)? } else { read_direct_owner_at(rt_fd, &rt_owner_name) };
+    let st_existing = if is_start {
+        state_dir_fd.as_ref().map(|fd| read_direct_owner_checked_at(fd, "owner.json")).transpose()?.flatten()
+    } else {
+        state_dir_fd.as_ref().and_then(|sfd| read_direct_owner_at(sfd, "owner.json"))
+    };
+    let current_controller = if is_start && let Some(generation) = rt_gen {
+        if rt_existing.as_ref().is_some_and(|o| owner_matches_gen(o, generation) && !owner_matches_current_gen(o, generation)) {
             return Ok(());
         }
-    } else if rt_gen.is_some() {
-        // Command acted on a stopped screen (`pre_gen = None`), but a new
-        // running screen started concurrently: never clobber its owner.
-        return Ok(());
-    }
+        rt_existing.as_ref().filter(|o| owner_matches_current_gen(o, generation)).or_else(|| st_existing.as_ref().filter(|o| owner_matches_current_gen(o, generation)))
+    } else {
+        None
+    };
 
     let Some(block_id) = block_opt else {
-        // Astra #11: verified standalone Start outside Rex clears BOTH runtime
-        // `NAME.owner.json` AND persistent `owner.json` so stopping later cannot
-        // resurrect the previous Rex pane's ownership.
-        direct_unlink_at_ignore_enoent(&rt_fd, &rt_owner_name)?;
-        if let Some(ref sfd) = state_dir_fd {
-            direct_unlink_at_ignore_enoent(sfd, "owner.json")?;
+        // A standalone Start clears ownership inherited from an older launch.
+        if let Some(controller) = current_controller {
+            if st_existing.as_ref() != Some(controller)
+                && let Some(sfd) = &state_dir_fd
+            {
+                let bytes = serde_json::to_vec_pretty(controller).map_err(std::io::Error::other)?;
+                direct_write_file_atomic_at(sfd, "owner.json", &bytes)?;
+            }
+        } else {
+            direct_unlink_at_ignore_enoent(rt_fd, &rt_owner_name)?;
+            if let Some(ref sfd) = state_dir_fd {
+                direct_unlink_at_ignore_enoent(sfd, "owner.json")?;
+            }
         }
         return Ok(());
     };
 
-    let need_rt = is_start || rt_gen.is_some();
-    let need_st = is_start || state_dir_fd.is_some();
-    if !need_rt && !need_st {
-        return Ok(());
-    }
-
-    let rt_existing = read_direct_owner_at(&rt_fd, &rt_owner_name);
-    let st_existing = state_dir_fd.as_ref().and_then(|sfd| read_direct_owner_at(sfd, "owner.json"));
-    let existing = rt_existing.as_ref().or(st_existing.as_ref());
-
-    let effective_gen = rt_gen.or(expected_gen);
-    let screen_pid = effective_gen.map(|g| g.pid);
-    let screen_started = effective_gen.and_then(|g| g.started);
-    let screen_start_ticks = effective_gen.and_then(|g| g.start_ticks);
-
-    let same_gen = |o: &DirectScreenOwner| effective_gen.is_none_or(|g| owner_matches_gen(o, g));
-    let started_by = if is_start {
-        Some(DirectOwnerPane { host_key: None, session_id: env_session.to_owned(), block_id: block_id.to_owned() })
-    } else {
-        existing.filter(|o| same_gen(o)).and_then(|o| o.started_by.clone())
+    let existing = match rt_gen {
+        Some(generation) => rt_existing.as_ref().filter(|o| owner_matches_current_gen(o, generation)).or_else(|| st_existing.as_ref().filter(|o| owner_matches_current_gen(o, generation))),
+        None => st_existing.as_ref().or(rt_existing.as_ref()),
     };
+    let screen_pid = rt_gen.map(|g| g.pid);
+    let screen_started = rt_gen.map(|g| g.started);
+    let screen_start_ticks = rt_gen.and_then(|g| g.start_ticks);
+    let started_by = if is_start { Some(DirectOwnerPane { host_key: None, session_id: env_session.to_owned(), block_id: block_id.to_owned() }) } else { existing.and_then(|o| o.started_by.clone()) };
+
+    let need_rt = rt_gen.is_some();
+    let persist = |owner: &DirectScreenOwner| -> std::io::Result<()> {
+        let write_rt = need_rt && rt_existing.as_ref() != Some(owner);
+        let write_state = state_dir_fd.is_some() && st_existing.as_ref() != Some(owner);
+        if !write_rt && !write_state {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec_pretty(owner).map_err(std::io::Error::other)?;
+        if write_rt {
+            direct_write_file_atomic_at(rt_fd, &rt_owner_name, &bytes)?;
+        }
+        if write_state && let Some(fd) = &state_dir_fd {
+            direct_write_file_atomic_at(fd, "owner.json", &bytes)?;
+        }
+        Ok(())
+    };
+    if let Some(controller) = current_controller {
+        let mut owner = controller.clone();
+        owner.started_by = started_by;
+        return persist(&owner);
+    }
 
     let matches_target = |o: &DirectScreenOwner| {
         o.host_key.is_none()
             && o.session_id == env_session
             && o.block_id == block_id
             && o.rex_socket.as_deref() == env_socket
-            && (!is_start || o.started_by == started_by)
-            && (screen_pid.is_none() || o.screen_pid == screen_pid)
-            && (screen_started.is_none() || o.screen_started == screen_started)
-            && (screen_start_ticks.is_none() || o.screen_start_ticks == screen_start_ticks)
+            && o.started_by == started_by
+            && rt_gen.is_none_or(|generation| owner_matches_current_gen(o, generation))
     };
-    let rt_ok = !need_rt || rt_existing.as_ref().is_some_and(matches_target);
-    let st_ok = !need_st || st_existing.as_ref().is_some_and(matches_target);
-    let copies_agree = !need_rt || !need_st || rt_existing == st_existing;
-    // Astra #24: skip rewriting unchanged sidecars so repeated clicks do not churn
-    // files or wake Rex's watcher unnecessarily.
-    if rt_ok && st_ok && copies_agree {
-        return Ok(());
-    }
-
-    // If one authoritative copy already matches and the other merely drifted or
-    // went missing, repair the missing/stale copy without advancing `at`.
-    if let Some(auth) = rt_existing.as_ref().filter(|o| matches_target(o)).or_else(|| st_existing.as_ref().filter(|o| matches_target(o))) {
-        let bytes = serde_json::to_vec_pretty(auth).map_err(std::io::Error::other)?;
-        if need_rt && rt_existing.as_ref() != Some(auth) {
-            direct_write_file_atomic_at(&rt_fd, &rt_owner_name, &bytes)?;
-        }
-        if need_st
-            && let Some(ref sfd) = state_dir_fd
-            && st_existing.as_ref() != Some(auth)
-        {
-            direct_write_file_atomic_at(sfd, "owner.json", &bytes)?;
-        }
-        return Ok(());
-    }
-
-    let owner = DirectScreenOwner {
+    let matching = if need_rt {
+        rt_existing.as_ref().filter(|o| matches_target(o)).or_else(|| st_existing.as_ref().filter(|o| matches_target(o)))
+    } else {
+        st_existing.as_ref().filter(|o| matches_target(o)).or_else(|| rt_existing.as_ref().filter(|o| matches_target(o)))
+    };
+    let owner = matching.cloned().unwrap_or_else(|| DirectScreenOwner {
         host_key: None,
         session_id: env_session.to_owned(),
         block_id: block_id.to_owned(),
@@ -969,15 +1175,8 @@ fn record_direct_owner_in(
         screen_start_ticks,
         rex_socket: env_socket.map(str::to_owned),
         at: history::now_ms(),
-    };
-    let bytes = serde_json::to_vec_pretty(&owner).map_err(std::io::Error::other)?;
-    if need_rt {
-        direct_write_file_atomic_at(&rt_fd, &rt_owner_name, &bytes)?;
-    }
-    if need_st && let Some(ref sfd) = state_dir_fd {
-        direct_write_file_atomic_at(sfd, "owner.json", &bytes)?;
-    }
-    Ok(())
+    });
+    persist(&owner)
 }
 
 /// An action's answer as its history keeps it: what the screen was after
@@ -1197,7 +1396,7 @@ fn answered(v: serde_json::Value) {
     ANSWER.with(|a| *a.borrow_mut() = Some(v));
 }
 
-fn run_command(args: &[String]) -> Option<Result<(), String>> {
+fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
     let command = args.first()?.as_str();
     // `--quick` (anywhere after the name; for `run`, before the program),
     // or OLO_SCREEN_QUICK=1 for a run of them: an action answers with the
@@ -1206,31 +1405,13 @@ fn run_command(args: &[String]) -> Option<Result<(), String>> {
     let (rest_vec, quick) = strip_quick_flag(command, &args[1..]);
     let rest = &rest_vec[..];
     let name = || rest.first().cloned().ok_or_else(|| format!("{command} needs a screen's name"));
-    // While the person has the screen, an agent's actions wait for them
-    // (reading it still answers): two hands on one pointer made a mess.
-    // Hold a shared `ActionLease` (`LOCK_SH`) across mutating input/window
-    // commands so Take Control cannot interleave mid-drag.
-    let _action_lease = if !matches!(command, "start" | "stop" | "take" | "give")
-        && (history::ACTIONS.contains(&command) || command == "maximize")
+    // The ordinary action lease lives in cli() until history is recorded.
+    if command == "stop"
         && let Some(n) = rest.first()
+        && screens::controlled(n)
     {
-        if screens::valid_name(n) {
-            match screens::acquire_action_lease(n) {
-                Ok(lease) => Some(lease),
-                Err(_) => return Some(Err(screens::controlled_answer(n))),
-            }
-        } else {
-            None
-        }
-    } else {
-        if command == "stop"
-            && let Some(n) = rest.first()
-            && screens::controlled(n)
-        {
-            return Some(Err(screens::controlled_answer(n)));
-        }
-        None
-    };
+        return Some(Err(screens::controlled_answer(n)));
+    }
     let screen = || screens::get(&name()?);
     let input = |events: Vec<SyntheticEvent>| screen()?.input(events);
     Some(match command {
@@ -1286,7 +1467,8 @@ fn run_command(args: &[String]) -> Option<Result<(), String>> {
         "stop" => (|| {
             let n = name()?;
             let (_, expected_started, expected_last_used) = screens::parse_expected_flags_strict(&rest[1..], false)?;
-            screens::stop_if_expected(&n, expected_started, expected_last_used)
+            let action = history::Action { at, kind: "stop".into(), args: rest[1..].to_vec(), ..Default::default() };
+            screens::stop_if_expected_with_history(&n, expected_started, expected_last_used, action)
         })(),
         "archive" => name().and_then(|n| screens::archive(&n, true)),
         "unarchive" => name().and_then(|n| screens::archive(&n, false)),
@@ -1318,14 +1500,14 @@ fn run_command(args: &[String]) -> Option<Result<(), String>> {
             };
             let outcome = moving::move_windows(&person, &ids, &moving::Place::screen(&s))?;
             let v = take_result_json(&s, &outcome);
-            print_json(&v);
+            answered(v);
             if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
         })(),
         "give" => screen().and_then(|s| {
             let workspace = option(rest, "--workspace").map(|n| n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")).transpose()?;
             let outcome = moving::give(&s, Some(window_ids(rest)?), workspace.map(|n| n - 1), option(rest, "--display").cloned())?;
             let v = json!({ "went": outcome.went, "stayed": outcome.stayed });
-            print_json(&v);
+            answered(v);
             if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
         }),
         "browser" => screen().and_then(|s| {
@@ -2172,8 +2354,17 @@ fn positionals(args: &[String]) -> Vec<String> {
 }
 
 fn print_json(v: &serde_json::Value) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    write_json_reply(v).expect("couldn't write screen reply");
     answered(v.clone());
+}
+
+fn write_json_reply(v: &serde_json::Value) -> std::io::Result<()> {
+    use std::io::Write as _;
+    #[cfg(test)]
+    if let Some(result) = tests::cli_json_output(v) {
+        return result;
+    }
+    writeln!(std::io::stdout().lock(), "{}", serde_json::to_string_pretty(v).unwrap_or_default())
 }
 
 /// A screen's stats (`history::Stats` and whether it runs) for people.
@@ -3278,6 +3469,60 @@ fn video_path(name: &str) -> std::path::PathBuf {
 mod tests {
     use super::*;
 
+    type CliFixture = Box<dyn FnOnce(&[String], u64) -> Option<Result<(), String>>>;
+    type JsonOutput = Box<dyn FnOnce(&serde_json::Value) -> std::io::Result<()>>;
+    type PresenceOverride = Box<dyn FnMut() -> Option<screens::SessionPresence>>;
+    thread_local! {
+        static CLI_FIXTURE: std::cell::RefCell<Option<CliFixture>> = const { std::cell::RefCell::new(None) };
+        static DIRECT_LOCK_CONTENDED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        static AFTER_DIRECT_LEASE_REFUSAL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        static DIRECT_LOCK_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+        static DIRECT_LOCK_TIMED_OUT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        static DIRECT_PRESENCE: std::cell::RefCell<Option<PresenceOverride>> = const { std::cell::RefCell::new(None) };
+        static CLI_JSON_OUTPUT: std::cell::RefCell<Option<JsonOutput>> = const { std::cell::RefCell::new(None) };
+        static BEFORE_OWNER_WARNING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn run_cli_fixture(args: &[String], at: u64) -> Option<Result<(), String>> {
+        if let Some(run) = CLI_FIXTURE.with(|slot| slot.take()) { run(args, at) } else { run_command(args, at) }
+    }
+
+    pub(super) fn direct_lock_contended() {
+        if let Some(entered) = DIRECT_LOCK_CONTENDED.with(|slot| slot.take()) {
+            entered();
+        }
+    }
+
+    pub(super) fn direct_lock_timeout(timeout: Duration) -> Duration {
+        if timeout == DIRECT_LIFECYCLE_LOCK_TIMEOUT { DIRECT_LOCK_TIMEOUT.with(|slot| slot.get()).unwrap_or(timeout) } else { timeout }
+    }
+
+    pub(super) fn direct_lock_timed_out() {
+        if let Some(timed_out) = DIRECT_LOCK_TIMED_OUT.with(|slot| slot.take()) {
+            timed_out();
+        }
+    }
+
+    pub(super) fn direct_presence_override() -> Option<screens::SessionPresence> {
+        DIRECT_PRESENCE.with(|slot| slot.borrow_mut().as_mut().and_then(|read| read()))
+    }
+
+    pub(super) fn cli_json_output(v: &serde_json::Value) -> Option<std::io::Result<()>> {
+        CLI_JSON_OUTPUT.with(|slot| slot.take()).map(|write| write(v))
+    }
+
+    pub(super) fn before_owner_warning() {
+        if let Some(warn) = BEFORE_OWNER_WARNING.with(|slot| slot.take()) {
+            warn();
+        }
+    }
+
+    pub(super) fn after_direct_lease_refusal() {
+        if let Some(refused) = AFTER_DIRECT_LEASE_REFUSAL.with(|slot| slot.take()) {
+            refused();
+        }
+    }
+
     /// Window `w`'s tree among its app's by the strongest way that finds
     /// one (as [`take_trees`] has it for a window alone).
     fn tree_of(w: &WindowInfo, content: Frame, mine: &[commands::WindowTree], siblings: &[&WindowInfo]) -> TreeMatch {
@@ -3894,7 +4139,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_da27_f3_take_result_json_includes_pid_and_started_for_rex_owner_tracking() {
+    fn stop_mid_exec_take_result_json_includes_generation_for_rex_owner_tracking() {
         let s = screens::Screen {
             name: "agent".into(),
             wayland_display: "wayland-test".into(),
@@ -3905,7 +4150,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1_750_000_123,
-            launch_token: None,
+            launch_token: Some([42; 16]),
             bus: None,
             a11y: None,
         };
@@ -3915,6 +4160,7 @@ mod tests {
         assert_eq!(v["name"], "agent");
         assert_eq!(v["pid"], 4242);
         assert_eq!(v["started"], 1_750_000_123u64);
+        assert_eq!(v["launch_token"], json!(vec![42u8; 16]));
         assert_eq!(v["went"].as_array().map(Vec::len), Some(1));
         assert_eq!(v["stayed"], json!([]));
     }
@@ -3933,9 +4179,10 @@ mod tests {
             let (rt_dir, state_root) = (tmp.path().join("rt"), tmp.path().join("state"));
             std::fs::create_dir_all(&rt_dir).unwrap();
             std::fs::create_dir_all(&state_root).unwrap();
-            let my_pid = std::process::id() as i32;
+            let child = OwnerFixtureChild::new(&rt_dir, "qa");
+            let my_pid = child.pid();
             std::fs::write(rt_dir.join("qa.json"), format!(r#"{{"name":"qa","pid":{my_pid},"started":1750000100}}"#)).unwrap();
-            let started = ScreenGen { pid: my_pid, started: Some(1_750_000_100), start_ticks: proc_start_ticks_of(my_pid) };
+            let started = ScreenGen { pid: my_pid, started: 1_750_000_100, start_ticks: proc_start_ticks_of(my_pid), launch_token: None };
             let recorded = record_direct_cli_owner_with_env(&rt_dir, &state_root, "start", &args(&["qa"]), "qa", Some(started), Duration::from_millis(500), |_| None);
             assert!(recorded.is_ok(), "the start wasn't recorded in the sandbox: {recorded:?}");
             let stopped = record_direct_cli_owner_with_env(&rt_dir, &state_root, "stop", &args(&["qa"]), "qa", Some(started), Duration::from_millis(500), |_| None);
@@ -3980,7 +4227,8 @@ mod tests {
         std::fs::create_dir_all(&rt_dir).unwrap();
         std::fs::create_dir_all(&state_root).unwrap();
 
-        let my_pid = std::process::id() as i32;
+        let child = OwnerFixtureChild::new(&rt_dir, "qa");
+        let my_pid = child.pid();
         let my_ticks = proc_start_ticks_of(my_pid);
         std::fs::write(rt_dir.join("qa.json"), format!(r#"{{"name":"qa","pid":{my_pid},"started":1750000100}}"#)).unwrap();
 
@@ -3999,10 +4247,15 @@ mod tests {
         assert_eq!(history::run_program(&stripped[1..]), Some("-report"));
 
         // Astra #9: `run` child PID must NOT be extracted as screen session PID; `start`/`take` MUST.
-        assert_eq!(answer_screen_gen("run", Some(&json!({"pid": 999999}))), (None, None));
-        assert_eq!(answer_screen_gen("record-video", Some(&json!({"pid": 999999}))), (None, None));
-        assert_eq!(answer_screen_gen("start", Some(&json!({"name": "qa", "pid": my_pid, "started": 1750000100u64}))), (Some(my_pid), Some(1750000100)));
-        assert_eq!(answer_screen_gen("take", Some(&json!({"name": "qa", "pid": my_pid, "started": 1750000100u64}))), (Some(my_pid), Some(1750000100)));
+        assert_eq!(answer_screen_gen("run", Some(&json!({"pid": 999999}))), None);
+        assert_eq!(answer_screen_gen("record-video", Some(&json!({"pid": 999999}))), None);
+        let gen1 = ScreenGen { pid: my_pid, started: 1_750_000_100, start_ticks: my_ticks, launch_token: None };
+        assert_eq!(answer_screen_gen("start", Some(&json!({"name": "qa", "pid": my_pid, "started": 1750000100u64}))), Some(gen1));
+        assert_eq!(
+            answer_screen_gen("take", Some(&json!({"name": "qa", "pid": my_pid, "started": 1750000100u64, "launch_token":vec![3u8;16]}))),
+            Some(ScreenGen { launch_token: Some([3; 16]), ..gen1 })
+        );
+        assert_eq!(answer_screen_gen("start", Some(&json!({"name": "qa", "pid": my_pid, "started": 1750000100u64, "launch_token":[1]}))), None);
 
         // Astra #12: read REX_SERVER_SOCKET (stripping unix://) and ignore REX_SOCKET.
         let env_lead = |k: &str| match k {
@@ -4012,7 +4265,6 @@ mod tests {
             "REX_SERVER_SOCKET" => Some("unix:///run/user/1000/rex/server.sock".into()),
             _ => None,
         };
-        let gen1 = ScreenGen { pid: my_pid, started: Some(1_750_000_100), start_ticks: my_ticks };
         record_direct_cli_owner_with_env(&rt_dir, &state_root, "start", &args(&["qa"]), "qa", Some(gen1), Duration::from_millis(200), env_lead).unwrap();
         let rt_o = read_direct_owner(&rt_dir.join("qa.owner.json")).expect("runtime owner written");
         let st_o = read_direct_owner(&state_root.join("qa/owner.json")).expect("state owner written");
@@ -4046,7 +4298,7 @@ mod tests {
 
         // Astra #10: delayed click from Gen 1 after Gen 2 started MUST NOT clobber Gen 2's owner.
         std::fs::write(rt_dir.join("qa.json"), format!(r#"{{"name":"qa","pid":{my_pid},"started":1750000200}}"#)).unwrap();
-        let gen2 = ScreenGen { pid: my_pid, started: Some(1_750_000_200), start_ticks: my_ticks };
+        let gen2 = ScreenGen { started: 1_750_000_200, ..gen1 };
         record_direct_cli_owner_with_env(&rt_dir, &state_root, "start", &args(&["qa"]), "qa", Some(gen2), Duration::from_millis(200), env_child).unwrap();
         record_direct_cli_owner_with_env(&rt_dir, &state_root, "click", &args(&["qa", "10", "20"]), "qa", Some(gen1), Duration::from_millis(200), env_lead).unwrap();
         let gen2_owner = read_direct_owner(&rt_dir.join("qa.owner.json")).unwrap();
@@ -4055,15 +4307,15 @@ mod tests {
 
         // Astra #11: verified standalone Start outside Rex clears BOTH runtime AND persistent owner.json.
         std::fs::write(rt_dir.join("qa.json"), format!(r#"{{"name":"qa","pid":{my_pid},"started":1750000300}}"#)).unwrap();
-        let gen3 = ScreenGen { pid: my_pid, started: Some(1_750_000_300), start_ticks: my_ticks };
+        let gen3 = ScreenGen { started: 1_750_000_300, ..gen1 };
         record_direct_cli_owner_with_env(&rt_dir, &state_root, "start", &args(&["qa"]), "qa", Some(gen3), Duration::from_millis(200), |_| None).unwrap();
         assert!(!rt_dir.join("qa.owner.json").exists(), "standalone start must clear runtime owner");
         assert!(!state_root.join("qa/owner.json").exists(), "standalone start must clear persistent owner so stopping cannot resurrect old pane");
 
-        // Astra #8: bounded lock timeout returns TimedOut instead of hanging, AND non-start outside Rex skips lock completely!
+        // Astra #8: the owner helper bounds its wait and skips attribution outside Rex.
         let rt_fd = direct_open_verified_owned_dir(&rt_dir, false).unwrap();
         let held_lock = direct_acquire_lock_at(&rt_fd, "qa.lifecycle.lock", Duration::from_millis(100)).unwrap();
-        // Outside Rex click succeeds immediately without touching the lock:
+        // Outside Rex the owner helper does not need the lifecycle lock.
         record_direct_cli_owner_with_env(&rt_dir, &state_root, "click", &args(&["qa", "1", "1"]), "qa", Some(gen3), Duration::from_millis(30), |_| None).unwrap();
         // Inside Rex click times out promptly:
         let err = record_direct_cli_owner_with_env(&rt_dir, &state_root, "click", &args(&["qa", "1", "1"]), "qa", Some(gen3), Duration::from_millis(40), env_lead).unwrap_err();
@@ -4074,8 +4326,10 @@ mod tests {
         let escape_dir = tmp.join("escape");
         std::fs::create_dir_all(&escape_dir).unwrap();
         std::os::unix::fs::symlink(&escape_dir, state_root.join("evil")).unwrap();
-        std::fs::write(rt_dir.join("evil.json"), format!(r#"{{"name":"evil","pid":{my_pid},"started":1750000400}}"#)).unwrap();
-        let gen_evil = ScreenGen { pid: my_pid, started: Some(1_750_000_400), start_ticks: my_ticks };
+        let evil_child = OwnerFixtureChild::new(&rt_dir, "evil");
+        let evil_pid = evil_child.pid();
+        std::fs::write(rt_dir.join("evil.json"), format!(r#"{{"name":"evil","pid":{evil_pid},"started":1750000400}}"#)).unwrap();
+        let gen_evil = ScreenGen { pid: evil_pid, started: 1_750_000_400, start_ticks: proc_start_ticks_of(evil_pid), launch_token: None };
         let sym_err = record_direct_cli_owner_with_env(&rt_dir, &state_root, "start", &args(&["evil"]), "evil", Some(gen_evil), Duration::from_millis(100), env_lead).unwrap_err();
         assert!(!escape_dir.join("owner.json").exists(), "must never write through symlinked screen dir (err={sym_err})");
     }
@@ -4117,11 +4371,1266 @@ mod tests {
             "REX_SESSION" => Some("sess-2".into()),
             _ => None,
         };
-        let screen_gen = ScreenGen { pid: my_pid, started: Some(1_750_000_100), start_ticks: my_ticks };
+        let screen_gen = ScreenGen { pid: my_pid, started: 1_750_000_100, start_ticks: my_ticks, launch_token: None };
         record_direct_cli_owner_with_env(&rt_dir, &state_root, "rename", &args(&["running-qa", "New Title"]), "running-qa", Some(screen_gen), Duration::from_millis(100), env_other).unwrap();
         assert!(!rt_dir.join("running-qa.owner.json").exists(), "rename on running screen must not write runtime owner");
         assert!(!state_root.join("running-qa/owner.json").exists(), "rename on running screen must not write state owner");
         record_direct_cli_owner_with_env(&rt_dir, &state_root, "rename", &args(&["stopped-qa", "New Title"]), "stopped-qa", None, Duration::from_millis(100), env_other).unwrap();
         assert!(!state_root.join("stopped-qa/owner.json").exists(), "rename on stopped screen must not write state owner");
+    }
+
+    struct OwnerFixtureChild(std::process::Child);
+
+    impl Drop for OwnerFixtureChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    impl OwnerFixtureChild {
+        fn new(rt_dir: &std::path::Path, name: &str) -> Self {
+            use std::os::unix::process::CommandExt as _;
+            let child =
+                Self(std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("60").env_clear().env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", rt_dir.parent().unwrap()).spawn().unwrap());
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            while !screens::is_screen_session_alive_in(rt_dir, child.pid(), name, None) {
+                assert!(std::time::Instant::now() < deadline, "fixture session did not appear");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            child
+        }
+
+        fn pid(&self) -> i32 {
+            self.0.id() as i32
+        }
+    }
+
+    #[test]
+    fn ownership_followup_direct_late_start_preserves_controller() {
+        let scratch = crate::test_dir::new("direct-owner-start-");
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = OwnerFixtureChild::new(&rt_dir, "qa");
+        let ticks = proc_start_ticks_of(child.pid()).unwrap();
+        let generation = ScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: None };
+        std::fs::write(rt_dir.join("qa.json"), json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks}).to_string()).unwrap();
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        let record = |command, block, session, socket| record_direct_owner_in(&rt_dir, &state_root, "qa", command, block, session, socket, Some(generation), Duration::from_secs(1));
+        record(false, Some("controller"), "controller-session", Some("/controller/socket")).unwrap();
+        let controller = read_direct_owner(&runtime_owner).unwrap();
+        let mut expected = controller.clone();
+        expected.started_by = Some(DirectOwnerPane { host_key: None, session_id: "starter-session".into(), block_id: "starter".into() });
+        record(true, Some("starter"), "starter-session", Some("/starter/socket")).unwrap();
+        let owned_preserved = read_direct_owner(&runtime_owner) == Some(expected.clone()) && read_direct_owner(&state_owner) == Some(expected);
+
+        let bytes = serde_json::to_vec(&controller).unwrap();
+        std::fs::write(&runtime_owner, &bytes).unwrap();
+        std::fs::write(&state_owner, &bytes).unwrap();
+        record(true, None, "", None).unwrap();
+        let unowned_preserved = read_direct_owner(&runtime_owner) == Some(controller.clone()) && read_direct_owner(&state_owner) == Some(controller.clone());
+        assert_eq!((owned_preserved, unowned_preserved), (true, true));
+
+        for (pid, start_ticks) in [(Some(child.pid()), Some(ticks + 1)), (Some(99999999), Some(ticks))] {
+            let old = DirectScreenOwner { screen_pid: pid, screen_start_ticks: start_ticks, ..controller.clone() };
+            let bytes = serde_json::to_vec(&old).unwrap();
+            std::fs::write(&runtime_owner, &bytes).unwrap();
+            std::fs::write(&state_owner, &bytes).unwrap();
+            record(true, Some("starter"), "starter-session", None).unwrap();
+            let owner = read_direct_owner(&runtime_owner).unwrap();
+            assert_eq!(owner.block_id, "starter");
+            assert_eq!(owner.screen_start_ticks, Some(ticks));
+            assert_eq!(read_direct_owner(&state_owner), Some(owner));
+            std::fs::write(&runtime_owner, &bytes).unwrap();
+            std::fs::write(&state_owner, &bytes).unwrap();
+            record(true, None, "", None).unwrap();
+            assert!(!runtime_owner.exists() && !state_owner.exists());
+        }
+        let ambiguous = serde_json::to_vec(&DirectScreenOwner { screen_start_ticks: None, ..controller }).unwrap();
+        std::fs::write(&runtime_owner, &ambiguous).unwrap();
+        record(true, Some("starter"), "starter-session", None).unwrap();
+        record(true, None, "", None).unwrap();
+        assert_eq!(std::fs::read(&runtime_owner).unwrap(), ambiguous);
+        std::fs::write(&runtime_owner, b"{bad").unwrap();
+        assert!(record(true, None, "", None).is_err());
+        assert_eq!(std::fs::read(&runtime_owner).unwrap(), b"{bad");
+    }
+
+    #[test]
+    fn ownership_followup_direct_start_checks_generation_before_creating_state() {
+        let scratch = crate::test_dir::new("direct-owner-trash-");
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        let screen_dir = state_root.join("qa");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let trashed = scratch.path().join("trashed-qa");
+        std::fs::rename(&screen_dir, &trashed).unwrap();
+        let child = OwnerFixtureChild::new(&rt_dir, "qa");
+        let ticks = proc_start_ticks_of(child.pid()).unwrap();
+        let generation = ScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: None };
+        let claim = |expected| record_direct_owner_in(&rt_dir, &state_root, "qa", true, Some("pane"), "session", None, expected, Duration::from_secs(1));
+        claim(Some(generation)).unwrap();
+        let absent_preserved = !screen_dir.exists();
+        if !absent_preserved {
+            std::fs::remove_dir_all(&screen_dir).unwrap();
+        }
+        let descriptor = json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks, "launch_token":vec![2u8;16]});
+        std::fs::write(rt_dir.join("qa.json"), descriptor.to_string()).unwrap();
+        let mut token_preserved = true;
+        for stdout in [
+            json!({"name":"qa", "pid":child.pid(), "started":2000, "launch_token":vec![1u8;16]}),
+            json!({"name":"qa", "pid":child.pid(), "started":2000}),
+            json!({"name":"qa", "pid":child.pid(), "started":2000, "launch_token":[1]}),
+        ] {
+            claim(answer_screen_gen("start", Some(&stdout))).unwrap();
+            token_preserved &= !screen_dir.exists() && !rt_dir.join("qa.owner.json").exists();
+        }
+        claim(None).unwrap();
+        let missing_preserved = !screen_dir.exists() && !rt_dir.join("qa.owner.json").exists();
+        assert_eq!((absent_preserved, token_preserved, missing_preserved), (true, true, true));
+        std::fs::rename(&trashed, &screen_dir).unwrap();
+        assert!(screen_dir.join("screen.json").is_file());
+        claim(answer_screen_gen("start", Some(&descriptor))).unwrap();
+        assert_eq!(read_direct_owner(&rt_dir.join("qa.owner.json")).unwrap().block_id, "pane");
+    }
+
+    #[test]
+    fn ownership_followup_direct_cleanup_requires_a_checked_descriptor() {
+        let scratch = crate::test_dir::new("direct-owner-descriptor-");
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = OwnerFixtureChild::new(&rt_dir, "qa");
+        let ticks = proc_start_ticks_of(child.pid()).unwrap();
+        let generation = ScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: None };
+        let descriptor = rt_dir.join("qa.json");
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        std::fs::write(&descriptor, json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks}).to_string()).unwrap();
+        record_direct_owner_in(&rt_dir, &state_root, "qa", true, Some("pane"), "session", None, Some(generation), Duration::from_secs(1)).unwrap();
+        let bytes = std::fs::read(&runtime_owner).unwrap();
+        std::fs::write(&descriptor, b"{bad").unwrap();
+        assert!(record_direct_owner_in(&rt_dir, &state_root, "qa", true, Some("wrong"), "session", None, Some(generation), Duration::from_secs(1)).is_err());
+        let malformed_preserved = std::fs::read(&runtime_owner).ok().as_deref() == Some(bytes.as_slice());
+        std::fs::write(&runtime_owner, &bytes).unwrap();
+        std::fs::write(&descriptor, json!(["qa", child.pid(), 2000, ticks]).to_string()).unwrap();
+        let _ = record_direct_owner_in(&rt_dir, &state_root, "qa", true, Some("wrong"), "session", None, Some(generation), Duration::from_secs(1));
+        let positional_preserved = std::fs::read(&runtime_owner).ok().as_deref() == Some(bytes.as_slice());
+        std::fs::remove_file(descriptor).unwrap();
+        record_direct_cli_owner_with_env(&rt_dir, &state_root, "stop", &args(&["qa"]), "qa", Some(generation), Duration::from_secs(1), |_| None).unwrap();
+        assert_eq!((malformed_preserved, positional_preserved, std::fs::read(&runtime_owner).unwrap() == bytes), (true, true, true));
+    }
+
+    fn write_cli_fixture_screen(name: &str, child: &OwnerFixtureChild, token: [u8; 16]) -> serde_json::Value {
+        let rt_dir = screens::dir();
+        let descriptor = json!({"name":name, "pid":child.pid(), "started":2000, "launch_token":token,
+            "wayland_display":format!("{name}.wayland"), "olo_socket":rt_dir.join(format!("{name}.sock")),
+            "width":800, "height":600, "scale":1.0, "sound":false});
+        std::fs::write(rt_dir.join(format!("{name}.json")), descriptor.to_string()).unwrap();
+        descriptor
+    }
+
+    fn private_cli_test(test: &str) -> bool {
+        private_cli_test_with(test, |_, _| {})
+    }
+
+    fn private_cli_test_with(test: &str, setup: impl FnOnce(&mut std::process::Command, &std::path::Path)) -> bool {
+        use std::ffi::OsStr;
+        const CHILD: &str = "OLO_PRIVATE_CLI_TEST_PARENT";
+        const ROOT: &str = "OLO_PRIVATE_CLI_TEST_ROOT";
+        const FOLDERS: [&str; 5] = ["XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"];
+        let executable = std::env::current_exe().unwrap();
+        let args = ["--exact", test, "--nocapture"];
+        // SAFETY: getppid() has no preconditions.
+        let parent = unsafe { libc::getppid() };
+        if std::env::var(CHILD).ok().and_then(|value| value.parse::<libc::pid_t>().ok()) == Some(parent) && std::env::args_os().eq(std::iter::once(executable.as_os_str()).chain(args.map(OsStr::new)))
+        {
+            let root = PathBuf::from(std::env::var_os(ROOT).expect("private CLI test directory"));
+            assert!(root.is_absolute() && root.file_name().is_some_and(|name| name.to_string_lossy().starts_with("cli-action-isolated-")));
+            assert_eq!(std::env::current_dir().unwrap(), root);
+            for key in FOLDERS {
+                assert_eq!(std::env::var_os(key).as_deref(), Some(root.as_os_str()));
+            }
+            assert_eq!(std::env::var_os("HOME").as_deref(), Some(root.as_os_str()));
+            assert_eq!(std::env::var_os("TMPDIR").as_deref(), Some(root.as_os_str()));
+            assert!(std::env::var_os("OLO_SCREEN").is_none());
+            assert!(std::env::var_os("OLO_SOCKET").is_none_or(|path| PathBuf::from(path).parent() == Some(root.as_path())));
+            return false;
+        }
+        let settings = crate::test_dir::with_limit("cli-action-isolated-", 107 - "/olo-menus-4294967295.sock".len());
+        let root = settings.path();
+        let mut cmd = std::process::Command::new(&executable);
+        cmd.args(args)
+            .current_dir(root)
+            .env(CHILD, std::process::id().to_string())
+            .env(ROOT, root)
+            .env("HOME", root)
+            .env("TMPDIR", root)
+            .env_remove("OLO_LINT_OWN_PROGRAM")
+            .env_remove("OLO_SCREEN")
+            .env_remove("OLO_SOCKET")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env_remove("AT_SPI_BUS_ADDRESS")
+            .env_remove("REX_BLOCK")
+            .env_remove("REX_SESSION")
+            .env_remove("REX_SERVER_SOCKET")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        for key in FOLDERS {
+            cmd.env(key, root);
+        }
+        setup(&mut cmd, root);
+        let mut said = String::new();
+        let followed = olo_kit::lint::follow(cmd.spawn().unwrap(), olo_kit::lint::HANG_GUARD, |line| {
+            said.push_str(line);
+            said.push('\n');
+        });
+        match followed {
+            Ok(followed) => assert!(followed.status.success() && said.contains("1 passed"), "{test} failed in its own program:\n{said}\n{}", followed.errors),
+            Err(_) => panic!("{test} hung in its own program:\n{said}"),
+        }
+        true
+    }
+
+    fn live_cli_fixture(name: &str) -> OwnerFixtureChild {
+        own_folders();
+        let rt_dir = screens::dir();
+        std::fs::create_dir_all(&rt_dir).unwrap();
+        let child = OwnerFixtureChild::new(&rt_dir, name);
+        write_cli_fixture_screen(name, &child, [1; 16]);
+        std::fs::create_dir_all(history::dir(name)).unwrap();
+        std::fs::write(history::dir(name).join("screen.json"), b"{}").unwrap();
+        child
+    }
+
+    fn with_move_reply<T>(name: &str, call: impl FnOnce() -> T) -> T {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::unix::net::UnixListener;
+        let socket = screens::dir().join(format!("{name}.sock"));
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = std::thread::spawn(move || {
+            let until = std::time::Instant::now() + Duration::from_secs(60);
+            let peer = loop {
+                match listener.accept() {
+                    Ok((peer, _)) => break peer,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < until, "CLI did not send input");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("fixture accept: {e}"),
+                }
+            };
+            peer.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            let mut peer = BufReader::new(peer);
+            let mut line = String::new();
+            peer.read_line(&mut line).unwrap();
+            let request = serde_json::from_str::<Request>(&line).unwrap();
+            assert!(matches!(request, Request::Synthetic { events } if matches!(events.as_slice(), [SyntheticEvent::Move { x, y }] if (*x, *y) == (1.0, 1.0))));
+            // The command got its input reply; no further compositor calls
+            // or recorder starts should connect to this stand-in.
+            std::fs::remove_file(socket).unwrap();
+            writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        });
+        let result = call();
+        worker.join().unwrap();
+        result
+    }
+
+    fn move_cli(name: &str) -> Result<(), String> {
+        cli(&args(&["move", "--quick", name, "1", "1"])).unwrap()
+    }
+
+    struct CliFixtureServer {
+        socket: PathBuf,
+        worker: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl CliFixtureServer {
+        fn new(socket: PathBuf, mut reply: impl FnMut(&str) -> serde_json::Value + Send + 'static) -> Self {
+            use std::io::{BufRead as _, BufReader, Write as _};
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let worker = std::thread::spawn(move || {
+                loop {
+                    let (peer, _) = listener.accept().unwrap();
+                    peer.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                    let mut peer = BufReader::new(peer);
+                    let mut line = String::new();
+                    if peer.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                    let response = reply(&line);
+                    writeln!(peer.get_mut(), "{response}").unwrap();
+                }
+            });
+            Self { socket, worker: Some(worker) }
+        }
+    }
+
+    impl Drop for CliFixtureServer {
+        fn drop(&mut self) {
+            let _ = std::os::unix::net::UnixStream::connect(&self.socket);
+            let result = self.worker.take().unwrap().join();
+            let _ = std::fs::remove_file(&self.socket);
+            if !std::thread::panicking() {
+                result.unwrap();
+            }
+        }
+    }
+
+    fn fill_fixture(name: &str, ready: Reply, verify_end: bool) -> CliFixtureServer {
+        let socket = screens::dir().join(format!("{name}.sock"));
+        let name = name.to_owned();
+        CliFixtureServer::new(socket, move |line| {
+            let reply = match serde_json::from_str::<Request>(line).unwrap() {
+                Request::ListWindows => Reply::Windows { windows: Vec::new() },
+                Request::ScreenFillReady { .. } => ready.clone(),
+                Request::ScreenFillChunk { .. } => Reply::ScreenFillDispatched,
+                Request::ScreenFillEnd { .. } => {
+                    if verify_end {
+                        assert!(screens::try_acquire_control(&name).is_err(), "End lost shared control");
+                        let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                        assert!(direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok(), "End held lifecycle during IPC");
+                    }
+                    Reply::Ok
+                }
+                request => panic!("unexpected fill fixture request {request:?}"),
+            };
+            serde_json::to_value(reply).unwrap()
+        })
+    }
+
+    fn fill_cli(name: &str) -> i32 {
+        screen_fill::fill_with_input(&args(&[name, r#"{"guard":"fixture","actor":"test-pane"}"#]), || b"x".as_slice())
+    }
+
+    #[test]
+    fn control_followup_fill_keeps_control_through_end_and_history() {
+        if private_cli_test("tests::control_followup_fill_keeps_control_through_end_and_history") {
+            return;
+        }
+        let name = "fill-in-flight";
+        let _child = live_cli_fixture(name);
+        let server = fill_fixture(name, Reply::ScreenFillReady { ready: true }, true);
+        let stopped = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let observed = stopped.clone();
+        screen_fill::AFTER_FILL_INPUT.with(|slot| {
+            slot.replace(Some(Box::new(move || *observed.borrow_mut() = Some(screens::stop_if_expected(name, Some(2000), Some(0))))));
+        });
+        assert_eq!(fill_cli(name), 0);
+        let stopped = stopped.borrow_mut().take().unwrap();
+        assert!(stopped.as_ref().is_err_and(|reason| screens::says_controlled(reason)), "Stop ran before fill completion: {stopped:?}");
+        let actions = history::read(name);
+        assert_eq!(actions.len(), 1);
+        let action = &actions[0];
+        assert_eq!((action.kind.as_str(), action.actor.as_deref()), ("fill", Some("test-pane")));
+        assert_eq!(action.outcome, Some(history::FillOutcome::Completed(history::FillComplete::Dispatched)));
+        assert!(action.args.is_empty() && action.result.is_none() && action.error.is_none());
+        drop(server);
+        assert!(screens::stop_if_expected(name, Some(2000), Some(0)).unwrap_err().contains("newer activity"));
+        screens::stop_if_expected(name, Some(2000), history::last_used_fast(name)).unwrap();
+    }
+
+    #[test]
+    fn control_followup_fill_refusals_and_late_completion_do_not_record_on_replacement() {
+        if private_cli_test("tests::control_followup_fill_refusals_and_late_completion_do_not_record_on_replacement") {
+            return;
+        }
+        let root = own_folders();
+        let mut preserved = Vec::new();
+        for (command, name, replace) in
+            [("fill-target", "target-stopped", false), ("fill-ready", "ready-replaced", true), ("fill-guarded", "fill-replaced", true), ("fill-guarded", "fill-trashed", false)]
+        {
+            let original = live_cli_fixture(name);
+            let ready = if command == "fill-ready" { Reply::ScreenFillRefused { reason: olo_screen_fill_wire::Refusal::FocusChanged } } else { Reply::ScreenFillReady { ready: true } };
+            let server = fill_fixture(name, ready, false);
+            let state = history::dir(name);
+            let trash = root.join(format!("{name}-trashed"));
+            let replacement = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let retained = replacement.clone();
+            screen_fill::BEFORE_FILL_RECORD.with(|slot| {
+                let state = state.clone();
+                slot.replace(Some(Box::new(move || {
+                    // The session can exit on its own even with shared
+                    // control held. Model the subsequent Trash/restart.
+                    drop(original);
+                    std::fs::remove_file(screens::dir().join(format!("{name}.json"))).unwrap();
+                    std::fs::rename(&state, trash).unwrap();
+                    if replace {
+                        let child = OwnerFixtureChild::new(&screens::dir(), name);
+                        write_cli_fixture_screen(name, &child, [2; 16]);
+                        std::fs::create_dir(&state).unwrap();
+                        std::fs::write(state.join("screen.json"), b"{}").unwrap();
+                        *retained.borrow_mut() = Some(child);
+                    }
+                })));
+            });
+            let status = match command {
+                "fill-target" => screen_fill::command(&args(&[command, name, r#"{"actor":"test-pane"}"#])).unwrap(),
+                "fill-ready" => screen_fill::command(&args(&[command, name, r#"{"guard":"fixture","actor":"test-pane"}"#])).unwrap(),
+                _ => fill_cli(name),
+            };
+            assert_eq!(status, if command == "fill-guarded" { 0 } else { olo_screen_fill_wire::REFUSED_EXIT });
+            preserved.push((name, history::read(name).is_empty() && state.exists() == replace));
+            drop(server);
+        }
+        assert!(preserved.iter().all(|(_, unchanged)| *unchanged), "late fill or refusal recorded after a generation change: {preserved:?}");
+    }
+
+    fn with_transfer_replies<T>(name: &str, taking: bool, call: impl FnOnce() -> T) -> T {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let screen = screens::dir().join(format!("{name}.sock"));
+        let person = olo_protocol::socket_path().unwrap();
+        let (from, to) = if taking { (person, screen) } else { (screen, person) };
+        let pid = std::process::id();
+        let window = move |id: u64| json!({"id":id, "app_id":"fixture", "title":"Fixture", "pid":pid, "surface":41, "workspace":0, "minimized":false, "focused":false, "kept":true});
+        let moved = Arc::new(AtomicBool::new(false));
+        let sent = moved.clone();
+        let source = CliFixtureServer::new(from, move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            let windows = if sent.load(Ordering::Acquire) { vec![] } else { vec![window(1)] };
+            json!({"type":"windows", "windows":windows})
+        });
+        let arrived = moved.clone();
+        let target = CliFixtureServer::new(to, move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            let windows = if arrived.load(Ordering::Acquire) { vec![window(2)] } else { vec![] };
+            json!({"type":"windows", "windows":windows})
+        });
+        let kit_socket = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let delivered = moved.clone();
+        let kit = CliFixtureServer::new(kit_socket, move |line| {
+            let ask = serde_json::from_str::<serde_json::Value>(line).unwrap();
+            assert!(ask.get("move").is_some());
+            assert!(!delivered.swap(true, Ordering::AcqRel), "window moved twice");
+            json!({"ok":true, "pid":pid})
+        });
+        // The stand-ins serve movement only, never start a real recorder.
+        let recorder = screens::take_recorder_lock(name).unwrap();
+        let result = call();
+        assert!(moved.load(Ordering::Acquire), "no window transfer was sent");
+        drop((recorder, kit, target, source));
+        result
+    }
+
+    #[test]
+    fn control_fix1_transfer_closed_stdout_keeps_history_and_unlocks() {
+        if private_cli_test_with("tests::control_fix1_transfer_closed_stdout_keeps_history_and_unlocks", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        use std::io::Write as _;
+        use std::os::fd::{FromRawFd as _, OwnedFd};
+        for (command, taking, name) in [("take", true, "take-closed"), ("give", false, "give-closed")] {
+            let _child = live_cli_fixture(name);
+            let mut fds = [-1; 2];
+            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+            // SAFETY: the two fds were returned by pipe2 and are owned here.
+            let reader = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+            let writer = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+            drop(reader);
+            let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let reported = observed.clone();
+            CLI_JSON_OUTPUT.with(|slot| {
+                slot.replace(Some(Box::new(move |answer| {
+                    let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                    let unlocked = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok();
+                    *reported.borrow_mut() = Some((unlocked, !history::read(name).is_empty(), answer["went"].as_array().is_some_and(|went| !went.is_empty())));
+                    writeln!(std::fs::File::from(writer), "{answer}")
+                })));
+            });
+            let result = with_transfer_replies(name, taking, || std::panic::catch_unwind(|| cli(&args(&[command, name, "--window", "1"])).unwrap()));
+            assert_eq!(observed.borrow_mut().take(), Some((true, true, true)));
+            assert!(result.as_ref().is_ok_and(|result| result.is_err()), "closed pipe did not return an error: {result:?}");
+            assert_eq!(history::read(name).len(), 1);
+        }
+    }
+
+    #[test]
+    fn control_fix1_transfer_owner_warning_follows_history_and_unlock() {
+        if private_cli_test_with("tests::control_fix1_transfer_owner_warning_follows_history_and_unlock", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME").env("REX_BLOCK", "fixture-pane");
+        }) {
+            return;
+        }
+        let name = "give-owner-busy";
+        let _child = live_cli_fixture(name);
+        let state = direct_open_verified_owned_dir(&history::dir(name), false).unwrap();
+        let _owner = direct_acquire_lock_at(&state, ".owner.lock", Duration::from_secs(1)).unwrap();
+        let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let warning = observed.clone();
+        BEFORE_OWNER_WARNING.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                let unlocked = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok();
+                *warning.borrow_mut() = Some((unlocked, !history::read(name).is_empty()));
+            })));
+        });
+        with_transfer_replies(name, false, || cli(&args(&["give", name, "--window", "1"])).unwrap()).unwrap();
+        assert_eq!(observed.borrow_mut().take(), Some((true, true)));
+    }
+
+    #[test]
+    fn control_fix1_fill_releases_shared_control_before_output() {
+        if private_cli_test("tests::control_fix1_fill_releases_shared_control_before_output") {
+            return;
+        }
+        let name = "fill-output";
+        let _child = live_cli_fixture(name);
+        let _server = fill_fixture(name, Reply::ScreenFillReady { ready: true }, true);
+        let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let output = observed.clone();
+        screen_fill::BEFORE_FILL_OUTPUT.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                *output.borrow_mut() = Some((screens::try_acquire_control(name).is_ok(), !history::read(name).is_empty()));
+            })));
+        });
+        assert_eq!(fill_cli(name), 0);
+        assert_eq!(observed.borrow_mut().take(), Some((true, true)));
+    }
+
+    #[test]
+    fn control_fix1_fill_records_after_first_lifecycle_timeout() {
+        if private_cli_test("tests::control_fix1_fill_records_after_first_lifecycle_timeout") {
+            return;
+        }
+        let mut recorded = Vec::new();
+        for (kind, name) in [("fill-guarded", "fill-busy"), ("fill-target", "target-busy"), ("fill-ready", "ready-busy")] {
+            let _child = live_cli_fixture(name);
+            let ready = if kind == "fill-ready" { Reply::ScreenFillRefused { reason: olo_screen_fill_wire::Refusal::FocusChanged } } else { Reply::ScreenFillReady { ready: true } };
+            let _server = fill_fixture(name, ready, false);
+            let _recorder = screens::take_recorder_lock(name).unwrap();
+            let worker = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let retained = worker.clone();
+            screen_fill::BEFORE_FILL_RECORD.with(|slot| {
+                slot.replace(Some(Box::new(move || {
+                    let (entered, wait) = std::sync::mpsc::channel();
+                    let (release, hold) = std::sync::mpsc::channel();
+                    *retained.borrow_mut() = Some(std::thread::spawn(move || {
+                        CLI_FIXTURE.with(|slot| {
+                            slot.replace(Some(Box::new(move |_, _| {
+                                entered.send(()).unwrap();
+                                hold.recv_timeout(Duration::from_secs(30)).unwrap();
+                                answered(json!({"went": [], "stayed": []}));
+                                Some(Ok(()))
+                            })));
+                        });
+                        cli(&args(&["give", name, "--window", "1"])).unwrap().unwrap();
+                    }));
+                    wait.recv_timeout(Duration::from_secs(30)).unwrap();
+                    DIRECT_LOCK_TIMEOUT.with(|slot| slot.set(Some(Duration::from_millis(20))));
+                    DIRECT_LOCK_TIMED_OUT.with(|slot| slot.replace(Some(Box::new(move || release.send(()).unwrap()))));
+                })));
+            });
+            let status = match kind {
+                "fill-target" => screen_fill::command(&args(&[kind, name, r#"{"actor":"test-pane"}"#])).unwrap(),
+                "fill-ready" => screen_fill::command(&args(&[kind, name, r#"{"guard":"fixture","actor":"test-pane"}"#])).unwrap(),
+                _ => fill_cli(name),
+            };
+            DIRECT_LOCK_TIMEOUT.with(|slot| slot.set(None));
+            assert_eq!(status, if kind == "fill-guarded" { 0 } else { olo_screen_fill_wire::REFUSED_EXIT });
+            worker.borrow_mut().take().unwrap().join().unwrap();
+            recorded.push((kind, history::read(name).iter().any(|action| action.kind == "fill")));
+        }
+        assert!(recorded.iter().all(|(_, seen)| *seen), "fill history after transfer contention: {recorded:?}");
+    }
+
+    fn unverified_once() {
+        let mut first = true;
+        DIRECT_PRESENCE.with(|slot| {
+            slot.replace(Some(Box::new(move || std::mem::take(&mut first).then_some(screens::SessionPresence::Unverified))));
+        });
+    }
+
+    #[test]
+    fn control_fix1_named_transfer_refuses_unverified_pre_observation() {
+        if private_cli_test("tests::control_fix1_named_transfer_refuses_unverified_pre_observation") {
+            return;
+        }
+        let name = "give-unverified-before";
+        let _child = live_cli_fixture(name);
+        unverified_once();
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(|_, _| {
+                answered(json!({"went": [], "stayed": []}));
+                Some(Ok(()))
+            })));
+        });
+        let result = cli(&args(&["give", name, "--window", "1"])).unwrap();
+        let undispatched = CLI_FIXTURE.with(|slot| slot.take().is_some());
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        assert!(result.is_err() && undispatched && history::read(name).is_empty(), "unverified transfer dispatched: {result:?}");
+    }
+
+    #[test]
+    fn control_fix1_transfer_and_fill_retry_matching_unverified_completion() {
+        if private_cli_test_with("tests::control_fix1_transfer_and_fill_retry_matching_unverified_completion", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let name = "give-unverified-completion";
+        let _child = live_cli_fixture(name);
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(|args, at| {
+                let result = run_command(args, at);
+                unverified_once();
+                result
+            })));
+        });
+        with_transfer_replies(name, false, || cli(&args(&["give", name, "--window", "1"])).unwrap()).unwrap();
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        let transfer_recorded = history::read(name).iter().any(|action| action.kind == "give");
+        let name = "fill-unverified-completion";
+        let _child = live_cli_fixture(name);
+        let _server = fill_fixture(name, Reply::ScreenFillReady { ready: true }, true);
+        screen_fill::BEFORE_FILL_RECORD.with(|slot| slot.replace(Some(Box::new(unverified_once))));
+        assert_eq!(fill_cli(name), 0);
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        let fill_recorded = history::read(name).iter().any(|action| action.kind == "fill");
+        assert_eq!((transfer_recorded, fill_recorded), (true, true));
+    }
+
+    #[test]
+    fn control_fix1_unverified_completion_reports_an_error() {
+        if private_cli_test("tests::control_fix1_unverified_completion_reports_an_error") {
+            return;
+        }
+        let name = "persistent-unverified";
+        let _child = live_cli_fixture(name);
+        let rt = screens::dir();
+        let state = history::root();
+        let before = snapshot_direct_screen_in(&rt, &state, name, false).unwrap().before.unwrap();
+        DIRECT_PRESENCE.with(|slot| slot.replace(Some(Box::new(|| Some(screens::SessionPresence::Unverified)))));
+        let result = lock_verified_direct_screen(&rt, &state, name, &before, Duration::from_secs(1), Duration::from_secs(1));
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        assert!(result.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock));
+        let mut first = true;
+        DIRECT_PRESENCE.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                assert!(std::mem::take(&mut first), "confirmed Gone was retried");
+                Some(screens::SessionPresence::Gone)
+            })))
+        });
+        let gone = lock_verified_direct_screen(&rt, &state, name, &before, Duration::from_secs(1), Duration::from_secs(1));
+        DIRECT_PRESENCE.with(|slot| slot.take());
+        assert!(gone.is_ok_and(|result| result.is_none()));
+        assert!(history::read(name).is_empty());
+    }
+
+    #[test]
+    fn control_fix1_failed_transfer_prints_its_report_after_recording() {
+        if private_cli_test_with("tests::control_fix1_failed_transfer_prints_its_report_after_recording", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let name = "give-stayed";
+        let _child = live_cli_fixture(name);
+        let pid = std::process::id();
+        let _server = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows", "windows":[{"id":1, "app_id":"fixture", "title":"Fixture", "pid":pid, "surface":41, "workspace":0, "minimized":false, "focused":false, "kept":false}]})
+        });
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let observed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let report = observed.clone();
+        CLI_JSON_OUTPUT.with(|slot| {
+            slot.replace(Some(Box::new(move |answer| {
+                let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                let unlocked = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::ZERO).is_ok();
+                *report.borrow_mut() =
+                    Some((unlocked, !history::read(name).is_empty(), answer["went"].as_array().is_some_and(Vec::is_empty), answer["stayed"].as_array().is_some_and(|stayed| !stayed.is_empty())));
+                Ok(())
+            })));
+        });
+        assert!(cli(&args(&["give", name, "--window", "1"])).unwrap().is_err());
+        assert_eq!(observed.borrow_mut().take(), Some((true, true, true, true)));
+    }
+
+    #[test]
+    fn control_fix1_private_cli_child_paths() {
+        if private_cli_test_with("tests::control_fix1_private_cli_child_paths", |cmd, path| {
+            cmd.env("OLO_TEST_PRIVATE_CLI_PATH", path);
+        }) {
+            return;
+        }
+        let root = PathBuf::from(std::env::var_os("OLO_TEST_PRIVATE_CLI_PATH").expect("private CLI setup ran"));
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
+        assert!(root.join("olo-menus-4294967295.sock").as_os_str().len() <= 107, "the private command socket path is too long");
+    }
+
+    fn run_private_cli_setup_control(long_tmp: bool) {
+        let scratch = crate::test_dir::new("cli-setup-check-");
+        let parent = scratch.path().join("long".repeat(30));
+        std::fs::create_dir(&parent).unwrap();
+        let test = "tests::control_fix1_private_cli_child_paths";
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", test, "--nocapture"])
+            .env_remove("OLO_TEST_PRIVATE_CLI_PATH")
+            .env_remove("OLO_LINT_OWN_PROGRAM")
+            .env("XDG_RUNTIME_DIR", scratch.path())
+            .env("OLO_SOCKET", scratch.path().join("unused.sock"))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        if long_tmp {
+            child.env("TMPDIR", &parent);
+        } else {
+            child.env("OLO_LINT_OWN_PROGRAM", "0");
+        }
+        let mut output = String::new();
+        let result = olo_kit::lint::follow(child.spawn().unwrap(), olo_kit::lint::HANG_GUARD, |line| {
+            output.push_str(line);
+            output.push('\n');
+        });
+        match result {
+            Ok(followed) => assert!(followed.status.success() && output.contains("1 passed"), "{output}\n{}", followed.errors),
+            Err(_) => panic!("private setup test hung: {output}"),
+        }
+    }
+
+    #[test]
+    fn control_fix1_private_cli_setup_ignores_inherited_lint_marker() {
+        run_private_cli_setup_control(false);
+    }
+
+    #[test]
+    fn control_fix1_private_cli_setup_limits_socket_path() {
+        run_private_cli_setup_control(true);
+    }
+
+    fn exercise_named_transfer(command: &'static str) {
+        let taking = command == "take";
+        let active = format!("{command}-controlled");
+        let _child = live_cli_fixture(&active);
+        let control = screens::try_acquire_control(&active).unwrap();
+        with_transfer_replies(&active, taking, || cli(&args(&[command, &active, "--window", "1"])).unwrap()).unwrap();
+        assert!(history::read(&active).iter().any(|action| action.kind == command && action.error.is_none()));
+        drop(control);
+
+        let name = format!("{command}-in-flight");
+        let _child = live_cli_fixture(&name);
+        let worker = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let retained = worker.clone();
+        let stopped_name = name.clone();
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |args, at| {
+                let command_result = run_command(args, at);
+                assert!(command_result.as_ref().is_some_and(|result| result.is_ok()));
+                let (probed, wait) = std::sync::mpsc::channel();
+                let handle = std::thread::spawn(move || {
+                    let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+                    match direct_acquire_lock_at(&rt_fd, &format!("{stopped_name}.lifecycle.lock"), Duration::ZERO) {
+                        Ok(lock) => {
+                            drop(lock);
+                            // Without a retained lifecycle lock, Stop can
+                            // run before the command records its transfer.
+                            let stop = screens::stop_if_expected(&stopped_name, Some(2000), Some(0));
+                            probed.send(()).unwrap();
+                            stop
+                        }
+                        Err(error) => {
+                            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+                            probed.send(()).unwrap();
+                            screens::stop_if_expected(&stopped_name, Some(2000), Some(0))
+                        }
+                    }
+                });
+                *retained.borrow_mut() = Some(handle);
+                wait.recv_timeout(Duration::from_secs(30)).unwrap();
+                command_result
+            })));
+        });
+        with_transfer_replies(&name, taking, || cli(&args(&[command, &name, "--window", "1"])).unwrap()).unwrap();
+        let stopped = worker.borrow_mut().take().unwrap().join().unwrap();
+        let actions = history::read(&name);
+        assert!(
+            stopped.as_ref().is_err_and(|error| error.contains("newer activity")) && actions.iter().any(|action| action.kind == command && action.error.is_none()),
+            "Stop during {command} completion: {stopped:?}; actions: {actions:?}"
+        );
+    }
+
+    #[test]
+    fn control_followup_named_take_keeps_lifecycle_through_history() {
+        if private_cli_test_with("tests::control_followup_named_take_keeps_lifecycle_through_history", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        exercise_named_transfer("take");
+    }
+
+    #[test]
+    fn control_followup_named_give_keeps_lifecycle_through_history() {
+        if private_cli_test_with("tests::control_followup_named_give_keeps_lifecycle_through_history", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        exercise_named_transfer("give");
+    }
+
+    fn hold_lifecycle_past_old_timeout(name: &str) -> std::thread::JoinHandle<()> {
+        let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+        let held = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::from_secs(1)).unwrap();
+        let (entered, wait) = std::sync::mpsc::channel();
+        DIRECT_LOCK_CONTENDED.with(|slot| assert!(slot.replace(Some(Box::new(move || entered.send(()).unwrap()))).is_none()));
+        std::thread::spawn(move || {
+            let _held = held;
+            wait.recv_timeout(Duration::from_secs(30)).unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+        })
+    }
+
+    #[test]
+    fn ownership_fix2_cli_action_keeps_control_until_history_is_recorded() {
+        if private_cli_test("tests::ownership_fix2_cli_action_keeps_control_until_history_is_recorded") {
+            return;
+        }
+        let name = "fix2-action";
+        let _child = live_cli_fixture(name);
+        let attempted = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let observed = attempted.clone();
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |args, at| {
+                let result = run_command(args, at);
+                assert!(result.as_ref().is_some_and(|r| r.is_ok()));
+                assert!(history::read(name).is_empty(), "action already recorded before Stop");
+                *observed.borrow_mut() = Some(screens::stop_if_expected(name, Some(2000), Some(0)));
+                result
+            })));
+        });
+        with_move_reply(name, || move_cli(name)).unwrap();
+        let stop = attempted.borrow_mut().take().unwrap();
+        let actions = history::read(name);
+        assert!(
+            stop.as_ref().is_err_and(|err| screens::says_controlled(err)) && actions.iter().any(|action| action.kind == "move" && action.error.is_none()),
+            "Stop during completion: {stop:?}, actions: {actions:?}"
+        );
+        assert!(screens::stop_if_expected(name, Some(2000), Some(0)).is_err(), "stale confirmation stopped the recorded action's session");
+        let last_used = history::last_used_fast(name).unwrap();
+        cli(&args(&["stop", name, "--expected-started", "2000", "--expected-last-used", &last_used.to_string()])).unwrap().unwrap();
+        assert_eq!(history::read(name).iter().map(|action| action.kind.as_str()).collect::<Vec<_>>(), ["move", "stop"]);
+    }
+
+    #[test]
+    fn ownership_fix2_cli_waits_for_lifecycle_before_and_after_input() {
+        if private_cli_test("tests::ownership_fix2_cli_waits_for_lifecycle_before_and_after_input") {
+            return;
+        }
+        let name = "fix2-action-settings";
+        let _child = live_cli_fixture(name);
+        let holder = hold_lifecycle_past_old_timeout(name);
+        with_move_reply(name, || move_cli(name)).unwrap();
+        holder.join().unwrap();
+        let before_recorded = history::read(name).iter().filter(|action| action.kind == "move").count();
+
+        let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let after = holder.clone();
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |args, at| {
+                let result = run_command(args, at);
+                *after.borrow_mut() = Some(hold_lifecycle_past_old_timeout(name));
+                result
+            })));
+        });
+        with_move_reply(name, || move_cli(name)).unwrap();
+        holder.borrow_mut().take().unwrap().join().unwrap();
+        let after_recorded = history::read(name).iter().filter(|action| action.kind == "move").count();
+        assert_eq!((before_recorded, after_recorded), (1, 2));
+    }
+
+    #[test]
+    fn ownership_fix2_cli_refuses_before_dispatch_when_lifecycle_stays_locked() {
+        if private_cli_test("tests::ownership_fix2_cli_refuses_before_dispatch_when_lifecycle_stays_locked") {
+            return;
+        }
+        let name = "fix2-lifecycle-timeout";
+        let _child = live_cli_fixture(name);
+        let rt_fd = direct_open_verified_owned_dir(&screens::dir(), false).unwrap();
+        let _held = direct_acquire_lock_at(&rt_fd, &format!("{name}.lifecycle.lock"), Duration::from_secs(1)).unwrap();
+        CLI_FIXTURE.with(|slot| slot.replace(Some(Box::new(|_, _| Some(Ok(()))))));
+        let began = std::time::Instant::now();
+        let result = move_cli(name);
+        let undispatched = CLI_FIXTURE.with(|slot| slot.take().is_some());
+        assert!(began.elapsed() < Duration::from_secs(60), "the lifecycle wait was unbounded");
+        assert!(result.as_ref().is_err_and(|err| err.contains("timed out")) && undispatched, "timed-out action reached dispatch: {result:?}, undispatched: {undispatched}");
+        assert!(history::read(name).is_empty());
+    }
+
+    #[test]
+    fn ownership_fix2_standalone_cli_skips_owner_lock_but_keeps_failed_action_history() {
+        if private_cli_test("tests::ownership_fix2_standalone_cli_skips_owner_lock_but_keeps_failed_action_history") {
+            return;
+        }
+        let name = "fix2-unowned-action";
+        let _child = live_cli_fixture(name);
+        let state_fd = direct_open_verified_owned_dir(&history::dir(name), false).unwrap();
+        let _owner = direct_acquire_lock_at(&state_fd, ".owner.lock", Duration::from_secs(1)).unwrap();
+        DIRECT_LOCK_CONTENDED.with(|slot| assert!(slot.replace(Some(Box::new(|| panic!("standalone action waited for a lock")))).is_none()));
+        with_move_reply(name, || move_cli(name)).unwrap();
+        assert!(DIRECT_LOCK_CONTENDED.with(|slot| slot.take().is_some()));
+        assert_eq!(history::read(name).len(), 1);
+        let _control = screens::try_acquire_control(name).unwrap();
+        assert_eq!(move_cli(name), Err(screens::controlled_answer(name)));
+        let actions = history::read(name);
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[1].error.as_deref(), Some(screens::controlled_answer(name).as_str()));
+    }
+
+    #[test]
+    fn ownership_fix3_refused_action_cannot_record_on_replacement() {
+        if private_cli_test("tests::ownership_fix3_refused_action_cannot_record_on_replacement") {
+            return;
+        }
+        let name = "fix3-refused-action";
+        let _original = live_cli_fixture(name);
+        let control = screens::try_acquire_control(name).unwrap();
+        let replacement = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let retained = replacement.clone();
+        AFTER_DIRECT_LEASE_REFUSAL.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                drop(control);
+                screens::stop_if_expected(name, Some(2000), Some(0)).unwrap();
+                let restored = OwnerFixtureChild::new(&screens::dir(), name);
+                write_cli_fixture_screen(name, &restored, [2; 16]);
+                *retained.borrow_mut() = Some(restored);
+            })));
+        });
+        assert_eq!(move_cli(name), Err(screens::controlled_answer(name)));
+        let replacement = replacement.borrow();
+        let current = replacement.as_ref().expect("the refusal hook ran");
+        assert_eq!(screens::get(name).unwrap().pid, current.pid());
+        assert!(history::read(name).is_empty(), "the refused action was recorded on the replacement: {:?}", history::read(name));
+    }
+
+    #[test]
+    fn ownership_fix2_legacy_state_owner_without_at_is_valid_for_start() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = crate::test_dir::new("direct-legacy-owner-at-");
+        let parent = scratch.path().join(std::ffi::OsStr::from_bytes(b"raw-parent\xff"));
+        let rt_dir = parent.join("olo-screens");
+        let state_root = parent.join(std::ffi::OsStr::from_bytes(b"state\xfe"));
+        std::fs::create_dir_all(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = OwnerFixtureChild::new(&rt_dir, "qa");
+        let ticks = proc_start_ticks_of(child.pid()).unwrap();
+        let generation = ScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: None };
+        std::fs::write(rt_dir.join("qa.json"), json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks}).to_string()).unwrap();
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        let legacy = br#"{"session_id":"old","block_id":"old-pane"}"#;
+        let start = |block| record_direct_owner_in(&rt_dir, &state_root, "qa", true, block, "new", None, Some(generation), Duration::from_secs(1));
+        std::fs::write(&state_owner, legacy).unwrap();
+        let owned = start(Some("new-pane"));
+        let new_owner = read_direct_owner(&runtime_owner);
+        let attributed = owned.is_ok() && new_owner.as_ref().is_some_and(|o| o.block_id == "new-pane" && o.screen_pid == Some(child.pid())) && read_direct_owner(&state_owner) == new_owner;
+        if runtime_owner.exists() {
+            std::fs::remove_file(&runtime_owner).unwrap();
+        }
+        std::fs::write(&state_owner, legacy).unwrap();
+        let standalone = start(None);
+        let cleared = standalone.is_ok() && !state_owner.exists() && !runtime_owner.exists();
+        assert!(attributed && cleared, "owned Start: {owned:?}, standalone Start: {standalone:?}");
+        let malformed = br#"{"session_id":"old","block_id":"old-pane","at":"not-a-time"}"#;
+        std::fs::write(&state_owner, malformed).unwrap();
+        for block in [Some("new-pane"), None] {
+            assert!(start(block).is_err());
+            assert_eq!(std::fs::read(&state_owner).unwrap(), malformed);
+            assert!(!runtime_owner.exists());
+        }
+    }
+
+    #[test]
+    fn ownership_fix1_cli_late_history_cannot_recreate_or_append_to_a_replacement() {
+        let root = own_folders();
+        let rt_dir = screens::dir();
+        let state_root = history::root();
+        std::fs::create_dir_all(&rt_dir).unwrap();
+        let name = "fix1-late-start";
+        let child = OwnerFixtureChild::new(&rt_dir, name);
+        let screen_dir = state_root.join(name);
+        let trashed = root.join("fix1-start-trash");
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let original = write_cli_fixture_screen(name, &child, [1; 16]);
+        let (old_dir, old_rt, old_answer, old_trash) = (screen_dir.clone(), rt_dir.join(format!("{name}.json")), original.clone(), trashed.clone());
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |_, _| {
+                answered(old_answer);
+                std::fs::remove_file(old_rt).unwrap();
+                std::fs::rename(old_dir, old_trash).unwrap();
+                Some(Ok(()))
+            })));
+        });
+        assert!(cli(&args(&["start", name])).unwrap().is_ok());
+        let trash_preserved = !screen_dir.exists();
+
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        if screen_dir.join("actions.jsonl").exists() {
+            std::fs::remove_file(screen_dir.join("actions.jsonl")).unwrap();
+        }
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let replacement = write_cli_fixture_screen(name, &child, [2; 16]);
+        let old_answer = original;
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |_, _| {
+                answered(old_answer);
+                Some(Ok(()))
+            })));
+        });
+        assert!(cli(&args(&["start", name])).unwrap().is_ok());
+        let replacement_preserved = history::read(name).is_empty();
+
+        let ordinary = "fix1-late-action";
+        let original_dir = state_root.join(ordinary);
+        std::fs::create_dir_all(&original_dir).unwrap();
+        std::fs::write(original_dir.join("screen.json"), b"{}").unwrap();
+        let old = original_dir.clone();
+        let old_trash = root.join("fix1-action-trash");
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |_, _| {
+                std::fs::rename(&old, old_trash).unwrap();
+                std::fs::create_dir(&old).unwrap();
+                std::fs::write(old.join("screen.json"), b"{}").unwrap();
+                Some(Ok(()))
+            })));
+        });
+        assert!(cli(&args(&["click", ordinary, "1", "1"])).unwrap().is_ok());
+        let ordinary_preserved = history::read(ordinary).is_empty();
+        assert_eq!((trash_preserved, replacement_preserved, ordinary_preserved), (true, true, true));
+
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |_, _| {
+                answered(replacement);
+                Some(Ok(()))
+            })));
+        });
+        assert!(cli(&args(&["start", name])).unwrap().is_ok());
+        assert_eq!(history::read(name).iter().filter(|a| a.kind == "start").count(), 1);
+    }
+
+    #[test]
+    fn ownership_fix1_cli_stop_and_delete_complete_under_the_lifecycle() {
+        let settings = crate::test_dir::new("cli-stop-isolated-");
+        if olo_kit::lint::own_program_with("tests::ownership_fix1_cli_stop_and_delete_complete_under_the_lifecycle", |cmd| {
+            cmd.env_remove("OLO_SCREEN")
+                .env_remove("OLO_SOCKET")
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .env_remove("AT_SPI_BUS_ADDRESS")
+                .env_remove("REX_BLOCK")
+                .env_remove("REX_SESSION")
+                .env_remove("REX_SERVER_SOCKET")
+                .env("XDG_RUNTIME_DIR", settings.path())
+                .env("XDG_STATE_HOME", settings.path())
+                .env("XDG_DATA_HOME", settings.path())
+                .env("XDG_CACHE_HOME", settings.path())
+                .env("XDG_CONFIG_HOME", settings.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        let root = own_folders();
+        let rt_dir = screens::dir();
+        let state_root = history::root();
+        std::fs::create_dir_all(&rt_dir).unwrap();
+        let name = "fix1-stop";
+        let child = OwnerFixtureChild::new(&rt_dir, name);
+        write_cli_fixture_screen(name, &child, [3; 16]);
+        let screen_dir = state_root.join(name);
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let stopped_owner = rt_dir.join(format!("{name}.owner.json"));
+        std::fs::write(&stopped_owner, b"{}").unwrap();
+        let trashed = root.join("fix1-stop-trash");
+        let (old, trash) = (screen_dir.clone(), trashed.clone());
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |args, at| {
+                let result = run_command(args, at);
+                assert!(result.as_ref().is_some_and(|r| r.is_ok()), "fixture Stop: {result:?}");
+                assert!(!stopped_owner.exists(), "the actual Stop did not remove its runtime owner");
+                std::fs::rename(old, trash).unwrap();
+                result
+            })));
+        });
+        assert!(cli(&args(&["stop", name])).unwrap().is_ok());
+        let stopped_history = std::fs::read_to_string(trashed.join("actions.jsonl"))
+            .ok()
+            .is_some_and(|text| text.lines().filter(|line| serde_json::from_str::<history::Action>(line).is_ok_and(|a| a.kind == "stop")).count() == 1);
+        let stop_preserved = !screen_dir.exists() && stopped_history;
+
+        let name = "fix1-delete";
+        let screen_dir = state_root.join(name);
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let runtime_owner = rt_dir.join(format!("{name}.owner.json"));
+        let replacement = json!({"session_id":"new", "block_id":"replacement", "at":1234, "screen_pid":12345, "screen_started":3000, "screen_start_ticks":456}).to_string();
+        let (new_dir, new_owner, new_bytes) = (screen_dir.clone(), runtime_owner.clone(), replacement.clone());
+        let deleted = root.join("fix1-delete-trash");
+        CLI_FIXTURE.with(|slot| {
+            slot.replace(Some(Box::new(move |_, _| {
+                // The test's state root and private Trash are on different
+                // mounts. Model the completed Delete with a local rename.
+                std::fs::rename(&new_dir, deleted).unwrap();
+                std::fs::create_dir_all(&new_dir).unwrap();
+                std::fs::write(new_dir.join("screen.json"), b"{}").unwrap();
+                std::fs::write(new_dir.join("owner.json"), &new_bytes).unwrap();
+                std::fs::write(new_owner, new_bytes).unwrap();
+                Some(Ok(()))
+            })));
+        });
+        assert!(cli(&args(&["delete", name])).unwrap().is_ok());
+        let delete_preserved = std::fs::read_to_string(&runtime_owner).ok().as_deref() == Some(replacement.as_str());
+        assert_eq!((stop_preserved, delete_preserved), (true, true));
+
+        let name = "fix1-stop-no-state";
+        let child = OwnerFixtureChild::new(&rt_dir, name);
+        write_cli_fixture_screen(name, &child, [4; 16]);
+        assert!(!state_root.join(name).exists());
+        assert!(cli(&args(&["stop", name])).unwrap().is_ok());
+        assert_eq!(history::read(name).iter().filter(|action| action.kind == "stop").count(), 1);
+    }
+
+    #[test]
+    fn ownership_fix1_direct_state_only_claim_requires_continuity() {
+        let scratch = crate::test_dir::new("direct-state-continuity-");
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        let screen_dir = state_root.join("qa");
+        std::fs::create_dir(&rt_dir).unwrap();
+        let before = snapshot_direct_screen_in(&rt_dir, &state_root, "qa", false).unwrap().before.unwrap();
+        std::fs::create_dir_all(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        let replacement = json!({"session_id":"new", "block_id":"replacement", "at":1234}).to_string();
+        let owner_path = screen_dir.join("owner.json");
+        std::fs::write(&owner_path, &replacement).unwrap();
+        let mutate = |before: DirectScreenBefore, block| {
+            if let Some(locked) = lock_verified_direct_screen(&rt_dir, &state_root, "qa", &before, Duration::from_secs(1), Duration::from_secs(1)).unwrap() {
+                record_direct_owner_locked_in(&locked, &state_root, "qa", false, Some(block), "session", None, Duration::from_secs(1)).unwrap();
+            }
+        };
+        mutate(before, "late");
+        let preserved = std::fs::read_to_string(&owner_path).unwrap() == replacement;
+        assert!(preserved, "claimed state which did not exist before the command");
+        let before = snapshot_direct_screen_in(&rt_dir, &state_root, "qa", false).unwrap().before.unwrap();
+        std::fs::rename(&screen_dir, scratch.path().join("trashed-state")).unwrap();
+        std::fs::create_dir(&screen_dir).unwrap();
+        std::fs::write(screen_dir.join("screen.json"), b"{}").unwrap();
+        std::fs::write(&owner_path, &replacement).unwrap();
+        mutate(before, "late");
+        assert_eq!(std::fs::read_to_string(&owner_path).unwrap(), replacement);
+        let before = snapshot_direct_screen_in(&rt_dir, &state_root, "qa", false).unwrap().before.unwrap();
+        std::fs::write(screen_dir.join("owner.next"), &replacement).unwrap();
+        std::fs::rename(screen_dir.join("owner.next"), &owner_path).unwrap();
+        mutate(before, "late");
+        assert_eq!(std::fs::read_to_string(&owner_path).unwrap(), replacement);
+        let before = snapshot_direct_screen_in(&rt_dir, &state_root, "qa", false).unwrap().before.unwrap();
+        mutate(before, "current");
+        assert_eq!(read_direct_owner(&owner_path).unwrap().block_id, "current");
+    }
+
+    #[test]
+    fn ownership_fix1_direct_start_refuses_uncertain_state_owner_and_missing_started() {
+        let scratch = crate::test_dir::new("direct-uncertain-owner-");
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = OwnerFixtureChild::new(&rt_dir, "qa");
+        let ticks = proc_start_ticks_of(child.pid()).unwrap();
+        let generation = ScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: Some([1; 16]) };
+        let descriptor = json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks, "launch_token":vec![1u8;16]});
+        let descriptor_path = rt_dir.join("qa.json");
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        std::fs::write(&descriptor_path, descriptor.to_string()).unwrap();
+        let mut uncertain_preserved = true;
+        for block in [Some("starter"), None] {
+            std::fs::write(&state_owner, b"{bad").unwrap();
+            if runtime_owner.exists() {
+                std::fs::remove_file(&runtime_owner).unwrap();
+            }
+            let _ = record_direct_owner_in(&rt_dir, &state_root, "qa", true, block, "session", None, Some(generation), Duration::from_secs(1));
+            uncertain_preserved &= std::fs::read(&state_owner).ok().as_deref() == Some(b"{bad".as_slice()) && !runtime_owner.exists();
+        }
+        use std::os::unix::{ffi::OsStrExt as _, fs::FileTypeExt as _};
+        if state_owner.exists() {
+            std::fs::remove_file(&state_owner).unwrap();
+        }
+        let fifo = std::ffi::CString::new(state_owner.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        for block in [Some("starter"), None] {
+            assert!(record_direct_owner_in(&rt_dir, &state_root, "qa", true, block, "session", None, Some(generation), Duration::from_secs(1)).is_err());
+            assert!(std::fs::symlink_metadata(&state_owner).unwrap().file_type().is_fifo() && !runtime_owner.exists());
+        }
+        std::fs::remove_file(&state_owner).unwrap();
+        let controller = json!({"session_id":"new", "block_id":"controller", "at":1234, "screen_pid":child.pid(), "screen_started":2000, "screen_start_ticks":ticks}).to_string();
+        std::fs::write(&state_owner, &controller).unwrap();
+        if runtime_owner.exists() {
+            std::fs::remove_file(&runtime_owner).unwrap();
+        }
+        let mut missing = descriptor;
+        missing.as_object_mut().unwrap().remove("started");
+        std::fs::write(&descriptor_path, missing.to_string()).unwrap();
+        let _ = record_direct_owner_in(&rt_dir, &state_root, "qa", true, None, "", None, Some(generation), Duration::from_secs(1));
+        let missing_preserved = std::fs::read_to_string(&state_owner).ok().as_deref() == Some(controller.as_str());
+        assert_eq!((uncertain_preserved, missing_preserved), (true, true));
+        missing["started"] = json!(0);
+        std::fs::write(&descriptor_path, missing.to_string()).unwrap();
+        record_direct_owner_in(&rt_dir, &state_root, "qa", true, Some("wrong"), "session", None, Some(generation), Duration::from_secs(1)).unwrap();
+        assert_eq!(std::fs::read_to_string(&state_owner).unwrap(), controller);
+        record_direct_owner_in(&rt_dir, &state_root, "qa", true, Some("zero"), "session", None, Some(ScreenGen { started: 0, ..generation }), Duration::from_secs(1)).unwrap();
+        assert_eq!(read_direct_owner(&runtime_owner).unwrap().screen_started, Some(0));
+    }
+
+    #[test]
+    fn ownership_fix1_direct_mutation_inherits_only_verified_starter_and_unowned_repairs_state() {
+        let scratch = crate::test_dir::new("direct-starter-identity-");
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        std::fs::create_dir_all(state_root.join("qa")).unwrap();
+        let child = OwnerFixtureChild::new(&rt_dir, "qa");
+        let ticks = proc_start_ticks_of(child.pid()).unwrap();
+        let generation = ScreenGen { pid: child.pid(), started: 2000, start_ticks: Some(ticks), launch_token: None };
+        std::fs::write(rt_dir.join("qa.json"), json!({"name":"qa", "pid":child.pid(), "started":2000, "start_ticks":ticks}).to_string()).unwrap();
+        let runtime_owner = rt_dir.join("qa.owner.json");
+        let state_owner = state_root.join("qa/owner.json");
+        let legacy = json!({"session_id":"old", "block_id":"legacy", "at":1234, "started_by":{"session_id":"old","block_id":"old-starter"}}).to_string();
+        std::fs::write(&state_owner, &legacy).unwrap();
+        record_direct_owner_in(&rt_dir, &state_root, "qa", false, Some("pane"), "session", None, Some(generation), Duration::from_secs(1)).unwrap();
+        let legacy_refused = read_direct_owner(&runtime_owner).unwrap().started_by.is_none();
+        let verified = json!({"session_id":"current", "block_id":"controller", "at":1234, "started_by":{"session_id":"current","block_id":"starter"}, "screen_pid":child.pid(), "screen_started":2000, "screen_start_ticks":ticks}).to_string();
+        std::fs::write(&runtime_owner, &legacy).unwrap();
+        std::fs::write(&state_owner, &verified).unwrap();
+        record_direct_owner_in(&rt_dir, &state_root, "qa", false, Some("pane"), "session", None, Some(generation), Duration::from_secs(1)).unwrap();
+        let exact_inherited = read_direct_owner(&runtime_owner).unwrap().started_by.is_some_and(|starter| starter.block_id == "starter");
+        std::fs::write(&runtime_owner, &verified).unwrap();
+        let controller = read_direct_owner(&runtime_owner).unwrap();
+        std::fs::write(&state_owner, legacy).unwrap();
+        record_direct_owner_in(&rt_dir, &state_root, "qa", true, None, "", None, Some(generation), Duration::from_secs(1)).unwrap();
+        let stale_repaired = read_direct_owner(&state_owner) == Some(controller.clone());
+        if state_owner.exists() {
+            std::fs::remove_file(&state_owner).unwrap();
+        }
+        record_direct_owner_in(&rt_dir, &state_root, "qa", true, None, "", None, Some(generation), Duration::from_secs(1)).unwrap();
+        let missing_repaired = read_direct_owner(&state_owner) == Some(controller.clone());
+        assert_eq!((legacy_refused, exact_inherited, stale_repaired, missing_repaired), (true, true, true, true));
+        std::fs::rename(state_root.join("qa"), scratch.path().join("earlier-state")).unwrap();
+        record_direct_owner_in(&rt_dir, &state_root, "qa", true, None, "", None, Some(generation), Duration::from_secs(1)).unwrap();
+        assert_eq!(read_direct_owner(&state_owner), Some(controller));
     }
 }

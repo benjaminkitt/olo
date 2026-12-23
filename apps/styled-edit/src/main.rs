@@ -6546,15 +6546,7 @@ mod tests {
     /// again as a child process. True in the child, where the test goes
     /// on. False in the parent, which has checked that the child passed.
     fn own_program(test: &str) -> bool {
-        const CHILD: &str = "OLO_TEST_STYLEDEDIT_OWN_PROGRAM";
-        if std::env::var_os(CHILD).is_some() {
-            return true;
-        }
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command.args(["--exact", &format!("tests::{test}"), "--nocapture"]).env(CHILD, "1");
-        let (ran, out, err) = crate::pictures::tests::finish_child(command, test);
-        assert!(ran.success() && out.contains("1 passed"), "{test} failed in its own program:\n{out}\n{err}");
-        false
+        olo_kit::lint::own_program(&format!("tests::{test}")).is_none()
     }
 
     /// Starts StyledEdit as a program of the test's own: it ends with

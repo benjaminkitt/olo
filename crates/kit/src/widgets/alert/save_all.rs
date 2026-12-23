@@ -575,9 +575,9 @@ pub struct SaveAllQuestion {
 
 /// Asks once about every document in `ask.docs` (two or more): Cancel,
 /// Don’t Save, Save All (the default). `app` hears what to save and how
-/// it ended: a messenger to the app's looper
-/// (`Messenger::new(app.looper().handle(), …)`), which outlives every
-/// window the question is about.
+/// it ended: a messenger to the app's own message handler
+/// (`crate::app_messenger(app.looper().handle(), …)`), which outlives
+/// every window the question is about.
 ///
 /// On Save All the question asks for each document in turn
 /// ([`SaveAllEvent::Save`]) and waits for its [`Report`]. Saves that all
@@ -592,7 +592,27 @@ pub struct SaveAllQuestion {
 /// from a looper. Its handle brings it forward when the act is asked for
 /// again ([`crate::raise`]).
 pub fn ask_to_save_all(ask: SaveAll, app: Messenger<SaveAllEvent>) -> WindowHandle<SaveAllQuestion> {
-    Asked::new(ask).open(app)
+    WordedSaveAll::new(ask).open(app)
+}
+
+/// [`ask_to_save_all`] in two steps, for an app that holds something for
+/// the question only once it is about to open (Viewer holds itself
+/// running): [`WordedSaveAll::new`] words it, reading the disk, and
+/// [`WordedSaveAll::open`] opens it, reading nothing.
+pub struct WordedSaveAll(Asked);
+
+impl WordedSaveAll {
+    /// Words and measures the question. Reads the usual folders' names,
+    /// which may wait on a disk that is slow to answer: on the worker
+    /// that settled the documents' new names, never on a looper.
+    pub fn new(ask: SaveAll) -> WordedSaveAll {
+        WordedSaveAll(Asked::new(ask))
+    }
+
+    /// Opens it, from any thread, as [`ask_to_save_all`] does.
+    pub fn open(self, app: Messenger<SaveAllEvent>) -> WindowHandle<SaveAllQuestion> {
+        self.0.open(app)
+    }
 }
 
 /// Ends `question` as the act can't go on: cancelled while it asks,

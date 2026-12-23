@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::db::StoredAgent;
 use crate::endpoints::{Endpoint, Whose, make_private_dir};
-use crate::engine::ArmadaEngine;
+use crate::engine::{ArmadaEngine, files};
 
 /// Where setting a host up installs the daemon.
 const INSTALLED_DAEMON: &str = "/usr/local/bin/olo-armadad";
@@ -63,10 +63,14 @@ impl HeldDir {
     }
 
     pub(crate) fn at(&self, name: &str, flags: libc::c_int, mode: libc::mode_t) -> std::io::Result<std::os::fd::OwnedFd> {
+        self.at_raw(&Self::name(name)?, flags, mode)
+    }
+
+    /// [`Self::at`], for a name as [`Self::each`] gives it: it may not be UTF-8.
+    pub(crate) fn at_raw(&self, name: &std::ffi::CStr, flags: libc::c_int, mode: libc::mode_t) -> std::io::Result<std::os::fd::OwnedFd> {
         use std::os::fd::{AsRawFd as _, FromRawFd as _};
-        let c = Self::name(name)?;
-        // SAFETY: a descriptor we hold, a name of ours; the descriptor returned is ours alone.
-        let fd = unsafe { libc::openat(self.0.as_raw_fd(), c.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC, libc::c_uint::from(mode)) };
+        // SAFETY: a descriptor we hold, a name in it; the descriptor returned is ours alone.
+        let fd = unsafe { libc::openat(self.0.as_raw_fd(), name.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC, libc::c_uint::from(mode)) };
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -112,7 +116,7 @@ impl HeldDir {
 
     /// Each name in it but `.` and `..`, in turn, till `take` says no more: whether every one
     /// was read and taken.
-    fn each(&self, mut take: impl FnMut(&std::ffi::CStr) -> bool) -> bool {
+    pub(crate) fn each(&self, mut take: impl FnMut(&std::ffi::CStr) -> bool) -> bool {
         use std::os::fd::AsRawFd as _;
         // SAFETY: a descriptor we hold; the copy is the stream's, which closes it.
         let copy = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
@@ -234,29 +238,50 @@ impl ArmadaEngine {
     /// alone, 0700), with `rules` written in it again as `AGENTS.md`: Antigravity's way to
     /// them (`harness::RulesArg::Folder`). The agent may write there (it is workspace to
     /// Antigravity), so they are written at each start, and a change of the agent's lasts
-    /// one run at most; a link or anything else put in their place is replaced, never
-    /// followed.
+    /// one run at most. A file or a link in their place is replaced, never followed. A
+    /// folder there is moved aside with what is in it (`AGENTS.md.kept-ID`). By a whole
+    /// path, whichever way the daemon was given its own: the agent runs in another folder.
     pub(crate) fn rules_folder(&self, agent_id: &str, rules: &str) -> Result<PathBuf, String> {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let dir = self.agent_dir(agent_id, RULES)?;
-        let file = dir.join("AGENTS.md");
-        let part = dir.join(".AGENTS.md.part");
-        let _ = std::fs::remove_file(&part);
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&part)
-            .map_err(|e| format!("{}: {e}", part.display()))?;
-        out.write_all(rules.as_bytes()).map_err(|e| format!("{}: {e}", part.display()))?;
-        drop(out);
-        if std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_dir()) {
-            std::fs::remove_dir_all(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        use std::io::{ErrorKind, Write as _};
+        const FILE: &str = "AGENTS.md";
+        let whole = |path: &Path| std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()));
+        // (Its program is given the path as text, which would name another folder. Known
+        // before one is made: what comes after the state folder is text.)
+        let state = whole(&self.state_dir)?;
+        if state.to_str().is_none() {
+            return Err(format!("{}: a path that isn't UTF-8 can't be given to the agent's program", state.display()));
         }
-        std::fs::rename(&part, &file).map_err(|e| format!("{}: {e}", file.display()))?;
-        Ok(dir)
+        let path = whole(&self.agent_dir(agent_id, RULES)?)?;
+        let part = format!(".{FILE}.{}", olo_armada_proto::new_id());
+        let place = |dir: &HeldDir| {
+            // (A file is never renamed over a folder, an empty one either. One made again
+            // each time it is moved is given up on.)
+            let mut tries = 0..8;
+            loop {
+                match files::rename_at(dir, &part, FILE, false) {
+                    Err(e) if e.kind() == ErrorKind::IsADirectory && tries.next().is_some() => {}
+                    done => return done,
+                }
+                match files::remove_at(dir, FILE, libc::AT_REMOVEDIR) {
+                    Err(e) if matches!(e.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists) => {
+                        files::set_aside(dir, FILE)?;
+                    }
+                    // (Gone, or a file by now: the next rename says.)
+                    _ => {}
+                }
+            }
+        };
+        let dir = HeldDir::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let made = dir.at(&part, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o600).map(std::fs::File::from);
+        let done = made.and_then(|mut file| {
+            let done = file.write_all(rules.as_bytes()).and_then(|()| place(&dir));
+            if done.is_err() {
+                files::unlink(&dir, &part);
+            }
+            done
+        });
+        done.map_err(|e| format!("{}: {e}", path.join(FILE).display()))?;
+        Ok(path)
     }
 
     /// The `~/.ssh` of its own a build before ARMADA-HOST-15 (2026-12-08) gave each agent

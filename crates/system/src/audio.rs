@@ -479,11 +479,25 @@ pub fn set_default(kind: Kind, name: &str) -> Result<()> {
 
 /// Set every channel of device `name` to `level` (0.0–1.0).
 pub fn set_device_volume(kind: Kind, name: &str, level: f32, channels: usize) -> Result<()> {
+    set_device_volume_unless(kind, name, level, channels, || false).map(|_| ())
+}
+
+/// [`set_device_volume`], unless `cancelled` says so once the sound server
+/// is reached and before it is asked. Reaching it takes a moment (two
+/// requests and their answers), in which what the volume was for can have
+/// changed: the voice service's reset of its source, and an app that began
+/// to record from it. Whether it was set.
+pub fn set_device_volume_unless(kind: Kind, name: &str, level: f32, channels: usize, cancelled: impl FnOnce() -> bool) -> Result<bool> {
     let params = SetDeviceVolumeParams { device_index: None, device_name: Some(CString::new(name).map_err(|e| ProtocolError::Invalid(e.to_string()))?), volume: channel_volume(level, channels) };
-    Conn::connect()?.ack(&match kind {
+    let mut c = Conn::connect()?;
+    if cancelled() {
+        return Ok(false);
+    }
+    c.ack(&match kind {
         Kind::Output => Command::SetSinkVolume(params),
         Kind::Input => Command::SetSourceVolume(params),
-    })
+    })?;
+    Ok(true)
 }
 
 pub fn set_device_muted(kind: Kind, name: &str, mute: bool) -> Result<()> {

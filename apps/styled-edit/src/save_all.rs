@@ -12,7 +12,7 @@
 //! report ended on the window's looper once the window took the outcome.
 //! New files are named in a receipt the notification's Show in Tracker
 //! names (`--show-saved=RECEIPT`), which reveals only files StyledEdit
-//! wrote, still as it wrote them.
+//! wrote, still as it wrote them ([`olo_kit::save_all::receipt`]).
 //!
 //! Log Out, Restart and Shut Down ask through the same act
 //! (`Hub::session_event`), which closes nothing: once every window is
@@ -28,17 +28,14 @@ use std::{
 };
 
 use olo_kit::{
-    Cx, LooperHandle, Messenger, SessionEndEvent, SessionEnding, WindowHandle, WindowId,
+    Cx, LooperHandle, SessionEndEvent, SessionEnding, WindowHandle, WindowId,
     files::Identity,
     notify::{NoteEvent, NoteId, Notifier},
+    save_all::receipt,
     save_folder::{self, SaveFolder, UntitledWords},
     widgets::{Goes, Kind, Leaving, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, Unsaved, UnsavedDoc, ask_to_save, ask_to_save_all},
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    io::{Read as _, Write as _},
-    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
-};
 
 use crate::{CloseIf, DocMsg, DocView, Hub, Stamp, ToHub, Work, doc, entry, file_name, lock, saving, to_hub};
 
@@ -47,6 +44,9 @@ use crate::{CloseIf, DocMsg, DocView, Hub, Stamp, ToHub, Work, doc, entry, file_
 /// settings and sends no notice.)
 #[cfg_attr(test, allow(dead_code))]
 pub const ENTRY: &str = "olo-styled-edit";
+
+/// Its folder in the state folder, where its receipts are kept.
+const STATE: &str = "styled-edit";
 
 /// How long a StyledEdit about to quit waits for its notice to be
 /// written and sent, and one started for Show in Tracker alone waits for
@@ -58,12 +58,6 @@ const NOTICE_WITHIN: Duration = Duration::from_secs(5);
 /// guard.)
 #[cfg(test)]
 const NOTICE_WITHIN: Duration = Duration::from_secs(75);
-
-/// How many receipts are kept: the oldest go past this.
-const RECEIPTS_KEPT: usize = 200;
-
-/// The most a receipt is read: far more than a run of any size writes.
-const RECEIPT_BYTES: u64 = 1 << 20;
 
 /// What a window is at, as a question or a count saw it: a window
 /// changed, saved, reverted or saved elsewhere since is at another.
@@ -901,11 +895,17 @@ impl Hub {
         }
     }
 
+    /// A new file a row of the run made, as it was written. A name the
+    /// run wrote at again keeps what it wrote there last.
     pub(crate) fn row_file(&mut self, act: u64, round: u64, path: PathBuf, identity: Identity) {
+        let keep = |written: &mut Vec<(PathBuf, Identity)>| {
+            written.retain(|(p, _)| *p != path);
+            written.push((path, identity));
+        };
         if let Some(a) = self.current(act, round) {
-            a.written.push((path, identity));
+            keep(&mut a.written);
         } else if let Some(run) = self.save_all.halted.iter_mut().find(|r| (r.serial, r.round) == (act, round)) {
-            run.written.push((path, identity));
+            keep(&mut run.written);
         }
     }
 
@@ -1064,25 +1064,32 @@ impl Hub {
         std::thread::spawn(move || {
             let _ = ended.recv_timeout(NOTICE_WITHIN);
             drop(hold);
+            #[cfg(test)]
+            tests_seam::send(&tests_seam::LET_GO, ());
         });
         std::thread::spawn(move || {
             #[cfg(test)]
             tests_seam::wait(&tests_seam::NOTICE_HELD);
             // (No Show in Tracker when Tracker can be sent nothing of them.)
-            let receipt = olo_kit::tracker::can_show(&new_files).then(|| record(&new_files, &written)).flatten();
+            let receipt = olo_kit::tracker::can_show(&new_files).then(|| receipt::record(STATE, &new_files, &written)).flatten();
             let mut note = save_folder::note(&new_files);
             if let Some(receipt) = &receipt {
                 let arg = format!("{}{receipt}", olo_protocol::notifications::SHOW_SAVED);
                 note = note.action("default", "Show in Tracker").shows([arg.clone()]).action("show", "Show in Tracker").runs("show", [arg]);
             }
-            let id = notes.show(None, note.clone());
+            // (The app has the receipt before the notice goes: a click on
+            // the notice, or its close, comes after it.)
+            let id = notes.new_id();
             if let Some(receipt) = &receipt {
                 to_hub(ToHub::Noted(id, receipt.clone()));
             }
+            notes.show(Some(id), note.clone());
+            #[cfg(test)]
+            tests_seam::shown(id);
             // (Told once the app has it on its way.)
             #[cfg(test)]
             tests_seam::noted(&note, receipt.as_deref());
-            let _ = notes.sync(NOTICE_WITHIN);
+            let _ = notes.delivered(NOTICE_WITHIN);
             drop(done);
         });
     }
@@ -1097,14 +1104,19 @@ impl Hub {
         self.save_all.noted.clone()
     }
 
+    /// The act on now, and the round of its question.
+    #[cfg(test)]
+    pub(crate) fn act_run(&self) -> Option<(u64, u64)> {
+        self.save_all.act.as_ref().map(|a| (a.serial, a.round))
+    }
+
     /// A click on a notice while StyledEdit runs: reveals what its
     /// receipt names, as `--show-saved` does.
     pub(crate) fn note_event(&mut self, event: NoteEvent) {
         match event {
             NoteEvent::Action { id, key, .. } if key == "default" || key == "show" => {
                 if let Some((_, receipt)) = self.save_all.noted.iter().find(|(n, _)| *n == id) {
-                    let receipt = receipt.clone();
-                    std::thread::spawn(move || show_saved(&receipt));
+                    show_saved_held(receipt.clone(), olo_kit::expect_window());
                 }
             }
             NoteEvent::Closed { id } => self.save_all.noted.retain(|(n, _)| *n != id),
@@ -1123,22 +1135,27 @@ impl Hub {
         // ends once it has gone, as one with no window does.)
         let hold = olo_kit::expect_window();
         match olo_protocol::notifications::styled_edit_receipt(args) {
-            Some(receipt) => {
-                let receipt = receipt.to_owned();
-                let (done, ended) = mpsc::channel::<()>();
-                std::thread::spawn(move || {
-                    let _ = ended.recv_timeout(NOTICE_WITHIN);
-                    drop(hold);
-                });
-                std::thread::spawn(move || {
-                    show_saved(&receipt);
-                    drop(done);
-                });
-            }
+            Some(receipt) => show_saved_held(receipt.to_owned(), hold),
             None => drop(hold),
         }
         true
     }
+}
+
+/// Reveals what `receipt` names, on a worker, with StyledEdit held
+/// running by `hold` until Tracker has been asked, for `NOTICE_WITHIN`
+/// at most: a notice clicked as the last window goes, or a StyledEdit
+/// started for this alone, ends after.
+fn show_saved_held(receipt: String, hold: olo_kit::ExpectedWindow) {
+    let (done, ended) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _ = ended.recv_timeout(NOTICE_WITHIN);
+        drop(hold);
+    });
+    std::thread::spawn(move || {
+        show_saved(&receipt);
+        drop(done);
+    });
 }
 
 /// The folder chosen for new documents in Preferences, asked of the
@@ -1277,7 +1294,7 @@ impl Settle {
         // (The plans reach the hub before the question can ask for a row.)
         to_hub(ToHub::Plans(act, round, plans));
         let Some(looper) = looper else { return to_hub(ToHub::SaveAll(act, round, SaveAllEvent::Done(SaveAllAnswer::Cancelled))) };
-        let app = Messenger::new(looper, move |_, event| to_hub(ToHub::SaveAll(act, round, event)));
+        let app = olo_kit::app_messenger(looper, move |event| ToHub::SaveAll(act, round, event));
         let question = ask_to_save_all(SaveAll { app: "StyledEdit", leaving, kind: Kind::Documents, docs, folder, note }, app);
         #[cfg(test)]
         {
@@ -1739,151 +1756,10 @@ impl DocView {
     }
 }
 
-// The receipt of what a run saved, and what it shows.
-
-/// A run's receipt: each folder it saved into, with the files it wrote
-/// there as it wrote them.
-#[derive(Serialize, Deserialize, Default)]
-struct Receipt {
-    folders: Vec<Saved>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Saved {
-    #[serde(with = "crate::snapshot_path")]
-    folder: Option<PathBuf>,
-    files: Vec<SavedFile>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SavedFile {
-    #[serde(with = "crate::snapshot_path")]
-    path: Option<PathBuf>,
-    identity: Identity,
-}
-
-/// Where receipts are kept.
-fn receipts() -> PathBuf {
-    olo_xdg::state_dir().join("styled-edit/saved")
-}
-
-/// Writes a receipt for `new_files`, with what each is (`written`):
-/// its name, 64 hex digits, or None when it couldn't be kept. Whole and
-/// renamed into place; the oldest go past `RECEIPTS_KEPT`.
-fn record(new_files: &[PathBuf], written: &[(PathBuf, Identity)]) -> Option<String> {
-    let mut receipt = Receipt::default();
-    for path in new_files {
-        let Some((_, identity)) = written.iter().find(|(p, _)| p == path) else { continue };
-        let folder = path.parent().map(Path::to_path_buf);
-        let file = SavedFile { path: Some(path.clone()), identity: *identity };
-        match receipt.folders.iter_mut().find(|s| s.folder == folder) {
-            Some(saved) => saved.files.push(file),
-            None => receipt.folders.push(Saved { folder, files: vec![file] }),
-        }
-    }
-    if receipt.folders.is_empty() {
-        return None;
-    }
-    // (One too long to be read back is not kept: the notice has no Show
-    // in Tracker then.)
-    let json = serde_json::to_vec(&receipt).ok().filter(|json| json.len() as u64 <= RECEIPT_BYTES)?;
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).ok()?;
-    let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let dir = receipts();
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).ok()?;
-    // (Made new and the account's alone, then renamed whole into place;
-    // removed again if it couldn't be.)
-    let part = dir.join(format!(".{name}.part"));
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).ok()?;
-    if (&file).write_all(&json).is_err() || std::fs::rename(&part, dir.join(&name)).is_err() {
-        let _ = std::fs::remove_file(&part);
-        return None;
-    }
-    prune(&dir);
-    Some(name)
-}
-
-/// Whether `name` is a receipt's: 64 hex digits.
-fn is_receipt(name: &str) -> bool {
-    name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
-
-/// The oldest receipts removed, past `RECEIPTS_KEPT`.
-fn prune(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut kept: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(is_receipt) && e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .collect();
-    if kept.len() <= RECEIPTS_KEPT {
-        return;
-    }
-    kept.sort();
-    for (_, path) in &kept[..kept.len() - RECEIPTS_KEPT] {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-impl Receipt {
-    /// As StyledEdit writes one: each folder named whole, with a file or
-    /// more, each named whole in that folder by a name of its own (not
-    /// `.` or `..`). No name has a NUL in it.
-    fn as_written(&self) -> bool {
-        use std::os::unix::ffi::OsStrExt as _;
-        let whole = |p: &Path| p.is_absolute() && !p.as_os_str().as_bytes().contains(&0);
-        // (The last part as written: `Path` reads “Plan.md/.” as “Plan.md”.)
-        let named = |p: &Path| p.file_name().is_some_and(|name| p.as_os_str().as_bytes().rsplit(|&b| b == b'/').next() == Some(name.as_bytes()));
-        !self.folders.is_empty()
-            && self.folders.iter().all(|saved| {
-                let folder = saved.folder.as_deref().filter(|f| whole(f));
-                folder.is_some() && !saved.files.is_empty() && saved.files.iter().all(|f| f.path.as_deref().is_some_and(|p| whole(p) && named(p) && p.parent() == folder))
-            })
-    }
-}
-
-/// The receipt named `receipt` (64 hex digits, checked), if it is a plain
-/// file of a receipt's size, as StyledEdit writes one. Never read through
-/// a link, nor waited on: a pipe at its name is no receipt.
-fn read_receipt(receipt: &str) -> Option<Receipt> {
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(receipts().join(receipt)).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > RECEIPT_BYTES {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    (&file).take(RECEIPT_BYTES).read_to_end(&mut bytes).ok()?;
-    serde_json::from_slice::<Receipt>(&bytes).ok().filter(Receipt::as_written)
-}
-
-/// What `receipt` (64 hex digits, checked) still shows, as Tracker can be
-/// sent it (`tracker::to_show`): each file it names that is still a plain
-/// file (no link) and still the one written, and a folder still there
-/// with none of those to show. Folders that have gone are left out.
-/// Looks at the disk.
-fn still_there(receipt: &str) -> Vec<PathBuf> {
-    let Some(receipt) = read_receipt(receipt) else { return Vec::new() };
-    let mut shown = Vec::new();
-    for saved in receipt.folders {
-        let files: Vec<PathBuf> = saved
-            .files
-            .into_iter()
-            .filter_map(|f| {
-                let path = f.path?;
-                let meta = std::fs::symlink_metadata(&path).ok()?;
-                (meta.file_type().is_file() && Identity::of(&meta) == f.identity).then_some(path)
-            })
-            .collect();
-        shown.extend(olo_kit::tracker::to_show(saved.folder.as_deref(), files));
-    }
-    shown
-}
-
 /// Reveals what `receipt` still shows in Tracker, with one request, or
 /// asks nothing when nothing is left.
 fn show_saved(receipt: &str) {
-    let shown = still_there(receipt);
+    let shown = receipt::still_there(STATE, receipt);
     // (A test hears every request, an empty one too.)
     #[cfg(test)]
     return tests_seam::revealed(shown);
@@ -1911,6 +1787,17 @@ pub(crate) mod tests_seam {
     pub static REVEALS: Mutex<Option<mpsc::Sender<Vec<PathBuf>>>> = Mutex::new(None);
     /// A hold on the notice's worker, before it writes its receipt.
     pub static NOTICE_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+    /// Each notice's id, as it is shown.
+    pub static SHOWN: Mutex<Option<mpsc::Sender<NoteId>>> = Mutex::new(None);
+    /// A hold on the notice's worker once its notice is shown.
+    pub static SHOWN_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+    /// Told once a notice no longer keeps the app running.
+    pub static LET_GO: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+    /// A hold on the next Show in Tracker, as a Tracker that hasn't
+    /// answered yet.
+    pub static REVEAL_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+    /// Told as a Show in Tracker that is held is reached.
+    pub static REVEALING: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
 
     /// Each question as it opens.
     pub static ASKED: Mutex<Option<mpsc::Sender<WindowHandle<SaveAllQuestion>>>> = Mutex::new(None);
@@ -1969,7 +1856,18 @@ pub(crate) mod tests_seam {
         send(&NOTES, (note.clone(), receipt.map(str::to_owned)));
     }
 
+    /// The notice `id` is shown: told to `SHOWN`, then held while a test
+    /// holds it (`SHOWN_HELD`).
+    pub fn shown(id: NoteId) {
+        send(&SHOWN, id);
+        wait(&SHOWN_HELD);
+    }
+
     pub fn revealed(paths: Vec<PathBuf>) {
+        if lock(&REVEAL_HELD).is_some() {
+            send(&REVEALING, ());
+            wait(&REVEAL_HELD);
+        }
         send(&REVEALS, paths);
     }
 
@@ -2000,13 +1898,27 @@ pub(crate) mod tests_seam {
 
     /// Where the receipt `name` is kept.
     pub fn receipt_at(name: &str) -> PathBuf {
-        receipts().join(name)
+        olo_xdg::state_dir().join(STATE).join("saved").join(name)
     }
 
-    /// The receipt `name` as kept.
+    /// The receipt `name` as kept: each folder, with the files named in
+    /// it.
     pub fn receipt(name: &str) -> Vec<(PathBuf, Vec<PathBuf>)> {
-        let bytes = std::fs::read(receipts().join(name)).unwrap();
+        #[derive(Deserialize)]
+        struct Receipt {
+            folders: Vec<Saved>,
+        }
+        #[derive(Deserialize)]
+        struct Saved {
+            folder: PathBuf,
+            files: Vec<SavedFile>,
+        }
+        #[derive(Deserialize)]
+        struct SavedFile {
+            path: PathBuf,
+        }
+        let bytes = std::fs::read(receipt_at(name)).unwrap_or_else(|e| panic!("the receipt {name} wasn't kept: {e}"));
         let receipt: Receipt = serde_json::from_slice(&bytes).unwrap();
-        receipt.folders.into_iter().map(|s| (s.folder.unwrap(), s.files.into_iter().filter_map(|f| f.path).collect())).collect()
+        receipt.folders.into_iter().map(|s| (s.folder, s.files.into_iter().map(|f| f.path).collect())).collect()
     }
 }

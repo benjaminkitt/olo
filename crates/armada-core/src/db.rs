@@ -387,8 +387,15 @@ impl Db {
         }
         let conn = Connection::open(&path)?;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        // (The core's own tests don't wait for the disk: at `NORMAL`, each new database was
+        // synced six times. `OFF` comes first because the change to WAL syncs too.)
+        if cfg!(test) {
+            conn.pragma_update(None, "synchronous", "OFF")?;
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        if !cfg!(test) {
+            conn.pragma_update(None, "synchronous", "NORMAL")?;
+        }
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "cache_size", -32000i64)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;

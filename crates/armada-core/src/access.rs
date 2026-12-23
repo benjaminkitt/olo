@@ -409,6 +409,7 @@ impl ArmadaEngine {
             // (Of itself alone: it names no agent, and is taken as the asker's.)
             Request::AgentHook { .. } | Request::AgentHookWait { .. } => Ok(()),
             Request::DaemonHold { .. } => lead_only("hold the daemon’s updates"),
+            Request::DaemonScrollback { .. } => Err(("scrollback_is_a_persons".into(), "Only people can change a host’s scrollback.".into())),
 
             Request::TreeGet { tree_id } | Request::TreeExport { tree_id } => own(tree_id),
             Request::TreeUp { tree_id, .. } => own(tree_id).and(lead_only("start the whole project")),

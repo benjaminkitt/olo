@@ -287,6 +287,11 @@ pub struct DaemonStatus {
     pub upgrade_hold_until: Option<i64>,
     #[serde(default)]
     pub upgrade_hold_reason: Option<String>,
+    /// How many lines of history each terminal on this host keeps, a person's choice
+    /// ([`Request::DaemonScrollback`]). None from a daemon older than the setting: the app
+    /// offers no choice, and `oa daemon scrollback` says the host is to be updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrollback_lines: Option<u32>,
     pub trees: usize,
     pub live_agents: usize,
     pub connected_users: usize,
@@ -1143,6 +1148,17 @@ pub enum Request {
     DaemonHold {
         until_epoch_ms: Option<i64>,
         reason: Option<String>,
+    },
+    /// Every terminal on the host keeps `lines` lines of history, from
+    /// [`SCROLLBACK_LINES_LEAST`] to [`SCROLLBACK_LINES_MOST`]: a person's to ask. Fewer
+    /// than the host keeps now removes the older lines of every terminal at once, so it is
+    /// refused (`scrollback_lowers`) unless `lower` says the person was asked. Answered
+    /// [`ResponseData::DaemonStatus`], and told every app ([`ServerPush::ScrollbackChanged`]).
+    /// (Asked only of a daemon whose status says [`DaemonStatus::scrollback_lines`].)
+    DaemonScrollback {
+        lines: u32,
+        #[serde(default)]
+        lower: bool,
     },
     /// Re-inspect all host pieces and retry any failed or pending automatic catch-up
     /// (operator-only; answered [`ResponseData::HostPieces`]).
@@ -2516,6 +2532,16 @@ pub struct RpcEnvelope {
 /// in addition to legacy JSON integer arrays.
 pub const WIRE_LEVEL: u32 = 5;
 
+/// How many lines of history a host's terminals keep where nobody has chosen
+/// ([`Request::DaemonScrollback`]).
+pub const SCROLLBACK_LINES_DEFAULT: u32 = 10_000;
+/// The fewest lines of history a person can choose for a host's terminals.
+pub const SCROLLBACK_LINES_LEAST: u32 = 10_000;
+/// The most lines of history a person can choose for a host's terminals. (Each terminal
+/// keeps at most 128 MiB of history too: a terminal wider than about 300 columns keeps
+/// fewer.)
+pub const SCROLLBACK_LINES_MOST: u32 = 50_000;
+
 pub const ASTRA_EFFORTS_WIRE: u32 = 4;
 
 /// The least wire level whose daemon accepts base64 byte strings on `PtyInput::bytes`
@@ -2764,7 +2790,8 @@ pub enum ResponseData {
         rows: u16,
         /// The number of the last change of the screen the snapshot holds: what is pushed
         /// of the terminal after it has a higher one ([`ServerPush::PtyOutput`]'s `seq`,
-        /// [`ServerPush::PtyResized`]'s). None from a daemon that doesn't number them.
+        /// [`ServerPush::PtyResized`]'s, [`ServerPush::PtyScrollback`]'s). None from a daemon
+        /// that doesn't number them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seq: Option<u64>,
         /// Its program had ended when the viewer was attached: the snapshot is its last
@@ -2943,6 +2970,18 @@ pub enum ServerPush {
         cols: u16,
         rows: u16,
     },
+    /// A terminal keeps `lines` lines of history from here, change number `seq` of its
+    /// screen: a copy of it lets go of the same lines in the same place, in order with what
+    /// was written and its sizes ([`Self::ScrollbackChanged`] says the host's number, in no
+    /// order with these). An app from before it knew this push passes it over, finds a
+    /// number missing at the next and asks for the terminal again.
+    PtyScrollback {
+        tree_id: String,
+        handle: String,
+        pty_id: String,
+        seq: u64,
+        lines: u32,
+    },
     PtySnapshot {
         tree_id: String,
         handle: String,
@@ -3043,6 +3082,12 @@ pub enum ServerPush {
     },
     /// Host pieces status changed (automatic catch-up finished, held, failed, or retried).
     HostPiecesUpdated(HostPiecesStatus),
+    /// A person changed how many lines of history the host's terminals keep
+    /// ([`Request::DaemonScrollback`]): what an app's menu shows. Each terminal says itself
+    /// where it keeps as many ([`Self::PtyScrollback`]). (An app older than it skips it.)
+    ScrollbackChanged {
+        lines: u32,
+    },
 }
 
 impl ServerPush {

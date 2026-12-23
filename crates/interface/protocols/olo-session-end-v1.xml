@@ -38,9 +38,13 @@
 
     <request name="destroy" type="destructor">
       <description summary="destroy the manager">
-        The client is no longer asked. A client that destroys the manager
-        while it is being asked stops the act, as a client that ends then
-        does.
+        The client is no longer asked. A client that quits destroys its
+        manager and stays connected until app_server has read that. If
+        its turn has come meanwhile and it showed no question, it has
+        nothing to ask and the act goes on. A client that destroys the
+        manager while it shows a question, or destroys the one it is
+        asked on while it holds another, stops the act, as a client that
+        disconnects in its turn does.
       </description>
     </request>
 

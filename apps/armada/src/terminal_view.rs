@@ -61,8 +61,8 @@ use olo_rex_vt::{
 };
 
 mod copied;
-mod picture;
 mod pastes;
+pub(crate) mod picture;
 pub(crate) use pastes::{PASTE_QUEUE_BYTES, Ticket};
 mod links;
 pub use links::{FoundPath, PathAsk, PathLook};
@@ -265,9 +265,10 @@ pub struct TerminalView {
     pub(crate) redraw_time: Option<Instant>,
     /// Only a snapshot of this same run may keep the old frame on screen.
     run: Option<String>,
-    /// The app knows the run attached has ended ([`ArmadaApp::run_over`]): what is typed
-    /// reaches nothing, so it is neither sent nor drawn ahead of an echo.
-    run_over: bool,
+    /// The app knows that nothing reads what is typed here now
+    /// ([`TerminalView::set_nothing_reads`]), so it is neither sent nor drawn ahead of an
+    /// echo, and a job's terminal isn't unlocked.
+    nothing_reads: bool,
     held_from_previous: bool,
     /// A complete screen in the render state, awaiting its first paint.
     staged: bool,
@@ -366,7 +367,7 @@ impl TerminalView {
             #[cfg(test)]
             redraw_time: None,
             run: None,
-            run_over: false,
+            nothing_reads: false,
             held_from_previous: false,
             staged: false,
             lock: Lock::Open,
@@ -535,12 +536,19 @@ impl TerminalView {
         matches!(self.lock, Lock::Locked(_))
     }
 
+    /// Whether one locked in `say`'s words can be unlocked now. A job's can only while
+    /// something reads what is typed in it; an agent's is its app's to say, wherever it
+    /// offers it.
+    fn unlockable(&self, say: &LockSay) -> bool {
+        say.redirect == Redirect::Bar || !self.nothing_reads
+    }
+
     /// The button for the place's head that unlocks it (asking first) or locks it again;
     /// none for a terminal that has no lock. The place gives it its click
     /// ([`TerminalView::toggle_lock`]).
     pub fn lock_button(&self) -> Option<olo_kit::widgets::Button> {
         match &self.lock {
-            Lock::Locked(_) => Some(olo_kit::widgets::Button::new("Unlock Terminal…").small()),
+            Lock::Locked(say) => Some(olo_kit::widgets::Button::new("Unlock Terminal…").small().enabled(self.unlockable(say))),
             Lock::Unlocked(_) => Some(olo_kit::widgets::Button::new("Lock Terminal").small()),
             Lock::Ended { why, was_live: true } => Some(olo_kit::widgets::Button::new("Unlock Terminal…").small().enabled(false).tip(why.clone())),
             Lock::Open | Lock::Fork | Lock::Ended { was_live: false, .. } => None,
@@ -549,13 +557,19 @@ impl TerminalView {
 
     /// The menu's item that unlocks it or locks it again (`command`), where it has a lock.
     pub fn lock_menu_item(&self, menu: olo_kit::Menu, command: &'static str) -> olo_kit::Menu {
-        self.lock.menu_item(menu, command)
+        let menu = self.lock.menu_item(menu, command);
+        match &self.lock {
+            Lock::Locked(say) => menu.enabled(self.unlockable(say)),
+            _ => menu,
+        }
     }
 
-    /// Locked, asks to unlock it; unlocked, locks it again (which asks nothing).
+    /// Locked, asks to unlock it, where it can be now; unlocked, locks it again (which asks
+    /// nothing).
     pub fn toggle_lock(&mut self, cx: &mut Cx<Self>) {
         match self.lock.clone() {
             Lock::Locked(say) if say.redirect == Redirect::Bar => cx.emit(TerminalEvent::AskUnlock),
+            Lock::Locked(say) if !self.unlockable(&say) => {}
             Lock::Locked(say) => {
                 let view = cx.view_ref();
                 let visit = self.pastes.visit;
@@ -588,12 +602,21 @@ impl TerminalView {
         }
     }
 
+    /// Whether it is a job's terminal, unlocked, that nothing reads now
+    /// ([`Self::set_nothing_reads`]).
+    fn unlocked_unread(&self) -> bool {
+        matches!(&self.lock, Lock::Unlocked(say) if !self.unlockable(say))
+    }
+
     /// Whether `sent` reaches the program, as the lock stands.
     fn may_send(&self, sent: Sent) -> bool {
         if self.reads_only {
             return false;
         }
         if self.held.is_some() && sent != Sent::Typed {
+            return false;
+        }
+        if sent == Sent::Typed && self.unlocked_unread() {
             return false;
         }
         match self.lock {
@@ -801,6 +824,13 @@ impl TerminalView {
             })
         };
         let Some(term) = fresh else { return };
+        self.install(term, follows, cx);
+    }
+
+    /// A snapshot decoded on a worker ([`crate::term_sync`]'s decoder) shown as [`Self::load`]
+    /// shows its bytes: following the host's size where `follows`, as [`Self::load_host`] does.
+    pub fn install_decoded(&mut self, term: GhosttyTerminal, follows: bool, cx: &mut Cx<Self>) {
+        self.paths.forget();
         self.install(term, follows, cx);
     }
 
@@ -1064,6 +1094,17 @@ impl TerminalView {
         }
     }
 
+    /// The copy shown keeps `lines` lines of history from here, as its host's terminal does
+    /// from this place in its changes: fewer than it holds, and its oldest go at once.
+    pub fn set_scrollback_lines(&mut self, lines: u32, cx: &mut Cx<Self>) {
+        if self.drawn.get_mut().term.set_scrollback_lines(lines as usize).is_ok() {
+            if self.selected.get() {
+                self.selection_changed();
+            }
+            cx.invalidate_at_frame();
+        }
+    }
+
     /// Append live VT bytes from `ServerPush::PtyOutput`.
     pub fn write_vt(&mut self, bytes: &[u8], cx: &mut Cx<Self>) {
         if bytes.is_empty() {
@@ -1143,9 +1184,8 @@ impl TerminalView {
             held.push(bytes, key, now);
             return;
         }
-        // (Its run has ended: drawn ahead of an echo that never comes, a letter stayed on
-        // the last screen.)
-        if self.run_over {
+        // (Drawn ahead of an echo that never comes, a letter stayed on a run's last screen.)
+        if self.nothing_reads {
             return;
         }
         // (Typing is at the live end: the view goes back to it.)
@@ -1831,7 +1871,8 @@ impl View for TerminalView {
                 "select-all" => self.select_all(cx),
                 "show-path" => self.show_menu_path(cx),
                 "toggle-lock" => self.toggle_lock(cx),
-                "unlocked" if matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::None) => self.unlock(cx),
+                // (The question can be answered after a change went missing.)
+                "unlocked" if matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::None && self.unlockable(say)) => self.unlock(cx),
                 _ => {}
             },
             TermMsg::ScrollTo(to) => self.scroll_to(to, cx),

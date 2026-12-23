@@ -751,6 +751,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             tr!("{} changed the accent colour of the project “{}” to {}", who, name, colour)
         }
         W::RemovedAccent { name } => tr!("{} removed the accent colour of the project “{}”", who, name),
+        W::SetScrollback { lines } => words::fill(&words::grouped_count(u64::from(*lines), "{} set scrollback on this host to {n} lines.", "{} set scrollback on this host to {n} lines."), &[&who]),
         W::AppliedManifest { name } => tr!("{} changed the project “{}” from a manifest", who, name),
         W::MadeLead { handle, fork: true } => tr!("{} made the fork {} the project’s lead", who, handle),
         W::MadeLead { handle, fork: false } => tr!("{} made {} the project’s lead", who, handle),
@@ -2560,6 +2561,7 @@ pub(crate) mod tests {
             ("dana changed the accent colour of the project “Maple” to teal", W::ChangedAccent { name: "Maple".into(), accent: "teal".into() }),
             ("dana changed the accent colour of the project “Maple” to orange", W::ChangedAccent { name: "Maple".into(), accent: "orange".into() }),
             ("dana removed the accent colour of the project “Maple”", W::RemovedAccent { name: "Maple".into() }),
+            ("dana set scrollback on this host to 25,000 lines.", W::SetScrollback { lines: 25_000 }),
             ("dana changed the project “Maple” from a manifest", W::AppliedManifest { name: "Maple".into() }),
             ("dana made the fork studio the project’s lead", W::MadeLead { handle: agent(), fork: true }),
             ("dana made studio the project’s lead", W::MadeLead { handle: agent(), fork: false }),

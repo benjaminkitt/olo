@@ -102,8 +102,12 @@ impl Notifier {
     pub fn unconnected() -> Self {
         Self { next: std::sync::Arc::new(AtomicU64::new(1)), shows: false }
     }
+    /// An id no note has had, for a note shown later with it.
+    pub fn new_id(&self) -> NoteId {
+        NoteId(self.next.fetch_add(1, Ordering::Relaxed))
+    }
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
-        let nid = id.unwrap_or_else(|| NoteId(self.next.fetch_add(1, Ordering::Relaxed)));
+        let nid = id.unwrap_or_else(|| self.new_id());
         #[cfg(target_os = "macos")]
         if self.shows {
             let title = note.title.replace('"', "\\\"");

@@ -41,7 +41,8 @@ use std::time::{Duration, Instant};
 pub mod agents;
 pub mod screen_wire;
 
-fn screen_session_executable(cmdline: &[u8]) -> Option<&[u8]> {
+/// Session executable basename (`olo-session` or pre-rename `tabula-session`) from `cmdline`.
+pub fn screen_session_executable(cmdline: &[u8]) -> Option<&[u8]> {
     let arg0 = cmdline.split(|&byte| byte == 0).next()?;
     let name = arg0.rsplit(|&byte| byte == b'/').next()?;
     matches!(name, b"olo-session" | b"tabula-session").then_some(name)

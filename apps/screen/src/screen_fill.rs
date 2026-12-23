@@ -13,10 +13,11 @@ use serde::Deserialize;
 use zeroize::Zeroizing;
 
 use crate::{
-    atspi,
+    DIRECT_LIFECYCLE_LOCK_TIMEOUT, DIRECT_OWNER_LOCK_TIMEOUT, DirectScreenBefore, DirectScreenSnapshot, ScreenGen, atspi,
     find::plain,
-    history,
+    history, lock_direct_lifecycle, proc_start_ticks_of,
     screens::{self, Screen},
+    snapshot_direct_screen_in, verify_direct_screen_locked,
 };
 
 const IPC_WAIT: Duration = Duration::from_secs(2);
@@ -52,23 +53,76 @@ pub(crate) fn command(args: &[String]) -> Option<i32> {
 }
 
 fn send_report(report: Report) -> i32 {
+    #[cfg(test)]
+    if let Some(before_output) = BEFORE_FILL_OUTPUT.with(|slot| slot.take()) {
+        before_output();
+    }
     println!("{}", serde_json::json!(report));
     if report.reason.is_some() { REFUSED_EXIT } else { 0 }
+}
+
+struct FillScreen {
+    screen: Screen,
+    generation: ScreenGen,
+    action_lease: Result<Option<screens::ActionLease>, String>,
+}
+
+impl FillScreen {
+    fn capture(name: &str, lease_action: bool) -> Result<Self, Refusal> {
+        if !screens::valid_name(name) {
+            return Err(Refusal::FocusChanged);
+        }
+        let DirectScreenSnapshot { before, action_lease, lifecycle: _life } = snapshot_direct_screen_in(&screens::dir(), &history::root(), name, lease_action).map_err(|_| Refusal::FocusChanged)?;
+        let DirectScreenBefore::Running(generation) = before.map_err(|_| Refusal::FocusChanged)? else { return Err(Refusal::FocusChanged) };
+        let screen = screens::get(name).map_err(|_| Refusal::FocusChanged)?;
+        if screen.pid != generation.pid || screen.started != generation.started || screen.launch_token != generation.launch_token || proc_start_ticks_of(screen.pid) != generation.start_ticks {
+            return Err(Refusal::FocusChanged);
+        }
+        Ok(Self { screen, generation, action_lease })
+    }
+
+    fn record(&self, at: u64, actor: &str, reason: Option<Refusal>) -> std::io::Result<()> {
+        let rt = screens::dir();
+        let name = &self.screen.name;
+        // Named transfers may spend 15 seconds dispatching, another 15
+        // waiting for arrivals, and three placing the windows.
+        let lifecycle = match lock_direct_lifecycle(&rt, name, DIRECT_LIFECYCLE_LOCK_TIMEOUT) {
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => lock_direct_lifecycle(&rt, name, Duration::from_secs(15))?,
+            result => result?,
+        };
+        let before = DirectScreenBefore::Running(self.generation);
+        if let Some(_life) = verify_direct_screen_locked(lifecycle, &rt, &history::root(), name, &before, DIRECT_OWNER_LOCK_TIMEOUT)? {
+            history::record_fill(name, at, actor, reason);
+        }
+        Ok(())
+    }
+
+    fn finish(self, at: u64, actor: &str, reason: Option<Refusal>) {
+        let name = self.screen.name.clone();
+        let result = self.record(at, actor, reason);
+        drop(self);
+        if let Err(error) = result {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr().lock(), "olo-screen: warning: couldn't record fill history for {name:?}: {error}");
+        }
+    }
 }
 
 fn target_command(args: &[String]) -> i32 {
     let [name, probe] = args else { return send_report(Report::refused(Refusal::FindRequired)) };
     let Ok(probe) = serde_json::from_str::<Probe>(probe) else { return send_report(Report::refused(Refusal::FindRequired)) };
     let at = history::now_ms();
-    let Ok(screen) = screens::get(name) else { return send_report(Report::refused(Refusal::FocusChanged)) };
-    match target(&screen, probe.find.as_ref()) {
+    let Ok(captured) = FillScreen::capture(name, false) else { return send_report(Report::refused(Refusal::FocusChanged)) };
+    match target(&captured.screen, probe.find.as_ref()) {
         Ok(target) => {
             println!("{}", serde_json::json!(target));
             0
         }
         Err(report) => {
             if let Some(actor) = probe.actor.as_deref() {
-                history::record_fill(name, at, actor, report.reason);
+                #[cfg(test)]
+                before_fill_record();
+                captured.finish(at, actor, report.reason);
             }
             send_report(report)
         }
@@ -79,26 +133,51 @@ fn ready_command(args: &[String]) -> i32 {
     let [name, pin] = args else { return send_report(Report::refused(Refusal::FocusChanged)) };
     let Ok(pin) = serde_json::from_str::<UsePin>(pin) else { return send_report(Report::refused(Refusal::FocusChanged)) };
     let at = history::now_ms();
-    let Ok(screen) = screens::get(name) else { return send_report(Report::refused(Refusal::FocusChanged)) };
-    let report = ready(&screen, &pin.guard).err().map_or_else(Report::default, Report::refused);
+    let Ok(captured) = FillScreen::capture(name, false) else { return send_report(Report::refused(Refusal::FocusChanged)) };
+    let report = ready(&captured.screen, &pin.guard).err().map_or_else(Report::default, Report::refused);
     if let Some(reason) = report.reason {
-        history::record_fill(name, at, &pin.actor, Some(reason));
+        #[cfg(test)]
+        before_fill_record();
+        captured.finish(at, &pin.actor, Some(reason));
     }
     send_report(report)
 }
 
 fn fill_command(args: &[String]) -> i32 {
+    fill_with_input(args, || std::io::stdin().lock())
+}
+
+pub(super) fn fill_with_input<R: Read>(args: &[String], input: impl FnOnce() -> R) -> i32 {
     let [name, pin] = args else { return send_report(Report::refused(Refusal::FocusChanged)) };
     let Ok(pin) = serde_json::from_str::<UsePin>(pin) else { return send_report(Report::refused(Refusal::FocusChanged)) };
     let at = history::now_ms();
-    let Ok(screen) = screens::get(name) else { return send_report(Report::refused(Refusal::FocusChanged)) };
-    let report = match screens::acquire_action_lease(name) {
-        Ok(_lease) => type_input(&screen, &pin.guard, std::io::stdin().lock()),
-        Err(_) => Report::refused(Refusal::KeyboardGrabbed),
-    };
-    end(&screen, &pin.guard);
-    history::record_fill(name, at, &pin.actor, report.reason);
+    let Ok(captured) = FillScreen::capture(name, true) else { return send_report(Report::refused(Refusal::FocusChanged)) };
+    let report = if matches!(&captured.action_lease, Ok(Some(_))) { type_input(&captured.screen, &pin.guard, input()) } else { Report::refused(Refusal::KeyboardGrabbed) };
+    #[cfg(test)]
+    if let Some(after_input) = AFTER_FILL_INPUT.with(|slot| slot.take()) {
+        after_input();
+    }
+    // Finish the IPC while the shared lease is still held, then take
+    // lifecycle only to verify and record the history entry.
+    end(&captured.screen, &pin.guard);
+    #[cfg(test)]
+    before_fill_record();
+    captured.finish(at, &pin.actor, report.reason);
     send_report(report)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static AFTER_FILL_INPUT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_FILL_RECORD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static BEFORE_FILL_OUTPUT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn before_fill_record() {
+    if let Some(before) = BEFORE_FILL_RECORD.with(|slot| slot.take()) {
+        before();
+    }
 }
 
 fn end_command(args: &[String]) -> i32 {

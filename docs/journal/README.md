@@ -4,13 +4,39 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-22
+
+### Helm's tiles use the terminal colours you chose
+
+*01:12* — Tiles in Helm now draw a lead's terminal in the scheme set in View ▸ Terminal, as the project view does. Here the desktop is light and terminals are Always Dark. Cedar Market's tile has the dark scheme's ground, text, ANSI colours and cursor. Dock Ledger is waiting for its first picture on the same ground. Billing is stopped, so its message stays in the window's colours. Before, the tiles took the desktop's colours, so terminals set to dark showed on white (issue 219).
+
+![Helm's tiles use the terminal colours you chose](2026-12-22/011221-helm-s-tiles-use-the-terminal-colours-you-chose.png)
+
 ## 2026-12-21
+
+### Agents tree: one grid, and folds that say what they hide
+
+*20:31* — Every row in the Agents sidebar now keeps a latch slot, so names line up at each depth and the guides run unbroken. Agents come before terminals and screens, the lead first, then the rows that need someone. A folded row keeps its own state and line, and adds how many rows it hides with the worst of their marks. Where a row would be too deep for the sidebar's width, it stops at the last level that leaves its words room, and its name's tip gives the way to it. A Codex agent at its slow-response menu, or with a reply the provider withheld, now has a line of its own in warning ink.
+
+![Agents tree: one grid, and folds that say what they hide](2026-12-21/203111-agents-tree-one-grid-and-folds-that-say-what-the.png)
 
 ### Agent Screen logs
 
 *04:29* — Log Viewer lists each screen's startup, program and recorder logs in its File menu. When names match, their paths distinguish the entries.
 
 ![Agent Screen logs](2026-12-21/042919-agent-screen-logs.png)
+
+### Armada: Keeping less scrollback asks first
+
+*03:28* — Fewer lines removes the older lines of every terminal on the host for everyone who uses it, so Armada asks first. Cancel is the default. More lines takes effect at once.
+
+![Armada: Keeping less scrollback asks first](2026-12-21/032847-armada-keeping-less-scrollback-asks-first.png)
+
+### Armada: Scrollback on This Host
+
+*03:28* — View ▸ Terminal ▸ Scrollback on This Host sets how many lines of history every terminal on the host keeps: 10,000, 25,000 or 50,000. A number set with oa daemon scrollback, here 32,000, shows in its place by size. Before, a terminal kept about a thousand lines.
+
+![Armada: Scrollback on This Host](2026-12-21/032846-armada-scrollback-on-this-host.png)
 
 ### Armada: Providers says why a sign-in mode change didn’t start
 

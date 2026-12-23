@@ -396,11 +396,15 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
         json!({"type":"user","sessionId":id,"cwd":root,"message":{"role":"user","content":"Paint the gate."}})
     };
     std::fs::write(&path, format!("{line}\n")).unwrap();
-    eng.db.update_agent("site","api", |a| {
-        a.lineage.conversation_id = Some(id.clone());
-        a.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
-        a.lineage.fresh_unconfirmed = false;
-    }).unwrap();
+    eng.db
+        .update_agent("site", "api", |a| {
+            a.lineage.conversation_id = Some(id.clone());
+            // (With its run token, as a hook sets them: a look under way can't put the old one back.)
+            a.lineage.cli_session_id = Some(id.clone());
+            a.lineage.transcript_path = Some(path.to_string_lossy().into_owned());
+            a.lineage.fresh_unconfirmed = false;
+        })
+        .unwrap();
     if case == "legacy" {
         let old = olo_armada_proto::new_id();
         let mut line = line.clone();

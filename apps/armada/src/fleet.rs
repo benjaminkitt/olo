@@ -39,6 +39,8 @@ use std::{
 use olo_armada_proto::{EventKind, RemoteScreenInfo};
 use olo_kit::{MouseDownEvent, MouseMoveEvent, PathBuilder, Point};
 
+use crate::sidebar_filter::{AttentionSeverity, auto_approving, row_attention};
+
 use super::*;
 use crate::board::BoardMsg;
 
@@ -944,11 +946,14 @@ impl ArmadaApp {
             let under_sail = matches!(agent.state, AgentState::Working | AgentState::Starting);
             let own = |section: BoardSection| self.board.iter().find(|e| e.section == section && e.owner.as_deref() == Some(agent.handle.as_str())).map(|e| e.text.clone());
             let (doing, decision, blocked) = (own(BoardSection::Doing), own(BoardSection::DecisionsForOwner), own(BoardSection::BlockedOn).is_some());
-            // (What needs the person is said first: its decision for them, then what auto
-            // mode refused it this turn, before what it is doing meanwhile.)
+            // (What its row in the tree says in amber or red is said first, whatever its note.
+            // Then what needs the person: its decision for them. Paused, or its box about to
+            // be answered for it, comes before what auto mode refused it this turn and its
+            // note, as its row has it.)
             let under = match (&agent.status_note, doing, &decision) {
-                _ if agent.account_hold.is_some() => agent_subline_in(agent, project_root),
+                _ if row_attention(agent) != AttentionSeverity::None => agent_subline_in(agent, project_root),
                 (_, _, Some(decision)) => decision.clone(),
+                _ if matches!(agent.state, AgentState::Paused { .. }) || auto_approving(agent) => agent_subline_in(agent, project_root),
                 _ if live && agent.refused.is_some() => agent.refused.as_ref().map(crate::refused_line).unwrap_or_default(),
                 (Some(note), _, _) if !note.trim().is_empty() && live => note.trim().to_owned(),
                 (_, Some(doing), _) if live => doing,
@@ -1629,7 +1634,14 @@ impl ArmadaApp {
                     style::fill_rect(g, Bounds { origin: point(left - px(4.0), at - px(8.0)), size: size(width + px(8.0), px(16.0)) }, ground);
                 };
                 let line = item.name_line();
+                let under = |n: usize| line + px(14.0 + n as f32 * 14.0);
+                // (Every ground before any of the words: a ground is taller than the lines are
+                // apart, and one painted after the words above it cut the feet of their g, p
+                // and y.)
                 halo(g, c.left, c.whole, line);
+                for (n, (_, left, width)) in c.lines.iter().enumerate() {
+                    halo(g, *left, *width, under(n));
+                }
                 // (A turning one is drawn over the chart by a drawing of its own: turning here,
                 // it drew the whole chart again ten times a second.)
                 if let Some(mark) = item.mark.filter(|m| *m != StatusMark::Busy) {
@@ -1651,10 +1663,8 @@ impl ArmadaApp {
                 if c.flagged {
                     paint_status_mark(g, point(c.left + c.mark_room + c.name_w + px(8.0), line), 7.5, StatusMark::Warning, if item.on_land() { sand } else { water });
                 }
-                for (n, (said, left, width)) in c.lines.iter().enumerate() {
-                    let at = line + px(14.0 + n as f32 * 14.0);
-                    halo(g, *left, *width, at);
-                    style::label_fit(g, *left, at, style::Align::Left, said.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), quiet, px(item.room));
+                for (n, (said, left, _)) in c.lines.iter().enumerate() {
+                    style::label_fit(g, *left, under(n), style::Align::Left, said.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), quiet, px(item.room));
                 }
             }
             // (The foot: what the harbour holds where it isn't drawn; how many are left

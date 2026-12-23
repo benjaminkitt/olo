@@ -88,10 +88,31 @@ like pixel alignment is.
    `Timings::within` notes them).
 7. **Stay current without polling.** What is on screen reflects the system
    as it changes: follow files and folders with `olo_kit::watch` (inotify:
-   one thread per app, asleep until the kernel has an event; a burst
+   one thread per app, asleep until the kernel has an event, which a
+   call that panics leaves running for the app's other watches; a burst
    gathered for 25 ms and read whole at its end; a path followed whether
    it is a file or a folder, exists yet or not, is replaced by a rename or
-   swapped for another folder; the items that changed in a folder come
+   swapped for another folder (told apart by device and inode), or is a
+   link pointed at another file or whose file is made again (its folder
+   watched too, and while it names nothing, the nearest folder there on
+   the way to what it names; a folder whose entries are listed is listed
+   again when a link to it is pointed at another; a path is looked at
+   again once its watches are made, and watched again where that
+   differs or a watch isn't on the file its path names, each watch
+   made through the file opened for it (`/proc/self/fd`; by path where
+   no descriptor is free, and then made again at each change that
+   concerns it, adding to what a watch of the same file has), so a
+   link's file or folder changed meanwhile isn't missed;
+   `Watch::covers` says whether all a path needs is watched (a link's
+   file as well as its folder, and a folder itself, where a file that
+   can't be watched itself is heard from its folder), as the path's
+   followers were last told: they're told whenever it starts or stops
+   being covered, whether another program or another watch changed
+   it, and, for a path that's there, whenever the watch on it or on
+   the folder that hears it changes; a reader looks on a timer while
+   it isn't covered); a path is
+   watched as given, so a caller makes a relative one absolute first
+   (`std::path::absolute`); the items that changed in a folder come
    with it, so a caller passes over what isn't its business; what a
    change costs follows the change, not how much is followed: a folder
    that comes or goes has only the paths at and under it looked at
@@ -870,7 +891,15 @@ How Olo keeps it (do the same):
   so a window whose worker is held sleeps. A test that needs a program
   of its own (one that ends, or whose output it reads) starts it with
   `lint::own_program(test)`, or `lint::own_program_with(test, setup)`
-  for one with its own `HOME` or settings. Its hang guard is for each
+  for one with its own `HOME` or settings. A setup gives the program no
+  arguments: it always gets the test's own. A test that writes or prunes
+  what an app keeps in its state folder (receipts) starts it with
+  `lint::own_program_in_own_state(test, setup)`, which makes and marks a
+  state folder for that program (by its whole path, also under a
+  relative `TMPDIR`) and lets the test go on there only once it has
+  found that folder to be the one it made, and finds the folder with
+  `lint::own_state_dir()`, which refuses any folder it didn't make, the
+  account's own among them. Its hang guard is for each
   thing heard from the program, never for the whole run: a line, its
   output and its errors closing, its end. The test writes a line as it
   goes. A test that starts another program follows it with
@@ -2133,8 +2162,18 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   the app's failure report stays up until it is read. A `refused`, the
   notice's Cancel (`Request::CancelEndSession`) or a program that stops
   while it is being asked (a crash, a reload, or destroying the manager
-  it was asked on, whatever other manager it holds) sends `cancelled` to every
-  program, and nothing closes. Cancel names its act
+  it was asked on while its question is up or while it holds another
+  manager) sends `cancelled` to every program, and nothing closes. A
+  program that quits stops nothing. From the moment its looper ends
+  (`Display::quit` in `crates/interface/src/display.rs`) the kit agrees
+  for it, both to an act that asked before and to one that asks as it
+  goes. Once its windows have gone the kit destroys the manager, so a
+  program that runs on for what it copied is never asked, and another
+  program's Cancel leaves what it copied there to paste. However soon a
+  program then ends, it stays connected until app_server has read that,
+  for 2 seconds at most (`stop_once_read`). app_server takes a manager
+  destroyed in its program's turn with no question up to mean that the
+  program has nothing to ask, and goes on with the line. Cancel names its act
   (`Request::CancelEndSession { serial }`), so a late Cancel or a late
   answer from logind never stops a later act. Once every program agrees, a log out sends
   `ended` to each (the kit then quits with its compositor rather than
@@ -3467,9 +3506,13 @@ subtitle (from the name or its tags), and Viewer's video editor bar,
 draw a name the same way.
 
 The window is on a looper of its own and holds no document. The app
-gives `ask_to_save_all(ask, app)` a messenger to its own looper
-(`Messenger::new(app.looper().handle(), …)`), which outlives every
-window the question is about. Through it the app hears
+gives `ask_to_save_all(ask, app)` a messenger to its own message
+handler (`olo_kit::app_messenger(app.looper().handle(), …)`), or to a
+window that outlives every one the question is about. Each event takes
+one place in that queue, so a Quit sent once the question has gone comes
+after its answer. (Sent on through `proxy()`, an event takes two. Such a
+Quit could come between them, be taken for one with the question still
+up, and do nothing.) Through it the app hears
 `SaveAllEvent::Save(report)` for each row in turn, then
 `SaveAllEvent::Done(answer)`, and `SaveAllEvent::Closed` once the
 window has gone: at once after most answers, after a failure report's
@@ -3529,7 +3572,12 @@ each row as a Row named by the document, its value where it goes or how
 its save went ("Not saved: There isn’t enough room on the disk for
 “Notes.txt”."). Wording the question looks up the usual folders'
 names, which reads the disk, so the app calls `ask_to_save_all` from
-the worker that settled the new names, never from a looper. The failure
+the worker that settled the new names, never from a looper. An app that
+holds something for the question only while it is up (Viewer holds
+itself running) words it first, `WordedSaveAll::new(ask)` on that
+worker, and opens it after with `.open(app)`, which reads nothing: what
+it holds is taken between the two, never while the disk is read, and an
+act given up meanwhile (`Act::asking(turn)` false) asks nothing. The failure
 report opens scrolled to its top, where what failed is listed. The
 example `crates/kit/examples/saveall.rs` shows every state (`saveall
 SCENE`; its doc comment lists them).
@@ -3599,8 +3647,9 @@ notice that a run saved new files offers Show in Tracker, which
 relaunches the app with `--show-saved=RECEIPT`. `receipt::record(app,
 new_files, written)` keeps the files the run wrote, each with the
 identity it was written with, under the app's state folder
-(`<state>/APP/saved`, a random 64-hex name, the last 200 kept, each at
-most 1 MiB), and answers the receipt's name, or None when it couldn't be
+(`<state>/APP/saved`, a random 64-hex name, the last 200 kept by the
+disk's own clock, which may run ahead of the computer's, each at most
+1 MiB), and answers the receipt's name, or None when it couldn't be
 kept (the notice then has no action). `receipt::still_there(app,
 receipt)` reads it back and answers only the files still the ones
 written: a file replaced since, or a receipt name that isn't one, shows
@@ -19968,8 +20017,8 @@ Screens' Export Video uses too).
   (`saved::reserve_slot_in`), the file moved in with no replacing,
   copied only across file systems (`EXDEV`, into a file it makes
   exclusively), and nothing removed but what it made. Its program, about to end, waits a
-  moment for its notification to have been sent (`Notifier::sync`,
-  which says if it wasn't). What its notification says is made where
+  moment for its notification to have been sent, and a click on it as
+  it showed done (`Notifier::delivered`, which says if they weren't). What its notification says is made where
   the file is saved, so the clipboard, ready, only sends it.
   `olo-screenshot --after PATH [--picture]` (asked by Screenshot of
   itself before; a recorder started before an upgrade may still) tells
@@ -21065,8 +21114,12 @@ offer).
   question whose handle reaches the act only after that is stopped as it
   arrives (`Act::asked`), so its run ends the same way. Each identity is
   kept by the turn of the question that wrote it, and dropped as that
-  question closes without a notice. Tests:
-  `save_all::tests_seam`.
+  question closes without a notice. Viewer runs on with no window only
+  for what is still to come: a question from the moment it opens (it is
+  worded first, `WordedSaveAll`, and never opens for a Log Out given up
+  meanwhile), a notice until it is sent and a click on it as it showed
+  is the hub's, and a Show in Tracker until Tracker has been asked, each
+  of the last two 5 seconds at most. Tests: `save_all::tests_seam`.
 - Everything but PDF is `olo_preview::kit::PreviewView` (olo-preview's
   `kit` feature): pictures in the kit's `ImageView` (zoom ⌘= ⌘- ⌘0 ⌘9,
   pan), formatted documents in `RichView`, sheets in `TableView`, and
@@ -25996,21 +26049,163 @@ one are always told apart:
   one it listens to, and it is the default again. Device lists
   (`olo_system::audio::devices`, `watch_devices`) leave its source out
   and show that microphone as the default; `devices_raw` has both.
-  Turned off, stopped or quitting, the microphone is the default itself
-  again; if it crashes, WirePlumber falls back to the microphone.
-- **Its mute is the microphone's** (`main.rs`, `follow`), both ways:
+  Turned off or quitting, the microphone is the default itself again,
+  once its own mute is settled (below); if the service crashes,
+  WirePlumber falls back to the microphone.
+- **Its mute is the microphone's** (`main.rs`, `Mutes`), both ways:
   muted on the source (an app, the microphone key), the microphone is
   too; on the microphone (Olo's controls, which show the microphone in
   the source's place), the source follows. WirePlumber keeps nothing of
   the source's own (`state.restore-props` false). (Ben, 2026-11-09:
   Chrome said the processed microphone was muted and couldn't unmute
   it, while Preferences said it wasn't: muted once, the source came
-  back muted at 69% at every start, out of sight.)
+  back muted at 69% at every start, out of sight.) A mute decided is
+  not done when it is written. The write can fail, and when the sound
+  server takes it, a device list in hand was still read before it.
+  Taken at its word, such a list said the source was not muted, which
+  read as someone unmuting it, and the service unmuted the microphone
+  a person had just muted. So:
+  - The watcher's list is only a hint. Its query makes four requests
+    of the sound server and can be seconds old when it arrives. When
+    it shows a mute changed, the service reads the devices itself
+    (`audio::devices_raw`) and decides on that read, which began after
+    every write of its own had returned. A list that changes neither
+    mute (a volume moved) brings no read.
+  - A device the service wrote has a `Guard` until a read shows it as
+    written. Nothing is read from a device with a guard: only a device
+    without one that reads otherwise than decided was changed by
+    someone. A write the sound server did not take is confirmed by no
+    read.
+  - A mute not read back is written again after 2 seconds, then 4, up
+    to 32 (`RESET_RETRY`), the service waking itself for it
+    (`Mutes::wake_at`). That time is kept while the device list or the
+    microphone is away, and the service does not wake for it then,
+    unless it is to leave (below).
+  - An unmute is written once, in the pass that decides it, and by no
+    timer: a write that failed may have reached the device all the
+    same, so a second unmute can undo a mute made since. In doubt the
+    microphone stays muted. When an unmute's write fails, both are
+    muted in the same pass. When no read begun 2 seconds after the
+    write's return shows the unmute, both are muted then, and the
+    person unmutes again. A quit does not shorten those 2 seconds.
+  - The decision can turn while a write for the last one is unsettled
+    (the microphone unmuted and muted again at once). A read may then
+    show the device as now decided and, a moment later, as that late
+    write left it. Such a device is in doubt (`Guard::doubt`): it is
+    written again with the new decision, and it is confirmed only by a
+    read begun 2 seconds after that write's return, also when the
+    service is to quit. A mute the last service left unsettled (below)
+    is in doubt too: what that one wrote before can still show.
+  - Of two mutes the microphone's is written first, so that its name is
+    kept (below) before a call the sound server may not answer.
+  - Guards are kept by the device's name, through a change of
+    microphone and an engine that stops. A microphone taken up again
+    while a write to it is unsettled is not trusted: both are muted. A
+    microphone that is away keeps the guard of a mute until it is back,
+    and that of an unmute through the pause. A microphone left behind
+    with a mute the server did not take stays as it is until it is
+    taken up again.
+  - The source goes only once its microphone is settled. While the
+    sound server has not taken the microphone's mute, the source alone
+    is muted, and when the source goes, apps go on from the microphone
+    and hear the person. (WirePlumber moves them there by itself, so
+    leaving the default alone would not help.) Turned off, asked to
+    quit (SIGTERM) or to start again as the new version (SIGURG), the
+    service reads the devices once more, for a mute no list has shown
+    yet, and keeps its source until no write to the microphone is
+    unsettled (`Mutes::settled`). With nothing unsettled that is one
+    read. It is made with no device list too (the watcher makes its
+    connection again only after 3 seconds). It does not wait for a
+    microphone the read lacks, nor for a sound server that does not
+    answer it while there is no list, unless a write is unsettled.
+    Turned on again meanwhile, it goes on as it was.
+  - Turned off, it waits as long as the microphone's mute takes. So
+    does an upgrade, which tells olo-session with
+    `restore::mark_waiting`. To quit it waits 2.5 seconds at most
+    (`QUIT_WITHIN`; olo-session gives its programs 3), writing the mute
+    every half second. A service whose loop waits for a sound server
+    that does not answer is ended by its signal thread a quarter of a
+    second later (`ENDED_AFTER`), with no word of it in the log, whose
+    reader may not answer either. The microphone is then left not muted
+    until the service starts again. A quit asked for during an upgrade
+    comes first.
+  - The signals have no handler. One held up in a thread while the
+    service became its new version would lose the quit it was for. They
+    are blocked in every thread and read from a signalfd, under a lock
+    the exec takes too (`signals`). Right before the exec they are
+    unblocked: a quit from then on ends the process, old or new.
+  - With no source (its engine ended by itself, or voice processing is
+    off), and when a read lacks it, the service still writes the
+    microphone's unsettled mute, after the same pauses, until a read
+    shows it.
+  - `olo-voice-mutes.json`, beside the state, keeps the names of the
+    microphones whose mute is not settled for the service that starts
+    next, which mutes them (`Names`). A name is added before its mute
+    is written, and the file is removed with the last one. An unmute is
+    never kept there. The file is in the session's runtime folder: it
+    outlasts a restart, a crash and an upgrade, not a logout or a
+    reboot. An upgrade also hands the names to the new version itself
+    (`OLO_VOICE_UNSETTLED_MUTES`), for a file that could not be written.
+    They go before the file's, which is then not read: the service
+    writes it, or removes it, whatever is in it, before it asks the
+    sound server for anything.
+  - With nothing handed on, a file that cannot be read is left as it is,
+    and read again at the start of each pass (`Names::unread`). Until
+    then the service's own names are in memory alone, and are lost if it
+    quits or crashes. An upgrade hands them on, and that the file was
+    not read. Once it can be read, the microphones in it are muted as at
+    a start. The one in use is muted at once, also while the service
+    waits to read the devices again after reads that failed. One the
+    service has decided for since is not muted: the person has seen how
+    it was and could change it.
+  - What was decided for a microphone ends when another is chosen,
+    before the service has read the new one. The first is followed anew
+    when it is taken up again: its own mute is the source's, whatever
+    was done to the source meanwhile.
+  - The service's read can catch a state the watcher never reports,
+    changed back before the watcher looked. While the read and the
+    watcher's list do not agree, and after a read that failed, the
+    service reads again after the same pauses, each reason counting its
+    own. A list that comes to agree ends its pause. A guard's pause
+    that ends sooner keeps its time, also when it ends during a slow
+    read that fails: the next read is then due at once. With no guard
+    and the two agreeing the service reads nothing and wakes for
+    nothing.
+  - A list with both devices after a gap (no list, or one without the
+    source or the microphone) counts as new, even when it is the one
+    from before. The service reads at once if its mutes are not those
+    it last read, if the microphone is not decided yet, or if a retry
+    is due. A settled pair that comes back unchanged brings no read.
+  - A read that lacks the source or the microphone decides nothing, but
+    it can end the other's guard. The service then forgets what it last
+    read, so the next change of the list brings a read.
+
+  `Mutes::pass` takes the clock, the read and the write as arguments,
+  which is how its tests give it lists, reads, failed writes and a
+  slow sound server. The clock is read before the service's read (a
+  pause is over only for a read begun after its end) and after each
+  write (the next pause starts at the write's return).
 - **Its volume is the recording app's**, for its automatic gain
   control: applied by PipeWire after the processing, as any source's
   is, and put back to 100% as the source is made and whenever nothing
   records from it any more (`reset_volume`), so what one app's gain
-  control left it at isn't the next recording's. The microphone's own
+  control left it at isn't the next recording's. The reset is a write
+  of 100% whatever the device list says: the list is read 30 ms after
+  the sound server's news, so at a recording's end it often still had
+  100% for a source its app had just turned down. The reset stays
+  pending until the write succeeds, and a new recording ends it. A
+  source missing from the list is tried when the list has it. A write
+  that failed is tried again after 2 seconds, then 4, up to 32
+  (`RESET_RETRY`): no device list comes for a source nothing changes,
+  so the service wakes itself for it. A source first listed gets the
+  same reset, which asks the engine whether anything records at the
+  moment it writes (`Stats::active`): after the service's other calls
+  to the sound server in that pass, and once more when its own call has
+  reached the server (`audio::set_device_volume_unless`), right before
+  the write. A source an app already records
+  from is so left at that app's level. The list's own figure is no
+  guide then: the Pulse server says 0% of a source it has only just
+  learned of, which PipeWire has at 100%. The microphone's own
   volume is the person's (Olo's controls), untouched by apps. It used to
   be the microphone's too, the engine making up what PipeWire took off:
   an app's gain control then never heard its change take effect, and
@@ -26036,15 +26231,45 @@ one are always told apart:
   microphone stayed open and the processing ran for good, 11.5% of a
   core (568-582 ms of CPU every 5 s in a pw-sandbox, 8 s after the
   recording ended; now 0, and the microphone suspended). A new
-  microphone or new settings rebuild only the captures, so a call keeps
-  its device. The captures and the source are one group (`node.group`:
+  microphone or new settings change only what is behind the source, so
+  a call keeps its device (`Message::Reconfigure`). A capture is opened
+  again only when its own route changed: another microphone, other
+  speakers, echo cancellation turned on or off, or the mode's quantum.
+  Both stay open for a boost or a noise setting. Of those, only a
+  boost, or noise suppression at another strength (between Moderate,
+  Strong and Voice Only), leaves no gap at all in the recording:
+  turning it on or off makes a new chain, as below. A capture that
+  goes is dropped before the processing
+  changes, so none of its frames get the new microphone's boost or
+  name. Another microphone gets a chain of its own and empty queues:
+  the old chain's filters still hold a frame or more of its sound.
+  On the same microphone the chain stays where it can: a boost is a
+  number, and noise suppression at another strength moves the running
+  model's limit (`Voice::retune`). Any other setting makes a new chain,
+  which takes over the sound already queued. When the mode and the
+  quantum stay the same, the source keeps what it holds back and does
+  not fill it again with a cycle of silence. With the mode changed (a
+  call's margin for a recording's) it holds back anew: silence before
+  the sound where it must hold more, the oldest let go where less.
+  Neither is a change without any gap: what the old chain held inside
+  (10 to 30 ms) is lost, and the new chain's filters start empty, so
+  its first frames come out quiet (the level setting changed in Calls
+  with echo cancellation on: one quiet cycle). A chain is made, and
+  the old one dropped, outside the lock the realtime callbacks wait on
+  (`reconfigure` in `engine.rs`). The captures and the source are one
+  group (`node.group`:
   one driver and clock) and the source a triggered stream, run from the
   microphone's process as its frames are done; calls force the graph to
   a frame a cycle while something records (`node.force-quantum` 480), so
   nothing is held back for the frames' fit, and with a quantum another
   program forces only its misfit is (`misfit`: `FRAME - gcd`, 448 samples
   for a power of two), exactly, from the start (silence before the
-  sound); recordings 2048 samples and four frames more. Triggered, the
+  sound); recordings 2048 samples and four frames more. When the
+  quantum changes while something records, the microphone's samples
+  not yet a frame are out of step with the new one, and the source
+  holds that much more (`hold`: 32 samples at 480 after a cycle at
+  512). Without it the source ran dry at every cycle from then on.
+  Triggered, the
   source gives each cycle's frames in that cycle, so an app recording
   through Pulse (Chrome's, every call app's: PipeWire schedules them in
   the cycle) gets the voice with nothing added but the processing's
@@ -26069,8 +26294,16 @@ one are always told apart:
   time to start streaming and acquire an active link. If either stays
   missing, it replaces that capture behind the same source. Repeated
   failures back off. The deadline clears when the capture recovers or the
-  last app stops recording. If a device disappears, the device watcher
-  selects an available microphone or drops the echo reference. A lost
+  last app stops recording. While the speakers' monitor stays unlinked
+  past that time, the state says echo is not being cancelled
+  (`Stats::echo_lost`, `echo_cancelling` false), and Preferences drops
+  ", echo cancelled" from its line. Idle, `echo_cancelling` is what the
+  settings and the output call for. If a device disappears, the device
+  watcher
+  selects an available microphone or drops the echo reference. While
+  the device list is away (the Pulse server gone, PipeWire well), a
+  running engine keeps the route the list last gave and still takes a
+  change of settings or boost. A lost
   PipeWire core ends the engine. The service clears its live status and
   publishes the processed source again when the sound server and a
   microphone are available.
@@ -26167,8 +26400,9 @@ one are always told apart:
   and restarts it if it exits; an upgrade installs the new `olo-voice`
   and sends SIGURG, on which it starts again as the new version (the
   source comes back, the default stays); SIGTERM gives the microphone
-  back. The supervisor never lowers it and keeps it in the audio tier
-  (above). Olo Doctor checks its sound is realtime.
+  back. Both wait for the microphone's mute (above). The supervisor
+  never lowers it and keeps it in the audio tier (above). Olo Doctor
+  checks its sound is realtime.
 - **Testing**: in `tools/dev/pw-sandbox`, never the person's sound
   server: `OLO_VOICE_DIR=DIR` keeps its settings and state apart, and
   `pw-cat --playback --target talk speech.wav` talks into the made-up
@@ -29819,15 +30053,34 @@ the app's `message_handler` as `NoteEvent::Action { id, key, token }`
 `NoteEvent::Closed`.
 A program without windows (a helper app_server starts) uses
 `Notifier::with_events(app, entry, |e: NoteEvent| …)` instead; the
-callback runs on the listener thread. Tracker's "Finished copying…" (jobs
-of 10 s or more; `OLO_TRACKER_NOTIFY_AFTER_MS` in debug builds) uses it.
+callback runs on a thread of the notifier's own, one event at a time,
+in the order the service sent them. Neither sending a note nor `sync`
+waits for it to return. Only `delivered` does (below). Tracker's
+"Finished copying…" (jobs of 10 s or more; `OLO_TRACKER_NOTIFY_AFTER_MS`
+in debug builds) uses it.
 A test of code that notifies gives it `Notifier::unconnected()`, which
 shows nothing and connects to no bus, so the test never reaches the
 account's session.
 A program about to end says `notes.sync(within)` first: it returns once
 what was asked before it has been sent (its last note would otherwise
 go unsent with it), and whether all of it was since it last asked
-(false with no bus, or a service that refused it). The notifier hears
+(false with no bus, or a service that refused it). It says nothing of
+what the user did with the notes. A program that must also act on a
+click before it ends (Viewer's and StyledEdit's Show in Tracker,
+Screenshot's actions) says `notes.delivered(within)` instead, which
+waits as well, sent or not, for the app's callback to have returned
+from what was on its way to it: never from within the callback. A click
+the service sent before its answer to a note, a close or a read is
+among it: one listener reads all that comes over the connection, in the
+order sent, and hands the sender its answers, each once it has dealt
+with what came before. With the bus gone before an answer, the sender
+goes on once the listener has read all there was, and `delivered` is
+false. It is false too, once, where something may have been missed
+(more signals about no note of the app's than are kept while a note is
+on its way). With `Notifier::new` the callback posts to the app's
+looper: the event is posted by then, and the app's `message` may still
+have to run. The close of a note the program closed itself isn't waited
+for, as Olo's service answers before the card goes. The notifier hears
 a signal (an action chosen, a note closed, a token) only from the
 service's own connection, the one that answered its last note: anyone
 on the bus may send one that says a Delete was chosen on a note of
@@ -33121,9 +33374,81 @@ installed and ready to use").
   which is right on a desktop after an upgrade the person chose and
   nothing to do to another agent in the middle of a page. `install`
   that would change Olo lists the screens first and, where any run,
-  leaves Olo as it is and says which (`held`, status 4;
-  `--under-screens` goes ahead). Chrome and the font are put all the
-  same. `tools/dev/host-upgrade` does likewise for the dev server.
+  leaves Olo as it is and says which (`held`; `--under-screens` goes
+  ahead). A held install ends with status 4 on a host that is ready.
+  On a host that lacks software drawing or a library its screens
+  need, it says `held`, puts no Olo and ends with 3, the status for
+  what the host lacks, which comes first. Chrome and the font are
+  put all the same. `tools/dev/host-upgrade` does likewise for the
+  dev server.
+  It looks twice. The first look comes before any archive is
+  fetched, after the release lookup where there is one (there is
+  none with `--from` and none with `--again`). The second comes
+  once the release is unpacked, as the last thing before
+  `place_prefix` (`before_placing` of
+  `olo_release::install_repo_checking`).
+  Fetching takes minutes, and a screen that started meanwhile had
+  its programs replaced under it. Held at the second look, the
+  install says the same `held`, with the Olo that is installed at
+  that moment, and leaves the prefix as it was
+  (`NotInstalled::Refused`). A refusal removes nothing. What the
+  install unpacked stays in the cache (`upgrade` in
+  `olo-installer`), as after any install that failed, and the next
+  install's unpacking clears it. Another install of the account may
+  be putting Olo from that folder, so a refusal must not clear it.
+  An archive the install fetched stays in the cache too, and the
+  next install of that release uses it again. An install that fails
+  while Olo is being put may leave some of it put
+  (`NotInstalled::Failed`), and the next install mends that. A
+  screen that starts while Olo is being put is still not seen: that
+  needs a lock its starter takes.
+  When an install is done it removes the archives it fetched from a
+  URL. An archive given with `--from` is kept, in the cache folder
+  too. The exception to all of this is `upgrade` itself: installs
+  unpack there, and each one clears it before it unpacks. A prefix
+  or a `--from` archive inside `upgrade` is removed then, before the
+  second look, so keep neither there.
+  The helper finds the screens itself (`running_screens`): it reads
+  the records in the account's screens folders (`olo-screens` and
+  `tabula-screens` in its runtime folder) and in each Armada run's
+  (the same two names in `r/RUN` under the daemon's `run` in its
+  state folder, under `olo-armada` in the runtime folder, and under
+  `OLO_ARMADA_AGENTS_ROOT`), and looks at the process each record
+  names (`screen_presence`). It doesn't run the installed `olo-screen
+  list`, which leaves out what it can't read and which an install may
+  be there to mend. It looks whatever is installed: a session
+  outlasts a version file that went, and `olo-screen` itself, and an
+  install that mends those is not put under it. Each folder is opened
+  once, never through a link, and read through its descriptor
+  (`Folder`). A folder that isn't there holds no screens, and a
+  process that has ended is a screen that stopped. Everything else
+  stops the look: a folder or a record that can't be read, a link in
+  place of a folder, a run or a record, a record that is no JSON
+  object or names another screen than its file does, a process whose
+  `/proc` files can't be read, and a process with no command line or
+  environment yet, or a session with no whole `OLO_SCREEN` entry in
+  what was read of its environment (a session replaces itself in
+  place after an upgrade, and reads so for a moment; a kernel thread,
+  which never has a command line, is no session). `read_proc_file`
+  asks for 128 KiB in its first `read`, which normally holds the
+  session program's name and most environments in one call. A
+  longer file takes more calls, and `exec` can come between two of
+  them and leave it cut. The look trusts only whole entries, and
+  takes no other screen's name from an environment that is cut or
+  may be. `install` then changes nothing,
+  says `{"error": …}` with the file's name and ends with status 1,
+  `remove` removes nothing, and `status` gives the reason as
+  `running_error` beside an empty `running`. Before, each of those
+  read as no screens, and an install under Armada's automatic
+  catch-up, which never passes `--under-screens`, replaced
+  `olo-app-server` under a running screen (2026-12-21).
+  A guarded stop, delete or clear reads a session the same way
+  (`verify_session_process`, through `session_environ_from`, which
+  `screen_presence` uses too). What an install takes as not known,
+  a guarded action refuses with "couldn't inspect session pid …".
+  Before, a session in the middle of `exec` read as stopped, and
+  `delete NAME --expected-started 0` took the history and state of
+  a screen that ran.
 - **Nothing is fetched twice.** `install` asks GitHub which release is
   meant (the newest, or `--tag`) and, where that one is here already,
   fetches nothing (0.1 s; `--again` to fetch it all the same; before,
@@ -34232,8 +34557,12 @@ line: each session writes `NAME.log`, its recorder writes
 `programs/NAME/PROGRAM.log`; older flat logs still appear, the latest
 written first), File ▸ Open Log File… (⌘O) any other, and
 `olo-logs FILE` (or Tracker's Open With) opens one; File ▸ Journal goes
-back. The window then shows that file, titled by it, with the same
-search, filters and live tail (`reader::run_file`: only a regular
+back. A file is named as it was given, its bytes whether UTF-8 or not
+(a name that isn't is opened by a copy of its own beside the one
+running, whose launches are text), and a link stays a link, followed to
+the file it names next. The window then shows that file, titled by
+it, with the same search, filters and live tail
+(`reader::run_file`: only a regular
 file, opened without waiting, so a FIFO is refused rather than holding
 the reader; read whole, then followed as it grows, from the start again
 if it is cut short, as a screen started again under its name does, or
@@ -34263,9 +34592,13 @@ and their program is the file's name, on one line.
 Changing what is read restarts the reader with a new generation
 (`Logs::start`): the old one stops, what it already sent is dropped, and
 the list's kept cells (keyed by line) are keyed by the generation too.
-`olo-logs --print --file LOG` prints one for agents. With `--follow`,
-the newest line goes out at a look that finds nothing more, and a line
-that goes on with one already out (a log's last line, ended only when
+`olo-logs --print --file LOG` prints one for agents. A `--file` with
+no name after it is refused (exit 2), and a name given from the
+folder it's run in is made absolute first, so that a link named that
+way is followed as the window follows it. With `--follow`,
+the newest line goes out at a look that finds nothing more, or once it
+is past 1 MiB, and a line that goes on with one already out (a log's
+last line, ended only when
 it is replaced; a process's frame after another's line, as `Printer`
 keeps each process's last line) is written after it on a line of its
 own, in `--json` with that line's time, program, pid and level, unless
@@ -34298,7 +34631,14 @@ row still selected, if one is.
   one read on as it changes (`olo_kit::watch`: journald truncates the
   file to its own length after each write so that readers hear of it;
   every 30 s anyway, every ½ s without inotify); `Update::Lines` carries
-  new lines and more text for lines sent before.
+  new lines and more text for lines sent before. A file journald puts
+  in its place is read at once, what it holds already too; one not
+  there yet, or with its header cut short, is waited for, and one that
+  isn't a journal ends the read as below. A file that can't be read
+  is passed over when it's an older one; the one being written ends
+  the read with "The journal couldn't be read", after
+  what was read of it and a look that found nothing more (`--print`
+  exits 1).
 - model.rs: an entry as a line: the program (`_EXE`'s name, else
   `_COMM` made whole from a longer name seen, else the identifier;
   Chrome's lines, which Google's launcher passes through `cat`, as
@@ -34307,11 +34647,16 @@ row still selected, if one is.
   GLib's `-WARNING **` and panics recognised, and Olo's own stderr
   lines Info unless they say otherwise (the session's stream files all
   of stderr as warnings). Continuation lines (a pretty debug print, a
-  backtrace) join the line before from the same process. `Query`, made
+  backtrace) join the line before from the same process in the same
+  boot (a later boot's process can have its number). The program's
+  name is on one line, as a log file's is. `Query`, made
   from the search's text (`Query::from_text`, the kit's language,
   `olo_kit::search`): `since:` (10m, 2h, 1d, today, boot, all; since
-  startup if not said), `level:` (the least: debug, info, warning, error;
-  info if not said), `program:` (several, any of them, matched by their
+  startup if not said; today from local midnight, `Now::at`, a day of
+  23 or 25 hours when the clocks change, and `--print` writes the date
+  for a time outside it), `level:` (the least: debug, info, warning,
+  error; info if not said), `program:` (several, any of them,
+  matched by their
   start while one is typed; `all` for every program; none: Olo's),
   `-program:` (left out), `pid:`, and words, phrases and `-words` in the
   message or the program.
@@ -34335,8 +34680,26 @@ row still selected, if one is.
   there (`ListModel::at_end`); a new query is gone through 2 ms at a
   time between frames (a task yielding to them), and a sliding time
   ("Last 10 Minutes") is chosen again every five seconds only while
-  it's asked for. Loading 160,000 lines its worst frame is 3 ms
-  (egui's 34), a live line one frame of under 1 ms to 3 (egui drew
+  it's asked for, and Today when the day ends: at its midnight, or at
+  the first line read from past it (a computer asleep at midnight: the
+  looper's timers wait while it sleeps), its programs counted again.
+  Chosen again, the rows selected stay selected while their lines are
+  shown, the anchor and cursor too, selected or not. Once the lines are
+  gone through, the rows are matched to them in the same 2 ms slices,
+  and the set the list keeps is made in them only where a row moved;
+  where every row stays where it was, the selection isn't touched. A
+  change to the selection, or a row moved by a line's more text before
+  those matched, starts the matching again (one moved after them, as
+  at the end of a log written to, leaves them as they are), and a
+  selection replaced is dropped 4,096 rows a slice, so no slice does
+  more than its share (`Logs::filter_on`, `Merge`). The Program menu's
+  counts are kept with the time they were counted for (Today's with
+  its midnight) and counted again for another time, even one changed
+  back before the count is done. Select All turns on Copy and Show
+  in Context, and the pane below shows the first. The pane is made
+  only when it shows (a window under 480 points tall has none).
+  Loading 160,000 lines its worst frame is 3 ms (egui's 34), a live
+  line one frame of under 1 ms to 3 (egui drew
   three a line), and it holds 17 MB less. Show in Context
   (⌘K, or a line's context menu) shows every line around one
   (`program:all level:debug since:all`), and Back returns to the search
@@ -34353,8 +34716,9 @@ typed in the window's search and the others its filters (JSON lines:
 time in UTC, program, pid, level, message). Asked for a time
 (`--since` a span or `today`), it reads only the journal's files that
 can hold it (`Since::from`, `reader::run`'s `from`: a file ends before
-the next one's first entry), so the last ten minutes of a journal of
-gigabytes come at once, not after all of it. With `--follow` lines go
+the next one's first entry, or at it, the same microsecond), so the
+last ten minutes of a journal of gigabytes come at once, not after
+all of it. With `--follow` lines go
 out as they are read, the newest held back until a look finds nothing
 more (a line's continuations come after it), and what has gone out is
 let go of; without it nothing goes out until all is read, each line
@@ -42161,7 +42525,14 @@ remote Rex workspaces (Rex API rev 19), alongside Terminal.
   `tools/build-ghostty-vt.sh`): lossless `GHOSTSNP` snapshot decoding,
   incremental `RenderState` dirty-row extraction, Kitty graphics,
   selection, search, OSC 133/7501, and Ghostty/`.itermcolors` theme
-  importers.
+  importers. A terminal from `GhosttyTerminal::new` keeps 10,000 lines
+  of history (`DEFAULT_SCROLLBACK_LINES`) and at most 128 MiB of it
+  (`limits::HISTORY_BYTES`), whichever comes first; the library's own
+  default, 10,000 bytes, is a single page, about a thousand lines at 80
+  columns. `set_scrollback_lines` changes the count; the library keeps
+  whole pages, so it is about that many lines, and fewer than a
+  terminal holds removes the oldest at once. A snapshot carries its
+  terminal's limits, so a client that decodes one keeps the sender's.
 - **`crates/rex` (`olo-rex-client` + `olo-rex-glance`)** speaks Rex API
   rev 19 (`rex.control.v1`, `rex.data.terminal.v1`, `rex.data.bytes.v1`,
   `rex.data.tcp.v1`) over local Unix sockets, HTTP/HTTPS/Tailscale, and
@@ -48268,6 +48639,44 @@ touching it:
   telemetry, `SIGURG` hot-upgrade FD handoff, strictly ordered FIFO
   input queue, and in-process `olo-rex-vt` `GhosttyTerminal` lossless
   `GHOSTSNP` binary snapshots.
+- **Scrollback is the host's (`crates/armada-core/src/scrollback.rs`,
+  `apps/armada/src/scrollback.rs`).** One number for the host says how
+  many lines of history every terminal the daemon keeps holds: 10,000
+  where nobody has chosen, from 10,000 to 50,000 as a person sets it
+  (View ▸ Terminal ▸ Scrollback on This Host, or `oa daemon scrollback
+  N`). The daemon refuses an agent's request. The daemon keeps the
+  number in its store (`scrollback_lines`), gives it to the
+  `PtyManager` before any terminal starts or is taken up from the
+  build before (`set_scrollback`), and says it in `DaemonStatus`. A
+  change reaches every running terminal at once and every app through
+  `ServerPush::ScrollbackChanged`, and each project's People gets an
+  item. Fewer lines removes the older lines of every terminal for
+  everyone, so the daemon refuses it (`scrollback_lowers`) unless the
+  request says the person was asked (`lower`): the app asks first in
+  an alert, and `oa` asks for `--yes`. A raise refused as fewer
+  (another person raised the host further meanwhile) opens the same
+  alert. The daemon makes one change at a time (`scrollback_change`),
+  from its check of what the host keeps to its push, so the pushes
+  leave in the order of the changes. A read of the host shows a change
+  only once every terminal keeps it (`scrollback_kept`). The app keeps
+  a pushed number over any answer or read asked before the push: the
+  number is what its menu shows. The app's copies of the terminals
+  don't follow that push, which can pass output still on its way.
+  Each terminal gives the change a number among its own, as it does a
+  size (`PtySession::keep_scrollback`, under the screen's lock), and
+  `ServerPush::PtyScrollback` tells it in that place. A copy keeps the
+  lines its snapshot's terminal kept, and `TermSync` applies the
+  changes numbered after it in order, so the copy lets go of the lines
+  its host does. An app from before that push meets a missing number
+  at the next output and asks for the terminal again. A terminal goes
+  into the `PtyManager`'s tables only once it keeps the newest setting
+  (each setting is numbered), so nothing attaches to it on an older
+  one. Each terminal's history also stops at 128 MiB, so a terminal 400
+  columns wide keeps about 38,700 lines at 50,000. A full 50,000 lines
+  takes about 33 MiB at 80 columns and 82 MiB at 200 (measured on a
+  release build). On a daemon too old to say its number, as with no
+  host connected, the submenu is off: every item in it is, and the
+  update bar says the host needs an update.
 - **Core engine & 4 supported harnesses (`crates/armada-core`):**
   SQLite WAL owner-only store (`0700`/`0600`), native support for
   **`claude`**, **`codex`**, **`agy`** (Antigravity), and **`pi`** (plus
@@ -48556,6 +48965,19 @@ can be narrower. Type is two points smaller than in Project, at least
 wheel scroll sideways. Click a tile to focus it. Return, Space or Open
 opens the project. Back restores the focused lead.
 
+A tile and Project draw a terminal in the same colours, the ones chosen
+in View ▸ Terminal (`themes::resolve_theme`). Helm resolves them
+once for each render and hands them to every tile in `grid::Look`. A new
+choice, or a desktop that turns light or dark, repaints the tiles
+without a new picture from the host. The two also share the rules for
+faint and inverse text (`themes::cell_colors`), the least contrast
+(`themes::legible`) and the underlines
+(`terminal_pane::paint_underline`). A tile waiting for its first picture
+is filled with the scheme's background. A tile with words, such as
+Disconnected, keeps the window's colours, as every tile's header, edge
+and focus ring do. The cursor is a 1 pt line in the cursor's colour. The
+line under the row being read is in the colour of the terminal's text.
+
 Page Up or a vertical scroll holds the current screen. Page Down reads
 ahead and Go Live follows output again. Up and Down let an agent read
 one line at a time in the focused tile's value. No terminal text enters
@@ -48593,12 +49015,35 @@ hidden pictures while the presence queue has output.
 
 The client keeps the last complete picture in memory. Only visible tiles
 need a redraw when a picture arrives. The terminal pane can paint it
-immediately with the ordinary Rex painter and an unfocused cursor. A
-missing or oversized picture leaves the pane blank until attach. Images,
-links and concealed text belong to the live terminal. In an unlocked
-pane, whether or not a picture is shown, Armada holds up to 64 KiB of
-typing for one attach. It discards the batch on overflow, a lock, a
-failed attach or a change of PTY. The batch expires two seconds after
+immediately with the ordinary Rex painter and an unfocused cursor. A v3
+picture gives the palette index of a run's text (`Ink::palette`), its
+background (`Ink::bg_palette`) and its underline
+(`Ink::underline_palette`), and the client draws each from its own
+scheme. If the program changed that palette entry (OSC 4), the host
+leaves the index out and the client draws the RGB value beside it.
+`Appearance` has a foreground, background or cursor colour only where
+the program set one (OSC 10, 11 or 12). A colour the program set to what
+the host's scheme already had counts as the program's
+(`olo_rex_vt::ProgramColors`).
+
+`Appearance::own_colors` says that the host keeps these two rules. An
+older v3 host doesn't send it. It gives text the index of an entry the
+program changed and sends backgrounds as RGB. The cursor colour it sends
+can be the program's or come from the last client's scheme. For such a
+host the client uses the index only for text on the default background.
+Text with an index on a background of its own is drawn in the RGB value
+the host sent, because the viewer's colour for that index could be the
+same as the background. Default text there takes the viewer's default
+foreground, as in the live terminal. The cursor's colour comes from the
+viewer's scheme. All the new fields are optional. A run counts as 48
+bytes towards the 2 MiB limit in every version, so that a client never
+refuses a screen its host accepts.
+
+A missing or oversized picture leaves the pane blank until attach.
+Images, links and concealed text belong to the live terminal. In an
+unlocked pane, whether or not a picture is shown, Armada holds up to 64
+KiB of typing for one attach. It discards the batch on overflow, a lock,
+a failed attach or a change of PTY. The batch expires two seconds after
 the first key. Output on the same PTY leaves the keys intact. The client
 sends them in order as ordinary numbered input once the live terminal is
 in place.
@@ -49890,18 +50335,51 @@ typed road is what is left where none is open
   `oa skill reload TREE NAME` reports when agents can use the revision.
   It sends no message and never restarts a running agent.
 
-  At launch, a project skill takes precedence over a global skill of
-  the same name. Claude Code receives `--plugin-dir` for each applicable
-  bundle. Pi receives `--skill` for each skill. Antigravity reads copies
-  inside the agent's existing rules folder via `--add-dir`. Codex reads
-  links in `CODEX_HOME/skills/olo-armada-managed`. Each start removes
-  stale links and excludes unselected skills through `skills.config`,
-  preserving the user's rules. A manual Codex session using the
-  same home can see the links because it runs without Armada's flags.
-  An old global import may also remain in a personal folder. Codex
-  can list both paths. Claude Code gives plugin skills the stable
-  prefixes `olo-armada-global` and `olo-armada-project`.
-  The account home, plugin policy and session history stay in place.
+  At launch, a project skill takes precedence over a global skill of the
+  same name. Claude Code receives `--plugin-dir` for each applicable
+  bundle. Pi receives `--skill` for each skill. Antigravity passes over
+  a link to a skill, so each run gets copies of its own in
+  `RUN/skills/.agents/skills`, given with `--add-dir RUN/skills`
+  (`skill_launch.rs`, `agy`). `RUN` is the run's runtime folder and is
+  removed when the run ends (`endpoints.rs`, `remove_run`). An added
+  folder is workspace to Antigravity, so the copies are closed to
+  writing (folders 0500, files 0400 or 0500): an agent that tries to
+  change one is told it can't, and doesn't lose the change with the run.
+  Armada writes no skill in the agent's rules folder, which the agent
+  may use for its own. Releases v2026.12.17 to v2026.12.20 kept the
+  copies there, in `.agents/skills`. They deleted that folder at each
+  start and left an empty `.olo-armada` in it. A start that finds that
+  empty file takes the folder over once (`retire`). First it reads every
+  saved revision of each skill that has a folder there, and checks it
+  against its digest. If one is damaged, the start is refused and
+  nothing in the folder changes, since a skill taken away could
+  otherwise stay in use. The start is also refused if
+  `STATE/skills/objects` can't be read, or if all of it is gone and a
+  skill's folder there holds a `SKILL.md`. Then it renames the
+  `SKILL.md` of every skill the agent is given now to
+  `SKILL.md.kept-ID`, and that of any other skill if a saved revision of
+  the same name has the same bytes. The agent may save a new `SKILL.md`
+  just before its rename. If the skill is no longer given and nothing
+  newer has that name, the file is put back. Otherwise it stays as
+  `SKILL.md.kept-ID`. The empty file is renamed last. Every rename is
+  checked right before and right after. If the agent has moved or
+  replaced the skill's folder, that skill is left alone. If it has moved
+  `.agents/skills`, or moved, replaced or written in the empty file, the
+  takeover stops there and the rest is the agent's own. A file renamed
+  at that moment gets its name back unless something newer has it.
+  Nothing is deleted. An edited copy of a skill taken away stays in use,
+  because it can't be told from the agent's own. So does the copy of a
+  removed skill if only the saved revision it came from is missing.
+  v2026.12.20 refuses to start an agent whose folder was taken over, and
+  deletes nothing. Codex reads links in
+  `CODEX_HOME/skills/olo-armada-managed`. Each start removes stale links
+  and excludes unselected skills through `skills.config`, preserving the
+  user's rules. A manual Codex session using the same home can see the
+  links because it runs without Armada's flags. An old global import may
+  also remain in a personal folder. Codex can list both paths. Claude
+  Code gives plugin skills the stable prefixes `olo-armada-global` and
+  `olo-armada-project`. The account home, plugin policy and session
+  history stay in place.
 
 - **The account's MCP connectors, off unless a person switches them
   on** (`AgentPolicy.account_mcp`, `oa agent assist … --account-mcp
@@ -54063,18 +54541,23 @@ in it is a fixture, a demo or a painted stand-in):
     a Codex home is `conversations::Store` (ARMADA-HOST-17).
   - *Antigravity:* `--add-dir STATE/agents/ID/rules`, whose `AGENTS.md`
     holds them. Antigravity 1.5.26 reads it at every start, a resume's
-    too, asks nothing of it (only its own folder's trust, as before)
-    and names it first among the folders in its record. A
-    conversation is the agent's where its record names the agent's own
-    folder, wherever it stands among them (`conversations::owner`): the
-    rules folder first is never taken for it, and a refused resume's
-    notice leaves the daemon's own folders out of what it names. The folder is
-    the agent's workspace for its run: it can write its rules there,
-    and what it changes lasts that run at most, as the daemon writes
-    them again at each start (a file of its own made and renamed over
-    them; a link or a folder put there replaced, never followed). One
-    an agent, `0700`, removed with prune. A later Antigravity that asks
-    about the added folder asks a person.
+    too, asks nothing of it (only its own folder's trust, as before) and
+    names it first among the folders in its record. A conversation is
+    the agent's where its record names the agent's own folder, wherever
+    it stands among them (`conversations::owner`): the rules folder
+    first is never taken for it. A notice of a refused conversation
+    leaves out that folder and those of a run (`RUN/skills`, `RUN/mcp`),
+    and says "another folder" where the record names no other
+    (`folders_named`). The audit has them all. The folder is the agent's
+    workspace for its run: it can write its rules there, and what it
+    changes lasts that run at most, as the daemon writes them again at
+    each start (a file of its own made and renamed over them; a link put
+    there replaced, never followed). A folder at `AGENTS.md` is moved
+    aside to `AGENTS.md.kept-ID` with what is in it, or removed if it is
+    empty. One an agent, `0700`, removed with prune. A later Antigravity
+    that asks about the added folder asks a person. If the folder's path
+    isn't UTF-8, it can't be given to the program. It isn't made then,
+    and the rules go with the first message (the fallback).
   - *Pi:* no flag takes them: the fallback.
   - *The fallback:* the rules under a line of their own ("[Rules from
     Olo Agent Armada, given with the first message of this run: they
@@ -55210,16 +55693,18 @@ in it is a fixture, a demo or a painted stand-in):
   C, request 56: "sometimes it doesn't redraw properly … until i resize
   it"). The host numbers each change to a terminal's screen under the
   screen's lock (`PtySession::seq`): what its program wrote
-  (`PtyOutput`'s `seq`, with the terminal's `pty_id`) and each resize,
-  pushed in its place among them (`PtyResized`). An attach answers a
+  (`PtyOutput`'s `seq`, with the terminal's `pty_id`), and each resize
+  and change of the lines it keeps, pushed in its place among them
+  (`PtyResized`, `PtyScrollback`). An attach answers a
   snapshot and the number of the last change in it (`PtyAttached`'s
   `seq`); asked while the screen is in the middle of a sequence (a
   program's write split between two reads, which libghostty's encoder
   refuses), it is taken when the sequence ends, the attach waiting up to
   `SNAPSHOT_WAIT` (1 s) on its worker, then refused (`snapshot_err`); a
   program that ended in the middle of one has the sequence cut (CAN). The
-  app's `term_sync::TermSync` applies consecutive writes and resizes
-  as they arrive, even during a repeat attach. An attach worker decodes
+  app's `term_sync::TermSync` applies consecutive writes, resizes and
+  changes of the scrollback's lines as they arrive, even during a repeat
+  attach. An attach worker decodes
   the agent's snapshot. If the copy already includes that change, the
   pane keeps its screen and scroll position. Until it has a base, or
   after a gap, it keeps up to 8 MiB of changes. It installs a snapshot
@@ -55293,8 +55778,9 @@ in it is a fixture, a demo or a painted stand-in):
     least 20 ms), and zlib compression on far hosts.
   - Apps set `Presenting::scoped_pty = true` on their presence channel.
     For scoped channels, `Engine::to_agent_viewers` sends agent
-    `PtyOutput` and `PtyResized` only to channels attached to that agent
-    via `Request::PtyAttach { present: Some(conn), view_seq }` (detached
+    `PtyOutput`, `PtyResized` and `PtyScrollback` only to channels
+    attached to that agent via
+    `Request::PtyAttach { present: Some(conn), view_seq }` (detached
     via `Request::PtyDetach { present, view_seq }` on agent switch or
     disconnect). Each agent attach/detach increments the window's
     monotonic `view_seq`, and `AgentViewers` ignores any request with
@@ -55656,17 +56142,26 @@ in it is a fixture, a demo or a painted stand-in):
   unlocks it by their own act (Unlock Terminal… on the Output heading,
   in the pull-down and the terminal's menu, asked first), and what they
   type goes the way an agent's terminal's does, in order, written to
-  that terminal or nowhere. An ended job's, one with no terminal, one
-  waiting its turn, or one whose terminal the host wouldn't attach (an
-  older daemon's job never has one) shows its kept output, with no lock
-  to unlock: a key pressed in it says why nothing reads what is typed
+  that terminal or nowhere. It can be unlocked and typed into only while
+  the window holds a complete copy of it (`job_terminal_target`): Unlock
+  Terminal… is greyed before the first copy and from a missing change
+  until the next one, though a terminal already unlocked can always be
+  locked again. Paste in its menu is greyed through that gap, and a paste
+  asked for in the gap is dropped (`TerminalView::reserve_paste`). An
+  ended job's, one with no terminal, one waiting its turn, or one whose
+  terminal the host wouldn't attach (an older daemon's job never has one)
+  shows its kept output, with no lock to unlock: a key pressed in it
+  says why nothing reads what is typed
   (`Lock::Ended`, `was_live` false). One shown live whose job ends as it
   is shown stays as it stood, its lock greyed with that as its tip and
-  its menu item greyed (`was_live` true). A job that may be waiting for an answer is "Asking" in the list
-  and on its head, a warning's mark, and `status:asking` finds it. The
-  kept output is read on a worker
-  by the job log's road at its last 10,000 lines (`KEPT_LINES`, within
-  the daemon's 4 MiB), written into a terminal there and handed to the
+  its menu item greyed (`was_live` true), from the job's record or the
+  host's word that the terminal ended (`PtyExited`, or an attach
+  answered `ended`), whichever comes first (`mark_job_run`). An older
+  listing that still says it runs changes nothing. A job that may be
+  waiting for an answer is "Asking" in the list and on its head, a
+  warning's mark, and `status:asking` finds it. The kept output is read
+  on a worker by the job log's road at its last 10,000 lines
+  (`KEPT_LINES`, within the daemon's 4 MiB), written into a terminal there and handed to the
   view whole (`TerminalView::show_built`), so a log tens of megabytes
   long never holds the window; a running job's is followed, a read at a
   time (64 KiB at most) through `write_vt`, drawn by the terminal alone,
@@ -56497,15 +56992,22 @@ in it is a fixture, a demo or a painted stand-in):
     command or the pane's own control. In a quarter with room for only
     the screen or the list, choosing either row opens the screen alone.
     Show Screens returns to the list and keeps the row selected.
-  - *Tree folding:* Parent rows with visible children draw
-    `style::latch` at row start (leaf rows have no latch and no gap).
-    Clicking the latch folds or expands without stealing selection or
-    terminal focus; Option-click folds or expands the entire subtree;
-    `Left`/`Right` fold, expand, or move between parent and child;
-    `View ▸ Collapse All` and `Expand All` act on the active project.
-    Folded parents summarize hidden descendants (`"{n} agents, {n}
-    working, {n} need you · {n} stopped, hidden"`) and hoist warning or
-    error marks from hidden descendants. Folding over the selected agent
+  - *Tree folding:* Every row keeps the latch's slot (`LATCH_SLOT`)
+    before its mark, so the rows of one depth line up. A row with
+    visible children draws `style::latch` in it; a leaf leaves it empty.
+    Each level stands `TREE_INDENT` (16 points) in from the one above,
+    down to `deepest_level`: a row deeper than that is drawn at that
+    level, so its words keep 80 points in a narrow sidebar. Clicking the
+    latch folds or expands without stealing selection or terminal focus;
+    Option-click folds or expands the entire subtree; `Left`/`Right`
+    fold, expand, or move between parent and child; `View ▸ Collapse
+    All` and `Expand All` act on the active project.
+    A folded parent keeps its own mark, ink and line. At that line's end
+    come `+N`, how many its branch holds, and before it the worst
+    warning or error mark among them (`paint_fold_mark`); the line is
+    cut to make room. The whole summary (`"{n} agents, {n} working, {n}
+    need you · {n} stopped, hidden"`) follows the row's own line in its
+    tip and in its words to agents. Folding over the selected agent
     keeps it shown in the Agent tab and lights its folded parent row;
     jumping to a folded agent (`choose_agent`) unfolds its ancestors.
     Active search queries temporarily open folded branches containing

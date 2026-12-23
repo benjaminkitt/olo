@@ -24,11 +24,9 @@ const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
 /// Runs `test` as a program of its own with a state folder of its own.
 /// True in that program, where the test goes on.
 fn own_program(test: &str) -> bool {
-    let state = tempfile::tempdir().unwrap();
-    olo_kit::lint::own_program_with(&format!("save_all_tests::{test}"), |child| {
-        child.env("XDG_STATE_HOME", state.path()).env("OLO_LANGUAGE", "en");
+    olo_kit::lint::own_program_in_own_state(&format!("save_all_tests::{test}"), |child| {
+        child.env("OLO_LANGUAGE", "en");
     })
-    .is_none()
 }
 
 /// Starts Viewer as `main` does, with no file: it ends with its last
@@ -162,6 +160,17 @@ fn until_shown(question: &WindowHandle<SaveAllQuestion>, text: &str) {
     }
 }
 
+/// Keeps a looper busy until the sender goes: `on` hands it the work.
+fn keep_busy(on: impl FnOnce(Box<dyn FnOnce() + Send>)) -> mpsc::Sender<()> {
+    let ((there, heard), (go, held)) = (mpsc::channel(), mpsc::channel());
+    on(Box::new(move || {
+        let _ = there.send(());
+        let _ = held.recv_timeout(HANG_GUARD);
+    }));
+    heard.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the looper to be busy");
+    go
+}
+
 /// Presses a window's button named `name` as a person would, where
 /// agents find it: the pointer there, the button down and up.
 fn press<V: olo_kit::View>(question: &WindowHandle<V>, name: &str) {
@@ -242,7 +251,7 @@ fn quit_saves_each_picture_where_the_question_says() {
         std::fs::write(dir.join(name), theirs).unwrap();
     }
     let ico_was = std::fs::read(&ico).unwrap();
-    let receipts = olo_xdg::state_dir().join("viewer").join("saved");
+    let receipts = olo_kit::lint::own_state_dir().join("viewer").join("saved");
     std::fs::create_dir_all(&receipts).unwrap();
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
     for n in 0..200 {
@@ -632,11 +641,12 @@ fn a_copy_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is
 
 /// Two runs that wrote new files at the same name, each file moved away
 /// before the next was written there, the second run twice: each run's
-/// notice shows the last file its own run wrote there, and a question
-/// that closes without a notice leaves nothing of its run kept. Kept by
-/// name alone, the first notice showed the second run's file; kept with
-/// every write of a run, the second notice showed its first file, which
-/// has gone.
+/// notice shows the last file its own run wrote there, once though two
+/// of its rows name it, and a question that closes without a notice
+/// leaves nothing of its run kept. Kept by name alone, the first notice
+/// showed the second run's file; kept with every write of a run, the
+/// second notice showed its first file, which has gone; and a name its
+/// rows gave twice was shown twice.
 #[test]
 fn each_runs_notice_shows_the_file_its_own_run_wrote() {
     if !own_program("each_runs_notice_shows_the_file_its_own_run_wrote") {
@@ -688,14 +698,14 @@ fn each_runs_notice_shows_the_file_its_own_run_wrote() {
     to_hub(ToHub::Act(save_all::ActWord::Wrote(second, copy.clone(), second_moved)));
     to_hub(ToHub::Act(save_all::ActWord::Wrote(second, copy.clone(), second_wrote)));
     // (The first run's file is no longer there: its notice shows the
-    // folder. The second's is.)
-    for (turn, shows) in [(first, vec![dir.clone()]), (second, vec![copy.clone()])] {
-        to_hub(ToHub::Act(save_all::ActWord::Question(turn, SaveAllEvent::Done(Stopped { new_files: vec![copy.clone()] }))));
+    // folder. The second's is, named by two of its rows.)
+    for (turn, new_files, shows) in [(first, vec![copy.clone()], vec![dir.clone()]), (second, vec![copy.clone(), copy.clone()], vec![copy.clone()])] {
+        to_hub(ToHub::Act(save_all::ActWord::Question(turn, SaveAllEvent::Done(Stopped { new_files }), None)));
         let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("the run's new file wasn't said");
         assert_eq!(still_there(receipt), shows, "a notice showed what another run wrote");
     }
     to_hub(ToHub::Act(save_all::ActWord::Wrote(first, copy.clone(), second_wrote)));
-    to_hub(ToHub::Act(save_all::ActWord::Question(first, SaveAllEvent::Closed)));
+    to_hub(ToHub::Act(save_all::ActWord::Question(first, SaveAllEvent::Closed, None)));
     assert!(hub(|h| h.save_all.written.is_empty()), "a run whose question closed without a notice was kept");
     to_hub(ToHub::Quit);
     let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
@@ -852,6 +862,260 @@ fn stop_editing_during_a_rows_export_ends_its_row() {
     go.send(()).unwrap();
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit: the row whose editor went was never ended");
     assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30), "the picture after the video wasn't saved");
+}
+
+/// A video's row ends as its export did, whatever its window did
+/// meanwhile. Each export publishes its MP4 and is held there. The first
+/// window then moves on to a picture, and the windows close as the
+/// second is published, that video's window last, each video's with
+/// Stop Editing. The run's notice still shows both MP4s beside the
+/// picture's PNG copy, and Viewer quits. Before, the window kept the
+/// row's report: moving on left the row and closing dropped it, so the
+/// notice showed the copy alone.
+#[test]
+fn a_video_published_as_its_window_goes_is_still_noticed() {
+    if !own_program("a_video_published_as_its_window_goes_is_still_noticed") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (badge, harbour, trip, next) = (dir.join("Badge.ico"), dir.join("Harbour.mp4"), dir.join("Trip.mp4"), dir.join("Lighthouse.png"));
+    ico_fixture(&badge);
+    video_fixture(&harbour);
+    video_fixture(&trip);
+    picture_fixture(&next);
+    // (The picture's row first: its copy is made before either export.)
+    let picture = edited(&badge);
+    let videos = [cut_video(&harbour), cut_video(&trip)];
+    let (there, go) = video_edit::export_hold::at_published();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the first video was never published");
+    let first = exporting(&videos);
+    let (there, go_on) = video_edit::export_hold::at_published();
+    first.update(move |d, cx| d.leave(After::Open(next), cx));
+    stop_editing(&first);
+    go.send(()).unwrap();
+    there.recv_timeout(HANG_GUARD).expect("the second video was never published");
+    let second = exporting(&videos);
+    for window in [&picture, &first] {
+        window.close();
+    }
+    second.update(|d, cx| d.leave(After::Close, cx));
+    answer("Stop editing without exporting?", "Stop Editing");
+    for window in [&picture, &first, &second] {
+        let deadline = std::time::Instant::now() + HANG_GUARD;
+        while window.is_open() {
+            assert!(std::time::Instant::now() < deadline, "a window didn't close");
+            std::thread::yield_now();
+        }
+    }
+    go_on.send(()).unwrap();
+    let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("Viewer said nothing of its new files");
+    let mut shown = still_there(receipt);
+    shown.sort();
+    assert_eq!(shown, [dir.join("Badge copy.png"), dir.join("Harbour (edited).mp4"), dir.join("Trip (edited).mp4")], "the notice left out a video published as its window went");
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit");
+}
+
+/// Of `windows`, the one whose video is being exported.
+fn exporting(windows: &[WindowHandle<Doc>]) -> WindowHandle<Doc> {
+    for window in windows {
+        let (tx, rx) = mpsc::channel();
+        window.update(move |d, _| {
+            let _ = tx.send(d.video_edit.as_ref().is_some_and(|e| e.exporting.is_some()));
+        });
+        if rx.recv_timeout(HANG_GUARD).unwrap_or(false) {
+            return window.clone();
+        }
+    }
+    panic!("no window was exporting its video");
+}
+
+/// A notice clicked as it shows, before Viewer has done anything more
+/// with it, reveals what the run saved, and one closed then leaves
+/// nothing of it kept. Before, the hub heard of the notice's receipt only
+/// after the notice had gone out: the click found no receipt and revealed
+/// nothing, and the receipt came after the notice had closed and was
+/// kept for as long as Viewer ran.
+#[test]
+fn a_notice_clicked_as_it_shows_reveals_what_was_saved() {
+    if !own_program("a_notice_clicked_as_it_shows_reveals_what_was_saved") {
+        return;
+    }
+    use olo_kit::notify::NoteEvent;
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let shown = tests_seam::hear(&tests_seam::SHOWN);
+    let revealed = tests_seam::hear(&tests_seam::REVEALED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (badge, harbour, staying) = (dir.join("Badge.ico"), dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    ico_fixture(&badge);
+    picture_fixture(&harbour);
+    picture_fixture(&staying);
+    let windows = [edited(&badge), edited(&harbour)];
+    let other = opened(&staying);
+    let go = tests_seam::hold_shown();
+    to_hub(ToHub::Act(save_all::ActWord::CloseAll(windows.iter().map(|w| w.id()).collect())));
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    let id = shown.recv_timeout(HANG_GUARD).expect("Viewer showed no notice");
+    to_hub(ToHub::Act(save_all::ActWord::Note(NoteEvent::Action { id, key: "default".into(), token: None })));
+    to_hub(ToHub::Act(save_all::ActWord::Note(NoteEvent::Closed { id })));
+    go.send(()).unwrap();
+    let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("the notice was never on its way");
+    assert!(receipt.is_some(), "the notice has no receipt");
+    assert!(hub(|h| h.save_all.noted.is_empty()), "the receipt of a notice that had closed was kept");
+    assert_eq!(revealed.recv_timeout(HANG_GUARD).expect("the click revealed nothing"), [dir.join("Badge copy.png")]);
+    other.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// A notice clicked as Viewer's last window goes still has Tracker shown
+/// what was saved: Viewer runs on until it has asked. Before, the click's
+/// worker kept nothing running, and Viewer ended as the notice let it go,
+/// with Tracker not yet asked.
+#[test]
+fn a_notice_clicked_as_viewer_ends_still_shows_what_was_saved() {
+    if !own_program("a_notice_clicked_as_viewer_ends_still_shows_what_was_saved") {
+        return;
+    }
+    use olo_kit::notify::NoteEvent;
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let shown = tests_seam::hear(&tests_seam::SHOWN);
+    let revealing = tests_seam::hear(&tests_seam::REVEALING);
+    let revealed = tests_seam::hear(&tests_seam::REVEALED);
+    let let_go = tests_seam::hear(&tests_seam::LET_GO);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (badge, harbour) = (dir.join("Badge.ico"), dir.join("Harbour.png"));
+    ico_fixture(&badge);
+    picture_fixture(&harbour);
+    let windows = [edited(&badge), edited(&harbour)];
+    let shown_go = tests_seam::hold_shown();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    let id = shown.recv_timeout(HANG_GUARD).expect("Viewer showed no notice");
+    // (Every window gone: the notice alone keeps Viewer running.)
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while windows.iter().any(|w| w.is_open()) || question.is_open() {
+        assert!(std::time::Instant::now() < deadline, "Quit left a window open");
+        std::thread::yield_now();
+    }
+    let reveal_go = tests_seam::hold_reveal();
+    to_hub(ToHub::Act(save_all::ActWord::Note(NoteEvent::Action { id, key: "default".into(), token: None })));
+    revealing.recv_timeout(HANG_GUARD).expect("the click asked Tracker nothing");
+    shown_go.send(()).unwrap();
+    let_go.recv_timeout(HANG_GUARD).expect("the notice never let Viewer go");
+    // (Were Viewer to end now, its end would come before this.)
+    let (tx, hub_answered) = mpsc::channel();
+    to_hub(ToHub::Test(Box::new(move |_| {
+        let _ = tx.send(());
+    })));
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while hub_answered.try_recv().is_err() {
+        assert!(ended.try_recv().is_err(), "Viewer ended with Tracker not yet asked to show what it saved");
+        assert!(std::time::Instant::now() < deadline, "hit the hang guard waiting for the hub");
+        std::thread::yield_now();
+    }
+    reveal_go.send(()).unwrap();
+    assert_eq!(revealed.recv_timeout(HANG_GUARD).expect("the click revealed nothing"), [dir.join("Badge copy.png")]);
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end once Tracker was asked");
+}
+
+/// Log Out given up while Viewer's question is still being worded (it
+/// reads the usual folders' names, and one is on a disk that is slow to
+/// answer), every window closed after, lets Viewer end: nothing is left
+/// for it to do. Before, Viewer was held running from before the question
+/// was worded, and with no window left it ran on until the disk answered.
+#[test]
+fn log_out_given_up_before_its_question_opens_lets_viewer_end() {
+    if !own_program("log_out_given_up_before_its_question_opens_lets_viewer_end") {
+        return;
+    }
+    let wording = tests_seam::hear(&tests_seam::WORDING);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (harbour, lighthouse) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&harbour);
+    picture_fixture(&lighthouse);
+    let windows = [edited(&harbour), edited(&lighthouse)];
+    let worded = tests_seam::hold_wording();
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    wording.recv_timeout(HANG_GUARD).expect("Log Out asked about nothing");
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Cancelled { serial: 1 })));
+    // (The act's end told to the windows before they are closed.)
+    hub(|_| ());
+    for window in &windows {
+        after(window);
+    }
+    windows[0].with(|cx| cx.request_close());
+    answer("Save changes to “Harbour.png” before closing?", "Don’t Save");
+    windows[1].with(|cx| cx.request_close());
+    answer("Save changes to “Lighthouse.png” before closing?", "Don’t Save");
+    ended.recv_timeout(HANG_GUARD).expect("Viewer ran on with no window, held for a Log Out given up");
+    // (The disk never answers: the worker stays held until the program
+    // ends with the test.)
+    std::mem::forget(worded);
+}
+
+/// A question worded after its Log Out was given up never opens: there
+/// is nothing left to ask. Before, it opened as the disk answered, over
+/// whatever the person had gone back to, and closed again at once.
+#[test]
+fn a_question_worded_after_its_log_out_was_given_up_never_opens() {
+    if !own_program("a_question_worded_after_its_log_out_was_given_up_never_opens") {
+        return;
+    }
+    let wording = tests_seam::hear(&tests_seam::WORDING);
+    let settled = tests_seam::hear(&tests_seam::SETTLED);
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let _ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (harbour, lighthouse) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&harbour);
+    picture_fixture(&lighthouse);
+    let _windows = [edited(&harbour), edited(&lighthouse)];
+    let worded = tests_seam::hold_wording();
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Ending { serial: 1, why: olo_kit::SessionEnd::LogOut })));
+    wording.recv_timeout(HANG_GUARD).expect("Log Out asked about nothing");
+    to_hub(ToHub::Act(save_all::ActWord::Session(olo_kit::SessionEndEvent::Cancelled { serial: 1 })));
+    hub(|_| ());
+    worded.send(()).unwrap();
+    settled.recv_timeout(HANG_GUARD).expect("the question's worker never ended");
+    assert!(questions.try_recv().is_err(), "a question opened for a Log Out given up while it was worded");
+}
+
+/// A Show in Tracker that Tracker never answers keeps Viewer running no
+/// longer than a notice's time: a Viewer started for it alone, or whose
+/// windows have gone, then ends. Before, it ran on, with no window, for
+/// as long as Tracker said nothing.
+#[test]
+fn a_reveal_tracker_never_answers_lets_viewer_end_in_time() {
+    if !own_program("a_reveal_tracker_never_answers_lets_viewer_end_in_time") {
+        return;
+    }
+    let revealing = tests_seam::hear(&tests_seam::REVEALING);
+    let ended = viewer();
+    let reveal = tests_seam::hold_reveal();
+    let receipt = format!("{}{}", olo_protocol::notifications::SHOW_SAVED, "0".repeat(64));
+    assert!(hub(move |h| h.show_saved_args(&[receipt])), "the receipt wasn't taken as one");
+    revealing.recv_timeout(HANG_GUARD).expect("Tracker was asked nothing");
+    tests_seam::time_up();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer ran on, with no window, for a Tracker that never answered");
+    // (Tracker never answers: the worker stays held until the program
+    // ends with the test.)
+    std::mem::forget(reveal);
 }
 
 /// The picture shown is what its edits are made on. Replaced by another
@@ -1224,6 +1488,10 @@ fn still_open<V: olo_kit::View>(window: &WindowHandle<V>) -> bool {
 /// draft. After Stop the edits are kept and Viewer stays; after Stop
 /// Editing the next row is saved and Viewer quits. Before, the export
 /// went under its name after either.
+///
+/// Quit again as the stopped question goes asks about both files again,
+/// though the app is busy just then, and so is the export's worker or the
+/// video's window. Before, with the app busy, that Quit did nothing.
 #[test]
 fn stop_after_encoding_publishes_no_video() {
     if !own_program("stop_after_encoding_publishes_no_video") {
@@ -1238,25 +1506,35 @@ fn stop_after_encoding_publishes_no_video() {
     picture_fixture(&png);
     let video = cut_video(&clip);
     let _picture = edited(&png);
-    // Stop.
-    let (there, go) = video_edit::export_hold::at_seal();
     to_hub(ToHub::Quit);
-    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
-    press(&question, "Save All");
-    there.recv_timeout(HANG_GUARD).expect("the video's export was never sealed");
-    until_shown(&question, "Stop");
-    press(&question, "Stop");
-    go.send(()).unwrap();
-    let deadline = std::time::Instant::now() + HANG_GUARD;
-    while question.is_open() {
-        assert!(std::time::Instant::now() < deadline, "the question stayed up after Stop");
+    // Stop.
+    for busy in ["worker", "window"] {
+        let (there, go) = video_edit::export_hold::at_seal();
+        let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+        press(&question, "Save All");
+        there.recv_timeout(HANG_GUARD).expect("the video's export was never sealed");
+        until_shown(&question, "Stop");
+        press(&question, "Stop");
+        let app = keep_busy(|work| to_hub(ToHub::Test(Box::new(move |_| work()))));
+        let worker = (busy == "worker").then(video_edit::export_hold::at_row_ended);
+        let window = (busy == "window").then(|| keep_busy(|work| video.update(move |_, _| work())));
+        go.send(()).unwrap();
+        let deadline = std::time::Instant::now() + HANG_GUARD;
+        while question.is_open() {
+            assert!(std::time::Instant::now() < deadline, "the question stayed up after Stop");
+        }
+        to_hub(ToHub::Quit);
+        drop(app);
+        // (Quit taken, and each window asked where it is.)
+        hub(|_| ());
+        drop(window);
+        assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.png"], "Stop let the export go under its name, or left its draft");
+        assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "Stop lost the video's edits");
+        assert!(ended.try_recv().is_err(), "Viewer quit after Stop");
+        drop(worker);
     }
-    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.png"], "Stop let the export go under its name, or left its draft");
-    assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "Stop lost the video's edits");
-    assert!(ended.try_recv().is_err(), "Viewer quit after Stop");
     // Stop Editing.
     let (there, go) = video_edit::export_hold::at_seal();
-    to_hub(ToHub::Quit);
     let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
     press(&question, "Save All");
     there.recv_timeout(HANG_GUARD).expect("the video's export was never sealed");

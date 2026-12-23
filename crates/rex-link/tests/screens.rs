@@ -16,12 +16,21 @@ const OLO: &str = include_str!("../../../apps/rex/src/bridge_olo.sh");
 
 struct Host {
     dir: PathBuf,
+    /// The name of the folder Olo is in here, in `dir`.
+    desktop: std::ffi::OsString,
+    /// The folder itself, made new for this host and removed with it.
+    _own: tempfile::TempDir,
 }
 
 impl Host {
     fn new(name: &str) -> Host {
-        let dir = std::env::temp_dir().join(format!("olo-host-screens-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        Host::with_desktop(name, "desktop".as_ref())
+    }
+
+    /// A host whose Olo is in a folder named `desktop`.
+    fn with_desktop(name: &str, desktop: &std::ffi::OsStr) -> Host {
+        let own = tempfile::Builder::new().prefix(&format!("olo-host-screens-{name}-")).tempdir().unwrap();
+        let dir = own.path().to_path_buf();
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let script = |path: &Path, text: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -32,11 +41,11 @@ impl Host {
         // (The desktop, as far as `olo` goes: `rex do`, which says what
         // it was asked and ends as told.)
         script(&dir.join("rex"), "#!/bin/sh\necho \"desktop: $OLO_BRIDGE_CMD $OLO_BRIDGE_ARG_1 $OLO_BRIDGE_ARG_2 ($OLO_BRIDGE_ARGC)\"\nexit ${DESKTOP_SAYS:-0}\n");
-        Host { dir }
+        Host { dir, desktop: desktop.to_owned(), _own: own }
     }
 
     fn prefix(&self) -> PathBuf {
-        self.dir.join("desktop")
+        self.dir.join(&self.desktop)
     }
 
     /// Olo put here, as far as the helper looks: its screen tool (which
@@ -51,6 +60,104 @@ impl Host {
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// An Olo whose screen tool can't list its screens (`list` ends with 1
+    /// and says nothing): one that no longer starts on this host, which an
+    /// install is there to mend.
+    fn with_olo_that_cannot_list(&self) {
+        self.with_olo("[]");
+        let tool = self.prefix().join("bin/olo-screen");
+        std::fs::write(&tool, "#!/bin/sh\nif [ \"$1\" = list ]; then exit 1; fi\necho \"host: $*\"\n").unwrap();
+    }
+
+    /// Where this account's screens keep their records here.
+    fn screens(&self) -> PathBuf {
+        self.dir.join("olo-screens")
+    }
+
+    /// Where the screens of run `run` of an Armada agent keep theirs, the
+    /// daemon's runs in its state folder.
+    fn run_screens(&self, run: &str) -> PathBuf {
+        self.dir.join("home/.local/state/olo-armada/run/r").join(run).join("olo-screens")
+    }
+
+    /// Screen `name` running, as far as the helper looks: its record in
+    /// `folder`, and the session the record names, which ends when dropped.
+    fn screen(&self, folder: &Path, name: &str) -> Session {
+        let session = Session::of(name);
+        session.record(folder, name);
+        session
+    }
+}
+
+/// Waits until `child`, a stand-in for the session of screen `name`, is
+/// past its `exec`: its command line names `olo-session` and ends whole,
+/// and its environment says `OLO_SCREEN` is `name`. `spawn` returns before
+/// the kernel has filled in the new program's arguments and environment,
+/// and until then both read empty, which a guarded action refuses as a
+/// session that is starting or ending. A stand-in that ended, or can't be
+/// read, fails the test at once. The hang guard is for one that runs and
+/// never shows it.
+fn past_exec(child: &mut std::process::Child, name: &str) {
+    /// Ends and reaps the stand-in unless it showed itself: a panic below
+    /// leaves no process behind.
+    struct Unready<'a>(&'a mut std::process::Child, bool);
+    impl Drop for Unready<'_> {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+    let mut unready = Unready(child, true);
+    let (wanted, pid) = (format!("OLO_SCREEN={name}"), unready.0.id());
+    let said = |file: &str| match std::fs::read(format!("/proc/{pid}/{file}")) {
+        Ok(said) => said,
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Vec::new(),
+        Err(e) => panic!("/proc/{pid}/{file}: {e}"),
+    };
+    let hang_guard = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(ended) = unready.0.try_wait().expect("the stand-in's state") {
+            panic!("the stand-in for screen {name} ended ({ended})");
+        }
+        let (cmdline, environ) = (said("cmdline"), said("environ"));
+        let program = cmdline.split(|b| *b == 0).next().unwrap_or_default();
+        let a_session = cmdline.ends_with(&[0]) && program.rsplit(|b| *b == b'/').next() == Some(b"olo-session".as_slice());
+        if a_session && environ.ends_with(&[0]) && environ.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) {
+            unready.1 = false;
+            return;
+        }
+        assert!(Instant::now() < hang_guard, "the stand-in for screen {name} never showed its command line and environment");
+        std::thread::yield_now();
+    }
+}
+
+impl Session {
+    /// A stand-in for the session of screen `name` (a process named
+    /// `olo-session` with `OLO_SCREEN` its name), once it can be read.
+    fn of(name: &str) -> Session {
+        use std::os::unix::process::CommandExt as _;
+        let mut session =
+            Session(Command::new("/bin/sleep").arg0("olo-session").arg("300").env_clear().env("OLO_SCREEN", name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        past_exec(&mut session.0, name);
+        session
+    }
+
+    /// The record of screen `name` in `folder`, naming this session.
+    fn record(&self, folder: &Path, name: &str) {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join(format!("{name}.json")), Session::record_of(name, self.0.id())).unwrap();
+    }
+
+    /// What the record of screen `name` says, of a session that is process `pid`.
+    fn record_of(name: &str, pid: u32) -> String {
+        serde_json::json!({ "name": name, "wayland_display": "wayland-9", "olo_socket": "/nowhere/screen.sock", "pid": pid, "width": 1280, "height": 800, "scale": 1.0, "sound": false, "started": 1 })
+            .to_string()
+    }
+}
+
+impl Host {
     /// An Olo whose screen tool starts and stops something, as the real
     /// one does a session: `start NAME` leaves a process in a group of
     /// its own and prints the screen (its name and that process), and
@@ -115,6 +222,9 @@ impl Host {
             .env("OLO_HOST_DESKTOP", self.prefix())
             .env("OLO_REX_LINK", HELPER)
             .env("OLO_BRIDGE_REX", self.dir.join("rex"))
+            // (No daemon's runs but the ones a test makes here.)
+            .env_remove("OLO_ARMADA_STATE_DIR")
+            .env_remove("OLO_ARMADA_AGENTS_ROOT")
             .env("XDG_RUNTIME_DIR", &self.dir);
         c
     }
@@ -141,7 +251,17 @@ impl Drop for Host {
                 let _ = Command::new("/bin/kill").args(["-TERM", "--", &format!("-{session}")]).status();
             }
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A stand-in for a screen's session ([`Host::screen`]), ended and reaped
+/// when dropped, a failed test's too.
+struct Session(std::process::Child);
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -182,17 +302,20 @@ fn the_helper_runs_the_olo_that_is_here() {
 }
 
 /// Olo is taken off a host again, but never from under a screen that
-/// runs.
+/// runs. The helper finds the screens itself: the Olo here can't list
+/// them, and its files were taken from under a running screen.
 #[ignore = "live: rex-link, a real server and screens"]
 #[test]
 fn olo_is_not_removed_under_a_running_screen() {
     let host = Host::new("remove");
-    host.with_olo(r#"[{"name":"work","state":"running"},{"name":"old","state":"stopped"}]"#);
+    host.with_olo_that_cannot_list();
+    let work = host.screen(&host.screens(), "work");
+    drop(host.screen(&host.screens(), "old"));
     let held = host.helper(&["remove"]);
     assert_eq!(held.status.code(), Some(1));
     assert!(err(&held).contains("a screen still runs here (work)") && err(&held).contains("work") && !err(&held).contains("old"), "{}", err(&held));
     assert!(host.prefix().join("bin/olo-screen").is_file());
-    host.with_olo(r#"[{"name":"old","state":"stopped"}]"#);
+    drop(work);
     let gone = host.helper(&["remove"]);
     assert!(gone.status.success(), "{}", err(&gone));
     assert!(!host.prefix().exists());
@@ -256,7 +379,11 @@ fn olo_screen_goes_where_it_is_told() {
 #[test]
 fn olo_is_not_changed_under_a_running_screen() {
     let host = Host::new("held");
-    host.with_olo(r#"[{"name":"work","state":"running"},{"name":"old","state":"stopped"}]"#);
+    // (The helper finds the screens itself: the Olo here can't list them,
+    // and was changed under a running screen.)
+    host.with_olo_that_cannot_list();
+    let work = host.screen(&host.screens(), "work");
+    drop(host.screen(&host.screens(), "old"));
     let held = host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"]);
     let lines: Vec<serde_json::Value> = out(&held).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines[0]["held"], serde_json::json!(["work"]), "{}", out(&held));
@@ -270,9 +397,142 @@ fn olo_is_not_changed_under_a_running_screen() {
     let ahead = host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--under-screens", "--no-chrome", "--no-emoji-font"]);
     assert_eq!(ahead.status.code(), Some(1));
     assert!(out(&ahead).contains("\"error\""), "{}", out(&ahead));
+    // A session outlasts the files that say Olo is here. With the version
+    // gone, and then `olo-screen` too, an install is a repair, and it was
+    // put under the screen that still runs.
+    for gone in ["share/olo/version", "bin/olo-screen"] {
+        std::fs::remove_file(host.prefix().join(gone)).unwrap();
+        let held = host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"]);
+        let lines: Vec<serde_json::Value> = out(&held).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!((&lines[0]["held"], &lines[0]["installed"]), (&serde_json::json!(["work"]), &serde_json::Value::Null), "without {gone}: {}", out(&held));
+        let status = lines.last().unwrap();
+        assert_eq!((&status["running"], &status["installed"]), (&serde_json::json!(["work"]), &serde_json::Value::Null), "without {gone}: {status}");
+        // And screens that can't be checked are said, with no Olo to name.
+        let torn = host.screens().join("torn.json");
+        std::fs::write(&torn, "{").unwrap();
+        let refused = host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"]);
+        assert!(refused.status.code() == Some(1) && out(&refused).contains("could not be checked") && !out(&refused).contains("/nowhere/"), "without {gone}: {}", out(&refused));
+        let status: serde_json::Value = serde_json::from_str(&out(&host.helper(&["status"]))).unwrap();
+        assert!(status["running_error"].as_str().is_some_and(|said| said.contains("torn.json")), "without {gone}: {status}");
+        std::fs::remove_file(&torn).unwrap();
+    }
     // With none running, the same.
-    host.with_olo(r#"[{"name":"old","state":"stopped"}]"#);
-    assert_eq!(host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"]).status.code(), Some(1));
+    drop(work);
+    let none = host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"]);
+    assert_eq!(none.status.code(), Some(1));
+    assert!(out(&none).contains("/nowhere/olo-9-x86_64.tar.zst"), "{}", out(&none));
+
+    // A folder's name need not be UTF-8, and what the helper says is JSON.
+    // With Olo in such a folder the helper stopped at its status line:
+    // every install ended with 101 and without it, and `status` said
+    // nothing.
+    use std::os::unix::ffi::OsStrExt as _;
+    let host = Host::with_desktop("held-no-utf8", std::ffi::OsStr::from_bytes(b"desk\xfftop"));
+    host.with_olo("[]");
+    let _work = host.screen(&host.screens(), "work");
+    let held = host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"]);
+    let lines: Vec<serde_json::Value> = out(&held).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines[0]["held"], serde_json::json!(["work"]), "{} {}", out(&held), err(&held));
+    let shown = |status: &serde_json::Value| status["prefix"].as_str().is_some_and(|prefix| prefix.ends_with("/desk\u{fffd}top"));
+    assert!(lines.len() > 1 && shown(lines.last().unwrap()), "{} {}", out(&held), err(&held));
+    let lacking = lines.last().unwrap()["software_drawing"] == false;
+    assert_eq!(held.status.code(), Some(if lacking { 3 } else { 4 }));
+    let status = host.helper(&["status"]);
+    assert!(status.status.code() == Some(0) && serde_json::from_str(&out(&status)).is_ok_and(|said| shown(&said)), "{} {}", out(&status), err(&status));
+}
+
+/// Screens that can't be checked may run, so Olo is neither changed nor
+/// removed until they can: a record that is no record, among the account's
+/// screens or in an Armada agent's run, was passed over as no screen, and
+/// the install went ahead under whatever ran there. Each answer names the
+/// file, and `status` says the same. `--under-screens` still goes ahead.
+#[ignore = "live: rex-link, a real server and screens"]
+#[test]
+fn olo_is_left_alone_when_its_screens_cannot_be_checked() {
+    let host = Host::new("unchecked");
+    host.with_olo("[]");
+    let install = |more: &[&str]| host.helper(&[&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"], more].concat());
+    let error = |o: &Output| serde_json::from_str::<serde_json::Value>(out(o).lines().next().unwrap_or_default()).ok().and_then(|line| line["error"].as_str().map(str::to_owned)).unwrap_or_default();
+    // (What an install that goes ahead says here: the archive isn't there.)
+    let ahead = error(&install(&[]));
+    assert!(!ahead.is_empty() && !ahead.contains("could not be checked"), "{ahead}");
+
+    // A screen runs in one agent's run, and the record beside it is torn.
+    // Or the record is whole and wrong. Its name is one letter off, with
+    // the process of a screen that runs: by that name the session read as
+    // another screen's, so `work` looked stopped. Or it is an array of a
+    // record's two values, which read as a record of a process long gone.
+    let _shot = host.screen(&host.run_screens("run7"), "shot");
+    let work = host.screen(&host.dir.join("elsewhere"), "work");
+    let wark = format!(r#"{{"name": "wark", "pid": {}}}"#, work.0.id());
+    let records = [
+        (host.screens(), r#"{"name": "work", "pid": "#, "is no screen's record"),
+        (host.run_screens("run7"), r#"{"name": "work", "pid": "#, "is no screen's record"),
+        (host.dir.join("olo-armada/r/run8/olo-screens"), r#"{"name": "work", "pid": "#, "is no screen's record"),
+        (host.screens(), wark.as_str(), r#"names another screen ("wark")"#),
+        (host.screens(), r#"["work", 99999999]"#, "is no screen's record: it is no JSON object"),
+    ];
+    for (folder, said, what) in records {
+        std::fs::create_dir_all(&folder).unwrap();
+        let torn = folder.join("work.json");
+        std::fs::write(&torn, said).unwrap();
+        let why = format!("The screens that run here could not be checked: {} {what}", torn.display());
+
+        let refused = install(&[]);
+        assert_eq!(refused.status.code(), Some(1), "{}", out(&refused));
+        assert!(error(&refused).starts_with(&format!("Olo was left as it is. {why}")), "{}", out(&refused));
+        assert_eq!(out(&refused).lines().count(), 1, "nothing else was tried: {}", out(&refused));
+        assert_eq!(error(&install(&["--under-screens"])), ahead);
+
+        let kept = host.helper(&["remove"]);
+        assert_eq!(kept.status.code(), Some(1));
+        assert!(err(&kept).contains(&format!("Olo was left here. {why}")), "{}", err(&kept));
+        assert!(host.prefix().join("bin/olo-screen").is_file());
+
+        let status: serde_json::Value = serde_json::from_str(&out(&host.helper(&["status"]))).unwrap();
+        assert!(status["running_error"].as_str().is_some_and(|said| said.contains(&torn.display().to_string())), "{status}");
+        assert_eq!(status["running"], serde_json::json!([]), "{status}");
+
+        // Without it, the screens are checked again and the one that runs holds.
+        std::fs::remove_file(&torn).unwrap();
+        let held: serde_json::Value = serde_json::from_str(out(&install(&[])).lines().next().unwrap()).unwrap();
+        assert_eq!(held["held"], serde_json::json!(["shot@run7"]), "{held}");
+        let status: serde_json::Value = serde_json::from_str(&out(&host.helper(&["status"]))).unwrap();
+        assert!(status.get("running_error").is_none() && status["running"] == serde_json::json!(["shot@run7"]), "{status}");
+    }
+
+    // A daemon's runs are also in its own runtime folder, or where its
+    // build before made them: a screen there holds as one in its state
+    // folder does.
+    let _near = host.screen(&host.dir.join("olo-armada/r/run8/olo-screens"), "near");
+    let _kept = host.screen(&host.dir.join("handed/r/run9/olo-screens"), "kept");
+    let said = host.command(Path::new(HELPER)).env("OLO_ARMADA_AGENTS_ROOT", host.dir.join("handed")).args(["screen", "status"]).output().unwrap();
+    let status: serde_json::Value = serde_json::from_str(&out(&said)).unwrap();
+    assert_eq!(status["running"], serde_json::json!(["kept@run9", "near@run8", "shot@run7"]), "{status}");
+
+    // The only screen that runs is named as a screen's settings file is
+    // (`NAME-settings.json`), and its record lost its name or its process.
+    // It read as settings: no screen ran, Olo was changed and removed.
+    let host = Host::new("settings");
+    host.with_olo("[]");
+    let _named = host.screen(&host.screens(), "qa-settings");
+    let lost = host.screens().join("qa-settings.json");
+    let whole: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&std::fs::read(&lost).unwrap()).unwrap();
+    for field in ["name", "pid"] {
+        let mut said = whole.clone();
+        said.remove(field).unwrap();
+        std::fs::write(&lost, serde_json::Value::from(said).to_string()).unwrap();
+        let why = format!("The screens that run here could not be checked: {} is no screen's record: missing field `{field}`", lost.display());
+        let refused = host.helper(&["install", "--from", "/nowhere/olo-9-x86_64.tar.zst", "--no-chrome", "--no-emoji-font"]);
+        assert_eq!(refused.status.code(), Some(1), "without {field}: {}", out(&refused));
+        assert!(error(&refused).starts_with(&format!("Olo was left as it is. {why}")), "without {field}: {}", out(&refused));
+        let status: serde_json::Value = serde_json::from_str(&out(&host.helper(&["status"]))).unwrap();
+        assert!(status["running_error"].as_str().is_some_and(|said| said.contains("qa-settings.json")), "without {field}: {status}");
+        let kept = host.helper(&["remove"]);
+        assert_eq!(kept.status.code(), Some(1), "without {field}");
+        assert!(err(&kept).contains(&format!("Olo was left here. {why}")), "without {field}: {}", err(&kept));
+        assert!(host.prefix().join("bin/olo-screen").is_file(), "without {field}");
+    }
 }
 
 /// A fork's releases exist only in the fork, and Armada installs Agent
@@ -377,6 +637,39 @@ fn an_unreadable_publisher_does_not_send_the_request_to_another_repository() {
     // A legacy install with no recorded publisher still uses the official release.
     std::fs::write(path, r#"{"version":"2026.12.07-aaaaaaaa"}"#).unwrap();
     assert_eq!(install_from(&host, &github, &["--tag", "v2026.12.14"])["installed"], "2026.12.14-cccccccc");
+}
+
+/// A screen that starts while Olo is fetched is seen before Olo is put: the
+/// screens were looked for once, before the fetch, and whatever started in
+/// the minutes after had its programs replaced under it. Here the screen's
+/// record appears as the archive is asked for, which is after the helper's
+/// first look. Olo is left as it is, and the install says it is held, as
+/// for a screen that ran from the start.
+/// (The archive is named with `--from`: an install by tag is refused on a
+/// machine that is not x86_64, and this is the same road past both looks.)
+#[test]
+fn olo_is_not_changed_under_a_screen_started_while_it_was_fetched() {
+    let host = Host::new("started-meanwhile");
+    host.with_olo("[]");
+    let was = std::fs::read(host.prefix().join("bin/olo-screen")).unwrap();
+    let work = Session::of("work");
+    std::fs::create_dir_all(host.screens()).unwrap();
+    let (record, said) = (host.screens().join("work.json"), Session::record_of("work", work.0.id()));
+    let appears = record.clone();
+    let github = FakeGitHub::serving_after(&host.dir.join("dl"), &[("benmyles/olo", "v2026.12.14", "2026.12.14-cccccccc")], move || std::fs::write(&appears, &said).unwrap());
+    let archive = format!("{}/dl/olo-2026.12.14-cccccccc-{}.tar.zst", github.at, olo_release::arch());
+    let held = install_output(&host, &github, &["--from", &archive]);
+    assert!(record.is_file(), "the archive was asked for: {} {}", out(&held), err(&held));
+    let lines: Vec<serde_json::Value> = out(&held).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let first = lines.iter().find(|line| line.get("doing").is_none()).unwrap();
+    assert_eq!((&first["held"], first["installed"].as_str()), (&serde_json::json!(["work"]), Some("9-test")), "{} {}", out(&held), err(&held));
+    let lacking = lines.last().unwrap()["software_drawing"] == false;
+    assert_eq!(held.status.code(), Some(if lacking { 3 } else { 4 }));
+    assert_eq!(std::fs::read_to_string(host.prefix().join("share/olo/version")).unwrap(), "9-test\n");
+    assert_eq!(std::fs::read(host.prefix().join("bin/olo-screen")).unwrap(), was);
+    // With the screen stopped, the same install goes through.
+    drop(work);
+    assert_eq!(install_from(&host, &github, &["--from", &archive])["installed"], "2026.12.14-cccccccc");
 }
 
 /// How long one `olo screen install` of these tests may take before the
@@ -522,6 +815,13 @@ struct FakeGitHub {
 impl FakeGitHub {
     /// Serving `releases`, their archives made in `dl`.
     fn serving(dl: &Path, releases: &[(&str, &str, &str)]) -> FakeGitHub {
+        FakeGitHub::serving_after(dl, releases, || {})
+    }
+
+    /// [`FakeGitHub::serving`], calling `before_archive` each time an
+    /// archive is asked for, before any of it is given: what happens on a
+    /// host while an install is fetching.
+    fn serving_after(dl: &Path, releases: &[(&str, &str, &str)], before_archive: impl Fn() + Send + 'static) -> FakeGitHub {
         use std::io::Write as _;
         use std::os::fd::AsRawFd as _;
         std::fs::create_dir_all(dl).unwrap();
@@ -544,7 +844,11 @@ impl FakeGitHub {
         let root = at.clone();
         let answer = move |path: &str| -> Option<Vec<u8>> {
             if let Some(name) = path.strip_prefix("/dl/") {
-                return files.get(name).cloned();
+                let file = files.get(name).cloned();
+                if file.is_some() && name.ends_with(".tar.zst") {
+                    before_archive();
+                }
+                return file;
             }
             let (repo, tag) = path.strip_prefix("/repos/")?.split_once("/releases/tags/")?;
             let (_, _, version) = releases.iter().find(|(r, t, _)| r.eq_ignore_ascii_case(repo) && t == tag)?;
@@ -776,12 +1080,14 @@ mod live_and_follow {
             let mut child = Command::new(exe)
                 .arg0("olo-session")
                 .args(["--ignored", "--exact", "live_and_follow::fake_session_relay", "--nocapture"])
+                .env_clear()
                 .env("OLO_SCREEN", name)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
                 .unwrap();
+            super::past_exec(&mut child, name);
             let stdin = child.stdin.take();
             let stdout = BufReader::new(child.stdout.take().unwrap());
             Self { child, stdin, stdout }
@@ -1116,7 +1422,9 @@ mod live_and_follow {
 
     fn spawn_session_stub(name: &str) -> Child {
         use std::os::unix::process::CommandExt as _;
-        Command::new("/bin/sleep").arg0("olo-session").arg("60").env("OLO_SCREEN", name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+        let mut stub = Command::new("/bin/sleep").arg0("olo-session").arg("60").env_clear().env("OLO_SCREEN", name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        super::past_exec(&mut stub, name);
+        stub
     }
 
     fn write_screen_json(rt_dir: &Path, name: &str, pid: i32, socket: &Path, w: u32, h: u32) {
@@ -2673,7 +2981,9 @@ mod live_and_follow {
 
         // Finding 26 (part A): `tabula-screens` created AFTER startup is still watched.
         use std::os::unix::process::CommandExt as _;
-        let mut tabula_stub = Command::new("/bin/sleep").arg0("olo-session").arg("60").env("OLO_SCREEN", "oldrt").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let mut tabula_stub =
+            Command::new("/bin/sleep").arg0("olo-session").arg("60").env_clear().env("OLO_SCREEN", "oldrt").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        super::past_exec(&mut tabula_stub, "oldrt");
         let tabula_dir = rt.join("tabula-screens");
         std::fs::create_dir_all(&tabula_dir).unwrap();
         let tab_json = serde_json::json!({
@@ -4238,7 +4548,8 @@ mod live_and_follow {
         let exe = std::env::current_exe().unwrap();
         let script = format!("'{}' --ignored --exact live_and_follow::fake_session_relay --nocapture <&0 & echo $!; wait", exe.display());
         let mut parent =
-            Command::new("/bin/sh").arg0("olo-session").args(["-c", &script]).env("OLO_SCREEN", "idle").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+            Command::new("/bin/sh").arg0("olo-session").args(["-c", &script]).env_clear().env("OLO_SCREEN", "idle").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        super::past_exec(&mut parent, "idle");
         let mut p_in = parent.stdin.take().unwrap();
         let mut p_out = BufReader::new(parent.stdout.take().unwrap());
         let mut relay_pid_line = String::new();
@@ -4345,6 +4656,119 @@ mod live_and_follow {
         drop(str_out); // Close stdout while stdin stays OPEN!
         assert!(wait_child_timeout(&mut c_str, Duration::from_secs(2)).success(), "Finding 35: idle stream hung after stdout closed with stdin open");
         assert!(!ctl_path2.exists(), "Finding 35: stream must release .control when stdout closes");
+    }
+
+    #[test]
+    fn history_fix1_wire_projects_overlaps_and_checks_the_selected_record() {
+        struct Fixture(Child);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let state = root.join("state");
+        let sdir = state.join("olo/screens/qa");
+        std::fs::create_dir_all(&sdir).unwrap();
+        let picture = |pixel| Frame { width: 1, height: 1, rgba: vec![pixel; 4] };
+        let segment = |dir: &Path, at: u64| dir.join(format!("frames-{at:016}.olof"));
+        OlofWriter::write_frames(&sdir, vec![(picture(1), 100, true), (picture(2), 200, false)]).unwrap();
+        let later = root.join("later");
+        OlofWriter::write_frames(&later, vec![(picture(5), 300, true)]).unwrap();
+        std::fs::copy(segment(&later, 300), segment(&sdir, 300)).unwrap();
+        let restart = root.join("restart");
+        OlofWriter::write_frames(&restart, vec![(picture(3), 150, true), (picture(4), 400, false)]).unwrap();
+        let oversized_header = |at: u64, key: bool| {
+            // The header is within local frame limits, but not wire limits.
+            // No tile payload is needed to exercise the early dimension check.
+            let mut bytes = 21u32.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&at.to_le_bytes());
+            bytes.extend_from_slice(&20_000u32.to_le_bytes());
+            bytes.extend_from_slice(&12_000u32.to_le_bytes());
+            bytes.push(u8::from(key));
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes
+        };
+        let chain = root.join("chain");
+        OlofWriter::write_frames(&chain, vec![(picture(6), 500, true), (picture(7), 520, false)]).unwrap();
+        let mut raw = std::fs::read(segment(&chain, 500)).unwrap();
+        let end_of_key = 12 + u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
+        raw.splice(end_of_key..end_of_key, oversized_header(510, false));
+        std::fs::write(segment(&sdir, 500), raw).unwrap();
+        let mut helper = Fixture(
+            Command::new(HELPER)
+                .args(["screen", "history-stream", "qa"])
+                .env("HOME", root.join("home"))
+                .env("XDG_STATE_HOME", &state)
+                .env("XDG_RUNTIME_DIR", root.join("runtime"))
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("OLO_HOST_DESKTOP", root.join("desktop"))
+                .env_remove("OLO_SCREENS_STATE")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let mut stdin = helper.0.stdin.take().unwrap();
+        let messages = history_msg_channel(helper.0.stdout.take().unwrap());
+        let receive = || messages.recv_timeout(Duration::from_secs(4)).unwrap().expect("history stream closed");
+        assert!(matches!(receive(), HistoryMsg::Actions { reset: true, .. }));
+        let HistoryMsg::Index { reset: true, frames, .. } = receive() else { panic!("missing initial index") };
+        assert_eq!(frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [100, 200, 300, 500, 510, 520]);
+        assert!(matches!(receive(), HistoryMsg::SnapshotDone { .. }));
+
+        // A legacy restart appended to the earlier segment plus an oversized
+        // backward-dated frame in each segment. This changes published marks.
+        let mut first = std::fs::OpenOptions::new().append(true).open(segment(&sdir, 100)).unwrap();
+        first.write_all(&std::fs::read(segment(&restart, 150)).unwrap()).unwrap();
+        first.write_all(&oversized_header(160, true)).unwrap();
+        let mut last = std::fs::OpenOptions::new().append(true).open(segment(&sdir, 300)).unwrap();
+        last.write_all(&oversized_header(250, true)).unwrap();
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut marks = frames;
+        let mut reset = false;
+        let mut snapshot_done = false;
+        loop {
+            match receive() {
+                HistoryMsg::Index { reset: true, frames, .. } => {
+                    marks = frames;
+                    reset = true;
+                    snapshot_done = false;
+                }
+                HistoryMsg::Index { reset: false, frames, .. } => marks.extend(frames),
+                HistoryMsg::SnapshotDone { .. } => snapshot_done = true,
+                _ => {}
+            }
+            if reset && snapshot_done && marks.len() == 10 {
+                break;
+            }
+            assert!(Instant::now() < until, "no reset index for the overlap");
+        }
+        assert_eq!(marks.iter().map(|frame| frame.at).collect::<Vec<_>>(), [100, 200, 201, 400, 401, 402, 403, 500, 510, 520]);
+
+        let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
+        for (req, (at, expected)) in [(520, None), (200, Some(2)), (201, Some(3)), (400, Some(4)), (401, None), (402, Some(5)), (403, None)].into_iter().enumerate() {
+            let req = req as u64 + 1;
+            write_history_request(&mut stdin, &HistoryRequest::FrameAt { req, at }).unwrap();
+            stdin.flush().unwrap();
+            match (expected, receive()) {
+                (Some(pixel), HistoryMsg::Frame { req: returned, frame_at, delta }) => {
+                    assert_eq!((returned, frame_at), (req, at));
+                    decode_and_apply(&delta, &mut canvas);
+                    assert_eq!(canvas, picture(pixel));
+                }
+                (None, HistoryMsg::FrameError { req: returned, message }) => {
+                    assert_eq!(returned, req);
+                    assert_eq!(message, "recorded frame 20000×12000 exceeds wire size limits");
+                }
+                (expected, actual) => panic!("frame request {at}: wanted {expected:?}, got {actual:?}"),
+            }
+        }
+        drop(stdin);
+        assert!(wait_child_timeout(&mut helper.0, Duration::from_secs(3)).success());
     }
 
     /// Findings 33 & 34: oversized `.olof` recording header (>16384 side) emits
@@ -5797,6 +6221,7 @@ mod live_and_follow {
         let mut live = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "sym_s")
             .env("OLO_APP_SERVER_SETTINGS", rt_link.join("olo-screens/sym_s-settings.json"))
             .stdin(Stdio::null())
@@ -5804,6 +6229,7 @@ mod live_and_follow {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        super::past_exec(&mut live, "sym_s");
         let sdir = state.join("olo/screens/sym_s");
         std::fs::create_dir_all(&sdir).unwrap();
         std::fs::write(sdir.join("screen.json"), r#"{"width":800,"height":600,"scale":1.0,"sound":false}"#).unwrap();
@@ -5845,6 +6271,7 @@ mod live_and_follow {
         let mut other_live = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "sym_s")
             .env("OLO_APP_SERVER_SETTINGS", rt_other.join("olo-screens/sym_s-settings.json"))
             .stdin(Stdio::null())
@@ -5852,6 +6279,7 @@ mod live_and_follow {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        super::past_exec(&mut other_live, "sym_s");
         std::fs::write(
             rt_real.join("olo-screens/sym_s.json"),
             serde_json::to_vec(&serde_json::json!({
@@ -6116,17 +6544,24 @@ mod live_and_follow {
         // Spawn a parent `olo-session` (`sh` with arg0 `olo-session`) that spawns a long-lived child
         // (`sleep 60`), prints the child PID, and waits. Then SIGSTOP the parent!
         let child_pid_file = dir.join("child.pid");
-        let script = format!("sleep 60 & echo $! > '{}'; wait", child_pid_file.display());
+        // (It starts the child only once it is told to, on its input: a
+        // stand-in that never shows itself is ended before it has one, and
+        // an input that closes starts none.)
+        let script = format!("read go && {{ /bin/sleep 60 & echo $! > '{}'; wait; }}", child_pid_file.display());
         let mut parent = Command::new("/bin/sh")
             .arg0("olo-session")
             .args(["-c", &script])
+            .env_clear()
             .env("OLO_SCREEN", "susp")
             .env("OLO_APP_SERVER_SETTINGS", rt.join("olo-screens/susp-settings.json"))
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        super::past_exec(&mut parent, "susp");
+        let mut told = parent.stdin.take().unwrap();
+        writeln!(told, "go").unwrap();
         let until = Instant::now() + Duration::from_secs(3);
         let child_pid: i32 = loop {
             if let Ok(s) = std::fs::read_to_string(&child_pid_file)

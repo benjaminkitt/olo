@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+olo-screen-codec.workspace = true
 olo-xdg.workspace = true
 serde.workspace = true
 serde_json.workspace = true

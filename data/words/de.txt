@@ -68,6 +68,10 @@ other: ({n} weitere wurden ebenfalls abgelehnt.)
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+one: +{n}
+other: +{n}
+
 +{n} more
 one: +{n} weiterer
 other: +{n} weitere
@@ -2360,6 +2364,9 @@ Felder von {} automatisch genehmigen
 
 Auto Approve: Yes in {} s
 Automatisch genehmigen: Ja in {} s
+
+Auto Approve: {}
+Automatisch genehmigen: {}
 
 Auto approved
 Automatisch genehmigt
@@ -6165,6 +6172,14 @@ Alle Schritte liefen durch, es fehlt jedoch noch: {}.
 Every step ran.
 Alle Schritte liefen durch.
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Jedes Terminal auf diesem Computer behält nur seine neueste {n} Zeile. Ältere Zeilen werden für alle entfernt, die es nutzen.
+other: Jedes Terminal auf diesem Computer behält nur seine neuesten {n} Zeilen. Ältere Zeilen werden für alle entfernt, die es nutzen.
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Jedes Terminal auf diesem Host behält nur seine neueste {n} Zeile. Ältere Zeilen werden für alle entfernt, die es nutzen.
+other: Jedes Terminal auf diesem Host behält nur seine neuesten {n} Zeilen. Ältere Zeilen werden für alle entfernt, die es nutzen.
+
 Every week
 Wöchentlich
 
@@ -7705,6 +7720,19 @@ IMAP über TLS läuft auf Port 993.
 INI
 INI
 
+Its menu needs you: slow response
+Das Menü braucht Sie: langsame Antwort
+
+Keep less scrollback on this computer?
+Weniger Verlauf auf diesem Computer behalten?
+
+Keep less scrollback on {}?
+Weniger Verlauf auf {} behalten?
+
+Keep {n} Lines
+one: {n} Zeile behalten
+other: {n} Zeilen behalten
+
 Leftovers
 Überreste
 
@@ -8573,11 +8601,28 @@ Die ausgewählten Objekte im Tresor wurden entfernt.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Wenn Sie dieses Konto entfernen, werden die Passwörter und Schlüssel im Tresor auf diesem Host dauerhaft gelöscht.
 
+Reply withheld
+Antwort zurückgehalten
+
+Reply withheld by the provider
+Antwort vom Anbieter zurückgehalten
+
 Rotate automatically in tablet mode
 Im Tablet-Modus automatisch drehen
 
 Saving which Chrome to start…
 Chrome-Auswahl wird gespeichert…
+
+Scrollback on This Host
+Verlauf auf diesem Host
+
+Scrollback on this computer is now {n} lines.
+one: Der Verlauf auf diesem Computer umfasst jetzt {n} Zeile.
+other: Der Verlauf auf diesem Computer umfasst jetzt {n} Zeilen.
+
+Scrollback on {} is now {n} lines.
+one: Der Verlauf auf {} umfasst jetzt {n} Zeile.
+other: Der Verlauf auf {} umfasst jetzt {n} Zeilen.
 
 Setting up the Vault service…
 Tresordienst wird eingerichtet …
@@ -8602,6 +8647,9 @@ Der Tresordienst bleibt mit allen Passwörtern und Schlüsseln auf diesem Host e
 
 The camera stopped as the video started.
 Die Kamera hat aufgehört, als das Video begann.
+
+The host answered something else.
+Der Host hat etwas anderes geantwortet.
 
 The photo couldn’t be saved: {}
 Das Foto konnte nicht gesichert werden: {}
@@ -8726,6 +8774,10 @@ es gab kein Mikrofon
 
 Update the Service
 Dienst aktualisieren
+
+{n} Lines
+one: {n} Zeile
+other: {n} Zeilen
 
 {n} interrupted downloads
 one: {n} abgebrochener Download
@@ -25077,6 +25129,10 @@ vor {} s
 {} sessions with {} are back on {}.
 {} Sitzungen ({}) sind wieder auf {}.
 
+{} set scrollback on this host to {n} lines.
+one: {} hat den Verlauf auf diesem Host auf {n} Zeile gesetzt.
+other: {} hat den Verlauf auf diesem Host auf {n} Zeilen gesetzt.
+
 {} shared with this screen
 {} mit diesem Bildschirm geteilt
 
@@ -27924,9 +27980,6 @@ Agentendetails
 
 Agent Details…
 Agentendetails …
-
-Content filtered
-Inhalt gefiltert
 
 Context
 Kontext
@@ -32454,6 +32507,9 @@ Inhaltsfilter
 
 Cut off
 Getrennt
+
+Cut off: start it again
+Abgeschnitten: neu starten
 
 {} cut off at logout
 {} weg bei Logout

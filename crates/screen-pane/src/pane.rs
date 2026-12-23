@@ -312,6 +312,11 @@ pub fn capture_stop_expectations_strict(
     };
     Ok((started, expected_last_used))
 }
+
+fn capture_clear_last_used(checked: Option<u64>) -> Option<u64> {
+    Some(checked.unwrap_or(0))
+}
+
 /// The field a screen's name is changed in.
 const RENAME_W: f32 = 320.0;
 /// The modifiers the screen is kept in step with: Ctrl, Shift, Alt.
@@ -492,14 +497,25 @@ pub enum ScreenPaneEvent {
     Renamed(ScreenId, Option<String>),
     /// Persisting a rename failed; host should refresh its list.
     RenameFailed(ScreenId),
-    /// New action activity was observed in the screen's history (`last_used_ms`).
-    Used(ScreenId, u64),
+    /// The latest real action end, or no real action in the loaded history.
+    Used(ScreenId, Option<u64>),
     /// Take Control was entered (`true`) or released (`false`).
     Controlling(ScreenId, bool),
     /// Active tab changed.
     TabChanged(Tab),
     /// User asked to open/focus a remote host in Rex (`Show in Rex`).
     OpenHost(String),
+}
+
+fn replay_last_used(actions: &[history::Action]) -> Option<u64> {
+    actions.iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms))
+}
+
+fn replay_activity_event(id: &ScreenId, loaded: bool, actions: &[history::Action]) -> Option<ScreenPaneEvent> {
+    if !loaded {
+        return None;
+    }
+    Some(ScreenPaneEvent::Used(id.clone(), replay_last_used(actions)))
 }
 
 /// Draw a snapped filled semantic status dot (used identically in the pane
@@ -1430,6 +1446,12 @@ pub enum PaneMsg {
         binding: u64,
         result: Result<(), String>,
     },
+    ClearChecked {
+        id: ScreenId,
+        source: Arc<dyn ScreenSource>,
+        binding: u64,
+        result: Result<Option<u64>, String>,
+    },
     Cleared(ScreenId, Arc<dyn ScreenSource>, Result<(), String>),
     Renamed(ScreenId, Arc<dyn ScreenSource>, u64, Option<String>, Result<(), String>),
     /// The person's display-workspaces (display, index, name), where a
@@ -1563,6 +1585,7 @@ pub struct ScreenPane {
     /// Monotonic counter incremented on every `set_source` replacement so open
     /// Stop / Clear confirmation dialogs expire if the source/connection is replaced (Astra #1).
     source_binding_gen: u64,
+    clear_check_binding: Option<u64>,
     workspace_request: Option<u64>,
     /// When true, the host renders the `Screen ▾` menu button in its own narrow
     /// breadcrumb strip (`tile-v-third`), so the pane header omits its action
@@ -1631,6 +1654,7 @@ impl ScreenPane {
             raw_command_check: None,
             live_scale_cb: None,
             source_binding_gen: 0,
+            clear_check_binding: None,
             workspace_request: None,
             hide_header_actions: false,
             live_only_when_cramped: false,
@@ -2026,7 +2050,7 @@ impl ScreenPane {
     /// host sidebar's "last used" column live.
     pub fn latest_used(&self, cx: &WindowCx) -> Option<(ScreenId, u64)> {
         let r = self.replay.as_ref()?.read(cx);
-        let at = r.actions().iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms))?;
+        let at = replay_last_used(r.actions())?;
         Some((r.id().clone(), at))
     }
 
@@ -2467,15 +2491,26 @@ impl ScreenPane {
     fn ask_clear(&mut self, cx: &mut Cx<Self>) {
         let Some(info) = self.state.info().filter(|i| !i.is_running()).cloned() else { return };
         let Some(source) = self.state.source().cloned() else { return };
-        // Capture `expected_started = Some(0)` (stopped) and `expected_last_used`
-        // BY VALUE at dialog-open time (`Some(0)` = observed empty; Finding 3).
-        let replay_lu = self.replay.as_ref().and_then(|r| r.read(cx).actions().iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms)));
-        let observed_lu = match (replay_lu, info.last_used_ms) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (a, b) => a.or(b),
-        };
+        if info.id.is_local() {
+            let binding = self.source_binding_gen;
+            if self.clear_check_binding == Some(binding) {
+                return;
+            }
+            self.clear_check_binding = Some(binding);
+            let id = info.id.clone();
+            let messenger = self.me.clone();
+            std::thread::spawn(move || {
+                let result = history::last_used_fast_checked_in(&history::root_dir(), &id.name);
+                messenger.send(PaneMsg::ClearChecked { id, source, binding, result });
+            });
+        } else {
+            let checked = capture_clear_last_used(info.last_used_ms);
+            self.confirm_clear(info, source, checked, cx);
+        }
+    }
+
+    fn confirm_clear(&mut self, info: ScreenInfo, source: Arc<dyn ScreenSource>, expected_last_used: Option<u64>, cx: &mut Cx<Self>) {
         let expected_started = Some(0u64);
-        let expected_last_used = Some(observed_lu.unwrap_or(0));
         let where_str = screen_location(&info).map_or_else(String::new, |location| format!(" {location}"));
         let message = tr!("Clear the history of “{}”{}? This permanently deletes its actions and pictures.", info.display_name(), where_str);
         let me = cx.view_ref();
@@ -2829,9 +2864,14 @@ impl ScreenPane {
         }
         let replay = cx.new_view(|cx| Replay::new(source, cx));
         // (The header and sidebar say the newest action.)
-        cx.subscribe(&replay, |p: &mut ScreenPane, _: &ReplayUpdated, cx| {
-            if let Some((id, at)) = p.latest_used(cx) {
-                cx.emit(ScreenPaneEvent::Used(id, at));
+        cx.subscribe(&replay, |p: &mut ScreenPane, update: &ReplayUpdated, cx| {
+            if matches!(update, ReplayUpdated::HistoryApplied)
+                && let Some(replay) = &p.replay
+            {
+                let replay = replay.read(cx);
+                if let Some(event) = replay_activity_event(replay.id(), replay.loaded(), replay.actions()) {
+                    cx.emit(event);
+                }
             }
             cx.invalidate();
         });
@@ -3938,6 +3978,20 @@ impl ScreenPane {
                     cx.emit(ScreenPaneEvent::RenameFailed(id));
                 }
             },
+            PaneMsg::ClearChecked { id, source, binding, result } => {
+                if self.clear_check_binding != Some(binding) {
+                    return;
+                }
+                self.clear_check_binding = None;
+                if self.source_binding_gen != binding || !self.state.matches_captured_session(&id, &source, None) {
+                    return;
+                }
+                let Some(info) = self.state.info().filter(|i| !i.is_running()).cloned() else { return };
+                match result {
+                    Ok(checked) => self.confirm_clear(info, source, capture_clear_last_used(checked), cx),
+                    Err(error) => self.alert(&error, cx),
+                }
+            }
             PaneMsg::Cleared(id, source, r) => {
                 if let Err(e) = r {
                     let reason = e.trim_start_matches("olo-screen: ").trim_start_matches("olo screen: ");
@@ -4367,10 +4421,93 @@ mod tests {
     use std::time::Duration;
 
     use olo_kit::Point;
-    use olo_screen_codec::Frame;
+    use olo_screen_codec::{Frame, FrameIndex, FrameMark};
 
     use super::*;
     use crate::source::{HistoryEvent, HistoryHandle, NoopHandle, PaneCapabilities};
+
+    #[test]
+    fn action_log_replay_activity_reports_a_loaded_empty_history() {
+        let id = ScreenId::local("qa");
+        let click = history::Action { at: 148, ms: 3, kind: "click".into(), ..Default::default() };
+        let placeholder = history::Action { kind: "oversized".into(), ..Default::default() };
+        assert!(replay_activity_event(&id, false, &[]).is_none());
+        let real = [click, placeholder.clone()];
+        assert_eq!(replay_last_used(&real), Some(151));
+        assert!(matches!(replay_activity_event(&id, true, &real), Some(ScreenPaneEvent::Used(shown, Some(151))) if shown == id));
+        assert!(matches!(replay_activity_event(&id, true, &[]), Some(ScreenPaneEvent::Used(shown, None)) if shown == id));
+        assert!(matches!(replay_activity_event(&id, true, &[placeholder]), Some(ScreenPaneEvent::Used(shown, None)) if shown == id));
+    }
+
+    #[test]
+    fn action_log_array_cannot_supply_a_clear_confirmation() {
+        use std::io::Write as _;
+        let folder = crate::test_dir::new("replay-clear-token-");
+        let runtime = folder.path().join("rt");
+        let root = folder.path().join("state");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        std::fs::write(&path, b"{\"at\":148,\"kind\":\"click\"}\n").unwrap();
+        let listed = history::last_used_fast_checked_in(&root, "qa").unwrap();
+        let mut reader = history::Reader::default();
+        let (actions, _) = reader.more_checked_in(&root, "qa").unwrap();
+        assert_eq!(actions.last().unwrap().at, 148);
+        assert_eq!(capture_clear_last_used(listed), Some(148));
+        writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), r#"[150,0,"click"]"#).unwrap();
+        let replay = reader.more_checked_in(&root, "qa");
+        let refused_row = replay.is_err();
+        let confirmed = capture_clear_last_used(listed);
+        history::record_in(&root, "qa", &history::Action { at: 147, ms: 1, kind: "click".into(), ..Default::default() });
+        let receipt = olo_screen_codec::history_files::queue_action(root.clone(), "qa".into(), r#"{"at":149,"ms":0,"kind":"passkey"}"#.into()).unwrap();
+        receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+        assert_eq!(history::last_used_fast_in(&root, "qa"), Some(150));
+        let before = std::fs::read(&path).unwrap();
+        let refused_clear = screens::clear_history_if_stopped_expected_in(&runtime, &root, "qa", Some(0), confirmed).is_err_and(|err| err.contains("newer activity"));
+        assert_eq!((refused_row, confirmed, refused_clear, std::fs::read(&path).ok() == Some(before)), (true, Some(148), true, true));
+    }
+
+    #[test]
+    fn action_log_replay_cannot_raise_clear_above_an_unterminated_tail() {
+        let folder = crate::test_dir::new("replay-older-tail-");
+        let runtime = folder.path().join("rt");
+        let root = folder.path().join("state");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        std::fs::write(&path, b"{\"at\":150,\"ms\":0,\"kind\":\"click\"}\n{\"at\":148,\"ms\":0,\"kind\":\"click\"}").unwrap();
+        let listed = history::last_used_fast_checked_in(&root, "qa").unwrap();
+        assert_eq!(listed, Some(148));
+        let (actions, _) = history::Reader::default().more_checked_in(&root, "qa").unwrap();
+        assert_eq!(actions.last().unwrap().at, 150);
+        let confirmed = capture_clear_last_used(listed);
+        history::record_in(&root, "qa", &history::Action { at: 147, ms: 1, kind: "click".into(), ..Default::default() });
+        let direct = history::last_used_fast_in(&root, "qa");
+        let receipt = olo_screen_codec::history_files::queue_action(root.clone(), "qa".into(), r#"{"at":149,"kind":"passkey"}"#.into()).unwrap();
+        receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+        let queued = history::last_used_fast_in(&root, "qa");
+        let before = std::fs::read(&path).unwrap();
+        let refused = screens::clear_history_if_stopped_expected_in(&runtime, &root, "qa", Some(0), confirmed).is_err_and(|err| err.contains("newer activity"));
+        let unknown = capture_clear_last_used(None);
+        assert_eq!((confirmed, direct, queued, refused, std::fs::read(&path).ok() == Some(before), unknown), (Some(148), Some(149), Some(150), true, true, Some(0)));
+    }
+
+    #[test]
+    fn action_log_clear_accepts_an_unchanged_unterminated_newer_tail() {
+        let folder = crate::test_dir::new("replay-newer-tail-");
+        let runtime = folder.path().join("rt");
+        let root = folder.path().join("state");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        std::fs::write(&path, b"{\"at\":148,\"kind\":\"click\"}\n{\"at\":150,\"kind\":\"click\"}").unwrap();
+        let checked = history::last_used_fast_checked_in(&root, "qa").unwrap();
+        let (actions, _) = history::Reader::default().more_checked_in(&root, "qa").unwrap();
+        assert_eq!(actions.last().unwrap().at, 148);
+        let confirmed = capture_clear_last_used(checked);
+        let cleared = screens::clear_history_if_stopped_expected_in(&runtime, &root, "qa", Some(0), confirmed).is_ok();
+        assert_eq!((checked, confirmed, cleared, !path.exists()), (Some(150), Some(150), true, true));
+    }
 
     #[derive(Default)]
     struct MockLog {
@@ -4389,6 +4526,7 @@ mod tests {
     }
 
     type TestQuery<T> = mpsc::Sender<mpsc::Sender<Result<T, String>>>;
+    type HistoryCallback = Box<dyn Fn(HistoryEvent) + Send + Sync>;
 
     struct MockSource {
         id: ScreenId,
@@ -4397,6 +4535,7 @@ mod tests {
         allow_clipboard: bool,
         workspace_queries: Option<TestQuery<Vec<(String, u32, String)>>>,
         give_queries: Option<TestQuery<moving::Outcome>>,
+        history_callbacks: Option<mpsc::Sender<HistoryCallback>>,
     }
 
     impl MockSource {
@@ -4417,7 +4556,7 @@ mod tests {
                 owner: None,
                 capabilities: PaneCapabilities::local(name),
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true, workspace_queries: None, give_queries: None })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true, workspace_queries: None, give_queries: None, history_callbacks: None })
         }
 
         fn remote_running(host_id: &str, host_label: &str, name: &str, can_control: bool, reason: Option<&str>) -> Arc<MockSource> {
@@ -4440,7 +4579,7 @@ mod tests {
                 owner: None,
                 capabilities: caps,
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None, history_callbacks: None })
         }
     }
 
@@ -4470,7 +4609,10 @@ mod tests {
                 None
             }
         }
-        fn follow_history(&self, _: Box<dyn Fn(HistoryEvent) + Send + Sync>) -> Box<dyn HistoryHandle> {
+        fn follow_history(&self, on_event: HistoryCallback) -> Box<dyn HistoryHandle> {
+            if let Some(callbacks) = &self.history_callbacks {
+                callbacks.send(on_event).unwrap_or_else(|_| panic!("history fixture was dropped"));
+            }
             Box::new(NoopHandle)
         }
         fn frame_at(&self, _: u64) -> Result<Option<(u64, Frame)>, String> {
@@ -4517,6 +4659,100 @@ mod tests {
             done.send(()).unwrap();
         });
         called.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn action_log_cached_replay_interactions_do_not_report_activity() {
+        struct ActivityHost {
+            pane: Child<ScreenPane>,
+            used: Vec<Option<u64>>,
+        }
+        impl View for ActivityHost {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full().child(&self.pane).into_any_element()
+            }
+        }
+
+        let _lint = olo_kit::lint::Lint::new();
+        let (callbacks, history) = mpsc::channel();
+        let source = |disconnected: bool| {
+            let mut source = MockSource::remote_running("h1", "dev-box", "C", false, None);
+            {
+                let mut info = source.info.lock().unwrap();
+                info.state = ScreenState::Stopped;
+                info.started_ms = None;
+                info.capabilities.can_export_discontiguous = false;
+                info.capabilities.host_disconnected = disconnected;
+            }
+            Arc::get_mut(&mut source).unwrap().history_callbacks = Some(callbacks.clone());
+            source
+        };
+        let first = source(false);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Replay activity test", 1000.0, 800.0), move |cx| {
+            let pane = cx.new_view(|cx| ScreenPane::new(Tab::History, cx));
+            cx.subscribe(&pane, |host: &mut ActivityHost, event: &ScreenPaneEvent, _| {
+                if let ScreenPaneEvent::Used(_, at) = event {
+                    host.used.push(*at);
+                }
+            });
+            pane.update(cx, |pane, cx| pane.set_source(Some(first), cx));
+            ActivityHost { pane, used: Vec::new() }
+        });
+        let wait = Duration::from_secs(5);
+        let first_history = history.recv_timeout(wait).unwrap();
+        let click = |at, text: &str| history::Action { at, kind: "click".into(), args: vec![text.into()], ..Default::default() };
+        first_history(HistoryEvent::loaded(vec![click(148, "first"), click(151, "last")], true, Arc::default()));
+        olo_kit::lint::until_drawn(&window, "initial history activity", |host, _| host.used == [Some(151)]);
+
+        let offline = source(true);
+        window.update(move |host, cx| {
+            host.used.clear();
+            host.pane.update(cx, |pane, cx| pane.set_source(Some(offline), cx));
+        });
+        let _offline_history = history.recv_timeout(wait).unwrap();
+        let reconnect = source(false);
+        window.update(move |host, cx| host.pane.update(cx, |pane, cx| pane.set_source(Some(reconnect), cx)));
+        let current_history = history.recv_timeout(wait).unwrap();
+        olo_kit::lint::until_drawn(&window, "cached replay after reconnect", |host, cx| host.pane.read(cx).latest_used(cx).is_some_and(|(_, at)| at == 151));
+
+        window.update(|host, cx| {
+            host.pane.update(cx, |pane, cx| {
+                pane.replay.as_ref().unwrap().update(cx, |replay, cx| replay.choose_search_for_test("click", cx));
+            });
+        });
+        olo_kit::lint::until_drawn(&window, "cached history search", |host, cx| host.pane.read(cx).replay.as_ref().is_some_and(|r| r.read(cx).filtered(cx) == Some(true)));
+        let after_search = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|host: &mut ActivityHost, _| host.used.len()).unwrap());
+
+        let row = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Row" && n.name.as_ref().is_some_and(|name| name.contains("first"))).expect("first cached action row");
+        let at = point(px(row.x + row.width / 2.0), px(row.y + row.height / 2.0));
+        olo_kit::lint::drawn(&window, move |cx| cx.headless_click(at));
+        olo_kit::lint::until_drawn(&window, "cached action selection", |host, cx| host.pane.read(cx).replay.as_ref().is_some_and(|r| r.read(cx).playhead() == 148));
+        let after_selection = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|host: &mut ActivityHost, _| host.used.len()).unwrap());
+
+        assert!(!olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|host: &mut ActivityHost, cx| host.pane.read(cx).menu_state(cx).can_screenshot).unwrap()));
+        let frames = Arc::new(FrameIndex { frames: vec![FrameMark { at: 152, key: true }], last_size: Some((1280, 800)) });
+        current_history(HistoryEvent::loaded(Vec::new(), false, frames));
+        olo_kit::lint::until_drawn(&window, "updated history index and screenshot menu", |host, cx| {
+            let pane = host.pane.read(cx);
+            pane.replay.as_ref().is_some_and(|r| r.read(cx).has_frames()) && pane.menu_state(cx).can_screenshot && pane.latest_used(cx).is_some_and(|(_, at)| at == 151)
+        });
+        let after_index = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|host: &mut ActivityHost, _| host.used.len()).unwrap());
+
+        current_history(HistoryEvent::Failed("fixture reload failed".into()));
+        olo_kit::lint::until_drawn(&window, "failed reconnect history", |host, cx| host.pane.read(cx).replay.as_ref().is_some_and(|r| r.read(cx).unavailable().is_some()));
+        let after_failure = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|host: &mut ActivityHost, _| host.used.len()).unwrap());
+
+        let fresh = source(false);
+        window.update(move |host, cx| host.pane.update(cx, |pane, cx| pane.set_source(Some(fresh), cx)));
+        let fresh_history = history.recv_timeout(wait).unwrap();
+        fresh_history(HistoryEvent::loaded(vec![click(149, "replacement")], true, Arc::default()));
+        olo_kit::lint::until_drawn(&window, "fresh history activity", |host, _| host.used.last() == Some(&Some(149)));
+        fresh_history(HistoryEvent::loaded(Vec::new(), true, Arc::default()));
+        olo_kit::lint::until_drawn(&window, "empty history withdrawal", |host, _| host.used.last() == Some(&None));
+        let delivered = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|host: &mut ActivityHost, _| host.used.clone()).unwrap());
+        window.close();
+        assert_eq!((after_search, after_selection, after_index, after_failure, delivered), (0, 0, 0, 0, vec![Some(149), None]));
     }
 
     #[test]
@@ -4999,8 +5235,15 @@ mod tests {
             }
         }
         let inner = MockSource::local_running("agent");
-        let refusing =
-            Arc::new(RefusingSource(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
+        let refusing = Arc::new(RefusingSource(MockSource {
+            id: inner.id.clone(),
+            info: Mutex::new(inner.info()),
+            log: Arc::default(),
+            allow_clipboard: false,
+            workspace_queries: None,
+            give_queries: None,
+            history_callbacks: None,
+        }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(refusing));
         assert_eq!(pane.tab(), Tab::History);
@@ -5136,7 +5379,15 @@ mod tests {
         }
         let inner = MockSource::remote_running("h1", "box", "qa", true, None);
         let log = inner.log.clone();
-        let remote = Arc::new(AsyncRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: log.clone(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
+        let remote = Arc::new(AsyncRemote(MockSource {
+            id: inner.id.clone(),
+            info: Mutex::new(inner.info()),
+            log: log.clone(),
+            allow_clipboard: false,
+            workspace_queries: None,
+            give_queries: None,
+            history_callbacks: None,
+        }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(remote));
 
@@ -5235,8 +5486,15 @@ mod tests {
             }
         }
         let inner = MockSource::remote_running("h1", "box", "qa", true, None);
-        let remote =
-            Arc::new(LazyRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
+        let remote = Arc::new(LazyRemote(MockSource {
+            id: inner.id.clone(),
+            info: Mutex::new(inner.info()),
+            log: Arc::default(),
+            allow_clipboard: false,
+            workspace_queries: None,
+            give_queries: None,
+            history_callbacks: None,
+        }));
         let mut pane = PaneState::new(Tab::Live);
         pane.set_source(Some(remote.clone()));
         assert!(!pane.should_follow_history(), "Live tab must not open remote history");

@@ -1,7 +1,14 @@
 //! Each column shows one read-only screen. The client can wrap ordinary
 //! output at a different width without resizing the agent's terminal.
+use crate::terminal_view::picture;
 use olo_armada_proto::helm_preview::{Frame, Ink, Tile};
 use olo_kit::{Bounds, ContentMask, FontStyle, FontWeight, Painter, Pixels, TextRun, fill, metrics as m, point, px, size, style, theme, widgets::WARNING_AMBER};
+use olo_rex_term::{
+    settings,
+    terminal_pane::{self, Metrics},
+    themes,
+};
+use olo_rex_vt::{Rgb, TerminalTheme, UnderlineStyle};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -132,6 +139,24 @@ impl Screen {
     }
 }
 
+/// How the tiles' terminals are drawn: the size of their text, and the colours the person
+/// chose for their terminals, which the project view's are in too. Worked out once each time
+/// Helm is.
+#[derive(Clone)]
+pub struct Look {
+    pub metrics: Metrics,
+    pub theme: Arc<TerminalTheme>,
+    palette: Arc<[Rgb; 256]>,
+}
+
+impl Look {
+    pub fn of(terminal: &settings::TermLook) -> Self {
+        let theme = themes::resolve_theme(terminal, &theme::palette());
+        let metrics = Metrics::new(olo_kit::scale_factor(), None, (terminal.font_size - 2.).max(10.), 1., 0.);
+        Look { metrics, palette: Arc::new(theme.palette_256()), theme: Arc::new(theme) }
+    }
+}
+
 #[derive(Clone)]
 pub struct View {
     pub screen: Arc<Screen>,
@@ -142,23 +167,23 @@ pub struct View {
 }
 
 impl View {
-    pub fn paint(&self, g: &mut Painter, bounds: Bounds<Pixels>, metrics: &olo_rex_term::terminal_pane::Metrics, focused: bool) {
+    pub fn paint(&self, g: &mut Painter, bounds: Bounds<Pixels>, look: &Look, focused: bool) {
         let p = theme::palette();
         let bounds = style::snap(g, bounds);
-        style::fill_rect(g, bounds, style::c(p.terminal.background));
+        style::fill_rect(g, bounds, themes::hsla(picture::defaults(&self.screen.frame, &look.theme).1));
         let mask = Bounds::from_corners(bounds.origin + point(px(GAP), px(m::TIGHT)), bounds.bottom_right() - point(px(GAP), px(m::TIGHT)));
-        g.with_content_mask(Some(ContentMask { bounds: mask }), |g| self.cells(g, mask, metrics));
+        g.with_content_mask(Some(ContentMask { bounds: mask }), |g| self.cells(g, mask, look));
         style::sunken(g, bounds, &p, focused);
     }
 
-    fn cells(&self, g: &mut Painter, screen: Bounds<Pixels>, metrics: &olo_rex_term::terminal_pane::Metrics) {
-        let p = theme::palette();
-        let palette = &p.terminal;
-        let color = |rgb: Option<[u8; 3]>, fallback| rgb.map_or(fallback, |[r, g, b]| [r, g, b, 255]);
+    fn cells(&self, g: &mut Painter, screen: Bounds<Pixels>, Look { metrics, theme, palette }: &Look) {
+        let (letters, ground, cursor) = picture::defaults(&self.screen.frame, theme);
+        let own = picture::own(&self.screen.frame).is_some();
         let (cw, ch) = metrics.cell;
         let left = screen.left() - px(self.left as f32 * cw);
         let top = screen.top();
         let font_size = px(metrics.size);
+        let mut legible = None;
         let mut faces = [None; 4];
         let mut glyphs = Vec::new();
         for (i, line) in self.screen.lines.iter().skip(self.top).take(self.rows).enumerate() {
@@ -168,21 +193,23 @@ impl View {
                 }
                 let run = &self.screen.frame.changed[s.row].runs[s.run];
                 let cell_text = self.screen.text(s);
-                let mut fg = color(run.ink.fg, palette.foreground);
-                let mut bg = color(run.ink.bg, palette.background);
                 let marked = |mask| run.ink.marks & mask != 0;
-                if marked(Ink::INVERSE) {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-                if marked(Ink::FAINT) {
-                    fg = olo_theme::mix(fg, bg, 0.4);
+                // The pane's colours and its least contrast, which box characters are
+                // left out of (`terminal_pane`).
+                let [fg, bg, line] = picture::run_colors(&run.ink, palette, own);
+                let (mut fg, bg) = themes::cell_colors(fg.unwrap_or(letters), bg.unwrap_or(ground), marked(Ink::FAINT), marked(Ink::INVERSE));
+                if !cell_text.starts_with(themes::is_graphic_char) {
+                    fg = match legible {
+                        Some((was, on, out)) if (was, on) == (fg, bg) => out,
+                        _ => legible.insert((fg, bg, themes::legible(fg, bg, settings::MINIMUM_CONTRAST))).2,
+                    };
                 }
                 let origin = point(left + px(cw * s.x as f32), top + px(ch * i as f32));
                 let rect = style::snap(g, Bounds { origin, size: size(px(cw * f32::from(s.width)), px(ch)) });
-                if bg != palette.background {
-                    style::fill_rect(g, rect, style::c(bg));
+                if bg != ground {
+                    style::fill_rect(g, rect, themes::hsla(bg));
                 }
-                let ink = style::c(fg);
+                let ink = themes::hsla(fg);
                 let baseline = style::snap_coord(g, origin.y + px(metrics.baseline));
                 let font = || {
                     let mut font = style::mono_font(if marked(Ink::BOLD) { FontWeight::BOLD } else { FontWeight::NORMAL });
@@ -210,8 +237,11 @@ impl View {
                     let x = origin.x + (px(cw * f32::from(s.width)) - line.width) / 2.;
                     let _ = line.paint(point(x, baseline - line.ascent), line.ascent + line.descent, g);
                 }
-                if marked(Ink::UNDERLINE) {
-                    style::hline(g, rect.left(), rect.right(), baseline + px(1.), ink);
+                let underline = picture::underline_of(&run.ink);
+                if underline != UnderlineStyle::None {
+                    let color = line.map_or(ink, themes::hsla);
+                    let (w, cells) = if cell_text.is_ascii() { (cw, s.width.into()) } else { (cw * f32::from(s.width), 1) };
+                    terminal_pane::paint_underline(g, metrics, (rect.left().into(), rect.top().into()), w, cells, underline, color);
                 }
                 if marked(Ink::STRIKE) {
                     style::hline(g, rect.left(), rect.right(), rect.center().y, ink);
@@ -222,17 +252,16 @@ impl View {
             }
         }
         g.paint_glyphs(glyphs);
-        let ink = style::c(p.terminal.foreground);
         if let Some((x, y)) = self.screen.cursor
             && (self.top..self.top + self.rows).contains(&y)
         {
             let at = point(left + px(x as f32 * cw), top + px((y - self.top + 1) as f32 * ch - 2.));
-            style::hline(g, at.x, at.x + px(cw), at.y, ink);
+            style::hline(g, at.x, at.x + px(cw), at.y, themes::hsla(cursor.unwrap_or(letters)));
         }
         if let Some(y) = self.reading
             && (self.top..self.top + self.rows).contains(&y)
         {
-            style::hline(g, screen.left(), screen.right(), top + px((y - self.top + 1) as f32 * ch - 1.), ink);
+            style::hline(g, screen.left(), screen.right(), top + px((y - self.top + 1) as f32 * ch - 1.), themes::hsla(letters));
         }
     }
 }

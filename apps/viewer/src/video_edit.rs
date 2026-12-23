@@ -41,7 +41,7 @@ use olo_kit::{
 use crate::{
     After, Content, Doc, DocMsg,
     crop::CropFrame,
-    save_all::{ActHere, Plan, RowEnd},
+    save_all::{ActHere, Plan, RowEnd, end_row},
 };
 
 /// The timeline's rows (points): the marks' flags, the pictures, the
@@ -206,11 +206,6 @@ impl VideoEdit {
     /// Its number (what its workers' words name).
     pub fn id(&self) -> u64 {
         self.id
-    }
-
-    /// Whether it is the editor `id` (what its workers' words name).
-    pub fn is(&self, id: u64) -> bool {
-        self.id == id
     }
 
     /// Whether its question about stopping without exporting is up.
@@ -622,6 +617,8 @@ pub(crate) mod export_hold {
     static PROGRESS: Hold = Hold(Mutex::new(None));
     static SEALED: Hold = Hold(Mutex::new(None));
     static ENCODED: Hold = Hold(Mutex::new(None));
+    static PUBLISHED: Hold = Hold(Mutex::new(None));
+    static ROW_ENDED: Hold = Hold(Mutex::new(None));
     static WENT_ON: AtomicUsize = AtomicUsize::new(0);
 
     /// Holds the next export (a row's or one asked for) at its first word
@@ -643,6 +640,17 @@ pub(crate) mod export_hold {
         ENCODED.set()
     }
 
+    /// Holds the next row's export once its video is published under its
+    /// name, before its row ends.
+    pub(crate) fn at_published() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        PUBLISHED.set()
+    }
+
+    /// Holds the next row's export right after its row has ended.
+    pub(crate) fn at_row_ended() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        ROW_ENDED.set()
+    }
+
     /// The words of progress the export held gave after it went on.
     pub(crate) fn went_on() -> usize {
         WENT_ON.load(Ordering::SeqCst)
@@ -660,6 +668,14 @@ pub(crate) mod export_hold {
 
     pub(super) fn encoded() {
         ENCODED.wait();
+    }
+
+    pub(super) fn published() {
+        PUBLISHED.wait();
+    }
+
+    pub(super) fn row_ended() {
+        ROW_ENDED.wait();
     }
 }
 
@@ -929,8 +945,11 @@ impl Doc {
         let (stop, words) = (report.stop_check(), report.words());
         // (Stop stops the export at once, not at its next word of progress.)
         stop.also_cancels(cancel.clone());
-        let (dst, promised) = (plan.to.clone(), plan.promised.clone());
-        self.act = Some(ActHere::Saving { turn, report, plan, export: Some(id) });
+        let (dst, promised, kind) = (plan.to.clone(), plan.promised.clone(), plan.kind);
+        // (The row's report goes with the export, whose worker ends the
+        // row: a video it published is told to the question even once this
+        // window has closed or shows another file.)
+        self.act = Some(ActHere::Exporting(id));
         std::thread::spawn(move || {
             let last = std::cell::Cell::new(-1i32);
             let progress = |p: f32| {
@@ -939,22 +958,31 @@ impl Doc {
                 let pc = (p * 100.0) as i32;
                 if pc != last.get() {
                     last.set(pc);
+                    report.progress(p);
                     to.send(DocMsg::ExportProgress(id, p));
                 }
             };
             let end = export_row(&src, source, &dst, &promised, &edit, &opts, &stop, &cancel, &progress, &words);
             if let RowEnd::Saved(made, identity) = &end {
+                #[cfg(test)]
+                export_hold::published();
                 remember_export(&src, made, *identity);
             }
-            to.send(DocMsg::RowExported(id, end, edits));
+            // (Its window first: whatever the question's end brings it, a
+            // count for the next Quit, comes after this in its queue.)
+            to.send(DocMsg::RowExported(id, end.clone(), edits));
+            end_row(turn, report, kind, end);
+            #[cfg(test)]
+            export_hold::row_ended();
         });
         // (As `export_video`.)
         self.check_watch(cx);
         cx.invalidate();
     }
 
-    /// What a Save All row's export came to. Its row ends even when the
-    /// editor that made it has gone since (Done, Stop Editing).
+    /// What a Save All row's export came to, for its editor. (Its worker
+    /// ends the row, even if the editor has gone since: Done, Stop
+    /// Editing.)
     pub(crate) fn row_exported(&mut self, id: u64, end: RowEnd, edits: Edits, cx: &mut Cx<Self>) {
         if let Some(e) = self.video_edit.as_mut().filter(|e| e.id == id) {
             e.exporting = None;
@@ -964,8 +992,8 @@ impl Doc {
                 e.note = Some(format!("Exported “{}”.", made.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
             }
         }
-        if matches!(self.act, Some(ActHere::Saving { export: Some(export), .. }) if export == id) {
-            self.row_ended(end);
+        if matches!(self.act, Some(ActHere::Exporting(export)) if export == id) {
+            self.act = None;
         }
         cx.invalidate();
     }

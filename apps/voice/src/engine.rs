@@ -92,9 +92,25 @@ impl Config {
 /// the sound), the frames done never fall short of a quantum: each cycle
 /// adds a quantum and takes one, so what's held stays, and the samples
 /// not yet a frame are at most that.
+///
+/// That is for a microphone whose samples began with the quantum. Samples
+/// another quantum left short of a frame stay that far out of step with
+/// this one for good: `partial` of them now are `partial`, then a quantum
+/// more, and so on, each less whole frames, which is at most this and
+/// what `partial` is beyond a multiple of the gcd ([`hold`]).
 fn misfit(quantum: usize) -> usize {
     let q = quantum.max(1);
     if q % FRAME == 0 { 0 } else { FRAME - gcd(q, FRAME) }
+}
+
+/// What the source holds back for `quantum` with `partial` of the
+/// microphone's samples not yet a frame: [`misfit`], and how far those are
+/// out of step with the quantum. Without the second part a call that had
+/// run a cycle at 512 samples, or had been a recording at 2048, held 32 or
+/// 128 samples too few at 480, ran dry, held as few again, and gave
+/// silence from then on.
+fn hold(quantum: usize, partial: usize) -> usize {
+    misfit(quantum) + partial % gcd(quantum.max(1), FRAME)
 }
 
 fn gcd(a: usize, b: usize) -> usize {
@@ -123,6 +139,10 @@ pub struct Stats {
     /// (0 until one was heard). One word, so a level is never read with
     /// another microphone's name.
     pub speech: AtomicU64,
+    /// Something records and the speakers' monitor is not linked, its time
+    /// to link over (`LINK_GRACE`): echo is not being cancelled, whatever
+    /// the settings ask for.
+    pub echo_lost: AtomicBool,
 }
 
 impl Stats {
@@ -220,9 +240,7 @@ struct Processing {
 
 impl Processing {
     fn new(config: &Config) -> Result<Processing, String> {
-        let mut settings = config.settings;
-        settings.echo_cancellation &= config.speakers.is_some();
-        let voice = Voice::new(settings)?;
+        let voice = Voice::new(Processing::chain(config))?;
         Ok(Processing {
             voice,
             mic: Vec::with_capacity(4096),
@@ -251,6 +269,161 @@ impl Processing {
     fn latency(&self) -> u32 {
         (self.voice.latency_samples() + self.hold + self.extra) as u32
     }
+
+    /// What the speakers play, for the echo canceller: its whole frames.
+    fn play(&mut self, input: &[f32]) {
+        self.far.extend_from_slice(input);
+        let whole = self.far.len() / FRAME * FRAME;
+        for f in self.far[..whole].as_chunks::<FRAME>().0 {
+            self.voice.render(f);
+        }
+        self.far.drain(..whole);
+    }
+
+    /// The microphone's samples in: its whole frames measured, processed and
+    /// left for the source.
+    fn hear(&mut self, input: &[f32], stats: &Stats) {
+        self.mic.extend_from_slice(input);
+        let whole = self.mic.len() / FRAME * FRAME;
+        let mut out = [0f32; FRAME];
+        for f in self.mic[..whole].as_chunks::<FRAME>().0 {
+            let started = std::time::Instant::now();
+            // Measured as it comes; then brought up, if it's
+            // a quiet one, before anything else.
+            self.speech.add(f);
+            self.voice.capture_with_gain(f, self.gain, &mut out);
+            stats.frame_ns.fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
+            stats.frames.fetch_add(1, Relaxed);
+            self.out.extend(out);
+        }
+        self.mic.drain(..whole);
+        if whole > 0
+            && let Some(db) = self.speech.speech_db()
+        {
+            stats.speech.store(speech(self.tag, db), Relaxed);
+        }
+    }
+
+    /// A cycle of the source: `out` filled with what's done, or with
+    /// silence when it ran dry.
+    fn give(&mut self, out: &mut [f32], stats: &Stats) {
+        let n = out.len();
+        // The quantum it runs at: what it holds back for it
+        // (`hold`: the delay), held from now exactly, with
+        // silence before the sound to make it up (starting) or
+        // the oldest let go. Each cycle then adds a quantum and
+        // takes one: what's held stays, and never runs dry.
+        if n != self.quantum {
+            self.quantum = n;
+            self.hold = hold(n, self.mic.len());
+            let (want, have) = (self.hold + self.extra + n, self.mic.len() + self.out.len());
+            if have < want {
+                for _ in have..want {
+                    self.out.push_front(0.0);
+                }
+            } else {
+                let extra = (have - want).min(self.out.len());
+                self.out.drain(..extra);
+            }
+            stats.quantum.store(n as u32, Relaxed);
+            stats.latency_samples.store(self.latency(), Relaxed);
+        }
+        if self.out.len() < n {
+            // Ran dry (it shouldn't): count it, silence, and
+            // held again next cycle.
+            stats.dropouts.fetch_add(1, Relaxed);
+            out.fill(0.0);
+            self.quantum = 0;
+        } else {
+            // (Its volume, an app's gain control's, is
+            // PipeWire's to apply after: main.rs, `follow`.)
+            for (o, s) in out.iter_mut().zip(self.out.drain(..n)) {
+                *o = s;
+            }
+            // Never more than a frame beyond what's held (should
+            // a capture's clock run a hair fast).
+            let most = self.hold + self.extra + FRAME;
+            let held = self.mic.len() + self.out.len();
+            if held > most {
+                let extra = (held - most).min(self.out.len());
+                self.out.drain(..extra);
+            }
+        }
+    }
+
+    /// The chain `config` asks for: its settings, less an echo cancellation
+    /// with nothing to cancel.
+    fn chain(config: &Config) -> Settings {
+        let mut settings = config.settings;
+        settings.echo_cancellation &= config.speakers.is_some();
+        settings
+    }
+
+    /// `new` in its place. The one there was is given back, for the caller
+    /// to drop once the lock is let go. On the same microphone nothing
+    /// queued is lost. When the mode and the quantum stay the same too, the
+    /// source holds what it held, so it does not fill its hold again with
+    /// silence. (The new chain's filters still start empty: `reconfigure`.)
+    /// What the old speakers played is not kept for other speakers. (Only
+    /// moves: the realtime callbacks wait on this.)
+    fn replace(&mut self, mut new: Processing, same_microphone: bool, same_speakers: bool) -> Processing {
+        if same_microphone {
+            std::mem::swap(&mut new.mic, &mut self.mic);
+            if same_speakers {
+                std::mem::swap(&mut new.far, &mut self.far);
+            }
+            std::mem::swap(&mut new.out, &mut self.out);
+            std::mem::swap(&mut new.speech, &mut self.speech);
+            // (With another mode, and so another margin, a call's for a
+            // recording's, the source holds back anew at its next cycle:
+            // silence before the sound where it must hold more, the oldest
+            // let go where less. So it does for another quantum.)
+            if new.extra == self.extra {
+                (new.quantum, new.hold) = (self.quantum, self.hold);
+            }
+        }
+        std::mem::replace(self, new)
+    }
+}
+
+/// The processing set for `config` in place of `was`, and what it then
+/// delays the sound by said (under the lock: the source's next cycle may
+/// hold back for another quantum and say so itself). A capture whose route
+/// changed is gone by now (`Message::Reconfigure`): while it ran, its
+/// frames got the new microphone's boost.
+///
+/// Another microphone gets a chain of its own: the old one's filters still
+/// hold its sound (an STFT's overlap, the noise model's look-ahead), which
+/// came out into the new microphone's first frames. The same microphone
+/// keeps its chain where that serves: as it is, or with the noise model's
+/// limit moved ([`Voice::retune`]). Otherwise a new chain takes over what is
+/// queued, and when the mode and the quantum stay the same the source does
+/// not fill its hold again with silence (`Processing::replace`). What the
+/// old chain still held inside, 10 to 30 ms, is then lost, and the new
+/// one's filters start empty: its first frames come out quiet.
+///
+/// A chain is made, and the old one dropped, while the lock is not held: a
+/// noise model takes a moment to load and to free, and the realtime
+/// callbacks wait on the lock.
+fn reconfigure(processing: &Mutex<Processing>, stats: &Stats, was: &Config, config: &Config) {
+    let (same_microphone, same_speakers) = (was.microphone == config.microphone, was.speakers == config.speakers);
+    let serves = same_microphone && same_speakers && processing.lock().unwrap().voice.retune(Processing::chain(config));
+    let new = if serves { None } else { Processing::new(config).map_err(|e| tracing::warn!("voice: {e}")).ok() };
+    let old = {
+        let mut p = processing.lock().unwrap();
+        let old = new.map(|new| p.replace(new, same_microphone, same_speakers));
+        // (No chain could be made for another microphone: the one there is
+        // emptied of what it had queued, and hears the new one afresh.)
+        if old.is_none() && !same_microphone {
+            p.reset();
+            p.speech = SpeechLevel::default();
+            p.tag = tag(&config.microphone);
+        }
+        p.gain = gain(config.boost_db);
+        stats.latency_samples.store(p.latency(), Relaxed);
+        old
+    };
+    drop(old);
 }
 
 /// The quantum the source forces on the graph while something records
@@ -327,6 +500,9 @@ struct Capture {
     stream: Option<CaptureStream>,
     retry_at: Option<Instant>,
     retry_delay: Duration,
+    /// Its time to link ran out while something records, and it has not
+    /// linked since.
+    lost: bool,
 }
 
 impl Capture {
@@ -345,6 +521,7 @@ impl Capture {
     fn reset_retry(&mut self) {
         self.retry_at = None;
         self.retry_delay = LINK_GRACE;
+        self.lost = false;
     }
 
     fn check(&mut self, factory: &CaptureFactory, config: &Config, active: bool, now: Instant) -> Option<Instant> {
@@ -359,6 +536,7 @@ impl Capture {
 
         let deadline = *self.retry_at.get_or_insert(now + self.retry_delay);
         if now >= deadline {
+            self.lost = true;
             // Drop the node and its links before asking WirePlumber to link
             // the replacement. Discard any partial frame from the old route.
             self.stream = None;
@@ -415,43 +593,16 @@ fn capture(factory: &CaptureFactory, target: &str, monitor: bool, latency: &str)
             let Some(bytes) = data.data() else { return };
             let end = (offset + size).min(bytes.len());
             let input = samples(&bytes[offset.min(end)..end]);
-            {
-                let mut p = processing.lock().unwrap();
-                let p = &mut *p;
-                if monitor {
-                    p.far.extend_from_slice(input);
-                    let whole = p.far.len() / FRAME * FRAME;
-                    for f in p.far[..whole].as_chunks::<FRAME>().0 {
-                        p.voice.render(f);
-                    }
-                    p.far.drain(..whole);
-                } else {
-                    // The processing's thread on a fast core while it works
-                    // (once: it is PipeWire's realtime thread, for good).
-                    thread_local!(static FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-                    if !FAST.replace(true) {
-                        let _ = olo_system::priority::util_min_self(olo_protocol::performance::AUDIO_UTIL_MIN);
-                    }
-                    p.mic.extend_from_slice(input);
-                    let whole = p.mic.len() / FRAME * FRAME;
-                    let mut out = [0f32; FRAME];
-                    for f in p.mic[..whole].as_chunks::<FRAME>().0 {
-                        let started = std::time::Instant::now();
-                        // Measured as it comes; then brought up, if it's
-                        // a quiet one, before anything else.
-                        p.speech.add(f);
-                        p.voice.capture_with_gain(f, p.gain, &mut out);
-                        stats.frame_ns.fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
-                        stats.frames.fetch_add(1, Relaxed);
-                        p.out.extend(out);
-                    }
-                    p.mic.drain(..whole);
-                    if whole > 0
-                        && let Some(db) = p.speech.speech_db()
-                    {
-                        stats.speech.store(speech(p.tag, db), Relaxed);
-                    }
+            if monitor {
+                processing.lock().unwrap().play(input);
+            } else {
+                // The processing's thread on a fast core while it works
+                // (once: it is PipeWire's realtime thread, for good).
+                thread_local!(static FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+                if !FAST.replace(true) {
+                    let _ = olo_system::priority::util_min_self(olo_protocol::performance::AUDIO_UTIL_MIN);
                 }
+                processing.lock().unwrap().hear(input, &stats);
             }
             // The source given this cycle's frames now (it takes the lock).
             if let Some(t) = &trigger {
@@ -479,17 +630,22 @@ fn capture(factory: &CaptureFactory, target: &str, monitor: bool, latency: &str)
     Ok(CaptureStream { links: HashMap::new(), _listener: listener, stream })
 }
 
-fn captures(factory: &CaptureFactory, config: &Config, active: bool) -> Vec<Capture> {
-    let microphone = (&config.microphone, false);
-    let monitor = config.speakers.as_ref().filter(|_| config.settings.echo_cancellation).map(|speakers| (speakers, true));
-    std::iter::once(microphone)
-        .chain(monitor)
-        .map(|(target, monitor)| {
-            let mut c = Capture { target: target.clone(), monitor, stream: None, retry_at: None, retry_delay: LINK_GRACE };
+/// What `config` listens to, each with whether it is a monitor: the
+/// microphone, and what the speakers play when echo is cancelled.
+fn routes(config: &Config) -> Vec<(String, bool)> {
+    let monitor = config.speakers.as_ref().filter(|_| config.settings.echo_cancellation).map(|speakers| (speakers.clone(), true));
+    std::iter::once((config.microphone.clone(), false)).chain(monitor).collect()
+}
+
+/// The captures `config` asks for that `captures` lacks, opened.
+fn open_missing(captures: &mut Vec<Capture>, factory: &CaptureFactory, config: &Config, active: bool) {
+    for (target, monitor) in routes(config) {
+        if !captures.iter().any(|c| c.target == target && c.monitor == monitor) {
+            let mut c = Capture { target, monitor, stream: None, retry_at: None, retry_delay: LINK_GRACE, lost: false };
             c.open(factory, config, active);
-            c
-        })
-        .collect()
+            captures.push(c);
+        }
+    }
 }
 
 struct PendingCoreSync {
@@ -570,8 +726,11 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
     // (The captures, made after it, trigger it; it goes after them.)
     trigger.store(source.as_raw_ptr(), std::sync::atomic::Ordering::Release);
     let factory = Rc::new(CaptureFactory { core: core.clone(), processing: processing.clone(), stats: stats.clone(), trigger, changed: Rc::default() });
-    let current = Rc::new(RefCell::new((config.clone(), captures(&factory, &config, false))));
+    let mut first = Vec::new();
+    open_missing(&mut first, &factory, &config, false);
+    let current = Rc::new(RefCell::new((config.clone(), first)));
     let changed = Rc::new(changed);
+    let echo_changed = changed.clone();
     // Recording or not: the captures (and so the microphone) on only while
     // something records from the source.
     let recording = Rc::new({
@@ -617,50 +776,7 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
                 let n = if let Some(bytes) = data.data() {
                     let out = samples_mut(bytes);
                     let n = if requested == 0 { out.len() } else { requested.min(out.len()) };
-                    let out = &mut out[..n];
-                    let mut p = processing.lock().unwrap();
-                    let p = &mut *p;
-                    // The quantum it runs at: what it holds back for it
-                    // (`misfit`: the delay), held from now exactly, with
-                    // silence before the sound to make it up (starting) or
-                    // the oldest let go. Each cycle then adds a quantum and
-                    // takes one: what's held stays, and never runs dry.
-                    if n != p.quantum {
-                        p.quantum = n;
-                        p.hold = misfit(n);
-                        let (want, have) = (p.hold + p.extra + n, p.mic.len() + p.out.len());
-                        if have < want {
-                            for _ in have..want {
-                                p.out.push_front(0.0);
-                            }
-                        } else {
-                            let extra = (have - want).min(p.out.len());
-                            p.out.drain(..extra);
-                        }
-                        stats.quantum.store(n as u32, Relaxed);
-                        stats.latency_samples.store(p.latency(), Relaxed);
-                    }
-                    if p.out.len() < n {
-                        // Ran dry (it shouldn't): count it, silence, and
-                        // held again next cycle.
-                        stats.dropouts.fetch_add(1, Relaxed);
-                        out.fill(0.0);
-                        p.quantum = 0;
-                    } else {
-                        // (Its volume, an app's gain control's, is
-                        // PipeWire's to apply after: main.rs, `follow`.)
-                        for (o, s) in out.iter_mut().zip(p.out.drain(..n)) {
-                            *o = s;
-                        }
-                        // Never more than a frame beyond what's held (should
-                        // a capture's clock run a hair fast).
-                        let most = p.hold + p.extra + FRAME;
-                        let held = p.mic.len() + p.out.len();
-                        if held > most {
-                            let extra = (held - most).min(p.out.len());
-                            p.out.drain(..extra);
-                        }
-                    }
+                    processing.lock().unwrap().give(&mut out[..n], &stats);
                     n
                 } else {
                     0
@@ -753,33 +869,16 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
                 if cur.0 == *config {
                     return;
                 }
-                if cur.0.settings != config.settings || cur.0.speakers != config.speakers {
-                    match Processing::new(&config) {
-                        Ok(mut p) => {
-                            stats.latency_samples.store(p.latency(), Relaxed);
-                            let mut old = processing.lock().unwrap();
-                            // (What was heard of the microphone stays its.)
-                            if old.tag == p.tag {
-                                p.speech = std::mem::take(&mut old.speech);
-                            }
-                            *old = p;
-                        }
-                        Err(e) => tracing::warn!("voice: {e}"),
-                    }
-                }
-                {
-                    let mut p = processing.lock().unwrap();
-                    p.gain = gain(config.boost_db);
-                    // Another microphone: heard afresh.
-                    if p.tag != tag(&config.microphone) {
-                        p.voice.reset_peak_limits();
-                        p.speech = SpeechLevel::default();
-                        p.tag = tag(&config.microphone);
-                    }
-                }
-                // Drop the old captures before making the new.
-                cur.1.clear();
-                cur.1 = captures(&factory, &config, stats.active.load(Relaxed));
+                // A capture whose route changed goes first: its node and its
+                // links before the new one's are asked for, and nothing more
+                // of it comes in once the processing changes. The others
+                // stay open: a setting that changes no route (a boost, a
+                // noise setting) does not open the microphone again. What
+                // the chain does with the setting is `reconfigure`'s.
+                let (wanted, same_latency) = (routes(&config), cur.0.latency() == config.latency());
+                cur.1.retain(|c| same_latency && wanted.iter().any(|(target, monitor)| *target == c.target && *monitor == c.monitor));
+                reconfigure(&processing, &stats, &cur.0, &config);
+                open_missing(&mut cur.1, &factory, &config, stats.active.load(Relaxed));
                 factory.changed.set(true);
                 // Named after the microphone it listens to now, and at the
                 // mode's quantum.
@@ -817,6 +916,10 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
             let (config, captures) = &mut *current.borrow_mut();
             let active = stats.active.load(Relaxed);
             deadline = captures.iter_mut().filter_map(|c| c.check(&factory, config, active, now)).min();
+            let echo_lost = captures.iter().any(|c| c.monitor && c.lost);
+            if stats.echo_lost.swap(echo_lost, Relaxed) != echo_lost {
+                echo_changed();
+            }
         }
         let next = deadline.into_iter().chain(core_deadline).min();
         let wait = next.map_or(pw::loop_::Timeout::Infinite, |at| pw::loop_::Timeout::Finite(at.saturating_duration_since(Instant::now()).max(Duration::from_millis(1))));
@@ -829,6 +932,8 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
 
 #[cfg(test)]
 mod tests {
+    use olo_protocol::voice::{Model, Noise};
+
     use super::*;
 
     /// The processed source is named after the microphone it listens to,
@@ -840,6 +945,119 @@ mod tests {
         assert_eq!(c("Ben’s AirPods Pro Microphone").description(), "Air\u{2060}Pods Pro Microphone (Voice Processing)");
         assert_eq!(c("MacBook Pro Microphone").description(), "MacBook Pro Microphone (Voice Processing)");
         assert_eq!(c(" ").description(), "Microphone (Voice Processing)");
+    }
+
+    /// A recording whose microphone changes gets nothing more of the old
+    /// one. The source held about 50 ms of it, and a part of a frame, and gave
+    /// them to the app after the new microphone's capture had started. With
+    /// echo cancellation on, the chain's own STFT held a frame more.
+    #[test]
+    fn a_microphone_changed_while_recording_gives_nothing_more_of_the_old_one() {
+        for echo in [false, true] {
+            let settings = Settings { mode: Mode::Recording, echo_cancellation: echo, noise: Noise::Off, normalize: false, ..Settings::default() };
+            let listening_to = |microphone: &str| Config { microphone: microphone.into(), label: String::new(), speakers: echo.then(|| "speakers".into()), settings, boost_db: 0.0 };
+            let (was, now) = (listening_to("desk"), listening_to("headset"));
+            let (p, stats) = (Mutex::new(Processing::new(&was).unwrap()), Stats::default());
+            // (A cycle of a recording: 2048 samples in, then out, the
+            // speakers silent.)
+            let mut phase = 0usize;
+            let mut cycle = |level: f32| {
+                let input: Vec<f32> = (0..2048).map(|i| ((phase + i) as f32 * std::f32::consts::TAU / 48.0).sin() * level).collect();
+                phase += 2048;
+                let mut out = vec![0f32; 2048];
+                let mut p = p.lock().unwrap();
+                p.play(&[0.0; 2048]);
+                p.hear(&input, &stats);
+                p.give(&mut out, &stats);
+                out.iter().fold(0f32, |peak, s| peak.max(s.abs()))
+            };
+            let heard: Vec<f32> = (0..6).map(|_| cycle(0.3)).collect();
+            assert!(heard[5] > 0.2, "echo {echo}: the desk microphone's tone comes through: {heard:?}");
+            reconfigure(&p, &stats, &was, &now);
+            let after: Vec<f32> = (0..6).map(|_| cycle(0.0)).collect();
+            assert!(after.iter().all(|peak| *peak < 1e-4), "echo {echo}: the headset is silent, and the desk microphone's tone was still given: {after:?}");
+            assert_eq!(stats.dropouts.load(Relaxed), 0);
+        }
+    }
+
+    /// A setting changed during a recording, the microphone the same, made
+    /// a new chain and threw away what was queued: the source then held
+    /// back afresh, a cycle of silence in the recording, and the sound
+    /// queued was never given.
+    #[test]
+    fn a_setting_changed_on_the_same_microphone_loses_no_sound() {
+        // (A chain that passes the sound through, before and after, so
+        // every sample can be followed.)
+        let settings = Settings { mode: Mode::Recording, echo_cancellation: false, noise: Noise::Off, normalize: false, ..Settings::default() };
+        let with = |settings| Config { microphone: "desk".into(), label: String::new(), speakers: None, settings, boost_db: 0.0 };
+        let (was, now) = (with(settings), with(Settings { model: Model::LowDelay, ..settings }));
+        let (p, stats) = (Mutex::new(Processing::new(&was).unwrap()), Stats::default());
+        // A ramp in, 2048 samples a cycle: each sample the one before and
+        // a step more.
+        const STEP: f32 = 1.0 / 65_536.0;
+        let (mut sent, mut given) = (0usize, Vec::new());
+        let mut cycle = |given: &mut Vec<f32>| {
+            let input: Vec<f32> = (sent..sent + 2048).map(|i| (i + 1) as f32 * STEP).collect();
+            sent += 2048;
+            let mut out = vec![0f32; 2048];
+            let mut p = p.lock().unwrap();
+            p.hear(&input, &stats);
+            p.give(&mut out, &stats);
+            given.extend(out);
+        };
+        (0..4).for_each(|_| cycle(&mut given));
+        reconfigure(&p, &stats, &was, &now);
+        (0..4).for_each(|_| cycle(&mut given));
+        // What was held back at the start, then the ramp with nothing
+        // missing and nothing put in.
+        let start = given.iter().position(|s| *s != 0.0).expect("the ramp is given");
+        let broken = given[start..].iter().enumerate().find(|(i, s)| **s != (i + 1) as f32 * STEP);
+        assert_eq!(broken, None, "the ramp is given whole from sample {start}");
+        assert_eq!(stats.dropouts.load(Relaxed), 0);
+    }
+
+    /// A cycle of `n` samples of a tone through `p`, in then out: the
+    /// loudest sample given.
+    fn tone_cycle(p: &Mutex<Processing>, stats: &Stats, phase: &mut usize, n: usize) -> f32 {
+        let input: Vec<f32> = (0..n).map(|i| ((*phase + i) as f32 * std::f32::consts::TAU / 48.0).sin() * 0.3).collect();
+        *phase += n;
+        let mut out = vec![0f32; n];
+        let mut p = p.lock().unwrap();
+        p.hear(&input, stats);
+        p.give(&mut out, stats);
+        out.iter().fold(0f32, |peak, s| peak.max(s.abs()))
+    }
+
+    fn passing_through(mode: Mode) -> Config {
+        let settings = Settings { mode, echo_cancellation: false, noise: Noise::Off, normalize: false, ..Settings::default() };
+        Config { microphone: "desk".into(), label: String::new(), speakers: None, settings, boost_db: 0.0 }
+    }
+
+    /// A recording turned into a call (the mode, in Preferences) while it
+    /// ran gave silence from then on. A recording's cycles of 2048 samples
+    /// leave some short of a frame, and the source held nothing back for
+    /// them at a call's 480.
+    #[test]
+    fn a_recording_turned_into_a_call_goes_on_sounding() {
+        let (was, now) = (passing_through(Mode::Recording), passing_through(Mode::Calls));
+        let (p, stats, mut phase) = (Mutex::new(Processing::new(&was).unwrap()), Stats::default(), 0);
+        let before: Vec<f32> = (0..6).map(|_| tone_cycle(&p, &stats, &mut phase, 2048)).collect();
+        assert!(before[5] > 0.2, "the recording sounds: {before:?}");
+        reconfigure(&p, &stats, &was, &now);
+        let after: Vec<f32> = (0..20).map(|_| tone_cycle(&p, &stats, &mut phase, FRAME)).collect();
+        assert!(after.iter().all(|peak| *peak > 0.2), "the call sounds at every cycle: {after:?}");
+        assert_eq!(stats.dropouts.load(Relaxed), 0);
+    }
+
+    /// A call gave silence for good after one cycle at another quantum
+    /// (another program asks 512 samples of the graph for a moment).
+    #[test]
+    fn a_call_goes_on_sounding_after_another_quantum() {
+        let (p, stats, mut phase) = (Mutex::new(Processing::new(&passing_through(Mode::Calls)).unwrap()), Stats::default(), 0);
+        let quanta = [[FRAME; 5].as_slice(), &[512], &[FRAME; 20]].concat();
+        let heard: Vec<f32> = quanta.iter().map(|n| tone_cycle(&p, &stats, &mut phase, *n)).collect();
+        assert!(heard.iter().all(|peak| *peak > 0.2), "the call sounds at every cycle: {heard:?}");
+        assert_eq!(stats.dropouts.load(Relaxed), 0);
     }
 
     /// What the source holds back for each quantum: nothing for one the

@@ -22,9 +22,6 @@ pub(super) struct Ownership {
     pub(super) no_other_clients: OnceLock<()>,
     pub(super) programs: OnceLock<super::account_admission::account_pool::Programs>,
     current: Mutex<Vec<AccountHold>>,
-    holds_loaded: std::sync::atomic::AtomicBool,
-    holds_checked_at: Mutex<Option<Instant>>,
-    switches_cache: Mutex<Option<(Instant, olo_armada_proto::TokenPool)>>,
     refresh: Mutex<Refresh>,
     files: OnceLock<Option<olo_watch::Watch>>,
     stream: Mutex<Option<UnixStream>>,
@@ -105,38 +102,7 @@ impl ArmadaEngine {
     }
 
     pub(super) fn account_holds(&self) -> Vec<AccountHold> {
-        let holds = self.refresh_holds(&mut self.ownership.refresh.lock().unwrap());
-        self.ownership.holds_loaded.store(true, std::sync::atomic::Ordering::Release);
-        *self.ownership.holds_checked_at.lock().unwrap() = Some(Instant::now());
-        *self.ownership.switches_cache.lock().unwrap() = None;
-        holds
-    }
-
-    /// Short-TTL cached account holds for hot status RPCs (`DaemonStatus`):
-    /// populates once on first call, starts the file watch so file changes refresh
-    /// promptly, and bounds staleness to 2 s even for external Token Manager IPC changes.
-    pub(super) fn cached_account_holds(&self) -> Vec<AccountHold> {
-        if self.ownership.holds_loaded.load(std::sync::atomic::Ordering::Acquire) {
-            let fresh = self.ownership.holds_checked_at.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_secs(2));
-            if fresh {
-                return self.ownership.current.lock().unwrap().clone();
-            }
-        }
-        self.watch_account_files();
-        self.account_holds()
-    }
-
-    /// Short-TTL cached Token Manager switches for `DaemonStatus { include_token_pool: true }`,
-    /// invalidated whenever ownership or pool mutations occur.
-    pub(super) fn cached_pool_switches(&self) -> olo_armada_proto::TokenPool {
-        if let Some((at, cached)) = &*self.ownership.switches_cache.lock().unwrap()
-            && at.elapsed() < Duration::from_secs(2)
-        {
-            return cached.clone();
-        }
-        let switches = self.pool_for_requests().switches();
-        *self.ownership.switches_cache.lock().unwrap() = Some((Instant::now(), switches.clone()));
-        switches
+        self.refresh_holds(&mut self.ownership.refresh.lock().unwrap())
     }
 
     pub(crate) fn status_settings_changed(&self, cli: CliKind, changed: bool) {
@@ -208,9 +174,6 @@ impl ArmadaEngine {
 
     fn refresh_holds(&self, state: &mut Refresh) -> Vec<AccountHold> {
         let now = self.read_holds(state);
-        self.ownership.holds_loaded.store(true, std::sync::atomic::Ordering::Release);
-        *self.ownership.holds_checked_at.lock().unwrap() = Some(Instant::now());
-        *self.ownership.switches_cache.lock().unwrap() = None;
         let Refresh { told, .. } = state;
         if !now.is_empty() {
             self.watch_ownership();
@@ -359,8 +322,6 @@ impl ArmadaEngine {
             return Err(failed(h.line()));
         }
         let host = self.pool.host().map(PoolAt::Named).unwrap_or(PoolAt::Nowhere);
-        let res = host.ask(&ask).map(drop).map_err(failed);
-        *self.ownership.switches_cache.lock().unwrap() = None;
-        res
+        host.ask(&ask).map(drop).map_err(failed)
     }
 }

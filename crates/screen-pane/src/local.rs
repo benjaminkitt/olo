@@ -201,9 +201,9 @@ fn peer_belongs_to_session(peer_pid: i32, session_pid: i32) -> bool {
     }
     let mut cur = peer_pid;
     for _ in 0..8 {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{cur}/stat")) else { return false };
-        let Some((_, rest)) = stat.rsplit_once(')') else { return false };
-        let mut fields = rest.split_whitespace();
+        let Ok(stat) = std::fs::read(format!("/proc/{cur}/stat")) else { return false };
+        let Some(rest) = screens::stat_tail(&stat) else { return false };
+        let mut fields = rest.split_ascii_whitespace();
         let _state = fields.next();
         let ppid = fields.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
         let pgrp = fields.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
@@ -812,6 +812,8 @@ use tests::CaptureAttempt;
 
 fn start_live(screen: &WatchedScreen, modifiers: &[u64], watch: &LiveWatch, generation: &CaptureGeneration) -> Result<CaptureAttempt, WatchError> {
     let deadline = Instant::now() + LIVE_SETUP_TIMEOUT;
+    #[cfg(test)]
+    let deadline = if tests::HOLD_LIVE_SETUP.load(Ordering::Acquire) { Instant::now() + Duration::from_secs(120) } else { deadline };
     let waker = Waker::new().map_err(WatchError::Unavailable)?;
     {
         let mut slot = watch.live.lock().unwrap_or_else(|e| e.into_inner());
@@ -1504,6 +1506,7 @@ mod tests {
     }
 
     static REFUSE_LIVE_WORKER: Mutex<Option<&'static str>> = Mutex::new(None);
+    pub(super) static HOLD_LIVE_SETUP: AtomicBool = AtomicBool::new(false);
     pub(super) static LIVE_PREVIOUSLY_STREAMED: AtomicBool = AtomicBool::new(false);
     pub(super) static REFUSE_FIRST_BUFFER: AtomicBool = AtomicBool::new(false);
     pub(super) static FIXTURE_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
@@ -1604,7 +1607,11 @@ mod tests {
 
     impl WatchFixture {
         fn new(name: &str, socket: &str) -> Self {
-            let session = Command::new("/usr/bin/sleep").arg0("olo-session").arg("75").env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", screens::runtime_dir()).spawn().unwrap();
+            let session = Command::new("/usr/bin/sleep").arg0("olo-session").arg("75").env_clear().env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", screens::runtime_dir()).spawn().unwrap();
+            Self::from_child(name, socket, session)
+        }
+
+        fn from_child(name: &str, socket: &str, session: Child) -> Self {
             let screen = Screen {
                 name: name.into(),
                 wayland_display: format!("{socket}.wayland"),
@@ -1629,7 +1636,7 @@ mod tests {
         fn publish(&self) {
             let dir = screens::dir();
             std::fs::create_dir_all(&dir).unwrap();
-            let until = Instant::now() + Duration::from_secs(3);
+            let until = Instant::now() + LONG_ENOUGH;
             while !screens::is_screen_session_alive_in(&dir, self.screen.pid, &self.screen.name, None) {
                 assert!(Instant::now() < until, "the fixture session did not become visible in procfs");
                 std::thread::sleep(Duration::from_millis(5));
@@ -1644,6 +1651,84 @@ mod tests {
             let _ = self.session.kill();
             let _ = self.session.wait();
             let _ = std::fs::remove_file(self.descriptor());
+        }
+    }
+
+    #[test]
+    fn ownership_followup_non_utf8_process_name_keeps_identity_and_peer() {
+        const CHILD: &str = "OLO_SCREEN_RAW_COMM_FIXTURE";
+        const TEST: &str = "local::tests::ownership_followup_non_utf8_process_name_keeps_identity_and_peer";
+        const ARGS: [&str; 3] = ["--exact", TEST, "--test-threads=1"];
+        // SAFETY: getppid() has no preconditions.
+        let parent = unsafe { libc::getppid() };
+        if std::env::var(CHILD).ok().and_then(|marker| marker.parse::<libc::pid_t>().ok()) == Some(parent)
+            && std::env::args_os().eq(std::iter::once("olo-session").chain(ARGS).map(std::ffi::OsString::from))
+        {
+            let pid = std::process::id();
+            // libtest may execute this function on a worker thread. Set the
+            // process leader's comm, which /proc/PID/stat reports.
+            std::fs::write(format!("/proc/self/task/{pid}/comm"), b"olo)\xff (x)").unwrap();
+            let _ = std::io::stdin().read(&mut [0]);
+            return;
+        }
+        if fixture_in_private_cwd(TEST) {
+            return;
+        }
+        let session = Command::new(std::env::current_exe().unwrap())
+            .arg0("olo-session")
+            .args(ARGS)
+            .env_clear()
+            .env(CHILD, std::process::id().to_string())
+            .env("OLO_SCREEN", "raw-comm")
+            .env("XDG_RUNTIME_DIR", screens::runtime_dir())
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let fixture = WatchFixture::from_child("raw-comm", "raw", session);
+        fixture.publish();
+        let pid = fixture.screen.pid;
+        let until = Instant::now() + LONG_ENOUGH;
+        while !std::fs::read(format!("/proc/{pid}/stat")).is_ok_and(|stat| std::str::from_utf8(&stat).is_err()) {
+            assert!(Instant::now() < until, "fixture comm did not contain raw bytes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let start_ticks_known = screens::proc_start_ticks(pid).is_some();
+        let peer_verified = peer_belongs_to_session(pid, std::process::id() as i32);
+        assert_eq!((start_ticks_known, peer_verified), (true, true));
+        println!("raw comm identity and peer verified");
+    }
+
+    #[test]
+    fn ownership_fix2_inherited_raw_comm_marker_does_not_skip_assertions() {
+        let test = "local::tests::ownership_followup_non_utf8_process_name_keeps_identity_and_peer";
+        for marker in ["0".to_owned(), std::process::id().to_string()] {
+            let scratch = crate::test_dir::new("raw-comm-parent-");
+            let path = scratch.path();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test, "--nocapture"])
+                .current_dir(path)
+                .env("OLO_LINT_OWN_PROGRAM", "1")
+                .env("OLO_SCREEN_TEST_NAME", test)
+                .env("OLO_SCREEN_TEST_DIR", path)
+                .env("TMPDIR", path)
+                .env("HOME", path)
+                .env("XDG_RUNTIME_DIR", ".")
+                .env("XDG_CONFIG_HOME", path.join("config"))
+                .env("XDG_STATE_HOME", path.join("state"))
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("WAYLAND_SOCKET")
+                .env_remove("OLO_SOCKET")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .env("OLO_SCREEN_RAW_COMM_FIXTURE", &marker)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut checked = false;
+            let result = olo_kit::lint::follow(child, olo_kit::lint::HANG_GUARD, |line| checked |= line.contains("raw comm identity and peer verified"));
+            assert!(matches!(result, Ok(ref followed) if followed.status.success()));
+            assert!(checked, "the normal test process entered the helper branch with inherited marker {marker}");
         }
     }
 
@@ -1754,14 +1839,17 @@ mod tests {
         std::fs::hard_link(&fixture.screen.wayland_display, screens::runtime_dir().join(&fixture.screen.wayland_display)).unwrap();
         listener.set_nonblocking(true).unwrap();
         fixture.publish();
+        // The peer must close because pause or Stop cancelled setup, not because
+        // the handshake itself reached its deadline.
+        HOLD_LIVE_SETUP.store(true, Ordering::Release);
         let source = LocalScreenSource::from_running(&fixture.screen, None, None);
         let (mut watch, _events) = watch_events(&source, vec![0]);
         let ready = || {
-            let until = Instant::now() + Duration::from_secs(3);
+            let until = Instant::now() + LONG_ENOUGH;
             loop {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        stream.set_read_timeout(Some(Duration::from_millis(800))).unwrap();
+                        stream.set_read_timeout(Some(LONG_ENOUGH)).unwrap();
                         stream.read_exact(&mut [0]).unwrap();
                         return stream;
                     }

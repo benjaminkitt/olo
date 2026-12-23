@@ -783,10 +783,11 @@ fn again(action: &str, path: &Path, receipt: FileId) {
 }
 
 /// Waits (a little, at most) for `notes`' notification to have been
-/// sent: a program about to end. Said if it wasn't.
+/// sent, and a click on it as it showed done: a program about to end.
+/// Said if it wasn't.
 pub fn sent(notes: Option<&Notifier>) {
     if let Some(n) = notes
-        && !n.sync(SENT_WITHIN)
+        && !n.delivered(SENT_WITHIN)
     {
         eprintln!("olo-screenshot: its notification wasn't seen sent (no notifications running?)");
     }

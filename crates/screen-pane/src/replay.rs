@@ -112,9 +112,11 @@ pub(crate) enum ReplayMsg {
     },
 }
 
-/// Emitted whenever history updates arrive so the pane can refresh its header
-/// counts/timestamps and inform the host sidebar.
-pub(crate) struct ReplayUpdated;
+/// Notify the pane about newly applied action history or a change to its controls.
+pub(crate) enum ReplayUpdated {
+    HistoryApplied,
+    ExportControlsChanged,
+}
 
 /// How long a click's ring and a key's caption stay over the picture.
 const RING_MS: u64 = 700;
@@ -584,7 +586,7 @@ impl Replay {
                 r.pick();
                 r.revealed = None;
                 if !r.source.info().capabilities.can_export_discontiguous {
-                    cx.emit(ReplayUpdated);
+                    cx.emit(ReplayUpdated::ExportControlsChanged);
                 }
                 cx.invalidate();
             }
@@ -764,6 +766,7 @@ impl Replay {
                     cx.invalidate();
                     return;
                 }
+                let actions_changed = reset || !actions.is_empty();
                 let from = if reset { 0 } else { self.actions.len() };
                 if reset {
                     self.actions = actions;
@@ -821,7 +824,7 @@ impl Replay {
                 } else {
                     self.playhead = self.playhead.clamp(start, end);
                 }
-                cx.emit(ReplayUpdated);
+                cx.emit(if actions_changed { ReplayUpdated::HistoryApplied } else { ReplayUpdated::ExportControlsChanged });
                 cx.invalidate();
             }
             ReplayMsg::Frame { source_gen, epoch, want, actual_at, shot } => {
@@ -1086,6 +1089,11 @@ impl Replay {
         self.search.read(cx).is_focused(cx)
     }
 
+    #[cfg(test)]
+    pub(crate) fn choose_search_for_test(&self, text: &str, cx: &mut Cx<Self>) {
+        self.search.update(cx, |search, cx| search.choose(text, cx));
+    }
+
     fn scrub(&mut self, secs: f32, cx: &mut Cx<Self>) {
         let (start, end) = self.range();
         self.selected_oversized = None;
@@ -1203,7 +1211,7 @@ impl Replay {
                 r.revealed = Some(i);
             }
             if !r.source.info().capabilities.can_export_discontiguous {
-                cx.emit(ReplayUpdated);
+                cx.emit(ReplayUpdated::ExportControlsChanged);
             }
             cx.invalidate();
         }))
@@ -1919,6 +1927,45 @@ mod tests {
         assert_eq!(tr.request_for(Some(5_000)), Some(5_000));
         assert_eq!(tr.missed, None);
         assert_eq!(tr.missed_reason, None);
+    }
+
+    #[test]
+    fn history_fix1_following_requests_changed_frames_after_the_clock_steps_back() {
+        use olo_screen_codec::{Frame, OwnedPlayer, Writer, olof::SegmentCache};
+        let folder = crate::test_dir::new("history-follow-clock-");
+        let dir = folder.path();
+        let picture = |pixel| Frame { width: 1, height: 1, rgba: vec![pixel; 4] };
+        let mut writer = Writer::new(dir.to_owned(), u64::MAX);
+        writer.add(picture(1), 200).unwrap();
+        let mut cache = SegmentCache::new();
+        let initial = cache.scan(dir);
+        let mut player = OwnedPlayer::new(initial.segments.clone());
+        let mut index = FrameIndex::from_segments(&initial.segments);
+        let mut tracker = FrameTracker::default();
+        let first = index.last().unwrap();
+        assert_eq!(tracker.request_for(Some(first)), Some(200));
+        let (at, pixels) = player.at(first).unwrap();
+        assert_eq!(pixels, &picture(1));
+        assert!(tracker.accept_frame(0, first, at, Some(first)));
+
+        // Follow the new tail using the same mark picker and request tracker
+        // as Replay, while an old frame reply could still be in flight.
+        let mut previous = first;
+        for (raw, pixel) in [(150, 2), (150, 3)] {
+            writer.add(picture(pixel), raw).unwrap();
+            let scan = cache.scan(dir);
+            assert!(scan.changed && !scan.replaced);
+            index = FrameIndex::from_segments(&scan.segments);
+            player.update(scan.segments);
+            tracker.on_index_grown();
+            let want = index.frame_time(index.last().unwrap()).unwrap();
+            assert_eq!(tracker.request_for(Some(want)), Some(previous + 1));
+            assert!(!tracker.accept_frame(0, previous, previous, Some(want)));
+            let (at, pixels) = player.at(want).unwrap();
+            assert_eq!((at, pixels), (want, &picture(pixel)));
+            assert!(tracker.accept_frame(0, want, at, Some(want)));
+            previous = want;
+        }
     }
 
     #[test]

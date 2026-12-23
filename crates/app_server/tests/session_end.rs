@@ -7,8 +7,8 @@
 //! does (`Event::SessionEnding`) and answers its notice's buttons. What it
 //! checks is what a person would meet: a program asked out of turn, a
 //! session that ends while a program still has unsaved work, a program
-//! that never answers holding the session for good, and a crash that
-//! leaves the act waiting.
+//! that never answers holding the session for good, a program the person
+//! has quit holding it, and a crash that leaves the act waiting.
 
 #[path = "../../../tools/dev/test_dir.rs"]
 pub mod test_dir;
@@ -94,13 +94,73 @@ fn title(name: &str) -> String {
     format!("{name} draft")
 }
 
-struct Blank;
+/// What [`COPIES`] copies.
+const COPIED: &str = "words to paste";
+/// Copies [`COPIED`] once its window has the keyboard, and stays running
+/// with its window closed.
+const COPIES: &str = "copies";
+/// Copies as [`COPIES`] does, and takes back what it copied as soon as it
+/// has quit and runs on for it, so it ends at once. It writes what
+/// [`QUITS`] does.
+const TAKES_BACK: &str = "takes-back";
+/// Does what [`TAKES_BACK`] does, and waits for app_server no longer than
+/// a program of Olo's.
+const HURRIES: &str = "hurries";
+/// Says when there is text it could paste.
+const PASTES: &str = "pastes";
+/// Told to quit, it stops halfway, as a program busy with what it does as
+/// it ends: its looper has ended and its windows are still open, until it
+/// is told to go.
+const LEAVES: &str = "leaves";
+/// Writes what it and app_server say to each other on its standard error
+/// (`Program::read_before_it_hung_up`).
+const QUITS: &str = "quits";
+/// Does as [`QUITS`] does, and is told to quit with no question up.
+const QUITS_UNASKED: &str = "quits-unasked";
+
+fn copied() -> olo_interface::ClipboardItem {
+    olo_interface::ClipboardItem::new_string(COPIED.into())
+}
+
+/// Whether program `name` copies [`COPIED`]. (Started alone: another
+/// program's window, as it opens, takes the keyboard.)
+fn copies(name: &str) -> bool {
+    name == COPIES || takes_back(name)
+}
+
+/// Whether program `name` takes back what it copied as it quits.
+fn takes_back(name: &str) -> bool {
+    matches!(name, TAKES_BACK | HURRIES)
+}
+
+/// A program's window: empty.
+struct Blank {
+    name: String,
+    /// It has seen text on the clipboard: its own copy, or another's.
+    done: bool,
+}
 
 impl View for Blank {
     type Message = ();
 
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
+        if !self.done && olo_interface::clipboard::has_text() {
+            self.done = true;
+            match self.name.as_str() {
+                PASTES => println!("{SAYS}can paste"),
+                name if copies(name) => println!("{SAYS}copied"),
+                _ => {}
+            }
+        }
         div().size_full().into_element()
+    }
+
+    fn window_activated(&mut self, active: bool, _: &mut Cx<Self>) {
+        // (Again if the keyboard went before the copy was made: only the
+        // program that has it can copy.)
+        if copies(&self.name) && active && !self.done {
+            olo_interface::clipboard::write(copied());
+        }
     }
 }
 
@@ -131,8 +191,39 @@ fn program(name: &str) {
     // (One named "held" answers its last check as the test says, as the
     // first time.)
     let checks_itself = !name.starts_with("held");
+    // (Quit while app_server runs, it waits for its answers as long as the
+    // test does, however busy the computer is. One that ends with the
+    // session keeps the limit: it waits for a display thread that has
+    // gone.)
+    if matches!(name, COPIES | TAKES_BACK | LEAVES | QUITS | QUITS_UNASKED) {
+        olo_interface::quit_limit_for_tests(headless::HANG_GUARD);
+    }
+    let (copies, takes_back) = (copies(name), takes_back(name));
+    olo_interface::before_lingering(move || {
+        if takes_back {
+            olo_interface::clipboard::withdraw(copied());
+        }
+        // (Said by the display thread once it has done that: what to paste
+        // is chosen there, and with nothing chosen app_server isn't asked.)
+        let said = |_: &[String]| {
+            println!("{SAYS}lingering");
+            Vec::new()
+        };
+        olo_interface::clipboard::paste_bounded(said, |_| {});
+    });
+    let (go, told_to_go) = mpsc::channel();
+    if name == LEAVES {
+        olo_interface::on_looper_exit(move || {
+            println!("{SAYS}leaving");
+            let _ = told_to_go.recv();
+        });
+    }
+    let blank = Blank { name: name.to_owned(), done: false };
     olo_interface::run(&id, move |app| {
-        app.open_window(WindowSpec::new(window, 240.0, 160.0), |_| Blank);
+        if copies {
+            olo_interface::stay_resident();
+        }
+        let window = app.open_window(WindowSpec::new(window, 240.0, 160.0), move |_| blank);
         let asked: Arc<Mutex<Asked>> = Arc::default();
         let held = asked.clone();
         olo_interface::on_session_ending(app, move |_, event| {
@@ -154,6 +245,49 @@ fn program(name: &str) {
         });
         thread::spawn(move || {
             for line in std::io::stdin().lines().map_while(Result::ok) {
+                match line.as_str() {
+                    "quit" => {
+                        olo_interface::quit();
+                        continue;
+                    }
+                    "close" => {
+                        window.close();
+                        continue;
+                    }
+                    // (Answers to no act, which app_server passes over: far
+                    // more than a socket takes while it reads none.)
+                    "fill" => {
+                        for _ in 0..40_000 {
+                            olo_interface::SessionEnding::new(0, olo_interface::SessionEnd::LogOut).asking();
+                        }
+                        continue;
+                    }
+                    // (Its standard streams take the only places it may
+                    // have: whatever it closes, it can open nothing.)
+                    "no files" => {
+                        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                        // SAFETY: both calls only read and write `limit`, and
+                        // lowering a limit needs no privilege.
+                        let lowered = unsafe {
+                            libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit);
+                            limit.rlim_cur = 3;
+                            libc::setrlimit(libc::RLIMIT_NOFILE, &limit)
+                        };
+                        assert_eq!(lowered, 0, "the limit on its files stayed");
+                        let full = std::fs::File::open("/dev/null").is_err_and(|e| e.raw_os_error() == Some(libc::EMFILE));
+                        println!("{SAYS}{}", if full { "no file left" } else { "a file left" });
+                        continue;
+                    }
+                    "go" => {
+                        let _ = go.send(());
+                        continue;
+                    }
+                    "paste" => {
+                        olo_interface::clipboard::paste_item(|item| println!("{SAYS}pasted {}", item.and_then(|i| i.text()).unwrap_or_default()));
+                        continue;
+                    }
+                    _ => {}
+                }
                 let mut asked = asked.lock().unwrap();
                 let act = asked.act.expect("told to answer before it was asked");
                 match line.as_str() {
@@ -422,6 +556,7 @@ impl Program {
             .env("MESA_SHADER_CACHE_DISABLE", "true")
             .env("VK_LOADER_DRIVERS_SELECT", "lvp*")
             .env("LP_NUM_THREADS", "2")
+            .envs((matches!(name, QUITS | QUITS_UNASKED) || takes_back(name)).then_some(("WAYLAND_DEBUG", "client")))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(std::fs::File::create(&errors).unwrap())
@@ -480,6 +615,50 @@ impl Program {
                 self.failure("a program to end")
             }
         }
+    }
+
+    /// What the program, which has ended, and app_server said to each
+    /// other from when it let go of the session's end until app_server had
+    /// read that. None if it hung up before: app_server reads nothing more
+    /// from a program that has, and gone at once in its turn, it would be
+    /// taken for one that crashed.
+    fn until_read(&self) -> Option<String> {
+        let said = std::fs::read_to_string(&self.logs[1]).unwrap();
+        let mut lines = said.lines().skip_while(|l| !(l.contains("olo_session_end_manager_v1") && l.contains(".destroy()")));
+        let callback = lines.find_map(|l| Some(l.split_once(".sync(new id ")?.1.trim_end_matches(')')))?;
+        let lines: Vec<&str> = lines.collect();
+        let read = lines.iter().position(|l| l.contains(&format!("{callback}.done(")))?;
+        Some(lines[..read].join("\n"))
+    }
+}
+
+/// A process held still, let go again however the test ends: one that
+/// app_server started would outlive it.
+struct Held(i32);
+
+impl Held {
+    fn new(pid: i32) -> Self {
+        // SAFETY: a plain signal to a process of this test's, by its PID.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0, "process {pid} couldn't be held still");
+        Self(pid)
+    }
+
+    /// The test's app_server, once it has stopped: it reads nothing and
+    /// says nothing until this is dropped.
+    fn app_server(server: &Server) -> Self {
+        let held = Self::new(server.pid as i32);
+        // SAFETY: `waitid` fills in the siginfo_t given, which any bytes
+        // are. (It leaves the child's end for its own thread to reap.)
+        let stopped = unsafe { libc::waitid(libc::P_PID, server.pid, &mut std::mem::zeroed(), libc::WSTOPPED) };
+        assert_eq!(stopped, 0, "app_server ended while the test held it still");
+        held
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`.
+        unsafe { libc::kill(self.0, libc::SIGCONT) };
     }
 }
 
@@ -856,6 +1035,258 @@ fn a_program_that_drops_the_manager_it_was_asked_on_cancels_the_act() {
     acts.until(1, SessionEndWhy::LogOut, SessionEndState::Cancelled { stopped: Some(REBINDS_APP_ID.into()) });
 }
 
+/// The same with no other manager held: its question went with it, and
+/// nobody has answered it. Passed over as a program that quits is, its
+/// unsaved work would go with the session.
+#[test]
+#[ignore = "live: a Wayland client of Olo's protocol on a headless app_server"]
+fn a_program_that_lets_go_with_its_question_up_cancels_the_act() {
+    const TEST: &str = "a_program_that_lets_go_with_its_question_up_cancels_the_act";
+    if std::env::var(PROGRAM).is_ok() {
+        return plain(Plainly::Rebinds);
+    }
+    let server = Server::start();
+    let mut rebinds = Program::start(&server, TEST, REBINDS);
+    open(&server, &["Rebinder".into()], "Rebinder");
+    let mut acts = Acts::follow(&server);
+    server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
+    assert_eq!(rebinds.said(), "ending 1 LogOut");
+    rebinds.tell("ask");
+    acts.until(1, SessionEndWhy::LogOut, waiting(REBINDS_APP_ID, None));
+    assert_eq!(rebinds.said(), "asked");
+    rebinds.tell("drop-asked");
+    acts.until(1, SessionEndWhy::LogOut, SessionEndState::Cancelled { stopped: Some(REBINDS_APP_ID.into()) });
+}
+
+/// A program of Olo's that quits as its turn comes lets go of its manager
+/// with the question unread: it had nothing to ask, so the session's end
+/// goes on. Before, the act was cancelled as if the program had crashed.
+#[test]
+#[ignore = "live: a Wayland client of Olo's protocol on a headless app_server"]
+fn a_program_that_lets_go_with_no_question_up_stops_nothing() {
+    const TEST: &str = "a_program_that_lets_go_with_no_question_up_stops_nothing";
+    if std::env::var(PROGRAM).is_ok() {
+        return plain(Plainly::Rebinds);
+    }
+    let server = Server::start();
+    let mut rebinds = Program::start(&server, TEST, REBINDS);
+    open(&server, &["Rebinder".into()], "Rebinder");
+    let mut acts = Acts::follow(&server);
+    server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
+    assert_eq!(rebinds.said(), "ending 1 LogOut");
+    rebinds.tell("drop-asked");
+    acts.until(1, SessionEndWhy::LogOut, SessionEndState::Ended);
+}
+
+/// A program quit with what it copied still on the clipboard runs on with
+/// no window so that it can be pasted. Log Out passes it over: before, the
+/// session waited for its answer for good, and the notice named a program
+/// the person had closed. Another program's Cancel leaves what was copied
+/// there to paste, and the program ends with the session.
+#[test]
+#[ignore = "live: kit programs on a headless app_server"]
+fn a_program_that_quit_holding_the_clipboard_never_holds_up_the_session() {
+    const TEST: &str = "a_program_that_quit_holding_the_clipboard_never_holds_up_the_session";
+    if let Ok(name) = std::env::var(PROGRAM) {
+        return program(&name);
+    }
+    let server = Server::start();
+    let mut copies = Program::start(&server, TEST, COPIES);
+    open(&server, &[title(COPIES)], &title(COPIES));
+    assert_eq!(copies.said(), "copied");
+    copies.tell("quit");
+    assert_eq!(copies.said(), "lingering", "the program didn't run on for what it copied");
+    windows_once(&server, |windows| !listed(windows, &title(COPIES)));
+    let mut pastes = Program::start(&server, TEST, PASTES);
+    open(&server, &[title(PASTES)], &title(PASTES));
+    assert_eq!(pastes.said(), "can paste");
+
+    let mut acts = Acts::follow(&server);
+    let log_out = || server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
+    log_out();
+    assert_eq!(pastes.said(), "ending 1 LogOut");
+    pastes.tell("ask");
+    acts.until(1, SessionEndWhy::LogOut, waiting(&app_id(PASTES), None));
+    pastes.tell("refuse");
+    acts.until(1, SessionEndWhy::LogOut, SessionEndState::Cancelled { stopped: None });
+    assert_eq!(pastes.said(), "cancelled 1");
+    pastes.tell("paste");
+    assert_eq!(pastes.said(), format!("pasted {COPIED}"), "what was copied went with a log out that was cancelled");
+
+    log_out();
+    assert_eq!(pastes.said(), "ending 2 LogOut");
+    pastes.tell("agree");
+    acts.until(2, SessionEndWhy::LogOut, SessionEndState::Ended);
+    assert!(copies.ended().success(), "the program didn't end with the session");
+}
+
+/// A program asked while it quits agrees, though its looper has ended and
+/// nothing of its own can answer: before, the question was kept for a
+/// looper that never came. Here its windows are still open, as they are
+/// until it has done what it does as it ends.
+#[test]
+#[ignore = "live: kit programs on a headless app_server"]
+fn a_program_asked_while_it_quits_agrees() {
+    const TEST: &str = "a_program_asked_while_it_quits_agrees";
+    if let Ok(name) = std::env::var(PROGRAM) {
+        return program(&name);
+    }
+    let server = Server::start();
+    let mut after = Program::start(&server, TEST, "after");
+    let mut leaves = Program::start(&server, TEST, LEAVES);
+    open(&server, &[title("after"), title(LEAVES)], &title(LEAVES));
+    let mut acts = Acts::follow(&server);
+    leaves.tell("quit");
+    assert_eq!(leaves.said(), "leaving");
+    server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
+    assert_eq!(after.said(), "ending 1 LogOut", "the session waited for a program that was quitting");
+    // (Gone during another program's turn, it stops nothing.)
+    leaves.tell("go");
+    assert!(leaves.ended().success());
+    after.tell("agree");
+    acts.until(1, SessionEndWhy::LogOut, SessionEndState::Ended);
+}
+
+/// A program the person quits while the session asks it has nothing left
+/// to ask, whether its question is up or not: the session's end goes on.
+/// Before, the act was cancelled, naming the program as one that stopped
+/// before it answered.
+#[test]
+#[ignore = "live: kit programs on a headless app_server"]
+fn a_program_quit_while_it_is_asked_agrees() {
+    const TEST: &str = "a_program_quit_while_it_is_asked_agrees";
+    if let Ok(name) = std::env::var(PROGRAM) {
+        return program(&name);
+    }
+    let server = Server::start();
+    let mut after = Program::start(&server, TEST, "after");
+    open(&server, &[title("after")], &title("after"));
+    let mut acts = Acts::follow(&server);
+    for (act, name) in [(1, QUITS), (2, QUITS_UNASKED)] {
+        let mut quits = Program::start(&server, TEST, name);
+        open(&server, &[title(name)], &title(name));
+        server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
+        assert_eq!(quits.said(), format!("ending {act} LogOut"));
+        if name == QUITS {
+            quits.tell("ask");
+            acts.until(act, SessionEndWhy::LogOut, waiting(&app_id(name), Some(&app_id("after"))));
+        }
+        quits.tell("quit");
+        assert_eq!(after.said(), format!("ending {act} LogOut"), "{name}, quit in its turn, stopped the log out");
+        assert!(quits.ended().success());
+        assert!(quits.until_read().is_some(), "{name} hung up before app_server had read that it let go of the session's end");
+        after.tell("refuse");
+        acts.until(act, SessionEndWhy::LogOut, SessionEndState::Cancelled { stopped: None });
+        assert_eq!(after.said(), format!("cancelled {act}"));
+    }
+}
+
+/// A program quit in its turn that runs on for what it copied, and ends
+/// at once because that has gone, stops nothing either: before, it could
+/// be taken for one that crashed, and the log out was cancelled. app_server
+/// is held still until the program has taken its copy back, so its answer
+/// never comes first. (The window is closed before: Mesa waits for
+/// app_server as a window goes.)
+#[test]
+#[ignore = "live: kit programs on a headless app_server"]
+fn a_program_that_takes_back_its_copy_as_it_quits_agrees() {
+    const TEST: &str = "a_program_that_takes_back_its_copy_as_it_quits_agrees";
+    if let Ok(name) = std::env::var(PROGRAM) {
+        return program(&name);
+    }
+    let server = Server::start();
+    let mut takes_back = Program::start(&server, TEST, TAKES_BACK);
+    open(&server, &[title(TAKES_BACK)], &title(TAKES_BACK));
+    assert_eq!(takes_back.said(), "copied");
+    takes_back.tell("close");
+    windows_once(&server, |windows| !listed(windows, &title(TAKES_BACK)));
+    let mut after = Program::start(&server, TEST, "after");
+    open(&server, &[title("after")], &title("after"));
+    let mut acts = Acts::follow(&server);
+    server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
+    assert_eq!(takes_back.said(), "ending 1 LogOut");
+    let held = Held::app_server(&server);
+    takes_back.tell("quit");
+    assert_eq!(takes_back.said(), "lingering", "the program didn't run on for what it copied");
+    drop(held);
+    assert_eq!(after.said(), "ending 1 LogOut", "a program whose copy went as it quit stopped the log out");
+    assert!(takes_back.ended().success());
+    let meanwhile = takes_back.until_read().expect("the program hung up before app_server had read that it let go of the session's end");
+    assert!(meanwhile.contains(".set_selection(nil"), "the copy wasn't taken back before app_server had read that: {meanwhile}");
+    after.tell("agree");
+    acts.until(1, SessionEndWhy::LogOut, SessionEndState::Ended);
+}
+
+/// A program quit while app_server is too busy to read, with more to send
+/// than its socket takes, sends the rest as soon as there's room: before,
+/// it slept on what said that it had quit, for as long as nothing else was
+/// copied, and the log out waited with it.
+#[test]
+#[ignore = "live: kit programs on a headless app_server"]
+fn a_program_that_quits_with_its_socket_full_agrees() {
+    quits_with_its_socket_full("a_program_that_quits_with_its_socket_full_agrees", true);
+}
+
+/// So does one with as many files open as it may have, which can't open
+/// one more to watch its socket for room.
+#[test]
+#[ignore = "live: kit programs on a headless app_server"]
+fn a_program_that_quits_with_its_socket_full_and_no_file_left_agrees() {
+    quits_with_its_socket_full("a_program_that_quits_with_its_socket_full_and_no_file_left_agrees", false);
+}
+
+/// The test `test`, of a program that quits with its socket full:
+/// `files` is whether it can still open files.
+fn quits_with_its_socket_full(test: &str, files: bool) {
+    if let Ok(name) = std::env::var(PROGRAM) {
+        return program(&name);
+    }
+    let server = Server::start();
+    let mut copies = Program::start(&server, test, COPIES);
+    open(&server, &[title(COPIES)], &title(COPIES));
+    assert_eq!(copies.said(), "copied");
+    copies.tell("close");
+    windows_once(&server, |windows| !listed(windows, &title(COPIES)));
+    let mut after = Program::start(&server, test, "after");
+    open(&server, &[title("after")], &title("after"));
+    let mut acts = Acts::follow(&server);
+    server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: false });
+    assert_eq!(copies.said(), "ending 1 LogOut");
+    if !files {
+        copies.tell("no files");
+        assert_eq!(copies.said(), "no file left");
+    }
+    let held = Held::app_server(&server);
+    copies.tell("fill");
+    copies.tell("quit");
+    assert_eq!(copies.said(), "lingering", "the program didn't run on for what it copied");
+    drop(held);
+    assert_eq!(after.said(), "ending 1 LogOut", "the log out waited for a program that had quit");
+    after.tell("agree");
+    acts.until(1, SessionEndWhy::LogOut, SessionEndState::Ended);
+    assert!(copies.ended().success(), "the program didn't end with the session");
+}
+
+/// A program that quits ends though app_server hangs and never says that
+/// it has read anything: without a limit it would run on, unseen, for good.
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn a_program_that_quits_ends_though_app_server_hangs() {
+    const TEST: &str = "a_program_that_quits_ends_though_app_server_hangs";
+    if let Ok(name) = std::env::var(PROGRAM) {
+        return program(&name);
+    }
+    let server = Server::start();
+    let mut hurries = Program::start(&server, TEST, HURRIES);
+    open(&server, &[title(HURRIES)], &title(HURRIES));
+    assert_eq!(hurries.said(), "copied");
+    hurries.tell("close");
+    windows_once(&server, |windows| !listed(windows, &title(HURRIES)));
+    let _held = Held::app_server(&server);
+    hurries.tell("quit");
+    assert!(hurries.ended().success());
+}
+
 /// A program not Olo's, waiting in line, that binds Olo's protocol before
 /// its turn comes is asked on it, its windows left open. Before, the line
 /// had it as a program not Olo's, and its window was closed.
@@ -972,19 +1403,7 @@ fn a_program_app_server_started_itself_is_never_offered_to_quit() {
             break;
         }
     }
-    // (Let go again however the test ends: a lock screen left stopped
-    // would outlive it.)
-    struct Stopped(i32);
-    impl Drop for Stopped {
-        fn drop(&mut self) {
-            // SAFETY: a plain signal to the lock screen this test's own
-            // app_server started, by its PID.
-            unsafe { libc::kill(self.0, libc::SIGCONT) };
-        }
-    }
-    // SAFETY: as above.
-    unsafe { libc::kill(pid, libc::SIGSTOP) };
-    let stopped = Stopped(pid);
+    let held = Held::new(pid);
     server.ask(Request::EndSession { why: SessionEndWhy::LogOut, dry_run: true });
     server.ask(Request::EndSessionWaitOver);
     let waiting = loop {
@@ -998,7 +1417,7 @@ fn a_program_app_server_started_itself_is_never_offered_to_quit() {
             end => panic!("hit the hang guard waiting for the lock screen's wait to be over ({end:?})"),
         }
     };
-    drop(stopped);
+    drop(held);
     assert!(!waiting.quit, "the notice offers to quit a program app_server started, by app_server's own process: {waiting:?}");
     assert_eq!(waiting.app_id, "olo-lock", "the notice names app_server for the lock screen");
     assert!(server.ipc().request(&Request::EndUnanswering { serial: serial + 1, turn: waiting.turn }).is_err(), "the lock screen's turn could be ended");

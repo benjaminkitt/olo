@@ -864,7 +864,7 @@ impl ArmadaEngine {
             CliKind::Codex | CliKind::Antigravity | CliKind::Pi => match crate::conversations::owner(stored.manifest.cli, store, cwd, id) {
                 Owner::Its => {}
                 Owner::Another { folders, .. } => {
-                    return refused(format!("{id} is of {} by its record, not of {cwd}", folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" and ")));
+                    return refused(format!("{id} is of {} by its record, not of {cwd}", self.folders_named(&folders)));
                 }
                 Owner::Unknown { why, .. } => return refused(format!("{id} couldn't be checked as {cwd}'s: {why}")),
             },

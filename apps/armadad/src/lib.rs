@@ -9,6 +9,7 @@ pub mod pin_file_cmd;
 pub mod prune_cmd;
 pub mod provision;
 pub mod quic_server;
+pub mod scrollback_cmd;
 pub mod server;
 mod status;
 pub mod stdio_bridge;

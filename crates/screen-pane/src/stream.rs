@@ -287,7 +287,9 @@ fn read_history_msg_bounded<R: Read>(r: &mut R) -> io::Result<Option<DecodedHist
                 if line_count > MAX_HISTORY_ACTION_LINES {
                     return Err(wire_invalid(format!("history actions line count exceeds {MAX_HISTORY_ACTION_LINES}")));
                 }
-                if let Ok(a) = serde_json::from_str::<Action>(line) {
+                if let Ok(Some(object)) = olo_screen_codec::history_files::action_object_text(line.as_bytes())
+                    && let Ok(a) = serde_json::from_str::<Action>(object)
+                {
                     if a.at.checked_add(a.ms).is_none() {
                         return Err(wire_invalid("history action timestamp + duration overflows u64"));
                     }
@@ -2604,19 +2606,17 @@ fn run_history_session(
                             } else {
                                 // Already loaded before: either a reconnect prefix-match snapshot or a live reset.
                                 match std::mem::replace(&mut actions_sync, ActionsSync::Idle) {
-                                    ActionsSync::Matching { mut matched, mut tail, mut tail_bytes, mut tail_total_bytes } if reset && matched == 0 => {
+                                    ActionsSync::Matching { matched: 0, .. } if reset => {
+                                        // A second reset replaces the candidate snapshot, including any staged tail.
                                         let prefix_len = delivered_actions.len();
                                         if parsed.len() <= prefix_len && parsed[..] == delivered_actions[..parsed.len()] {
-                                            matched = parsed.len();
-                                            actions_sync = ActionsSync::Matching { matched, tail, tail_bytes, tail_total_bytes };
+                                            actions_sync = ActionsSync::Matching { matched: parsed.len(), tail: Vec::new(), tail_bytes: Vec::new(), tail_total_bytes: 0 };
                                         } else if parsed.len() > prefix_len && parsed[..prefix_len] == delivered_actions[..] {
-                                            matched = prefix_len;
-                                            let add = &parsed[prefix_len..];
-                                            tail_bytes.extend(std::iter::repeat_n(per_row_bytes, add.len()));
-                                            tail_total_bytes = tail_total_bytes.saturating_add(per_row_bytes.saturating_mul(add.len()));
-                                            tail.extend(add.iter().cloned());
+                                            let mut tail: Vec<_> = parsed.into_iter().skip(prefix_len).collect();
+                                            let mut tail_bytes = vec![per_row_bytes; tail.len()];
+                                            let mut tail_total_bytes = per_row_bytes.saturating_mul(tail.len());
                                             trim_retained_actions(&mut tail, &mut tail_bytes, &mut tail_total_bytes, &limits);
-                                            actions_sync = ActionsSync::Matching { matched, tail, tail_bytes, tail_total_bytes };
+                                            actions_sync = ActionsSync::Matching { matched: prefix_len, tail, tail_bytes, tail_total_bytes };
                                         } else {
                                             let mut actions = parsed;
                                             let mut bytes = vec![per_row_bytes; actions.len()];
@@ -3753,6 +3753,15 @@ mod tests {
     use super::*;
     use crate::source::{PaneCapabilities, PasswordsMode};
 
+    #[test]
+    fn action_log_remote_wire_rejects_positional_actions() {
+        let mut wire = Vec::new();
+        let rows = vec![r#"{"at":148,"kind":"click"}"#.into(), r#"[150,0,"click"]"#.into()];
+        write_history_msg(&mut wire, &HistoryMsg::Actions { reset: true, lines: rows }).unwrap();
+        let Some(DecodedHistoryMsg::Actions { actions, .. }) = read_history_msg_bounded(&mut wire.as_slice()).unwrap() else { panic!("expected actions") };
+        assert_eq!(actions.iter().map(|a| a.at).collect::<Vec<_>>(), [148]);
+    }
+
     fn wait_threads_zero(counter: &AtomicUsize, timeout: Duration) {
         let deadline = Instant::now() + timeout;
         while counter.load(Ordering::Acquire) != 0 && Instant::now() < deadline {
@@ -4697,6 +4706,47 @@ mod tests {
         assert_eq!(collected.iter().map(|a| a.at).collect::<Vec<_>>(), vec![1_000, 2_000, 3_000]);
         assert_eq!(opener.history_open_count(), 2);
 
+        drop(handle);
+    }
+
+    #[test]
+    fn action_log_reconnect_reset_discards_the_staged_tail() {
+        let (opener, mut hosts) = MockOpener::with_history_hosts(2);
+        let mut host1 = hosts.remove(0);
+        let mut host2 = hosts.remove(0);
+        let src = StreamScreenSource::with_reconnect(remote_info("qa"), opener, ReconnectPolicy { delays: vec![Duration::from_millis(10)] });
+        let (tx, rx) = channel();
+        let handle = src.follow_history(Box::new(move |ev| {
+            let _ = tx.send(ev);
+        }));
+        write_history_msg(&mut host1, &HistoryMsg::Actions { reset: true, lines: Vec::new() }).unwrap();
+        write_history_msg(&mut host1, &HistoryMsg::Index { reset: true, last_size: None, frames: Vec::new() }).unwrap();
+        write_history_msg(&mut host1, &HistoryMsg::SnapshotDone { actions_gen: 1, index_gen: 1 }).unwrap();
+        match recv_within(&rx, "empty initial snapshot") {
+            HistoryEvent::Loaded { actions, reset, .. } => assert!(reset && actions.is_empty()),
+            HistoryEvent::Failed(e) => panic!("unexpected failure: {e}"),
+        }
+        drop(host1);
+
+        let discarded = (1..=10_000).map(|at| action_line(at, 0, "click", &[])).collect();
+        write_history_msg(&mut host2, &HistoryMsg::Actions { reset: true, lines: discarded }).unwrap();
+        write_history_msg(&mut host2, &HistoryMsg::Actions { reset: true, lines: Vec::new() }).unwrap();
+        write_history_msg(&mut host2, &HistoryMsg::Index { reset: true, last_size: None, frames: Vec::new() }).unwrap();
+        write_history_msg(&mut host2, &HistoryMsg::SnapshotDone { actions_gen: 2, index_gen: 2 }).unwrap();
+        let received = match recv_within(&rx, "empty replacement snapshot") {
+            HistoryEvent::Loaded { actions, .. } => actions,
+            HistoryEvent::Failed(e) => panic!("unexpected failure: {e}"),
+        };
+        assert!(received.is_empty(), "discarded snapshot delivered {} rows", received.len());
+
+        write_history_msg(&mut host2, &HistoryMsg::Actions { reset: false, lines: vec![action_line(10_001, 0, "scroll", &[])] }).unwrap();
+        match recv_within(&rx, "append after reset") {
+            HistoryEvent::Loaded { actions, reset, .. } => {
+                assert!(!reset);
+                assert_eq!(actions.iter().map(|action| action.at).collect::<Vec<_>>(), [10_001]);
+            }
+            HistoryEvent::Failed(e) => panic!("unexpected failure: {e}"),
+        }
         drop(handle);
     }
 

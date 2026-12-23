@@ -2597,7 +2597,7 @@ impl Service {
         if fill && let Some(screen) = self.browsers.get(&browser).and_then(|b| b.screen.clone()) {
             // What the agent's tab got, in its screen's history (never
             // the code), and said to the person.
-            record(&screen, &c.from, tab);
+            let _ = record(&screen, &c.from, tab);
             olo_kit::words::choose();
             self.notes.show(None, Note::new(olo_kit::tr!("Code given to Agent Screen “{}”", screen)).body(olo_kit::tr!("The code from {}, at {}.", c.from, tab.host)).icon("phone"));
         }
@@ -2884,21 +2884,13 @@ fn copy(mut code: String) {
 /// A code went to a tab on agent screen `screen`: in that screen's
 /// history (Agent Screens' `history::Action`, a JSON object a line), who
 /// it was from and where it went. Never the code.
-fn record(screen: &str, from: &str, tab: &Waiting) {
-    if screen.is_empty() || screen.contains('/') {
-        return;
-    }
-    let dir = olo_xdg::screens_state_dir().join(screen);
+fn record(screen: &str, from: &str, tab: &Waiting) -> std::io::Result<olo_screen_codec::history_files::ActionReceipt> {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let line = serde_json::json!({
         "at": at, "ms": 0, "kind": "code", "args": [tab.host],
         "result": {"from": from, "host": tab.host, "title": tab.title, "what": "a one-time code from the person's phone, put in the field waiting for it"},
     });
-    if std::fs::create_dir_all(&dir).is_ok()
-        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("actions.jsonl"))
-    {
-        let _ = writeln!(f, "{line}");
-    }
+    olo_screen_codec::history_files::queue_action(olo_xdg::screens_state_dir(), screen.to_owned(), line.to_string())
 }
 
 /// The process at the other end of `stream`, and the agent's screen it
@@ -2987,6 +2979,131 @@ fn serve(tx: mpsc::Sender<Ev>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore]
+    fn history_fix1_phone_log_child() {
+        let scratch = std::env::current_dir().unwrap();
+        assert!(scratch.file_name().unwrap().as_encoded_bytes().starts_with(b"phone-history-"));
+        let state = scratch.join("state");
+        assert_eq!(std::env::var_os("XDG_STATE_HOME").as_deref(), Some(state.as_os_str()));
+        assert_eq!(olo_xdg::screens_state_dir(), state.join("olo/screens"));
+        let name = std::env::var("OLO_PHONE_HISTORY_TEST").unwrap();
+        std::fs::write(scratch.join("ready"), []).unwrap();
+        let receipt = super::record(&name, "Bank", &olo_protocol::phone::Waiting { host: "bank.example".into(), title: "Sign in".into(), ..Default::default() }).unwrap();
+        std::fs::write(scratch.join("returned"), []).unwrap();
+        let result = receipt.recv_timeout(std::time::Duration::from_secs(6)).unwrap();
+        assert_eq!(result.is_err(), matches!(name.as_str(), "fifo" | "alias" | ".."));
+    }
+
+    #[test]
+    fn history_fix1_phone_append_shares_the_lock_and_refuses_unsafe_paths() {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::{
+            ffi::OsStrExt as _,
+            fs::{FileTypeExt as _, OpenOptionsExt as _},
+        };
+        use std::process::{Child, Command, ExitStatus};
+        use std::time::{Duration, Instant};
+
+        struct Fixture(Child);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        fn wait(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+            let deadline = Instant::now() + timeout;
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    return Some(status);
+                }
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        let folder = tempfile::Builder::new().prefix("phone-history-").tempdir().unwrap();
+        let scratch = std::fs::canonicalize(folder.path()).unwrap();
+        let state = scratch.join("state");
+        let root = state.join("olo/screens");
+        let launch = |name: &str| {
+            let marker = scratch.join("ready");
+            let _ = std::fs::remove_file(&marker);
+            let _ = std::fs::remove_file(scratch.join("returned"));
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["service::tests::history_fix1_phone_log_child", "--ignored", "--exact"])
+                .current_dir(&scratch)
+                .env("XDG_STATE_HOME", &state)
+                .env("OLO_PHONE_HISTORY_TEST", name)
+                .env_remove("OLO_SCREENS_STATE")
+                .spawn()
+                .unwrap();
+            let fixture = Fixture(child);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !marker.is_file() {
+                assert!(Instant::now() < deadline, "phone fixture didn't start");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            fixture
+        };
+        let dir = root.join("qa");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"at":100,"kind":"click","args":[]}"#;
+        std::fs::write(dir.join("actions.jsonl"), old).unwrap();
+        let lock = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join("actions.lock")).unwrap();
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let mut app = launch("qa");
+        let until = Instant::now() + Duration::from_millis(500);
+        while !scratch.join("returned").is_file() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let returned_while_locked = scratch.join("returned").is_file();
+        let while_locked = wait(&mut app.0, Duration::ZERO);
+        let unchanged = std::fs::read_to_string(dir.join("actions.jsonl")).unwrap() == old;
+        drop(lock);
+        assert!(wait(&mut app.0, Duration::from_secs(3)).unwrap().success());
+        let actions = std::fs::read_to_string(dir.join("actions.jsonl")).unwrap();
+        let fifo = root.join("fifo/actions.jsonl");
+        std::fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+        let cpath = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+        let mut blocked = launch("fifo");
+        let fifo_prompt = wait(&mut blocked.0, Duration::from_secs(1)).is_some_and(|status| status.success());
+        if !fifo_prompt {
+            // Keep the broken baseline from hanging in FIFO open.
+            let _reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap();
+            assert!(wait(&mut blocked.0, Duration::from_secs(3)).unwrap().success());
+        }
+        assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        let outside = scratch.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
+        for name in ["alias", ".."] {
+            let mut app = launch(name);
+            assert!(wait(&mut app.0, Duration::from_secs(3)).unwrap().success());
+        }
+        assert_eq!(
+            (
+                returned_while_locked,
+                while_locked.is_none(),
+                unchanged,
+                fifo_prompt,
+                actions.lines().count(),
+                outside.join("actions.jsonl").exists(),
+                root.parent().unwrap().join("actions.jsonl").exists()
+            ),
+            (true, true, true, true, 2, false, false)
+        );
+        let rows: Vec<serde_json::Value> = actions.lines().map(|row| serde_json::from_str(row).unwrap()).collect();
+        assert_eq!(rows[0]["kind"], "click");
+        assert_eq!(rows[1]["kind"], "code");
+        assert_eq!(rows[1]["result"]["from"], "Bank");
+        assert_eq!(rows[1]["result"]["host"], "bank.example");
+    }
+
     /// Asking the phone again over low energy is waited for only while
     /// nothing else will be done first: with a try of its other
     /// notifications set for later, its past time isn't (it had the

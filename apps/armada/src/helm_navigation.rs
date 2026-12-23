@@ -175,7 +175,7 @@ impl ArmadaApp {
             source: Some(key),
             helm: None,
             stopped: self.sidebar_show_stopped,
-            folds: Vec::new(),
+            folds: None,
             entries,
             job_filter: String::new(),
             activity_filter: Filter::All,

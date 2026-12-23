@@ -52,11 +52,16 @@ fn folder(app: &str) -> PathBuf {
 /// has no Show in Tracker). Whole and renamed into place; the oldest go
 /// past [`KEPT`], never this one. A file not named whole (a path from
 /// the folder a program started in) is left out: what reads a receipt
-/// refuses one that names it. Looks at the disk.
+/// refuses one that names it. A file named twice (two rows that wrote
+/// at one name) is kept once, where it came first. Looks at the disk.
 pub fn record(app: &str, new_files: &[PathBuf], written: &[(PathBuf, Identity)]) -> Option<String> {
     let mut receipt = Receipt::default();
+    let mut named = std::collections::HashSet::new();
     for path in new_files.iter().filter(|p| p.is_absolute()) {
         let Some((_, identity)) = written.iter().find(|(p, _)| p == path) else { continue };
+        if !named.insert(path) {
+            continue;
+        }
         let folder = path.parent().map(Path::to_path_buf);
         let file = SavedFile { path: Some(path.clone()), identity: *identity };
         match receipt.folders.iter_mut().find(|s| s.folder == folder) {
@@ -77,10 +82,16 @@ pub fn record(app: &str, new_files: &[PathBuf], written: &[(PathBuf, Identity)])
     // removed again if it couldn't be.)
     let part = dir.join(format!(".{name}.part"));
     let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).ok()?;
-    if (&file).write_all(&json).is_err() || std::fs::rename(&part, dir.join(&name)).is_err() {
+    let wrote = (&file).write_all(&json);
+    // (Closed before it is put in place: a share writes a file out as it
+    // closes, which would date it after its rename. See `prune`.)
+    drop(file);
+    if wrote.is_err() || std::fs::rename(&part, dir.join(&name)).is_err() {
         let _ = std::fs::remove_file(&part);
         return None;
     }
+    #[cfg(test)]
+    tests_seam::renamed();
     prune(&dir, &name);
     Some(name)
 }
@@ -103,7 +114,17 @@ fn prune(dir: &Path, new: &str) {
     if others.len() <= room {
         return;
     }
-    others.sort();
+    // (One dated later than now, by a clock set back since or a copy
+    // from elsewhere, goes before any written up to now: a run's own
+    // receipts outlast it. Now is the disk's, as its clock may run ahead
+    // of this computer's (a share's server): the latest of the folder's
+    // time and `new`'s, read after the folder. Every receipt is renamed
+    // into the folder once written and closed, which dates the folder, so
+    // one another run put in place meanwhile is never later than now.
+    // This computer's clock only where the disk says nothing.)
+    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let now = modified(dir).max(modified(&dir.join(new))).unwrap_or_else(std::time::SystemTime::now);
+    others.sort_by(|a, b| (a.0 <= now, a).cmp(&(b.0 <= now, b)));
     for (_, path) in &others[..others.len() - room] {
         let _ = std::fs::remove_file(path);
     }
@@ -198,5 +219,131 @@ mod kept_path {
             Kept::Text(text) => PathBuf::from(text),
             Kept::Bytes(bytes) => PathBuf::from(OsString::from_vec(bytes)),
         }))
+    }
+}
+
+/// What a test sees of a receipt being kept.
+#[cfg(test)]
+mod tests_seam {
+    use std::sync::{Mutex, mpsc};
+
+    static RENAMED: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>> = Mutex::new(None);
+
+    /// A receipt is in place, its prune still to come: held there while
+    /// a test holds it ([`hold_renamed`]).
+    pub fn renamed() {
+        let held = RENAMED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((reached, go)) = held {
+            let _ = reached.send(());
+            let _ = go.recv();
+        }
+    }
+
+    /// The next receipt held once it is in place, before its prune: the
+    /// first receiver hears it is there, and it goes on when the
+    /// sender says so, or is dropped.
+    pub fn hold_renamed() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (reached_tx, reached) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel();
+        *RENAMED.lock().unwrap_or_else(|e| e.into_inner()) = Some((reached_tx, go_rx));
+        (reached, go)
+    }
+}
+
+#[cfg(all(test, feature = "lint"))]
+mod tests {
+    use super::*;
+    use crate::lint::HANG_GUARD;
+
+    /// An app made up for the test, whose receipts are its own.
+    const APP: &str = "made-up-app";
+
+    /// Two receipts kept as two notices go, beside as many receipts as an
+    /// app keeps, all dated later by the clock's reckoning (it was set
+    /// back since they were written): both stay, whether the other's prune
+    /// comes after one or while it is still being put in place. Before, a
+    /// receipt dated now was the oldest there, and the next notice's prune
+    /// removed it, so its Show in Tracker showed nothing.
+    #[test]
+    fn receipts_written_now_outlast_those_dated_later() {
+        if !crate::lint::own_program_in_own_state("save_all::receipt::tests::receipts_written_now_outlast_those_dated_later", |_| {}) {
+            return;
+        }
+        let receipts = crate::lint::own_state_dir().join(APP).join("saved");
+        std::fs::create_dir_all(&receipts).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
+        for n in 0..KEPT {
+            std::fs::File::create(receipts.join(format!("{n:064x}"))).unwrap().set_modified(later).unwrap();
+        }
+        let files = crate::test_dir::new("receipts-");
+        let written = |name: &str| {
+            let path = files.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            let identity = Identity::of(&std::fs::metadata(&path).unwrap());
+            (path, identity)
+        };
+        let (ideas, plans) = (written("Ideas.md"), written("Plans.md"));
+        let (reached, go) = tests_seam::hold_renamed();
+        let first = std::thread::spawn(move || record(APP, std::slice::from_ref(&ideas.0), std::slice::from_ref(&ideas)));
+        reached.recv_timeout(HANG_GUARD).expect("the first receipt was never put in place");
+        let second = record(APP, std::slice::from_ref(&plans.0), std::slice::from_ref(&plans)).expect("the second receipt wasn't kept");
+        go.send(()).unwrap();
+        let first = first.join().unwrap().expect("the first receipt wasn't kept");
+        for name in [&first, &second] {
+            assert!(receipts.join(name).is_file(), "a receipt written now was pruned as older than those dated later");
+        }
+        assert_eq!(std::fs::read_dir(&receipts).unwrap().count(), KEPT, "more or fewer receipts kept than an app keeps");
+    }
+
+    /// A receipt dated by a disk whose clock runs ahead of this
+    /// computer's (a share's server) outlasts receipts older than it when
+    /// the next notice's prune comes. Before, the prune took it for one
+    /// dated later than now, by this computer's clock, and removed it
+    /// before any of yesterday's, so its Show in Tracker showed nothing.
+    #[test]
+    fn a_receipt_dated_by_a_disk_clock_ahead_of_this_computer_outlasts_older_ones() {
+        if !crate::lint::own_program_in_own_state("save_all::receipt::tests::a_receipt_dated_by_a_disk_clock_ahead_of_this_computer_outlasts_older_ones", |_| {}) {
+            return;
+        }
+        let receipts = crate::lint::own_state_dir().join(APP).join("saved");
+        std::fs::create_dir_all(&receipts).unwrap();
+        let now = std::time::SystemTime::now();
+        let yesterday = now - std::time::Duration::from_secs(86_400);
+        let mut known: Vec<String> = (0..KEPT).map(|n| format!("{n:064x}")).collect();
+        for name in &known {
+            std::fs::File::create(receipts.join(name)).unwrap().set_modified(yesterday).unwrap();
+        }
+        let files = crate::test_dir::new("receipts-");
+        let written = |name: &str| {
+            let path = files.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            let identity = Identity::of(&std::fs::metadata(&path).unwrap());
+            (path, identity)
+        };
+        let (ideas, plans) = (written("Ideas.md"), written("Plans.md"));
+        // (The disk an hour ahead: what it wrote, it dated so.)
+        let ahead = now + std::time::Duration::from_secs(3_600);
+        let first = record(APP, std::slice::from_ref(&ideas.0), std::slice::from_ref(&ideas)).expect("the first receipt wasn't kept");
+        std::fs::File::open(receipts.join(&first)).unwrap().set_modified(ahead).unwrap();
+        known.push(first.clone());
+        let (reached, go) = tests_seam::hold_renamed();
+        let second = std::thread::spawn(move || record(APP, std::slice::from_ref(&plans.0), std::slice::from_ref(&plans)));
+        reached.recv_timeout(HANG_GUARD).expect("the second receipt was never put in place");
+        // (The second, and the folder it was renamed into, dated by the
+        // disk's clock a moment on.)
+        let later = ahead + std::time::Duration::from_secs(1);
+        for entry in std::fs::read_dir(&receipts).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if !known.contains(&name) {
+                std::fs::File::open(receipts.join(name)).unwrap().set_modified(later).unwrap();
+            }
+        }
+        std::fs::File::open(&receipts).unwrap().set_modified(later).unwrap();
+        go.send(()).unwrap();
+        let second = second.join().unwrap().expect("the second receipt wasn't kept");
+        for name in [&first, &second] {
+            assert!(receipts.join(name).is_file(), "a receipt the disk dated now was pruned as one dated later, before yesterday's");
+        }
+        assert_eq!(std::fs::read_dir(&receipts).unwrap().count(), KEPT, "more or fewer receipts kept than an app keeps");
     }
 }

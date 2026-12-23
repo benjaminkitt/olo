@@ -10,14 +10,15 @@ use std::{
 use crate::util::ResultExt;
 use ashpd::url::Url;
 use calloop::{
-    EventLoop, LoopHandle,
+    EventLoop, Interest, LoopHandle, Mode, PostAction,
+    generic::Generic,
     timer::{TimeoutAction, Timer},
 };
 use calloop_wayland_source::WaylandSource;
 use filedescriptor::Pipe;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
-use wayland_backend::client::ObjectId;
+use wayland_backend::client::{ObjectId, WaylandError};
 use wayland_backend::protocol::WEnum;
 use wayland_client::event_created_child;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
@@ -471,6 +472,20 @@ pub(crate) struct WaylandClientState {
     /// Olo: quit while holding the clipboard: running on, windowless,
     /// until something else is copied (or ours is taken off).
     lingering: bool,
+    /// Olo: the act that asked last whether the session may end, until it
+    /// stops (olo-session-end-v1).
+    session_end_asked: Option<u32>,
+    /// Olo: the program has quit (`session_end_quit`): it agrees to
+    /// whatever act asks.
+    session_end_quit: bool,
+    /// Olo: the program let go of the session's end, and app_server
+    /// hasn't said yet that it has read that (`session_end_let_go`).
+    session_end_unread: bool,
+    /// Olo: the loop ends once app_server has (`stop_once_read`).
+    stops_once_read: bool,
+    /// Olo: the loop wakes to send the rest of what was asked of
+    /// app_server, which a full socket didn't take (`send_all`).
+    sending_rest: bool,
 }
 
 /// Olo: a drag out of one of our windows (`PlatformWindow::start_drag`):
@@ -615,6 +630,85 @@ struct RaiseGroupMade {
 }
 
 impl WaylandClientState {
+    /// Olo: the program has quit: it agrees to the act that asked last.
+    fn session_end_agree(&mut self) {
+        if let (Some(manager), Some(serial)) = (&self.globals.session_end, self.session_end_asked.take()) {
+            super::session_end::answer(manager, serial, crate::SessionEndAnswer::Agreed);
+            self.send_all();
+        }
+    }
+
+    /// Olo: sends app_server what was asked of it. What a full socket
+    /// doesn't take goes as soon as there's room: the loop wakes only for
+    /// what comes in, and would sleep with it unsent. Whether the
+    /// connection is still there.
+    fn send_all(&mut self) -> bool {
+        match self.connection.flush() {
+            Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            sent => return sent.is_ok(),
+        }
+        if !self.sending_rest {
+            // (A descriptor of its own: the loop has the connection's
+            // already, and epoll takes each only once.)
+            let socket = std::os::fd::AsFd::as_fd(&self.connection).try_clone_to_owned();
+            let watched = socket.is_ok_and(|socket| {
+                let room = Generic::new(socket, Interest::WRITE, Mode::Level);
+                let send = |this: &mut WaylandClientStatePtr| if this.get_client().borrow_mut().flush_rest() { PostAction::Continue } else { PostAction::Remove };
+                self.loop_handle.insert_source(room, move |_, _, this| Ok(send(this))).is_ok()
+            });
+            // (The socket can't be watched, as in a program with as many
+            // files open as it may have: a timer needs none.)
+            self.sending_rest = watched || {
+                let again = Duration::from_millis(20);
+                let send = move |this: &mut WaylandClientStatePtr| if this.get_client().borrow_mut().flush_rest() { TimeoutAction::ToDuration(again) } else { TimeoutAction::Drop };
+                self.loop_handle.insert_source(Timer::from_duration(again), move |_, _, this| send(this)).is_ok()
+            };
+        }
+        true
+    }
+
+    /// Olo: sends what a full socket didn't take. Whether some of it is
+    /// still unsent.
+    fn flush_rest(&mut self) -> bool {
+        let sent = self.connection.flush();
+        if matches!(&sent, Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock) {
+            return true;
+        }
+        self.sending_rest = false;
+        if sent.is_err() {
+            // (No answer comes from a connection that has gone.)
+            self.session_end_unread = false;
+            if self.stops_once_read {
+                self.common.signal.stop();
+            }
+        }
+        false
+    }
+
+    /// Olo: the program has nothing left to run for: the loop ends, but
+    /// only once app_server has read that the program let go of the
+    /// session's end. libwayland's server reads nothing more from a
+    /// program that has hung up, so one gone before that would look as if
+    /// it had crashed while it was being asked, and app_server would
+    /// cancel the log out. The wait has the limit of every step of
+    /// quitting (`quit_limit`).
+    fn stop_once_read(&mut self) {
+        if self.stops_once_read {
+            return;
+        }
+        self.stops_once_read = self.session_end_unread
+            && self
+                .loop_handle
+                .insert_source(Timer::from_duration(crate::app::quit_limit()), |_, _, this| {
+                    this.get_client().borrow().common.signal.stop();
+                    TimeoutAction::Drop
+                })
+                .is_ok();
+        if !self.stops_once_read {
+            self.common.signal.stop();
+        }
+    }
+
     /// Olo: the group the app's `group` stands for, made at its first
     /// window, told its order among the app's groups (the order they were
     /// made in, whatever order they reach app_server); none without
@@ -779,9 +873,20 @@ impl WaylandClientStatePtr {
     }
 
     /// Olo: the session is about to end, or no longer is
-    /// (olo-session-end-v1): to the app's looper.
+    /// (olo-session-end-v1): to the app's looper, or agreed to here once
+    /// the program has quit.
     pub(super) fn session_end_event(&self, event: crate::SessionEndEvent) {
         let client = self.get_client();
+        {
+            let mut state = client.borrow_mut();
+            state.session_end_asked = match event {
+                crate::SessionEndEvent::Ending { serial, .. } => Some(serial),
+                crate::SessionEndEvent::Cancelled { .. } => None,
+            };
+            if state.session_end_quit {
+                return state.session_end_agree();
+            }
+        }
         let Some(mut callback) = client.borrow_mut().common.callbacks.session_end.take() else {
             // (Come as the client connected: kept for the display.)
             client.borrow_mut().common.callbacks.session_end_early.push(event);
@@ -1275,6 +1380,11 @@ impl WaylandClient {
             export_requests: FxHashMap::default(),
             event_loop: Some(event_loop),
             lingering: false,
+            session_end_asked: None,
+            session_end_quit: false,
+            session_end_unread: false,
+            stops_once_read: false,
+            sending_rest: false,
             lost: false,
         }));
 
@@ -1612,7 +1722,7 @@ impl LinuxClient for WaylandClient {
             data_device.set_selection(None, serial);
             state.clipboard.forget();
             if state.lingering {
-                state.common.signal.stop();
+                state.stop_once_read();
             }
         }
     }
@@ -2096,10 +2206,63 @@ pub fn session_end_answer(serial: u32, answer: crate::SessionEndAnswer) {
     let Some(client) = CLIENT.with(|c| c.borrow().upgrade()) else {
         return;
     };
-    let state = client.borrow();
+    let mut state = client.borrow_mut();
     if let Some(manager) = &state.globals.session_end {
         super::session_end::answer(manager, serial, answer);
-        let _ = state.connection.flush();
+        state.send_all();
+    }
+}
+
+/// Olo: the program has quit: it agrees to the session's end, both to an
+/// act that asked it before (its question may have been on the way to the
+/// looper that ended, or up when the person quit) and to one that asks
+/// from now on, while the program goes. An answer it gave already stands:
+/// app_server passes over one that comes out of turn.
+pub fn session_end_quit() {
+    let Some(client) = CLIENT.with(|c| c.borrow().upgrade()) else {
+        return;
+    };
+    let mut state = client.borrow_mut();
+    state.session_end_quit = true;
+    state.session_end_agree();
+}
+
+/// Olo: the program has quit and its windows have gone: it lets go of the
+/// session's end, so app_server doesn't ask it again, however long it
+/// runs on for what it copied. app_server says when it has read that, for
+/// the loop's end to wait for ([`WaylandClientState::stop_once_read`]),
+/// whether that comes now (`stops`) or once what the program copied has
+/// gone. Whether the loop's end was seen to here (never without the
+/// protocol).
+pub fn session_end_let_go(stops: bool) -> bool {
+    let Some(client) = CLIENT.with(|c| c.borrow().upgrade()) else {
+        return false;
+    };
+    let mut state = client.borrow_mut();
+    let Some(manager) = state.globals.session_end.take() else { return false };
+    manager.destroy();
+    state.connection.display().sync(&state.globals.qh, LetGoRead);
+    // (No answer comes from a connection that has gone.)
+    state.session_end_unread = state.send_all() && !state.lost;
+    if stops {
+        state.stop_once_read();
+    }
+    stops
+}
+
+/// Olo: app_server has read that the program let go of the session's end.
+struct LetGoRead;
+
+impl Dispatch<WlCallback, LetGoRead> for WaylandClientStatePtr {
+    fn event(this: &mut Self, _: &WlCallback, event: wl_callback::Event, _: &LetGoRead, _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_callback::Event::Done { .. } = event {
+            let client = this.get_client();
+            let mut state = client.borrow_mut();
+            state.session_end_unread = false;
+            if state.stops_once_read {
+                state.common.signal.stop();
+            }
+        }
     }
 }
 
@@ -3197,7 +3360,7 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
                 // Olo: something else was copied; quit and waiting for
                 // that, the app ends.
                 if state.clipboard.cancelled(data_source) && state.lingering {
-                    state.common.signal.stop();
+                    state.stop_once_read();
                 }
             }
             _ => {}

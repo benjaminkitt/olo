@@ -234,7 +234,8 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         "#,
         )
         .unwrap();
-        let launch = |tree: &str, cli| {
+        let run = dir.join("a-run");
+        let copied = |tree: &str, cli| {
             let mut a = eng.db.get_agent("website", "qa").unwrap();
             a.manifest.cli = cli;
             a.manifest.tree_id = tree.into();
@@ -243,10 +244,15 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
             if tree == "t" {
                 args.splice(1..1, ["-c".into(), "skills.config=[{name='from-flag',enabled=true}]".into(), "skills=not-TOML!".into()]);
             }
-            eng.managed_skills(&a, &pool, Some(&rules), &mut args).unwrap();
+            fs::create_dir(&run).unwrap();
+            eng.managed_skills(&a, &pool, Some(&rules), &run, &mut args).unwrap();
+            let copy = fs::read_to_string(run.join("skills/.agents/skills/notes/SKILL.md")).ok();
+            crate::endpoints::remove_run(&run).unwrap();
             assert_eq!(args.last().unwrap(), "input");
-            args
+            assert_eq!(args.contains(&run.join("skills").display().to_string()), copy.is_some());
+            (args, copy)
         };
+        let launch = |tree: &str, cli| copied(tree, cli).0;
         assert_eq!(launch("website", CliKind::Codex).len(), 3);
         let hidden = launch("t", CliKind::Codex);
         let merged = hidden.iter().rev().find(|s| s.starts_with("skills.config=")).unwrap().parse::<toml::Table>().unwrap();
@@ -264,12 +270,10 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         let config = fs::read(PathBuf::from(&args[2]).join(".claude-plugin/plugin.json")).unwrap();
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&config).unwrap()["name"], "olo-armada-project");
         assert!(std::path::Path::new(&args[2]).join("skills/notes/SKILL.md").exists());
-        launch("shop", CliKind::Antigravity);
-        assert!(rules.join(".agents/skills/notes/SKILL.md").is_file());
+        assert_eq!(copied("shop", CliKind::Antigravity).1.as_deref(), Some("original"));
         assert!(ask(&eng, &who, Selection::Projects(vec!["website".into()]).request(skill("shop", Skill::Assign { name: "notes".into(), harnesses: programs }))).ok);
         assert!(list("shop").is_empty());
-        launch("shop", CliKind::Antigravity);
-        assert!(!rules.join(".agents/skills/notes").exists());
+        assert_eq!(copied("shop", CliKind::Antigravity).1, None);
         assert!(ask(&eng, &who, remove()).ok);
         assert_eq!(launch("website", CliKind::Codex).len(), 3);
         assert_eq!(fs::read_to_string(repo.join("SKILL.md")).unwrap(), "from repo");

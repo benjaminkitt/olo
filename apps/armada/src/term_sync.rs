@@ -1,11 +1,12 @@
 //! The window's copy of an agent's terminal (or a job's, in the Jobs view), kept the host's:
 //! what the host pushes of its screen is numbered (each write of its program, each change of
-//! its size, `seq`), and so is the snapshot an attach answers with (the number of the last
-//! change it holds). The copy loads the snapshot, applies what was pushed after it in order,
-//! and asks for the snapshot again where a number is missing. (Unnumbered, output pushed between the host's
-//! snapshot and the app's load of it was lost, output the app had before it was applied
-//! twice, and a size another window set was never the copy's: a program drawing only what
-//! changed left the picture wrong until a resize had it draw everything, request 56.)
+//! its size or of the lines it keeps, `seq`), and so is the snapshot an attach answers with
+//! (the number of the last change it holds). The copy loads the snapshot, applies what was
+//! pushed after it in order, and asks for the snapshot again where a number is missing.
+//! (Unnumbered, output pushed between the host's snapshot and the app's load of it was lost,
+//! output the app had before it was applied twice, and a size another window set was never
+//! the copy's: a program drawing only what changed left the picture wrong until a resize had
+//! it draw everything, request 56.)
 //!
 //! One attach is asked at a time (one asked meanwhile is asked when it is answered), and
 //! only the latest asked is loaded: an older answer, come late, is passed over. A daemon
@@ -74,6 +75,8 @@ pub enum Change {
     Out(Vec<u8>),
     /// Its size, columns and rows.
     Size(u16, u16),
+    /// How many lines of history it keeps from here.
+    Lines(u32),
 }
 
 impl Change {
@@ -81,7 +84,7 @@ impl Change {
         // A stream of tiny writes or resizes has a cost even without payload.
         size_of::<(String, u64, Self)>() + pty.len() + match self {
             Change::Out(bytes) => bytes.capacity(),
-            Change::Size(..) => 0,
+            Change::Size(..) | Change::Lines(_) => 0,
         }
     }
 }
@@ -263,6 +266,11 @@ impl TermSync {
         self.asks
     }
 
+    /// Whether an attach is asked and not answered yet.
+    pub fn waiting(&self) -> bool {
+        self.asked.is_some()
+    }
+
     /// Whether ask `n` is the one waiting for its answer.
     pub fn asking(&self, n: u64) -> bool {
         self.asked == Some(n)
@@ -273,13 +281,17 @@ impl TermSync {
         self.refused && self.asked.is_none()
     }
 
-    /// Ask `n` answered: what the window does.
-    pub fn answered(&mut self, n: u64, answer: Answer) -> Vec<Do> {
+    /// Ask `n` answered: what the window does. Where the run has `ended` (the answer says
+    /// so, or the record of its agent or job), the answer is its last screen, and an ask made
+    /// while this one was out isn't made again. (Made, it was answered that the run has no
+    /// terminal, and those words took the last screen's place.) A change missing after the
+    /// answer has it asked for once more all the same: an incomplete copy is never shown.
+    pub fn answered(&mut self, n: u64, answer: Answer, ended: bool) -> Vec<Do> {
         if self.asked != Some(n) {
             return Vec::new();
         }
         self.asked = None;
-        let mut again = std::mem::take(&mut self.again);
+        let mut again = std::mem::take(&mut self.again) && !ended;
         let mut out = Vec::new();
         match answer {
             // An unnumbered reply cannot confirm a numbered stream,
@@ -376,7 +388,7 @@ impl TermSync {
             }
             return match change {
                 Change::Out(_) => vec![Do::Apply(change)],
-                Change::Size(..) => Vec::new(),
+                Change::Size(..) | Change::Lines(_) => Vec::new(),
             };
         };
         if let Some((at_pty, at)) = &mut self.at
@@ -449,16 +461,53 @@ mod tests {
         let mut s = TermSync::default();
         assert!(s.show(Some(("t".into(), "a".into()))));
         let n = s.ask().expect("the first ask");
-        assert_eq!(s.answered(n, snapshot(4)), [Do::Load { bytes: b"x".to_vec(), numbered: true }]);
+        assert_eq!(s.answered(n, snapshot(4), false), [Do::Load { bytes: b"x".to_vec(), numbered: true }]);
         assert!(!s.show(Some(("t".into(), "a".into()))), "the same agent was another");
         let n = s.ask().expect("the second ask");
         assert_eq!(s.pushed(Some("p1"), Some(5), out(b"!")), [Do::Apply(out(b"!"))]);
-        assert!(s.answered(n, snapshot(4)).is_empty(), "a late snapshot displaced change 5");
+        assert!(s.answered(n, snapshot(4), false).is_empty(), "a late snapshot displaced change 5");
         let n = s.ask().expect("the third ask");
         assert_eq!(s.pushed(Some("p1"), Some(6), out(b"?")), [Do::Apply(out(b"?"))]);
-        assert!(s.answered(n, Answer::Refused).is_empty());
+        assert!(s.answered(n, Answer::Refused, false).is_empty());
         assert!(!s.refused(), "a copy in step was said to be still to come");
         assert_eq!(s.pushed(Some("p1"), Some(7), out(b".")), [Do::Apply(out(b"."))]);
+    }
+
+    /// A run shown again while its attach is out, its end known by the answer: with nothing
+    /// missing after it, the answer is its last screen, and the ask made meanwhile isn't made
+    /// again, a failure's either. (Asked again, the host answered that the run has no
+    /// terminal, and those words took its last screen's place.) Where a change after it is
+    /// missing, or more came than is kept, nothing is loaded and it is asked for once more: an
+    /// incomplete copy is never shown.
+    #[test]
+    fn an_ended_run_is_asked_for_again_only_where_a_change_is_missing_after_its_answer() {
+        let load = || Do::Load { bytes: b"x".to_vec(), numbered: true };
+        let mut s = TermSync::default();
+        s.show(Some(("t".into(), "a".into())));
+        let n = s.ask().expect("the first ask");
+        assert_eq!(s.ask(), None, "shown again while it is asked");
+        assert_eq!(s.answered(n, snapshot(10), true), [load()], "an ended run's answer");
+
+        let n = s.ask().expect("asked again");
+        assert_eq!(s.ask(), None);
+        assert!(s.answered(n, Answer::Failed, true).is_empty(), "an ended run was asked for again after a failure");
+
+        let mib = vec![b'.'; 1 << 20];
+        let one_missing = vec![(12, out(b"!"))];
+        let more_than_kept = (11..=20).map(|seq| (seq, Change::Out(mib.clone()))).collect::<Vec<_>>();
+        for (pushed, last) in [(one_missing, 12), (more_than_kept, 20)] {
+            let mut s = TermSync::default();
+            s.show(Some(("t".into(), "a".into())));
+            let n = s.ask().expect("the first ask");
+            for (seq, change) in pushed {
+                assert!(s.pushed(Some("p1"), Some(seq), change).is_empty());
+            }
+            let [Do::Attach(retry)] = s.answered(n, snapshot(10), true)[..] else { panic!("an ended run's answer with changes missing up to {last} was shown, or not asked for again") };
+            assert!(s.answered(retry, snapshot(10), true).is_empty(), "the same answer again was shown, or asked for without end");
+            assert_eq!(s.attached_pty(), None);
+            let n = s.ask().expect("shown again");
+            assert_eq!(s.answered(n, snapshot(last), true), [load()], "the whole last screen");
+        }
     }
 
     /// Even a large burst needs no replay when it was delivered in full.
@@ -468,21 +517,21 @@ mod tests {
         let mut s = TermSync::default();
         s.show(Some(("t".into(), "a".into())));
         let n = s.ask().expect("the first ask");
-        s.answered(n, snapshot(4));
+        s.answered(n, snapshot(4), false);
         let n = s.ask().expect("the second ask");
         let mib = vec![b'.'; 1 << 20];
         for seq in 5..14 {
             s.pushed(Some("p1"), Some(seq), Change::Out(mib.clone()));
         }
-        assert!(s.answered(n, snapshot(4)).is_empty(), "a burst already applied triggered a reload");
+        assert!(s.answered(n, snapshot(4), false).is_empty(), "a burst already applied triggered a reload");
         assert_eq!(s.pushed(Some("p1"), Some(14), Change::Size(80, 25)), [Do::Apply(Change::Size(80, 25))]);
         let n = s.ask().unwrap();
         assert!(s.pushed(Some("p1"), Some(16), out(b"!")).is_empty());
-        let [Do::Attach(retry)] = s.answered(n, snapshot(13))[..] else { panic!("a gap showed an incomplete snapshot") };
-        assert!(s.answered(retry, snapshot(14)).is_empty(), "a stale peer started an attach loop");
+        let [Do::Attach(retry)] = s.answered(n, snapshot(13), false)[..] else { panic!("a gap showed an incomplete snapshot") };
+        assert!(s.answered(retry, snapshot(14), false).is_empty(), "a stale peer started an attach loop");
         assert!(s.refused());
         let [Do::Attach(retry)] = s.pushed(Some("p1"), Some(17), out(b"?"))[..] else { panic!("no fresh base after a gap") };
-        assert_eq!(s.answered(retry, snapshot(16)), [Do::Load { bytes: b"x".to_vec(), numbered: true }, Do::Apply(out(b"?"))]);
+        assert_eq!(s.answered(retry, snapshot(16), false), [Do::Load { bytes: b"x".to_vec(), numbered: true }, Do::Apply(out(b"?"))]);
     }
 }
 

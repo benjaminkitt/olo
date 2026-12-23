@@ -6,7 +6,7 @@
 //! x, y, width, height (u16) and compressed length (u32) before its bytes.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Seek, SeekFrom, Write},
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
@@ -216,7 +216,42 @@ pub fn segment_start(path: &Path) -> Option<u64> {
 fn retention_segments(dir: &Path) -> Vec<PathBuf> {
     let mut segments = segments_in(dir);
     segments.retain(|path| segment_start(path).is_some());
+    segments.sort_by_key(|path| segment_start(path));
     segments
+}
+
+fn next_timestamp(at: u64, previous: Option<u64>) -> Option<u64> {
+    match previous {
+        Some(last) if at <= last => last.checked_add(1),
+        _ => Some(at),
+    }
+}
+
+/// Project one strictly increasing timeline without changing record order
+/// inside a segment. The cache keeps the original times on disk.
+fn project_index(segments: &mut Vec<Segment>) -> bool {
+    segments.retain(|segment| !segment.frames.is_empty());
+    segments.sort_by(|a, b| {
+        let start = |s: &Segment| segment_start(&s.path).unwrap_or(s.frames[0].at);
+        start(a).cmp(&start(b)).then_with(|| a.path.cmp(&b.path))
+    });
+    let mut previous = None;
+    let mut truncated = false;
+    segments.retain_mut(|segment| {
+        let mut kept = 0;
+        for entry in &mut segment.frames {
+            let Some(at) = next_timestamp(entry.at, previous) else {
+                truncated = true;
+                break;
+            };
+            entry.at = at;
+            previous = Some(at);
+            kept += 1;
+        }
+        segment.frames.truncate(kept);
+        kept > 0
+    });
+    truncated
 }
 
 /// The frames in history folder `dir`, segment by segment, oldest first (read
@@ -224,13 +259,15 @@ fn retention_segments(dir: &Path) -> Vec<PathBuf> {
 /// segments, symlinks, and non-regular files are omitted so segment search
 /// stays monotonic and never hangs on a FIFO.
 pub fn index_dir(dir: &Path) -> Vec<Segment> {
-    segments_in(dir)
+    let mut segments = segments_in(dir)
         .into_iter()
         .filter_map(|path| {
             let frames = index_segment_entries(&path)?;
             (!frames.is_empty()).then_some(Segment { frames, path })
         })
-        .collect()
+        .collect();
+    project_index(&mut segments);
+    segments
 }
 
 /// The frames in `dir` as [`index_dir`] has them, reading again only the
@@ -239,7 +276,7 @@ pub fn index_dir(dir: &Path) -> Vec<Segment> {
 pub fn index_known_in(dir: &Path, known: &mut HashMap<PathBuf, (u64, Vec<Entry>)>) -> Vec<Segment> {
     let paths = segments_in(dir);
     known.retain(|p, _| paths.contains(p));
-    paths
+    let mut segments = paths
         .into_iter()
         .filter_map(|path| {
             let meta = std::fs::symlink_metadata(&path).ok()?;
@@ -257,7 +294,9 @@ pub fn index_known_in(dir: &Path, known: &mut HashMap<PathBuf, (u64, Vec<Entry>)
             };
             (!frames.is_empty()).then_some(Segment { path, frames })
         })
-        .collect()
+        .collect();
+    project_index(&mut segments);
+    segments
 }
 
 /// Cached per-segment state for incremental indexing (avoiding full-file
@@ -292,6 +331,7 @@ pub struct IncrementalScan {
 #[derive(Debug, Default)]
 pub struct SegmentCache {
     entries: HashMap<PathBuf, CachedSeg>,
+    published: Vec<(PathBuf, usize)>,
 }
 
 impl SegmentCache {
@@ -308,7 +348,6 @@ impl SegmentCache {
         let mut scanned_records = 0usize;
 
         let mut segments = Vec::with_capacity(paths.len());
-        let mut last_size: Option<(usize, usize)> = None;
 
         for path in paths {
             let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
@@ -321,9 +360,6 @@ impl SegmentCache {
             if let Some(cur) = self.entries.get(&path) {
                 if cur.dev == dev && cur.ino == ino && len == cur.file_len {
                     if !cur.frames.is_empty() {
-                        if cur.last_size.is_some() {
-                            last_size = cur.last_size;
-                        }
                         segments.push(Segment { path, frames: (*cur.frames).clone() });
                     }
                     continue;
@@ -364,14 +400,25 @@ impl SegmentCache {
                 }
             };
             if !seg_entry.frames.is_empty() {
-                if seg_entry.last_size.is_some() {
-                    last_size = seg_entry.last_size;
-                }
                 segments.push(Segment { path: path.clone(), frames: (*seg_entry.frames).clone() });
             }
             self.entries.insert(path, seg_entry);
         }
 
+        let truncated = project_index(&mut segments);
+        let last_size = if truncated { last_size(&segments) } else { segments.last().and_then(|seg| self.entries.get(&seg.path)?.last_size) };
+        let published: Vec<_> = segments.iter().map(|seg| (seg.path.clone(), seg.frames.len())).collect();
+        if let Some(last) = self.published.len().checked_sub(1) {
+            let tail_append =
+                published.len() >= self.published.len() && self.published[..last] == published[..last] && self.published[last].0 == published[last].0 && self.published[last].1 <= published[last].1;
+            if !tail_append {
+                // An earlier segment grew or a new segment was inserted.
+                // Its new marks may shift times that were already published.
+                replaced = true;
+            }
+        }
+        self.published = published;
+        changed |= replaced;
         IncrementalScan { segments, last_size, changed, replaced, scanned_records }
     }
 }
@@ -383,6 +430,18 @@ struct ScannedSegment {
     dev: u64,
     ino: u64,
     file_len: u64,
+}
+
+fn scan_record_header(head: &[u8; 21], offset: u64) -> Option<(Entry, (usize, usize), u64)> {
+    let len = u32::from_le_bytes(head[0..4].try_into().ok()?) as u64;
+    let at = u64::from_le_bytes(head[4..12].try_into().ok()?);
+    let w = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
+    let h = u32::from_le_bytes(head[16..20].try_into().ok()?) as usize;
+    if !(RECORD_HEADER_BYTES as u64..=MAX_RECORD_BYTES as u64).contains(&len) || checked_local_frame_bytes(w, h).is_err() {
+        return None;
+    }
+    let next = offset.checked_add(4)?.checked_add(len)?;
+    Some((Entry { at, key: head[20] == 1, offset }, (w, h), next))
 }
 
 /// Scan records in regular `.olof` file `path` starting at `start_offset` (0
@@ -408,25 +467,30 @@ fn scan_segment_from(path: &Path, start_offset: u64) -> Option<ScannedSegment> {
     };
     let mut out = Vec::new();
     let mut last_dims: Option<(usize, usize)> = None;
-    loop {
+    'records: loop {
         let mut head = [0u8; 4 + 8 + 4 + 4 + 1];
         if f.read_exact(&mut head).is_err() {
             break;
         }
-        let len = u32::from_le_bytes(head[0..4].try_into().ok()?) as u64;
-        let at = u64::from_le_bytes(head[4..12].try_into().ok()?);
-        let w = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
-        let h = u32::from_le_bytes(head[16..20].try_into().ok()?) as usize;
-        // One still being written (the screen is running) waits; refuse
-        // truncated, oversized, or invalid-dimension records too.
-        let Some(next) = offset.checked_add(4).and_then(|o| o.checked_add(len)) else {
-            break;
-        };
-        if !(RECORD_HEADER_BYTES as u64..=MAX_RECORD_BYTES as u64).contains(&len) || next > size || checked_local_frame_bytes(w, h).is_err() {
+        // Older writers appended MAGIC when restarting in an occupied
+        // segment. Its first four bytes can also be a plausible record
+        // length in a large file. Look for the restart's keyframe first.
+        let mut restart_offset = offset;
+        let mut restart_head = head;
+        while &restart_head[..MAGIC.len()] == MAGIC {
+            restart_offset += MAGIC.len() as u64;
+            if f.seek(SeekFrom::Start(restart_offset)).is_err() || f.read_exact(&mut restart_head).is_err() {
+                // Leave an incomplete restart at its original boundary.
+                break 'records;
+            }
+        }
+        let restarted = (restart_offset != offset).then(|| scan_record_header(&restart_head, restart_offset)).flatten().filter(|(entry, _, _)| entry.key);
+        let Some((entry, dims, next)) = restarted.or_else(|| scan_record_header(&head, offset)) else { break };
+        if next > size {
             break;
         }
-        out.push(Entry { at, key: head[20] == 1, offset });
-        last_dims = Some((w, h));
+        out.push(entry);
+        last_dims = Some(dims);
         offset = next;
         if f.seek(SeekFrom::Start(offset)).is_err() {
             break;
@@ -446,11 +510,14 @@ fn index_segment(path: &Path) -> Option<Vec<Entry>> {
 
 /// The size of the screen's last picture (validated against local frame limits).
 pub fn last_size(segments: &[Segment]) -> Option<(usize, usize)> {
-    use std::os::unix::fs::FileExt;
     let seg = segments.iter().rev().find(|s| !s.frames.is_empty())?;
-    let e = seg.frames.last()?;
+    record_size(&open_regular_ro(&seg.path)?, seg.frames.last()?)
+}
+
+fn record_size(file: &std::fs::File, entry: &Entry) -> Option<(usize, usize)> {
+    use std::os::unix::fs::FileExt;
     let mut head = [0u8; 4 + 8 + 4 + 4];
-    open_regular_ro(&seg.path)?.read_exact_at(&mut head, e.offset).ok()?;
+    file.read_exact_at(&mut head, entry.offset).ok()?;
     let u = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]) as usize;
     let (w, h) = (u(12), u(16));
     checked_local_frame_bytes(w, h).ok()?;
@@ -552,11 +619,10 @@ pub fn frame_at(segments: &[Segment], at: u64) -> Option<(u64, Frame)> {
     let last = seg.frames.iter().rposition(|f| f.at <= at)?;
     let key = seg.frames[..=last].iter().rposition(|f| f.key)?;
     let mut frame = Frame { width: 0, height: 0, rgba: Vec::new() };
-    let mut when = 0;
     for e in &seg.frames[key..=last] {
-        when = apply(&seg.path, e.offset, &mut frame)?;
+        apply(&seg.path, e.offset, &mut frame)?;
     }
-    Some((when, frame))
+    Some((seg.frames[last].at, frame))
 }
 
 /// Binary search for the latest non-empty segment whose first frame is `<= t`,
@@ -583,6 +649,15 @@ fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
     (meta.dev(), meta.ino())
 }
 
+fn player_file<'a>(file: &'a mut Option<(usize, std::fs::File, (u64, u64))>, segment: usize, path: &Path) -> Option<&'a mut std::fs::File> {
+    if file.as_ref().is_none_or(|(index, _, _)| *index != segment) {
+        let f = open_regular_ro(path)?;
+        let id = file_identity(&f.metadata().ok()?);
+        *file = Some((segment, f, id));
+    }
+    file.as_mut().map(|(_, opened, _)| opened)
+}
+
 fn step_player(segments: &[Segment], at: &mut Option<(usize, usize)>, file: &mut Option<(usize, std::fs::File, (u64, u64))>, frame: &mut Frame, applied: &mut u64, t: u64) -> Option<u64> {
     let s = find_segment(segments, t)?;
     let seg = &segments[s];
@@ -596,12 +671,7 @@ fn step_player(segments: &[Segment], at: &mut Option<(usize, usize)>, file: &mut
         Some((ps, pi)) if ps == s && pi < last => key.map_or(pi + 1, |k| k.max(pi + 1)),
         _ => key?,
     };
-    if file.as_ref().is_none_or(|(i, _, _)| *i != s) {
-        let f = open_regular_ro(&seg.path)?;
-        let id = file_identity(&f.metadata().ok()?);
-        *file = Some((s, f, id));
-    }
-    let (_, open, _) = file.as_mut()?;
+    let open = player_file(file, s, &seg.path)?;
     for (idx, e) in seg.frames[from..=last].iter().enumerate() {
         apply_from(open, e.offset, frame)?;
         *applied += 1;
@@ -660,6 +730,22 @@ impl OwnedPlayer {
         &self.segments
     }
 
+    /// Sizes from the target's keyframe through the requested picture,
+    /// read at the indexed record offsets from the file used for playback.
+    pub fn frame_chain_sizes(&mut self, t: u64) -> Option<Vec<(usize, usize)>> {
+        let s = find_segment(&self.segments, t)?;
+        let seg = &self.segments[s];
+        let last = seg.frames.partition_point(|entry| entry.at <= t).checked_sub(1)?;
+        let key = seg.frames[..=last].iter().rposition(|entry| entry.key)?;
+        // The decoded position is only valid while its source file stays open.
+        // Invalidate before switching, even if reading the new header fails.
+        if self.at.is_some_and(|(decoded, _)| decoded != s || self.file.as_ref().is_none_or(|(opened, _, _)| *opened != decoded)) {
+            self.at = None;
+        }
+        let file = player_file(&mut self.file, s, &seg.path)?;
+        seg.frames[key..=last].iter().map(|entry| record_size(file, entry)).collect()
+    }
+
     /// Replace the segment list, preserving the decoded frame and open file if
     /// the previously decoded record still sits on the same underlying inode at
     /// the same path and offset (invalidating both if the file was replaced or
@@ -675,23 +761,19 @@ impl OwnedPlayer {
             }
             // Verify the path on disk still refers to the same `(dev, ino)` regular
             // file as our open descriptor and wasn't replaced, symlinked, or truncated.
-            if let Some((open_s, _, open_id)) = &self.file
-                && *open_s == s
-            {
-                let cur_meta = std::fs::symlink_metadata(&segments[new_s].path).ok()?;
-                if !cur_meta.file_type().is_file() || file_identity(&cur_meta) != *open_id || cur_meta.len() <= old_e.offset {
-                    return None;
-                }
+            let (open_s, _, open_id) = self.file.as_ref()?;
+            if *open_s != s {
+                return None;
+            }
+            let cur_meta = std::fs::symlink_metadata(&segments[new_s].path).ok()?;
+            if !cur_meta.file_type().is_file() || file_identity(&cur_meta) != *open_id || cur_meta.len() <= old_e.offset {
+                return None;
             }
             Some((new_s, i))
         });
         if let Some((new_s, i)) = keep {
             if let Some((open_s, _, _)) = &mut self.file {
-                if Some(*open_s) == self.at.map(|(s, _)| s) {
-                    *open_s = new_s;
-                } else {
-                    self.file = None;
-                }
+                *open_s = new_s;
             }
             self.at = Some((new_s, i));
         } else {
@@ -722,8 +804,9 @@ impl OwnedPlayer {
 pub struct Writer {
     dir: PathBuf,
     max_bytes: u64,
-    file: Option<(std::fs::File, u64)>,
+    file: Option<(std::fs::File, u64, Instant)>,
     last: Option<Frame>,
+    last_at: Option<u64>,
     last_key: Option<Instant>,
     force_key: bool,
 }
@@ -732,9 +815,42 @@ fn segment_path(dir: &Path, start: u64) -> PathBuf {
     dir.join(format!("frames-{start:016}.olof"))
 }
 
+fn timestamp_after(at: u64, previous: Option<u64>) -> std::io::Result<u64> {
+    next_timestamp(at, previous).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no recording timestamp left"))
+}
+
+fn latest_recorded_time(dir: &Path) -> Option<u64> {
+    let indexed = index_dir(dir).last().and_then(|segment| segment.frames.last()).map(|entry| entry.at);
+    let latest_start = retention_segments(dir).iter().filter_map(|path| segment_start(path)).max();
+    indexed.max(latest_start)
+}
+
+fn create_segment(dir: &Path, mut start: u64) -> std::io::Result<(std::fs::File, u64)> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(target_os = "linux")]
+    options.custom_flags(O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG | O_CLOEXEC_FLAG);
+    loop {
+        let path = segment_path(dir, start);
+        match options.open(&path) {
+            Ok(mut file) => {
+                file.write_all(MAGIC)?;
+                return Ok((file, start));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let mut occupied: Vec<_> = index_segment_entries(&path).map(|frames| Segment { path, frames }).into_iter().collect();
+                project_index(&mut occupied);
+                let last = occupied.last().and_then(|segment| segment.frames.last()).map(|entry| entry.at).unwrap_or(start);
+                start = timestamp_after(start, Some(start.max(last)))?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 impl Writer {
     pub fn new(dir: PathBuf, max_bytes: u64) -> Writer {
-        Writer { dir, max_bytes, file: None, last: None, last_key: None, force_key: false }
+        Writer { dir, max_bytes, file: None, last: None, last_at: None, last_key: None, force_key: false }
     }
 
     /// Ensure the next frame added is written as a full keyframe.
@@ -750,33 +866,37 @@ impl Writer {
 
     /// The segment being written, if recording has begun.
     pub fn active_segment_start(&self) -> Option<u64> {
-        self.file.as_ref().map(|(_, start)| *start)
+        self.file.as_ref().map(|(_, start, _)| *start)
     }
 
     pub fn add(&mut self, frame: Frame, at: u64) -> std::io::Result<()> {
+        self.add_with_time(frame, at, Instant::now())
+    }
+
+    fn add_with_time(&mut self, frame: Frame, at: u64, now: Instant) -> std::io::Result<()> {
         let expect = checked_local_frame_bytes(frame.width, frame.height).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
         if frame.rgba.len() != expect {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("frame pixel length {} != expected {expect}", frame.rgba.len())));
         }
+        let mut at = timestamp_after(at, self.last_at)?;
         // A new segment every few minutes, starting with a keyframe.
-        if self.file.as_ref().is_none_or(|(_, start)| at.saturating_sub(*start) >= SEGMENT_MS) {
+        if self.file.as_ref().is_none_or(|(_, start, opened)| at.saturating_sub(*start) >= SEGMENT_MS || now.saturating_duration_since(*opened) >= Duration::from_millis(SEGMENT_MS)) {
             if let Ok(m) = std::fs::symlink_metadata(&self.dir)
                 && !m.file_type().is_dir()
             {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "recording directory is not a real directory"));
             }
             std::fs::create_dir_all(&self.dir)?;
-            let path = segment_path(&self.dir, at);
-            let mut opts = std::fs::OpenOptions::new();
-            opts.create(true).append(true);
-            #[cfg(target_os = "linux")]
-            opts.custom_flags(O_NOFOLLOW_FLAG | O_CLOEXEC_FLAG);
-            let mut f = opts.open(path)?;
-            f.write_all(MAGIC)?;
-            self.file = Some((f, at));
+            if self.file.is_none() {
+                at = timestamp_after(at, latest_recorded_time(&self.dir))?;
+            }
+            let (file, start) = create_segment(&self.dir, at)?;
+            at = start;
+            self.file = Some((file, start, now));
             self.last = None;
             self.trim();
         }
+        at = at.max(self.active_segment_start().unwrap_or(at));
         let size_changed = self.last.as_ref().is_some_and(|b| b.width != frame.width || b.height != frame.height);
         let key = std::mem::take(&mut self.force_key) || self.last.is_none() || size_changed || self.last_key.is_none_or(|k| k.elapsed() >= KEY_EVERY);
         let tiles = frame.changed(if key { None } else { self.last.as_ref() });
@@ -797,12 +917,13 @@ impl Writer {
             rec.extend_from_slice(&(packed.len() as u32).to_le_bytes());
             rec.extend_from_slice(&packed);
         }
-        let (f, _) = self.file.as_mut().unwrap();
+        let (f, _, _) = self.file.as_mut().unwrap();
         f.write_all(&(rec.len() as u32).to_le_bytes())?;
         f.write_all(&rec)?;
         if key {
             self.last_key = Some(Instant::now());
         }
+        self.last_at = Some(at);
         self.last = Some(frame);
         Ok(())
     }
@@ -819,7 +940,10 @@ impl Writer {
         Ok(())
     }
 
-    /// Drop the oldest segments while the frames take more than allowed.
+    /// Drop the oldest eligible segments while the frames take more than allowed.
+    /// The byte cap takes precedence over anchors retained by age pruning.
+    /// Removing an anchor can change the projected times of surviving legacy
+    /// segments. Trim preserves the open segment and never rewrites recordings.
     fn trim(&self) {
         if self.max_bytes == u64::MAX {
             return;
@@ -841,15 +965,58 @@ impl Writer {
     }
 }
 
-/// Drop the segments in `dir` that ended before `cutoff` (ms): each
-/// ends where the next begins. Keep an open writer's segment even if the
-/// clock has moved and another segment sorts after it.
+/// Drop fully expired segments. The next segment's start bounds the
+/// gap after a recording, and overlapping records can have later times.
+/// Keep the open writer's segment and any incomplete or unknown recording.
 pub fn prune(dir: &Path, cutoff: u64, active_start: Option<u64>) {
     let segs = retention_segments(dir);
     let active = active_start.map(|start| segment_path(dir, start));
-    for pair in segs.windows(2) {
-        if active.as_ref() != Some(&pair[0]) && segment_start(&pair[1]).is_some_and(|next| next < cutoff) {
-            let _ = std::fs::remove_file(&pair[0]);
+    let candidates: Vec<_> = segs.windows(2).filter(|pair| active.as_ref() != Some(&pair[0]) && segment_start(&pair[1]).is_some_and(|next| next < cutoff)).collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let mut segments = Vec::new();
+    let mut original = HashMap::new();
+    for path in segments_in(dir) {
+        let Some(scan) = scan_segment_from(&path, 0) else {
+            // Unrelated .olof files may be invalid. An unreadable recorder
+            // segment could have shifted the projected times of its successors.
+            if segment_start(&path).is_some() {
+                return;
+            }
+            continue;
+        };
+        original.insert(path.clone(), (scan.entries.len(), scan.entries.first().map(|entry| entry.at), scan.next_offset == scan.file_len));
+        segments.push(Segment { path, frames: scan.entries });
+    }
+    project_index(&mut segments);
+    let indexed: HashMap<_, _> = segments.iter().map(|segment| (&segment.path, segment)).collect();
+    // A shifted segment depends on its predecessor's last projected time.
+    // Keep that chain while a recent or uncertain segment depends on it.
+    let mut anchors = HashSet::new();
+    let mut keep_previous = false;
+    for segment in segments.iter().rev() {
+        if keep_previous {
+            anchors.insert(&segment.path);
+        }
+        let (count, first, complete) = original[&segment.path];
+        let shifted = first.is_some_and(|at| segment.frames[0].at > at);
+        let recent = segment.frames.last().is_some_and(|entry| entry.at >= cutoff);
+        let uncertain = !complete || count != segment.frames.len();
+        keep_previous = shifted && (keep_previous || recent || uncertain);
+    }
+    for pair in candidates {
+        let path = &pair[0];
+        let Some(&(record_count, _, true)) = original.get(path) else { continue };
+        if anchors.contains(path) {
+            continue;
+        }
+        let segment = indexed.get(path);
+        let projected_count = segment.map_or(0, |segment| segment.frames.len());
+        let last = segment.and_then(|segment| segment.frames.last()).map(|entry| entry.at);
+        let next = indexed.get(&pair[1]).and_then(|segment| segment.frames.first()).map(|entry| entry.at);
+        if projected_count == record_count && last.is_none_or(|at| at < cutoff) && next.is_none_or(|at| at < cutoff) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -860,6 +1027,311 @@ mod tests {
 
     fn frame(w: usize, h: usize, fill: u8) -> Frame {
         Frame { width: w, height: h, rgba: vec![fill; w * h * 4] }
+    }
+
+    #[test]
+    fn history_followup_same_millisecond_creates_a_distinct_segment() {
+        let folder = crate::test_dir::new("olof-same-start-");
+        let dir = folder.path();
+        let first = frame(1, 1, 1);
+        let second = frame(1, 1, 2);
+        let third = frame(1, 1, 3);
+        Writer::write_frames(dir, vec![(first.clone(), 100, true), (second.clone(), 200, false)]).unwrap();
+        let old = segment_path(dir, 100);
+        let bytes = std::fs::read(&old).unwrap();
+        let inode = std::fs::metadata(&old).unwrap().ino();
+        let mut writer = Writer::new(dir.to_owned(), u64::MAX);
+        writer.add(third.clone(), 100).unwrap();
+        let segments = index_dir(dir);
+        assert_eq!((std::fs::read(&old).unwrap(), std::fs::metadata(&old).unwrap().ino()), (bytes, inode));
+        assert_eq!(segments.len(), 2);
+        let next = segments[1].frames[0].at;
+        assert!(next > 200);
+        assert_eq!(frame_at(&segments, 100), Some((100, first)));
+        assert_eq!(frame_at(&segments, 200), Some((200, second)));
+        assert_eq!(frame_at(&segments, next), Some((next, third)));
+    }
+
+    #[test]
+    fn history_followup_writer_never_blocks_on_an_occupied_fifo() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let folder = crate::test_dir::new("olof-writer-fifo-");
+        let dir = folder.path();
+        let fifo = segment_path(dir, 100);
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (sent, done) = mpsc::channel();
+        let worker_dir = dir.to_owned();
+        let worker = std::thread::spawn(move || {
+            let result = Writer::new(worker_dir, u64::MAX).add(frame(1, 1, 1), 100);
+            sent.send(result).unwrap();
+        });
+        let result = done.recv_timeout(Duration::from_secs(1));
+        let prompt = result.is_ok();
+        if !prompt {
+            let _reader = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK_FLAG).open(&fifo).unwrap();
+            done.recv_timeout(Duration::from_secs(3)).expect("the fixture did not release the old FIFO writer").unwrap();
+        } else {
+            result.unwrap().unwrap();
+        }
+        worker.join().unwrap();
+        use std::os::unix::fs::FileTypeExt as _;
+        assert!(prompt, "the writer waited for a FIFO reader");
+        assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        assert_eq!(index_dir(dir).len(), 1);
+    }
+
+    #[test]
+    fn history_followup_writer_records_monotonic_times_when_the_clock_steps_back() {
+        let folder = crate::test_dir::new("olof-writer-clock-");
+        let dir = folder.path();
+        let mut writer = Writer::new(dir.to_owned(), u64::MAX);
+        writer.add(frame(1, 1, 1), 100).unwrap();
+        writer.add(frame(1, 1, 2), 200).unwrap();
+        let third = frame(1, 1, 3);
+        writer.add(third.clone(), 150).unwrap();
+        let segments = index_dir(dir);
+        let segment = &segments[0];
+        let bytes = std::fs::read(&segment.path).unwrap();
+        let written: Vec<_> = segment
+            .frames
+            .iter()
+            .map(|entry| {
+                let start = entry.offset as usize + 4;
+                u64::from_le_bytes(bytes[start..start + 8].try_into().unwrap())
+            })
+            .collect();
+        assert_eq!(written.len(), 3);
+        assert!(written.is_sorted(), "record timestamps {written:?} are out of order");
+        assert_eq!(frame_at(&segments, written[2]), Some((written[2], third)));
+    }
+
+    #[test]
+    fn history_followup_index_reads_a_legacy_repeated_header_and_backward_clock() {
+        let folder = crate::test_dir::new("olof-legacy-restart-");
+        let dir = folder.path();
+        let first = frame(1, 1, 1);
+        let second = frame(1, 1, 2);
+        let third = frame(1, 1, 3);
+        let fourth = frame(1, 1, 4);
+        Writer::write_frames(dir, vec![(first, 100, true), (second.clone(), 200, false)]).unwrap();
+        let path = segment_path(dir, 100);
+        let other = crate::test_dir::new("olof-legacy-other-");
+        Writer::write_frames(other.path(), vec![(third.clone(), 150, true), (fourth.clone(), 250, false)]).unwrap();
+        let restart = std::fs::read(segment_path(other.path(), 150)).unwrap();
+        let mut cache = SegmentCache::new();
+        assert_eq!(cache.scan(dir).segments[0].frames.len(), 2);
+        let mut old = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        old.write_all(MAGIC).unwrap();
+        assert_eq!(cache.scan(dir).segments[0].frames.len(), 2);
+        old.write_all(&restart[MAGIC.len()..]).unwrap();
+        let incremental = cache.scan(dir);
+        let complete = index_dir(dir);
+        assert_eq!(incremental.segments, complete);
+        assert_eq!(incremental.scanned_records, 2);
+        assert_eq!(complete[0].frames.iter().map(|entry| entry.at).collect::<Vec<_>>(), [100, 200, 201, 250]);
+        assert_eq!(frame_at(&complete, 200), Some((200, second)));
+        assert_eq!(frame_at(&complete, 201), Some((201, third)));
+        assert_eq!(frame_at(&complete, 250), Some((250, fourth)));
+    }
+
+    #[test]
+    fn history_fix1_overlapping_segments_project_one_timeline_for_all_players() {
+        let folder = crate::test_dir::new("olof-overlap-");
+        let dir = folder.path();
+        let first = frame(1, 1, 1);
+        let second = frame(1, 1, 2);
+        let later = frame(2, 1, 3);
+        let restart = frame(1, 1, 4);
+        let last = frame(1, 1, 5);
+        Writer::write_frames(dir, vec![(first, 100, true), (second.clone(), 200, false)]).unwrap();
+        let later_dir = crate::test_dir::new("olof-overlap-later-");
+        Writer::write_frames(later_dir.path(), vec![(later.clone(), 300, true)]).unwrap();
+        std::fs::copy(segment_path(later_dir.path(), 300), segment_path(dir, 300)).unwrap();
+        let legacy_dir = crate::test_dir::new("olof-overlap-restart-");
+        Writer::write_frames(legacy_dir.path(), vec![(restart.clone(), 150, true), (last.clone(), 400, false)]).unwrap();
+        let mut cache = SegmentCache::new();
+        let initial = cache.scan(dir);
+        let mut known = HashMap::new();
+        assert_eq!(index_known_in(dir, &mut known), initial.segments);
+        let mut player = OwnedPlayer::new(initial.segments);
+        assert_eq!(player.at(300), Some((300, &later)));
+
+        let mut old = std::fs::OpenOptions::new().append(true).open(segment_path(dir, 100)).unwrap();
+        old.write_all(&std::fs::read(segment_path(legacy_dir.path(), 150)).unwrap()).unwrap();
+        let scan = cache.scan(dir);
+        let complete = index_dir(dir);
+        let index = FrameIndex::from_segments(&complete);
+        assert_eq!(index.frames.iter().map(|entry| entry.at).collect::<Vec<_>>(), [100, 200, 201, 400, 401]);
+        assert_eq!(scan.segments, complete);
+        assert_eq!(index_known_in(dir, &mut known), complete);
+        assert!(scan.changed && scan.replaced);
+        assert_eq!(scan.scanned_records, 2);
+        assert_eq!(scan.last_size, Some((2, 1)));
+        assert!(!cache.scan(dir).changed);
+        assert_eq!(cache.scan(dir).segments, complete);
+        player.update(scan.segments);
+        for (at, expected) in [(200, second), (201, restart), (400, last), (401, later)] {
+            assert_eq!(index.frame_time(at), Some(at));
+            assert_eq!(frame_at(&complete, at), Some((at, expected.clone())));
+            assert_eq!(player.at(at), Some((at, &expected)));
+        }
+        prune(dir, 350, None);
+        assert_eq!(index_dir(dir), complete, "the earlier overlapping segment still contains recent frames");
+    }
+
+    #[test]
+    fn history_fix2_prune_retains_an_incomplete_old_segment() {
+        let folder = crate::test_dir::new("olof-prune-uncertain-");
+        let dir = folder.path();
+        for at in [10, 100, 300] {
+            Writer::write_frames(dir, vec![(frame(1, 1, 1), at, true)]).unwrap();
+        }
+        let uncertain = segment_path(dir, 100);
+        std::fs::OpenOptions::new().append(true).open(&uncertain).unwrap().write_all(&[1, 2, 3]).unwrap();
+        prune(dir, 350, None);
+        assert!(!segment_path(dir, 10).exists(), "complete expired segment should be pruned");
+        assert!(uncertain.is_file(), "an incomplete tail may contain a newer frame");
+        assert!(segment_path(dir, 300).is_file());
+    }
+
+    #[test]
+    fn history_fix3_prune_refuses_an_unreadable_earlier_anchor() {
+        let folder = crate::test_dir::new("olof-prune-unreadable-anchor-");
+        let dir = folder.path();
+        Writer::write_frames(dir, vec![(frame(1, 1, 1), 100, true), (frame(1, 1, 2), 400, false)]).unwrap();
+        for start in [200, 300] {
+            let other = crate::test_dir::new("olof-prune-overlap-");
+            Writer::write_frames(other.path(), vec![(frame(1, 1, 3), start, true)]).unwrap();
+            std::fs::copy(segment_path(other.path(), start), segment_path(dir, start)).unwrap();
+        }
+        let anchor = segment_path(dir, 100);
+        let original = std::fs::read(&anchor).unwrap();
+        let mut damaged = original.clone();
+        damaged[0] = b'X';
+        std::fs::write(&anchor, &damaged).unwrap();
+        let paths = segments_in(dir);
+        let before: Vec<_> = paths.iter().map(|path| std::fs::read(path).unwrap()).collect();
+        prune(dir, 350, None);
+        let after: Vec<_> = paths.iter().map(|path| std::fs::read(path).ok()).collect();
+        assert_eq!(after, before.into_iter().map(Some).collect::<Vec<_>>());
+        std::fs::write(&anchor, original).unwrap();
+        prune(dir, 350, None);
+        assert_eq!(segments_in(dir), paths);
+        prune(dir, 403, None);
+        assert_eq!(segments_in(dir), [segment_path(dir, 300)]);
+    }
+
+    #[test]
+    fn history_fix2_prune_preserves_shifted_retained_timeline() {
+        let folder = crate::test_dir::new("olof-prune-anchor-");
+        let dir = folder.path();
+        Writer::write_frames(dir, vec![(frame(1, 1, 1), 100, true), (frame(1, 1, 2), 340, false)]).unwrap();
+        let middle = crate::test_dir::new("olof-prune-anchor-middle-");
+        Writer::write_frames(middle.path(), (0u8..20).map(|i| (frame(1, 1, i), 200 + u64::from(i), false)).collect()).unwrap();
+        std::fs::copy(segment_path(middle.path(), 200), segment_path(dir, 200)).unwrap();
+        let later = crate::test_dir::new("olof-prune-anchor-later-");
+        Writer::write_frames(later.path(), vec![(frame(1, 1, 99), 300, true)]).unwrap();
+        std::fs::copy(segment_path(later.path(), 300), segment_path(dir, 300)).unwrap();
+        let before = index_dir(dir);
+        assert_eq!((before[0].frames.last().unwrap().at, before[1].frames[0].at, before[1].frames.last().unwrap().at, before[2].frames[0].at), (340, 341, 360, 361));
+        for _ in 0..2 {
+            prune(dir, 350, None);
+            assert_eq!(index_dir(dir), before, "the retained timeline depends on the older segment");
+        }
+        prune(dir, 362, None);
+        assert_eq!(segments_in(dir), [segment_path(dir, 300)]);
+    }
+
+    #[test]
+    fn history_fix2_rotates_and_trims_after_monotonic_segment_age() {
+        let folder = crate::test_dir::new("olof-monotonic-rotation-");
+        let dir = folder.path();
+        let future = 60 * 60 * 1000;
+        Writer::write_frames(dir, vec![(frame(1, 1, 9), future, true)]).unwrap();
+        let mut writer = Writer::new(dir.to_owned(), 1);
+        let now = Instant::now();
+        writer.add_with_time(frame(1, 1, 1), 1, now).unwrap();
+        let first = writer.active_segment_start().unwrap();
+        assert!(first > future);
+        let next = frame(1, 1, 2);
+        writer.add_with_time(next.clone(), 2, now + Duration::from_millis(SEGMENT_MS + 1)).unwrap();
+        let latest = writer.active_segment_start().unwrap();
+        assert_eq!(latest, first + 1, "real elapsed time must rotate despite the retarded wall clock");
+        assert!(!segment_path(dir, first).exists(), "rotation must trim the old segment");
+        assert_eq!(index_dir(dir).len(), 1);
+        assert_eq!(frame_at(&index_dir(dir), latest), Some((latest, next)));
+    }
+
+    #[test]
+    fn history_fix1_fresh_writer_starts_after_existing_frames_even_without_a_collision() {
+        let folder = crate::test_dir::new("olof-fresh-clock-");
+        let dir = folder.path();
+        Writer::write_frames(dir, vec![(frame(1, 1, 1), 100, true), (frame(1, 1, 2), 200, false)]).unwrap();
+        Writer::write_frames(dir, vec![(frame(1, 1, 3), 300, true), (frame(1, 1, 4), 450, false)]).unwrap();
+        let new = frame(1, 1, 5);
+        let mut writer = Writer::new(dir.to_owned(), u64::MAX);
+        writer.add(new.clone(), 150).unwrap();
+        assert!(writer.active_segment_start().is_some_and(|start| start > 450));
+        let segments = index_dir(dir);
+        let index = FrameIndex::from_segments(&segments);
+        let at = index.last().unwrap();
+        assert_eq!(frame_at(&segments, at), Some((at, new)));
+        assert!(index.frames.windows(2).all(|pair| pair[0].at < pair[1].at));
+    }
+
+    #[test]
+    fn history_fix1_legacy_marker_recovers_with_a_sparse_giant_tail() {
+        let folder = crate::test_dir::new("olof-sparse-marker-");
+        let dir = folder.path();
+        let first = frame(1, 1, 1);
+        let next = frame(1, 1, 2);
+        Writer::write_frames(dir, vec![(first, 10, true)]).unwrap();
+        let restart_dir = crate::test_dir::new("olof-sparse-restart-");
+        // When the repeated header is misread as a record, these timestamp
+        // halves appear as valid dimensions 150 × 1.
+        let at = (1u64 << 32) + 150;
+        Writer::write_frames(restart_dir.path(), vec![(next.clone(), at, true)]).unwrap();
+        let restart = std::fs::read(segment_path(restart_dir.path(), at)).unwrap();
+        let path = segment_path(dir, 10);
+        let mut cache = SegmentCache::new();
+        assert_eq!(cache.scan(dir).segments[0].frames.len(), 1);
+        let mut old = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let marker_offset = old.metadata().unwrap().len();
+        old.write_all(MAGIC).unwrap();
+        assert_eq!(cache.scan(dir).segments[0].frames.len(), 1);
+        old.write_all(&restart[MAGIC.len()..]).unwrap();
+        assert_eq!(cache.scan(dir).segments[0].frames.len(), 2);
+        let fake_length = u32::from_le_bytes(MAGIC[..4].try_into().unwrap()) as u64;
+        old.set_len(marker_offset + 4 + fake_length + 64).unwrap();
+        assert!(old.metadata().unwrap().blocks() * 512 < 1 << 20, "fixture must remain sparse");
+        let incremental = cache.scan(dir);
+        let complete = index_dir(dir);
+        assert_eq!(complete, incremental.segments);
+        assert_eq!(complete[0].frames.len(), 2);
+        assert_eq!(frame_at(&complete, at), Some((at, next)));
+    }
+
+    #[test]
+    fn history_followup_retention_orders_mixed_width_names_numerically() {
+        for byte_limit in [true, false] {
+            let folder = crate::test_dir::new("olof-numeric-retention-");
+            let dir = folder.path();
+            for at in [9, 100, 1000] {
+                Writer::write_frames(dir, vec![(frame(1, 1, 1), at, true)]).unwrap();
+                std::fs::rename(segment_path(dir, at), dir.join(format!("frames-{at}.olof"))).unwrap();
+            }
+            if byte_limit {
+                Writer::new(dir.to_owned(), u64::MAX).set_max_bytes(1);
+                assert!(dir.join("frames-1000.olof").is_file());
+                assert_eq!(segments_in(dir).len(), 1);
+            } else {
+                prune(dir, 101, None);
+                assert!(!dir.join("frames-9.olof").exists());
+                assert!(dir.join("frames-100.olof").is_file());
+                assert!(dir.join("frames-1000.olof").is_file());
+            }
+        }
     }
 
     #[test]
@@ -882,19 +1354,30 @@ mod tests {
         for cap_before_open in [false, true] {
             let folder = crate::test_dir::new("olof-clock-step-");
             let dir = folder.path();
-            Writer::write_frames(dir, vec![(frame(1, 1, 9), 5 * SEGMENT_MS, true)]).unwrap();
+            let future = 5 * SEGMENT_MS;
+            if cap_before_open {
+                Writer::write_frames(dir, vec![(frame(1, 1, 9), future, true)]).unwrap();
+            }
             let mut writer = Writer::new(dir.to_owned(), if cap_before_open { 1 } else { u64::MAX });
             writer.add(frame(1, 1, 1), 1).unwrap();
+            let start = writer.active_segment_start().unwrap();
+            if !cap_before_open {
+                // An imported future-dated segment can still appear while
+                // the writer has its earlier segment open.
+                let incoming = crate::test_dir::new("olof-clock-import-");
+                Writer::write_frames(incoming.path(), vec![(frame(1, 1, 9), future, true)]).unwrap();
+                std::fs::copy(segment_path(incoming.path(), future), segment_path(dir, future)).unwrap();
+            }
             writer.set_max_bytes(1);
             writer.add(frame(1, 1, 2), 2).unwrap();
             let remaining = index_dir(dir);
             assert_eq!(remaining.len(), 1);
-            assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [1, 2]);
-            writer.add(frame(1, 1, 3), 1 + SEGMENT_MS).unwrap();
-            writer.add(frame(1, 1, 4), 2 + SEGMENT_MS).unwrap();
+            assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [start, start + 1]);
+            writer.add(frame(1, 1, 3), start + SEGMENT_MS).unwrap();
+            writer.add(frame(1, 1, 4), start + SEGMENT_MS + 1).unwrap();
             let remaining = index_dir(dir);
             assert_eq!(remaining.len(), 1);
-            assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [1 + SEGMENT_MS, 2 + SEGMENT_MS]);
+            assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [start + SEGMENT_MS, start + SEGMENT_MS + 1]);
         }
     }
 
@@ -903,9 +1386,14 @@ mod tests {
         let folder = crate::test_dir::new("olof-age-clock-step-");
         let dir = folder.path();
         let at = |segment| 1 + segment * SEGMENT_MS;
-        Writer::write_frames(dir, [0, 2, 3, 4].into_iter().map(|segment| (frame(1, 1, 9), at(segment), true)).collect()).unwrap();
+        Writer::write_frames(dir, vec![(frame(1, 1, 9), at(0), true)]).unwrap();
         let mut writer = Writer::new(dir.to_owned(), u64::MAX);
         writer.add(frame(1, 1, 1), at(1)).unwrap();
+        let incoming = crate::test_dir::new("olof-age-clock-import-");
+        Writer::write_frames(incoming.path(), [2, 3, 4].into_iter().map(|segment| (frame(1, 1, 9), at(segment), true)).collect()).unwrap();
+        for segment in [2, 3, 4] {
+            std::fs::copy(segment_path(incoming.path(), at(segment)), segment_path(dir, at(segment))).unwrap();
+        }
         prune(dir, at(3) + 1, writer.active_segment_start());
         writer.add(frame(1, 1, 2), at(1) + 1).unwrap();
         let remaining = index_dir(dir);
@@ -1284,6 +1772,41 @@ mod tests {
 
         p.update(index_dir(dir));
         assert_eq!(p.at(200), Some((200, &f2)), "OwnedPlayer must reopen replaced segment inode");
+    }
+
+    #[test]
+    fn history_fix4_player_rechecks_the_decoded_inode_after_probing_another_segment() {
+        for valid_probe in [true, false] {
+            let folder = crate::test_dir::new("olof-player-probe-inode-");
+            let dir = folder.path();
+            let original = frame(1, 1, 1);
+            let replacement = frame(1, 1, 2);
+            let second = frame(1, 1, 3);
+            let start = 100;
+            let next = start + SEGMENT_MS;
+            Writer::write_frames(dir, vec![(original.clone(), start, true), (second.clone(), next, true)]).unwrap();
+            let initial = index_dir(dir);
+            let mut player = OwnedPlayer::new(initial.clone());
+            assert_eq!(player.at(start), Some((start, &original)));
+            if valid_probe {
+                assert_eq!(player.frame_chain_sizes(next), Some(vec![(1, 1)]));
+            } else {
+                let next_path = segment_path(dir, next);
+                let saved = std::fs::read(&next_path).unwrap();
+                std::fs::write(&next_path, MAGIC).unwrap();
+                assert_eq!(player.frame_chain_sizes(next), None);
+                std::fs::write(&next_path, saved).unwrap();
+            }
+
+            let other = crate::test_dir::new("olof-player-replacement-");
+            Writer::write_frames(other.path(), vec![(replacement.clone(), start, true)]).unwrap();
+            std::fs::rename(segment_path(other.path(), start), segment_path(dir, start)).unwrap();
+            let updated = index_dir(dir);
+            assert_eq!(updated, initial, "the replacement has identical frame marks and offsets");
+            player.update(updated);
+            assert_eq!(player.at(start), Some((start, &replacement)));
+            assert_eq!(player.at(next), Some((next, &second)));
+        }
     }
 
     #[test]

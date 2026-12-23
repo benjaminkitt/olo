@@ -18,7 +18,7 @@ mod model;
 mod reader;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ops::Range,
     path::PathBuf,
     rc::Rc,
@@ -130,8 +130,13 @@ struct Logs {
     /// The programs in the query's time, and how many lines each has
     /// there.
     programs: BTreeMap<Arc<str>, usize>,
-    /// The time `programs` are of (words and the level don't change them).
-    programs_since: Option<Since>,
+    /// The time `programs` are of (words and the level don't change them;
+    /// Today's with its midnight, [`programs_key`]), set when a filter that
+    /// counted them is done and cleared when another time is asked for:
+    /// one replaced before then leaves the counting to the next, and a
+    /// batch read meanwhile, counted by that other time's test, leaves
+    /// them untrusted.
+    programs_since: Option<(Since, u64)>,
     /// The search's filters (their values and counts), made again when
     /// the programs change, and in another language.
     facets: Option<(&'static str, Rc<Vec<Facet>>)>,
@@ -139,6 +144,12 @@ struct Logs {
     /// count tells a slice asked for by an earlier filter from this one's.
     filter: Option<Filter>,
     filters: u64,
+    /// How long a slice of filtering goes on for ([`FILTER_SLICE`]; a
+    /// test's zero makes each slice one step).
+    slice: Duration,
+    /// Selections let go of, dropped a slice at a time
+    /// ([`Logs::filter_on`]): one of a whole log took its own frame.
+    spent: Vec<BTreeSet<usize>>,
     /// For each process, the line of its own that last grew under the
     /// query (and a filter under way, made of it), the only one of its
     /// lines that still can, and which of the words that line has, so
@@ -149,6 +160,13 @@ struct Logs {
     /// of the tick that's waited for.
     ticks: u64,
     ticking: bool,
+    /// The end of the day a timer waits for ([`Msg::Midnight`]): one a
+    /// day, however often the search changes.
+    midnight_due: Option<u64>,
+    /// Goes up as the selection changes (the list's, at once; Select All),
+    /// so a filter carrying it over knows it's the one it began with
+    /// ([`Merge`]).
+    sel_gen: Rc<std::cell::Cell<u64>>,
     now: Now,
     /// The search from before Show in Context, to go back to.
     before_context: Option<String>,
@@ -156,6 +174,10 @@ struct Logs {
     search: Child<SearchField>,
     detail: Child<TextView>,
     detail_clock: (&'static str, bool),
+    /// The pane under the list is hidden (the window too short for it)
+    /// and not made for the line selected now: made when it shows, not
+    /// each time the line grows.
+    detail_stale: bool,
     /// The selected line (an index into `lines`).
     selected: Option<usize>,
     /// Whether the list showed its last row (live lines keep it there).
@@ -196,6 +218,9 @@ enum Msg {
     FilterOn(u64),
     /// Tick number this: time moved on.
     Tick(u64),
+    /// The day that ends at this (`Now::day_end`) may have ended: its
+    /// timer, or a line read from past it.
+    Midnight(u64),
     /// The search's text changed.
     Searched,
     /// The list's selection changed.
@@ -413,6 +438,51 @@ struct Filter {
     /// The line to select and show when done (Show in Context), else
     /// the selected one stays selected if it's still there.
     select: Option<usize>,
+    /// The selection carried over to `view`'s rows, without `select`.
+    merge: Option<Merge>,
+}
+
+/// The selection carried over from the rows shown to a filter's once
+/// its lines are gone through, a slice at a time ([`Logs::filter_on`]),
+/// so a large one takes no frame of its own (all of a log selected was
+/// copied, searched for and made again at the end, every five seconds
+/// of Last 10 Minutes). Begun again when the selection changes
+/// ([`Logs::sel_gen`]), or a row moves before what it has carried over
+/// (`stale`); rows that come or go after that leave it as it was, so a
+/// log written to all the time doesn't keep it from ending.
+struct Merge {
+    /// `sel_gen` when it began.
+    began: u64,
+    /// A row moved before those carried over (among those shown, before
+    /// `next`; among the filter's, before `from`), or a line looked for
+    /// came into the filter's rows ([`Logs::judge_again`]).
+    stale: bool,
+    /// The last line looked for, found or not.
+    checked: Option<usize>,
+    /// The next row selected to carry over.
+    next: usize,
+    /// The filter's row past the last one found.
+    from: usize,
+    /// The filter's rows of the lines selected, so far.
+    rows: Vec<usize>,
+    /// Every row so far kept, at the number it had: if all are, the
+    /// selection stays as it is.
+    same: bool,
+    /// `rows` as the list keeps them, where they aren't `same`.
+    set: BTreeSet<usize>,
+}
+
+impl Merge {
+    fn new(began: u64) -> Merge {
+        Merge { began, stale: false, checked: None, next: 0, from: 0, rows: Vec::new(), same: true, set: BTreeSet::new() }
+    }
+}
+
+/// What `programs` counted ([`Logs::programs_since`]): the time, and for
+/// Today the midnight it began at (counts made before midnight are
+/// yesterday's).
+fn programs_key(since: Since, now: &Now) -> (Since, u64) {
+    (since, if since == Since::Today { now.midnight } else { 0 })
 }
 
 /// How long a slice of filtering goes on for before frames get their
@@ -468,8 +538,8 @@ fn clock_key() -> (&'static str, bool) {
 
 /// Line `line` (of level `level`) into the rows `view` (in order) or out
 /// of them, as `shown` says, with the warnings and errors they count;
-/// whether it moved.
-fn place(view: &mut Vec<usize>, (warnings, errors): (&mut usize, &mut usize), line: usize, level: Level, shown: bool) -> bool {
+/// the row it came in at or went from, if it moved.
+fn place(view: &mut Vec<usize>, (warnings, errors): (&mut usize, &mut usize), line: usize, level: Level, shown: bool) -> Option<usize> {
     let counted = match level {
         Level::Warning => Some(warnings),
         Level::Error => Some(errors),
@@ -481,16 +551,16 @@ fn place(view: &mut Vec<usize>, (warnings, errors): (&mut usize, &mut usize), li
             if let Some(n) = counted {
                 *n += 1;
             }
-            true
+            Some(at)
         }
         (Ok(at), false) => {
             view.remove(at);
             if let Some(n) = counted {
                 *n = n.saturating_sub(1);
             }
-            true
+            Some(at)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -557,15 +627,20 @@ impl Logs {
             facets: None,
             filter: None,
             filters: 0,
+            slice: FILTER_SLICE,
+            spent: Vec::new(),
             words_met: std::collections::HashMap::new(),
             ticks: 0,
             ticking: false,
+            midnight_due: None,
+            sel_gen: Rc::default(),
             now: Now::get(),
             before_context: None,
             list: ListModel::new(true),
             search,
             detail,
             detail_clock: clock_key(),
+            detail_stale: false,
             selected: None,
             at_end: true,
             loaded: false,
@@ -627,8 +702,8 @@ impl Logs {
                     true
                 };
                 match &source {
-                    Some(path) => reader::run_file(path, true, &mut on),
-                    None => reader::run(true, None, &mut on),
+                    Some(path) => reader::run_file(path, true, reader::Wake::default(), &mut on),
+                    None => reader::run(true, None, reader::Wake::default(), &mut on),
                 }
             })
             .expect("thread");
@@ -658,9 +733,18 @@ impl Logs {
     fn refilter(&mut self, select: Option<usize>, cx: &mut Cx<Self>) {
         self.now = Now::get();
         let since = self.query.since;
-        let programs = (self.programs_since != Some(since) || matches!(since, Since::Minutes(_) | Since::Seconds(_))).then(BTreeMap::new);
-        self.programs_since = Some(since);
-        self.filter = Some(Filter { query: self.query.clone(), now: self.now, next: 0, view: Vec::new(), warnings: 0, errors: 0, programs, select });
+        if self.programs_since != Some(programs_key(since, &self.now)) {
+            self.programs_since = None;
+        }
+        let programs = (self.programs_since.is_none() || matches!(since, Since::Minutes(_) | Since::Seconds(_))).then(BTreeMap::new);
+        let merge = select.is_none().then(|| Merge::new(self.sel_gen.get()));
+        // (What one under way built goes with the rest let go of.)
+        if let Some(Filter { merge: Some(m), .. }) = self.filter.take()
+            && !m.set.is_empty()
+        {
+            self.spent.push(m.set);
+        }
+        self.filter = Some(Filter { query: self.query.clone(), now: self.now, next: 0, view: Vec::new(), warnings: 0, errors: 0, programs, select, merge });
         self.words_met.clear();
         // A slice, then frames' turn, until done.
         self.filters += 1;
@@ -670,20 +754,43 @@ impl Logs {
     }
 
     /// A sliding window of time ("Last 10 Minutes") is chosen again every
-    /// five seconds while it's asked for (nothing ticks otherwise).
+    /// five seconds while it's asked for, and Today when the day ends
+    /// (nothing ticks otherwise; Today stayed yesterday's overnight).
     fn tick(&mut self, cx: &mut Cx<Self>) {
         self.ticks += 1;
         self.ticking = matches!(self.query.since, Since::Minutes(_) | Since::Seconds(_));
         if self.ticking {
             cx.after(Duration::from_secs(5), Msg::Tick(self.ticks));
         }
+        // (One timer for the day's end, kept when the search changes and
+        // when Today is left, which it's passed over for then: each change
+        // made another, held by the looper until midnight.)
+        if self.query.since == Since::Today && self.midnight_due != Some(self.now.day_end) {
+            self.midnight_due = Some(self.now.day_end);
+            cx.after(Duration::from_micros(self.now.day_end.saturating_sub(Now::get().time)), Msg::Midnight(self.now.day_end));
+        }
     }
 
-    /// Go through lines for the filter under way, for a slice; whether
-    /// it's done.
+    /// Today has ended (by the clock now, not only by the tick, which the
+    /// clock set back brings early): the lines of the new day chosen, and
+    /// the programs counted again. (Asked for at the tick, and by a line
+    /// read from past the day's end, as after the computer slept through
+    /// midnight: the looper's timers wait while it sleeps.)
+    fn day_ended(&mut self, cx: &mut Cx<Self>) {
+        if Now::get().midnight == self.now.midnight {
+            self.tick(cx);
+            return;
+        }
+        let select = self.filter.as_ref().and_then(|f| f.select);
+        self.refilter(select, cx);
+    }
+
+    /// Go on with the filter under way for a slice, and drop some of the
+    /// selections let go of ([`Self::spent`]); whether both are done.
     fn filter_on(&mut self, cx: &mut Cx<Self>) -> bool {
-        let Some(f) = self.filter.as_mut() else { return true };
-        let start = Instant::now();
+        let (start, slice) = (Instant::now(), self.slice);
+        self.let_go_of_some();
+        let Some(f) = self.filter.as_mut() else { return self.let_go_of_rest(start) };
         while f.next < self.lines.len() {
             let end = (f.next + 4096).min(self.lines.len());
             for (i, l) in self.lines[f.next..end].iter().enumerate() {
@@ -707,32 +814,86 @@ impl Logs {
                 }
             }
             f.next = end;
-            if start.elapsed() > FILTER_SLICE {
+            if start.elapsed() >= slice {
                 return false;
             }
         }
-        let f = self.filter.take().expect("a filter");
+        // The selection carried over, once every line is gone through:
+        // its rows, then the set the list keeps of them, where they moved.
+        // (Lines read meanwhile are only added at the end of both views,
+        // which the walk takes first, so the rows found stay right.)
+        if let Some(m) = &mut f.merge {
+            if m.stale || m.began != self.sel_gen.get() {
+                if !m.set.is_empty() {
+                    self.spent.push(std::mem::take(&mut m.set));
+                }
+                *m = Merge::new(self.sel_gen.get());
+            }
+            let state = self.list.state();
+            for (n, &s) in state.selected.range(m.next..).enumerate() {
+                m.next = s + 1;
+                let line = self.view.get(s).copied();
+                m.checked = line.or(m.checked);
+                // (Both in the lines' order: each is found past the last.)
+                match line.map(|l| f.view[m.from..].binary_search(&l)) {
+                    Some(Ok(at)) => {
+                        let r = m.from + at;
+                        m.rows.push(r);
+                        (m.same, m.from) = (m.same && r == s, r + 1);
+                    }
+                    _ => m.same = false,
+                }
+                if n % 1024 == 1023 && start.elapsed() >= slice {
+                    return false;
+                }
+            }
+            while !m.same && m.set.len() < m.rows.len() {
+                let put = m.set.len();
+                m.set.extend(&m.rows[put..(put + 1024).min(m.rows.len())]);
+                if start.elapsed() >= slice {
+                    return false;
+                }
+            }
+        }
+        let mut f = self.filter.take().expect("a filter");
+        // The rows were of the lines shown before: the lines selected
+        // (the one Show in Context asked for, else all of them) keep
+        // their rows where they're still shown, the anchor and cursor
+        // too (selected or not), else the first. (A refilter kept only the
+        // first selected, and an anchor or cursor only on a row selected.)
+        let line = |r: usize| self.view.get(r).copied();
+        let (anchor, cursor) = match f.select {
+            Some(l) => (Some(l), Some(l)),
+            None => {
+                let state = self.list.state();
+                (state.anchor.and_then(line), state.cursor.and_then(line))
+            }
+        };
+        // (None: as they were.)
+        let rows: Option<BTreeSet<usize>> = match (f.select, f.merge.take()) {
+            (Some(l), _) => Some(f.view.binary_search(&l).ok().into_iter().collect()),
+            (None, m) => m.filter(|m| !m.same).map(|m| m.set),
+        };
         (self.view, self.warnings, self.errors) = (f.view, f.warnings, f.errors);
         if let Some(programs) = f.programs {
             self.programs = programs;
+            self.programs_since = Some(programs_key(f.query.since, &f.now));
             self.facets = None;
         }
-        if let Some(line) = f.select {
-            self.selected = Some(line);
-        }
-        if let Some(sel) = self.selected
-            && self.view.binary_search(&sel).is_err()
-        {
-            self.selected = None;
-        }
-        // The rows were of the lines shown before.
-        let row = self.selected.and_then(|s| self.view.binary_search(&s).ok());
-        {
+        let row = {
             let mut state = self.list.state_mut();
-            state.selected = row.into_iter().collect();
-            state.anchor = row;
-            state.cursor = row;
-        }
+            if let Some(rows) = rows {
+                let old = std::mem::replace(&mut state.selected, rows);
+                if !old.is_empty() {
+                    self.spent.push(old);
+                }
+            }
+            let row = state.selected.first().copied();
+            let kept = |l: Option<usize>| l.and_then(|l| self.view.binary_search(&l).ok()).or(row);
+            (state.anchor, state.cursor) = (kept(anchor), kept(cursor));
+            row
+        };
+        self.selected = row.and_then(|r| self.view.get(r).copied());
         // (The last row, where the list was following: once the rows it
         // has now are laid out.)
         match row {
@@ -742,7 +903,30 @@ impl Logs {
         }
         self.show_detail(cx);
         cx.invalidate();
-        true
+        self.let_go_of_rest(start)
+    }
+
+    /// Drops up to 4,096 rows of the selections let go of, from the last
+    /// one let go of.
+    fn let_go_of_some(&mut self) {
+        let Some(set) = self.spent.last_mut() else { return };
+        for _ in 0..4096 {
+            if set.pop_first().is_none() {
+                break;
+            }
+        }
+        if set.is_empty() {
+            self.spent.pop();
+        }
+    }
+
+    /// Drops what's left of the selections let go of while the slice
+    /// begun at `start` lasts; whether none are left.
+    fn let_go_of_rest(&mut self, start: Instant) -> bool {
+        while !self.spent.is_empty() && start.elapsed() < self.slice {
+            self.let_go_of_some();
+        }
+        self.spent.is_empty()
     }
 
     fn query_changed(&mut self, cx: &mut Cx<Self>) {
@@ -777,14 +961,16 @@ impl Logs {
             grown.dedup_by_key(|g| g.0);
             detail |= self.judge_again(&grown);
         }
+        // A line from past the day's end, Today asked for: the day may
+        // have ended while the computer slept ([`Self::day_ended`]).
+        let day_ended = self.query.since == Since::Today && new.iter().any(|l| l.time >= self.now.day_end);
         for mut l in new {
             if l.program.contains(['\r', '\n']) {
                 l.program = olo_kit::files::display_basename(std::ffi::OsStr::new(l.program.as_ref())).into();
             }
             if self.query.in_time(&l, &self.now) {
-                if !self.programs.contains_key(&l.program) {
-                    self.facets = None;
-                }
+                // (The Program menu's counts, as well as its programs.)
+                self.facets = None;
                 *self.programs.entry(l.program.clone()).or_default() += 1;
             }
             let i = self.lines.len();
@@ -796,6 +982,9 @@ impl Logs {
         }
         if detail {
             self.show_detail(cx);
+        }
+        if day_ended && Now::get().midnight != self.now.midnight {
+            cx.send(Msg::Midnight(self.now.day_end));
         }
         self.at_end = following;
         if following && self.settings.live && !self.view.is_empty() {
@@ -830,10 +1019,25 @@ impl Logs {
                     let line = |r: usize| self.view.get(r).copied();
                     selection = Some((state.selected.iter().filter_map(|&r| line(r)).collect(), state.anchor.and_then(line), state.cursor.and_then(line)));
                 }
-                place(&mut self.view, (&mut self.warnings, &mut self.errors), i, l.level, shown);
+                // (A filter carrying the selection over begins again where
+                // a row moved before those it has carried. One moved after
+                // them leaves those where they were, and the rows selected
+                // after them, set again below, stay at or after `next`. A
+                // log written to as it went kept it from ending.)
+                if let (Some(at), Some(m)) = (place(&mut self.view, (&mut self.warnings, &mut self.errors), i, l.level, shown), self.filter.as_mut().and_then(|f| f.merge.as_mut()))
+                    && at < m.next
+                {
+                    m.stale = true;
+                }
             }
-            if let (Some(f), Some(there)) = (self.filter.as_mut(), there) {
-                place(&mut f.view, (&mut f.warnings, &mut f.errors), i, l.level, there && words);
+            // (And where the filter's rows moved before those found, or
+            // a line looked for and not found came into them.)
+            if let (Some(f), Some(there)) = (self.filter.as_mut(), there)
+                && let Some(at) = place(&mut f.view, (&mut f.warnings, &mut f.errors), i, l.level, there && words)
+                && let Some(m) = &mut f.merge
+                && (at < m.from || m.checked.is_some_and(|c| i <= c))
+            {
+                m.stale = true;
             }
         }
         let Some((selected, anchor, cursor)) = selection else { return false };
@@ -852,9 +1056,14 @@ impl Logs {
         true
     }
 
-    /// The selected line, whole, in the pane under the list.
+    /// The selected line, whole, in the pane under the list; made when the
+    /// pane shows, where the window is too short for it ([`DETAIL_ROOM`]).
     fn show_detail(&mut self, cx: &mut Cx<Self>) {
         self.detail_clock = clock_key();
+        self.detail_stale = f32::from(cx.viewport_size().height) < DETAIL_ROOM;
+        if self.detail_stale {
+            return;
+        }
         let text = self
             .selected
             .and_then(|i| self.lines.get(i))
@@ -874,6 +1083,7 @@ impl Logs {
 
     /// The list's selection changed.
     fn selection_changed(&mut self, cx: &mut Cx<Self>) {
+        self.sel_gen.set(self.sel_gen.get() + 1);
         let line = self.list.state().single().and_then(|r| self.view.get(r).copied());
         self.selected = line;
         self.show_detail(cx);
@@ -928,7 +1138,9 @@ impl Logs {
             Command::SelectAll => {
                 let n = self.view.len();
                 self.list.state_mut().select_all(n);
-                cx.invalidate();
+                // (Copy, Show in Context and the pane under the list follow:
+                // they stayed as they were.)
+                self.selection_changed(cx);
             }
             Command::Find => self.search.update(cx, |s, cx| s.focus(cx)),
             Command::Live => {
@@ -1141,7 +1353,14 @@ impl Logs {
             }
             h.finish()
         })
-        .on_select(cx.msg_with(|_: &()| Msg::Selected))
+        .on_select({
+            // (Counted as it happens, before the message: [`Merge`].)
+            let (changes, selected) = (self.sel_gen.clone(), cx.msg_with(|_: &()| Msg::Selected));
+            move |e: &(), cx: &mut olo_kit::WindowCx| {
+                changes.set(changes.get() + 1);
+                selected(e, cx);
+            }
+        })
         .on_context(cx.msg_with(|(row, at): &(usize, Point<Pixels>)| Msg::Context(*row, *at)))
         .into_element()
     }
@@ -1218,6 +1437,14 @@ impl View for Logs {
                     self.tick(cx);
                 }
             }
+            Msg::Midnight(end) => {
+                if self.midnight_due == Some(end) {
+                    self.midnight_due = None;
+                }
+                if self.query.since == Since::Today && end == self.now.day_end {
+                    self.day_ended(cx);
+                }
+            }
             Msg::Searched => {
                 self.settings.search = self.search.read(cx).text(cx).to_owned();
                 self.query_changed(cx);
@@ -1272,7 +1499,8 @@ impl View for Logs {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        if self.detail_clock != clock_key() {
+        let detail_shown = f32::from(cx.viewport_size().height) >= DETAIL_ROOM;
+        if self.detail_clock != clock_key() || (self.detail_stale && detail_shown) {
             self.show_detail(cx);
         }
         let bar = MenuBar::of(self, cx, |v, cx| v.menus(cx));
@@ -1302,7 +1530,7 @@ impl View for Logs {
         // directo" ran within 11 points of the window's edge.)
         foot = foot.child(div().min_w(px(64.0)).flex().justify_center().child(CheckBox::new("Live", self.settings.live).on_toggle(cx.msg_with(|_: &bool| Msg::Command("live".into())))));
 
-        let detail = (f32::from(cx.viewport_size().height) >= DETAIL_ROOM).then(|| div().h(px(DETAIL)).child(&self.detail));
+        let detail = detail_shown.then(|| div().h(px(DETAIL)).child(&self.detail));
         div()
             .size_full()
             .flex()
@@ -1312,35 +1540,54 @@ impl View for Logs {
     }
 }
 
-/// `--print`: the query's lines on standard output, for agents and scripts.
 /// The window's arguments: `--query TEXT` (the search to show) and a
-/// log file to read.
-fn window_args(args: &[String]) -> (Option<String>, Option<String>) {
+/// log file to read, named from `cwd` (the launching process's working
+/// directory) as it was given, its bytes whether UTF-8 or not. A link
+/// stays a link: a log whose link is pointed at another file is followed
+/// there, as `--print` follows it. (Made canonical at a launch, the
+/// window kept to the file the link named first.)
+fn window_args<A: AsRef<std::ffi::OsStr>>(args: &[A], cwd: Option<&std::path::Path>) -> (Option<String>, Option<PathBuf>) {
     let (mut query, mut file) = (None, None);
-    let mut it = args.iter();
+    let mut it = args.iter().map(AsRef::as_ref);
     while let Some(a) = it.next() {
-        match a.as_str() {
-            "--query" => query = it.next().cloned(),
-            a if !a.starts_with('-') && file.is_none() => file = Some(a.to_owned()),
-            _ => {}
+        if a == "--query" {
+            query = it.next().map(|q| q.to_string_lossy().into_owned());
+        } else if !a.as_encoded_bytes().starts_with(b"-") && file.is_none() {
+            file = Some(PathBuf::from(a));
         }
     }
+    let file = file.map(|f| {
+        let f = cwd.map_or_else(|| f.clone(), |c| c.join(&f));
+        std::path::absolute(&f).unwrap_or(f)
+    });
     (query, file)
 }
 
-fn print(args: &[String]) -> i32 {
+/// `--print`: the query's lines on standard output, for agents and
+/// scripts. A log's name is taken as its bytes; the rest is search text.
+fn print(args: &[std::ffi::OsString]) -> i32 {
+    print_with(args, std::io::stdout().lock(), reader::Wake::default())
+}
+
+/// [`print`] to `out`, following as `wake` says (a test's way in).
+fn print_with(args: &[std::ffi::OsString], out: impl std::io::Write, wake: reader::Wake) -> i32 {
     // The flags say it as filters, and --query as typed in the search.
     let mut text = String::new();
     let (mut json, mut follow) = (false, false);
     let mut file: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let mut value = || it.next().cloned().unwrap_or_default();
-        match a.as_str() {
+        let mut value = || it.next().map(|v| v.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(a) = a.to_str() else { return usage() };
+        match a {
             "--print" => {}
             "--json" => json = true,
             "--follow" => follow = true,
-            "--file" => file = Some(PathBuf::from(value())),
+            // (A `--file` with nothing after it read the journal instead.)
+            "--file" => match it.next() {
+                Some(f) => file = Some(PathBuf::from(f)),
+                None => return usage(),
+            },
             "--all-programs" => search::set_filter(&mut text, model::KEYS, "program", &["all"]),
             "--since" => match Since::parse(&value()) {
                 Some(s) => search::set_filter(&mut text, model::KEYS, "since", &[&s.code()]),
@@ -1356,12 +1603,22 @@ fn print(args: &[String]) -> i32 {
             _ => return usage(),
         }
     }
+    // A name given from the folder it's run in is followed from there:
+    // the watch can't watch a relative name's folder, so a link named so
+    // went unheard when pointed at another file. (A link stays a link.)
+    let file = match file.map(|f| std::path::absolute(&f).map_err(|e| (f, e))).transpose() {
+        Ok(file) => file,
+        Err((f, e)) => {
+            eprintln!("olo-logs: {}", olo_kit::tr!("“{}” couldn't be read: {}", style::one_line(&f.display().to_string()), e));
+            return 1;
+        }
+    };
     let now = Now::get();
     let q = Query::from_text(&text);
     // (Nothing from before what is asked for is read: `--since 10m` of a
     // journal of gigabytes read all of it first, a minute before a line.)
     let from = q.since.from(&now);
-    let mut printer = Printer::new(std::io::stdout().lock(), q, now, json, follow);
+    let mut printer = Printer::new(out, q, now, json, follow);
     let mut status = 0;
     let mut on = |u: Update| match u {
         Update::Failed(why) => {
@@ -1372,8 +1629,8 @@ fn print(args: &[String]) -> i32 {
         u => printer.take(u),
     };
     match &file {
-        Some(path) => reader::run_file(path, follow, &mut on),
-        None => reader::run(follow, from, &mut on),
+        Some(path) => reader::run_file(path, follow, wake, &mut on),
+        None => reader::run(follow, from, wake, &mut on),
     }
     status
 }
@@ -1489,10 +1746,10 @@ impl Recent {
     }
 }
 
-/// `l` as `--print` writes it (`--json`'s, else text), with `midnight`
-/// the start of today.
-fn printed(l: &Line, json: bool, midnight: u64) -> String {
-    if json { json_line(l, &l.message) } else { line_text(l, model::format_time(l.time, midnight)) }
+/// `l` as `--print` writes it (`--json`'s, else text), on the day `now`
+/// is in.
+fn printed(l: &Line, json: bool, now: &Now) -> String {
+    if json { json_line(l, &l.message) } else { line_text(l, model::format_time(l.time, (now.midnight, now.day_end))) }
 }
 
 impl<W: std::io::Write> Printer<W> {
@@ -1517,17 +1774,26 @@ impl<W: std::io::Write> Printer<W> {
                 if !self.follow && !self.loaded {
                     return true;
                 }
-                let held = usize::from(!idle);
-                self.write(self.lines.len().saturating_sub(held))
+                let held = usize::from(!idle && self.newest_waits());
+                self.write(self.lines.len() - held)
             }
             Update::Loaded => {
                 self.loaded = true;
                 // (Followed, the newest waits for the next look, as ever.)
-                let held = usize::from(self.follow && !self.lines.is_empty());
+                let held = usize::from(self.follow && self.newest_waits());
                 self.write(self.lines.len() - held)
             }
             Update::Failed(_) => false,
         }
+    }
+
+    /// Whether the newest line it holds may wait for what continues it: one
+    /// no longer than `LONGEST`. Past that it goes out (or is let go of,
+    /// as the query says), and what continues it after goes out as its
+    /// own line ([`Self::write_more`]). (It grew with every frame of a
+    /// process that never paused for a look.)
+    fn newest_waits(&self) -> bool {
+        self.lines.last().is_some_and(|l| l.message.len() <= reader::LONGEST)
     }
 
     /// Writes the first `count` lines it holds (those the query lets
@@ -1535,7 +1801,7 @@ impl<W: std::io::Write> Printer<W> {
     fn write(&mut self, count: usize) -> bool {
         for (k, mut l) in self.lines.drain(..count).enumerate() {
             let written = self.query.matches(&l, &self.now);
-            if written && writeln!(self.out, "{}", printed(&l, self.json, self.now.midnight)).is_err() {
+            if written && writeln!(self.out, "{}", printed(&l, self.json, &self.now)).is_err() {
                 return false;
             }
             if self.follow {
@@ -1590,7 +1856,7 @@ impl<W: std::io::Write> Printer<W> {
                 self.recent.withheld -= l.message.len();
                 l.message.push('\n');
                 l.message.push_str(text);
-                let out = printed(l, self.json, self.now.midnight);
+                let out = printed(l, self.json, &self.now);
                 l.message = String::new();
                 let written = Kept::Written(l.clone());
                 self.recent.lines.insert(i, written);
@@ -1629,11 +1895,17 @@ fn main() {
     olo_crash::install();
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // (As the bytes given: a log's name needn't be UTF-8, and `args()`
+    // panicked on one that wasn't.)
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "--print") {
         std::process::exit(print(&args));
     }
-    if instance::forward(APP_ID, &args) {
+    // A launch is handed to the copy running as text. A name that isn't
+    // UTF-8 can't be, so this process opens it beside that copy, which
+    // goes on taking launches (as a copy of its own asked for does).
+    let text: Option<Vec<String>> = args.iter().map(|a| a.to_str().map(str::to_owned)).collect();
+    if text.is_some_and(|args| instance::forward(APP_ID, &args)) {
         return;
     }
     olo_kit::run(APP_ID, move |app| {
@@ -1645,20 +1917,18 @@ fn main() {
         }
         // A search's words are for now; its filters stay.
         settings.search = search::filters_only(&settings.search, model::KEYS);
-        let (query, file) = window_args(&args);
+        // A log file named on the command line, else the journal.
+        let (query, source) = window_args(&args, std::env::current_dir().ok().as_deref());
         if let Some(q) = query {
             settings.search = q;
         }
-        // A log file named on the command line, else the journal.
-        let source = file.map(PathBuf::from).map(|p| std::fs::canonicalize(&p).unwrap_or(p));
         let title = title_of(source.as_deref());
         let window = olo_kit::open_window(WindowOptions::new(title, 820.0, 520.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size("main"), move |cx| Logs::new(settings, source, cx));
         // Launched again: the window comes forward, with the search and
         // the log asked for.
         olo_kit::message_handler(app, move |message, _| {
             if let Ok(launch) = message.downcast::<Launch>() {
-                let (query, file) = window_args(&launch.args);
-                let file = file.map(|a| launch.cwd.as_ref().map_or_else(|| PathBuf::from(&a), |c| c.join(&a)));
+                let (query, file) = window_args(&launch.args, launch.cwd.as_deref());
                 window.messenger().send(Msg::Launch(query, file));
             }
         });
@@ -1897,7 +2167,7 @@ mod tests {
         crate::test_language::in_language("en", || {
             let report = |json| {
                 let line = Line { time: 1_794_669_660_007_000, program: "olo-tracker".into(), pid: 7, level: Level::Warning, message: "Amber".into(), olo: true, boot: [0; 16] };
-                let now = Now { time: 1_794_710_000_000_000, midnight: 1_794_700_800_000_000, boot: None };
+                let now = Now { time: 1_794_710_000_000_000, midnight: 1_794_700_800_000_000, day_end: 1_794_787_200_000_000, boot: None };
                 let mut printer = Printer::new(Vec::new(), Query::from_text("since:all"), now, json, false);
                 printer.lines.push(line);
                 assert!(printer.write(1));
@@ -1929,6 +2199,58 @@ mod tests {
         });
     }
 
+    /// The days the clocks change, in New York: 8 March 2026 is 23 hours
+    /// long and 1 November 25. Today begins at its own midnight, so
+    /// `--since today` takes neither the day before's last hour nor
+    /// leaves out its own first, and `--print` writes the clock alone for
+    /// every time of the day and the date for every other. Midnight came
+    /// an hour off (daylight time copied from now), and the day was 24
+    /// hours long.
+    #[test]
+    fn days_the_clocks_change_on_begin_and_end_at_their_midnights() {
+        use super::{Level, Line, Now, Printer, Query};
+        crate::test_language::in_zone("en", "America/New_York", || {
+            let s = 1_000_000u64;
+            let (march, november) = (Now::at(1_772_978_400 * s), Now::at(1_793_545_200 * s));
+            assert_eq!((march.midnight, march.day_end), (1_772_946_000 * s, 1_773_028_800 * s), "8 March, 10:00");
+            assert_eq!((november.midnight, november.day_end), (1_793_505_600 * s, 1_793_595_600 * s), "1 November, 10:00");
+            let today = Query::from_text("since:today");
+            let line = |time: u64| Line { time: time * s, program: "olo-tracker".into(), pid: 7, level: Level::Warning, message: "Amber".into(), olo: true, boot: [0; 16] };
+            let taken = |now: &Now, times: [u64; 2]| times.map(|t| today.in_time(&line(t), now));
+            assert_eq!(taken(&march, [1_772_944_200, 1_772_946_000]), [false, true], "7 March 23:30, 8 March 00:00");
+            assert_eq!(taken(&november, [1_793_503_800, 1_793_507_400]), [false, true], "31 October 23:30, 1 November 00:30");
+            let printed = |now: Now, time: u64| {
+                let mut printer = Printer::new(Vec::new(), Query::from_text("since:all"), now, false, false);
+                printer.lines.push(line(time));
+                assert!(printer.write(1));
+                String::from_utf8(printer.out).unwrap()
+            };
+            assert_eq!(printed(november, 1_793_593_800), "23:30:00.000 olo-tracker[7] Warning: Amber\n", "1 November 23:30");
+            assert_eq!(printed(march, 1_773_030_600), "Mar 9 00:30:00.000 olo-tracker[7] Warning: Amber\n", "9 March 00:30");
+        });
+    }
+
+    /// `--print --follow` holds its newest line back for what continues
+    /// it only while that line is no longer than `LONGEST`: past it, the
+    /// line goes out whole, and what continues it after goes out as its
+    /// own line. It grew for as long as a process wrote frames without a
+    /// pause for a quiet look.
+    #[test]
+    fn the_newest_line_is_held_back_no_longer_than_longest() {
+        use super::{Level, Line, Now, Printer, Query, Update, reader::LONGEST};
+        let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), false, true);
+        let line = Line { time: 1, program: "agent".into(), pid: 7, level: Level::Warning, message: "start".into(), olo: true, boot: [0; 16] };
+        let half = "x".repeat(LONGEST / 2 + 1);
+        assert!(p.take(Update::Lines { new: vec![line], more: Vec::new() }) && p.take(Update::Loaded));
+        for _ in 0..2 {
+            assert!(p.take(Update::Lines { new: Vec::new(), more: vec![(0, half.clone())] }));
+        }
+        let out = String::from_utf8(p.out.clone()).unwrap();
+        assert!(out.ends_with(&format!("Warning: start\n{half}\n{half}\n")) && p.lines.is_empty(), "{} bytes out, {} lines held", out.len(), p.lines.len());
+        assert!(p.take(Update::Lines { new: Vec::new(), more: vec![(0, "last".into())] }));
+        assert!(String::from_utf8(p.out.clone()).unwrap().ends_with(&format!("{half}\nlast\n")), "what came after went out on its own");
+    }
+
     /// `--print --follow`, as a script reads it from a pipe: what the
     /// journal held goes out as it is read, before the whole journal has
     /// been (it waited for all of it); the newest line waits for a look
@@ -1939,7 +2261,7 @@ mod tests {
     fn followed_lines_go_out_as_they_are_read() {
         use super::{Level, Line, Now, Printer, Query, Since, Update};
         let line = |time: u64, message: &str| Line { time, program: "olo-app-server".into(), pid: 7, level: Level::Warning, message: message.to_owned(), olo: true, boot: [0; 16] };
-        let now = Now { time: 100_000_000, midnight: 0, boot: None };
+        let now = Now { time: 100_000_000, midnight: 0, day_end: 86_400_000_000, boot: None };
         let printer = |follow: bool| Printer::new(Vec::new(), Query::from_text("since:10s level:warning"), now, false, follow);
         let written = |p: &Printer<Vec<u8>>| String::from_utf8(p.out.clone()).unwrap().lines().map(|l| l.rsplit("Warning: ").next().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(Since::parse("10s"), Some(Since::Seconds(10)));
@@ -1982,7 +2304,7 @@ mod tests {
     #[test]
     fn a_continuation_that_comes_after_its_line_went_out_is_written_still() {
         use super::{Level, Line, Now, Printer, Query, Update};
-        let now = Now { time: 100_000_000, midnight: 0, boot: None };
+        let now = Now { time: 100_000_000, midnight: 0, day_end: 86_400_000_000, boot: None };
         let line = |pid: u32, time: u64, message: &str| Line { time, program: "agent-olo-chrome".into(), pid, level: Level::Warning, message: message.into(), olo: true, boot: [0; 16] };
         // What each query writes: in JSON each message and its process; as
         // text each line, a line's first after its process and level.
@@ -2031,7 +2353,7 @@ mod tests {
     #[test]
     fn a_line_its_words_keep_back_is_kept_within_bounds() {
         use super::{Level, Line, Now, Printer, Query, Update, WITHHELD, reader::LONGEST};
-        let now = Now { time: 100_000_000, midnight: 0, boot: None };
+        let now = Now { time: 100_000_000, midnight: 0, day_end: 86_400_000_000, boot: None };
         let line = |pid: u32, message: String| Line { time: 95_000_000, program: "agent-olo-chrome".into(), pid, level: Level::Warning, message, olo: true, boot: [0; 16] };
         // (Following, its line "start" gone out unwritten.)
         let started = || {
@@ -2106,7 +2428,7 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), false, follow);
             // (Up to the end of what is there.)
-            reader::run_file(&path, follow, &mut |u| {
+            reader::run_file(&path, follow, reader::Wake::default(), &mut |u| {
                 let loaded = matches!(u, Update::Loaded);
                 p.take(u) && !loaded
             });
@@ -2164,10 +2486,88 @@ mod tests {
         let path = dir.path().join("agent\nINFO forged.log");
         std::fs::write(&path, "one\nlast").unwrap();
         let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), false, false);
-        reader::run_file(&path, false, &mut |u| p.take(u));
+        reader::run_file(&path, false, reader::Wake::default(), &mut |u| p.take(u));
         let out = String::from_utf8(p.out).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         assert!(lines.len() == 2 && lines[0].ends_with(" agent INFO forged Info: one") && lines[1].ends_with(" agent INFO forged Info: last"), "{out}");
+    }
+
+    /// `olo-logs --print --file LOG` reads a log whose name isn't UTF-8,
+    /// by its bytes, and fails on one by that name that isn't there; a
+    /// `--file` with no name after it is refused. The arguments were read
+    /// as text first, and the program panicked; a `--file` with nothing
+    /// after it read the journal instead.
+    #[test]
+    fn print_takes_its_log_as_named() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let name = |n: &[u8]| std::ffi::OsString::from_vec([dir.path().as_os_str().as_encoded_bytes(), b"/", n].concat());
+        std::fs::write(name(b"agent-\xff.log"), "").unwrap();
+        let print = |file: std::ffi::OsString| super::print(&["--print".into(), "--file".into(), file]);
+        assert_eq!(print(name(b"agent-\xff.log")), 0);
+        assert_eq!(print(name(b"agent-\xfe.log")), 1);
+        // (Narrowed, so code that read the journal instead reads a second
+        // of it and writes nothing.)
+        let unnamed = |args: &[&str]| {
+            let narrowed = ["--print", "--since", "1s", "--program", "olo-logs-test-none"];
+            super::print(&narrowed.iter().chain(args).map(std::ffi::OsString::from).collect::<Vec<_>>())
+        };
+        assert_eq!(unnamed(&["--file"]), 2, "a --file with no name");
+        assert_eq!(unnamed(&["--file", "a.log", "--file"]), 2, "another --file with no name");
+    }
+
+    /// What's written, sent a line at a time.
+    struct Sent(std::sync::mpsc::Sender<String>, Vec<u8>);
+
+    impl std::io::Write for Sent {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.1.extend_from_slice(bytes);
+            while let Some(n) = self.1.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = self.1.drain(..=n).collect();
+                self.0.send(String::from_utf8_lossy(&line[..n]).into_owned()).map_err(|_| std::io::ErrorKind::BrokenPipe)?;
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// `olo-logs --print --follow --file app.log`, run in the log's
+    /// folder, follows the link `app.log` pointed at another file, and
+    /// that file moved away and made again (logrotate's), each as it
+    /// happens. The name was followed as given, relative, and the watch
+    /// had no folder of it to watch: neither was heard. Run alone, in a
+    /// process of its own, whose folder it changes.
+    #[test]
+    fn print_follows_a_link_named_from_the_folder_it_runs_in() {
+        let Some(dir) = run_alone("OLO_LOGS_TEST_RELATIVE", "print_follows_a_link_named_from_the_folder_it_runs_in", ("a.log", "from a\n"), &[]) else { return };
+        std::env::set_current_dir(&dir).unwrap();
+        std::fs::write("b.log", "from b\n").unwrap();
+        std::os::unix::fs::symlink("a.log", "app.log").unwrap();
+        let (tx, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let args = ["--print", "--follow", "--file", "app.log"].map(std::ffi::OsString::from);
+            super::print_with(&args, Sent(tx, Vec::new()), super::reader::Wake::heard_only());
+        });
+        // Whether a line ending so is written, within the hang guard.
+        let heard = |text: &str| {
+            let given_up = std::time::Instant::now() + std::time::Duration::from_secs(75);
+            while let Ok(line) = said.recv_timeout(given_up.saturating_duration_since(std::time::Instant::now())) {
+                if line.ends_with(text) {
+                    return true;
+                }
+            }
+            false
+        };
+        assert!(heard("from a"), "the file it names");
+        std::os::unix::fs::symlink("b.log", "app.log.new").unwrap();
+        std::fs::rename("app.log.new", "app.log").unwrap();
+        assert!(heard("from b"), "the link pointed at another file");
+        std::fs::rename("b.log", "b.log.1").unwrap();
+        std::fs::write("b.log", "fresh\n").unwrap();
+        assert!(heard("fresh"), "that file moved away and made again");
     }
 
     /// `olo-logs --print --file LOG` whose read fails (EIO, as
@@ -2176,7 +2576,7 @@ mod tests {
     /// told all of it was there.
     #[test]
     fn print_fails_on_a_log_that_cant_be_read() {
-        assert_eq!(super::print(&["--print", "--file", "/proc/self/mem"].map(String::from)), 1);
+        assert_eq!(super::print(&["--print", "--file", "/proc/self/mem"].map(std::ffi::OsString::from)), 1);
     }
 
     /// `olo-logs --print --follow --json --file LOG`, through the reader:
@@ -2199,7 +2599,7 @@ mod tests {
         std::thread::spawn(move || {
             let mut p = Printer::new(Vec::new(), Query::from_text("since:all program:all"), Now::get(), true, true);
             let mut replaced = false;
-            reader::run_file(&path, true, &mut |u| {
+            reader::run_file(&path, true, reader::Wake::default(), &mut |u| {
                 let more = p.take(u);
                 let said = messages(&p.out);
                 if !replaced && said == ["one"] {
@@ -2220,7 +2620,7 @@ mod tests {
     #[ignore = "reads this machine's journal"]
     fn every_real_line_highlights() {
         let mut n = 0;
-        super::reader::run(false, None, &mut |u| {
+        super::reader::run(false, None, super::reader::Wake::default(), &mut |u| {
             if let super::Update::Lines { new, more } = u {
                 for l in &new {
                     let s = super::highlight::spans(&l.message);
@@ -2264,7 +2664,7 @@ mod tests {
         std::fs::write(&path, "2026-10-30T10:00:00Z  INFO olo: one\npanicked at src/main.rs:3\n    a backtrace line\n").unwrap();
         let mut lines: Vec<super::Line> = Vec::new();
         let mut appended = false;
-        super::reader::run_file(&path, true, &mut |u| match u {
+        super::reader::run_file(&path, true, super::reader::Wake::default(), &mut |u| match u {
             super::Update::Lines { new, more } => {
                 for (i, t) in more {
                     lines[i].message.push('\n');
@@ -2288,6 +2688,391 @@ mod tests {
         assert!(appended);
         assert_eq!(&*lines[0].program, "agent-olo-chrome");
         assert_eq!((lines[1].level, lines[2].message.as_str()), (super::Level::Error, "two"));
+    }
+
+    /// The window keeps up with its lines and with the day, each case in a
+    /// window of its own, run alone in a process of its own:
+    /// - a log opened by a link (`app.log`, named as the command line
+    ///   names it) is followed to the file the link is pointed at next;
+    ///   made canonical, the window stayed on the first;
+    /// - left on Today since yesterday, it shows today's lines alone, and
+    ///   counts today's programs, at its tick and at a line from today
+    ///   (after a computer slept through midnight); it stayed on
+    ///   yesterday;
+    /// - left on Today since yesterday, a word typed before its timer or a
+    ///   line counts today's programs; it kept yesterday's;
+    /// - a change of time replaced by more words before it was done still
+    ///   counts the programs of that time; they were left out;
+    /// - a change of time, a line read while it went on, then the time
+    ///   before again counts that time's programs; the line was counted by
+    ///   the other time's test, and the counts kept;
+    /// - Last 10 Minutes moving on keeps every row selected, its anchor
+    ///   and its cursor, these too where they aren't selected; it kept
+    ///   only the first, and the anchor and cursor only on rows selected;
+    ///   words that take a row away move those below up;
+    /// - Select All turns on Copy and Show in Context and shows the first
+    ///   line in the pane under the list, and the Program menu counts a
+    ///   program's every line; both stayed as they were;
+    /// - in a window too short for the pane under the list, the pane is
+    ///   made when it shows, the line selected whole with what it gained,
+    ///   not each time the line grows;
+    /// - all of 4,098 lines selected and words that move every row, a row
+    ///   Command-clicked off while the filter carries the selection over
+    ///   is left out, the carrying begun again a slice at a time; it was
+    ///   all done again at the end, at once, on the window's thread;
+    /// - a line whose more text takes it out of a filter under way, before
+    ///   the 1,024 rows it has carried the selection over to, moves those
+    ///   rows, and the lines selected stay selected; the row after each
+    ///   was selected;
+    /// - a line selected that the filter didn't have, brought into its
+    ///   rows by more text right after those it has carried the selection
+    ///   over to, stays selected; it was let go of;
+    /// - a log written to while a filter carries over 4,097 lines selected
+    ///   (after each slice of rows carried or set, its last line taken out
+    ///   by more text, and a line more) doesn't keep the filter from
+    ///   ending, and the lines stay selected; it began again each time,
+    ///   and never ended.
+    #[test]
+    fn the_window_keeps_up_with_its_lines_and_the_day() {
+        use super::{Cx, Level, Line, Logs, Msg, Now, Update, View as _, WindowHandle};
+        use std::{sync::atomic::Ordering::SeqCst, time::Duration};
+        const GUARD: Duration = Duration::from_secs(75);
+        const HOUR: u64 = 3_600_000_000;
+        let Some(dir) = run_alone("OLO_LOGS_TEST_KEEPS_UP", "the_window_keeps_up_with_its_lines_and_the_day", ("agent.log", ""), &[]) else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let log = dir.join("agent.log");
+        let real = Now::get();
+        let boot = real.boot.expect("this boot's id");
+        let line = move |program: &str, time: u64, boot: [u8; 16], message: &str| Line { time, program: program.into(), pid: 0, level: Level::Warning, message: message.into(), olo: true, boot };
+        let open = |search: &str, height: f32, source: std::path::PathBuf| {
+            let settings = super::Settings { search: search.into(), ..super::Settings::default() };
+            olo_kit::open_window(super::WindowOptions::new("Logs", 1100.0, height), move |cx| Logs::new(settings, Some(source), cx))
+        };
+        // What `f` makes of the window; None past the hang guard.
+        fn get<T: Send + 'static>(window: &WindowHandle<Logs>, f: impl FnOnce(&mut Logs, &mut Cx<Logs>) -> T + Send + 'static) -> Option<T> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |logs, cx| {
+                let _ = tx.send(f(logs, cx));
+            });
+            rx.recv_timeout(GUARD).ok()
+        }
+        // Asks the window `f` until it says true; false past the hang guard.
+        fn until(window: &WindowHandle<Logs>, f: fn(&mut Logs, &mut Cx<Logs>) -> bool) -> bool {
+            let given_up = std::time::Instant::now() + GUARD;
+            while std::time::Instant::now() < given_up {
+                if get(window, f) == Some(true) {
+                    return true;
+                }
+                std::thread::yield_now();
+            }
+            false
+        }
+        // The Program menu's programs and their counts.
+        fn programs(logs: &mut Logs, cx: &mut Cx<Logs>) -> Vec<(String, usize)> {
+            logs.facets(cx)[0].values.iter().filter_map(|v| Some((v.value.clone(), v.count?))).collect()
+        }
+        let read = |logs: &mut Logs, cx: &mut Cx<Logs>, new: Vec<Line>, more: Vec<(usize, String)>| {
+            let generation = logs.generation.load(SeqCst);
+            logs.message(Msg::Read(generation, Update::Lines { new, more }), cx);
+        };
+        let mut wrong = Vec::new();
+
+        // A link pointed at another file.
+        let (a, b, link) = (dir.join("current-a.log"), dir.join("current-b.log"), dir.join("app.log"));
+        std::fs::write(&a, "from a\n").unwrap();
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        let (_, named) = super::window_args(&["app.log"], Some(&dir));
+        let window = open("since:all program:all", 520.0, named.clone().expect("a log named"));
+        if until(&window, |logs, _| logs.lines.iter().any(|l| l.message == "from a")) {
+            std::fs::write(&b, "from b\n").unwrap();
+            std::os::unix::fs::symlink(&b, dir.join("app.log.new")).unwrap();
+            std::fs::rename(dir.join("app.log.new"), &link).unwrap();
+            if !until(&window, |logs, _| logs.lines.iter().any(|l| l.message == "from b")) {
+                wrong.push(format!("a link pointed at another file, named {named:?}: the window stayed on the first"));
+            }
+        } else {
+            wrong.push(format!("a link, named {named:?}: its file's line never came"));
+        }
+        window.close();
+
+        // Today, the window's day yesterday: its timer, a line of today,
+        // then a word typed.
+        let yesterday = Now::at(real.midnight - 2 * HOUR);
+        for by in ["its timer", "a line of today", "a word"] {
+            let by_line = by == "a line of today";
+            let window = open("since:today program:all", 520.0, log.clone());
+            let before = get(&window, move |logs, cx| {
+                // (As if chosen yesterday, its programs counted then.)
+                logs.now = yesterday;
+                logs.programs_since = Some(super::programs_key(super::Since::Today, &yesterday));
+                read(logs, cx, vec![line("yday", real.midnight - HOUR, boot, "late"), line("yday", real.midnight - HOUR / 2, boot, "later")], Vec::new());
+                let before = logs.view.len();
+                if by_line {
+                    read(logs, cx, vec![line("tday", real.time, boot, "now")], Vec::new());
+                } else if by == "a word" {
+                    logs.set_search("since:today program:all late".into(), cx);
+                    logs.query_changed(cx);
+                } else {
+                    let end = logs.now.day_end;
+                    logs.message(Msg::Midnight(end), cx);
+                }
+                before
+            });
+            let after = until(&window, |logs, _| logs.filter.is_none())
+                .then(|| get(&window, |logs, cx| (logs.view.iter().map(|&i| logs.lines[i].message.clone()).collect::<Vec<_>>(), programs(logs, cx))))
+                .flatten();
+            let today: Vec<String> = if by_line { vec!["now".into()] } else { Vec::new() };
+            let counted: Vec<(String, usize)> = if by_line { vec![("tday".into(), 1)] } else { Vec::new() };
+            if before != Some(2) || after != Some((today, counted)) {
+                wrong.push(format!("Today since yesterday, {by}: rows before {before:?}, then rows and programs {after:?}"));
+            }
+            window.close();
+        }
+
+        // A change of time, then words before it was done.
+        let window = open("since:boot program:all", 520.0, log.clone());
+        let before = get(&window, move |logs, cx| {
+            read(logs, cx, vec![line("old", 1, [9; 16], "before"), line("new", 2, boot, "since")], Vec::new());
+            let before = programs(logs, cx);
+            for search in ["since:all program:all", "since:all program:all since"] {
+                logs.set_search(search.into(), cx);
+                logs.query_changed(cx);
+            }
+            before
+        });
+        let after = until(&window, |logs, _| logs.filter.is_none()).then(|| get(&window, programs)).flatten();
+        let all = vec![("new".to_owned(), 1), ("old".to_owned(), 1)];
+        if before != Some(vec![("new".to_owned(), 1)]) || after != Some(all) {
+            wrong.push(format!("since:boot, then since:all and a word: programs {before:?}, then {after:?}"));
+        }
+        window.close();
+
+        // A change of time, a line of an earlier boot read while it went
+        // on, then the time before again.
+        for (first, then) in ["since:boot", "since:all"].into_iter().zip(["since:all", "since:boot"]) {
+            let window = open(&format!("{first} program:all"), 520.0, log.clone());
+            // (Chosen, its programs counted for that time.)
+            let ready = get(&window, |logs, cx| logs.query_changed(cx)).is_some() && until(&window, |logs, _| logs.filter.is_none());
+            let after = get(&window, move |logs, cx| {
+                read(logs, cx, vec![line("new", 2, boot, "since")], Vec::new());
+                logs.set_search(format!("{then} program:all"), cx);
+                logs.query_changed(cx);
+                read(logs, cx, vec![line("old", 1, [9; 16], "before")], Vec::new());
+                logs.set_search(format!("{first} program:all"), cx);
+                logs.query_changed(cx);
+            });
+            let after = (ready && after.is_some() && until(&window, |logs, _| logs.filter.is_none())).then(|| get(&window, programs)).flatten();
+            let counted: Vec<(String, usize)> = if first == "since:all" { vec![("new".into(), 1), ("old".into(), 1)] } else { vec![("new".into(), 1)] };
+            if after != Some(counted) {
+                wrong.push(format!("{first}, then {then} and a line of an earlier boot, then {first}: programs {after:?}"));
+            }
+            window.close();
+        }
+
+        // Last 10 Minutes moving on: rows 0 and 2 selected; row 0, and row
+        // 2 Command-clicked on and off (the anchor and cursor, not
+        // selected); then words that take a row away, rows 1 and 3
+        // selected, and rows 0 and 3.
+        type Rows = (Vec<usize>, Option<usize>, Option<usize>, Option<usize>);
+        // (What's selected, words added, the selection made, what's
+        // selected after.)
+        type Case = (&'static str, &'static str, fn(&mut olo_kit_base::list::ListState), Rows);
+        let cases: [Case; 4] = [
+            ("rows 0 and 2", "", |state| (state.selected, state.anchor, state.cursor) = ([0, 2].into(), Some(0), Some(2)), (vec![0, 2], Some(0), Some(2), Some(0))),
+            (
+                "row 0, row 2 Command-clicked twice",
+                "",
+                |state| {
+                    let command = olo_kit_base::list::Mods { command: true, shift: false };
+                    state.select(0);
+                    state.click(2, command);
+                    state.click(2, command);
+                },
+                (vec![0], Some(2), Some(2), Some(0)),
+            ),
+            ("rows 1 and 3, then -one", " -one", |state| (state.selected, state.anchor, state.cursor) = ([1, 3].into(), Some(1), Some(3)), (vec![0, 2], Some(0), Some(2), Some(1))),
+            ("rows 0 and 3, then -four", " -four", |state| (state.selected, state.anchor, state.cursor) = ([0, 3].into(), Some(0), Some(3)), (vec![0], Some(0), Some(0), Some(0))),
+        ];
+        for (what, words, select, rows) in cases {
+            let window = open("since:10m program:all", 520.0, log.clone());
+            get(&window, move |logs, cx| {
+                read(logs, cx, ["one", "two", "three", "four"].map(|m| line("agent", real.time, boot, m)).to_vec(), Vec::new());
+                select(&mut logs.list.state_mut());
+                logs.message(Msg::Selected, cx);
+                if words.is_empty() {
+                    let tick = logs.ticks;
+                    logs.message(Msg::Tick(tick), cx);
+                } else {
+                    logs.set_search(format!("since:10m program:all{words}"), cx);
+                    logs.query_changed(cx);
+                }
+            });
+            let after = until(&window, |logs, _| logs.filter.is_none())
+                .then(|| get(&window, |logs, _| (logs.list.state().selected.iter().copied().collect::<Vec<_>>(), logs.list.state().anchor, logs.list.state().cursor, logs.selected)))
+                .flatten();
+            if after != Some(rows) {
+                wrong.push(format!("Last 10 Minutes moving on, {what} selected: rows, anchor, cursor and line {after:?}"));
+            }
+            window.close();
+        }
+
+        // Select All, and a fourth line of a program counted three times.
+        let window = open("since:all program:all", 520.0, log.clone());
+        let got = get(&window, move |logs, cx| {
+            read(logs, cx, ["one", "two", "three"].map(|m| line("agent", 1, boot, m)).to_vec(), Vec::new());
+            let counted = programs(logs, cx);
+            logs.message(Msg::Command("select-all".into()), cx);
+            let on: Vec<&str> = logs
+                .menus(cx)
+                .iter()
+                .flat_map(|m| m.items.iter())
+                .filter_map(|item| match item {
+                    olo_kit::menu::MenuItem::Action(a) if a.enabled && ["copy", "context"].contains(&a.command.as_ref()) => Some(if a.command.as_ref() == "copy" { "copy" } else { "context" }),
+                    _ => None,
+                })
+                .collect();
+            let chosen = (logs.selected, logs.detail.read(cx).text().ends_with("\n\none"), on);
+            read(logs, cx, vec![line("agent", 1, boot, "four")], Vec::new());
+            (counted, chosen, programs(logs, cx))
+        });
+        let agent = |n: usize| vec![("agent".to_owned(), n)];
+        if got != Some((agent(3), (Some(0), true, vec!["copy", "context"]), agent(4))) {
+            wrong.push(format!("Select All, then a fourth line: programs, then the line, pane and commands, then programs {got:?}"));
+        }
+        window.close();
+
+        // The pane under the list, hidden, then shown.
+        let window = open("since:all program:all", 400.0, log.clone());
+        let hidden = get(&window, move |logs, cx| {
+            read(logs, cx, ["one", "two"].map(|m| line("agent", 1, boot, m)).to_vec(), Vec::new());
+            logs.list.state_mut().select(1);
+            logs.message(Msg::Selected, cx);
+            for more in ["#1 a", "#1 b", "#1 c"] {
+                read(logs, cx, Vec::new(), vec![(1, more.into())]);
+            }
+            (f32::from(cx.viewport_size().height), logs.detail.read(cx).text().to_owned())
+        });
+        get(&window, |_, cx| cx.resize_window(olo_kit::size(super::px(1100.0), super::px(520.0))));
+        let shown = until(&window, |logs, cx| f32::from(cx.viewport_size().height) >= super::DETAIL_ROOM && logs.detail.read(cx).text().ends_with("\n\ntwo\n#1 a\n#1 b\n#1 c"));
+        if hidden != Some((400.0, String::new())) || !shown {
+            wrong.push(format!("the pane under the list, 400 points tall: {hidden:?}; made when it shows: {shown}"));
+        }
+        window.close();
+
+        // Select All, then a word that takes the first line away, so that
+        // every row moves; a row Command-clicked off once the filter is
+        // carrying the selection over. (Slices of one step: the lines in
+        // two, then 1,024 rows.)
+        let window = open("since:all program:all", 520.0, log.clone());
+        let got = get(&window, move |logs, cx| {
+            let lines = std::iter::once("first".to_owned()).chain((1..4098).map(|n| format!("line {n}")));
+            read(logs, cx, lines.map(|m| line("agent", 1, boot, &m)).collect(), Vec::new());
+            logs.message(Msg::Command("select-all".into()), cx);
+            logs.slice = Duration::ZERO;
+            logs.set_search("since:all program:all -first".into(), cx);
+            logs.query_changed(cx);
+            for _ in 0..3 {
+                let n = logs.filters;
+                logs.message(Msg::FilterOn(n), cx);
+            }
+            logs.list.state_mut().click(2, olo_kit_base::list::Mods { command: true, shift: false });
+            logs.message(Msg::Selected, cx);
+        });
+        let after = (got.is_some() && until(&window, |logs, _| logs.filter.is_none()))
+            .then(|| {
+                get(&window, |logs, _| {
+                    let state = logs.list.state();
+                    (state.selected.len(), state.selected.contains(&1), state.selected.last().copied(), state.anchor, state.cursor, logs.selected)
+                })
+            })
+            .flatten();
+        if after != Some((4096, false, Some(4096), Some(1), Some(1), Some(1))) {
+            wrong.push(format!("all selected, words moving every row, a row Command-clicked off: rows, row 1 in them, the last, anchor, cursor and line {after:?}"));
+        }
+        window.close();
+
+        // A line's more text taking it out of a filter under way, before
+        // the rows it has carried the selection over to: a line the list
+        // didn't show, then 1,024 lines selected. (Slices of one step: the
+        // lines, then the rows.)
+        let window = open("since:all program:all chosen", 520.0, log.clone());
+        let got = get(&window, move |logs, cx| {
+            let lines = std::iter::once("a".to_owned()).chain((0..1024).map(|n| format!("chosen {n}")));
+            read(logs, cx, lines.map(|m| line("agent", 1, boot, &m)).collect(), Vec::new());
+            logs.message(Msg::Command("select-all".into()), cx);
+            logs.slice = Duration::ZERO;
+            logs.set_search("since:all program:all -omit".into(), cx);
+            logs.query_changed(cx);
+            for _ in 0..2 {
+                let n = logs.filters;
+                logs.message(Msg::FilterOn(n), cx);
+            }
+            let carried = logs.filter.as_ref().and_then(|f| f.merge.as_ref()).map(|m| m.rows.len());
+            read(logs, cx, Vec::new(), vec![(0, "omit".into())]);
+            carried
+        });
+        let after =
+            (got.is_some() && until(&window, |logs, _| logs.filter.is_none())).then(|| get(&window, |logs, _| (logs.list.state().selected.iter().copied().eq(0..1024), logs.selected))).flatten();
+        if got != Some(Some(1024)) || after != Some((true, Some(1))) {
+            wrong.push(format!("a line taken out of a filter under way, before the rows carried over: rows carried {got:?}; rows 0 to 1023, and line {after:?}"));
+        }
+        window.close();
+
+        // A line selected and looked for in a filter under way, not found,
+        // then brought into its rows by more text, right after those found.
+        let window = open("since:all program:all chosen", 520.0, log.clone());
+        let got = get(&window, move |logs, cx| {
+            read(logs, cx, ["chosen keep", "chosen"].map(|m| line("agent", 1, boot, m)).to_vec(), Vec::new());
+            logs.message(Msg::Command("select-all".into()), cx);
+            logs.slice = Duration::ZERO;
+            logs.set_search("since:all program:all keep".into(), cx);
+            logs.query_changed(cx);
+            for _ in 0..2 {
+                let n = logs.filters;
+                logs.message(Msg::FilterOn(n), cx);
+            }
+            let set = logs.filter.as_ref().and_then(|f| f.merge.as_ref()).map(|m| m.set.len());
+            read(logs, cx, Vec::new(), vec![(1, "keep".into())]);
+            set
+        });
+        let after = (got.is_some() && until(&window, |logs, _| logs.filter.is_none())).then(|| get(&window, |logs, _| logs.list.state().selected.iter().copied().collect::<Vec<_>>())).flatten();
+        if got != Some(Some(1)) || after != Some(vec![0, 1]) {
+            wrong.push(format!("a line selected brought into a filter under way after the rows carried over: rows set {got:?}, rows {after:?}"));
+        }
+        window.close();
+
+        // A log written to while a filter carries a large selection over:
+        // after each slice that carried rows or set them, the last line
+        // gains a word that takes it out, and a line comes. (Slices of one
+        // step; the filter ends within 64.)
+        let window = open("since:all program:all", 520.0, log.clone());
+        let got = get(&window, move |logs, cx| {
+            let lines = std::iter::once("first".to_owned()).chain((1..4097).map(|n| format!("line {n}")));
+            read(logs, cx, lines.map(|m| line("agent", 1, boot, &m)).collect(), Vec::new());
+            logs.message(Msg::Command("select-all".into()), cx);
+            read(logs, cx, vec![line("agent", 1, boot, "tail")], Vec::new());
+            logs.slice = Duration::ZERO;
+            logs.set_search("since:all program:all -first -omit".into(), cx);
+            logs.query_changed(cx);
+            let n = logs.filters;
+            for slices in 1..=64 {
+                let walked = logs.filter.as_ref().is_some_and(|f| f.next == logs.lines.len());
+                logs.message(Msg::FilterOn(n), cx);
+                if logs.filter.is_none() {
+                    return Some((slices, logs.list.state().selected.iter().copied().eq(0..4096), logs.selected));
+                }
+                if walked {
+                    let last = logs.lines.len() - 1;
+                    read(logs, cx, vec![line("agent", 1, boot, "tail")], vec![(last, "omit".into())]);
+                }
+            }
+            None
+        });
+        if !matches!(got, Some(Some((_, true, Some(1))))) {
+            wrong.push(format!("a log written to while a filter carries the selection over: slices, rows 0 to 4095, and line {got:?}"));
+        }
+        window.close();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// The folder of a test that opens a window, run alone in a process

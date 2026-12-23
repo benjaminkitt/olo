@@ -33,6 +33,8 @@ struct HostFixture {
     marks: mpsc::Receiver<()>,
     attach: Arc<Mutex<Option<mpsc::Receiver<ResponseData>>>>,
     private: mpsc::Receiver<&'static str>,
+    /// Project t's agents as it lists them, where a test says; else `a` and `c`.
+    agents: Arc<Mutex<Option<Vec<AgentView>>>>,
 }
 
 impl HostFixture {
@@ -64,6 +66,8 @@ impl HostFixture {
         let (record, private) = mpsc::channel();
         let attach = Arc::new(Mutex::new(None::<mpsc::Receiver<ResponseData>>));
         let replies = attach.clone();
+        let agents = Arc::new(Mutex::new(None::<Vec<AgentView>>));
+        let listed = agents.clone();
         let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let end = stopped.clone();
         std::thread::spawn(move || {
@@ -76,7 +80,7 @@ impl HostFixture {
                 let gate = gate.clone();
                 let preview = preview.clone();
                 let version = advertised.load(std::sync::atomic::Ordering::Acquire);
-                let replies = replies.clone();
+                let (replies, listed) = (replies.clone(), listed.clone());
                 let (tx, read, record) = (tx.clone(), read.clone(), record.clone());
                 std::thread::spawn(move || {
                     let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
@@ -147,6 +151,7 @@ impl HostFixture {
                                 }
                                 ResponseData::Pins(Vec::new())
                             }
+                            Request::AgentList { .. } if listed.lock().unwrap().is_some() => ResponseData::Agents(listed.lock().unwrap().clone().unwrap_or_default()),
                             Request::AgentList { .. } => {
                                 let mut agents = vec![working("a", id, 2), working("c", id, 2)];
                                 if version > 0 {
@@ -183,7 +188,7 @@ impl HostFixture {
                 });
             }
         });
-        Self { silent, version: capability, entry: local(id, path), listings, marks, private, previews, attach, stopped }
+        Self { silent, version: capability, entry: local(id, path), listings, marks, private, previews, attach, stopped, agents }
     }
 
     fn listing(&self, epoch: &str, lead: &str, note: &str) -> UnixStream {
@@ -1051,7 +1056,7 @@ fn reconnecting_to_the_same_pty_discards_the_old_connections_typing() {
             watch: 1, tile: 0, revision: 1, seq: 1, frame_base: None,
             source_cols: 80, source_rows: 1, top: 0, cols: 80, rows: 1, omitted_right: false,
             layout: Some(Layout { cursor: None, alternate: false, wrapped: vec![], appearance: Some(Appearance {
-                cursor: None, shape: 2, wide: false, blinking: false, password: false,
+                own_colors: true, foreground: None, background: None, cursor: None, shape: 2, wide: false, blinking: false, password: false,
             }) }),
             changed: vec![Row { y: 0, runs: vec![] }],
         };
@@ -1225,10 +1230,12 @@ fn a_full_watch_keeps_the_same_siblings_after_a_push_and_a_refresh() {
 /// Going from Helm to a project keeps Show Stopped as the person set it, and keeps the
 /// sidebar's search words when it goes back to the project they were typed in; another
 /// project starts with none. A stopped lead gone to with Show Stopped off, its handle
-/// matching the search, is listed as the agent chosen. (Every jump from Helm turned Show
-/// Stopped on and cleared the words.)
+/// matching the search, is listed as the agent chosen. The project's folds stay too, also
+/// after another project was shown, and going to an agent inside a folded branch opens that
+/// branch. (Every jump from Helm turned Show Stopped on and cleared the words; every one,
+/// and every project picked in the project menu, opened all the project's folds.)
 #[test]
-fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
+fn going_from_helm_keeps_show_stopped_the_projects_folds_and_its_own_search_words() {
     use helm::{Key, Link, Message};
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::TestDir::new("helm-keeps");
@@ -1253,10 +1260,10 @@ fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
     });
     // (Helm, then Open Project on `tree`'s row, its lead `lead`; once the visit is done,
     // the project shown, the search words and Show Stopped.)
-    let open = |tree: &'static str, lead: &'static str| {
+    let go = |tree: &'static str, link: Link| {
         ask(&window, move |app, cx| {
             app.command("helm", cx);
-            app.message(Msg::Helm(Message::Open(Key { host: "Office".into(), tree: tree.into(), link: Link::Project(Some(lead.into())) })), cx);
+            app.message(Msg::Helm(Message::Open(Key { host: "Office".into(), tree: tree.into(), link })), cx);
         });
         let until = std::time::Instant::now() + WAIT;
         loop {
@@ -1264,10 +1271,11 @@ fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
             if !busy && now.0.as_deref() == Some(tree) {
                 return now;
             }
-            assert!(std::time::Instant::now() < until, "Open Project never came to {tree}: {now:?}");
+            assert!(std::time::Instant::now() < until, "the jump never came to {tree}: {now:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     };
+    let open = |tree: &'static str, lead: &'static str| go(tree, Link::Project(Some(lead.into())));
     let at = |tree: &str, words: &str| (Some(tree.to_owned()), words.to_owned(), false);
     assert_eq!(open("t", "a"), at("t", "a"), "Open Project, back to the project the words were typed in");
     ask(&window, |app, cx| {
@@ -1280,6 +1288,51 @@ fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
     let listed = ask(&window, |app, _| (app.selected_agent.clone(), app.side_rows.iter().any(|r| r.key.as_agent() == Some("a"))));
     assert_eq!(listed, (Some("a".into()), true), "the stopped lead gone to, chosen and listed");
     assert_eq!(open("b", "lead"), at("b", ""), "Open Project, another project");
+
+    // (The project's c under its lead, cut off, and the lead's branch folded.)
+    let mut c = working("c", "Office", 2);
+    (c.parent_handle, c.cut_off) = (Some("a".into()), Some("The connection was lost.".into()));
+    let cut_off = Target::Agent { id: "c".into(), run: c.pty_id.clone(), reason: olo_armada_proto::helm::Reason::CutOff };
+    *host.agents.lock().unwrap() = Some(vec![working("a", "Office", 2), c]);
+    // (Waited for: a project shown again may show its last listing first, then this one.)
+    let rows_come = |want: &[&str], what: &str| {
+        let until = std::time::Instant::now() + WAIT;
+        loop {
+            let (under, rows) = ask(&window, |app, _| {
+                let under = app.agents.iter().any(|a| a.handle == "c" && a.parent_handle.is_some());
+                (under, app.side_rows.iter().filter_map(|r| r.key.as_agent().map(str::to_owned)).collect::<Vec<_>>())
+            });
+            if under && rows == want {
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{what}: {rows:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    open("t", "a");
+    rows_come(&["a", "c"], "c under its lead");
+    ask(&window, |app, cx| app.message(Msg::ToggleFold(crate::sidebar_filter::RowKey::Agent("a".into()), false), cx));
+    rows_come(&["a"], "the lead's branch folded");
+    open("b", "lead");
+    open("t", "a");
+    rows_come(&["a"], "the folds of the project gone back to");
+    // (Helm goes to a request while the project's row lists it.)
+    let asking = Project {
+        tree: "t".into(),
+        name: "Site".into(),
+        handles: vec!["a".into(), "c".into()],
+        lead: Some(Lead { id: "a".into(), handle: "a".into(), run: None, spawn: None, state: State::Working, note: "Testing".into() }),
+        requests: vec![Need { at: 1, by: None, text: "The connection was lost.".into(), target: cut_off.clone() }],
+        ..Default::default()
+    };
+    send(&mut listing, Frame { epoch: "office".into(), cursor: 2, host: None, projects: vec![asking], removed: vec![] });
+    let until = std::time::Instant::now() + WAIT;
+    while !ask(&window, |app, _| app.connections.helm("Office").is_some_and(|(book, _)| book.projects.iter().any(|p| p.tree == "t" && p.requests.iter().any(|r| matches!(r.target, Target::Agent { .. }))))) {
+        assert!(std::time::Instant::now() < until, "Helm never listed the request");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    go("t", Link::Request(cut_off));
+    rows_come(&["a", "c"], "the branch over the agent gone to");
     window.close();
 }
 
@@ -1338,5 +1391,199 @@ fn the_helm_reads_a_projects_accent_colour_and_makes_room_for_its_strip() {
     let short = top(260.0, true);
     told(&mut watch, 2, None);
     assert_eq!(top(260.0, false), short, "a short window moved its tiles for a strip it doesn't draw");
+    window.close();
+}
+
+/// A tile's terminal is in the colours the person chose for their terminals, as the project
+/// view's is: its ground, its default and ANSI letters, its ANSI grounds and its cursor,
+/// whatever palette the host drew them with. They follow a change at once, with no new
+/// picture from the host, and so does a tile still waiting for its first one. A tile with
+/// words keeps the window's colours. What a program set of its own is shown as it set it. An
+/// older host doesn't say which colours the program set. Where it gives text a palette index
+/// and a ground, the text keeps the colour it sent, since the viewer's colour for that index
+/// could be the same as the ground.
+/// (Issue 219: under Always Dark on a light desktop the dark scheme's pale letters were on
+/// a white ground.)
+#[test]
+fn helm_tiles_are_in_the_terminal_colours_the_person_chose() {
+    use olo_armada_proto::helm_preview::{Ink, Request, VERSION};
+    use olo_kit::metrics as m;
+    use olo_kit_base::layout_review::{Fill, Parts, pos2};
+    use olo_rex_term::{settings::SchemeChoice, terminal_pane::Metrics, themes};
+    use olo_rex_vt::Rgb;
+    use serde_json::json;
+
+    struct Desktop;
+    impl Drop for Desktop {
+        fn drop(&mut self) {
+            theme::set_standalone_mode(ThemeMode::Light);
+        }
+    }
+
+    let _lint = olo_kit::lint::Lint::new();
+    let _desktop = Desktop;
+    theme::set_standalone_mode(ThemeMode::Light);
+    let dir = crate::test_dir::TestDir::new("tile-colours");
+    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), VERSION);
+    let (window, mut listing) = open_tiles(&host);
+    ask(&window, |_, cx| cx.resize_window(olo_kit::size(px(1280.), px(800.))));
+    let stopped = Project {
+        tree: "archive".into(),
+        name: "Archive".into(),
+        stopped: 1,
+        lead: Some(Lead { id: "archived".into(), handle: "archived".into(), state: State::Stopped, spawn: None, run: None, note: String::new() }),
+        ..Default::default()
+    };
+    send(&mut listing, Frame { epoch: "office".into(), cursor: 1, host: None, projects: vec![stopped], removed: vec![] });
+    assert!(comes_to_show(&window, "Archive · Office"));
+
+    // What the tile named `name` fills at a cell of its terminal: the ground there, and the
+    // colour of a line drawn in the cell.
+    type Drawn = (Option<[f32; 4]>, Option<[f32; 4]>);
+    let cells = |fills: Vec<Fill>, name: &'static str, cells: &'static [(f32, f32)]| -> Vec<Drawn> {
+        olo_kit::lint::drawn(&window, move |cx| {
+            let nodes = olo_kit::agent::tree(cx).nodes;
+            let tile = nodes.into_iter().find(|n| n.role == "Button" && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap();
+            let size = olo_rex_term::settings::TermLook::default().font_size - 2.;
+            let (cw, ch) = Metrics::new(cx.scale_factor(), None, size.max(10.), 1., 0.).cell;
+            let head = m::CONTROL_HEIGHT + 2. * m::TIGHT;
+            cells
+                .iter()
+                .map(|&(x, y)| {
+                    let at = pos2(tile.x + 2. * m::TIGHT + (x + 0.5) * cw, tile.y + head + m::TIGHT + (y + 0.5) * ch);
+                    let ground = fills.iter().rev().find(|f| f.rect.height() > 2. && f.rect.contains(at)).map(|f| f.color);
+                    let line = fills.iter().rev().find(|f| {
+                        f.rect.height() <= 2. && f.rect.left() <= at.x && at.x <= f.rect.right() && (f.rect.top() - at.y).abs() < ch / 2.
+                    });
+                    (ground, line.map(|f| f.color))
+                })
+                .collect()
+        })
+    };
+    let fills = || olo_kit::lint::drawn(&window, olo_kit::review::drawn_fills);
+    let ink = |c: Rgb| {
+        let c = themes::hsla(c);
+        Some([c.h, c.s, c.l, c.a])
+    };
+    let named = olo_theme::looks::terminals(olo_theme::looks::DEFAULT, ThemeMode::Dark).into_iter().last().unwrap().id;
+    let steps = [
+        ("Always Dark", Some(TerminalLook::Scheme(SchemeChoice::Dark)), ThemeMode::Light),
+        ("a named scheme", Some(TerminalLook::Colors(Some(named))), ThemeMode::Light),
+        ("the look's own again", Some(TerminalLook::Colors(None)), ThemeMode::Light),
+        ("Always Light", Some(TerminalLook::Scheme(SchemeChoice::Light)), ThemeMode::Dark),
+        ("Follow the Look", Some(TerminalLook::Scheme(SchemeChoice::Auto)), ThemeMode::Dark),
+        ("the desktop turned light", None, ThemeMode::Light),
+    ];
+    // The scheme after a step, and what the window filled in it. Where the desktop alone
+    // turned, that is what the window drew by itself: nothing here asks it to draw again
+    // (`drawn_fills` does).
+    let turned = |change: &Option<TerminalLook>, mode| {
+        let filled = if let Some(change) = change.clone() {
+            theme::set_standalone_mode(mode);
+            ask(&window, move |app, cx| app.message(Msg::TerminalLook(change), cx));
+            fills()
+        } else {
+            window.with(|cx| drop(cx.set_paint_ext(Some(Box::new(Parts::default())))));
+            theme::set_standalone_mode(mode);
+            olo_kit::lint::drawn(&window, |cx| cx.set_paint_ext(None).and_then(|p| p.downcast::<Parts>().ok()).map(|p| p.fills)).unwrap()
+        };
+        let look = ask(&window, |app, _| app.config.terminal.clone());
+        (themes::resolve_theme(&look, &theme::palette()), filled)
+    };
+    let mut wrong = Vec::new();
+    let mut check = |step: &str, what: &str, got: Option<[f32; 4]>, want: Option<[f32; 4]>| {
+        if got != want {
+            wrong.push(format!("{step}: {what} is {got:?}, not {want:?}"));
+        }
+    };
+
+    for (step, change, mode) in &steps {
+        let (theme, filled) = turned(change, *mode);
+        check(step, "a waiting tile's ground", cells(filled.clone(), "Site", &[(20., 8.)])[0].0, ink(theme.background));
+        let [r, g, b, _] = theme::palette().document_background;
+        check(step, "a stopped tile's ground", cells(filled, "Archive", &[(1., 1.)])[0].0, ink(Rgb::new(r, g, b)));
+    }
+
+    // Each letter is struck through, so its colour is a line's. The host's own palette is
+    // none of the schemes'. Row 4 is as a host from before backgrounds had their index sends
+    // it, row 3 a colour the program chose itself.
+    let (mut lines, mut out) = host.previews.recv_timeout(WAIT).unwrap();
+    let (watch, tile) = loop {
+        if let Request::Terminals { watch, terminals } = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap()
+            && terminals.len() == 2
+        {
+            break (watch, terminals.iter().position(|t| t.pty_id == "pty-1").unwrap());
+        }
+    };
+    writeln!(out, "{}", json!({ "Watching": { "watch": watch } })).unwrap();
+    const STRUCK: u8 = Ink::STRIKE;
+    let run = |y: u16, ink: serde_json::Value| json!({ "y": y, "runs": [{ "x": 0, "width": 4, "text": "text", "ink": ink }] });
+    let rows = json!([
+        run(0, json!({ "fg": [1, 2, 3], "bg": null, "marks": STRUCK, "palette": 2 })),
+        run(1, json!({ "fg": null, "bg": [4, 5, 6], "marks": 0, "bg_palette": 4 })),
+        run(2, json!({ "fg": null, "bg": null, "marks": Ink::FAINT | Ink::INVERSE })),
+        run(3, json!({ "fg": null, "bg": [10, 200, 30], "marks": 0 })),
+        run(4, json!({ "fg": null, "bg": [200, 120, 10], "marks": 0 })),
+        run(5, json!({ "fg": null, "bg": null, "marks": STRUCK })),
+        { "y": 6, "runs": [] },
+    ]);
+    let mut show = |revision: u64, alternate: bool, rows: &serde_json::Value, appearance: serde_json::Value| {
+        let frame = json!({ "Frame": {
+            "watch": watch, "tile": tile, "revision": revision, "frame_base": null, "seq": revision, "source_cols": 40, "source_rows": 7,
+            "top": 0, "cols": 40, "rows": 7, "omitted_right": false, "changed": rows,
+            "layout": { "wrapped": [], "cursor": [1, 6], "alternate": alternate, "appearance": appearance },
+        } });
+        writeln!(out, "{frame}").unwrap();
+        // (An alternate screen's tile reads as a fixed grid: the frame is in.)
+        let fixed = crate::projects::test_host::drawn_until(&window, move |nodes| {
+            let value = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref().is_some_and(|s| s.starts_with("Site")))?.value.clone()?;
+            (value.contains(olo_kit::words::tr("Fixed grid")) == alternate).then_some(())
+        });
+        assert!(fixed.is_some(), "the picture never came to the tile");
+    };
+    show(1, true, &rows, json!({ "own_colors": true, "cursor": null, "shape": 2, "wide": false, "blinking": false, "password": false }));
+    const CELLS: &[(f32, f32)] = &[(30., 5.), (0., 0.), (0., 1.), (0., 2.), (0., 3.), (0., 4.), (0., 5.), (1., 6.)];
+    let mut themes_shown = Vec::new();
+    for (step, change, mode) in &steps {
+        let (theme, filled) = turned(change, *mode);
+        let at = cells(filled, "Site", CELLS);
+        check(step, "the ground", at[0].0, ink(theme.background));
+        check(step, "green text", at[1].1, ink(themes::legible(theme.palette[2], theme.background, 4.5)));
+        check(step, "a blue ground", at[2].0, ink(theme.palette[4]));
+        check(step, "faint inverse text's ground", at[3].0, ink(themes::mix(theme.foreground, theme.background, 0.55)));
+        check(step, "a ground the program chose", at[4].0, ink(Rgb::new(10, 200, 30)));
+        check(step, "a ground from an older host", at[5].0, ink(Rgb::new(200, 120, 10)));
+        check(step, "default text", at[6].1, ink(theme.foreground));
+        check(step, "the cursor", at[7].1, ink(theme.cursor.unwrap()));
+        themes_shown.push(theme);
+    }
+    // The program sets its default colours and its cursor's, on a light desktop, to those the
+    // host has from a client in the dark scheme.
+    let (dark, light) = (&themes_shown[0], themes_shown.last().unwrap());
+    let own = [dark.foreground, dark.background, dark.cursor.unwrap()];
+    let wire = |c: Rgb| [c.r, c.g, c.b];
+    let [letters, ground, cursor] = own.map(wire);
+    show(2, false, &rows, json!({ "own_colors": true, "foreground": letters, "background": ground, "cursor": cursor, "shape": 2, "wide": false, "blinking": false, "password": false }));
+    let at = cells(fills(), "Site", CELLS);
+    let [letters, ground, cursor] = own.map(ink);
+    check("a program's own", "the ground", at[0].0, ground);
+    check("a program's own", "default text", at[6].1, letters);
+    check("a program's own", "the cursor", at[7].1, cursor);
+    // An older host gives text its palette index even where the program changed that entry, and
+    // sends the last client's cursor colour. Here the program changed entry 2, the text is on a
+    // ground equal to the light scheme's entry 2, and the cursor has the light scheme's ground.
+    let green = light.palette[2];
+    let older = json!([
+        run(0, json!({ "fg": [255, 255, 255], "bg": wire(green), "marks": STRUCK, "palette": 2 })),
+        run(1, json!({ "fg": [255, 255, 255], "bg": null, "marks": STRUCK, "palette": 2 })),
+        { "y": 2, "runs": [] }, { "y": 3, "runs": [] }, { "y": 4, "runs": [] }, { "y": 5, "runs": [] }, { "y": 6, "runs": [] },
+    ]);
+    show(3, true, &older, json!({ "cursor": wire(light.background), "shape": 2, "wide": false, "blinking": false, "password": false }));
+    let at = cells(fills(), "Site", CELLS);
+    check("an older host", "a ground", at[1].0, ink(green));
+    check("an older host", "text on it", at[1].1, ink(themes::legible(Rgb::new(255, 255, 255), green, 4.5)));
+    check("an older host", "text on the default ground", at[2].1, ink(themes::legible(green, light.background, 4.5)));
+    check("an older host", "the cursor", at[7].1, ink(light.cursor.unwrap()));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     window.close();
 }

@@ -1015,6 +1015,24 @@ this reason. Keep the client's id in the object's data at bind
 (`SessionEndManager { client }` in `crates/app_server/src/session_end.rs`)
 and use that one in `destroyed`.
 
+### libwayland's server drops what a client sent just before it closed (2026-12-22, #162)
+
+`libwayland-server` ends a client as soon as its socket hangs up and
+reads none of the requests still waiting there (seen on 1.26.0: a
+request sent and then the socket closed, none read; the same request with
+the socket open, read). A program whose last request matters has to stay
+connected until app_server has read it: send a `wl_display.sync` after it
+and close once the callback is `done` (`stop_once_read` in
+`crates/interface/src/platform/linux/wayland/client.rs`).
+
+The display thread's loop can also sleep on a request that isn't sent
+yet. `calloop-wayland-source` watches the socket only for what comes in,
+and a flush that a full socket refuses (`WouldBlock`) is tried again only
+when something else wakes the loop. A request that must get there goes
+through `send_all` in the same file, which wakes the loop once there's
+room. A program with no file descriptor left can't watch for that, so
+`send_all` tries again every 20 ms there.
+
 ### Who sent a note, by its pidfd (2026-12-21, #162)
 
 The notifications service lets a note through Do Not Disturb only when
@@ -1469,6 +1487,20 @@ Wait for the hang-up instead: `poll` asking for no events is told
 `POLLHUP` when the last copy of the peer closes, and not when it only
 shuts its writing (`ArmadaEngine::serve_push_stream`). A test holding a
 copy of the socket (`try_clone`) across a push stands for the child.
+
+### A test that starts a process makes other tests' closes come late (2026-12-21)
+
+The watch crate's tests failed two runs in 250 under load, each hearing
+a change it hadn't made: a file's own write from before its watch began.
+Two of its tests start a copy of the test program to run alone, and
+`Command` started it from the test process's descriptor table: until its
+`exec` the child held every file the other tests had open, so a file
+written just then was closed, and a folder removed just then let go,
+only at that `exec`, after the other test's watch had begun. Start such
+a child from a thread whose table holds stdio alone:
+`close_range(3, ~0, CLOSE_RANGE_UNSHARE)` gives the thread a table of
+its own and copies nothing above 2 into it (`olo-watch`'s
+`tests::alone`). The note above is the same copy, seen from a socket.
 
 ### A test that blocks a runtime thread can hang the suite for good (2026-12-01)
 
@@ -2218,7 +2250,9 @@ else it sends as it goes.
 - A row's destination (`→ Report 2.rtf`) and its reason are the row's
   value in the agents' tree, not its name: read both.
 - A test that quits StyledEdit runs in a program of its own
-  (`own_program`) with its own `XDG_STATE_HOME`, where the receipts go,
+  (`own_program`, by way of `lint::own_program_in_own_state`) with a
+  state folder made for it, where the receipts go (a fixture writes
+  there through `lint::own_state_dir()`),
   and chooses its own folder for new documents (`ToHub::FolderChosen`).
   A test build with no folder chosen uses an empty folder of the test
   process's own, never the account's Documents, so the untitled numbers
@@ -9751,6 +9785,14 @@ above is of the days before). What met:
   account trusts); a key it doesn't name is the account's. `hooks` is
   refused ("unknown setting"). It opens the account's newest
   conversation as it starts, whichever run made it.
+- **Antigravity 1.6.2 loads skills from a folder given with `--add-dir`
+  (2026-12-22).** It finds `FOLDER/.agents/skills/NAME/SKILL.md` with
+  only the working folder in `trustedWorkspaces`, and asks nothing about
+  the added one. It ignores a skill whose folder is a link. It loads a
+  `SKILL.md` of mode 0400 in folders of mode 0500. A conversation begun
+  with one added folder resumes after that folder is deleted, and finds
+  the skills in the one given then. Tried with `--no-server`, folders
+  under `$TMPDIR` and conversations deleted afterwards.
 - **Antigravity 1.5.25's `--settings` knows no MCP key.**
   `allowedMcpServers`, `mcpServers`, `mcpEnabled`, `mcpAllowlist`
   and `mcp` are refused ("unknown setting"); its servers live in

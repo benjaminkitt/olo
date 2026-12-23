@@ -355,6 +355,12 @@ impl Live {
                     status.host_pieces = Some(hp);
                 }
             }
+            ServerPush::ScrollbackChanged { lines } => {
+                self.payload.status.scrollback_lines = Some(lines);
+                if let Some(status) = &mut snap.status {
+                    status.scrollback_lines = Some(lines);
+                }
+            }
             ServerPush::SlotsChanged | ServerPush::RemindersChanged { .. } => self.dirty = true,
             ServerPush::ActivityRead { read, of } if read >= of => self.unread = true,
             ServerPush::Notification(_) | ServerPush::Event(_) | ServerPush::PinNews { .. } | ServerPush::DeliveriesUpdated { .. } => {
@@ -807,6 +813,7 @@ impl ArmadaApp {
 
     pub(super) fn leave_host(&mut self, cx: &mut Cx<Self>) {
         self.cancel_activity_save_check(cx);
+        self.close_lower_alert(cx);
         if let Some(slot) = self.config.active_host_id.as_ref().and_then(|id| self.connections.hosts.get(id)) {
             slot.sign_in.background.store(true, std::sync::atomic::Ordering::Release);
         }
@@ -1045,6 +1052,7 @@ impl ArmadaApp {
 
     pub(super) fn connection_gone(&mut self, tries: u32, why: Option<String>, cx: &mut Cx<Self>) {
         self.cancel_activity_save_check(cx);
+        self.close_lower_alert(cx);
         self.abandon_pending_terminal(cx);
         if self.conn.take().is_some() {
             self.connect_generation += 1;

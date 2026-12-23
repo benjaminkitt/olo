@@ -1178,25 +1178,182 @@ pub(crate) fn is_session_cmdline(cmdline: &[u8]) -> bool {
     olo_rex_link::is_screen_session_command(cmdline)
 }
 
+/// What the process a screen's record names is, as far as this account can
+/// read it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ScreenPresence {
+    /// A live `olo-session` (or `tabula-session`) whose environment has
+    /// `OLO_SCREEN` set to the screen's name.
+    Running,
+    /// No such process, one that has ended, or another program's.
+    Gone,
+    /// It couldn't be read, and why: the screen may run.
+    Unknown(String),
+}
+
+/// A file of a process's `/proc` folder, and whether it may be cut short.
+/// A process that replaces itself (`exec`) between two `read`s of its
+/// `cmdline` or `environ` leaves only what the first one gave, and
+/// `std::fs::read` asks for 32 bytes first. The first `read` here asks for
+/// 128 KiB, which normally holds the session program's name and most
+/// environments in one call. A longer file takes more calls, and `exec`
+/// can come between two of them. So the answer says whether the last
+/// `read` that gave bytes filled all the room it had: the end met after it
+/// is the file's own, or that of a process that replaced itself. A `read`
+/// that gave less than it had room for met the end itself. Past 16 MiB it
+/// is an error.
+fn read_proc_file(path: impl AsRef<Path>) -> io::Result<(Vec<u8>, bool)> {
+    const FIRST: usize = 128 * 1024;
+    const MOST: usize = 16 * 1024 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = vec![0u8; FIRST];
+    let (mut used, mut may_be_cut) = (0, false);
+    loop {
+        if used == bytes.len() {
+            // (One byte past the most there may be, so a file of exactly
+            // that length is told from a longer one.)
+            if used > MOST {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "it is larger than 16 MiB"));
+            }
+            bytes.resize((used * 2).min(MOST + 1), 0);
+        }
+        match file.read(&mut bytes[used..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                used += n;
+                may_be_cut = used == bytes.len();
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    bytes.truncate(used);
+    Ok((bytes, may_be_cut))
+}
+
+/// Whether process `pid` is screen `name`'s session. A process that ends
+/// between two reads is gone (`ENOENT` before a file of its `/proc` folder
+/// opens, `ESRCH` once it has). Any other failure to read it is told apart:
+/// a screen that can't be read isn't known to have stopped.
+pub(crate) fn screen_presence(name: &str, pid: i32) -> ScreenPresence {
+    if pid <= 0 {
+        return ScreenPresence::Unknown(format!("it names no process ({pid})"));
+    }
+    screen_presence_from(name, pid, |file| read_of_process(pid, file))
+}
+
+/// File `file` of process `pid`'s `/proc` folder, as the looks at a session
+/// take it: its bytes and whether they may be cut short ([`read_proc_file`]),
+/// None for a process that is no longer there (`ENOENT` before the file
+/// opens, `ESRCH` once it has), or why it couldn't be read.
+fn read_of_process(pid: i32, file: &str) -> Result<Option<(Vec<u8>, bool)>, String> {
+    match read_proc_file(format!("/proc/{pid}/{file}")) {
+        Ok(read) => Ok(Some(read)),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Ok(None),
+        Err(e) => Err(format!("/proc/{pid}/{file}: {e}")),
+    }
+}
+
+/// [`screen_presence`], by what `read` gives of the process's `/proc` files
+/// ([`read_of_process`]).
+fn screen_presence_from(name: &str, pid: i32, read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> ScreenPresence {
+    match session_environ_from(name, pid, read) {
+        Ok(Some(_)) => ScreenPresence::Running,
+        Ok(None) => ScreenPresence::Gone,
+        Err(why) => ScreenPresence::Unknown(why),
+    }
+}
+
+/// What was read of the environment of a screen's session.
+struct SessionEnviron {
+    /// Its command line, so pre-rename `tabula-session` precedence is preserved.
+    cmdline: Vec<u8>,
+    /// Its entries that are whole, each up to its NUL.
+    whole: Vec<u8>,
+    /// Whether it is cut short, or may be: more entries can have followed.
+    cut: bool,
+}
+
+/// The environment of process `pid` where it is screen `name`'s session, by
+/// what `read` gives of its `/proc` files (`stat`, `cmdline`, `environ`:
+/// [`read_of_process`]). None for no such process, one that has ended, or
+/// another program's. An error where that can't be known: the screen may
+/// run. One reading for every look at a session, so that a session in the
+/// middle of `exec` is taken for stopped by none of them.
+fn session_environ_from(name: &str, pid: i32, mut read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> Result<Option<SessionEnviron>, String> {
+    /// The flag of a kernel thread in `stat`'s flags (the kernel's `PF_KTHREAD`).
+    const KERNEL_THREAD: u64 = 0x0020_0000;
+    let Some((stat, _)) = read("stat")? else { return Ok(None) };
+    // (Read as bytes, after the last `)`: a program's name can hold any
+    // bytes, a `)` and ones that are no UTF-8 among them. The state is
+    // the first field there and the flags the seventh.)
+    let fields: Vec<&[u8]> = stat.iter().rposition(|b| *b == b')').map(|at| stat[at + 1..].split(|b| b.is_ascii_whitespace()).filter(|f| !f.is_empty()).collect()).unwrap_or_default();
+    let Some(state) = fields.first().and_then(|state| state.first()) else { return Err(format!("/proc/{pid}/stat has no state in it")) };
+    if matches!(state, b'Z' | b'X' | b'x') {
+        return Ok(None);
+    }
+    // (The command line before the environment: a number given again to
+    // another account's process is no session, and its environment,
+    // which this account can't read, is never asked for.)
+    let Some((cmdline, _)) = read("cmdline")? else { return Ok(None) };
+    // (A process in the middle of `exec` has neither a command line nor
+    // an environment for a moment, and a session replaces itself in
+    // place after an upgrade: it runs. A process that is ending reads
+    // the same until it is a zombie. A kernel thread never has a
+    // command line, and one given a stopped screen's number is no
+    // session.)
+    let between = || format!("process {pid} is starting or ending");
+    if cmdline.is_empty() {
+        let flags = fields.get(6).and_then(|flags| std::str::from_utf8(flags).ok()).and_then(|flags| flags.parse::<u64>().ok());
+        return match flags {
+            Some(flags) if flags & KERNEL_THREAD != 0 => Ok(None),
+            Some(_) => Err(between()),
+            None => Err(format!("/proc/{pid}/stat has no flags in it")),
+        };
+    }
+    // (A first argument cut before its NUL is not known to be another
+    // program's: a long path to `olo-session` begins like any other.)
+    if !cmdline.contains(&0) {
+        return Err(between());
+    }
+    if !is_session_cmdline(&cmdline) {
+        return Ok(None);
+    }
+    let Some((environ, may_be_cut)) = read("environ")? else { return Ok(None) };
+    if environ.is_empty() {
+        return Err(between());
+    }
+    // (Only what is said whole, up to a NUL: an environment cut short
+    // says `OLO_SCREEN=work` of screen `workspace`, or stops before the
+    // screen's name. This screen's name first: with another's beside
+    // it, the session is still this screen's. Then an environment that
+    // is cut, or may be, says no more: this screen's name can be in
+    // what is missing, whatever other name came before. Read whole,
+    // another screen's name is known, and no screen's name is not.)
+    let cut = may_be_cut || !environ.ends_with(&[0]);
+    let mut whole = environ;
+    whole.truncate(whole.iter().rposition(|b| *b == 0).unwrap_or(0));
+    let primary = if olo_rex_link::screen_session_executable(&cmdline) == Some(b"tabula-session") { b"TABULA_SCREEN=".as_slice() } else { b"OLO_SCREEN=".as_slice() };
+    if whole.split(|b| *b == 0).any(|v| v.strip_prefix(primary) == Some(name.as_bytes())) || (!cut && olo_rex_link::screen_session_name(&cmdline, &whole) == Some(name.as_bytes())) {
+        Ok(Some(SessionEnviron { cmdline, whole, cut }))
+    } else if cut {
+        Err(environ_cut(pid))
+    } else if olo_rex_link::screen_session_name(&cmdline, &whole).is_some() {
+        Ok(None)
+    } else {
+        Err(format!("process {pid} is a session whose environment names no screen"))
+    }
+}
+
+/// Why an environment that is cut short, or may be, says no more.
+fn environ_cut(pid: i32) -> String {
+    format!("process {pid}'s environment was not read whole")
+}
+
 /// Whether process `pid` is alive (not zombie), runs `olo-session` /
 /// `tabula-session`, and carries its screen name in its environment.
 pub(crate) fn screen_pid_running(name: &str, pid: i32) -> bool {
-    if pid <= 0 {
-        return false;
-    }
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
-    let Some(state) = stat.rsplit_once(')').and_then(|(_, rest)| rest.trim_start().as_bytes().first().copied()) else {
-        return false;
-    };
-    if matches!(state, b'Z' | b'X' | b'x') {
-        return false;
-    }
-    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
-    if !is_session_cmdline(&cmdline) {
-        return false;
-    }
-    let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else { return false };
-    olo_rex_link::screen_session_name(&cmdline, &environ) == Some(name.as_bytes())
+    screen_presence(name, pid) == ScreenPresence::Running
 }
 
 /// Raw `pidfd_open(pid, 0)` returning the OS error so callers can distinguish
@@ -1316,20 +1473,12 @@ pub(crate) fn is_controller_pid_alive_with_ticks(pid: i32, expected_ticks: Optio
     if pid <= 0 {
         return false;
     }
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
-    let Some((_, rest)) = stat.rsplit_once(')') else { return false };
-    let mut fields = rest.split_whitespace();
-    let Some(state) = fields.next().and_then(|s| s.as_bytes().first().copied()) else {
-        return false;
-    };
+    let Some((state, _, actual)) = proc_state_ppid_start(pid) else { return false };
     if matches!(state, b'Z' | b'X' | b'x') {
         return false;
     }
-    if let Some(want) = expected_ticks {
-        let Some(actual) = fields.nth(18).and_then(|s| s.parse::<u64>().ok()) else { return false };
-        if actual != want {
-            return false;
-        }
+    if expected_ticks.is_some_and(|want| actual != want) {
+        return false;
     }
     std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| is_controller_exe(&exe))
 }
@@ -1991,745 +2140,6 @@ fn acquire_runtime_locks(candidates: &[PathBuf], name: &str, timeout: Duration, 
     Ok(locked)
 }
 
-/// Classification of one newline-terminated (or EOF) `actions.jsonl` line
-/// produced by the shared schema-correct streaming decoder (Item 10 / Findings 5 & 20).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LineAction {
-    /// Empty or whitespace-only line.
-    Empty,
-    /// Valid `history::Action` JSON object with `at + ms`.
-    Valid(u64),
-    /// Valid index-preserving oversized placeholder (`kind == "oversized"`, `at == 0`, `ms == 0`, no args/result/error).
-    OversizedPlaceholder,
-    /// Malformed JSON, wrong schema/field type, duplicate field, or torn/incomplete record.
-    Invalid,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum JsonContainer {
-    /// Object state: 0=key or `}`, 1=`:`, 2=value, 3=`,` or `}`, 4=key after `,`.
-    Obj(u8),
-    /// Array state: 0=value or `]`, 1=`,` or `]`, 2=value after `,`.
-    Arr(u8),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum JsonToken {
-    None,
-    /// Inside `"..."`:
-    /// - `esc`: 0=normal, 1=after `\`, 2..=5=hex digits of `\uXXXX`.
-    /// - `utf8_rem`: remaining UTF-8 continuation bytes expected (0..=3).
-    /// - `utf8_min`/`utf8_max`: valid range for the FIRST continuation byte (rejects overlongs/surrogates).
-    Str {
-        esc: u8,
-        hex_acc: u16,
-        high_surrogate: u16,
-        utf8_rem: u8,
-        utf8_min: u8,
-        utf8_max: u8,
-        capture: bool,
-        is_key: bool,
-    },
-    /// JSON number:
-    /// `phase`: 0=after `-`, 1=after leading `0`, 2=int digits, 3=after `.`,
-    /// 4=frac digits, 5=after `e`/`E`, 6=after `e+`/`e-`, 7=exp digits.
-    Num {
-        phase: u8,
-        neg: bool,
-        int_val: u64,
-        int_overflow: bool,
-    },
-    /// Matching `true` (0), `false` (1), `null` (2) at byte index `pos`.
-    Lit {
-        kind: u8,
-        pos: u8,
-    },
-}
-
-/// Constant-memory, RFC 8259 & `history::Action` schema-correct streaming
-/// decoder for newline-delimited `actions.jsonl` records (Item 10 / Findings 5, 15 & 20):
-/// - Properly decodes JSON escapes including `\uXXXX` and surrogate pairs in
-///   keys and `"kind"` (so `"\u0061t"` matches `"at"` identically to serde).
-/// - Strictly validates JSON syntax (no missing values, no trailing commas,
-///   no unescaped control chars, valid numbers/literals/UTF-8, nesting capped at 128).
-/// - Strictly validates `history::Action` schema (`at: u64`, `ms: u64`,
-///   `kind: String`, optional `args: Vec<String>`, `error: Option<String>`,
-///   `result: Option<Value>`, no duplicate fields).
-/// - Uses O(1) memory even for multi-MiB records and fast-skips plain ASCII
-///   string bodies in a single linear scan.
-#[derive(Clone, Debug)]
-pub(crate) struct ActionLineScanner {
-    started: bool,
-    closed: bool,
-    invalid: bool,
-    saw_non_ws: bool,
-    stack: [JsonContainer; 128],
-    depth: usize,
-    tok: JsonToken,
-    /// Top-level field currently being parsed:
-    /// 0=other, 1=at, 2=ms, 3=kind, 4=args, 5=result, 6=error.
-    cur_field: u8,
-    str_buf: [u8; 16],
-    str_len: u8,
-    str_overflow: bool,
-    saw_at: bool,
-    saw_ms: bool,
-    saw_kind: bool,
-    saw_args: bool,
-    saw_result: bool,
-    saw_error: bool,
-    at_val: u64,
-    ms_val: u64,
-    is_oversized_kind: bool,
-    args_non_empty: bool,
-    result_is_some: bool,
-    error_is_some: bool,
-}
-
-impl Default for ActionLineScanner {
-    fn default() -> Self {
-        Self {
-            started: false,
-            closed: false,
-            invalid: false,
-            saw_non_ws: false,
-            stack: [JsonContainer::Obj(0); 128],
-            depth: 0,
-            tok: JsonToken::None,
-            cur_field: 0,
-            str_buf: [0u8; 16],
-            str_len: 0,
-            str_overflow: false,
-            saw_at: false,
-            saw_ms: false,
-            saw_kind: false,
-            saw_args: false,
-            saw_result: false,
-            saw_error: false,
-            at_val: 0,
-            ms_val: 0,
-            is_oversized_kind: false,
-            args_non_empty: false,
-            result_is_some: false,
-            error_is_some: false,
-        }
-    }
-}
-
-impl ActionLineScanner {
-    fn reset_line(&mut self) {
-        *self = Self::default();
-    }
-
-    fn push_captured_bytes(&mut self, bytes: &[u8]) {
-        if self.str_overflow {
-            return;
-        }
-        let len = self.str_len as usize;
-        if len + bytes.len() > self.str_buf.len() {
-            self.str_overflow = true;
-        } else {
-            self.str_buf[len..len + bytes.len()].copy_from_slice(bytes);
-            self.str_len = (len + bytes.len()) as u8;
-        }
-    }
-
-    fn push_captured_char(&mut self, ch: char) {
-        let mut tmp = [0u8; 4];
-        let s = ch.encode_utf8(&mut tmp);
-        self.push_captured_bytes(s.as_bytes());
-    }
-
-    fn finish_value(&mut self) {
-        if self.depth == 0 {
-            self.closed = true;
-            return;
-        }
-        match self.stack[self.depth - 1] {
-            JsonContainer::Obj(2) => self.stack[self.depth - 1] = JsonContainer::Obj(3),
-            JsonContainer::Arr(0 | 2) => self.stack[self.depth - 1] = JsonContainer::Arr(1),
-            _ => self.invalid = true,
-        }
-    }
-
-    fn finish_string(&mut self, is_key: bool) {
-        self.tok = JsonToken::None;
-        if is_key {
-            if self.depth == 1 {
-                let k = if self.str_overflow { b"" } else { &self.str_buf[..self.str_len as usize] };
-                self.cur_field = match k {
-                    b"at" => {
-                        if self.saw_at {
-                            self.invalid = true;
-                        }
-                        1
-                    }
-                    b"ms" => {
-                        if self.saw_ms {
-                            self.invalid = true;
-                        }
-                        2
-                    }
-                    b"kind" => {
-                        if self.saw_kind {
-                            self.invalid = true;
-                        }
-                        3
-                    }
-                    b"args" => {
-                        if self.saw_args {
-                            self.invalid = true;
-                        }
-                        4
-                    }
-                    b"result" => {
-                        if self.saw_result {
-                            self.invalid = true;
-                        }
-                        5
-                    }
-                    b"error" => {
-                        if self.saw_error {
-                            self.invalid = true;
-                        }
-                        6
-                    }
-                    _ => 0,
-                };
-            }
-            if self.depth > 0 {
-                self.stack[self.depth - 1] = JsonContainer::Obj(1);
-            } else {
-                self.invalid = true;
-            }
-        } else {
-            if self.depth == 1 && self.cur_field == 3 {
-                self.saw_kind = true;
-                self.is_oversized_kind = !self.str_overflow && &self.str_buf[..self.str_len as usize] == b"oversized";
-            }
-            self.finish_value();
-        }
-    }
-
-    fn finish_number(&mut self, phase: u8, neg: bool, int_val: u64, int_overflow: bool) {
-        self.tok = JsonToken::None;
-        if !matches!(phase, 1 | 2 | 4 | 7) {
-            self.invalid = true;
-            return;
-        }
-        if self.depth == 1 && matches!(self.cur_field, 1 | 2) {
-            if neg || int_overflow || !matches!(phase, 1 | 2) {
-                self.invalid = true;
-                return;
-            }
-            if self.cur_field == 1 {
-                self.at_val = int_val;
-                self.saw_at = true;
-            } else {
-                self.ms_val = int_val;
-                self.saw_ms = true;
-            }
-        }
-        self.finish_value();
-    }
-
-    fn start_value(&mut self, b: u8) {
-        // Enforce top-level `Action` field types & `args: Vec<String>`.
-        if self.depth == 1 {
-            match self.cur_field {
-                1 | 2 => {
-                    if !b.is_ascii_digit() {
-                        self.invalid = true;
-                        return;
-                    }
-                }
-                3 => {
-                    if b != b'"' {
-                        self.invalid = true;
-                        return;
-                    }
-                }
-                4 => {
-                    if b != b'[' {
-                        self.invalid = true;
-                        return;
-                    }
-                    self.saw_args = true;
-                }
-                5 => {
-                    self.saw_result = true;
-                    if b != b'n' {
-                        self.result_is_some = true;
-                    }
-                }
-                6 => {
-                    self.saw_error = true;
-                    if b == b'"' {
-                        self.error_is_some = true;
-                    } else if b != b'n' {
-                        self.invalid = true;
-                        return;
-                    }
-                }
-                _ => {}
-            }
-        } else if self.depth == 2 && self.cur_field == 4 {
-            // Every element of `args` must be a JSON string.
-            if b != b'"' {
-                self.invalid = true;
-                return;
-            }
-            self.args_non_empty = true;
-        }
-
-        match b {
-            b'"' => {
-                let capture = self.depth == 1 && self.cur_field == 3;
-                if capture {
-                    self.str_len = 0;
-                    self.str_overflow = false;
-                }
-                self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate: 0, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key: false };
-            }
-            b'{' => {
-                if self.depth >= self.stack.len() {
-                    self.invalid = true;
-                    return;
-                }
-                self.stack[self.depth] = JsonContainer::Obj(0);
-                self.depth += 1;
-            }
-            b'[' => {
-                if self.depth >= self.stack.len() {
-                    self.invalid = true;
-                    return;
-                }
-                self.stack[self.depth] = JsonContainer::Arr(0);
-                self.depth += 1;
-            }
-            b'-' => {
-                self.tok = JsonToken::Num { phase: 0, neg: true, int_val: 0, int_overflow: false };
-            }
-            b'0' => {
-                self.tok = JsonToken::Num { phase: 1, neg: false, int_val: 0, int_overflow: false };
-            }
-            b'1'..=b'9' => {
-                self.tok = JsonToken::Num { phase: 2, neg: false, int_val: (b - b'0') as u64, int_overflow: false };
-            }
-            b't' => self.tok = JsonToken::Lit { kind: 0, pos: 1 },
-            b'f' => self.tok = JsonToken::Lit { kind: 1, pos: 1 },
-            b'n' => self.tok = JsonToken::Lit { kind: 2, pos: 1 },
-            _ => self.invalid = true,
-        }
-    }
-
-    fn complete_action(&self) -> LineAction {
-        if !self.saw_non_ws {
-            return LineAction::Empty;
-        }
-        if self.started && self.closed && !self.invalid && matches!(self.tok, JsonToken::None) && self.depth == 0 && self.saw_at && self.saw_ms && self.saw_kind {
-            if self.is_oversized_kind && self.at_val == 0 && self.ms_val == 0 && !self.args_non_empty && !self.result_is_some && !self.error_is_some {
-                LineAction::OversizedPlaceholder
-            } else {
-                LineAction::Valid(self.at_val.saturating_add(self.ms_val))
-            }
-        } else {
-            LineAction::Invalid
-        }
-    }
-
-    /// Inspect current unfinished-at-EOF line state without mutating `self`.
-    pub(crate) fn peek_eof_action(&self) -> LineAction {
-        self.complete_action()
-    }
-
-    /// Inspect current unfinished-at-EOF line timestamp if it is a complete valid action.
-    pub(crate) fn peek_complete_eof(&self) -> Option<u64> {
-        match self.complete_action() {
-            LineAction::Valid(ts) => Some(ts),
-            _ => None,
-        }
-    }
-
-    /// Feed a slice of bytes, invoking `on_line(LineAction)` for every
-    /// `\n`-terminated line (including `Invalid` and `Empty` so guards can
-    /// reject invalid/torn final rows without losing track of line boundaries).
-    pub(crate) fn feed_lines(&mut self, bytes: &[u8], mut on_line: impl FnMut(LineAction)) {
-        let mut i = 0usize;
-        while i < bytes.len() {
-            // Fast path: skip plain ASCII string body bytes in one linear scan when
-            // not capturing, stopping at any control byte (< 0x20, including `\n`),
-            // UTF-8/non-ASCII byte (>= 0x80), quote (`"`), or backslash (`\`).
-            if !self.invalid
-                && let JsonToken::Str { esc: 0, high_surrogate: 0, utf8_rem: 0, capture: false, .. } = self.tok
-            {
-                let adv = bytes[i..].iter().position(|&c| !(0x20..0x80).contains(&c) || c == b'"' || c == b'\\').unwrap_or(bytes.len() - i);
-                i += adv;
-                if i >= bytes.len() {
-                    break;
-                }
-            }
-            // Fast path: skip rest of an already-invalid line directly to `\n`.
-            if self.invalid {
-                if let Some(nl) = memchr::memchr(b'\n', &bytes[i..]) {
-                    on_line(LineAction::Invalid);
-                    self.reset_line();
-                    i += nl + 1;
-                    continue;
-                } else {
-                    break;
-                }
-            }
-
-            let b = bytes[i];
-            i += 1;
-
-            if b == b'\n' {
-                // Note: if inside a number at EOL, finish it first? No — a JSON object must have closed `}` before `\n`.
-                let res = self.complete_action();
-                on_line(res);
-                self.reset_line();
-                continue;
-            }
-            if !matches!(b, b' ' | b'\t' | b'\r') {
-                self.saw_non_ws = true;
-            }
-            if !self.started {
-                if matches!(b, b' ' | b'\t' | b'\r') {
-                    continue;
-                }
-                if b == b'{' {
-                    self.started = true;
-                    self.stack[0] = JsonContainer::Obj(0);
-                    self.depth = 1;
-                } else {
-                    self.invalid = true;
-                }
-                continue;
-            }
-            if self.closed {
-                if !matches!(b, b' ' | b'\t' | b'\r') {
-                    self.invalid = true;
-                }
-                continue;
-            }
-
-            // Active scalar token?
-            match self.tok {
-                JsonToken::Str { mut esc, mut hex_acc, mut high_surrogate, mut utf8_rem, mut utf8_min, mut utf8_max, capture, is_key } => {
-                    if utf8_rem > 0 {
-                        if b < utf8_min || b > utf8_max {
-                            self.invalid = true;
-                            continue;
-                        }
-                        if capture {
-                            self.push_captured_bytes(&[b]);
-                        }
-                        utf8_rem -= 1;
-                        utf8_min = 0x80;
-                        utf8_max = 0xbf;
-                        self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        continue;
-                    }
-                    if esc == 1 {
-                        if high_surrogate != 0 && b != b'u' {
-                            self.invalid = true;
-                            continue;
-                        }
-                        let ch = match b {
-                            b'"' => Some(b'"'),
-                            b'\\' => Some(b'\\'),
-                            b'/' => Some(b'/'),
-                            b'b' => Some(0x08),
-                            b'f' => Some(0x0c),
-                            b'n' => Some(b'\n'),
-                            b'r' => Some(b'\r'),
-                            b't' => Some(b'\t'),
-                            b'u' => {
-                                esc = 2;
-                                hex_acc = 0;
-                                self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                                continue;
-                            }
-                            _ => {
-                                self.invalid = true;
-                                continue;
-                            }
-                        };
-                        if let Some(c) = ch
-                            && capture
-                        {
-                            self.push_captured_bytes(&[c]);
-                        }
-                        esc = 0;
-                        self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        continue;
-                    }
-                    if esc >= 2 {
-                        let digit = match b {
-                            b'0'..=b'9' => (b - b'0') as u16,
-                            b'a'..=b'f' => (b - b'a' + 10) as u16,
-                            b'A'..=b'F' => (b - b'A' + 10) as u16,
-                            _ => {
-                                self.invalid = true;
-                                continue;
-                            }
-                        };
-                        hex_acc = (hex_acc << 4) | digit;
-                        if esc < 5 {
-                            esc += 1;
-                            self.tok = JsonToken::Str { esc, hex_acc, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        } else {
-                            let code = hex_acc;
-                            esc = 0;
-                            if high_surrogate != 0 {
-                                if !(0xDC00..=0xDFFF).contains(&code) {
-                                    self.invalid = true;
-                                    continue;
-                                }
-                                let cp = 0x10000 + (((high_surrogate - 0xD800) as u32) << 10) + ((code - 0xDC00) as u32);
-                                high_surrogate = 0;
-                                if capture && let Some(ch) = char::from_u32(cp) {
-                                    self.push_captured_char(ch);
-                                }
-                            } else if (0xD800..=0xDBFF).contains(&code) {
-                                high_surrogate = code;
-                            } else if (0xDC00..=0xDFFF).contains(&code) {
-                                self.invalid = true;
-                                continue;
-                            } else if capture && let Some(ch) = char::from_u32(code as u32) {
-                                self.push_captured_char(ch);
-                            }
-                            self.tok = JsonToken::Str { esc, hex_acc: 0, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                        }
-                        continue;
-                    }
-                    // `esc == 0`
-                    if high_surrogate != 0 && b != b'\\' {
-                        self.invalid = true;
-                        continue;
-                    }
-                    if b == b'\\' {
-                        self.tok = JsonToken::Str { esc: 1, hex_acc: 0, high_surrogate, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key };
-                        continue;
-                    }
-                    if b == b'"' {
-                        self.finish_string(is_key);
-                        continue;
-                    }
-                    if b < 0x20 {
-                        self.invalid = true;
-                        continue;
-                    }
-                    if b < 0x80 {
-                        if capture {
-                            self.push_captured_bytes(&[b]);
-                        }
-                        continue;
-                    }
-                    // Multi-byte UTF-8 lead byte validation.
-                    match b {
-                        0xc2..=0xdf => {
-                            utf8_rem = 1;
-                            utf8_min = 0x80;
-                            utf8_max = 0xbf;
-                        }
-                        0xe0 => {
-                            utf8_rem = 2;
-                            utf8_min = 0xa0;
-                            utf8_max = 0xbf;
-                        }
-                        0xe1..=0xec | 0xee..=0xef => {
-                            utf8_rem = 2;
-                            utf8_min = 0x80;
-                            utf8_max = 0xbf;
-                        }
-                        0xed => {
-                            utf8_rem = 2;
-                            utf8_min = 0x80;
-                            utf8_max = 0x9f;
-                        }
-                        0xf0 => {
-                            utf8_rem = 3;
-                            utf8_min = 0x90;
-                            utf8_max = 0xbf;
-                        }
-                        0xf1..=0xf3 => {
-                            utf8_rem = 3;
-                            utf8_min = 0x80;
-                            utf8_max = 0xbf;
-                        }
-                        0xf4 => {
-                            utf8_rem = 3;
-                            utf8_min = 0x80;
-                            utf8_max = 0x8f;
-                        }
-                        _ => {
-                            self.invalid = true;
-                            continue;
-                        }
-                    }
-                    if capture {
-                        self.push_captured_bytes(&[b]);
-                    }
-                    self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate, utf8_rem, utf8_min, utf8_max, capture, is_key };
-                    continue;
-                }
-                JsonToken::Lit { kind, pos } => {
-                    let word: &[u8] = match kind {
-                        0 => b"true",
-                        1 => b"false",
-                        _ => b"null",
-                    };
-                    if word.get(pos as usize).copied() != Some(b) {
-                        self.invalid = true;
-                        continue;
-                    }
-                    let next = pos + 1;
-                    if next as usize == word.len() {
-                        self.tok = JsonToken::None;
-                        self.finish_value();
-                    } else {
-                        self.tok = JsonToken::Lit { kind, pos: next };
-                    }
-                    continue;
-                }
-                JsonToken::Num { mut phase, neg, mut int_val, mut int_overflow } => {
-                    let consumed = match (phase, b) {
-                        (0, b'0') => {
-                            phase = 1;
-                            true
-                        }
-                        (0, b'1'..=b'9') => {
-                            phase = 2;
-                            int_val = (b - b'0') as u64;
-                            true
-                        }
-                        (2, b'0'..=b'9') => {
-                            match int_val.checked_mul(10).and_then(|v| v.checked_add((b - b'0') as u64)) {
-                                Some(v) => int_val = v,
-                                None => int_overflow = true,
-                            }
-                            true
-                        }
-                        (1 | 2, b'.') => {
-                            phase = 3;
-                            true
-                        }
-                        (3 | 4, b'0'..=b'9') => {
-                            phase = 4;
-                            true
-                        }
-                        (1 | 2 | 4, b'e' | b'E') => {
-                            phase = 5;
-                            true
-                        }
-                        (5, b'+' | b'-') => {
-                            phase = 6;
-                            true
-                        }
-                        (5..=7, b'0'..=b'9') => {
-                            phase = 7;
-                            true
-                        }
-                        _ => false,
-                    };
-                    if consumed {
-                        self.tok = JsonToken::Num { phase, neg, int_val, int_overflow };
-                        continue;
-                    }
-                    self.finish_number(phase, neg, int_val, int_overflow);
-                    if self.invalid {
-                        continue;
-                    }
-                    // Fall through to process delimiter byte `b` in container state!
-                }
-                JsonToken::None => {}
-            }
-
-            // Outside scalar tokens: skip JSON whitespace.
-            if matches!(b, b' ' | b'\t' | b'\r') {
-                continue;
-            }
-            if self.depth == 0 {
-                self.invalid = true;
-                continue;
-            }
-            match self.stack[self.depth - 1] {
-                JsonContainer::Obj(0) => match b {
-                    b'}' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    b'"' => {
-                        let capture = self.depth == 1;
-                        if capture {
-                            self.str_len = 0;
-                            self.str_overflow = false;
-                        }
-                        self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate: 0, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key: true };
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Obj(4) => match b {
-                    b'"' => {
-                        let capture = self.depth == 1;
-                        if capture {
-                            self.str_len = 0;
-                            self.str_overflow = false;
-                        }
-                        self.tok = JsonToken::Str { esc: 0, hex_acc: 0, high_surrogate: 0, utf8_rem: 0, utf8_min: 0x80, utf8_max: 0xbf, capture, is_key: true };
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Obj(1) => {
-                    if b == b':' {
-                        self.stack[self.depth - 1] = JsonContainer::Obj(2);
-                    } else {
-                        self.invalid = true;
-                    }
-                }
-                JsonContainer::Obj(2) => self.start_value(b),
-                JsonContainer::Obj(3) => match b {
-                    b',' => self.stack[self.depth - 1] = JsonContainer::Obj(4),
-                    b'}' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Arr(0) => match b {
-                    b']' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    _ => self.start_value(b),
-                },
-                JsonContainer::Arr(1) => match b {
-                    b',' => self.stack[self.depth - 1] = JsonContainer::Arr(2),
-                    b']' => {
-                        self.depth -= 1;
-                        self.finish_value();
-                    }
-                    _ => self.invalid = true,
-                },
-                JsonContainer::Arr(2) => self.start_value(b),
-                _ => self.invalid = true,
-            }
-        }
-    }
-
-    /// Feed a slice of bytes, invoking `on_record(at + ms)` for every valid
-    /// complete `\n`-terminated `history::Action` record.
-    pub(crate) fn feed(&mut self, bytes: &[u8], mut on_record: impl FnMut(u64)) {
-        self.feed_lines(bytes, |res| {
-            if let LineAction::Valid(ts) = res {
-                on_record(ts);
-            }
-        });
-    }
-}
-
 /// Snapshot of `actions.jsonl` inode metadata `(dev, ino, len, mtime_sec, mtime_nsec)`.
 type ActionsMetaSnap = (u64, u64, u64, i64, i64);
 
@@ -2751,245 +2161,35 @@ pub(crate) enum BudgetedTailProbe {
     Unreadable(String),
 }
 
-/// Budgeted O(1) EOF tail probe charging every byte read against `*budget_bytes`
-/// and `*bytes_read_out` (Item 10 / Findings 20 & 24). Never reads past `*budget_bytes`,
-/// and refuses a torn or invalid final record.
-pub(crate) fn probe_last_used_from_file_budgeted(f: &mut std::fs::File, len: u64, budget_bytes: &mut u64, bytes_read_out: &mut u64) -> BudgetedTailProbe {
-    use std::io::Seek as _;
-    if len == 0 {
-        return BudgetedTailProbe::Absent;
+/// Check the latest action using the shared decoder and the remaining read budget.
+pub(crate) fn probe_last_used_from_file_budgeted(f: &std::fs::File, len: u64, budget_bytes: &mut u64, bytes_read_out: &mut u64) -> BudgetedTailProbe {
+    use olo_screen_codec::history_files::{self, ActionTail};
+    match history_files::last_action_end_checked_budgeted(f, len, budget_bytes, bytes_read_out) {
+        Ok(ActionTail::End(end)) => BudgetedTailProbe::Value(end),
+        Ok(ActionTail::Absent) => BudgetedTailProbe::Absent,
+        Ok(ActionTail::Limit) => BudgetedTailProbe::Inconclusive,
+        Err(error) => BudgetedTailProbe::Unreadable(format!("couldn't read actions.jsonl: {error}")),
     }
-    if *budget_bytes == 0 {
-        return BudgetedTailProbe::Inconclusive;
-    }
-    let mut prev_need = 0u64;
-    for window in [8 * 1024u64, 64 * 1024, 512 * 1024, 4 * 1024 * 1024] {
-        let target = len.min(window);
-        let clamped = target > *budget_bytes;
-        // Clamp one final attempt to remaining `*budget_bytes` if it covers more
-        // than the previous window so large records within remaining budget succeed!
-        let need = if clamped { len.min(*budget_bytes) } else { target };
-        if need <= prev_need {
-            return BudgetedTailProbe::Inconclusive;
-        }
-        prev_need = need;
-        let from = len - need;
-        if let Err(e) = f.seek(io::SeekFrom::Start(from)) {
-            return BudgetedTailProbe::Unreadable(format!("seek actions.jsonl: {e}"));
-        }
-        let mut scanner = ActionLineScanner::default();
-        let mut last_valid: Option<u64> = None;
-        let mut last_was_invalid = false;
-        let mut skipped_partial = from == 0;
-        let mut buf = [0u8; 32 * 1024];
-        let mut rem = need;
-        while rem > 0 {
-            let want = (buf.len() as u64).min(rem).min(*budget_bytes) as usize;
-            if want == 0 {
-                return BudgetedTailProbe::Inconclusive;
-            }
-            let n = match f.read(&mut buf[..want]) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return BudgetedTailProbe::Unreadable(format!("read actions.jsonl: {e}")),
-            };
-            rem -= n as u64;
-            *budget_bytes = budget_bytes.saturating_sub(n as u64);
-            *bytes_read_out = bytes_read_out.saturating_add(n as u64);
-            let slice = if !skipped_partial {
-                match memchr::memchr(b'\n', &buf[..n]) {
-                    Some(nl) => {
-                        skipped_partial = true;
-                        &buf[nl + 1..n]
-                    }
-                    None => continue,
-                }
-            } else {
-                &buf[..n]
-            };
-            scanner.feed_lines(slice, |res| match res {
-                LineAction::Empty => {}
-                LineAction::Valid(ts) => {
-                    last_valid = Some(ts);
-                    last_was_invalid = false;
-                }
-                LineAction::OversizedPlaceholder => {
-                    last_was_invalid = false;
-                }
-                LineAction::Invalid => {
-                    last_was_invalid = true;
-                }
-            });
-        }
-        match scanner.peek_eof_action() {
-            LineAction::Empty => {}
-            LineAction::Valid(ts) => {
-                last_valid = Some(ts);
-                last_was_invalid = false;
-            }
-            LineAction::OversizedPlaceholder => {
-                last_was_invalid = false;
-            }
-            LineAction::Invalid => {
-                last_was_invalid = true;
-            }
-        }
-        if last_was_invalid {
-            return BudgetedTailProbe::Unreadable("actions.jsonl has an invalid or incomplete final action record".into());
-        }
-        if let Some(ts) = last_valid {
-            return BudgetedTailProbe::Value(ts);
-        }
-        if from == 0 {
-            return BudgetedTailProbe::Absent;
-        }
-        if clamped {
-            return BudgetedTailProbe::Inconclusive;
-        }
-    }
-    BudgetedTailProbe::Inconclusive
 }
 
-/// Read the latest recorded action timestamp (`at + ms` of the LAST valid action
-/// line, matching `crates/screen-pane/src/history.rs::last_used_fast_in`) from
-/// the END of `actions.jsonl` without any 16 MiB prefix cap. Fails closed
-/// (`Unreadable`) whenever the final non-empty record is invalid JSON or torn
-/// rather than falling back to an earlier row (Item 10 / Findings 5, 15, 20).
+/// Check the latest activity in a verified action log and keep its file stamp
+/// for the confirmation guard.
 pub(crate) fn probe_last_used_at(dir_fd: &OwnedFd) -> LastUsedProbe {
-    use std::io::Seek as _;
-    let (mut f, meta) = match open_regular_at(dir_fd, "actions.jsonl") {
+    let (file, meta) = match open_regular_at(dir_fd, "actions.jsonl") {
         Ok(v) => v,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return LastUsedProbe::Absent { meta: None },
         Err(e) => return LastUsedProbe::Unreadable(format!("couldn't read actions.jsonl: {e}")),
     };
     let snap: ActionsMetaSnap = (meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
-    let len = meta.len();
-    if len == 0 {
-        return LastUsedProbe::Absent { meta: Some(snap) };
-    }
-    // Fast O(1) tail scan expanding backwards from EOF (64 KiB -> 512 KiB -> 4 MiB -> 16 MiB),
-    // falling back to a full streaming scan from offset 0 if a giant tail still has no complete line.
-    for window in [64 * 1024u64, 512 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024] {
-        let from = len.saturating_sub(window);
-        if let Err(e) = f.seek(io::SeekFrom::Start(from)) {
-            return LastUsedProbe::Unreadable(format!("seek actions.jsonl: {e}"));
-        }
-        let mut scanner = ActionLineScanner::default();
-        let mut last_valid: Option<u64> = None;
-        let mut last_was_invalid = false;
-        let mut skipped_partial = from == 0;
-        let mut buf = [0u8; 64 * 1024];
-        let mut rem = len - from;
-        while rem > 0 {
-            let want = (buf.len() as u64).min(rem) as usize;
-            let n = match f.read(&mut buf[..want]) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return LastUsedProbe::Unreadable(format!("read actions.jsonl: {e}")),
-            };
-            rem -= n as u64;
-            let slice = if !skipped_partial {
-                match memchr::memchr(b'\n', &buf[..n]) {
-                    Some(nl) => {
-                        skipped_partial = true;
-                        &buf[nl + 1..n]
-                    }
-                    None => continue,
-                }
-            } else {
-                &buf[..n]
-            };
-            scanner.feed_lines(slice, |res| match res {
-                LineAction::Empty => {}
-                LineAction::Valid(ts) => {
-                    last_valid = Some(ts);
-                    last_was_invalid = false;
-                }
-                LineAction::OversizedPlaceholder => {
-                    last_was_invalid = false;
-                }
-                LineAction::Invalid => {
-                    last_was_invalid = true;
-                }
-            });
-        }
-        match scanner.peek_eof_action() {
-            LineAction::Empty => {}
-            LineAction::Valid(ts) => {
-                last_valid = Some(ts);
-                last_was_invalid = false;
-            }
-            LineAction::OversizedPlaceholder => {
-                last_was_invalid = false;
-            }
-            LineAction::Invalid => {
-                last_was_invalid = true;
-            }
-        }
-        if last_was_invalid {
-            return LastUsedProbe::Unreadable("actions.jsonl has an invalid or incomplete final action record".into());
-        }
-        if let Some(ts) = last_valid {
-            return LastUsedProbe::Value { last_used: ts, meta: snap };
-        }
-        if from == 0 {
-            return LastUsedProbe::Absent { meta: Some(snap) };
-        }
-    }
-    // File > 16 MiB and final 16 MiB contained no valid/invalid record: full streaming scan from 0 (no cap).
-    if let Err(e) = f.seek(io::SeekFrom::Start(0)) {
-        return LastUsedProbe::Unreadable(format!("seek actions.jsonl: {e}"));
-    }
-    let mut scanner = ActionLineScanner::default();
-    let mut last_valid: Option<u64> = None;
-    let mut last_was_invalid = false;
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = match f.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return LastUsedProbe::Unreadable(format!("read actions.jsonl: {e}")),
-        };
-        scanner.feed_lines(&buf[..n], |res| match res {
-            LineAction::Empty => {}
-            LineAction::Valid(ts) => {
-                last_valid = Some(ts);
-                last_was_invalid = false;
-            }
-            LineAction::OversizedPlaceholder => {
-                last_was_invalid = false;
-            }
-            LineAction::Invalid => {
-                last_was_invalid = true;
-            }
-        });
-    }
-    match scanner.peek_eof_action() {
-        LineAction::Empty => {}
-        LineAction::Valid(ts) => {
-            last_valid = Some(ts);
-            last_was_invalid = false;
-        }
-        LineAction::OversizedPlaceholder => {
-            last_was_invalid = false;
-        }
-        LineAction::Invalid => {
-            last_was_invalid = true;
-        }
-    }
-    if last_was_invalid {
-        LastUsedProbe::Unreadable("actions.jsonl has an invalid or incomplete final action record".into())
-    } else if let Some(ts) = last_valid {
-        LastUsedProbe::Value { last_used: ts, meta: snap }
-    } else {
-        LastUsedProbe::Absent { meta: Some(snap) }
+    match olo_screen_codec::history_files::last_action_end_checked(&file, meta.len()) {
+        Ok(Some(last_used)) => LastUsedProbe::Value { last_used, meta: snap },
+        Ok(None) => LastUsedProbe::Absent { meta: Some(snap) },
+        Err(error) => LastUsedProbe::Unreadable(format!("couldn't read actions.jsonl: {error}")),
     }
 }
 
 /// Tri-state session liveness verification for a pinned PID (Item 1 / Findings 5, 9, 11, 12).
+#[derive(Debug, PartialEq, Eq)]
 enum PidVerify {
     Alive,
     DeadOrUnrelated,
@@ -3005,43 +2205,46 @@ fn fstat_dev_ino(fd: &OwnedFd) -> io::Result<(u64, u64)> {
     Ok((st.st_dev as u64, st.st_ino as u64))
 }
 
+/// Whether process `pid` is screen `name`'s session in the runtime folder
+/// `rt_path` (open as `rt_dir_fd`), for a guarded stop, delete or clear.
 fn verify_session_process(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32) -> PidVerify {
     if pid <= 0 {
         return PidVerify::Unverifiable(format!("descriptor for {name} has invalid session pid {pid}"));
     }
-    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(s) => s,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) || e.raw_os_error() == Some(libc::ESRCH) => return PidVerify::DeadOrUnrelated,
-        Err(e) => return PidVerify::Unverifiable(format!("couldn't inspect session pid {pid} stat: {e}")),
+    verify_session_process_from(name, rt_dir_fd, rt_path, pid, |file| read_of_process(pid, file))
+}
+
+/// [`verify_session_process`], by what `read` gives of the process's `/proc`
+/// files ([`read_of_process`]). The reading is an install's own
+/// ([`session_environ_from`]). A session replaces itself in place after an
+/// upgrade, and for a moment has no command line, or an environment that is
+/// empty or cut short. Read as stopped then, a guarded delete took the
+/// history and state of a screen that ran.
+fn verify_session_process_from(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32, read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> PidVerify {
+    let unknown = |why: String| PidVerify::Unverifiable(format!("couldn't inspect session pid {pid}: {why}"));
+    let environ = match session_environ_from(name, pid, read) {
+        Ok(Some(environ)) => environ,
+        Ok(None) => return PidVerify::DeadOrUnrelated,
+        Err(why) => return unknown(why),
     };
-    let Some(state) = stat.rsplit_once(')').and_then(|(_, rest)| rest.trim_start().as_bytes().first().copied()) else {
-        return PidVerify::Unverifiable(format!("malformed /proc/{pid}/stat"));
+    // (Where its settings are, among the entries read whole. With none
+    // there, an environment that is cut or may be can have it in what is
+    // missing, so which runtime folder the session belongs to isn't known.)
+    let primary_settings = if olo_rex_link::screen_session_executable(&environ.cmdline) == Some(b"tabula-session") {
+        b"TABULA_APP_SERVER_SETTINGS=".as_slice()
+    } else {
+        b"OLO_APP_SERVER_SETTINGS=".as_slice()
     };
-    if matches!(state, b'Z' | b'X' | b'x') {
-        return PidVerify::DeadOrUnrelated;
+    let has_primary = environ.whole.split(|b| *b == 0).any(|v| v.starts_with(primary_settings));
+    if environ.cut && !has_primary {
+        return unknown(environ_cut(pid));
     }
-    let cmdline = match std::fs::read(format!("/proc/{pid}/cmdline")) {
-        Ok(c) => c,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) || e.raw_os_error() == Some(libc::ESRCH) => return PidVerify::DeadOrUnrelated,
-        Err(e) => return PidVerify::Unverifiable(format!("couldn't inspect session pid {pid} cmdline: {e}")),
-    };
-    if !is_session_cmdline(&cmdline) {
-        return PidVerify::DeadOrUnrelated;
-    }
-    let environ = match std::fs::read(format!("/proc/{pid}/environ")) {
-        Ok(e) => e,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) || e.raw_os_error() == Some(libc::ESRCH) => return PidVerify::DeadOrUnrelated,
-        Err(e) => return PidVerify::Unverifiable(format!("couldn't inspect session pid {pid} environ: {e}")),
-    };
-    if olo_rex_link::screen_session_name(&cmdline, &environ) != Some(name.as_bytes()) {
-        return PidVerify::DeadOrUnrelated;
-    }
+    let settings = olo_rex_link::screen_session_settings(&environ.cmdline, &environ.whole);
     // Item 1 (Findings 5, 9, 11, 12): compare runtime/settings directory identity
     // via `(dev, ino)` rather than raw path strings so symlinked spellings like
     // `/var/run/user/UID` vs `/run/user/UID` match. Treat any unexplained identity
     // mismatch on a live `olo-session` for `name` as an observation error (fail
     // closed, NEVER classify as stopped!).
-    let settings = olo_rex_link::screen_session_settings(&cmdline, &environ);
     if let Some(settings) = settings.filter(|path| !path.is_empty()) {
         use std::os::unix::ffi::OsStrExt as _;
         let settings_path = Path::new(std::ffi::OsStr::from_bytes(settings));
@@ -3404,9 +2607,11 @@ fn query_compositor_window_pids_deadline(olo_socket: &Path, deadline: Instant) -
 ///   sends `{"move": <MoveTo>}\n` to `olo-menus-PID.sock`, and waits up to
 ///   `deadline` for acknowledged windows to leave the screen.
 fn send_home_best_effort_until(rt_parent: &Path, s: &RuntimeScreen, deadline: Instant) {
-    if Instant::now() >= deadline {
+    let began = Instant::now();
+    if began >= deadline {
         return;
     }
+    let proxy_deadline = began + deadline.saturating_duration_since(began) / 2;
     let display_leaf = Path::new(&s.wayland_display).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if !display_leaf.is_empty()
         && let Ok(rd) = std::fs::read_dir(rt_parent)
@@ -3436,14 +2641,16 @@ fn send_home_best_effort_until(rt_parent: &Path, s: &RuntimeScreen, deadline: In
             .map(|e| e.path())
             .collect();
         socks.sort();
-        for sock in socks {
-            if Instant::now() >= deadline {
-                return;
-            }
+        let count = socks.len();
+        for (index, sock) in socks.into_iter().enumerate() {
+            let now = Instant::now();
+            let Some(remaining) = proxy_deadline.checked_duration_since(now) else { break };
+            let candidates = u32::try_from(count - index).unwrap_or(u32::MAX);
+            let until = now + remaining / candidates;
             let exchange = |line: &[u8]| -> io::Result<String> {
-                let stream = connect_unix_nonblocking_deadline(&sock, deadline, None)?;
-                write_all_unix_deadline(&stream, line, deadline)?;
-                read_line_unix_deadline(&stream, 4096, deadline)
+                let stream = connect_unix_nonblocking_deadline(&sock, until, None)?;
+                write_all_unix_deadline(&stream, line, until)?;
+                read_line_unix_deadline(&stream, 4096, until)
             };
             if legacy.is_some() || exchange(b"version\n").ok().and_then(|line| line.strip_suffix('\n')?.strip_prefix("ok ")?.parse::<u32>().ok()).is_some_and(|version| version >= 4) {
                 let _ = exchange(cmd.as_bytes());
@@ -3508,14 +2715,81 @@ fn send_home_best_effort(rt_parent: &Path, s: &RuntimeScreen) {
 }
 
 /// Parse `(state, ppid, start_ticks)` from `/proc/<pid>/stat`.
+fn parse_proc_stat(stat: &[u8]) -> Option<(u8, i32, u64)> {
+    // Linux comm can contain arbitrary bytes and closing parentheses.
+    let end = stat.iter().rposition(|&byte| byte == b')')?;
+    let mut fields = stat[end + 1..].split(|byte| byte.is_ascii_whitespace()).filter(|field| !field.is_empty());
+    let [state] = fields.next()? else { return None };
+    if !state.is_ascii_alphabetic() {
+        return None;
+    }
+    let ppid = std::str::from_utf8(fields.next()?).ok()?.parse::<i32>().ok()?;
+    let start_ticks = std::str::from_utf8(fields.nth(17)?).ok()?.parse::<u64>().ok()?;
+    Some((*state, ppid, start_ticks))
+}
+
+fn read_proc_stat(pid: i32) -> io::Result<(u8, i32, u64)> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    parse_proc_stat(&stat).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed process stat"))
+}
+
 fn proc_state_ppid_start(pid: i32) -> Option<(u8, i32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, rest) = stat.rsplit_once(')')?;
-    let mut fields = rest.split_whitespace();
-    let state = fields.next()?.as_bytes().first().copied()?;
-    let ppid = fields.next()?.parse::<i32>().ok()?;
-    let start_ticks = fields.nth(17)?.parse::<u64>().ok()?;
-    Some((state, ppid, start_ticks))
+    read_proc_stat(pid).ok()
+}
+
+fn read_proc_parent(pid: i32) -> io::Result<i32> {
+    let status = std::fs::read(format!("/proc/{pid}/status"))?;
+    status
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"PPid:"))
+        .and_then(|value| std::str::from_utf8(value).ok()?.trim().parse().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing process parent"))
+}
+
+struct ProcSnapshot {
+    parent: i32,
+    state_and_start: Option<(u8, u64)>,
+}
+
+/// Keep a known parent edge even if stat was unavailable at snapshot time.
+fn snapshot_process(pid: i32, read_stat: &impl Fn(i32) -> io::Result<(u8, i32, u64)>) -> Result<Option<ProcSnapshot>, String> {
+    if let Ok((state, parent, start)) = read_stat(pid) {
+        return Ok(Some(ProcSnapshot { parent, state_and_start: Some((state, start)) }));
+    }
+    let pin = match pidfd_open_result(pid) {
+        Ok(fd) => fd,
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
+        Err(error) => return Err(format!("couldn't pin process {pid} after stat failed: {error}")),
+    };
+    if pidfd_exited(&pin) {
+        return Ok(None);
+    }
+    let parent = read_proc_parent(pid);
+    if pidfd_exited(&pin) {
+        return Ok(None);
+    }
+    let parent = parent.map_err(|error| format!("couldn't verify live process {pid} parent: {error}"))?;
+    Ok(Some(ProcSnapshot { parent, state_and_start: None }))
+}
+
+fn live_proc_field(pid: i32, pin: &OwnedFd, field: &str) -> Result<Option<Vec<u8>>, String> {
+    let result = std::fs::read(format!("/proc/{pid}/{field}"));
+    if pidfd_exited(pin) {
+        return Ok(None);
+    }
+    result.map(Some).map_err(|error| format!("couldn't inspect session process {pid} {field}: {error}"))
+}
+
+fn child_settings_directory(pid: i32, settings: &[u8]) -> io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let settings = Path::new(std::ffi::OsStr::from_bytes(settings));
+    let path = if settings.is_relative() { PathBuf::from(format!("/proc/{pid}/cwd")).join(settings) } else { settings.to_owned() };
+    let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "settings file has no parent directory"))?;
+    let metadata = std::fs::metadata(parent)?;
+    if !metadata.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "settings parent is not a directory"));
+    }
+    Ok((metadata.dev(), metadata.ino()))
 }
 
 /// Snapshot and pin via `pidfd_open` every live verified descendant process of
@@ -3523,79 +2797,107 @@ fn proc_state_ppid_start(pid: i32) -> Option<(u8, i32, u64)> {
 /// `SIGKILL` to a wedged/suspended session supervisor (Item 4: prevents forced
 /// Stop from leaving a live compositor behind and trashing an active profile).
 fn collect_verified_session_descendants(session_pid: i32, session_start_ticks: u64, name: &str, rt_dir_fd: &OwnedFd, session_pidfd: &OwnedFd) -> Result<Vec<(i32, OwnedFd)>, String> {
+    collect_verified_session_descendants_with_stat(session_pid, session_start_ticks, name, rt_dir_fd, session_pidfd, read_proc_stat)
+}
+
+fn collect_verified_session_descendants_with_stat(
+    session_pid: i32,
+    session_start_ticks: u64,
+    name: &str,
+    rt_dir_fd: &OwnedFd,
+    session_pidfd: &OwnedFd,
+    read_stat: impl Fn(i32) -> io::Result<(u8, i32, u64)>,
+) -> Result<Vec<(i32, OwnedFd)>, String> {
     let rd = std::fs::read_dir("/proc").map_err(|e| format!("couldn't scan /proc to verify session children: {e}"))?;
-    let mut proc_map: std::collections::HashMap<i32, (u8, i32, u64)> = std::collections::HashMap::new();
-    for entry in rd.flatten() {
+    let mut proc_map = std::collections::HashMap::new();
+    for entry in rd {
+        let entry = entry.map_err(|error| format!("couldn't read /proc entry: {error}"))?;
         let Ok(s) = entry.file_name().into_string() else { continue };
         let Ok(pid) = s.parse::<i32>() else { continue };
         if pid <= 1 {
             continue;
         }
-        if let Some(info) = proc_state_ppid_start(pid) {
+        if let Some(info) = snapshot_process(pid, &read_stat)? {
             proc_map.insert(pid, info);
         }
     }
     if pidfd_exited(session_pidfd) {
         return Ok(Vec::new());
     }
-    if proc_map.get(&session_pid).is_none_or(|&(_, _, st)| st != session_start_ticks) {
+    if proc_map.get(&session_pid).and_then(|entry| entry.state_and_start).is_none_or(|(_, st)| st != session_start_ticks) {
         return Err(format!("session pid {session_pid} identity changed while inspecting children"));
     }
 
-    let is_descendant = |pid: i32, map: &std::collections::HashMap<i32, (u8, i32, u64)>| -> bool {
-        let mut cur = pid;
-        for _ in 0..64 {
-            let Some(&(_, ppid, start)) = map.get(&cur) else { return false };
-            if ppid == session_pid {
-                return start >= session_start_ticks;
-            }
-            if ppid <= 1 || ppid == cur {
-                return false;
-            }
-            cur = ppid;
+    let rt_id = fstat_dev_ino(rt_dir_fd).map_err(|error| format!("couldn't stat runtime directory: {error}"))?;
+    let Some(root_command) = live_proc_field(session_pid, session_pidfd, "cmdline")? else { return Ok(Vec::new()) };
+    if root_command.is_empty() {
+        return Err(format!("couldn't identify session pid {session_pid} command"));
+    }
+    let root_scope: Option<std::sync::Arc<[u8]>> = olo_rex_link::is_screen_session_command(&root_command).then(|| root_command.into());
+    let mut children = std::collections::HashMap::<i32, Vec<_>>::new();
+    for (pid, ProcSnapshot { parent, state_and_start }) in proc_map {
+        if pid != session_pid && pid != parent {
+            children.entry(parent).or_default().push((pid, state_and_start));
         }
-        false
-    };
+    }
 
-    let rt_id = fstat_dev_ino(rt_dir_fd).ok();
+    // Visit a branch only after its parent has passed the identity checks.
+    // Ordinary children inherit the nearest session's environment spelling.
+    let mut pending = vec![(session_pid, session_start_ticks, root_scope)];
     let mut pinned = Vec::new();
-    for (&cpid, &(state, _, start_ticks)) in &proc_map {
-        if cpid == session_pid || matches!(state, b'Z' | b'X' | b'x') || !is_descendant(cpid, &proc_map) {
-            continue;
-        }
-        let cfd = match pidfd_open_result(cpid) {
-            Ok(fd) => fd,
-            Err(e) if e.raw_os_error() == Some(libc::ESRCH) => continue,
-            Err(e) => return Err(format!("couldn't pin session child pid {cpid}: {e}")),
-        };
-        // Re-verify child identity AFTER pinning via pidfd (no PID reuse).
-        let Some((state2, _, start2)) = proc_state_ppid_start(cpid) else {
-            continue;
-        };
-        if matches!(state2, b'Z' | b'X' | b'x') || start2 != start_ticks || pidfd_exited(&cfd) {
-            continue;
-        }
-        if let Ok(env_bytes) = std::fs::read(format!("/proc/{cpid}/environ")) {
-            if let Some(scr) = env_bytes.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"OLO_SCREEN="))
-                && scr != name.as_bytes()
-            {
-                continue;
-            }
-            if let Some(rt_dev_ino) = rt_id
-                && let Some(sv) = env_bytes.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"OLO_APP_SERVER_SETTINGS="))
-                && !sv.is_empty()
-            {
-                use std::os::unix::ffi::OsStrExt as _;
-                let sp = Path::new(std::ffi::OsStr::from_bytes(sv));
-                if sp.parent().and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| (m.dev(), m.ino()) != rt_dev_ino) {
-                    continue;
-                }
-            }
-        }
+    while let Some((parent, parent_start, inherited)) = pending.pop() {
         if pidfd_exited(session_pidfd) {
             break;
         }
-        pinned.push((cpid, cfd));
+        let Some(branches) = children.remove(&parent) else { continue };
+        for (cpid, snapshot) in branches {
+            if snapshot.is_some_and(|(state, start)| start < parent_start || matches!(state, b'Z' | b'X' | b'x')) {
+                continue;
+            }
+            let cfd = match pidfd_open_result(cpid) {
+                Ok(fd) => fd,
+                Err(e) if e.raw_os_error() == Some(libc::ESRCH) => continue,
+                Err(e) => return Err(format!("couldn't pin session child pid {cpid}: {e}")),
+            };
+            // Re-verify child identity and the branch after pinning.
+            let (state2, parent2, start2) = match read_stat(cpid) {
+                Ok(stat) => stat,
+                Err(_) if pidfd_exited(&cfd) => continue,
+                Err(error) => return Err(format!("couldn't inspect session child pid {cpid} stat: {error}")),
+            };
+            if matches!(state2, b'Z' | b'X' | b'x') || start2 < parent_start || snapshot.is_some_and(|(_, start)| start != start2) || parent2 != parent || pidfd_exited(&cfd) {
+                continue;
+            }
+            let Some(cmdline) = live_proc_field(cpid, &cfd, "cmdline")? else { continue };
+            if cmdline.is_empty() {
+                return Err(format!("couldn't identify session child pid {cpid} command"));
+            }
+            let Some(env_bytes) = live_proc_field(cpid, &cfd, "environ")? else { continue };
+            let nested = olo_rex_link::is_screen_session_command(&cmdline);
+            let scope = if nested { Some(std::sync::Arc::<[u8]>::from(cmdline)) } else { inherited.clone() };
+            let (screen, settings) = if let Some(command) = &scope {
+                (olo_rex_link::screen_session_name(command, &env_bytes), olo_rex_link::screen_session_settings(command, &env_bytes))
+            } else {
+                let field = |key: &[u8]| env_bytes.split(|b| *b == 0).find_map(|v| v.strip_prefix(key));
+                (field(b"OLO_SCREEN="), field(b"OLO_APP_SERVER_SETTINGS="))
+            };
+            if screen.is_some_and(|scr| scr != name.as_bytes()) || (nested && screen.is_none()) {
+                continue;
+            }
+            if let Some(settings) = settings.filter(|path| !path.is_empty()) {
+                match child_settings_directory(cpid, settings) {
+                    Ok(identity) if identity == rt_id => {}
+                    Ok(_) => continue,
+                    Err(_) if pidfd_exited(&cfd) => continue,
+                    Err(error) => return Err(format!("couldn't verify session child pid {cpid} settings directory: {error}")),
+                }
+            }
+            if pidfd_exited(&cfd) {
+                continue;
+            }
+            pending.push((cpid, start2, scope));
+            pinned.push((cpid, cfd));
+        }
     }
     Ok(pinned)
 }
@@ -3647,7 +2949,7 @@ fn unlink_screen_settings_if_not_descriptor(rt: &LockedRuntime, name: &str) {
 /// separately from the completed process stop (Item 6).
 fn record_stop_action_locked(pinned_state_dir: Option<&OwnedFd>, state_root_fd: Option<&OwnedFd>, state_root: &Path, name: &str, at_ms: u64, elapsed_ms: u64) -> Result<(), String> {
     use std::ffi::CString;
-    use std::os::fd::FromRawFd as _;
+    use std::os::fd::AsFd as _;
 
     let owned_dir_fd: Option<OwnedFd>;
     let dir_fd: &OwnedFd = if let Some(dfd) = pinned_state_dir {
@@ -3674,36 +2976,9 @@ fn record_stop_action_locked(pinned_state_dir: Option<&OwnedFd>, state_root_fd: 
         owned_dir_fd.as_ref().unwrap()
     };
 
-    let cact = c"actions.jsonl";
-    // Item 6: open `O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC` so a FIFO never blocks
-    // under `NAME.lifecycle.lock`, and we can check the trailing byte for `\n` (Item 7).
-    // SAFETY: `dir_fd` is our verified non-symlink screen directory fd.
-    let raw = unsafe { libc::openat(dir_fd.raw(), cact.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_APPEND | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC, 0o644 as libc::c_uint) };
-    if raw < 0 {
-        return Err(format!("couldn't open actions.jsonl: {}", io::Error::last_os_error()));
-    }
-    // SAFETY: freshly opened owned fd.
-    let mut f = unsafe { std::fs::File::from_raw_fd(raw) };
-    let meta = f.metadata().map_err(|e| format!("couldn't stat actions.jsonl: {e}"))?;
-    if !meta.file_type().is_file() {
-        return Err("actions.jsonl is not a regular file".into());
-    }
-    let mut needs_leading_nl = false;
-    let len = meta.len();
-    if len > 0 {
-        let mut last = [0u8; 1];
-        f.read_exact_at(&mut last, len - 1).map_err(|e| format!("couldn't inspect actions.jsonl tail: {e}"))?;
-        needs_leading_nl = last[0] != b'\n';
-    }
+    let _actions = olo_screen_codec::history_files::lock_actions(dir_fd.as_fd(), false).map_err(|e| format!("couldn't lock action log: {e}"))?;
     let line = json!({ "at": at_ms, "ms": elapsed_ms, "kind": "stop", "args": [] });
-    let mut payload = Vec::with_capacity(96);
-    if needs_leading_nl {
-        payload.push(b'\n');
-    }
-    serde_json::to_writer(&mut payload, &line).map_err(|e| format!("couldn't encode stop action: {e}"))?;
-    payload.push(b'\n');
-    f.write_all(&payload).map_err(|e| format!("couldn't append stop action: {e}"))?;
-    Ok(())
+    olo_screen_codec::history_files::append_action_locked(dir_fd.as_fd(), &line.to_string()).map_err(|e| format!("couldn't append stop action: {e}"))
 }
 
 fn stop_term_wait() -> Duration {
@@ -4418,10 +3693,7 @@ fn start(args: &[String]) -> ! {
 /// boot: with its number, what it is and no other), from
 /// `/proc/PID/stat`.
 fn parent_and_start(pid: i32) -> Option<(i32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // (After its name, which may hold anything: the last `)`.)
-    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-    Some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
+    proc_state_ppid_start(pid).map(|(_, parent, start)| (parent, start))
 }
 
 /// What a process was started with for `REX_BLOCK`: the Rex tab's pane
@@ -4520,11 +3792,26 @@ fn option(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
 }
 
+/// Why an install leaves Olo as it is for its screens.
+#[derive(Debug)]
+enum Held {
+    /// These run on it.
+    Screens(Vec<String>),
+    /// They couldn't be checked, and why: some may run.
+    Unchecked(String),
+}
+
+/// Olo put under `prefix` by `put`, unless it is here already or screens
+/// run on it (`running`: their names). The screens are looked for twice:
+/// before anything is fetched, and again by `put`, which is given that
+/// second look to ask as the last thing before it changes anything under
+/// `prefix`. Fetching and unpacking take minutes, and a screen started
+/// meanwhile had its programs replaced under it.
 fn install_olo(
     prefix: &Path,
     wanted: Option<&olo_release::Release>,
-    running: impl FnOnce() -> Vec<String>,
-    put: impl FnOnce() -> Result<(Vec<String>, String), String>,
+    running: impl Fn() -> Result<Vec<String>, String>,
+    put: impl FnOnce(&mut dyn FnMut() -> Result<(), Held>) -> Result<(Vec<String>, String), olo_release::NotInstalled<Held>>,
 ) -> Result<serde_json::Value, String> {
     // A handoff can stop the installer after it writes version but before
     // it writes release.json. Let the next install finish the repair. The
@@ -4543,16 +3830,31 @@ fn install_olo(
     }) {
         return Ok(json!({ "installed": here, "changed": 0, "was": true }));
     }
-    if here.is_some() {
-        let running = running();
-        if !running.is_empty() {
-            return Ok(
-                json!({ "installed": here, "changed": 0, "held": running, "how": "screens run on the Olo that is here, and each would reload a moment after it changed: `olo screen install` again once they are stopped, or `olo screen install --under-screens`" }),
-            );
-        }
+    // (Asked whatever is installed: a session outlasts a version file that
+    // went, and `olo-screen` itself. Screens that couldn't be checked may
+    // run, so Olo is left as it is for them too.)
+    let mut look = || match running() {
+        Ok(screens) if screens.is_empty() => Ok(()),
+        Ok(screens) => Err(Held::Screens(screens)),
+        Err(why) => Err(Held::Unchecked(why)),
+    };
+    // (What is installed is read as the answer is made: another install
+    // may have put another Olo here while this one fetched, and the screens
+    // that hold this one run on that.)
+    let left = |held: Held| match held {
+        Held::Screens(running) => Ok(
+            json!({ "installed": read_installed_version(prefix), "changed": 0, "held": running, "how": "screens run on the Olo that is here, and each would reload a moment after it changed: `olo screen install` again once they are stopped, or `olo screen install --under-screens`" }),
+        ),
+        Held::Unchecked(why) => Err(format!("Olo was left as it is. The screens that run here could not be checked: {why}")),
+    };
+    if let Err(held) = look() {
+        return left(held);
     }
-    let (changed, version) = put()?;
-    Ok(json!({ "installed": version, "changed": changed.len() }))
+    match put(&mut look) {
+        Ok((changed, version)) => Ok(json!({ "installed": version, "changed": changed.len() })),
+        Err(olo_release::NotInstalled::Refused(held)) => left(held),
+        Err(olo_release::NotInstalled::Failed(why)) => Err(why),
+    }
 }
 
 /// The repository whose releases `install` fetches, or None for the
@@ -4607,8 +3909,8 @@ fn install(args: &[String]) -> ! {
     let result = install_olo(
         &prefix,
         wanted.as_ref(),
-        || if args.iter().any(|a| a == "--under-screens") { Vec::new() } else { running_screens(&prefix) },
-        || olo_release::install_repo(&prefix, repo.as_deref(), &ask, &AtomicBool::new(false), &mut |doing, done, all| told.tell(doing, done, all)),
+        || if args.iter().any(|a| a == "--under-screens") { Ok(Vec::new()) } else { running_screens() },
+        |before_placing| olo_release::install_repo_checking(&prefix, repo.as_deref(), &ask, &AtomicBool::new(false), &mut |doing, done, all| told.tell(doing, done, all), before_placing),
     );
     let reply = result.unwrap_or_else(|e| {
         say(json!({ "error": e }));
@@ -4639,7 +3941,7 @@ fn install(args: &[String]) -> ! {
             Ok::<_, String>(to)
         })();
         match put {
-            Ok(to) => say(json!({ "emoji_font": to })),
+            Ok(to) => say(json!({ "emoji_font": to.to_string_lossy() })),
             Err(e) => say(json!({ "error": format!("a font with emoji wasn't put here ({e}); emoji are boxes until one is: `olo screen install` again tries again") })),
         }
     }
@@ -4673,61 +3975,229 @@ fn default(args: &[String]) -> ! {
     std::process::exit(0);
 }
 
-/// Running screens inside Armada agent runs under `armada_state/run/r/*/olo-screens`,
-/// verified live via `screen_pid_running` so `screen install` never overwrites
-/// `olo-app-server` out from under a running agent screen.
-fn running_agent_screens_in(armada_state: &Path) -> Vec<String> {
+/// A folder held open, and the path it was opened by, for what is said of
+/// it. It is opened without following a link, and what is in it is listed
+/// and opened through the descriptor: every read is of the folder that was
+/// opened, whatever its path names a moment later.
+struct Folder {
+    fd: OwnedFd,
+    path: PathBuf,
+}
+
+impl Folder {
+    const AS_FOLDER: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+
+    /// The folder at `path`, or None where there is none. A link there, or
+    /// anything else that is no folder, is an error: only a folder that
+    /// isn't there is known to hold no screens. (The folders `path` leads
+    /// through may be links, as an account's runtime folder can be.)
+    fn open(path: &Path) -> Result<Option<Folder>, String> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| format!("{} is no path", path.display()))?;
+        // SAFETY: a NUL-terminated path, opened to read.
+        let raw = unsafe { libc::open(name.as_ptr(), Self::AS_FOLDER) };
+        Self::opened(raw, io::Error::last_os_error(), path.to_path_buf())
+    }
+
+    /// The folder `name` in this one, as [`Folder::open`] opens one.
+    fn child(&self, name: &std::ffi::OsStr) -> Result<Option<Folder>, String> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = self.path.join(name);
+        let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| format!("{} is no path", path.display()))?;
+        // SAFETY: this folder's descriptor and a NUL-terminated name, opened to read.
+        let raw = unsafe { libc::openat(self.fd.raw(), name.as_ptr(), Self::AS_FOLDER) };
+        Self::opened(raw, io::Error::last_os_error(), path)
+    }
+
+    fn opened(raw: libc::c_int, failed: io::Error, path: PathBuf) -> Result<Option<Folder>, String> {
+        if raw >= 0 {
+            return Ok(Some(Folder { fd: OwnedFd::new(raw), path }));
+        }
+        match failed.raw_os_error() {
+            Some(libc::ENOENT) => Ok(None),
+            // (`ENOTDIR` is Linux's answer for a link too, opened so.)
+            Some(libc::ENOTDIR | libc::ELOOP) => Err(format!("{} is not a folder", path.display())),
+            _ => Err(format!("{}: {failed}", path.display())),
+        }
+    }
+
+    /// What is in it, listed through its descriptor.
+    fn entries(&self) -> Result<Vec<std::fs::DirEntry>, String> {
+        let said = |e: io::Error| format!("{}: {e}", self.path.display());
+        std::fs::read_dir(format!("/proc/self/fd/{}", self.fd.raw())).map_err(said)?.collect::<Result<_, _>>().map_err(said)
+    }
+
+    /// The bytes of the screen's record `name` in it, or None where it went
+    /// between the listing and the read (a screen that stopped). Opened as
+    /// `read_bounded_regular` opens a file, so a link is never followed and
+    /// a FIFO never waited on, and with the same limit of 64 KiB.
+    fn record(&self, name: &std::ffi::OsStr) -> Result<Option<Vec<u8>>, String> {
+        use std::os::fd::FromRawFd as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        const MOST: u64 = 64 * 1024;
+        let path = self.path.join(name);
+        let said = |e: io::Error| format!("{}: {e}", path.display());
+        let large = || format!("{} is larger than a screen's record", path.display());
+        let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| format!("{} is no path", path.display()))?;
+        // SAFETY: this folder's descriptor and a NUL-terminated name, opened to read.
+        let raw = unsafe { libc::openat(self.fd.raw(), name.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if raw < 0 {
+            let failed = io::Error::last_os_error();
+            return match failed.raw_os_error() {
+                Some(libc::ENOENT) => Ok(None),
+                Some(libc::ELOOP) => Err(format!("{} is a link, not a file", path.display())),
+                _ => Err(said(failed)),
+            };
+        }
+        // SAFETY: a descriptor opened just above, owned by nothing else.
+        let file = unsafe { std::fs::File::from_raw_fd(raw) };
+        let meta = file.metadata().map_err(said)?;
+        if !meta.file_type().is_file() {
+            return Err(format!("{} is not a file", path.display()));
+        }
+        if meta.len() > MOST {
+            return Err(large());
+        }
+        let mut bytes = Vec::new();
+        file.take(MOST + 1).read_to_end(&mut bytes).map_err(said)?;
+        if bytes.len() as u64 > MOST { Err(large()) } else { Ok(Some(bytes)) }
+    }
+}
+
+/// The two names a screens folder has had in a runtime folder.
+const SCREENS_FOLDERS: [&str; 2] = ["olo-screens", "tabula-screens"];
+
+/// The screens that run by the records in screens folder `folder`
+/// (`NAME.json`, as `olo-screen start` writes them), by name. A record
+/// whose process has ended is a screen that stopped. Anything that can't
+/// be read, a record that is no record or names another screen than its
+/// file does, and a process that can't be looked at are errors that name
+/// the file: such a screen may run.
+fn running_in(folder: &Folder) -> Result<Vec<String>, String> {
+    // (All the look needs of a record. Builds differ in the rest.)
+    #[derive(Deserialize)]
+    struct Record {
+        name: String,
+        pid: i32,
+    }
     let mut found = Vec::new();
-    let runs_dir = armada_state.join("run/r");
-    let Ok(runs) = std::fs::read_dir(&runs_dir) else { return found };
-    for run in runs.flatten() {
-        let Ok(ft) = run.file_type() else { continue };
-        if !ft.is_dir() {
+    for entry in folder.entries()? {
+        // (A record is `NAME.json`, and no name has a dot in it. So an
+        // owner's record (`NAME.owner.json`), a screen's commands
+        // (`NAME-settings.commands.json`) and a file being written
+        // (`NAME.new.…`) are none. Screen NAME's settings
+        // (`NAME-settings.json`) are looked at, since a screen's whole
+        // name can end that way.)
+        let file = entry.file_name();
+        let Some(stem) = file.to_str().and_then(|f| f.strip_suffix(".json")) else { continue };
+        let settings = stem.strip_suffix("-settings").is_some_and(valid_name);
+        if !settings && !valid_name(stem) {
             continue;
         }
-        let run_name = run.file_name().to_string_lossy().into_owned();
-        let screens_dir = run.path().join("olo-screens");
-        let Ok(entries) = std::fs::read_dir(&screens_dir) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|x| x != "json") {
+        let path = folder.path.join(&file);
+        let Some(bytes) = folder.record(&file)? else { continue };
+        let no_record = |why: &dyn std::fmt::Display| format!("{} is no screen's record: {why}", path.display());
+        // (An object, as a record and settings both are. `serde` would
+        // read a record from an array of its two values as well.)
+        if bytes.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n')) != Some(&b'{') {
+            return Err(no_record(&"it is no JSON object"));
+        }
+        // (Settings have neither a name nor a process. A file by that name
+        // with either is a record, and held to a record's rules: one that
+        // lost the other is not passed over as settings.)
+        if settings {
+            let said = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).map_err(|e| no_record(&e))?;
+            if !said.contains_key("name") && !said.contains_key("pid") {
                 continue;
             }
-            let Some(name) = path.file_stem().and_then(|n| n.to_str()).filter(|name| valid_name(name)) else { continue };
-            let Some(disk) = read_runtime_screen(&path) else { continue };
-            if disk.name == name && screen_pid_running(&disk.name, disk.pid) {
-                found.push(format!("{}@{run_name}", disk.name));
+        }
+        // (From the bytes themselves: a field given twice is refused.)
+        let record = serde_json::from_slice::<Record>(&bytes).map_err(|e| no_record(&e))?;
+        // (Before any look at the process: under a name that isn't its
+        // screen's, a running session reads as another screen's and gone.)
+        if record.name != stem {
+            return Err(format!("{} names another screen ({:?})", path.display(), record.name));
+        }
+        if !valid_name(&record.name) {
+            return Err(format!("{} names no screen", path.display()));
+        }
+        match screen_presence(&record.name, record.pid) {
+            ScreenPresence::Running => found.push(record.name),
+            ScreenPresence::Gone => {}
+            ScreenPresence::Unknown(why) => return Err(format!("{}: {why}", path.display())),
+        }
+    }
+    Ok(found)
+}
+
+/// The screens that run in Armada agents' runs under `agents_root`
+/// (`agents_root/r/RUN`, each run's own runtime folder, with its screens
+/// folder in it), as `NAME@RUN`, so `screen install` never replaces
+/// `olo-app-server` under an agent's screen. Read as [`running_in`] reads a
+/// folder. A run that is a link is an error: the daemon makes none.
+fn running_agent_screens_in(agents_root: &Path) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    let Some(runs) = Folder::open(&agents_root.join("r"))? else { return Ok(found) };
+    for entry in runs.entries()? {
+        let name = entry.file_name();
+        // (A plain file is no run. Anything else is opened as a folder,
+        // which a link is not. A run that went with its agent has no
+        // screens.)
+        match entry.file_type() {
+            Ok(kind) if kind.is_file() => continue,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", runs.path.join(&name).display())),
+        }
+        let Some(run) = runs.child(&name)? else { continue };
+        let run_name = name.to_string_lossy();
+        for screens in SCREENS_FOLDERS {
+            if let Some(folder) = run.child(screens.as_ref())? {
+                found.extend(running_in(&folder)?.into_iter().map(|screen| format!("{screen}@{run_name}")));
             }
         }
     }
     found.sort();
     found.dedup();
-    found
+    Ok(found)
 }
 
-/// The screens that run on the Olo under `prefix`, by name: both the account's own
-/// and any running inside Armada agents' runtime folders.
-fn running_screens(prefix: &Path) -> Vec<String> {
-    let listed = Command::new(prefix.join("bin/olo-screen")).arg("list").output().ok().and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()).unwrap_or_default();
-    let mut names: Vec<String> = listed.as_array().into_iter().flatten().filter(|s| s["state"] == "running").filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
-    let mut armada_states = vec![home().join(".local/state/olo-armada")];
-    if let Some(xdg) = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
-        let candidate = xdg.join("olo-armada");
-        if !armada_states.contains(&candidate) {
-            armada_states.push(candidate);
+/// The screens that run on this host's Olo, by name: the account's own and
+/// those in Armada agents' runs. The helper reads their records itself, as
+/// `follow` does. It doesn't ask the installed `olo-screen list`, which
+/// leaves out what it can't read, and which an install may be there to
+/// mend. An error means the screens couldn't all be checked: whoever asks
+/// must then leave Olo as it is.
+fn running_screens() -> Result<Vec<String>, String> {
+    let runtime = runtime_dir_checked().map_err(|e| format!("this account's runtime folder: {e}"))?;
+    let mut names = Vec::new();
+    for screens in SCREENS_FOLDERS {
+        if let Some(folder) = Folder::open(&runtime.join(screens))? {
+            names.extend(running_in(&folder)?);
         }
     }
-    if let Some(given) = std::env::var_os("OLO_ARMADA_STATE_DIR").map(PathBuf::from).filter(|p| p.is_absolute())
-        && !armada_states.contains(&given)
-    {
-        armada_states.push(given);
+    // (Where a daemon makes its runs, by `olo_armada_core::screens::agents_root`:
+    // in its state folder (`run`), in a private runtime folder that is no
+    // login's (`olo-armada`), or where its build before made them.)
+    let mut agents_roots = vec![home().join(".local/state/olo-armada/run")];
+    let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    let more = [
+        absolute("XDG_STATE_HOME").map(|state| state.join("olo-armada/run")),
+        absolute("OLO_ARMADA_STATE_DIR").map(|state| state.join("run")),
+        Some(runtime.join("olo-armada")),
+        absolute("OLO_ARMADA_AGENTS_ROOT"),
+    ];
+    for root in more.into_iter().flatten() {
+        if !agents_roots.contains(&root) {
+            agents_roots.push(root);
+        }
     }
-    for state in armada_states {
-        names.extend(running_agent_screens_in(&state));
+    for root in agents_roots {
+        names.extend(running_agent_screens_in(&root)?);
     }
     names.sort();
     names.dedup();
-    names
+    Ok(names)
 }
 
 fn remove() -> ! {
@@ -4736,8 +4206,9 @@ fn remove() -> ! {
         println!("Olo isn't on this host: nothing to take off");
         std::process::exit(0);
     }
-    // (Never under a screen that runs: its programs are these files.)
-    let running = running_screens(&prefix);
+    // (Never under a screen that runs: its programs are these files. Nor
+    // under screens that couldn't be checked, which may run.)
+    let running = running_screens().unwrap_or_else(|why| fail(format_args!("Olo was left here. The screens that run here could not be checked: {why}")));
     if !running.is_empty() {
         fail(format_args!("{} here ({}): `olo screen --on host stop NAME` first", if running.len() == 1 { "a screen still runs" } else { "screens still run" }, running.join(", ")));
     }
@@ -4892,10 +4363,15 @@ fn status() -> serde_json::Value {
     let installed_tag = read_installed_tag(&prefix);
     let readiness = host_readiness(&prefix, installed.as_deref());
     let chrome = std::fs::read_link(home().join(".local/share/olo/chrome/current")).ok().map(|p| p.to_string_lossy().into_owned());
+    // (Looked for whatever is installed: a session outlasts the version
+    // file, and an install asks the same.)
+    let running = running_screens();
     let mut v = json!({
         "installed": installed,
         "installed_tag": installed_tag,
-        "prefix": prefix,
+        // (To be shown. A folder's name need not be UTF-8, and JSON is: as
+        // a path, such a name stopped the helper here.)
+        "prefix": prefix.to_string_lossy(),
         "programs": readiness.programs,
         // (All of it: Olo, the Chrome it runs and the font put with it.
         // Olo's alone, 1.8 GB, stood beside "2.3 GB on the host" in the
@@ -4907,9 +4383,14 @@ fn status() -> serde_json::Value {
         "software_drawing": readiness.software_drawing,
         "emoji_font": emoji_font(),
         "committed": committed,
-        "running": if installed.is_some() { running_screens(&prefix) } else { Vec::new() },
+        "running": running.as_deref().unwrap_or_default(),
         "default": default_now(),
     });
+    // (Screens that couldn't be checked: `running` is then not known, and
+    // an install or a remove would be refused for the same reason.)
+    if let Err(why) = running {
+        v["running_error"] = json!(why);
+    }
     if installed.is_none() {
         v["how"] = json!("olo screen install");
     } else if let Some(reason) = readiness.not_set_up_reason {
@@ -5160,6 +4641,454 @@ impl Linked {
 mod tests {
     use super::*;
 
+    struct HistoryFixtureChild {
+        child: std::process::Child,
+        cleaned: bool,
+    }
+
+    impl HistoryFixtureChild {
+        fn spawn(command: &mut Command) -> Self {
+            let child = command.process_group(0).spawn().unwrap();
+            Self { child, cleaned: false }
+        }
+
+        fn finish(&mut self) -> io::Result<std::process::ExitStatus> {
+            if !self.cleaned {
+                // The fixture has its own process group. Keep the leader
+                // unreaped until the group has been signalled.
+                let _ = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+                self.cleaned = true;
+            }
+            self.child.wait()
+        }
+    }
+
+    impl Drop for HistoryFixtureChild {
+        fn drop(&mut self) {
+            let _ = self.finish();
+        }
+    }
+
+    struct HistoryFixturePids(Vec<(i32, OwnedFd)>);
+
+    impl Drop for HistoryFixturePids {
+        fn drop(&mut self) {
+            for (_, fd) in &self.0 {
+                if !pidfd_exited(fd) {
+                    let _ = signal_pidfd(fd, libc::SIGKILL);
+                }
+            }
+            let refs: Vec<_> = self.0.iter().map(|(_, fd)| fd).collect();
+            let _ = wait_all_pidfds(&refs, Instant::now() + Duration::from_secs(2));
+        }
+    }
+
+    fn history_fixture_report(path: &Path, count: usize) -> Vec<i32> {
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(line) = std::fs::read_to_string(path) {
+                let pids: Vec<_> = line.split_whitespace().filter_map(|pid| pid.parse::<i32>().ok()).collect();
+                if line.ends_with('\n') && pids.len() == count {
+                    return pids;
+                }
+            }
+            assert!(Instant::now() < until, "fixture didn't report its PIDs at {path:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn history_fix2_non_utf8_comm_child() {
+        let report = PathBuf::from(std::env::var_os("OLO_REX_FIX2_REPORT").unwrap());
+        assert_eq!(report.file_name().unwrap(), "comm-pids");
+        assert!(report.parent().unwrap().file_name().unwrap().as_encoded_bytes().starts_with(b"rex-stop-fix2-"));
+        let comm = b"odd)\xffname\0";
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_NAME, comm.as_ptr(), 0, 0, 0) }, 0);
+        let pid = std::process::id();
+        // libtest can run this on a worker. Set the leader's comm as well,
+        // so /proc/PID/stat (rather than only a task stat) has these bytes.
+        std::fs::write(format!("/proc/self/task/{pid}/comm"), &comm[..comm.len() - 1]).unwrap();
+        let stat = std::fs::read("/proc/self/stat").unwrap();
+        assert!(stat.windows(comm.len() - 1).any(|bytes| bytes == &comm[..comm.len() - 1]));
+        assert!(std::str::from_utf8(&stat).is_err());
+        let mut child = Command::new("/usr/bin/sleep").arg("30").spawn().unwrap();
+        std::fs::write(report, format!("{pid} {}\n", child.id())).unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn history_fix2_forced_stop_includes_a_non_utf8_comm_branch() {
+        let folder = tempfile::Builder::new().prefix("rex-stop-fix2-").tempdir().unwrap();
+        let root = folder.path();
+        let runtime = root.join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+        let report = root.join("comm-pids");
+        let supervisor = HistoryFixtureChild::spawn(
+            Command::new("/bin/bash")
+                .args(["-c", r#""$1" --ignored --exact screens::tests::history_fix2_non_utf8_comm_child --test-threads=1 & wait"#, "fixture"])
+                .arg(std::env::current_exe().unwrap())
+                .env("OLO_REX_FIX2_REPORT", &report)
+                .env("OLO_SCREEN", "qa")
+                .env_remove("OLO_APP_SERVER_SETTINGS")
+                .env_remove("TABULA_SCREEN")
+                .env_remove("TABULA_APP_SERVER_SETTINGS"),
+        );
+        let pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(pid).unwrap();
+        let ticks = proc_start_ticks(pid).unwrap();
+        let pids = history_fixture_report(&report, 2);
+        let pins: Vec<_> = pids.iter().map(|&pid| pidfd_open_result(pid).unwrap()).collect();
+        assert!(std::str::from_utf8(&std::fs::read(format!("/proc/{}/stat", pids[0])).unwrap()).is_err());
+        assert_eq!(parent_and_start(pids[0]).unwrap().0, pid);
+        assert!(proc_start_ticks(pids[0]).is_some());
+        let stopped = force_stop_supervisor_and_descendants("qa", pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants(pid, start, "qa", &rt_fd, &supervisor_fd)
+        });
+        assert!(stopped.is_ok(), "{stopped:?}");
+        assert_eq!(pins.iter().map(pidfd_exited).collect::<Vec<_>>(), [true, true]);
+    }
+
+    #[test]
+    fn history_fix2_fixture_drop_cleans_an_unreported_descendant() {
+        let folder = tempfile::tempdir().unwrap();
+        let report = folder.path().join("pid");
+        let script = r#"(/usr/bin/sleep 30 & printf '%s %s\n' "$BASHPID" "$!" > "$1"; wait) & wait"#;
+        let supervisor = HistoryFixtureChild::spawn(Command::new("/bin/bash").args(["-c", script, "fixture"]).arg(&report));
+        let pids = history_fixture_report(&report, 2);
+        // The supervisor guard has never seen either descendant's PID.
+        let pins = HistoryFixturePids(pids.into_iter().map(|pid| (pid, pidfd_open_result(pid).unwrap())).collect());
+        drop(supervisor);
+        let refs: Vec<_> = pins.0.iter().map(|(_, fd)| fd).collect();
+        assert!(wait_all_pidfds(&refs, Instant::now() + Duration::from_secs(1)), "dropping the supervisor leaked a descendant");
+    }
+
+    #[test]
+    fn history_fix2_unreadable_stat_is_refused_for_a_live_branch() {
+        let folder = tempfile::tempdir().unwrap();
+        let report = folder.path().join("pid");
+        let supervisor = HistoryFixtureChild::spawn(Command::new("/bin/bash").args(["-c", r#"/usr/bin/sleep 30 & printf '%s\n' "$!" > "$1"; wait"#, "fixture"]).arg(&report));
+        let pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(pid).unwrap();
+        let ticks = proc_start_ticks(pid).unwrap();
+        let child = history_fixture_report(&report, 1)[0];
+        let child_fd = pidfd_open_result(child).unwrap();
+        let runtime = open_verified_owned_dir(folder.path(), false).unwrap();
+        let unreadable = |candidate| {
+            if candidate == child { Err(io::ErrorKind::PermissionDenied.into()) } else { read_proc_stat(candidate) }
+        };
+        let snapshot = snapshot_process(child, &unreadable).unwrap().unwrap();
+        assert_eq!(snapshot.parent, pid);
+        assert!(snapshot.state_and_start.is_none());
+        let stopped = force_stop_supervisor_and_descendants("qa", pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants_with_stat(pid, start, "qa", &runtime, &supervisor_fd, unreadable)
+        });
+        assert!(matches!(stopped, Err(GuardedError::Other(ref error)) if error.contains("stat")), "{stopped:?}");
+        assert!(!pidfd_exited(&supervisor_fd));
+        assert!(!pidfd_exited(&child_fd));
+
+        let departed = HistoryFixtureChild::spawn(Command::new("/usr/bin/sleep").arg("30"));
+        let departed_pid = departed.child.id() as i32;
+        let departed_fd = pidfd_open_result(departed_pid).unwrap();
+        signal_pidfd(&departed_fd, libc::SIGKILL).unwrap();
+        assert!(wait_pidfd(&departed_fd, Duration::from_secs(2)));
+        assert!(snapshot_process(departed_pid, &|_| Err(io::ErrorKind::PermissionDenied.into())).unwrap().is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn history_fix1_unreadable_env_child() {
+        let marker = PathBuf::from(std::env::var_os("OLO_REX_FIX1_MARKER").unwrap());
+        assert_eq!(marker.file_name().unwrap(), "unreadable-ready");
+        assert!(marker.parent().unwrap().file_name().unwrap().as_encoded_bytes().starts_with(b"rex-stop-fix1-"));
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
+        std::fs::write(marker, b"ready").unwrap();
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    #[test]
+    fn history_fix1_forced_stop_resolves_child_cwd_and_respects_nested_session_boundaries() {
+        let folder = tempfile::Builder::new().prefix("rex-stop-fix1-").tempdir().unwrap();
+        let scratch = folder.path();
+        let runtime = scratch.join("runtime");
+        let other = scratch.join("other-runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+        let script = r#"
+nested='
+  /usr/bin/sleep 30 & ordinary=$!
+  if [ "$2" = "unreadable" ]; then
+    "$3" --ignored --exact screens::tests::history_fix1_unreadable_env_child & child=$!
+    printf "%s %s %s\n" "$$" "$ordinary" "$child" > "$1"
+  else
+    printf "%s %s\n" "$$" "$ordinary" > "$1"
+  fi
+  wait
+'
+(cd "$1"; export TABULA_SCREEN=qa TABULA_APP_SERVER_SETTINGS=./qa-settings.json OLO_SCREEN=other OLO_APP_SERVER_SETTINGS="$2/other.json"; exec -a tabula-session /bin/bash -c "$nested" branch "$3/matching" readable "$4") &
+(cd "$2"; export TABULA_SCREEN=qa TABULA_APP_SERVER_SETTINGS=qa-settings.json OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$1/qa-settings.json"; exec -a tabula-session /bin/bash -c "$nested" branch "$3/unrelated" unreadable "$4") &
+(cd "$1"; export TABULA_SCREEN=other TABULA_APP_SERVER_SETTINGS="$2/other.json" OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS=qa-settings.json; exec -a olo-session /bin/bash -c "$nested" branch "$3/current" readable "$4") &
+wait
+"#;
+        let mut supervisor = HistoryFixtureChild::spawn(
+            Command::new("/bin/bash")
+                .args(["-c", script, "fixture"])
+                .arg(&runtime)
+                .arg(&other)
+                .arg(scratch)
+                .arg(std::env::current_exe().unwrap())
+                .env("OLO_REX_FIX1_MARKER", scratch.join("unreadable-ready")),
+        );
+        let supervisor_pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(supervisor_pid).unwrap();
+        let ticks = proc_start_ticks(supervisor_pid).unwrap();
+        let mut pins = HistoryFixturePids(Vec::new());
+        for (report, count) in [("matching", 2), ("unrelated", 3), ("current", 2)] {
+            for pid in history_fixture_report(&scratch.join(report), count) {
+                pins.0.push((pid, pidfd_open_result(pid).unwrap()));
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        while !scratch.join("unreadable-ready").is_file()
+            || pins.0.iter().enumerate().any(|(index, (pid, _))| {
+                let expected = match index {
+                    0 | 2 => b"tabula-session".as_slice(),
+                    5 => b"olo-session".as_slice(),
+                    1 | 3 | 6 => b"/usr/bin/sleep".as_slice(),
+                    _ => return false,
+                };
+                std::fs::read(format!("/proc/{pid}/cmdline")).ok().and_then(|cmd| cmd.split(|&byte| byte == 0).next().map(<[u8]>::to_vec)).as_deref() != Some(expected)
+            })
+        {
+            assert!(Instant::now() < until, "nested fixtures didn't exec");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stopped = force_stop_supervisor_and_descendants("qa", supervisor_pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants(supervisor_pid, start, "qa", &rt_fd, &supervisor_fd)
+        });
+        let exited: Vec<_> = pins.0.iter().map(|(_, fd)| pidfd_exited(fd)).collect();
+        assert!(stopped.is_ok(), "{stopped:?}");
+        assert_eq!(exited, [true, true, false, false, false, true, true]);
+        supervisor.finish().unwrap();
+    }
+
+    #[test]
+    fn history_fix1_forced_stop_refuses_an_unverifiable_live_branch() {
+        for unreadable in [true, false] {
+            let folder = tempfile::Builder::new().prefix("rex-stop-fix1-").tempdir().unwrap();
+            let scratch = folder.path();
+            let runtime = scratch.join("runtime");
+            std::fs::create_dir(&runtime).unwrap();
+            let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+            let script = if unreadable {
+                r#""$1" --ignored --exact screens::tests::history_fix1_unreadable_env_child & child=$!; printf '%s\n' "$child" > "$2/pid"; wait"#
+            } else {
+                r#"(export OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$2/missing/qa-settings.json"; exec -a olo-session /usr/bin/sleep 30) & child=$!; printf '%s\n' "$child" > "$2/pid"; wait"#
+            };
+            let supervisor = HistoryFixtureChild::spawn(
+                Command::new("/bin/bash").args(["-c", script, "fixture"]).arg(std::env::current_exe().unwrap()).arg(scratch).env("OLO_REX_FIX1_MARKER", scratch.join("unreadable-ready")),
+            );
+            let supervisor_pid = supervisor.child.id() as i32;
+            let supervisor_fd = pidfd_open_result(supervisor_pid).unwrap();
+            let ticks = proc_start_ticks(supervisor_pid).unwrap();
+            let pid = history_fixture_report(&scratch.join("pid"), 1)[0];
+            let pins = HistoryFixturePids(vec![(pid, pidfd_open_result(pid).unwrap())]);
+            let until = Instant::now() + Duration::from_secs(3);
+            if unreadable {
+                while !scratch.join("unreadable-ready").is_file() {
+                    assert!(Instant::now() < until, "non-dumpable fixture didn't start");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if std::fs::read(format!("/proc/{pid}/environ")).is_ok() {
+                    // A test runner with ptrace privileges can inspect this child.
+                    continue;
+                }
+            } else {
+                while !std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmd| cmd.starts_with(b"olo-session\0")) {
+                    assert!(Instant::now() < until, "settings fixture didn't exec");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            let stopped = force_stop_supervisor_and_descendants("qa", supervisor_pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+                collect_verified_session_descendants(supervisor_pid, start, "qa", &rt_fd, &supervisor_fd)
+            });
+            assert!(stopped.is_err(), "unverifiable child must prevent forced Stop");
+            assert!(!pidfd_exited(&supervisor_fd));
+            assert!(!pidfd_exited(&pins.0[0].1));
+        }
+    }
+
+    #[test]
+    fn history_followup_rex_stop_append_respects_the_action_lock() {
+        use std::sync::mpsc;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("qa");
+        std::fs::create_dir_all(&path).unwrap();
+        let dir_fd = open_verified_owned_dir(&path, false).unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path.join("actions.lock")).unwrap();
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let (done, received) = mpsc::channel();
+        let state = folder.path().to_owned();
+        let worker = std::thread::spawn(move || {
+            let dir = open_verified_owned_dir(&state.join("qa"), false).unwrap();
+            done.send(record_stop_action_locked(Some(&dir), None, &state, "qa", 100, 1)).unwrap();
+        });
+        let while_locked = received.recv_timeout(Duration::from_secs(1));
+        drop(lock);
+        if while_locked.is_err() {
+            received.recv_timeout(Duration::from_secs(3)).unwrap().ok();
+        }
+        worker.join().unwrap();
+        record_stop_action_locked(Some(&dir_fd), None, folder.path(), "qa", 200, 1).unwrap();
+        let contents = std::fs::read_to_string(path.join("actions.jsonl")).unwrap();
+        assert_eq!((while_locked.is_ok_and(|result| result.is_err()), contents.lines().count()), (true, 1));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(contents.trim()).unwrap()["at"], 200);
+        record_stop_action_locked(Some(&dir_fd), None, folder.path(), "qa", 100, 2).unwrap();
+        let after = std::fs::read_to_string(path.join("actions.jsonl")).unwrap();
+        assert!(after.starts_with(&contents));
+        let last: serde_json::Value = serde_json::from_str(after.lines().last().unwrap()).unwrap();
+        assert_eq!(last, serde_json::json!({"at":200,"ms":2,"kind":"stop","args":[]}));
+    }
+
+    #[test]
+    fn history_followup_rex_home_reserves_time_for_kit_after_silent_proxies() {
+        use std::os::unix::net::UnixListener;
+        use std::sync::{Arc, mpsc};
+
+        fn serve(path: &Path, until: Instant, mut reply: impl FnMut(&str) -> serde_json::Value + Send + 'static) -> std::thread::JoinHandle<()> {
+            let listener = UnixListener::bind(path).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            std::thread::spawn(move || {
+                while Instant::now() < until {
+                    let (mut peer, _) = match listener.accept() {
+                        Ok(accepted) => accepted,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(error) => panic!("fixture accept: {error}"),
+                    };
+                    peer.set_nonblocking(true).unwrap();
+                    let mut line = Vec::new();
+                    let mut chunk = [0; 1024];
+                    while Instant::now() < until && line.len() < 16 * 1024 && !line.contains(&b'\n') {
+                        match peer.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => line.extend_from_slice(&chunk[..n]),
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                            Err(_) => break,
+                        }
+                    }
+                    let Some(end) = line.iter().position(|&byte| byte == b'\n') else {
+                        break;
+                    };
+                    if writeln!(peer, "{}", reply(std::str::from_utf8(&line[..end]).unwrap())).is_err() {
+                        break;
+                    }
+                }
+            })
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let parent = std::fs::File::open(folder.path()).unwrap();
+        let runtime = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
+        let home = json!({"set": [], "unset": []});
+        let mut app = HistoryFixtureChild::spawn(Command::new("/usr/bin/sleep").arg("25").env("OLO_HOME", home.to_string()));
+        let pid = app.child.id();
+        let silent: Vec<_> = [std::process::id(), pid].into_iter().map(|id| UnixListener::bind(runtime.join(format!("olo-wlproxy-{id}.sock"))).unwrap()).collect();
+        let (stop_silent, silence) = mpsc::channel::<()>();
+        let silent_worker = std::thread::spawn(move || {
+            let _ = silence.recv_timeout(Duration::from_secs(4));
+            drop(silent);
+        });
+        let moved = Arc::new(AtomicBool::new(false));
+        let listed = Arc::new(AtomicBool::new(false));
+        let (observed_move, observed_list) = (moved.clone(), listed.clone());
+        let compositor_path = runtime.join("compositor.sock");
+        let fixture_until = Instant::now() + Duration::from_secs(5);
+        let compositor = serve(&compositor_path, fixture_until, move |line| {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap(), json!({"type": "list_windows"}));
+            observed_list.store(true, Ordering::Release);
+            json!({"type": "windows", "windows": if observed_move.load(Ordering::Acquire) { Vec::new() } else { vec![json!({"pid": pid})] }})
+        });
+        let kit_path = runtime.join(format!("olo-menus-{pid}.sock"));
+        let received = moved.clone();
+        let kit = serve(&kit_path, fixture_until, move |line| {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap(), json!({"move": home}));
+            received.store(true, Ordering::Release);
+            json!({"ok": true, "pid": pid})
+        });
+        let screen =
+            RuntimeScreen { name: "qa".into(), wayland_display: "qa".into(), olo_socket: compositor_path.clone(), pid: 0, width: 800, height: 600, scale: 1.0, sound: false, started: Some(1) };
+        let began = Instant::now();
+        let (done, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            send_home_best_effort_until(&runtime, &screen, began + Duration::from_secs(3));
+            let _ = done.send(began.elapsed());
+        });
+        let elapsed = result.recv_timeout(Duration::from_secs(6));
+        let _ = stop_silent.send(());
+        silent_worker.join().unwrap();
+        let until = Instant::now() + Duration::from_millis(200);
+        drop(connect_unix_nonblocking_deadline(&compositor_path, until, None));
+        drop(connect_unix_nonblocking_deadline(&kit_path, until, None));
+        compositor.join().unwrap();
+        kit.join().unwrap();
+        if elapsed.is_err() {
+            assert!(result.recv_timeout(Duration::from_secs(2)).is_ok(), "Home worker still blocked after fixture closed");
+        }
+        worker.join().unwrap();
+        app.finish().unwrap();
+        assert_eq!((listed.load(Ordering::Acquire), moved.load(Ordering::Acquire)), (true, true));
+        let elapsed = elapsed.expect("Home worker did not complete within the fixture deadline");
+        assert!(elapsed < Duration::from_millis(3800), "Rex send_home took {elapsed:?}");
+    }
+
+    #[test]
+    fn history_followup_forced_stop_prefers_each_session_executables_environment() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = folder.path().join("runtime");
+        let other = folder.path().join("other-runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+        let script = r#"
+(export TABULA_SCREEN=qa TABULA_APP_SERVER_SETTINGS="$1/qa-settings.json" OLO_SCREEN=other OLO_APP_SERVER_SETTINGS="$2/other-settings.json"; exec -a tabula-session /usr/bin/sleep 30) &
+legacy=$!
+(export TABULA_SCREEN=other TABULA_APP_SERVER_SETTINGS="$2/other-settings.json" OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$1/qa-settings.json"; exec -a tabula-session /usr/bin/sleep 30) &
+unrelated=$!
+(export TABULA_SCREEN=other TABULA_APP_SERVER_SETTINGS="$2/other-settings.json" OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$1/qa-settings.json"; exec -a olo-session /usr/bin/sleep 30) &
+current=$!
+(export OLO_SCREEN=other TABULA_SCREEN=qa; exec /usr/bin/sleep 30) &
+ordinary=$!
+printf '%s %s %s %s\n' "$legacy" "$unrelated" "$current" "$ordinary" > "$3"
+wait
+"#;
+        let report = folder.path().join("pids");
+        let mut supervisor = HistoryFixtureChild::spawn(Command::new("/bin/bash").args(["-c", script, "fixture"]).arg(&runtime).arg(&other).arg(&report));
+        let supervisor_pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(supervisor_pid).unwrap();
+        let ticks = proc_start_ticks(supervisor_pid).unwrap();
+        let pids = history_fixture_report(&report, 4);
+        let pins: Vec<_> = pids.iter().map(|&pid| pidfd_open_result(pid).unwrap()).collect();
+        let expected: [&[u8]; 4] = [b"tabula-session", b"tabula-session", b"olo-session", b"/usr/bin/sleep"];
+        let ready = Instant::now() + Duration::from_secs(2);
+        while !pids.iter().zip(expected).all(|(pid, wanted)| std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmd| cmd.split(|&byte| byte == 0).next() == Some(wanted))) {
+            assert!(Instant::now() < ready, "fixture children did not exec");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let stopped = force_stop_supervisor_and_descendants("qa", supervisor_pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants(supervisor_pid, start, "qa", &rt_fd, &supervisor_fd)
+        });
+        let exited = pins.iter().map(pidfd_exited).collect::<Vec<_>>();
+        supervisor.finish().unwrap();
+        let pin_refs: Vec<_> = pins.iter().collect();
+        assert!(wait_all_pidfds(&pin_refs, Instant::now() + Duration::from_secs(2)));
+        assert!(stopped.is_ok(), "{stopped:?}");
+        assert_eq!(exited, [true, false, true, false]);
+    }
+
     #[test]
     fn recorder_cluster_rex_lists_the_pre_rename_session() {
         use std::os::unix::process::CommandExt as _;
@@ -5211,23 +5140,83 @@ mod tests {
         fs::create_dir_all(payload.join("bin")).unwrap();
         fs::write(payload.join("bin/olo-screen"), b"screen").unwrap();
         fs::write(payload.join("VERSION"), &release.version).unwrap();
-        let put = || place_prefix(&payload, &prefix, &[], Some(&release), &mut |_, _| {}).map(|changed| (changed, release.version.clone()));
-        put().unwrap();
+        // (As `olo_release::install_repo_checking` does once it has fetched
+        // and unpacked: the screens asked again, then Olo put.)
+        let put = |before_placing: &mut dyn FnMut() -> Result<(), Held>| -> Result<(Vec<String>, String), olo_release::NotInstalled<Held>> {
+            before_placing().map_err(olo_release::NotInstalled::Refused)?;
+            Ok(place_prefix(&payload, &prefix, &[], Some(&release), &mut |_, _| {}).map(|changed| (changed, release.version.clone()))?)
+        };
+        put(&mut || Ok(())).unwrap();
 
         let share = prefix.join("share/olo");
         let record = share.join("release.json");
         // An interrupted install wrote the new version but left the previous tag.
         fs::write(&record, br#"{"tag":"v2026.12.10"}"#).unwrap();
-        let held = install_olo(&prefix, Some(&release), || vec!["work".into()], put).unwrap();
+        let held = install_olo(&prefix, Some(&release), || Ok(vec!["work".into()]), put).unwrap();
         assert_eq!(held["held"], json!(["work"]), "{held}");
         assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
+        // Screens that couldn't be checked may run: nothing is put under them.
+        let unchecked = || install_olo(&prefix, Some(&release), || Err("work.json is no screen's record".into()), |_| panic!("installed under screens that were not checked"));
+        assert_eq!(unchecked().unwrap_err(), "Olo was left as it is. The screens that run here could not be checked: work.json is no screen's record");
+        assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
+        // A session outlasts the version file: with none, the screens are
+        // asked for all the same, and a repair is not put under them.
+        let version = share.join("version");
+        let was = fs::read(&version).unwrap();
+        fs::remove_file(&version).unwrap();
+        assert!(unchecked().is_err());
+        let held = install_olo(&prefix, Some(&release), || Ok(vec!["work".into()]), |_| panic!("installed under a running screen")).unwrap();
+        assert_eq!((&held["held"], &held["installed"]), (&json!(["work"]), &json!(null)), "{held}");
+        fs::write(&version, was).unwrap();
+        // A screen that starts while Olo is fetched is seen by the second
+        // look, right before Olo is put: nothing is put under it either.
+        // And a second look that fails is said as the first is.
+        let looks = std::cell::Cell::new(0);
+        let second = |then: Result<Vec<String>, String>| {
+            looks.set(0);
+            install_olo(
+                &prefix,
+                Some(&release),
+                || {
+                    looks.set(looks.get() + 1);
+                    if looks.get() == 1 { Ok(Vec::new()) } else { then.clone() }
+                },
+                put,
+            )
+        };
+        let held = second(Ok(vec!["work".into()])).unwrap();
+        assert_eq!((&held["held"], held["installed"].as_str(), looks.get()), (&json!(["work"]), Some(release.version.as_str()), 2), "{held}");
+        assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
+        assert_eq!(second(Err("work.json is no screen's record".into())).unwrap_err(), "Olo was left as it is. The screens that run here could not be checked: work.json is no screen's record");
+        assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
+        // Another install put another Olo here while this one fetched, and
+        // a screen runs on it: the held reply names the Olo that is here
+        // now, as the status after it does.
+        let before = fs::read(&version).unwrap();
+        looks.set(0);
+        let held = install_olo(
+            &prefix,
+            Some(&release),
+            || {
+                looks.set(looks.get() + 1);
+                Ok(if looks.get() == 1 { Vec::new() } else { vec!["work".into()] })
+            },
+            |before_placing| {
+                fs::write(&version, "2026.12.11-abcdef01\n").unwrap();
+                before_placing().map_err(olo_release::NotInstalled::Refused)?;
+                panic!("installed under a running screen")
+            },
+        )
+        .unwrap();
+        assert_eq!((&held["held"], held["installed"].as_str()), (&json!(["work"]), Some("2026.12.11-abcdef01")), "{held}");
+        fs::write(&version, before).unwrap();
 
         let repair = || {
-            let first = install_olo(&prefix, Some(&release), Vec::new, put).unwrap();
+            let first = install_olo(&prefix, Some(&release), || Ok(Vec::new()), put).unwrap();
             assert!(first.get("was").is_none(), "{first}");
             assert_eq!(read_installed_meta(&prefix).0.as_ref(), Some(&release.version));
             assert_eq!(read_installed_tag(&prefix).as_ref(), Some(&release.tag));
-            let again = install_olo(&prefix, Some(&release), Vec::new, || panic!("installed twice")).unwrap();
+            let again = install_olo(&prefix, Some(&release), || Ok(Vec::new()), |_| panic!("installed twice")).unwrap();
             assert_eq!(again["was"], true);
         };
         repair();
@@ -5532,15 +5521,18 @@ mod tests {
         std::fs::create_dir_all(&trash_root).unwrap();
 
         let spawn_session = |name: &str| {
-            Command::new("/bin/sleep")
+            let mut session = Command::new("/bin/sleep")
                 .arg0("olo-session")
                 .arg("60")
+                .env_clear()
                 .env("OLO_SCREEN", name)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
-                .unwrap()
+                .unwrap();
+            past_exec(&mut session, name);
+            session
         };
         let write_rt = |rt: &Path, name: &str, pid: i32, started: u64| {
             std::fs::write(
@@ -5581,15 +5573,17 @@ mod tests {
                 drop(f);
                 tx.send(blocked).unwrap();
                 let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c), "s1", Duration::from_secs(5), true).unwrap();
-                let s_new = Command::new("/bin/sleep")
+                let mut s_new = Command::new("/bin/sleep")
                     .arg0("olo-session")
                     .arg("60")
+                    .env_clear()
                     .env("OLO_SCREEN", "s1")
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .spawn()
                     .unwrap();
+                past_exec(&mut s_new, "s1");
                 std::fs::write(
                     rt_c.join("s1.json"),
                     serde_json::to_vec(&json!({
@@ -5755,6 +5749,7 @@ mod tests {
         let mut s_mig = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "mig")
             .env("OLO_APP_SERVER_SETTINGS", rt_old.join("mig-settings.json"))
             .stdin(std::process::Stdio::null())
@@ -5762,6 +5757,7 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        past_exec(&mut s_mig, "mig");
         // Item 1 / F11: Putting `s_mig`'s PID into `rt_new/mig.json` (WRONG runtime dir!) MUST fail closed
         // with `RunningProbe::Unverifiable` (NEVER aliasing `s_mig` as `Running` AND NEVER classifying as `Stopped`!).
         let desc = json!({
@@ -5920,8 +5916,7 @@ mod tests {
     ///   `state_root/NAME` was swapped aside during shutdown.
     /// - Item 8: `open_or_create_private_dir_fd` enforces `(mode & 0o077) == 0` (tightens `0755` to `0700`)
     ///   and rejects a group-writable ancestor (`0775`).
-    /// - Item 10: `ActionLineScanner` matches serde semantics (`\u0061t`, surrogate pairs, rejects invalid
-    ///   `{"at":100,"ms":0,"kind":}`, missing `kind`/`ms`, trailing comma, duplicate key, non-string `args`).
+    /// - Item 10: shared action decoder accepts legacy headers and rejects invalid JSON.
     #[test]
     fn final_item8_item10_private_mode_077_and_schema_scanner() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -5951,31 +5946,26 @@ mod tests {
             assert!(!uid_owned_dir_mode_safe(uid, uid, 0, 0o775, false), "agy-r1 F1: shared root-group 0775 outside 0700 ancestor must be rejected");
         }
 
-        // 2. Item 10: schema-correct `ActionLineScanner` vs serde semantics.
-        let scan_one = |line: &[u8]| -> LineAction {
-            let mut sc = ActionLineScanner::default();
-            let mut res = LineAction::Empty;
-            sc.feed_lines(line, |r| res = r);
-            res
-        };
-        assert_eq!(scan_one(b"{\"\\u0061t\":200,\"\\u006ds\":5,\"\\u006bind\":\"click\"}\n"), LineAction::Valid(205));
-        assert_eq!(scan_one(b"{\"at\":100,\"ms\":10,\"kind\":\"type\",\"args\":[\"hi \\uD83D\\uDE00\"],\"result\":{\"ok\":true},\"error\":null}\n"), LineAction::Valid(110));
-        assert_eq!(scan_one(b"{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"args\":[]}\n"), LineAction::OversizedPlaceholder);
-        assert_eq!(scan_one(b"   \t\r\n"), LineAction::Empty);
+        // 2. The shared decoder accepts escaped keys, JSON whitespace, and legacy records.
+        use olo_screen_codec::history_files::{ActionTimestamp, action_timestamp_end};
+        assert_eq!(action_timestamp_end(br#"{"\u0061t":200,"\u006ds":5,"\u006bind":"click"}"#), ActionTimestamp::ActionEnd(205));
+        assert_eq!(action_timestamp_end(br#"{"at":100,"ms":10,"kind":"type","args":["hi \uD83D\uDE00"],"result":{"ok":true},"error":null}"#), ActionTimestamp::ActionEnd(110));
+        assert_eq!(action_timestamp_end(br#"{"at":0,"ms":0,"kind":"oversized","args":[]}"#), ActionTimestamp::Placeholder);
+        assert_eq!(action_timestamp_end(b"   \t\r\n"), ActionTimestamp::Empty);
+        assert_eq!(action_timestamp_end(br#"{"at":100,"kind":"click"}"#), ActionTimestamp::ActionEnd(100));
+        for header_only in [&br#"{"at":100,"ms":0}"#[..], &br#"{"at":100,"ms":0,"kind":"click","args":[123]}"#[..], &br#"{"at":100,"ms":0,"kind":"click","error":42}"#[..]] {
+            assert_eq!(action_timestamp_end(header_only), ActionTimestamp::HeaderEnd(100));
+        }
         for invalid in [
-            &b"{\"at\":100,\"ms\":0,\"kind\":}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\",}\n"[..],
-            &b"{\"at\":100,\"ms\":0}\n"[..],
-            &b"{\"at\":100,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":-1,\"ms\":0,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":100.5,\"ms\":0,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":100,\"at\":200,\"ms\":0,\"kind\":\"click\"}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\",\"args\":[123]}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\",\"error\":42}\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"click\"} junk\n"[..],
-            &b"{\"at\":100,\"ms\":0,\"kind\":\"\\uD800\"}\n"[..],
+            &br#"{"at":100,"ms":0,"kind":}"#[..],
+            &br#"{"at":100,"ms":0,"kind":"click",}"#[..],
+            &br#"{"at":-1,"ms":0,"kind":"click"}"#[..],
+            &br#"{"at":100.5,"ms":0,"kind":"click"}"#[..],
+            &br#"{"at":100,"at":200,"ms":0,"kind":"click"}"#[..],
+            &br#"{"at":100,"ms":0,"kind":"click"} junk"#[..],
+            &br#"{"at":100,"ms":0,"kind":"\uD800"}"#[..],
         ] {
-            assert_eq!(scan_one(invalid), LineAction::Invalid, "Item 10: scanner must reject invalid JSON {:?}", String::from_utf8_lossy(invalid));
+            assert_eq!(action_timestamp_end(invalid), ActionTimestamp::Invalid, "invalid row {:?}", String::from_utf8_lossy(invalid));
         }
 
         // 3. Item 5: Clear staging rolls back ALL frames and returns Stale (75) if actions.jsonl changes before commit!
@@ -6021,12 +6011,14 @@ mod tests {
         let mut s_pin = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "pin_stop")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        past_exec(&mut s_pin, "pin_stop");
         std::fs::write(
             rt_dir.join("pin_stop.json"),
             serde_json::to_vec(&json!({
@@ -6180,7 +6172,7 @@ mod tests {
     }
 
     /// Round 1 agy-review Finding 2 + Round 2 confirming Finding 1:
-    /// `ActionLineScanner::feed_lines` must scan strings with a trailing UTF-8
+    /// The shared action decoder must scan strings with a trailing UTF-8
     /// character OR repeated multi-byte UTF-8 characters in strictly linear O(N) time.
     #[test]
     fn agy_r1_f2_non_ascii_string_scan_is_linear() {
@@ -6204,11 +6196,9 @@ mod tests {
 
         for (label, line) in cases {
             let t0 = Instant::now();
-            let mut sc = ActionLineScanner::default();
-            let mut got = LineAction::Empty;
-            sc.feed_lines(&line, |r| got = r);
+            let got = olo_screen_codec::history_files::action_timestamp_end(&line);
             let elapsed = t0.elapsed();
-            assert_eq!(got, LineAction::Valid(12350), "agy-r1/r2 F1: UTF-8 record ({label}) must parse validly");
+            assert_eq!(got, olo_screen_codec::history_files::ActionTimestamp::ActionEnd(12350), "agy-r1/r2 F1: UTF-8 record ({label}) must parse validly");
             assert!(elapsed < Duration::from_millis(200), "agy-r1/r2 F1: quadratic non-ASCII string scan ({label}) took {elapsed:?} for {} bytes!", line.len());
         }
     }
@@ -6229,17 +6219,102 @@ mod tests {
             let big_arg = "x".repeat(80 * 1024);
             writeln!(f, "{{\"at\":88888,\"ms\":12,\"kind\":\"type\",\"args\":[\"{big_arg}\"]}}").unwrap();
         }
-        let mut f = std::fs::File::open(&act).unwrap();
+        let f = std::fs::File::open(&act).unwrap();
         let len = f.metadata().unwrap().len();
         let mut budget = 512 * 1024u64;
         let mut read_bytes = 0u64;
-        let res = probe_last_used_from_file_budgeted(&mut f, len, &mut budget, &mut read_bytes);
+        let res = probe_last_used_from_file_budgeted(&f, len, &mut budget, &mut read_bytes);
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(res, BudgetedTailProbe::Value(88900), "agy-r1 F3: 80 KiB tail record must succeed within 512 KiB budget");
         assert!(read_bytes <= 512 * 1024, "agy-r1 F3: exceeded 512 KiB budget (read {read_bytes})");
     }
 
-    /// Round 1 agy-review Finding 4: `LineAction::OversizedPlaceholder` must NOT
+    #[test]
+    fn action_log_rex_probes_and_clear_reject_malformed_placeholders() {
+        use olo_screen_codec::history_files;
+        use std::os::fd::AsFd as _;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("state");
+        let rt = folder.path().join("rt");
+        let trash = folder.path().join("trash");
+        std::fs::create_dir_all(&rt).unwrap();
+        let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &root, trash_root: &trash };
+        let mut results = Vec::new();
+        for (name, tail) in [
+            ("high", "{\"at\":150,\"ms\":0,\"kind\":\"oversized\",\"actor\":false}\n"),
+            ("zero", "{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"actor\":false}\n"),
+            ("masked", "not-json\n{\"at\":0,\"ms\":0,\"kind\":\"oversized\",\"args\":[]}\n"),
+        ] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            let path = root.join(name).join("actions.jsonl");
+            std::fs::write(&path, format!("{{\"at\":148,\"ms\":0,\"kind\":\"click\"}}\n{tail}")).unwrap();
+            let dir = open_verified_subdir(&root, name).unwrap();
+            let probe = probe_last_used_at(&dir);
+            let unreadable = matches!(probe, LastUsedProbe::Unreadable(_));
+            let confirmed = match probe {
+                LastUsedProbe::Value { last_used, .. } => last_used,
+                _ => 148,
+            };
+            let file = std::fs::File::open(&path).unwrap();
+            let len = file.metadata().unwrap().len();
+            let mut budget = 64 * 1024;
+            let mut read = 0;
+            let budgeted = matches!(probe_last_used_from_file_budgeted(&file, len, &mut budget, &mut read), BudgetedTailProbe::Unreadable(_));
+            {
+                let _lock = history_files::lock_actions(dir.as_fd(), true).unwrap();
+                history_files::append_action_locked(dir.as_fd(), r#"{"at":147,"ms":1,"kind":"click"}"#).unwrap();
+            }
+            let receipt = history_files::queue_action(root.clone(), name.into(), r#"{"at":149,"ms":0,"kind":"passkey"}"#.into()).unwrap();
+            receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+            let before = std::fs::read(&path).unwrap();
+            let refused = matches!(
+                run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, name, ExpectedScreen { expected_started: Some(0), expected_last_used: Some(confirmed) }, || {}),
+                Err(GuardedError::Stale(_))
+            );
+            results.push((name, unreadable, budgeted, refused, std::fs::read(&path).ok() == Some(before)));
+        }
+        assert_eq!(results, [("high", true, true, true, true), ("zero", true, true, true, true), ("masked", true, true, true, true)]);
+    }
+
+    #[test]
+    fn action_log_rex_probes_accept_the_shared_legacy_shapes() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let path = folder.path().join("qa/actions.jsonl");
+        let mut results = Vec::new();
+        for row in [r#"{"at":150,"kind":"fill","actor":"dana","outcome":"dispatched"}"#, r#"{"at":148,"ms":2}"#] {
+            std::fs::write(&path, row).unwrap();
+            let direct = matches!(probe_last_used_at(&dir), LastUsedProbe::Value { last_used: 150, .. });
+            let file = std::fs::File::open(&path).unwrap();
+            let len = file.metadata().unwrap().len();
+            let mut budget = 65536;
+            let mut read = 0;
+            let budgeted = probe_last_used_from_file_budgeted(&file, len, &mut budget, &mut read) == BudgetedTailProbe::Value(150);
+            results.push((direct, budgeted));
+        }
+        assert_eq!(results, [(true, true); 2]);
+    }
+
+    #[test]
+    fn action_log_rex_clear_accepts_the_unchanged_unterminated_tail() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("state");
+        let rt = folder.path().join("rt");
+        let trash = folder.path().join("trash");
+        std::fs::create_dir_all(&rt).unwrap();
+        let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &root, trash_root: &trash };
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        std::fs::write(&path, b"{\"at\":148,\"kind\":\"click\"}\n{\"at\":150,\"kind\":\"click\"}").unwrap();
+        let dir = open_verified_subdir(&root, "qa").unwrap();
+        let LastUsedProbe::Value { last_used, .. } = probe_last_used_at(&dir) else { panic!("expected checked activity") };
+        assert_eq!(last_used, 150);
+        assert!(run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "qa", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(last_used) }, || {}).is_ok());
+        assert!(!path.exists());
+    }
+
+    /// Round 1 agy-review Finding 4: A valid oversized placeholder must NOT
     /// be misclassified as `Unreadable` or abort window expansion in either
     /// `probe_last_used_at` or `probe_last_used_from_file_budgeted`.
     #[test]
@@ -6255,11 +6330,11 @@ mod tests {
         let dfd = open_verified_subdir(&base, "s_over").unwrap();
         assert!(matches!(probe_last_used_at(&dfd), LastUsedProbe::Absent { meta: Some(_) }), "agy-r1 F4: placeholder-only file must be Absent, got {:?}", probe_last_used_at(&dfd));
         {
-            let mut f = std::fs::File::open(&act).unwrap();
+            let f = std::fs::File::open(&act).unwrap();
             let len = f.metadata().unwrap().len();
             let mut budget = 64 * 1024;
             let mut read_b = 0;
-            assert_eq!(probe_last_used_from_file_budgeted(&mut f, len, &mut budget, &mut read_b), BudgetedTailProbe::Absent, "agy-r1 F4: budgeted placeholder-only file must be Absent");
+            assert_eq!(probe_last_used_from_file_budgeted(&f, len, &mut budget, &mut read_b), BudgetedTailProbe::Absent, "agy-r1 F4: budgeted placeholder-only file must be Absent");
         }
 
         // Case 2: Valid row (1005), then >64 KiB of placeholders -> MUST expand past 64 KiB window and return 1005!
@@ -6277,12 +6352,12 @@ mod tests {
             probe_last_used_at(&dfd)
         );
         {
-            let mut f = std::fs::File::open(&act).unwrap();
+            let f = std::fs::File::open(&act).unwrap();
             let len = f.metadata().unwrap().len();
             let mut budget = 512 * 1024;
             let mut read_b = 0;
             assert_eq!(
-                probe_last_used_from_file_budgeted(&mut f, len, &mut budget, &mut read_b),
+                probe_last_used_from_file_budgeted(&f, len, &mut budget, &mut read_b),
                 BudgetedTailProbe::Value(1005),
                 "agy-r1 F4: budgeted trailing placeholders >64 KiB must expand window to find 1005"
             );
@@ -6364,41 +6439,316 @@ mod tests {
         assert!(still_alive, "agy-r1 F5: missing session_start_ticks silently SIGKILL'd supervisor without scanning descendants!");
     }
 
-    /// `running_agent_screens_in` must detect live `olo-session` screens inside Armada
-    /// agent run directories (`run/r/*/olo-screens`) so `screen install` refuses to replace
-    /// `olo-app-server` out from under a running agent screen unless `--under-screens`.
+    /// Waits until `child`, a stand-in for the session of `screen`, is past
+    /// its `exec`: its command line names a session and ends whole, and its
+    /// environment says `OLO_SCREEN` is `screen`. `spawn` returns before
+    /// the kernel has filled in the new program's arguments and
+    /// environment, and until then both read empty, which a guarded action
+    /// refuses as a session that is starting or ending. A stand-in that
+    /// ended, or can't be read, fails the test at once. The hang guard is
+    /// for one that runs and never shows it.
+    fn past_exec(child: &mut std::process::Child, screen: &str) {
+        /// Ends and reaps the stand-in unless it showed itself: a panic
+        /// below leaves no process behind.
+        struct Unready<'a>(&'a mut std::process::Child, bool);
+        impl Drop for Unready<'_> {
+            fn drop(&mut self) {
+                if self.1 {
+                    let _ = self.0.kill();
+                    let _ = self.0.wait();
+                }
+            }
+        }
+        let mut unready = Unready(child, true);
+        let (wanted, pid) = (format!("OLO_SCREEN={screen}"), unready.0.id());
+        let said = |file: &str| match std::fs::read(format!("/proc/{pid}/{file}")) {
+            Ok(said) => said,
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Vec::new(),
+            Err(e) => panic!("/proc/{pid}/{file}: {e}"),
+        };
+        let hang_guard = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(ended) = unready.0.try_wait().expect("the stand-in's state") {
+                panic!("the stand-in for screen {screen} ended ({ended})");
+            }
+            let (cmdline, environ) = (said("cmdline"), said("environ"));
+            if cmdline.ends_with(&[0]) && is_session_cmdline(&cmdline) && environ.ends_with(&[0]) && environ.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) {
+                unready.1 = false;
+                return;
+            }
+            assert!(Instant::now() < hang_guard, "the stand-in for screen {screen} never showed its command line and environment");
+            std::thread::yield_now();
+        }
+    }
+
+    /// A process a test starts to stand for a screen's session: `/bin/sleep`
+    /// run as `program`, named `olo-session` on its command line, with
+    /// `OLO_SCREEN` set to `screen`. Ended and reaped when dropped.
+    struct StandIn(std::process::Child);
+
+    impl StandIn {
+        fn start(program: &Path, screen: &str) -> StandIn {
+            let quiet = std::process::Stdio::null;
+            let mut session = StandIn(Command::new(program).arg0("olo-session").arg("300").env_clear().env("OLO_SCREEN", screen).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().unwrap());
+            past_exec(&mut session.0, screen);
+            session
+        }
+
+        fn pid(&self) -> i32 {
+            self.0.id() as i32
+        }
+    }
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn record(folder: &Path, name: &str, pid: i32) {
+        std::fs::create_dir_all(folder).unwrap();
+        let said = json!({ "name": name, "wayland_display": "wayland-0", "olo_socket": "/nowhere/screen.sock", "pid": pid, "width": 1280, "height": 800, "scale": 1.0 });
+        std::fs::write(folder.join(format!("{name}.json")), said.to_string()).unwrap();
+    }
+
+    /// A screen in an Armada agent's run (`ROOT/r/RUN/olo-screens`) is found,
+    /// one whose session has ended is not, and a record that can't be read
+    /// as one is an error that names it: `screen install` must hold for the
+    /// first and refuse for the last, never go ahead as if no screen ran.
     #[test]
     fn running_agent_screens_detects_live_session_in_run_dir() {
-        use std::os::unix::process::CommandExt as _;
-        let base = std::env::temp_dir().join(format!("olo-rex-running-agent-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let run_screens = base.join("run/r/run42/olo-screens");
-        std::fs::create_dir_all(&run_screens).unwrap();
-        let mut fake = Command::new("/bin/sleep")
-            .arg0("olo-session")
-            .arg("60")
-            .env("OLO_SCREEN", "shot")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let pid = fake.id() as i32;
-        std::fs::write(
-            run_screens.join("shot.json"),
-            format!(r#"{{"name":"shot","wayland_display":"wayland-0","olo_socket":"{}/shot.sock","pid":{pid},"width":1280,"height":800,"scale":1.0}}"#, run_screens.display()),
-        )
-        .unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("run");
+        let run_screens = root.join("r/run42/olo-screens");
+        let live = StandIn::start(Path::new("/bin/sleep"), "shot");
+        record(&run_screens, "shot", live.pid());
         // A stale entry with a dead PID must not be reported as running.
-        std::fs::write(
-            run_screens.join("dead.json"),
-            format!(r#"{{"name":"dead","wayland_display":"wayland-0","olo_socket":"{}/dead.sock","pid":99999999,"width":1280,"height":800,"scale":1.0}}"#, run_screens.display()),
-        )
-        .unwrap();
-        let found = running_agent_screens_in(&base);
-        let _ = fake.kill();
-        let _ = fake.wait();
-        let _ = std::fs::remove_dir_all(&base);
-        assert_eq!(found, vec!["shot@run42".to_owned()]);
+        record(&run_screens, "dead", 99999999);
+        // (What else is in a screens folder: settings, an owner's record.)
+        std::fs::write(run_screens.join("shot-settings.json"), r#"{"scale":1.0}"#).unwrap();
+        std::fs::write(run_screens.join("shot.owner.json"), "{").unwrap();
+        assert_eq!(running_agent_screens_in(&root), Ok(vec!["shot@run42".to_owned()]));
+        // No runs at all, and a run with no screens folder.
+        std::fs::create_dir_all(root.join("r/run43")).unwrap();
+        assert_eq!(running_agent_screens_in(&scratch.path().join("none")), Ok(Vec::new()));
+        assert_eq!(running_agent_screens_in(&root), Ok(vec!["shot@run42".to_owned()]));
+
+        let other = root.join("r/run43/olo-screens");
+        let torn = other.join("torn.json");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(&torn, r#"{"name":"torn","pid":"#).unwrap();
+        let why = running_agent_screens_in(&root).unwrap_err();
+        assert!(why.contains(&torn.display().to_string()) && why.contains("is no screen's record"), "{why}");
+        // A link where a record should be is never followed to another file.
+        std::fs::remove_file(&torn).unwrap();
+        std::os::unix::fs::symlink(run_screens.join("dead.json"), &torn).unwrap();
+        assert_eq!(running_agent_screens_in(&root).unwrap_err(), format!("{} is a link, not a file", torn.display()));
+        // Settings that are no JSON are not known to be settings.
+        std::fs::remove_file(&torn).unwrap();
+        std::fs::write(other.join("qa-settings.json"), "\0\0").unwrap();
+        let why = running_agent_screens_in(&root).unwrap_err();
+        assert!(why.contains("qa-settings.json is no screen's record"), "{why}");
+        // A screen whose whole name ends that way is a screen.
+        let named = StandIn::start(Path::new("/bin/sleep"), "qa-settings");
+        record(&other, "qa-settings", named.pid());
+        assert_eq!(running_agent_screens_in(&root), Ok(vec!["qa-settings@run43".to_owned(), "shot@run42".to_owned()]));
+        // Its record with its name lost, or its process, is no settings.
+        let lost = other.join("qa-settings.json");
+        let whole = std::fs::read(&lost).unwrap();
+        for (field, missing) in [("name", "missing field `name`"), ("pid", "missing field `pid`")] {
+            let mut said: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&whole).unwrap();
+            said.remove(field).unwrap();
+            std::fs::write(&lost, serde_json::Value::from(said).to_string()).unwrap();
+            let why = running_agent_screens_in(&root).unwrap_err();
+            assert!(why.starts_with(&format!("{} is no screen's record: {missing}", lost.display())), "{why}");
+        }
+        std::fs::write(&lost, whole).unwrap();
+        // The settings of a screen with the longest name a screen can have.
+        let long = other.join(format!("{}-settings.json", "n".repeat(40)));
+        std::fs::write(&long, "{").unwrap();
+        let why = running_agent_screens_in(&root).unwrap_err();
+        assert!(why.starts_with(&format!("{} is no screen's record", long.display())), "{why}");
+        std::fs::remove_file(&long).unwrap();
+        // A run's screens under the name the folder had before.
+        let old = StandIn::start(Path::new("/bin/sleep"), "old");
+        record(&root.join("r/run44/tabula-screens"), "old", old.pid());
+        let all = vec!["old@run44".to_owned(), "qa-settings@run43".to_owned(), "shot@run42".to_owned()];
+        assert_eq!(running_agent_screens_in(&root), Ok(all.clone()));
+
+        // A run that is a link is not a run of the daemon's, wherever it
+        // leads: to nowhere (it read as a run with no screens), or to a
+        // folder with a live screen in it.
+        let linked = root.join("r/run45");
+        for to in [scratch.path().join("nowhere"), root.join("r/run42")] {
+            std::os::unix::fs::symlink(&to, &linked).unwrap();
+            assert_eq!(running_agent_screens_in(&root).unwrap_err(), format!("{} is not a folder", linked.display()));
+            std::fs::remove_file(&linked).unwrap();
+        }
+        // (A plain file there is no run.)
+        std::fs::write(&linked, "").unwrap();
+        assert_eq!(running_agent_screens_in(&root), Ok(all));
+        // A screens folder that is a link, or no folder, is not read as empty.
+        std::fs::remove_dir_all(&other).unwrap();
+        let puts: [fn(&Path); 2] = [|at| std::fs::write(at, "").unwrap(), |at| std::os::unix::fs::symlink("../run42/olo-screens", at).unwrap()];
+        for put in puts {
+            put(&other);
+            assert_eq!(running_agent_screens_in(&root).unwrap_err(), format!("{} is not a folder", other.display()));
+            std::fs::remove_file(&other).unwrap();
+        }
+        // The same of the folder of the runs itself.
+        std::fs::rename(root.join("r"), root.join("runs")).unwrap();
+        std::os::unix::fs::symlink("runs", root.join("r")).unwrap();
+        assert_eq!(running_agent_screens_in(&root).unwrap_err(), format!("{} is not a folder", root.join("r").display()));
+    }
+
+    /// A session is told from a process that has ended and from one that
+    /// can't be read. One whose program's name is no UTF-8 runs all the
+    /// same: read as text, its `stat` failed and its screen looked stopped.
+    #[test]
+    fn a_screens_session_is_running_gone_or_unknown() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let odd = scratch.path().join(std::ffi::OsStr::from_bytes(b"se\xff) R"));
+        std::os::unix::fs::symlink("/bin/sleep", &odd).unwrap();
+        let session = StandIn::start(&odd, "work");
+        let pid = session.pid();
+        assert!(std::fs::read(format!("/proc/{pid}/stat")).is_ok_and(|stat| std::str::from_utf8(&stat).is_err()), "the stand-in's name is no UTF-8");
+        assert_eq!(screen_presence("work", pid), ScreenPresence::Running);
+        assert!(screen_pid_running("work", pid));
+        assert_eq!(screen_presence("other", pid), ScreenPresence::Gone, "another screen's session");
+        assert_eq!(screen_presence("work", std::process::id() as i32), ScreenPresence::Gone, "no session at all");
+        drop(session);
+        assert_eq!(screen_presence("work", pid), ScreenPresence::Gone, "ended and reaped");
+        assert!(matches!(screen_presence("work", 0), ScreenPresence::Unknown(_)));
+    }
+
+    /// A session in the middle of `exec` (it replaces itself in place after
+    /// an upgrade) has no command line and then no environment for a
+    /// moment. It runs, so it must not read as a screen that stopped: Olo
+    /// was changed under it. A kernel thread never has a command line, and
+    /// one given a stopped screen's number must not refuse every install.
+    #[test]
+    fn a_session_in_mid_exec_is_not_gone_and_a_kernel_thread_is() {
+        use ScreenPresence::{Gone, Running, Unknown};
+        // What is read of process 7: its state and flags in `stat`, its
+        // command line, and its environment (None: it must not be asked),
+        // which may be cut short or not.
+        let seen_of = |state: &str, flags: &str, cmdline: Option<&[u8]>, environ: Option<Option<&[u8]>>, may_be_cut: bool| {
+            screen_presence_from("work", 7, |file| match file {
+                "stat" => Ok(Some((format!("7 (se) R) {state} 1 7 7 0 -1 {flags} 0 0").into_bytes(), false))),
+                "cmdline" => Ok(cmdline.map(|said| (said.to_vec(), false))),
+                "environ" => Ok(environ.expect("the environment was read").map(|said| (said.to_vec(), may_be_cut))),
+                other => panic!("{other} was read"),
+            })
+        };
+        let seen = |state: &str, flags: &str, cmdline: Option<&[u8]>, environ: Option<Option<&[u8]>>| seen_of(state, flags, cmdline, environ, false);
+        let between = Unknown("process 7 is starting or ending".into());
+        let (session, user, kernel) = (&b"/opt/olo/bin/olo-session\0"[..], "4194560", "69238880");
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"A=1\0OLO_SCREEN=work\0"))), Running);
+        assert_eq!(seen("R", user, Some(b""), None), between, "no command line yet");
+        assert_eq!(seen("R", user, Some(session), Some(Some(b""))), between, "no environment yet");
+        assert_eq!(seen("I", kernel, Some(b""), None), Gone, "a kernel thread");
+        assert_eq!(seen("S", "?", Some(b""), None), Unknown("/proc/7/stat has no flags in it".into()));
+        assert_eq!(seen("Z", user, Some(b""), None), Gone, "a zombie, whose command line is never read");
+        assert_eq!(seen("S", user, Some(b"/usr/bin/sleep\x00300\x00"), None), Gone, "another program, whose environment is never read");
+        assert_eq!(seen("S", user, None, None), Gone, "it went before its command line was read");
+        assert_eq!(seen("S", user, Some(session), Some(None)), Gone, "it went before its environment was read");
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"OLO_SCREEN=other\0"))), Gone, "another screen's session");
+        // A session that replaced itself between two reads of one file
+        // leaves the first read's bytes: a path cut before its NUL, an
+        // environment cut before the screen's name or within it. None of
+        // them says the screen stopped.
+        assert_eq!(seen("S", user, Some(b"/home/user/.local/share/olo/desk"), None), between, "a command line cut short");
+        let cut = Unknown("process 7's environment was not read whole".into());
+        // Another screen's name says the session is not this screen's only
+        // in an environment read whole: this screen's name can follow it
+        // in what a cut one lost, within an entry or between two `read`s.
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"OLO_SCREEN=other\0OLO_SCREEN=wor"))), cut, "another's name, then cut within an entry");
+        assert_eq!(seen_of("S", user, Some(session), Some(Some(b"OLO_SCREEN=other\0")), true), cut, "another's name, then cut between two entries for all that is known");
+        assert_eq!(seen_of("S", user, Some(session), Some(Some(b"OLO_SCREEN=work\0")), true), Running, "this screen's name, whatever followed");
+        let nameless = Unknown("process 7 is a session whose environment names no screen".into());
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"PATH=/usr/local/bin:/usr/bin\0"))), nameless, "cut before the name, or with none");
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"A=1\0OLO_SCREEN=wor"))), cut, "cut within the name");
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"A=1\0OLO_SCREEN=work"))), cut, "cut after `work`, of `workspace` for all that is known");
+        let of_workspace = screen_presence_from("workspace", 7, |file| {
+            Ok(Some(if file == "stat" {
+                (format!("7 (se) S 1 7 7 0 -1 {user} 0 0").into_bytes(), false)
+            } else if file == "cmdline" {
+                (session.to_vec(), false)
+            } else {
+                (b"A=1\0OLO_SCREEN=work".to_vec(), false)
+            }))
+        });
+        assert_eq!(of_workspace, cut, "and no other screen's session to `workspace`");
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"A=1"))), cut, "cut within its first entry");
+        assert_eq!(seen("S", user, Some(session), Some(Some(b"OLO_SCREEN=other\0OLO_SCREEN=work\0"))), Running, "this screen's name beside another's");
+        assert_eq!(screen_presence_from("work", 7, |_| Ok(None)), Gone, "no such process");
+        assert_eq!(screen_presence_from("work", 7, |file| Err(format!("{file}: Permission denied"))), Unknown("stat: Permission denied".into()));
+    }
+
+    /// A guarded stop, delete or clear reads a session as an install's look
+    /// does. A session in the middle of `exec` has no command line, or an
+    /// environment that is empty or cut short, for a moment. Read as
+    /// stopped then, a guarded delete took the history and state of a
+    /// screen that ran. And a session whose program name is no UTF-8 could
+    /// not be read at all.
+    #[test]
+    fn a_guarded_action_does_not_take_a_session_in_mid_exec_for_stopped() {
+        use PidVerify::{Alive, DeadOrUnrelated, Unverifiable};
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let rt = Folder::open(scratch.path()).unwrap().unwrap();
+        // What is read of process 7: its name, state and flags in `stat`,
+        // its command line, and its environment, which may be cut short.
+        let seen = |comm: &[u8], state: &str, flags: &str, cmdline: &[u8], environ: &[u8], may_be_cut: bool| {
+            verify_session_process_from("work", &rt.fd, &rt.path, 7, |file| match file {
+                "stat" => Ok(Some(([b"7 (".as_slice(), comm, format!(") {state} 1 7 7 0 -1 {flags} 0 0").as_bytes()].concat(), false))),
+                "cmdline" => Ok(Some((cmdline.to_vec(), false))),
+                "environ" => Ok(Some((environ.to_vec(), may_be_cut))),
+                other => panic!("{other} was read"),
+            })
+        };
+        let unknown = |why: &str| Unverifiable(format!("couldn't inspect session pid 7: {why}"));
+        let (between, cut) = (unknown("process 7 is starting or ending"), unknown("process 7's environment was not read whole"));
+        let (session, user, kernel) = (&b"/opt/olo/bin/olo-session\0"[..], "4194560", "69238880");
+        // (Its settings are in this runtime folder, as a session's are.)
+        let settings = [b"OLO_APP_SERVER_SETTINGS=".as_slice(), scratch.path().join("work-settings.json").as_os_str().as_bytes(), b"\0"].concat();
+        let whole = [b"A=1\0OLO_SCREEN=work\0".as_slice(), &settings].concat();
+        assert_eq!(seen(b"olo-session", "S", user, session, &whole, false), Alive);
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=work\0", false), Alive, "a session that names no settings");
+        // In the middle of `exec`: none of these says the screen stopped.
+        assert_eq!(seen(b"olo-session", "R", user, b"", &whole, false), between, "no command line yet");
+        assert_eq!(seen(b"olo-session", "R", user, b"/home/user/.local/share/olo/desk", &whole, false), between, "a command line cut short");
+        assert_eq!(seen(b"olo-session", "R", user, session, b"", false), between, "no environment yet");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"A=1\0OLO_SCR", false), cut, "cut before the screen's name");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"PATH=/usr/bin\0", true), cut, "cut between two entries, for all that is known");
+        // Its settings say which runtime folder the session belongs to.
+        // Cut before them, that isn't known either.
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=work\0OLO_APP_SERVER_SET", false), cut, "cut within its settings");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=work\0", true), cut, "cut before its settings, for all that is known");
+        assert_eq!(seen(b"olo-session", "S", user, session, &[whole.as_slice(), b"B="].concat(), false), Alive, "cut after both");
+        // And what is known to be no session of this screen still is.
+        assert_eq!(seen(b"sleep", "S", user, b"/usr/bin/sleep\x00300\x00", &whole, false), DeadOrUnrelated, "another program");
+        assert_eq!(seen(b"olo-session", "Z", user, b"", b"", false), DeadOrUnrelated, "a zombie");
+        assert_eq!(seen(b"kworker/0:1", "I", kernel, b"", b"", false), DeadOrUnrelated, "a kernel thread");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=other\0", false), DeadOrUnrelated, "another screen's session");
+        // `stat` is read as bytes: a program's name can hold any.
+        assert_eq!(seen(b"olo-\xffsession)", "S", user, session, &whole, false), Alive, "a program name that is no UTF-8");
+    }
+
+    /// What is read of a file says whether it may be cut short: only when
+    /// the last `read` that gave bytes filled all the room it had. On that
+    /// alone another screen's name in a long environment is believed or not.
+    #[test]
+    fn a_file_read_to_the_end_of_its_room_may_be_cut() {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = 128 * 1024;
+        for (length, may_be_cut) in [(0, false), (100, false), (first, true), (first + 5, false), (2 * first, true)] {
+            let (path, said) = (scratch.path().join(length.to_string()), vec![b'e'; length]);
+            std::fs::write(&path, &said).unwrap();
+            let read = read_proc_file(&path).unwrap();
+            assert_eq!((read.0.len(), read.0 == said, read.1), (length, true, may_be_cut), "a file of {length} bytes");
+        }
     }
 }

@@ -16,8 +16,8 @@ use std::{
 };
 
 use olo_interface::{
-    AnyChild, AppCx, Bounds, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, ScrollHandle, SharedString, Size, Styled as _, View, WindowCx,
-    WindowHandle, WindowId, WindowSpec, div, px, size,
+    AnyChild, AppCx, Bounds, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, Looper, LooperHandle, Messenger, ParentElement as _, Pixels, ScrollHandle, SharedString, Size,
+    Styled as _, View, WindowCx, WindowHandle, WindowId, WindowSpec, div, px, size,
 };
 use olo_kit_base::Proxy;
 
@@ -453,7 +453,7 @@ pub struct FirstShow {
     /// It was shown (or stopped waiting): no more holds.
     over: AtomicBool,
     /// Its frame, told as each hold is let go (from any thread).
-    frame: olo_interface::app_kit::Messenger<FrameMessage>,
+    frame: Messenger<FrameMessage>,
 }
 
 impl FirstShow {
@@ -1239,33 +1239,45 @@ pub fn proxy() -> Proxy {
 /// for a test that needs an app's message path
 /// (`lint::program_that_ends`).
 pub(crate) fn carry_messages(app: &mut AppCx) {
-    let messenger = olo_interface::app_kit::Messenger::new(app.looper().handle(), |looper, message: Box<dyn Any + Send>| {
-        // Deskbar's Quit, for the app's own quit path.
-        if message.is::<crate::roster::QuitAsked>() {
-            crate::roster::quit_asked(&mut AppCx::on(looper));
-            return;
-        }
-        // A launch forwarded from another process is told the app
-        // took it, or dropped unanswered (so that process opens a
-        // copy of its own) if the app is ending or has nothing to
-        // take it with, or the process gave up.
-        let has_handler = looper.state::<Messages>().is_some_and(|m| m.handler.is_some());
-        if let Some(launch) = message.downcast_ref::<olo_kit_base::instance::Launch>()
-            && (olo_interface::is_quitting() || !has_handler || !takes_launches() || !launch.take())
-        {
-            return;
-        }
-        let Some(mut handler) = looper.state_mut::<Messages>().and_then(|m| m.handler.take()) else { return };
-        handler(message, &mut AppCx::on(looper));
-        if let Some(messages) = looper.state_mut::<Messages>()
-            && messages.handler.is_none()
-        {
-            messages.handler = Some(handler);
-        }
-    });
+    let messenger = Messenger::new(app.looper().handle(), take_message);
     let _ = PROXY.set(Proxy::new(move |message| {
         messenger.send(message);
     }));
+}
+
+/// Gives the app `message`, on its looper.
+fn take_message(looper: &mut Looper, message: Box<dyn Any + Send>) {
+    // Deskbar's Quit, for the app's own quit path.
+    if message.is::<crate::roster::QuitAsked>() {
+        crate::roster::quit_asked(&mut AppCx::on(looper));
+        return;
+    }
+    // A launch forwarded from another process is told the app
+    // took it, or dropped unanswered (so that process opens a
+    // copy of its own) if the app is ending or has nothing to
+    // take it with, or the process gave up.
+    let has_handler = looper.state::<Messages>().is_some_and(|m| m.handler.is_some());
+    if let Some(launch) = message.downcast_ref::<olo_kit_base::instance::Launch>()
+        && (olo_interface::is_quitting() || !has_handler || !takes_launches() || !launch.take())
+    {
+        return;
+    }
+    let Some(mut handler) = looper.state_mut::<Messages>().and_then(|m| m.handler.take()) else { return };
+    handler(message, &mut AppCx::on(looper));
+    if let Some(messages) = looper.state_mut::<Messages>()
+        && messages.handler.is_none()
+    {
+        messages.handler = Some(handler);
+    }
+}
+
+/// A messenger to the app's [`message_handler`]: what it is sent goes
+/// there as the message `make` makes of it, on the app's `looper`. It
+/// takes one place in the looper's queue, so the app hears it before
+/// anything sent later. (A messenger that sends its message on through
+/// [`proxy`] takes two, and what is sent between them comes first.)
+pub fn app_messenger<M: Send + 'static, T: Any + Send>(looper: LooperHandle, make: impl Fn(M) -> T + Send + Sync + 'static) -> Messenger<M> {
+    Messenger::new(looper, move |looper, message| take_message(looper, Box::new(make(message))))
 }
 
 /// Takes the messages sent through [`proxy`], on the app's looper.
@@ -1375,8 +1387,9 @@ fn takes_launches() -> bool {
 /// program quits: when its last window closes, unless it's
 /// [`stay_resident`].
 pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
-    // (A question, `--help`, never opens a window.)
-    olo_kit_base::instance::no_window_for_a_question(app_id, std::env::args().nth(1).as_deref());
+    // (A question, `--help`, never opens a window. Read as bytes: a first
+    // argument that isn't UTF-8, a file's name, panicked in `args()`.)
+    olo_kit_base::instance::no_window_for_a_question(app_id, std::env::args_os().nth(1).as_ref().and_then(|a| a.to_str()));
     few_arenas();
     // Olo's apps render with the GPU the compositor's primary is (the one
     // the computer started on, which the renderer takes first): a device

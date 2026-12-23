@@ -68,6 +68,10 @@ other: ({n} más también se rechazaron.)
 *.swp, *~, .#*
 *.swp, *~, .#*
 
++{n}
+one: +{n}
+other: +{n}
+
 +{n} more
 one: +{n} más
 other: +{n} más
@@ -2360,6 +2364,9 @@ Aprobar solo los cuadros de {}
 
 Auto Approve: Yes in {} s
 Aprobar solo: Sí en {} s
+
+Auto Approve: {}
+Aprobar solo: {}
 
 Auto approved
 Aprobación automática
@@ -6165,6 +6172,14 @@ Se ejecutaron todos los pasos y aún falta: {}.
 Every step ran.
 Se ejecutaron todos los pasos.
 
+Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Cada terminal de este ordenador guardará solo {n} línea, la más reciente. Las líneas anteriores se eliminan para todos los que lo usan.
+other: Cada terminal de este ordenador guardará solo sus {n} líneas más recientes. Las líneas anteriores se eliminan para todos los que lo usan.
+
+Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
+one: Cada terminal de este host guardará solo {n} línea, la más reciente. Las líneas anteriores se eliminan para todos los que lo usan.
+other: Cada terminal de este host guardará solo sus {n} líneas más recientes. Las líneas anteriores se eliminan para todos los que lo usan.
+
 Every week
 Cada semana
 
@@ -7705,6 +7720,19 @@ IMAP sobre TLS usa el puerto 993.
 INI
 INI
 
+Its menu needs you: slow response
+Su menú te necesita: respuesta lenta
+
+Keep less scrollback on this computer?
+¿Guardar menos historial de desplazamiento en este ordenador?
+
+Keep less scrollback on {}?
+¿Guardar menos historial de desplazamiento en {}?
+
+Keep {n} Lines
+one: Guardar {n} línea
+other: Guardar {n} líneas
+
 Leftovers
 Restos
 
@@ -8573,11 +8601,28 @@ Se quitaron los elementos seleccionados de la bóveda.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Si eliminas esta cuenta, las contraseñas y las claves de la bóveda de este host se borrarán de forma permanente.
 
+Reply withheld
+Respuesta retenida
+
+Reply withheld by the provider
+Respuesta retenida por el proveedor
+
 Rotate automatically in tablet mode
 Girar automáticamente en modo tableta
 
 Saving which Chrome to start…
 Guardando la elección de Chrome…
+
+Scrollback on This Host
+Historial de desplazamiento en este host
+
+Scrollback on this computer is now {n} lines.
+one: El historial de desplazamiento de este ordenador es ahora de {n} línea.
+other: El historial de desplazamiento de este ordenador es ahora de {n} líneas.
+
+Scrollback on {} is now {n} lines.
+one: El historial de desplazamiento de {} es ahora de {n} línea.
+other: El historial de desplazamiento de {} es ahora de {n} líneas.
 
 Setting up the Vault service…
 Configurando el servicio de la bóveda…
@@ -8602,6 +8647,9 @@ El servicio de la bóveda, sus contraseñas y sus claves se conservarán en este
 
 The camera stopped as the video started.
 La cámara se detuvo cuando empezaba el vídeo.
+
+The host answered something else.
+El host respondió otra cosa.
 
 The photo couldn’t be saved: {}
 No se ha podido guardar la foto: {}
@@ -8726,6 +8774,10 @@ no había micrófono
 
 Update the Service
 Actualizar el servicio
+
+{n} Lines
+one: {n} línea
+other: {n} líneas
 
 {n} interrupted downloads
 one: {n} descarga interrumpida
@@ -25077,6 +25129,10 @@ Selección: {}, {}
 {} sessions with {} are back on {}.
 {} sesiones con {} han vuelto a {}.
 
+{} set scrollback on this host to {n} lines.
+one: {} fijó el historial de desplazamiento de este host en {n} línea.
+other: {} fijó el historial de desplazamiento de este host en {n} líneas.
+
 {} shared with this screen
 {} compartido con esta pantalla
 
@@ -27929,9 +27985,6 @@ Detalles del agente
 
 Agent Details…
 Detalles del agente…
-
-Content filtered
-Contenido filtrado
 
 Context
 Contexto
@@ -32459,6 +32512,9 @@ Filtro de contenido
 
 Cut off
 Sin conexión
+
+Cut off: start it again
+Aislado: vuelve a iniciarlo
 
 {} cut off at logout
 {} caen al salir

@@ -1103,8 +1103,12 @@ fn late_output_cannot_attach_a_hidden_terminal() {
     }
 }
 
+/// What is typed while an agent's terminal is coming is held across an attach asked again
+/// by itself (a change missing from the snapshot) and reaches the same run in order once the
+/// snapshot is in; nothing typed before a failed attach reaches it. (Asked again for a gap,
+/// what was typed before the first answer was let go.)
 #[test]
-fn a_retry_holds_only_the_input_typed_during_that_attach() {
+fn input_held_across_a_retry_reaches_the_same_run_and_none_crosses_a_failed_attach() {
     let _lint = olo_kit::lint::Lint::new();
     for (gap, fail_again) in [(false, false), (true, false), (false, true)] {
         let (window, mut host, _dir) = window("input-retry", &["a"]);
@@ -1144,7 +1148,8 @@ fn a_retry_holds_only_the_input_typed_during_that_attach() {
             paste("after");
         } else {
             host.snapshot(1, "p1", "\x1b[?2004hReady", 3);
-            assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"\x1b[200~one\ntwo\x1b[201~\r");
+            let sent: &[u8] = if gap { b"\x1b[200~first\x1b[201~\x1b[200~one\ntwo\x1b[201~\r" } else { b"\x1b[200~one\ntwo\x1b[201~\r" };
+            assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, sent, "gap: {gap}");
         }
         assert!(writer.try_recv().is_err());
         window.close();
@@ -1946,4 +1951,596 @@ mod clipboard {
             w.close();
         }
     }
+}
+
+/// A host's terminal, 40 × 10, and what the host pushes of it, numbered as its changes are.
+struct HostTerminal {
+    term: GhosttyTerminal,
+    handle: String,
+    pty: String,
+    seq: u64,
+    written: usize,
+}
+
+impl HostTerminal {
+    fn new(handle: &str, pty: &str, lines: u32) -> HostTerminal {
+        let mut term = GhosttyTerminal::new(40, 10).unwrap();
+        term.set_scrollback_lines(lines as usize).unwrap();
+        HostTerminal { term, handle: handle.into(), pty: pty.into(), seq: 0, written: 0 }
+    }
+
+    /// Its program writes `lines` numbered lines more.
+    fn writes(&mut self, lines: usize) -> ServerPush {
+        let out: String = (self.written + 1..=self.written + lines).map(|n| format!("line {n}\r\n")).collect();
+        self.written += lines;
+        self.seq += 1;
+        self.term.vt_write(out.as_bytes());
+        output(&self.handle, &self.pty, self.seq, out.as_bytes())
+    }
+
+    /// It keeps `lines` lines of history from here.
+    fn keeps(&mut self, lines: u32) -> ServerPush {
+        self.seq += 1;
+        self.term.set_scrollback_lines(lines as usize).unwrap();
+        ServerPush::PtyScrollback { tree_id: "t".into(), handle: self.handle.clone(), pty_id: self.pty.clone(), seq: self.seq, lines }
+    }
+
+    /// What an attach taken now is answered with.
+    fn snapshot(&self, ended: bool) -> Held {
+        Ok(ResponseData::PtyAttached { pty_id: self.pty.clone(), snapshot: self.term.encode_snapshot().unwrap(), cols: 40, rows: 10, seq: Some(self.seq), ended })
+    }
+
+    /// The first and last lines it holds, and how many.
+    fn holds(&self) -> (String, String, usize) {
+        ends_of(&self.term.format(olo_rex_vt::FormatKind::Plain, false, true).unwrap())
+    }
+}
+
+/// The first and last lines of `text`, blank ones left out, and how many there are.
+fn ends_of(text: &str) -> (String, String, usize) {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+    (lines.first().copied().unwrap_or_default().into(), lines.last().copied().unwrap_or_default().into(), lines.len())
+}
+
+/// The host's number of lines, pushed once every terminal keeps it: in no order with what is
+/// pushed of a terminal, whose output can still be on its way.
+fn host_keeps(lines: u32) -> ServerPush {
+    ServerPush::ScrollbackChanged { lines }
+}
+
+/// The host's listing of six jobs, `j0` to `j5`, on terminals: all running, or `ended` one
+/// finished.
+fn jobs_listing(ended: Option<usize>) -> Vec<olo_armada_proto::JobRecord> {
+    (0..6)
+        .map(|n| {
+            let (id, status) = (format!("j{n}"), if ended == Some(n) { "succeeded" } else { "running" });
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "tree_id": "t", "requested_by": "@dana", "name": id, "command": ["sh", "migrate"], "cwd": "/var/tmp", "status": status, "created_at": 1, "started_at": 1, "tty": true
+            }))
+            .unwrap()
+        })
+        .collect()
+}
+
+/// The app's Jobs view showing the first of [`jobs_listing`]'s jobs, all running.
+fn show_jobs(window: &WindowHandle<ArmadaApp>) {
+    ask(window, |app, cx| {
+        app.people.present(7);
+        app.jobs = jobs_listing(None);
+        app.jobs_pane.chosen = Some("j0".into());
+        app.command("tab.board", cx);
+        app.board_pane.view = crate::board::BoardView::Jobs;
+        cx.invalidate();
+    });
+}
+
+/// The window's copy of a terminal, an agent's or a job's, holds the lines its host does as
+/// the host comes to keep fewer or more: whatever the program wrote around each change, with
+/// the host's own number pushed ahead of output still on its way, and whether the change is
+/// in the snapshot, after it or on a copy in step. A run that has ended isn't asked for again
+/// where nothing is missing after its snapshot. (The copy took the host's number as it came.
+/// Lowered and raised again as a run's last output was on its way, it kept 3,000 lines the
+/// host had let go; raised twice before its snapshot was taken, it was cut to the number
+/// between, and lost lines the host kept.)
+#[test]
+fn a_copy_holds_its_hosts_lines_through_each_change_of_the_scrollback() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, _dir) = window("term-scrollback", &["a0", "a1", "a2"]);
+    let at = olo_armada_proto::DaemonStatus { scrollback_lines: Some(50_000), ..crate::projects::test_host::status(true) };
+    ask(&window, move |app, _| app.status = Some(at));
+    for job in [false, true] {
+        let what = if job { "a job" } else { "an agent" };
+        let shown = |host: &mut PtyHost, n: usize| -> (usize, String) {
+            let k = n + if job { 3 } else { 0 };
+            if !job {
+                show(&window, &format!("a{n}"));
+            } else if n == 0 {
+                show_jobs(&window);
+            } else {
+                ask(&window, move |app, cx| {
+                    app.jobs_pane.chosen = Some(format!("j{n}"));
+                    cx.invalidate();
+                });
+            }
+            assert_eq!(host.attaches(k + 1), k + 1, "{what}'s terminal {n} was never asked for");
+            (k, if job { olo_armada_proto::job_handle(&format!("j{n}")) } else { format!("a{n}") })
+        };
+        let asking = move |app: &mut ArmadaApp| if job { app.job_terminal_asked().is_some() } else { app.term_sync.waiting() };
+        let answered = |host: &PtyHost, k: usize, answer: Held| {
+            host.answer(true, k, answer);
+            let end = Instant::now() + WAIT;
+            while ask(&window, move |app, _| asking(app)) {
+                assert!(Instant::now() < end, "{what}'s attach {k} was asked for again, or its answer never taken (hang guard)");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let copy_holds = || ends_of(&if job { job_copy(&window) } else { copy(&window) }.0);
+        let exited = |term: &HostTerminal| push(&window, ServerPush::PtyExited { tree_id: "t".into(), handle: term.handle.clone(), code: 0, pty_id: Some(term.pty.clone()) });
+
+        // (Lowered, raised again and ended while the snapshot from before is on its way.)
+        let (k, handle) = shown(&mut host, 0);
+        let mut term = HostTerminal::new(&handle, &format!("p{k}"), 50_000);
+        term.writes(15_000);
+        let before = term.snapshot(false);
+        let last = [term.writes(3_000), term.keeps(10_000), term.keeps(50_000)];
+        push(&window, host_keeps(10_000));
+        push(&window, host_keeps(50_000));
+        last.into_iter().for_each(|p| push(&window, p));
+        exited(&term);
+        answered(&host, k, before);
+        assert_eq!(copy_holds(), term.holds(), "{what}'s, lowered and raised as its snapshot was on its way");
+
+        // (Raised twice before the snapshot is taken, all of it told while the attach is out.)
+        let (k, handle) = shown(&mut host, 1);
+        let mut term = HostTerminal::new(&handle, &format!("p{k}"), 10_000);
+        push(&window, host_keeps(25_000));
+        push(&window, host_keeps(50_000));
+        for change in [term.keeps(25_000), term.keeps(50_000), term.writes(35_000)] {
+            push(&window, change);
+        }
+        answered(&host, k, term.snapshot(true));
+        assert_eq!(term.holds().0, "line 1");
+        assert_eq!(copy_holds(), term.holds(), "{what}'s, raised twice before its snapshot was taken");
+
+        // (A copy in step.)
+        let (k, handle) = shown(&mut host, 2);
+        let mut term = HostTerminal::new(&handle, &format!("p{k}"), 50_000);
+        term.writes(15_000);
+        answered(&host, k, term.snapshot(false));
+        for (lines, changes) in [(10_000, [term.writes(2_000), term.keeps(10_000), term.writes(3_000)]), (25_000, [term.writes(3_000), term.keeps(25_000), term.writes(9_000)])] {
+            push(&window, host_keeps(lines));
+            changes.into_iter().for_each(|p| push(&window, p));
+        }
+        assert_eq!(copy_holds(), term.holds(), "{what}'s, lowered then raised in step");
+        assert!(!ask(&window, move |app, _| asking(app)), "{what}'s copy in step was asked for again");
+        push(&window, host_keeps(50_000));
+    }
+    assert_eq!(host.attaches_in(7, Duration::ZERO), 6, "a terminal was asked for twice");
+    window.close();
+}
+
+/// Keys typed into an agent's terminal while its snapshot is coming, before and after one with
+/// a change missing after it (which is asked for again), reach its program in the order typed
+/// once the whole snapshot is in. (The snapshot passed over let go of what was typed before
+/// it: only what came after reached the shell.)
+#[test]
+fn keys_typed_around_a_snapshot_asked_for_again_reach_the_shell_in_order() {
+    use olo_kit::TextInput as _;
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, _dir) = window("keys-asked-again", &["a"]);
+    hold_redraw(&window);
+    let (tx, writer) = mpsc::channel();
+    ask(&window, move |app, _| {
+        app.pty_tx = tx;
+        app.status = Some(crate::projects::test_host::status(true));
+        app.agents[0].cli = CliKind::Command;
+        app.agents[0].pty_id = Some("p1".into());
+    });
+    show(&window, "a");
+    assert_eq!(host.attaches(1), 1);
+    let typed = |text: &'static str| {
+        ask(&window, move |app, cx| {
+            app.terminal.update(cx, |t, cx| {
+                t.take_keyboard(cx);
+                t.insert_text(text, cx);
+            })
+        })
+    };
+    typed("echo ");
+    push(&window, output("a", "p1", 3, b"$ "));
+    host.snapshot(0, "p1", "", 1);
+    assert_eq!(host.attaches(2), 2, "a snapshot with a change missing wasn't asked for again");
+    typed("pwd");
+    ask(&window, |_, cx| cx.headless_key_event(olo_kit::KeyDownEvent { keystroke: olo_kit::Keystroke::parse("enter").unwrap(), is_held: false })).recv_timeout(WAIT).unwrap();
+    ask(&window, |_, _| ());
+    assert!(writer.try_recv().is_err(), "keys went out before the terminal came");
+    host.snapshot(1, "p1", "$ ", 3);
+    assert_eq!(writer.recv_timeout(WAIT).map(|w| w.bytes), Ok(b"echo pwd\r".to_vec()));
+    assert!(writer.try_recv().is_err());
+    window.close();
+}
+
+/// A press and release of `button` in the middle of `node`.
+fn click(window: &WindowHandle<ArmadaApp>, node: &olo_kit_base::commands::UiNode, button: MouseButton) {
+    let at = point(px(node.x + node.width / 2.0), px(node.y + node.height / 2.0));
+    ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+    for down in [true, false] {
+        ask(window, move |_, cx| cx.headless_button(at, button, down)).recv_timeout(WAIT).unwrap();
+    }
+    ask(window, |_, _| ());
+}
+
+/// What a control of a terminal's lock offers, by its words (English or the person's).
+fn offers(words: &str, enabled: bool) -> &'static str {
+    let is = |said: &'static str| words == said || words == olo_kit::words::tr(said);
+    match (is("Unlock Terminal…"), is("Lock Terminal"), enabled) {
+        (true, _, true) => "Unlock",
+        (true, _, false) => "Unlock, greyed",
+        (_, true, true) => "Lock",
+        (_, true, false) => "Lock, greyed",
+        _ => "nothing",
+    }
+}
+
+/// The lock's button on the Output heading, as drawn.
+fn lock_button(window: &WindowHandle<ArmadaApp>) -> Option<olo_kit_base::commands::UiNode> {
+    ask(window, |_, _| ());
+    olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Button" && offers(n.name.as_deref().unwrap_or_default(), true) != "nothing")
+}
+
+/// The menu that a press on what is drawn as `role` (named `name`) opens, put away again.
+fn menu_of(window: &WindowHandle<ArmadaApp>, role: &str, name: Option<&'static str>, button: MouseButton) -> olo_kit::Menu {
+    let named = |said: Option<&str>| name.is_none_or(|name| said == Some(olo_kit::words::tr(name)));
+    let node = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == role && named(n.name.as_deref())).expect("what opens the menu is drawn");
+    click(window, &node, button);
+    let menu = ask(window, |_, cx| olo_kit::menu::shown(cx)).expect("a press opened no menu");
+    ask(window, |_, cx| olo_kit::menu::put_away(cx));
+    ask(window, |_, _| ());
+    menu
+}
+
+/// What each place that has the lock of the job's terminal shown offers: the button on the
+/// Output heading, More's menu, the terminal's own menu and the Job menu.
+fn lock_offers(window: &WindowHandle<ArmadaApp>) -> [&'static str; 4] {
+    let item = |menu: &olo_kit::Menu| {
+        menu.items
+            .iter()
+            .find_map(|item| match item {
+                olo_kit::menu::MenuItem::Action(a) if ["job.toggle_lock", "toggle-lock"].contains(&a.command.as_str()) => Some(offers(&a.label, a.enabled)),
+                _ => None,
+            })
+            .unwrap_or("nothing")
+    };
+    let button = lock_button(window).map_or("nothing", |n| offers(n.name.as_deref().unwrap_or_default(), n.enabled));
+    let bar = ask(window, |app, cx| app.menus(cx));
+    [
+        button,
+        item(&menu_of(window, "Button", Some("More"), MouseButton::Left)),
+        item(&menu_of(window, "Terminal", None, MouseButton::Right)),
+        bar.iter().map(item).find(|offered| *offered != "nothing").unwrap_or("nothing"),
+    ]
+}
+
+/// The question about unlocking a terminal, where it is open over the window, answered with
+/// its button `choice` (0 unlocks, 1 cancels): whether it was open.
+fn answer_unlock(window: &WindowHandle<ArmadaApp>, choice: usize) -> bool {
+    use olo_kit::widgets::alert::{Alert, AlertMessage};
+    // (Its window is on this one's looper: another test's is on another.)
+    let looper = ask(window, |_, _| std::thread::current().id());
+    let open = olo_kit::ask_windows_with(WAIT, move |cx, reply| {
+        if std::thread::current().id() == looper {
+            cx.flush_then(move |cx| {
+                if olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Unlock Terminal"))) {
+                    let _ = reply.send(olo_kit::LocalWindow::<Alert>::of(cx).handle(cx));
+                }
+            });
+        }
+    });
+    for alert in &open {
+        alert.update(move |alert, cx| alert.message(AlertMessage::Choose(choice), cx));
+    }
+    ask(window, |_, _| ());
+    ask(window, |_, _| ());
+    !open.is_empty()
+}
+
+/// What a person's typing in the job's terminal shown sends: a letter typed in the view, and
+/// one whose message was on its way already.
+fn job_typing_sends(window: &WindowHandle<ArmadaApp>, writer: &mpsc::Receiver<crate::PtyWrite>) -> Vec<(String, Option<String>)> {
+    use olo_kit::TextInput as _;
+    ask(window, |app, cx| {
+        app.jobs_pane.output.update(cx, |t, cx| t.insert_text("a", cx));
+        app.message(Msg::Jobs(crate::jobs_view::JobsMsg::Typed(b"b".to_vec(), 0)), cx);
+    });
+    ask(window, |_, _| ());
+    let mut sent: Vec<_> = writer.try_iter().map(|w| (String::from_utf8_lossy(&w.bytes).into_owned(), w.pty_id)).collect();
+    sent.sort();
+    sent
+}
+
+/// What a test saw that isn't what it is to be, each case told: one that fails hides none
+/// after it.
+#[derive(Default)]
+struct Wrong(Vec<String>);
+
+impl Wrong {
+    fn unless<T: PartialEq + std::fmt::Debug>(&mut self, seen: T, right: T, case: &str) {
+        if seen != right {
+            self.0.push(format!("{case}: {seen:?}, not {right:?}"));
+        }
+    }
+}
+
+/// A job's terminal shown live can be unlocked and typed into only while the window holds a
+/// whole copy of it. Till the first is in, and from a change missing till the next, every
+/// place that unlocks it is greyed, no question about it opens or takes hold, and what is
+/// typed goes nowhere. One unlocked before can be locked all the while, and stays unlocked
+/// for the copy after. (Its buttons took a press as it was being read, so it came unlocked,
+/// and past a missing change it was typed into over a screen no longer its host's.)
+#[test]
+fn a_jobs_terminal_is_unlocked_and_typed_into_only_while_its_copy_is_whole() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, _dir) = window("job-lock-whole", &[]);
+    let (tx, writer) = mpsc::channel();
+    ask(&window, move |app, _| app.pty_tx = tx);
+    let handle = olo_armada_proto::job_handle("j0");
+    let keeps = |seq| ServerPush::PtyScrollback { tree_id: "t".into(), handle: olo_armada_proto::job_handle("j0"), pty_id: "p2".into(), seq, lines: 25_000 };
+    let toggle = || ask(&window, |app, cx| app.message(Msg::Jobs(crate::jobs_view::JobsMsg::ToggleLock), cx));
+    let locked = || ask(&window, |app, cx| app.jobs_pane.output.read(cx).is_locked());
+    let answered = || {
+        let end = Instant::now() + WAIT;
+        while ask(&window, |app, _| app.job_terminal_asked().is_some()) {
+            assert!(Instant::now() < end, "an attach's answer was never taken (hang guard)");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let greyed = ["Unlock, greyed"; 4];
+    let nowhere = Vec::<(String, Option<String>)>::new();
+    let both = || vec![("a".to_owned(), Some("p2".to_owned())), ("b".to_owned(), Some("p2".to_owned()))];
+    let mut wrong = Wrong::default();
+
+    // (Being read: its first attach out, then asked again, a change missing after the answer.)
+    show_jobs(&window);
+    assert_eq!(host.attaches(1), 1, "the job's terminal was never asked for");
+    for again in [false, true] {
+        let case = if again { "asked for again before a whole copy" } else { "asked for" };
+        if again {
+            push(&window, output(&handle, "p2", 3, b"$ "));
+            host.snapshot(0, "p2", "", 1);
+            assert_eq!(host.attaches(2), 2, "a job's snapshot with a change missing wasn't asked for again");
+        }
+        wrong.unless(lock_offers(&window), greyed, &format!("{case}, its lock's button and menus"));
+        toggle();
+        wrong.unless(answer_unlock(&window, 1), false, &format!("{case}, the question open"));
+        wrong.unless(job_typing_sends(&window, &writer), nowhere.clone(), &format!("{case}, typing"));
+    }
+
+    // (Whole: unlocked by its button and the question's.)
+    host.snapshot(1, "p2", "$ ", 3);
+    assert_eq!(job_copy_comes_to(&window, "$"), "$");
+    let unlock = |wrong: &mut Wrong, case: &str| {
+        wrong.unless(lock_offers(&window), ["Unlock"; 4], case);
+        click(&window, &lock_button(&window).expect("the lock's button is drawn"), MouseButton::Left);
+        assert!(answer_unlock(&window, 0), "{case}: the button asked nothing");
+        assert!(!locked(), "{case}: the question's Unlock left it locked");
+    };
+    unlock(&mut wrong, "whole");
+    wrong.unless(job_typing_sends(&window, &writer), both(), "unlocked, typing");
+
+    // (Change 4 missing, unlocked: nothing typed goes till the next whole copy, after a
+    // refusal either.)
+    push(&window, keeps(5));
+    assert_eq!(host.attaches(3), 3, "a change missing asked nothing");
+    wrong.unless(lock_offers(&window), ["Lock"; 4], "a change missing, unlocked, its lock's button and menus");
+    wrong.unless(job_typing_sends(&window, &writer), nowhere.clone(), "a change missing, typing");
+    host.answer(true, 2, Err("snapshot_err"));
+    answered();
+    wrong.unless(job_typing_sends(&window, &writer), nowhere.clone(), "its snapshot refused, typing");
+    push(&window, output(&handle, "p2", 6, b"ls"));
+    assert_eq!(host.attaches(4), 4, "a terminal refused wasn't asked for as its program wrote");
+    host.snapshot(3, "p2", "$ ls", 6);
+    assert_eq!(job_copy_comes_to(&window, "$ ls"), "$ ls");
+    wrong.unless(job_typing_sends(&window, &writer), both(), "whole again, still unlocked, typing");
+
+    // (Change 7 missing: locked meanwhile, it can't be unlocked till it is whole.)
+    push(&window, keeps(8));
+    assert_eq!(host.attaches(5), 5, "a change missing asked nothing");
+    click(&window, &lock_button(&window).expect("the lock's button is drawn"), MouseButton::Left);
+    wrong.unless(locked(), true, "a change missing, locked by its button");
+    wrong.unless(lock_offers(&window), greyed, "a change missing, locked, its lock's button and menus");
+    toggle();
+    wrong.unless(answer_unlock(&window, 1), false, "a change missing, locked, the question open");
+    // (What the question's Unlock sends the view.)
+    ask(&window, |app, cx| app.jobs_pane.output.update(cx, |t, cx| t.message(crate::terminal_view::TermMsg::Command("unlocked".into()), cx)));
+    wrong.unless(locked(), true, "a change missing, locked, an Unlock come late");
+    host.snapshot(4, "p2", "$ ls", 8);
+    answered();
+    if !locked() {
+        toggle();
+    }
+
+    // (Asked with a whole copy, answered past change 9 missing.)
+    wrong.unless(lock_offers(&window), ["Unlock"; 4], "whole again, locked");
+    toggle();
+    push(&window, keeps(10));
+    assert_eq!(host.attaches(6), 6, "a change missing asked nothing");
+    assert!(answer_unlock(&window, 0), "the button asked nothing");
+    wrong.unless(locked(), true, "asked before a change went missing, answered after");
+    window.close();
+    assert!(wrong.0.is_empty(), "{:#?}", wrong.0);
+}
+
+/// A job whose program has ended while its terminal is shown live keeps its last screen, its
+/// lock greyed, and takes nothing typed, from the first word of the end: pushed before the
+/// snapshot came, said in the answer alone, pushed to a terminal unlocked, or said by the
+/// listing alone. An older listing after it says that the job runs. A press on its lock and
+/// an answer to unlock it, handled right behind that word before anything is drawn, do
+/// nothing either. Another terminal's end changes nothing. (What was typed went to a terminal
+/// whose program had ended till the listing said so, and again after an older one.)
+#[test]
+fn a_job_whose_program_has_ended_keeps_its_picture_and_takes_no_keys() {
+    use crate::jobs_view::{Attach, JobsMsg};
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, mut host, _dir) = window("job-ended-shown", &[]);
+    let (tx, writer) = mpsc::channel();
+    ask(&window, move |app, _| app.pty_tx = tx);
+    let mut wrong = Wrong::default();
+    let hows = [
+        "its end pushed before its snapshot",
+        "its end said in the answer alone",
+        "its end pushed, unlocked",
+        "its end pushed, a press right behind it",
+        "its end pushed before its snapshot, a press right behind that",
+        "its end listed alone, a press right behind it",
+    ];
+    for (n, how) in hows.into_iter().enumerate() {
+        if n == 0 {
+            show_jobs(&window);
+        } else {
+            ask(&window, move |app, cx| {
+                app.jobs_pane.chosen = Some(format!("j{n}"));
+                cx.invalidate();
+            });
+        }
+        assert_eq!(host.attaches(n + 1), n + 1, "job {n}'s terminal was never asked for");
+        let pty = format!("p{n}");
+        let exited = |pty: &str| ServerPush::PtyExited { tree_id: "t".into(), handle: olo_armada_proto::job_handle(&format!("j{n}")), code: 0, pty_id: Some(pty.into()) };
+        let ends = |pty: &str| push(&window, exited(pty));
+        // (All handled in one turn: no frame is drawn between them. Whether the press opened
+        // the question, and whether an Unlock from one took hold.)
+        let with_a_press_behind = |msg: Msg| {
+            let unlocked = ask(&window, move |app, cx| {
+                app.message(msg, cx);
+                app.message(Msg::Jobs(JobsMsg::ToggleLock), cx);
+                app.jobs_pane.output.update(cx, |t, cx| {
+                    t.message(crate::terminal_view::TermMsg::Command("unlocked".into()), cx);
+                    matches!(t.lock(), crate::terminal_view::Lock::Unlocked(_))
+                })
+            });
+            (answer_unlock(&window, 1), unlocked)
+        };
+        let neither = (false, false);
+        let list = |ended| ask(&window, move |app, cx| app.message(Msg::JobsLoaded(app.connect_generation, "t".into(), Some(jobs_listing(ended)), None, None), cx));
+        // (To type, a person unlocks it first, where they can.)
+        let typing = || {
+            if let Some(button) = lock_button(&window).filter(|b| b.enabled && offers(b.name.as_deref().unwrap_or_default(), true) == "Unlock") {
+                click(&window, &button, MouseButton::Left);
+                answer_unlock(&window, 0);
+            }
+            job_typing_sends(&window, &writer)
+        };
+        if n == 0 || n == 4 {
+            ends(&pty);
+        }
+        let says = format!("done {n}");
+        match n {
+            1 => host.last_screen(n, &pty, &says, 4, false),
+            // (Handed to the window here, so that the press is right behind it.)
+            4 => {
+                let mut term = GhosttyTerminal::new(140, 50).unwrap();
+                term.vt_write(says.as_bytes());
+                let snapshot = Attach::Snapshot { pty_id: pty.clone(), seq: Some(4), bytes: term.encode_snapshot().unwrap(), ended: false };
+                let asked = ask(&window, |app, _| app.job_terminal_asked()).expect("its attach is out");
+                wrong.unless(with_a_press_behind(Msg::Jobs(JobsMsg::Attached(format!("j{n}"), asked, snapshot))), neither, &format!("{how}, the question open and unlocked"));
+            }
+            _ => host.snapshot(n, &pty, &says, 4),
+        }
+        assert_eq!(job_copy_comes_to(&window, &says), says);
+        match n {
+            2 => {
+                ends("p9");
+                wrong.unless(typing(), vec![("a".into(), Some(pty.clone())), ("b".into(), Some(pty.clone()))], "another terminal's end, typing");
+                ends(&pty);
+            }
+            3 => wrong.unless(with_a_press_behind(Msg::Push(Box::new(exited(&pty)))), neither, &format!("{how}, the question open and unlocked")),
+            5 => {
+                let visit = ask(&window, |app, _| app.connect_generation);
+                let listing = Msg::JobsLoaded(visit, "t".into(), Some(jobs_listing(Some(n))), None, None);
+                wrong.unless(with_a_press_behind(listing), neither, &format!("{how}, the question open and unlocked"));
+            }
+            _ => {}
+        }
+        for listed in [false, true] {
+            let case = if listed { format!("{how}, listed as running after") } else { how.to_owned() };
+            if listed {
+                list(None);
+            }
+            wrong.unless(lock_offers(&window), ["Unlock, greyed"; 4], &format!("{case}, its lock's button and menus"));
+            wrong.unless(typing(), Vec::new(), &format!("{case}, typing"));
+            wrong.unless(job_copy(&window).0, says.clone(), &format!("{case}, its last screen"));
+        }
+    }
+    assert_eq!(host.attaches_in(7, Duration::ZERO), 6, "a job that had ended was asked for again");
+    window.close();
+    assert!(wrong.0.is_empty(), "{:#?}", wrong.0);
+}
+
+/// A paste begun in a job's unlocked terminal while a change of its copy is missing is never
+/// sent. Paste is greyed in the terminal's menu meanwhile, and one asked for all the same
+/// sends neither the clipboard's text nor the Return pressed behind it, though both come once
+/// the next whole copy is in. Whole, Paste is on, and its text goes ahead of the Return
+/// behind it. (Asked for in the gap, both went to the program once the copy was whole.)
+#[test]
+fn a_paste_begun_while_a_jobs_copy_is_incomplete_is_never_sent() {
+    // (In a process of its own: Paste is greyed with no text on the clipboard, and the tests
+    // of a process share one.)
+    if crate::command_keys::keys_of_run("term_sync::window_tests::a_paste_begun_while_a_jobs_copy_is_incomplete_is_never_sent").is_none() {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string("on it".into()));
+    let (tx, settled) = mpsc::channel();
+    olo_kit::clipboard::paste_item(move |item| tx.send(item.and_then(|i| i.text())).unwrap());
+    assert_eq!(settled.recv_timeout(WAIT).unwrap().as_deref(), Some("on it"));
+
+    let (window, mut host, _dir) = window("job-paste-gap", &[]);
+    let (tx, writer) = mpsc::channel();
+    ask(&window, move |app, _| app.pty_tx = tx);
+    // (Its clock held: a paste is given up two seconds after it was asked.)
+    ask(&window, |app, cx| app.jobs_pane.output.update(cx, |t, _| t.redraw_time = Some(Instant::now())));
+    let paste_on = || {
+        let menu = menu_of(&window, "Terminal", None, MouseButton::Right);
+        menu.items.iter().any(|item| matches!(item, olo_kit::menu::MenuItem::Action(a) if a.command.as_str() == "paste" && a.enabled))
+    };
+    // (Paste, Return, and the clipboard's answer once `meanwhile` is done: what is sent.)
+    let pasted = |text: &'static str, meanwhile: &mut dyn FnMut()| {
+        let reply = ask(&window, |app, cx| app.jobs_pane.output.update(cx, |t, cx| t.text_reply(cx)));
+        ask(&window, |app, cx| {
+            app.jobs_pane.output.update(cx, |t, cx| t.take_keyboard(cx));
+            cx.headless_key("enter")
+        })
+        .recv_timeout(WAIT)
+        .unwrap();
+        ask(&window, |_, _| ());
+        meanwhile();
+        reply(Some(olo_kit::ClipboardItem::new_string(text.into())));
+        // (The view's turn, then the window's.)
+        ask(&window, |_, _| ());
+        ask(&window, |_, _| ());
+        writer.try_iter().map(|w| (String::from_utf8(w.bytes).unwrap(), w.pty_id)).collect::<Vec<_>>()
+    };
+    let mut wrong = Wrong::default();
+
+    show_jobs(&window);
+    assert_eq!(host.attaches(1), 1, "the job's terminal was never asked for");
+    host.snapshot(0, "p0", "$ ", 1);
+    assert_eq!(job_copy_comes_to(&window, "$"), "$");
+    ask(&window, |app, cx| app.jobs_pane.output.update(cx, |t, cx| t.message(crate::terminal_view::TermMsg::Command("unlocked".into()), cx)));
+    wrong.unless(paste_on(), true, "whole, Paste on");
+
+    // (Change 2 missing.)
+    push(&window, output(&olo_armada_proto::job_handle("j0"), "p0", 3, b"s"));
+    assert_eq!(host.attaches(2), 2, "a change missing asked nothing");
+    wrong.unless(paste_on(), false, "a change missing, Paste on");
+    let sent = pasted("echo one", &mut || {
+        host.snapshot(1, "p0", "$ ls", 3);
+        assert_eq!(job_copy_comes_to(&window, "$ ls"), "$ ls");
+    });
+    wrong.unless(sent, Vec::new(), "a paste begun with a change missing, answered once whole");
+
+    wrong.unless(paste_on(), true, "whole again, Paste on");
+    let to_it = |s: &str| (s.to_owned(), Some("p0".to_owned()));
+    wrong.unless(pasted("echo two", &mut || ()), vec![to_it("echo two"), to_it("\r")], "whole again, a paste");
+    window.close();
+    assert!(wrong.0.is_empty(), "{:#?}", wrong.0);
 }
