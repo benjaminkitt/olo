@@ -1019,6 +1019,21 @@ this reason. Keep the client's id in the object's data at bind
 (`SessionEndManager { client }` in `crates/app_server/src/session_end.rs`)
 and use that one in `destroyed`.
 
+### A client a protocol error ended never calls `disconnected` (2026-12-22)
+
+app_server runs wayland-backend 0.3.17 on the system libwayland (Smithay's
+`use_system_lib`, from the `egl` feature). When app_server posts a
+protocol error to a client (`post_error`, as Smithay does when a lock
+screen asks to cover one output twice), wayland-backend marks the client
+dead at once. When libwayland destroys the client afterwards, the
+destroy listener finds it already dead and skips
+`ClientData::disconnected`, so the `gone` flag `spawn_private` hands out
+stays false. A lock screen ended this way was never started again, and
+the session stayed locked with nothing on screen. To tell whether such a
+program has ended, ask for its client data as well:
+`get_client_data(id)` on the backend handle fails for a client that is
+gone either way (`private_ended` in `crates/app_server/src/lock.rs`).
+
 ### libwayland's server drops what a client sent just before it closed (2026-12-22, #162)
 
 `libwayland-server` ends a client as soon as its socket hangs up and
