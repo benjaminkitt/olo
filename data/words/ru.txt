@@ -3245,7 +3245,7 @@ Changed by {} {}
 Изменил(а) {} {}
 
 Changed elsewhere: Cancel to see it.
-Изменено в другом месте: нажмите «Отменить», чтобы увидеть.
+Изменено в другом месте: нажмите «Отмена», чтобы увидеть.
 
 Changed elsewhere: Revert to see it.
 Изменено в другом месте: нажмите «Восстановить», чтобы увидеть.
@@ -12596,7 +12596,7 @@ Olo couldn’t sign in to the outgoing server.
 Olo не удалось войти на сервер исходящей почты.
 
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
-На этом компьютере нет приложения для {}. Введите ID и секрет клиента (Google Cloud ▸ проект Olo ▸ Clients) или нажмите «Отменить», затем «Добавить учётную запись Google…», чтобы поручить настройку агенту.
+На этом компьютере нет приложения для {}. Введите ID и секрет клиента (Google Cloud ▸ проект Olo ▸ Clients) или нажмите «Отмена», затем «Добавить учётную запись Google…», чтобы поручить настройку агенту.
 
 Olo has no Token Manager for that host.
 У Olo нет Token Manager для этого хоста.
