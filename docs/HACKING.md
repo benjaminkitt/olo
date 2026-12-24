@@ -12920,7 +12920,7 @@ workspace's: a click opens the modes for that display's workspace
 find the headings as `Button`s ("D1 Workspace 2", `selected` for the
 one showing).
 The tray's status icons (upgrade, a recording, DiskBackup, a share, a
-film playing on an AirPlay receiver ("AirPlay"), agent screens, battery, Ethernet,
+film playing on an AirPlay receiver ("AirPlay"), agent screens, battery, Bluetooth, Ethernet,
 Wi-Fi, volume, notifications, the Caffeinated cup and the approval key,
 `status::draw_key`, `approve.rs`: see "Approving without asking") sit on
 a 22 px grid in a recessed well, in as many rows as they need, shared
@@ -12941,6 +12941,14 @@ DNS servers, interface, hardware address, bytes received and sent
 Network Preferences…. The addresses and rates aren't in `Status` (the
 tray doesn't draw them, and a rate changes every few seconds): the
 watch keeps them aside (`status::links`) for the menu to read.
+
+Bluetooth's rune (`status::draw_bluetooth`) shows while there's an
+adapter: dim while it's off, a dot at each side while a device is
+connected. Its menu (`bluetooth_menu`) turns it on or off and lists the
+paired devices, where a click connects or disconnects one. A failure is
+said in a notification. It follows BlueZ's signals
+(`olo_system::bluetooth::watch`). `OLO_BLUETOOTH_DEMO=1` shows made-up
+devices, and then its commands do nothing.
 
 Other programs' tray icons come first in the well (`sni.rs`): Deskbar is
 the session's StatusNotifierWatcher (`org.kde.StatusNotifierWatcher`,
