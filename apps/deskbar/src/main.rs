@@ -2010,6 +2010,11 @@ impl Deskbar {
                 let address = self.status.airpods.as_ref().map(|a| a.address.clone()).unwrap_or_default();
                 spawn(&format!("olo-airpods --address {address} --{what}"));
             }
+            Some(("bluetooth", what)) => {
+                if let Some(b) = &self.status.bluetooth {
+                    bluetooth_command(b.adapter.clone(), what);
+                }
+            }
             // The phone: its own command line (`olo-phone --copy-code`,
             // `--reconnect`).
             // (And Phone, the app: `olo-phone` with nothing asked.)
@@ -3237,6 +3242,54 @@ fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links) ->
     m.separator().settings_item("network", if kind == Kind::Wifi { "pref:network/Wi-Fi" } else { "pref:network/Ethernet" })
 }
 
+/// Bluetooth's tip: what's connected, or that it's off.
+fn bluetooth_tip(b: &status::Bluetooth) -> String {
+    if !b.powered {
+        return olo_kit::words::tr("Bluetooth is off.").to_owned();
+    }
+    let names: Vec<&str> = b.connected().map(|d| d.name.as_str()).collect();
+    if names.is_empty() { olo_kit::tr!("{}: Not Connected", "Bluetooth") } else { format!("Bluetooth: {}", names.join(", ")) }
+}
+
+/// Bluetooth's menu: on or off, the paired devices (the connected ones
+/// checked, a click connects or disconnects), and its preferences.
+fn bluetooth_menu(b: &status::Bluetooth) -> Menu {
+    let mut m = Menu::new("Bluetooth").item("Bluetooth", if b.powered { "bluetooth:off" } else { "bluetooth:on" }).checked(b.powered).separator();
+    if b.powered && !b.devices.is_empty() {
+        for d in &b.devices {
+            let name = match d.battery.filter(|_| d.connected) {
+                Some(level) => format!("{}, {level}%", d.name),
+                None => d.name.clone(),
+            };
+            named_item(&mut m, &name, format!("bluetooth:{} {}", if d.connected { "disconnect" } else { "connect" }, d.path), None);
+            m = m.checked(d.connected);
+        }
+        m = m.separator();
+    }
+    m.settings_item("bluetooth", "pref:bluetooth")
+}
+
+/// What Bluetooth's menu asks, on a thread (connecting takes seconds). A
+/// failure is said in a notification.
+fn bluetooth_command(adapter: String, what: &str) {
+    use olo_system::bluetooth as bt;
+    if status::bluetooth_demo() {
+        return;
+    }
+    let what = what.to_owned();
+    std::thread::spawn(move || {
+        let (done, failed) = match what.split_once(' ') {
+            Some(("connect", device)) => (bt::connect(device), "The device didn't connect."),
+            Some(("disconnect", device)) => (bt::disconnect(device), "The device couldn't be disconnected."),
+            _ => (bt::set_powered(&adapter, what == "on"), "Bluetooth couldn't be turned on or off."),
+        };
+        if let Err(e) = done {
+            tracing::warn!("bluetooth: {what}: {e}");
+            olo_kit::notify::Notifier::with_events("Bluetooth", "olo-preferences", |_| {}).show(None, olo_kit::notify::Note::new(olo_kit::words::tr(failed)).icon("bluetooth"));
+        }
+    });
+}
+
 /// The bell's menu.
 fn notifications_menu(quiet: bool) -> Menu {
     Menu::new("Notifications")
@@ -4254,6 +4307,7 @@ impl Deskbar {
                 st.battery.is_some(),
                 // (A network wanting its sign-in page: a captive portal.)
                 st.portal.is_some(),
+                st.bluetooth.is_some(),
                 st.wired.is_some(),
                 st.wifi.is_some(),
                 st.volume.is_some(),
@@ -4727,6 +4781,17 @@ impl Deskbar {
             d.hits.push(h.on_any_button(move |e, _| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
                     olo_system::network::open_portal(&p);
+                }
+            }));
+        }
+        if let Some(b) = st.bluetooth.clone() {
+            let (powered, connected) = (b.powered, b.connected().next().is_some());
+            let (r, h) = tray_item(&mut d, "bluetooth", bluetooth_tip(&b), Box::new(move |g, r| status::draw_bluetooth(g, r, &theme::palette(), powered, connected)));
+            let (m, v) = (model.clone(), view.clone());
+            d.hits.push(h.on_any_button(move |e, cx| {
+                if matches!(button(e), MouseButton::Left | MouseButton::Right) {
+                    let mm = m.clone();
+                    open_menu(cx, &v, "tray:bluetooth", r, bluetooth_menu(&b), move |cmd, cx| run(&mm, cmd, cx));
                 }
             }));
         }
@@ -7326,6 +7391,18 @@ mod tests {
         assert_eq!(fold_of(true, &shown, one, two, 0, 1, 3), Some((false, 3)));
         // Nothing in it: nothing to put away.
         assert_eq!(fold_of(true, &shown, one, one, 2, 0, 0), None);
+    }
+
+    /// Each device's click does the opposite of how it stands, and with
+    /// Bluetooth off only turning it on is offered.
+    #[test]
+    fn bluetooth_menu_connects_what_is_not_connected() {
+        let device = |name: &str, connected| status::BluetoothDevice { path: format!("/{name}"), name: name.into(), connected, battery: None };
+        let mut b = status::Bluetooth { adapter: "/hci0".into(), powered: true, devices: vec![device("headphones", true), device("mouse", false)] };
+        let commands = |b: &status::Bluetooth| -> Vec<String> { bluetooth_menu(b).items.iter().filter_map(|i| if let MenuItem::Action(a) = i { Some(a.command.to_string()) } else { None }).collect() };
+        assert_eq!(commands(&b), ["bluetooth:off", "bluetooth:disconnect /headphones", "bluetooth:connect /mouse", "pref:bluetooth"]);
+        b.powered = false;
+        assert_eq!(commands(&b), ["bluetooth:on", "pref:bluetooth"]);
     }
 
     #[test]

@@ -426,7 +426,7 @@ pub fn set_alias(device: &str, name: &str) -> Result<()> {
 /// Call `changed` (on a thread of its own) whenever BlueZ's devices or
 /// adapters come, go, connect, disconnect, pair or are renamed; a burst
 /// is told once. Signal strengths and other chatter while searching
-/// aren't told. Nothing is polled: the thread sleeps until BlueZ says
+/// aren't told; BlueZ itself starting or stopping is. Nothing is polled: the thread sleeps until BlueZ says
 /// something.
 pub fn watch(changed: impl Fn() + Send + 'static) -> Result<()> {
     use zbus::{MatchRule, message::Type};
@@ -436,8 +436,10 @@ pub fn watch(changed: impl Fn() + Send + 'static) -> Result<()> {
     let messages = zbus::blocking::MessageIterator::from(&conn);
     let objects = MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface("org.freedesktop.DBus.ObjectManager")?.build();
     let props = MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface("org.freedesktop.DBus.Properties")?.member("PropertiesChanged")?.build();
+    let owner = MatchRule::builder().msg_type(Type::Signal).sender("org.freedesktop.DBus")?.interface("org.freedesktop.DBus")?.member("NameOwnerChanged")?.arg(0, DEST)?.build();
     dbus.add_match_rule(objects)?;
     dbus.add_match_rule(props)?;
+    dbus.add_match_rule(owner)?;
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     std::thread::Builder::new().name("bluez-signals".into()).spawn(move || {
         let _keep = (conn, dbus);
@@ -447,7 +449,7 @@ pub fn watch(changed: impl Fn() + Send + 'static) -> Result<()> {
             }
             let h = m.header();
             let tell = match h.member().map(|m| m.as_str()) {
-                Some("InterfacesAdded" | "InterfacesRemoved") => true,
+                Some("InterfacesAdded" | "InterfacesRemoved" | "NameOwnerChanged") => true,
                 Some("PropertiesChanged") => m.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>().is_ok_and(|(iface, props, gone)| {
                     (iface == DEVICE || iface == ADAPTER || iface == BATTERY) && props.keys().chain(gone.iter()).any(|k| TOLD.contains(&k.as_str()) || iface == BATTERY)
                 }),

@@ -67,6 +67,59 @@ pub fn wifi_bars(strength: u32, was: Option<u8>) -> u8 {
 }
 const WIFI_HOLD: u32 = 4;
 
+/// The Bluetooth adapter and the devices paired with it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bluetooth {
+    pub adapter: String,
+    pub powered: bool,
+    pub devices: Vec<BluetoothDevice>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BluetoothDevice {
+    pub path: String,
+    pub name: String,
+    pub connected: bool,
+    pub battery: Option<u8>,
+}
+
+impl Bluetooth {
+    fn of(s: olo_system::bluetooth::Status) -> Option<Bluetooth> {
+        let adapter = s.adapter?;
+        let devices = s.devices.into_iter().filter(|d| d.paired).map(|d| BluetoothDevice { path: d.path, name: d.name, connected: d.connected, battery: d.battery }).collect();
+        Some(Bluetooth { adapter: adapter.path, powered: adapter.powered, devices })
+    }
+
+    pub fn connected(&self) -> impl Iterator<Item = &BluetoothDevice> {
+        self.devices.iter().filter(|d| self.powered && d.connected)
+    }
+}
+
+/// Made-up devices in place of this computer's, as in Preferences ▸
+/// Bluetooth, for a look headless: a test session shares the real adapter.
+pub fn bluetooth_demo() -> bool {
+    std::env::var_os("OLO_BLUETOOTH_DEMO").is_some()
+}
+
+fn watch_bluetooth(changed: impl Fn(Option<Bluetooth>) + Send + 'static) {
+    if bluetooth_demo() {
+        let device = |name: &str, connected, battery| BluetoothDevice { path: format!("/demo/{connected}"), name: name.into(), connected, battery };
+        return changed(Some(Bluetooth { adapter: "/demo".into(), powered: true, devices: vec![device("Studio Headphones", true, Some(80)), device("Travel Mouse", false, None)] }));
+    }
+    let _ = std::thread::Builder::new().name("deskbar-bluetooth".into()).spawn(move || {
+        let changed = Arc::new(Mutex::new(changed));
+        let read = move || {
+            let now = olo_system::bluetooth::status().ok().and_then(Bluetooth::of);
+            changed.lock().unwrap()(now);
+        };
+        // (Followed before it's first read, so nothing between is missed.)
+        if let Err(e) = olo_system::bluetooth::watch(read.clone()) {
+            tracing::debug!("bluetooth: {e}");
+        }
+        read();
+    });
+}
+
 /// A wired link connected.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wired {
@@ -85,6 +138,8 @@ pub struct Status {
     pub battery: Option<Battery>,
     pub wifi: Option<Wifi>,
     pub wired: Option<Wired>,
+    /// The Bluetooth adapter (None without one, or without BlueZ).
+    pub bluetooth: Option<Bluetooth>,
     /// What carries the default route, of the links.
     pub primary: Option<olo_system::network::Kind>,
     /// A network that wants its sign-in page first (a captive portal).
@@ -463,6 +518,7 @@ impl Status {
             battery,
             wifi,
             wired,
+            bluetooth,
             primary,
             portal,
             volume,
@@ -513,6 +569,8 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
         let battery = b.map(|b| Battery { percent: b.percent, plugged: b.plugged_in(), charging: b.state == olo_system::battery::State::Charging });
         publish(&on_battery, |s| s.battery = battery);
     });
+    let on_bluetooth = shared.clone();
+    watch_bluetooth(move |b| publish(&on_bluetooth, |s| s.bluetooth = b));
     let on_links = shared.clone();
     if let Err(e) = olo_system::network::watch_links(move |l| {
         let wifi = l.wifi.as_ref().map(|w| (w.ssid.clone(), w.strength));
@@ -924,6 +982,19 @@ pub fn draw_wifi(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, bars: Option<u
     for i in 1..=3 {
         let color = if i <= bars { ink(p) } else { dim(p) };
         arc(g, origin, 3.5 * i as f32, 1.5, 1.75 * pi, 0.5 * pi, color);
+    }
+}
+
+/// Bluetooth's rune: dim while it's off, a dot at each side while a
+/// device is connected.
+pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, powered: bool, connected: bool) {
+    let (cx, cy) = (f32::from(r.center().x), f32::from(r.center().y));
+    let color = if powered { ink(p) } else { dim(p) };
+    let rune = [(-3.5, -3.5), (3.5, 3.5), (0.0, 7.0), (0.0, -7.0), (3.5, -3.5), (-3.5, 3.5)].map(|(x, y)| (cx + x, cy + y));
+    polyline(g, &rune, 1.4, false, color);
+    if connected {
+        disc(g, (cx - 6.0, cy), 1.2, color);
+        disc(g, (cx + 6.0, cy), 1.2, color);
     }
 }
 
