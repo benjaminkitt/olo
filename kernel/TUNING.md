@@ -518,8 +518,8 @@ doesn't govern it. "Graphics memory in 2 MB pieces", below.
 
 ## Background work kept to the memory that is to be had for nothing
 
-Preferences ▸ Performance, "Give compilers and linkers only spare
-memory": off as it comes, the person's to turn on, and there to turn
+Preferences ▸ Performance, "Background programs give up their memory
+first": off as it comes, the person's to turn on, and there to turn
 on only in a session Olo's login divided (docs/HACKING.md, "The
 session divided" under the login screen and "The background group"
 under the supervisor). How it came to be this is the order of this
@@ -724,7 +724,10 @@ commit):
   processors is idle against the desktop.
 - **Who goes in**: compilers and linkers by their own name, never
   what starts them, so nothing anyone waits on at a window is ever in
-  it; what they start themselves is born there.
+  it; what they start themselves is born there. (Since 2026-12-23,
+  Ben's choice: every program on the Background list and what it
+  starts, less what has had the active window. The rule and the
+  keeper are the same; docs/HACKING.md, "The background group".)
 - **One keeper**, with a lock, the allowance read back at every
   look, a guard that lifts it if the supervisor ends by any road, off
   read back, and none of it on the supervisor's realtime thread.

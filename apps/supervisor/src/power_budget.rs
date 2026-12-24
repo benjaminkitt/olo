@@ -73,8 +73,7 @@ impl Budget {
         if before != self.limited
             && let Ok(data) = serde_json::to_vec(&self.limited)
         {
-            let part = self.state.with_extension("part");
-            let _ = std::fs::write(&part, data).and_then(|()| std::fs::rename(part, &self.state));
+            let _ = olo_xdg::replace_file(&self.state, &data);
         }
     }
 }

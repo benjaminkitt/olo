@@ -33,7 +33,7 @@ use crate::{
     Access, Shared,
     actions::Action,
     details::Details,
-    processes::{PRIORITIES, signal_menu, state_name},
+    processes::{Background, BackgroundChange, PRIORITIES, Said, signal_menu, state_name},
     sample::{Proc, System},
     sections::{self, duration},
     tell,
@@ -80,6 +80,8 @@ pub enum Msg {
     Tab(usize),
     /// Something that couldn't be done.
     Alert(String),
+    /// What came of a change to the Background list made here.
+    Said(Said),
 }
 
 pub struct Inspector {
@@ -167,6 +169,12 @@ impl Inspector {
         let (pid, access) = (self.pid, self.shared.access);
         if let Some(actions) = crate::process_actions(command) {
             return crate::act_all(access, actions, cx);
+        }
+        if let Some(change) = BackgroundChange::of_command(command, crate::uid(), |pid| self.seen.proc.as_ref().filter(|p| p.pid == pid), &self.shared.background) {
+            let me = cx.messenger();
+            return change.save(move |said| {
+                me.send(Msg::Said(said));
+            });
         }
         if let Some(path) = command.strip_prefix("open-path:") {
             let _ = olo_kit::tracker::open(std::path::Path::new(path));
@@ -641,13 +649,13 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32
         }
         out = out.child(gap());
     }
-    if let Some(l) = lowered {
+    if let Some(l) = lowered.filter(|l| l.is_lowered()) {
         out = out
             .child(heading(tr("Lowered").into()))
             .child(para(
                 olo_kit::tr!(
                     "As {}: nice {} → {}, {} scheduling, {} I/O priority{}, so the active window’s app and Olo stay quick.",
-                    l.why,
+                    sections::why(l),
                     l.nice_before,
                     l.nice,
                     l.policy,
@@ -657,6 +665,9 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32
                 text,
             ))
             .child(gap());
+    }
+    if let Some(limit) = lowered.and_then(|l| l.cores.as_ref()) {
+        out = out.child(heading(tr("Core limit").into())).child(para(olo_kit::tr!("As background work, it runs only on {}.", sections::cpus_text(&limit.to)), text)).child(gap());
     }
     if favoured {
         out = out.child(heading(tr("Favoured").into())).child(para(olo_kit::words::tr("It has the active window: never lowered while it does.").into(), text)).child(gap());
@@ -681,6 +692,7 @@ impl View for Inspector {
             Msg::Details(d) => self.take(d.map(|d| *d)),
             Msg::Tab(tab) => self.tab = tab.min(TABS.len() - 1),
             Msg::Alert(message) => crate::alert(&message, cx),
+            Msg::Said(said) => said.show(cx),
         }
         cx.invalidate();
     }
@@ -701,7 +713,9 @@ impl View for Inspector {
         let proc = self.seen.proc.clone();
         let bar = MenuBar::of(self, cx, |v, _| {
             let nices: Vec<i32> = v.seen.proc.iter().map(|p| p.nice).collect();
-            crate::menus(&v.shared.settings, &v.shared.sections, v.shared.access, &[v.pid], &nices, true)
+            let procs: Vec<&Proc> = v.seen.proc.iter().collect();
+            let background = Background::of(&procs, crate::uid(), &v.shared.background, &v.shared.supervisor);
+            crate::menus(&v.shared.settings, &v.shared.sections, v.shared.access, &[v.pid], &nices, background, true)
         });
         let height = f32::from(cx.viewport_size().height);
         let show_head = height >= 480.0;

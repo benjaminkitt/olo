@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use olo_kit::words::{grouped_count as count, tr, tr_keyed};
+use olo_kit::words::{grouped_count as count, of_text, tr, tr_keyed};
 use olo_kit::{
     Bounds, Cx, Element, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, Menu, MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, ViewRef, agent, canvas, div,
     files::format_size,
@@ -19,6 +19,7 @@ use olo_kit::{
         legend, legend_height, nice_ceiling,
     },
 };
+use olo_protocol::performance::{Lowered, PerformanceSettings};
 use olo_theme::Palette;
 
 use crate::{
@@ -610,9 +611,8 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let cores: Vec<usize> = app.sources.iter().enumerate().filter(|(_, s)| s.group == Group::Cpus).map(|(i, _)| i).collect();
     let cells: Vec<Element> = cores
         .iter()
-        .enumerate()
-        .map(|(k, &i)| {
-            let freq = app.latest(&format!("freq{k}")).map(|f| format!(" · {}", ghz(f))).unwrap_or_default();
+        .map(|&i| {
+            let freq = app.latest(&app.sources[i].key.replace("cpu", "freq")).map(|f| format!(" · {}", ghz(f))).unwrap_or_default();
             mini(app, &app.sources[i].key, format!("{}{freq}", app.sources[i].name), Some(100.0), cx)
         })
         .collect();
@@ -620,7 +620,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
 
     // Clusters: frequencies and governors.
     if !sys.policies.is_empty() {
-        let freq_keys: Vec<String> = sys.policies.iter().filter_map(|pol| pol.cores.first().map(|c| format!("freq{c}"))).collect();
+        let freq_keys: Vec<String> = sys.policies.iter().filter_map(|pol| pol.cores.iter().map(|c| format!("freq{c}")).find(|key| app.sources.iter().any(|s| s.key == *key))).collect();
         let fk: Vec<&str> = freq_keys.iter().map(String::as_str).collect();
         let names: Vec<String> = sys.policies.iter().map(cluster_name).collect();
         let nk: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -1906,6 +1906,8 @@ fn view_menu(app: &Activity, v: usize) -> Menu {
 pub enum Supervise {
     On(bool),
     Ignore(String),
+    /// Lower background work: the supervisor on, and that part of it.
+    Lower,
     Preferences,
 }
 
@@ -1919,16 +1921,49 @@ pub fn supervise(change: Supervise) {
         return;
     }
     std::thread::spawn(move || {
-        let mut s = olo_protocol::performance::PerformanceSettings::load();
-        match change {
+        let edit = |s: &mut PerformanceSettings| match change {
             Supervise::On(on) => s.enabled = on,
             Supervise::Ignore(name) if !s.ignored.contains(&name) => s.ignored.push(name),
-            _ => return,
-        }
-        if let Err(e) = s.save() {
-            tracing::warn!("activity: the supervisor's settings: {e}");
+            Supervise::Lower => (s.enabled, s.priorities) = (true, true),
+            Supervise::Ignore(_) | Supervise::Preferences => {}
+        };
+        if let Err(e) = PerformanceSettings::change(edit) {
+            tracing::warn!("activity: {}: {e}", PerformanceSettings::path().display());
+            crate::tell(crate::Msg::Alert(tr("The change could not be saved.").into()));
         }
     });
+}
+
+/// The processors background programs are limited to (`Limited::to`), by the
+/// numbers this window has for them: "CPU 5", "CPUs 12-31, 44-63".
+pub fn cpus_text(to: &str) -> String {
+    use olo_system::cores::{activity_numbers, format_list, parse_list};
+    let numbers = activity_numbers(&parse_list(to));
+    match numbers.as_slice() {
+        [one] => olo_kit::tr!("CPU {}", one),
+        _ => olo_kit::tr!("CPUs {}", format_list(&numbers).replace(',', ", ")),
+    }
+}
+
+/// Why the supervisor lowered it, in the person's language.
+pub fn why(l: &Lowered) -> String {
+    match &l.started_by {
+        Some(by) => olo_kit::tr!("background work started by {}", by),
+        None => of_text(&l.why).to_string(),
+    }
+}
+
+/// A process the supervisor treats as background work, in a line: what was
+/// done to it, and why. (The core limit is one for them all, so the card
+/// above has it. The one the active window's app started has that alone.)
+fn lowered_text(l: &Lowered) -> String {
+    if !l.is_lowered()
+        && let Some(limit) = &l.cores
+    {
+        return olo_kit::tr!("{} ({}): {}, as {}", l.name, l.pid, cpus_text(&limit.to), why(l)).to_string();
+    }
+    let unit = l.unit.as_ref().map(|u| format!(", {}", olo_kit::tr!("{} idle", u))).unwrap_or_default();
+    olo_kit::tr!("{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}", l.name, l.pid, l.nice_before, l.nice, l.policy, l.io, unit, why(l)).to_string()
 }
 
 /// Buttons in a row that wraps (`button_flow`'s).
@@ -1948,7 +1983,7 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
     // On or off, and what it favours.
     let urgent = st.urgent();
     let favoured = st.favoured.as_ref().map_or_else(|| "—".to_owned(), |(pid, app_id)| format!("{app_id} ({pid})"));
-    let rows: Vec<(String, String)> = if st.running {
+    let mut rows: Vec<(String, String)> = if st.running {
         vec![
             (tr("Favoured").into(), favoured),
             (
@@ -1971,6 +2006,10 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
     } else {
         Vec::new()
     };
+    if let Some(to) = st.limited_to.as_ref().filter(|_| st.running) {
+        let after = 1 + rows.iter().position(|(name, _)| name == tr("Lowered")).unwrap_or_default();
+        rows.insert(after, (tr("Core limit").into(), cpus_text(to)));
+    }
     let about = if st.running {
         "Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for."
     } else {
@@ -2024,8 +2063,7 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
         // Each wrapped: what it is, then what was done and why.
         let mut card = Card::new("lowered", "Lowered").caption("Background work, so the rest stays quick");
         for l in st.lowered.iter().take(SHOWN) {
-            let unit = l.unit.as_ref().map(|u| format!(", {}", olo_kit::tr!("{} idle", u))).unwrap_or_default();
-            card = card.child(para(olo_kit::tr!("{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}", l.name, l.pid, l.nice_before, l.nice, l.policy, l.io, unit, l.why), ink.text));
+            card = card.child(para(lowered_text(l), ink.text));
         }
         let more = st.lowered.len().saturating_sub(SHOWN);
         if more > 0 {
@@ -2076,6 +2114,20 @@ mod tests {
         assert_eq!(grid_for(300), 60.0);
     }
 
+    /// What a lowered build and one the active window's app started say of
+    /// themselves: the limit by this window's numbers, which are one more
+    /// than the kernel's, and nothing of a nice that wasn't changed.
+    #[test]
+    fn what_was_done_to_background_work() {
+        use olo_protocol::performance::Limited;
+        let cores = Some(Limited { to: "11-30,43-62".into(), ..Default::default() });
+        let cargo = Lowered { pid: 10, name: "cargo".into(), policy: "normal".into(), io: "normal".into(), why: "background work (by its name)".into(), cores, ..Default::default() };
+        assert_eq!(lowered_text(&cargo), "cargo (10): CPUs 12-31, 44-63, as background work (by its name)");
+        let lowered = Lowered { policy: "batch".into(), io: "idle".into(), nice: 10, ..cargo };
+        assert_eq!(lowered_text(&lowered), "cargo (10): nice 0 → 10, batch scheduling, idle I/O, as background work (by its name)");
+        assert_eq!(cpus_text("4"), "CPU 5");
+    }
+
     #[test]
     fn columns_fit() {
         let w = columns(800.0, 6, 250.0, 3);
@@ -2100,7 +2152,7 @@ mod tests {
 
     fn shared(section: Section) -> crate::Shared {
         let settings = crate::Settings { section, ..Default::default() };
-        crate::Shared { settings, access: Access::Mine, sections: crate::sections_for(false, false), supervisor: Default::default(), clock: std::time::Instant::now() }
+        crate::Shared { settings, access: Access::Mine, sections: crate::sections_for(false, false), supervisor: Default::default(), background: Default::default(), clock: std::time::Instant::now() }
     }
 
     fn page(section: Section, cx: &mut Cx<Activity>) -> Activity {
@@ -2115,20 +2167,43 @@ mod tests {
             let mut lint = Lint::new();
             let nodes = lint.tree_after(
                 &WindowOptions::new("Activity Monitor", 1000.0, 620.0),
-                |cx| Page(cx.new_view(|cx| {
-                    let mut app = page(Section::Processes, cx);
-                    app.settings.tree = false;
-                    app.settings.sort = Some((3, true));
-                    app.processes = [(1001, "High", 10.5), (1002, "Low", 2.5)].into_iter().map(|(pid, name, cpu)| crate::sample::Proc {
-                        pid, ppid: 1, name: name.into(), user: "test".into(), uid: 1, cpu, memory: 1024, threads: 1206, state: 'R', nice: 0,
-                        cpu_time: 0.0, started: 0.0, read: None, written: None, sent: None, received: None, gpus: vec![], command: String::new(),
-                    }).collect();
-                    Rc::make_mut(&mut app.history[0]).push_back((1.0, 7.0));
-                    assert_eq!(sidebar_value(&app, Section::Cpu), "7 %");
-                    assert_eq!(Unit::Load.format(1.5), "1,50");
-                    assert_eq!(Unit::Rate.format(1536.0), "1,5 KB/s");
-                    app
-                })),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Processes, cx);
+                        app.settings.tree = false;
+                        app.settings.sort = Some((3, true));
+                        app.processes = [(1001, "High", 10.5), (1002, "Low", 2.5)]
+                            .into_iter()
+                            .map(|(pid, name, cpu)| crate::sample::Proc {
+                                pid,
+                                ppid: 1,
+                                name: name.into(),
+                                user: "test".into(),
+                                uid: 1,
+                                cpu,
+                                memory: 1024,
+                                threads: 1206,
+                                state: 'R',
+                                nice: 0,
+                                cpu_time: 0.0,
+                                started: 0.0,
+                                start: 0,
+                                read: None,
+                                written: None,
+                                sent: None,
+                                received: None,
+                                gpus: vec![],
+                                command: String::new(),
+                                program: Default::default(),
+                            })
+                            .collect();
+                        Rc::make_mut(&mut app.history[0]).push_back((1.0, 7.0));
+                        assert_eq!(sidebar_value(&app, Section::Cpu), "7 %");
+                        assert_eq!(Unit::Load.format(1.5), "1,50");
+                        assert_eq!(Unit::Rate.format(1536.0), "1,5 KB/s");
+                        app
+                    }))
+                },
                 |_, _| {},
             );
             let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).filter(|s| s.contains("High") || s.contains("Low")).collect();

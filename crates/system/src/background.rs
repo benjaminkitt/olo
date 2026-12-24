@@ -5,7 +5,7 @@
 //! Linux has no link between a process's priority and what is taken from
 //! memory first; it chooses by control group. Olo's login divides a
 //! login session in two (`session_groups`: `desk`, and `bg` beside it),
-//! the supervisor puts compilers and linkers in `bg`, and one keeper
+//! the supervisor puts background programs in `bg`, and one keeper
 //! (here) decides `bg`'s allowance (`memory.high`) about four times a
 //! second while anything is in it, twenty near the line where memory
 //! runs short: what the group holds plus what is to be had for nothing,
@@ -847,12 +847,29 @@ fn populated(events: &mut fs::File) -> Option<bool> {
 /// ticks after boot), which together are one process and no other.
 pub type Seen = (u32, u64);
 
-/// When process `pid` started, if it is there.
+/// When process `pid` started, if it is there
+/// (`olo_protocol::program::started`, which also says when it can't tell).
 pub fn started(pid: u32) -> Option<u64> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // (After the name, which may hold anything: the 20th field from its
-    // closing bracket.)
-    stat.rsplit_once(')')?.1.split_ascii_whitespace().nth(19)?.parse().ok()
+    olo_protocol::program::started(pid as i32).ok().flatten()
+}
+
+/// The time now as a process's start is given: clock ticks after boot.
+pub fn ticks() -> u64 {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: plain reads; `now` is written whole or not at all.
+    let hz = unsafe {
+        libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now);
+        libc::sysconf(libc::_SC_CLK_TCK).max(1) as u64
+    };
+    now.tv_sec as u64 * hz + now.tv_nsec as u64 * hz / 1_000_000_000
+}
+
+/// Whether a process that started at `start` was started after something was
+/// given back to the program that started it, which began and was over at
+/// `back` ([`ticks`]). A start is told no finer than in ticks, so where it may
+/// have been either, `alike` says: whether the two run alike now.
+pub fn started_after(back: (u64, u64), start: u64, alike: impl FnOnce() -> bool) -> bool {
+    start > back.1 || start >= back.0 && alike()
 }
 
 /// How a move came out.
@@ -861,16 +878,24 @@ pub enum Moved {
     Done,
     /// It ended first.
     Gone,
-    /// The kernel said no (why).
+    /// The kernel said no (why), or it can't be told now which process
+    /// this is.
     Refused(String),
 }
 
 /// One process moved into group `to` (its whole self: every thread),
 /// checked to be the process seen before the write and after it. The
 /// kernel accepts a number; a changed identity leaves the result unknown.
-pub fn move_to(to: &Path, (pid, start): Seen) -> Moved {
-    if started(pid) != Some(start) {
-        return Moved::Gone;
+pub fn move_to(to: &Path, seen: Seen) -> Moved {
+    move_by(to, seen, olo_protocol::program::started)
+}
+
+/// [`move_to`], with what says when a process started.
+fn move_by(to: &Path, (pid, start): Seen, started: impl Fn(i32) -> std::io::Result<Option<u64>>) -> Moved {
+    match started(pid as i32) {
+        Ok(now) if now == Some(start) => {}
+        Ok(_) => return Moved::Gone,
+        Err(e) => return Moved::Refused(e.to_string()),
     }
     let write = |dir: &Path| fs::OpenOptions::new().write(true).truncate(true).open(dir.join("cgroup.procs")).and_then(|mut f| f.write_all(pid.to_string().as_bytes()));
     match write(to) {
@@ -878,10 +903,11 @@ pub fn move_to(to: &Path, (pid, start): Seen) -> Moved {
         Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return Moved::Gone,
         Err(e) => return Moved::Refused(e.to_string()),
     }
-    match started(pid) {
-        Some(now) if now == start => Moved::Done,
-        Some(_) => Moved::Refused("process identity changed across the write".into()),
-        None => Moved::Gone,
+    match started(pid as i32) {
+        Ok(Some(now)) if now == start => Moved::Done,
+        Ok(Some(_)) => Moved::Refused("process identity changed across the write".into()),
+        Ok(None) => Moved::Gone,
+        Err(e) => Moved::Refused(e.to_string()),
     }
 }
 
@@ -2191,6 +2217,8 @@ mod tests {
         // nothing is written.
         fs::write(to.join("cgroup.procs"), "").unwrap();
         assert_eq!(move_to(&to, (me, start + 1)), Moved::Gone);
+        // (Where that can't be told now it isn't given up.)
+        assert!(matches!(move_by(&to, (me, start), |_| Err(std::io::ErrorKind::PermissionDenied.into())), Moved::Refused(_)));
         assert_eq!(fs::read_to_string(to.join("cgroup.procs")).unwrap(), "");
         // Refused by the kernel (here: nowhere to write).
         assert!(matches!(move_to(&dir.path().join("none"), (me, start)), Moved::Refused(_)));

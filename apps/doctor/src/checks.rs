@@ -3845,8 +3845,8 @@ fn session_groups(roots: &Roots, r: &mut Report) {
         let detail = r.describe(
             title,
             Phrase(
-                en!("This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {})."),
-                vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Give compilers and linkers only spare memory"), vec![])],
+                en!("This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {})."),
+                vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])],
             ),
         );
         r.fine.push(Fine { title: title.into(), detail });
@@ -3859,11 +3859,11 @@ fn session_groups(roots: &Roots, r: &mut Report) {
         });
         return;
     }
-    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Give compilers and linkers only spare memory"), vec![])]));
+    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])]));
     r.findings.push(Finding {
         id: "session-groups".into(),
         severity: Severity::Advice,
-        title: en!("Builds can't be kept apart from the desktop").into(),
+        title: en!("Background programs can't be kept apart from the desktop").into(),
         detail,
         fix: Some(Fix {
             label: en!("Let Olo Divide Sessions").into(),
@@ -4013,21 +4013,26 @@ fn kept_core(roots: &Roots, r: &mut Report) {
     let cpus = roots.fs.join(olo_system::cores::CPU_DIR.trim_start_matches('/'));
     let Some(kept) = olo_system::cores::kept_in(&cpus) else { return };
     let online = olo_system::cores::online_in(&cpus);
-    let settings: olo_protocol::Settings = read(&roots.temp.config.join("olo/app_server.json")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let list = olo_system::cores::format_list(&kept);
-    let steps = crate::kept_core::steps(settings.keep_core, &kept, &online, &roots.fs);
+    let keep = crate::kept_core::chosen(&roots.temp.config.join("olo"));
+    // (By Activity Monitor's numbers: the kernel's are one less.)
+    let numbers: Vec<String> = olo_system::cores::activity_numbers(&kept).iter().map(ToString::to_string).collect();
+    let shown_as = match numbers.as_slice() {
+        [rest @ .., last] if !rest.is_empty() => Phrase(en!("CPUs {} and {}"), vec![Data(rest.join(", ")), Data(last.clone())]),
+        _ => Phrase(en!("CPU {}"), vec![Data(numbers.concat())]),
+    };
+    let steps = crate::kept_core::steps(keep, &kept, &online, &roots.fs);
     if steps.is_empty() {
-        if settings.keep_core {
+        if keep {
             r.fine.push(Fine {
-                title: en!("Processor {} is kept for the window server", list),
+                title: en!("One core is kept for the window server").into(),
                 detail: en!("Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.")
                     .into(),
             });
         }
         return;
     }
-    let finding = if settings.keep_core {
-        let detail = r.describe("kept-core", Phrase(en!("Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved."), vec![Data(list), Menu(&["Preferences", "Performance", "Scheduler"]), Data((online.len() - kept.len()).to_string())]));
+    let finding = if keep {
+        let detail = r.describe("kept-core", Phrase(en!("One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved."), vec![shown_as, Menu(&["Preferences", "Performance", "Scheduler"]), Data((online.len() - kept.len()).to_string())]));
         Finding {
             id: "kept-core".into(),
             severity: Severity::Advice,
@@ -4046,7 +4051,7 @@ fn kept_core(roots: &Roots, r: &mut Report) {
         Finding {
             id: "kept-core".into(),
             severity: Severity::Advice,
-            title: en!("The system's services are kept off processor {}", list),
+            title: en!("The system's services are kept off one core").into(),
             detail,
             fix: Some(Fix { label: en!("Let Them Back").into(), root: true, steps }),
         }

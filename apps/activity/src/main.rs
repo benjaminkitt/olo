@@ -33,6 +33,9 @@ mod sections;
 mod smart;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
@@ -242,6 +245,8 @@ pub enum Msg {
     Helper(Option<FromHelper>),
     /// What the supervisor published (`olo-supervisor.json`).
     Supervisor(Box<olo_protocol::performance::SupervisorState>),
+    /// The names on the Background list (Preferences ▸ Performance).
+    Background(Arc<Vec<String>>),
     /// How each display keeps up, whether drops are captured, and the
     /// pointer's reports (`Request::Frames`, from `frames_poller`).
     Frames(Vec<olo_protocol::DisplayFrames>, bool, olo_protocol::PointerHealth, olo_protocol::TouchHealth, olo_protocol::InputActivity),
@@ -277,6 +282,8 @@ pub enum Msg {
     Alert(String),
     /// From the main window's own dialogs: do these.
     Do(Vec<Action>),
+    /// What came of a change to the Background list made there.
+    Said(processes::Said),
 }
 
 /// Tells the app (its looper, from any thread).
@@ -482,6 +489,12 @@ pub struct Moment {
     pub disk: Vec<(i32, String, f64)>,
 }
 
+/// The person's own user ID: the processes they may change without help.
+fn uid() -> u32 {
+    // SAFETY: getuid has no preconditions.
+    unsafe { libc::getuid() }
+}
+
 /// What every window knows of the app, as the hub last said: an
 /// inspector's menus, graph and tabs go by it.
 #[derive(Clone)]
@@ -491,6 +504,8 @@ pub struct Shared {
     /// The sections this machine has.
     pub sections: Vec<Section>,
     pub supervisor: Arc<olo_protocol::performance::SupervisorState>,
+    /// The names on the Background list.
+    pub background: Arc<Vec<String>>,
     /// When the app started: samples' times count from it.
     pub clock: Instant,
 }
@@ -532,8 +547,8 @@ fn has_gpu_and_sensors<'a>(sources: impl IntoIterator<Item = &'a Source>) -> (bo
 
 /// The menu bar: the main window's, or an inspector's (`inspected`),
 /// its Process menu for `pids` (those chosen, or the inspected one),
-/// whose nice values are `nices`.
-pub fn menus(settings: &Settings, sections: &[Section], access: Access, pids: &[i32], nices: &[i32], inspected: bool) -> Vec<Menu> {
+/// whose nice values are `nices` and which are `background` work or not.
+pub fn menus(settings: &Settings, sections: &[Section], access: Access, pids: &[i32], nices: &[i32], background: processes::Background, inspected: bool) -> Vec<Menu> {
     let mut interval = Menu::new("Update Interval");
     for (ms, label) in INTERVALS {
         interval = interval.item(label, format!("interval:{ms}")).checked(settings.interval_ms == ms);
@@ -565,6 +580,7 @@ pub fn menus(settings: &Settings, sections: &[Section], access: Access, pids: &[
         .enabled(any);
     if any {
         process = process.separator().submenu(processes::signal_menu(pids)).submenu(processes::priority_menu(pids, nices));
+        process = background.item(process);
     }
     let full = match access {
         Access::Full => "Full Access",
@@ -711,6 +727,8 @@ pub struct Activity {
     pub tunables_list: ListModel,
     /// What the supervisor is doing, as it published it.
     pub supervisor: olo_protocol::performance::SupervisorState,
+    /// The names on the Background list.
+    pub background: Arc<Vec<String>>,
     /// How each display keeps up (the Displays section), as app_server
     /// last said, and whether it captures drops.
     pub displays: Vec<olo_protocol::DisplayFrames>,
@@ -794,13 +812,13 @@ impl Activity {
             search,
             connections_list: ListModel::new(false),
             connections_search,
-            // SAFETY: getuid has no preconditions.
-            uid: unsafe { libc::getuid() },
+            uid: uid(),
             // SAFETY: sysconf has no preconditions.
             hz: unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64,
             access: shared.access,
             tunables_list: ListModel::new(false),
             supervisor: (*shared.supervisor).clone(),
+            background: shared.background,
             displays: Vec::new(),
             frames_capture: false,
             pointer_health: Default::default(),
@@ -1034,6 +1052,12 @@ impl Activity {
         pids.iter().filter_map(|&pid| self.proc(pid).map(|p| p.nice)).collect()
     }
 
+    /// Whether `pids` are background work.
+    fn background(&self, pids: &[i32]) -> processes::Background {
+        let procs: Vec<&Proc> = pids.iter().filter_map(|&pid| self.proc(pid)).collect();
+        processes::Background::of(&procs, self.uid, &self.background, &self.supervisor)
+    }
+
     /// "chrome ×11, olo-fuzz": what `pids` are, by name, most first.
     pub fn names_of(&self, pids: &[i32]) -> String {
         let mut counts: Vec<(String, usize)> = Vec::new();
@@ -1132,6 +1156,12 @@ impl Activity {
         }
         if let Some(pid) = command.strip_prefix("inspect:").and_then(pid_list).and_then(|p| p.first().copied()) {
             return self.inspect(pid, cx);
+        }
+        if let Some(change) = processes::BackgroundChange::of_command(command, self.uid, |pid| self.proc(pid), &self.background) {
+            let me = cx.messenger();
+            return change.save(move |said| {
+                me.send(Msg::Said(said));
+            });
         }
         if command == "supervisor-preferences" {
             return sections::supervise(sections::Supervise::Preferences);
@@ -1235,7 +1265,7 @@ impl Activity {
     /// The main window's menu bar.
     pub fn menus(&self) -> Vec<Menu> {
         let chosen = if self.settings.section == Section::Processes { self.chosen_pids() } else { Vec::new() };
-        menus(&self.settings, &self.sections(), self.access, &chosen, &self.nices(&chosen), false)
+        menus(&self.settings, &self.sections(), self.access, &chosen, &self.nices(&chosen), self.background(&chosen), false)
     }
 
     /// The sidebar, each row with its figure now.
@@ -1298,6 +1328,7 @@ impl View for Activity {
             Msg::Sources(s, from_helper) => self.take_sources(s, from_helper),
             Msg::Sample(s, from_helper) => return self.take_sample(*s, from_helper, cx),
             Msg::Supervisor(s) => self.supervisor = *s,
+            Msg::Background(list) => self.background = list,
             Msg::Palms(stats) => self.palm_stats = Some(stats),
             Msg::Frames(displays, capture, pointer, touch, inputs) => {
                 // (Asked for the sidebar's rows alone while another
@@ -1363,6 +1394,7 @@ impl View for Activity {
             }
             Msg::Access(access) => self.access = access,
             Msg::Alert(message) => alert(&message, cx),
+            Msg::Said(said) => said.show(cx),
             Msg::Command(command) => return self.run(&command, cx),
             Msg::Do(actions) => self.act_all(actions, cx),
             _ => return,
@@ -1785,6 +1817,11 @@ impl Hub {
                 self.tell_inspectors();
                 self.to_main(Msg::Supervisor(s));
             }
+            Msg::Background(list) => {
+                self.shared.background = list.clone();
+                self.tell_inspectors();
+                self.to_main(Msg::Background(list));
+            }
             Msg::Settings(s) => self.settings_changed(*s),
             Msg::Wants => self.wants_changed(),
             Msg::Act(actions) => self.act(actions),
@@ -1798,7 +1835,8 @@ impl Hub {
             Msg::Command(command) => self.command(command),
             // (The pollers', which only the main window shows.)
             msg @ (Msg::Frames(..) | Msg::Model(..) | Msg::Palms(..)) => self.to_main(msg),
-            Msg::Access(_) | Msg::Alert(_) | Msg::Do(_) => {}
+            Msg::Alert(message) => self.alert(message),
+            Msg::Access(_) | Msg::Do(_) | Msg::Said(_) => {}
         }
     }
 }
@@ -1844,21 +1882,31 @@ fn main() {
                 }
             })
             .expect("the inspect thread");
-        // The supervisor's work, followed as it publishes it.
-        {
-            let read = || tell(Msg::Supervisor(Box::new(olo_protocol::performance::SupervisorState::load())));
-            std::thread::spawn(read);
-            if let Some(w) = olo_kit::watch::watch([olo_protocol::performance::SupervisorState::path()], move |_| read()) {
-                // For as long as the app runs.
-                std::mem::forget(w);
-            }
-        }
+        // The supervisor's work as it publishes it, and the Background list
+        // as whoever changes it saves it. (One that can't be read leaves
+        // the list as it was.)
+        std::thread::spawn(|| {
+            use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+            let (state, list) = (SupervisorState::path(), PerformanceSettings::path());
+            let watch = olo_kit::watch::follow([state.clone(), list.clone()], move |changed| {
+                if changed.contains(&state) {
+                    tell(Msg::Supervisor(Box::new(SupervisorState::load())));
+                }
+                if changed.contains(&list)
+                    && let Ok(s) = PerformanceSettings::read_from(&list)
+                {
+                    tell(Msg::Background(Arc::new(s.background)));
+                }
+            });
+            // For as long as the app runs.
+            std::mem::forget(watch);
+        });
         let ask = settings.ask_full_access;
         let mut hub = Hub {
             main: None,
             pollers: Some(Pollers { frames, model_ask }),
             inspectors: Vec::new(),
-            shared: Shared { settings, access: Access::Mine, sections: sections_for(false, false), supervisor: Default::default(), clock: Instant::now() },
+            shared: Shared { settings, access: Access::Mine, sections: sections_for(false, false), supervisor: Default::default(), background: Default::default(), clock: Instant::now() },
             control,
             sources: Default::default(),
             helper: None,
@@ -1919,5 +1967,133 @@ mod layout_tests {
         for (frame, sidebar, section) in [(417.0, false, 375.0), (628.0, true, 398.0), (1264.0, true, 1034.0)] {
             assert_eq!(section_layout(frame - 10.0), (sidebar, section));
         }
+    }
+}
+
+/// **Background** in the Process menu and a row's: what it says of each
+/// kind of process, and what choosing it does to the list.
+#[cfg(test)]
+mod background_tests {
+    use olo_kit::MenuItem;
+    use olo_protocol::{
+        performance::{Lowered, PerformanceSettings, SupervisorState},
+        program::Program,
+    };
+
+    use super::*;
+
+    const ME: u32 = 1000;
+
+    fn process(pid: i32, uid: u32, name: &str, exe: &str, args: &[&str]) -> Proc {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let program = Program::new(name, Some(std::path::Path::new(exe)), &args);
+        serde_json::from_value::<Proc>(serde_json::json!({
+            "pid": pid, "ppid": 1, "name": name, "user": "sam", "uid": uid, "cpu": 0.0, "memory": 1, "threads": 1, "state": "S", "nice": 0,
+            "cpu_time": 0.0, "started": 0.0, "start": 7, "read": null, "written": null, "command": args.join(" "), "program": program,
+        }))
+        .unwrap()
+    }
+
+    /// The item for `procs`: checked, can be chosen, what it says at the
+    /// right, and what it does.
+    fn item(procs: &[&Proc], list: &[String], st: &SupervisorState) -> (bool, bool, Option<String>, processes::BackgroundChange) {
+        let pids: Vec<i32> = procs.iter().map(|p| p.pid).collect();
+        let bar = menus(&Settings::default(), &[], Access::Mine, &pids, &[], processes::Background::of(procs, ME, list, st), false);
+        let process = bar.iter().find(|m| m.title == "Process").unwrap();
+        let at = process.items.iter().position(|i| matches!(i, MenuItem::Action(a) if a.label == "Background")).unwrap();
+        assert!(matches!(&process.items[at - 1], MenuItem::Submenu(m) if m.title == "Priority"), "it comes after Priority");
+        let MenuItem::Action(a) = &process.items[at] else { unreachable!() };
+        let change = processes::BackgroundChange::of_command(&a.command, ME, |_| None, list).unwrap();
+        (a.checked, a.enabled, a.detail.as_ref().map(|d| d.prefix.to_string()), change)
+    }
+
+    /// The change that puts `names` on the list or takes them off.
+    fn change(on: bool, names: &[&str]) -> processes::BackgroundChange {
+        processes::BackgroundChange { on, names: names.iter().map(|name| name.to_string()).collect() }
+    }
+
+    #[test]
+    fn background_is_what_the_list_says_and_changes_it() {
+        let cargo = process(10, ME, "cargo", "/usr/bin/cargo", &["cargo", "build"]);
+        let train = process(11, ME, "python3", "/usr/bin/python3.14", &["python3", "train.py", "--epochs", "4"]);
+        let shell = process(12, ME, "bash", "/usr/bin/bash", &["-bash"]);
+        let build = process(13, ME, "build-script-bu", "/work/target/build/build-script-build", &["/work/target/build/build-script-build"]);
+        let olo = process(14, ME, "olo-tracker", "/usr/bin/olo-tracker", &["olo-tracker"]);
+        let another = process(15, 1001, "make", "/usr/bin/make", &["make"]);
+        let kernel = Proc { ppid: 2, ..process(16, 0, "kworker/0:1", "", &[]) };
+        // (On the list or not, the list does nothing for what starts apps.)
+        let app = process(17, ME, "flatpak", "/usr/bin/flatpak", &["flatpak", "run", "org.example.App"]);
+        let lowered =
+            |start| SupervisorState { lowered: vec![Lowered { pid: 13, start, name: "build-script-build".into(), started_by: Some("cargo".into()), ..Default::default() }], ..Default::default() };
+        let st = lowered(7);
+        let mut list = vec!["cargo".to_owned()];
+
+        assert_eq!(item(&[&cargo], &list, &st), (true, true, None, change(false, &["cargo"])));
+        assert_eq!(item(&[&train], &list, &st), (false, true, Some("train.py".into()), change(true, &["train.py"])));
+        assert_eq!(item(&[&build], &list, &st), (false, true, Some("started by cargo".into()), change(true, &["build-script-build"])));
+        // (Another had its number when the supervisor last said.)
+        assert_eq!(item(&[&build], &list, &lowered(6)).2, Some("build-script-build".into()));
+        for p in [&shell, &olo, &another, &kernel, &app] {
+            assert!(!item(&[p], &list, &st).1, "{}", p.name);
+        }
+        // Several: checked when all that can be are; adds all, or removes all.
+        // (A program that runs twice is one name.)
+        let again = Proc { pid: 18, ..train.clone() };
+        let several = [&cargo, &train, &shell, &again];
+        let (on, can, detail, add) = item(&several, &list, &st);
+        assert_eq!((on, can, detail, &add), (false, true, None, &change(true, &["train.py"])));
+        add.make(&mut list);
+        assert_eq!(list, ["cargo", "train.py"]);
+        let (on, _, _, remove) = item(&several, &list, &st);
+        assert!(on);
+        remove.make(&mut list);
+        assert!(list.is_empty());
+        // Another copy of a program that is there by now: once is enough.
+        for _ in 0..2 {
+            change(true, &["cargo", "cargo"]).make(&mut list);
+        }
+        assert_eq!(list, ["cargo"]);
+        // An agent's own words for it, for those it sees now.
+        let asked = |command: &str| processes::BackgroundChange::of_command(command, ME, |pid| [&cargo, &train].into_iter().find(|p| p.pid == pid), &list);
+        assert_eq!(asked("background:11:on"), Some(change(true, &["train.py"])));
+        assert_eq!(asked("background:10,99:off"), Some(change(false, &["cargo"])));
+        assert_eq!(asked("background:11:perhaps"), None);
+    }
+
+    /// The menu was shown for a process that has ended since, and whose
+    /// number another has: the name the menu showed is put on the list, and
+    /// the other's program isn't.
+    #[test]
+    fn a_menu_is_for_the_process_it_was_shown_for() {
+        let dir = crate::test_dir::new("activity-");
+        let path = dir.path().join("performance.json");
+        PerformanceSettings::change_in(&path, |s| (s.enabled, s.background) = (true, Vec::new())).unwrap();
+        let train = process(11, ME, "python3", "/usr/bin/python3.14", &["python3", "train.py"]);
+        let command = processes::Background::of(&[&train], ME, &[], &SupervisorState::default()).item(Menu::new("")).items.into_iter().find_map(|i| match i {
+            MenuItem::Action(a) => Some(a.command),
+            _ => None,
+        });
+        let another = Proc { start: 8, ..process(11, ME, "make", "/usr/bin/make", &["make"]) };
+        let change = processes::BackgroundChange::of_command(&command.unwrap(), ME, |_| Some(&another), &[]).unwrap();
+        assert_eq!(change.save_in(&path), None);
+        assert_eq!(PerformanceSettings::read_from(&path).unwrap().background, ["train.py"]);
+    }
+
+    /// Background chosen while nothing is lowered: the window offers to turn
+    /// that on, and does that alone. Taking a name off says nothing.
+    #[test]
+    fn added_while_nothing_is_lowered_offers_to_turn_it_on() {
+        let dir = crate::test_dir::new("activity-");
+        let path = dir.path().join("performance.json");
+        let chosen = |on| change(on, &["mine"]).save_in(&path);
+        for (enabled, priorities, said) in [(true, true, None), (false, true, Some(processes::Said::NotLowering)), (true, false, Some(processes::Said::NotLowering))] {
+            PerformanceSettings::change_in(&path, |s| (s.enabled, s.priorities) = (enabled, priorities)).unwrap();
+            assert_eq!(chosen(true), said, "enabled: {enabled}, priorities: {priorities}");
+            assert_eq!(chosen(false), None);
+        }
+        // A file that can't be read is left alone, and that is said.
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(chosen(true), Some(processes::Said::Unsaved));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     }
 }

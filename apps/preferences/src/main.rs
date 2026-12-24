@@ -837,6 +837,7 @@ impl View for PanelView {
             // chosen first, as a click would, if it isn't the one
             // showing; then the control, once that has drawn.)
             PanelMsg::Light { tab, group, name, tries } => {
+                let name = if let panel::State::Performance(st) = &self.state { performance::control_here(st, &name) } else { name };
                 let on_tab = tab.as_deref().is_none_or(|t| t.is_empty() || !olo_kit::spotlight::show_tab(cx, t) || olo_kit::spotlight::tab_selected(cx, t));
                 // Raise Limit… opens this menu for keyboard use. The group
                 // can appear before the memory reading and its menu arrive.

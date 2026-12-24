@@ -7222,8 +7222,8 @@ Rex 호스트에 같은 계정으로 자체 Token Manager를 두면 이 컴퓨�
 Give a new key
 새 키 지정
 
-Give compilers and linkers only spare memory
-컴파일러와 링커에 여유 메모리만 주기
+Background programs give up their memory first
+백그라운드 프로그램이 메모리를 먼저 내놓기
 
 Give it a name.
 이름을 입력하세요.
@@ -19615,8 +19615,8 @@ This will {} and {}.
 This will {}.
 {} 작업을 수행합니다.
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-배경 목록에 있는 것은 여유 메모리만 사용합니다. 메모리가 부족해지면 가장 먼저 메모리를 내놓고 느려집니다.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+메모리가 부족하면 느려집니다. 이미 실행 중인 프로그램은 다시 시작할 때까지 지금 메모리를 유지합니다.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 그러면 그 터미널은 Passwords가 잠기거나 마지막 사용 후 10분이 지날 때까지 내 키를 사용할 수 있습니다. 키 자체는 이 컴퓨터에 남습니다.
@@ -30217,8 +30217,8 @@ CPU 배분 맞추기
 The desktop and background work are kept apart
 데스크톱과 백그라운드 작업이 분리되어 있습니다
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-세션이 둘로 나뉘어 컴파일러와 링커에 데스크톱이 쓰지 않는 프로세서와 메모리만 배정할 수 있습니다({}의 ‘{}’).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+세션이 둘로 나뉘어 백그라운드 프로그램에 데스크톱이 쓰지 않는 프로세서와 메모리만 배정할 수 있습니다({}의 ‘{}’).
 
 The session delegation setting is installed
 세션 위임 설정이 설치되어 있습니다
@@ -30226,11 +30226,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 설정 이전에 시작했거나 로그인 화면에서 분할을 건너뛰어 이 세션은 나뉘지 않았습니다. Olo 로그인 화면에서 다시 로그인하세요. 여전히 같다면 저널에서 이유를 확인하세요(journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Olo 로그인 화면은 세션을 데스크톱과 백그라운드 작업으로 나눌 수 있습니다. 컴파일러와 링커는 CPU가 빌 때 실행되고 메모리가 부족하면 가장 먼저 내놓습니다({}의 ‘{}’). 수정하면 systemd가 분할을 유지하는 데 필요한 설정을 기록합니다. 새 세션부터 적용되므로 다시 로그인하거나 재시작하세요.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo 로그인 화면은 세션을 데스크톱과 백그라운드 작업으로 나눌 수 있습니다. 백그라운드 프로그램은 CPU가 빌 때 실행되고 메모리가 부족하면 가장 먼저 내놓습니다({}의 ‘{}’). 수정하면 systemd가 분할을 유지하는 데 필요한 설정을 기록합니다. 새 세션부터 적용되므로 다시 로그인하거나 재시작하세요.
 
-Builds can't be kept apart from the desktop
-빌드를 데스크톱에서 분리할 수 없습니다
+Background programs can't be kept apart from the desktop
+백그라운드 프로그램을 데스크톱에서 분리할 수 없습니다
 
 Let Olo Divide Sessions
 Olo의 세션 분할 허용
@@ -30298,14 +30298,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 이전 로그인에서 받은 권한이 로그아웃할 때까지 유지됩니다.
 
-Processor {} is kept for the window server
-프로세서 {}은 창 서버 전용입니다
+One core is kept for the window server
+코어 하나는 창 서버 전용입니다
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 모든 키 입력과 프레임은 app_server의 루프와 입력 스레드를 거칩니다. 이 코어는 두 스레드만 쓰고 개인 프로그램과 시스템 서비스는 다른 코어를 씁니다.
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-프로세서 {}은 app_server의 루프와 입력 스레드 전용입니다({}). 개인 프로그램은 다른 프로세서를 쓰지만 업데이트, 색인, 빌드 같은 시스템 서비스는 여기에서 실행될 수 있습니다. 수정하면 실행 중인 서비스를 옮기고 systemd가 앞으로 나머지 {}개 프로세서에서 시작합니다.
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+코어 하나(활성 상태 보기의 {})는 app_server의 루프와 입력 스레드 전용입니다({}). 개인 프로그램은 다른 프로세서를 쓰지만 업데이트, 색인, 빌드 같은 시스템 서비스는 여기에서 실행될 수 있습니다. 수정하면 실행 중인 서비스를 옮기고 systemd가 앞으로 나머지 {}개 프로세서에서 시작합니다.
 
 The system's services can run on the window server's core
 시스템 서비스가 창 서버의 코어를 쓸 수 있습니다
@@ -30313,14 +30313,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 이제 창 서버 전용 코어가 없지만({}) systemd는 아직 다른 프로세서에서만 시스템 서비스를 시작합니다. 수정하면 모두 쓸 수 있습니다.
 
-The system's services are kept off processor {}
-시스템 서비스에서 프로세서 {} 사용이 제외되어 있습니다
+The system's services are kept off one core
+시스템 서비스는 코어 하나를 쓸 수 없습니다
 
 Let Them Back
 이 코어도 허용
 
-The system's services are still kept off it.
-시스템 서비스는 아직 이 코어를 쓸 수 없습니다.
+The system’s services are still kept off one core.
+시스템 서비스는 아직 코어 하나를 쓸 수 없습니다.
 
 Now: {} is scheduling.
 현재 스케줄러: {}
@@ -34621,14 +34621,77 @@ Edit List…
 The nice value lasts until each program exits.
 각 프로그램이 종료될 때까지 nice 값이 유지됩니다.
 
+Programs they start count too. You can also add one in Activity Monitor.
+이 프로그램이 시작한 프로그램도 포함됩니다. 활성 상태 보기에서도 추가할 수 있습니다.
+
+Limit background programs to some of the cores
+백그라운드 프로그램이 쓰는 코어 제한
+
+Performance cores
+성능 코어
+
+Efficiency cores
+효율 코어
+
+Background programs need at least one core.
+백그라운드 프로그램에는 코어가 하나 이상 필요합니다.
+
+Other programs can use these cores too.
+다른 프로그램도 이 코어를 쓸 수 있습니다.
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+다른 프로그램도 이 코어를 쓸 수 있습니다. 성능 코어 하나는 창 서버용으로 따로 남겨 둡니다.
+
+Other programs can use these cores too. One more core is kept for the window server.
+다른 프로그램도 이 코어를 쓸 수 있습니다. 코어 하나는 창 서버용으로 따로 남겨 둡니다.
+
+These settings can’t be read or changed. Repair or remove {}.
+이 설정을 읽거나 바꿀 수 없습니다. {} 파일을 복구하거나 삭제하세요.
+
+Your programs can use every core.
+개인 프로그램이 모든 코어를 쓸 수 있습니다.
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} 및 {}
+
+started by {}
+{}에서 시작함
+
+background work started by {}
+{}에서 시작한 백그라운드 작업
+
+background work (by its name)
+백그라운드 작업(이름 기준)
+
+a terminal's job, busy for a minute and more
+1분 이상 계속 실행 중인 터미널 작업
+
+Core limit
+코어 제한
+
+As background work, it runs only on {}.
+백그라운드 작업이므로 {}에서만 실행됩니다.
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}, 이유: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+‘백그라운드’ 목록에 추가했지만 지금은 Olo가 백그라운드 작업의 우선순위를 낮추지 않습니다. 이 기능을 켤까요?
+
 Condition:
 조건:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD는 대기 시간을 줄이지만 대규모 빌드 중에는 데스크톱이 느려질 수 있습니다.
 
-Reserved processors: {}
-예약된 프로세서: {}
+One core is kept. Activity Monitor shows it as {}.
+코어 하나를 남겨 둡니다. 활성 상태 보기에는 {}(으)로 표시됩니다.
 
 Turn this off if the pointer or keyboard stops responding.
 포인터나 키보드가 응답하지 않으면 끄세요.

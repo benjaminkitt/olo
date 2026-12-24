@@ -7222,8 +7222,8 @@ Rexホストにも同じアカウントを持つ専用のToken Managerを置き�
 Give a new key
 新しいキーを割り当てる
 
-Give compilers and linkers only spare memory
-コンパイラとリンカには空きメモリだけを使わせる
+Background programs give up their memory first
+バックグラウンドのプログラムから先にメモリを解放する
 
 Give it a name.
 名前を付けてください。
@@ -19615,8 +19615,8 @@ This will {} and {}.
 This will {}.
 実行内容：{}。
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-「背景」リストにあるものは、空きメモリだけを使います。メモリが不足すると、まずそのメモリを手放し、動作が遅くなります。
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+メモリが不足すると動作が遅くなります。すでに動作中のプログラムは、次に起動するまで今のメモリを保持します。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Passwordsがロックされるまで、または最後の使用から10分後まで、それらの端末はあなたの鍵を使えます。鍵自体はこのコンピュータに残ります。
@@ -30217,8 +30217,8 @@ CPU配分をそろえる
 The desktop and background work are kept apart
 デスクトップとバックグラウンド処理は分かれています
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-このセッションは2つに分かれています。コンパイラとリンカにはデスクトップが使わないCPUとメモリだけを割り当てられます（{}の「{}」）。
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+このセッションは2つに分かれています。バックグラウンドのプログラムにはデスクトップが使わないCPUとメモリだけを割り当てられます（{}の「{}」）。
 
 The session delegation setting is installed
 セッションの委譲設定は導入済みです
@@ -30226,11 +30226,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 このセッションは設定前に始まったか、ログイン画面が分割を見送ったため、まだ分かれていません。Oloのログイン画面からログインし直してください。分かれない場合はログイン画面が理由をジャーナルに記録します（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Oloのログイン画面でセッションをデスクトップとバックグラウンド処理に分けると、コンパイラとリンカはCPUが空いたときに動作し、メモリ不足時には最初にメモリを解放します（{}の「{}」）。systemdがこの分割を保つにはログインセッションの設定が必要です。修正すると設定を書き込み、次のセッションから有効になります。ログインし直すか再起動してください。
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Oloのログイン画面でセッションをデスクトップとバックグラウンド処理に分けると、バックグラウンドのプログラムはCPUが空いたときに動作し、メモリ不足時には最初にメモリを解放します（{}の「{}」）。systemdがこの分割を保つにはログインセッションの設定が必要です。修正すると設定を書き込み、次のセッションから有効になります。ログインし直すか再起動してください。
 
-Builds can't be kept apart from the desktop
-ビルドをデスクトップから分離できません
+Background programs can't be kept apart from the desktop
+バックグラウンドのプログラムをデスクトップから分離できません
 
 Let Olo Divide Sessions
 セッションの分割を許可
@@ -30298,14 +30298,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 以前のログインで得た権限がログアウトまで有効です。
 
-Processor {} is kept for the window server
-プロセッサー{}はウィンドウサーバー専用です
+One core is kept for the window server
+1コアはウィンドウサーバー専用です
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 すべてのキー入力と描画を処理するapp_serverのイベントループと入力スレッドが専用で使います。個人のプログラムもシステムサービスもここでは動きません。
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-プロセッサー{}はapp_serverのイベントループと入力スレッド専用です（{}）。個人のプログラムは別のプロセッサーで動きますが、更新や索引作成、ビルドなどのシステムサービスはここでも動けます。修正すると実行中のサービスを移し、今後systemdが残りの{}個のプロセッサーで起動します。
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+1コア（アクティビティモニタでは{}）はapp_serverのイベントループと入力スレッド専用です（{}）。個人のプログラムは別のプロセッサーで動きますが、更新や索引作成、ビルドなどのシステムサービスはここでも動けます。修正すると実行中のサービスを移し、今後systemdが残りの{}個のプロセッサーで起動します。
 
 The system's services can run on the window server's core
 システムサービスがウィンドウサーバーのコアで動くことがあります
@@ -30313,14 +30313,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 ウィンドウサーバー専用のコアはもうありませんが（{}）、systemdはまだほかのプロセッサーだけでシステムサービスを起動します。修正するとすべてのコアを使えるようになります。
 
-The system's services are kept off processor {}
-システムサービスはプロセッサー{}を使えません
+The system's services are kept off one core
+システムサービスは1つのコアを使えません
 
 Let Them Back
 このコアも許可
 
-The system's services are still kept off it.
-システムサービスはまだこのコアを使えません。
+The system’s services are still kept off one core.
+システムサービスはまだ1つのコアを使えません。
 
 Now: {} is scheduling.
 現在のスケジューラーは{}です。
@@ -34621,14 +34621,77 @@ Edit List…
 The nice value lasts until each program exits.
 nice値は各プログラムが終了するまで有効です。
 
+Programs they start count too. You can also add one in Activity Monitor.
+それらが起動したプログラムも含まれます。アクティビティモニタからも追加できます。
+
+Limit background programs to some of the cores
+バックグラウンドのプログラムが使うコアを制限する
+
+Performance cores
+高性能コア
+
+Efficiency cores
+高効率コア
+
+Background programs need at least one core.
+バックグラウンドのプログラムには少なくとも1コアが必要です。
+
+Other programs can use these cores too.
+ほかのプログラムもこれらのコアを使えます。
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+ほかのプログラムもこれらのコアを使えます。このほかに高性能コア1つをウィンドウサーバー用に確保しています。
+
+Other programs can use these cores too. One more core is kept for the window server.
+ほかのプログラムもこれらのコアを使えます。このほかに1コアをウィンドウサーバー用に確保しています。
+
+These settings can’t be read or changed. Repair or remove {}.
+この設定は読み込みも変更もできません。{} を修復するか削除してください。
+
+Your programs can use every core.
+個人のプログラムはすべてのコアを使えます。
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} と {}
+
+started by {}
+{} が起動
+
+background work started by {}
+{} が起動したバックグラウンド処理
+
+background work (by its name)
+バックグラウンド処理（名前による）
+
+a terminal's job, busy for a minute and more
+1分以上動作し続けているターミナルのジョブ
+
+Core limit
+コアの制限
+
+As background work, it runs only on {}.
+バックグラウンド処理のため、{} だけで動作します。
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}、理由: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+「バックグラウンド」リストに追加しましたが、Olo は現在バックグラウンド作業の優先度を下げていません。オンにしますか？
+
 Condition:
 条件:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVDは待ち時間を短縮しますが、大規模なビルド中はデスクトップが遅くなる場合があります。
 
-Reserved processors: {}
-予約済みプロセッサ: {}
+One core is kept. Activity Monitor shows it as {}.
+1コアを確保しています。アクティビティモニタでは {} と表示されます。
 
 Turn this off if the pointer or keyboard stops responding.
 ポインタやキーボードが反応しなくなった場合はオフにしてください。

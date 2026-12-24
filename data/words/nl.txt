@@ -7268,8 +7268,8 @@ Geef een Rex-host een eigen Token Manager met dezelfde accounts, zodat Claude C
 Give a new key
 Nieuwe toets toewijzen
 
-Give compilers and linkers only spare memory
-Compilers en linkers alleen vrij geheugen geven
+Background programs give up their memory first
+Achtergrondprogramma’s geven als eerste geheugen vrij
 
 Give it a name.
 Geef het een naam.
@@ -19713,8 +19713,8 @@ Dit zal {} en {}.
 This will {}.
 Dit zal {}.
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-Die in de lijst Achtergrond gebruiken alleen vrij geheugen. Raakt het geheugen op, dan geven zij het als eerste af en worden ze trager.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+Ze worden trager als het geheugen opraakt. Een programma dat al draait, houdt zijn geheugen tot het opnieuw start.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Die terminals kunnen uw sleutels dan gebruiken totdat Passwords vergrendelt of tot 10 minuten na het laatste gebruik. De sleutels zelf blijven op deze computer.
@@ -30519,8 +30519,8 @@ Processortijd gelijk verdelen
 The desktop and background work are kept apart
 Het bureaublad en achtergrondwerk zijn gescheiden
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-Deze sessie is in tweeën gedeeld. Compilers en linkers kunnen beperkt worden tot de vrije processors en het vrije geheugen van het bureaublad ({}, ‘{}’).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+Deze sessie is in tweeën gedeeld. Achtergrondprogramma’s kunnen beperkt worden tot de vrije processors en het vrije geheugen van het bureaublad ({}, ‘{}’).
 
 The session delegation setting is installed
 De instelling voor sessiedelegatie is geïnstalleerd
@@ -30528,11 +30528,11 @@ De instelling voor sessiedelegatie is geïnstalleerd
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 De sessie is nog niet verdeeld. Ze begon vóór de wijziging of het aanmeldscherm sloeg de verdeling over. Meld u opnieuw aan via het aanmeldscherm van Olo. Blijft het zo, kijk dan in het journaal (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Het aanmeldscherm van Olo kan het bureaublad scheiden van achtergrondwerk. Compilers en linkers gebruiken dan vrije processortijd en geven bij een tekort als eerste geheugen vrij ({}, ‘{}’). De reparatie schrijft de instelling die systemd nodig heeft om de verdeling te behouden. Dat geldt voor nieuwe sessies. Meld u opnieuw aan of start opnieuw op.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Het aanmeldscherm van Olo kan het bureaublad scheiden van achtergrondwerk. Achtergrondprogramma’s gebruiken dan vrije processortijd en geven bij een tekort als eerste geheugen vrij ({}, ‘{}’). De reparatie schrijft de instelling die systemd nodig heeft om de verdeling te behouden. Dat geldt voor nieuwe sessies. Meld u opnieuw aan of start opnieuw op.
 
-Builds can't be kept apart from the desktop
-Builds kunnen niet van het bureaublad worden gescheiden
+Background programs can't be kept apart from the desktop
+Achtergrondprogramma’s kunnen niet van het bureaublad worden gescheiden
 
 Let Olo Divide Sessions
 Olo sessies laten verdelen
@@ -30600,14 +30600,14 @@ Het recht van een eerdere aanmelding geldt tot u zich afmeldt. Het Intel-stuurpr
 From an earlier login, until you log out.
 Het recht van een eerdere aanmelding geldt tot u zich afmeldt.
 
-Processor {} is kept for the window server
-Processor {} is gereserveerd voor de vensterserver
+One core is kept for the window server
+Eén kern is gereserveerd voor de vensterserver
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 Elke toetsaanslag en elk beeld gaat door de lus en invoerthread van app_server. Alleen die gebruiken de kern. Uw programma’s en systeemdiensten draaien elders.
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-Processor {} is gereserveerd voor de lus en invoerthread van app_server ({}). Uw programma’s gebruiken de andere processors maar systeemdiensten zoals updates, indexering en builds kunnen hier nog draaien. De reparatie verplaatst ze en laat systemd ze voortaan op de andere {} processors starten.
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+Eén kern ({} in Activiteitenweergave) is gereserveerd voor de lus en invoerthread van app_server ({}). Uw programma’s gebruiken de andere processors maar systeemdiensten zoals updates, indexering en builds kunnen hier nog draaien. De reparatie verplaatst ze en laat systemd ze voortaan op de andere {} processors starten.
 
 The system's services can run on the window server's core
 Systeemdiensten kunnen op de kern van de vensterserver draaien
@@ -30615,14 +30615,14 @@ Systeemdiensten kunnen op de kern van de vensterserver draaien
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 Er is geen kern meer gereserveerd voor de vensterserver ({}), maar systemd start systeemdiensten nog steeds alleen op de andere processors. De reparatie geeft alle processors vrij.
 
-The system's services are kept off processor {}
-Systeemdiensten mogen processor {} niet gebruiken
+The system's services are kept off one core
+Systeemdiensten mogen één kern niet gebruiken
 
 Let Them Back
 Kern weer toestaan
 
-The system's services are still kept off it.
-Systeemdiensten mogen deze kern nog niet gebruiken.
+The system’s services are still kept off one core.
+Systeemdiensten mogen één kern nog niet gebruiken.
 
 Now: {} is scheduling.
 Actieve scheduler: {}
@@ -34939,14 +34939,77 @@ Lijst bewerken…
 The nice value lasts until each program exits.
 De nice-waarde geldt tot het programma stopt.
 
+Programs they start count too. You can also add one in Activity Monitor.
+Wat ze starten, telt ook mee. Voeg er ook een toe in Activiteitenweergave.
+
+Limit background programs to some of the cores
+Achtergrondprogramma’s tot enkele kernen beperken
+
+Performance cores
+Prestatiekernen
+
+Efficiency cores
+Efficiëntiekernen
+
+Background programs need at least one core.
+Achtergrondprogramma’s hebben minstens één kern nodig.
+
+Other programs can use these cores too.
+Andere programma’s kunnen deze kernen ook gebruiken.
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+Andere programma’s kunnen deze kernen ook gebruiken. Nog een prestatiekern is gereserveerd voor de vensterserver.
+
+Other programs can use these cores too. One more core is kept for the window server.
+Andere programma’s kunnen deze kernen ook gebruiken. Nog een kern is gereserveerd voor de vensterserver.
+
+These settings can’t be read or changed. Repair or remove {}.
+Deze instellingen kunnen niet worden gelezen of gewijzigd. Repareer of verwijder {}.
+
+Your programs can use every core.
+Uw programma’s kunnen alle kernen gebruiken.
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU’s {} en {}
+
+started by {}
+gestart door {}
+
+background work started by {}
+achtergrondwerk gestart door {}
+
+background work (by its name)
+achtergrondwerk (volgens de naam)
+
+a terminal's job, busy for a minute and more
+terminaltaak die al een minuut of langer bezig is
+
+Core limit
+Kernlimiet
+
+As background work, it runs only on {}.
+Als achtergrondwerk draait het alleen op {}.
+
+CPUs {}
+CPU’s {}
+
+{} ({}): {}, as {}
+{} ({}): {}, reden: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+Toegevoegd aan de lijst ‘Achtergrond’, maar Olo geeft achtergrondwerk nu geen lagere prioriteit. Dit inschakelen?
+
 Condition:
 Voorwaarde:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD verkort wachttijden maar kan het bureaublad vertragen bij zware compilaties.
 
-Reserved processors: {}
-Gereserveerde processors: {}
+One core is kept. Activity Monitor shows it as {}.
+Eén kern is gereserveerd. Activiteitenweergave toont die als {}.
 
 Turn this off if the pointer or keyboard stops responding.
 Schakel dit uit als de aanwijzer of het toetsenbord niet meer reageert.

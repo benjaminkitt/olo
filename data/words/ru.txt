@@ -7360,8 +7360,8 @@ Give a Rex host a Token Manager of its own, with the same accounts, so Claude C
 Give a new key
 Указать новый ключ
 
-Give compilers and linkers only spare memory
-Давать компиляторам и компоновщикам только свободную память
+Background programs give up their memory first
+Фоновые программы первыми отдают память
 
 Give it a name.
 Введите название.
@@ -19909,8 +19909,8 @@ This will {} and {}.
 This will {}.
 Предстоит {}.
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-Те, что есть в списке «Фон», используют только свободную память. Когда памяти не хватает, они первыми отдают её и работают медленнее.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+При нехватке памяти они работают медленнее. Уже запущенная программа сохраняет свою память до следующего запуска.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Тогда эти терминалы смогут использовать ваши ключи, пока Passwords не заблокируется, или до 10 минут после последнего использования. Сами ключи остаются на этом компьютере.
@@ -31126,8 +31126,8 @@ Give the Desktop Its Share
 The desktop and background work are kept apart
 Рабочий стол отделён от фоновой работы
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-Сеанс разделён на две группы. Компиляторам и компоновщикам можно оставить только свободные процессоры и память рабочего стола ({}, «{}»).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+Сеанс разделён на две группы. Фоновым программам можно оставить только свободные процессоры и память рабочего стола ({}, «{}»).
 
 The session delegation setting is installed
 Настройка делегирования сеансов установлена
@@ -31135,11 +31135,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Сеанс не разделён. Он начался до изменения или экран входа пропустил разделение. Войдите снова через экран Olo. Если ничего не изменится, причина будет в журнале (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Экран входа Olo может отделить рабочий стол от фоновой работы. Тогда компиляторы и компоновщики займут только свободные процессоры и первыми освободят память при её нехватке ({}, «{}»). Исправление записывает настройку, без которой systemd не сохраняет разделение. Она действует со следующего сеанса. Войдите снова или перезагрузите компьютер.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Экран входа Olo может отделить рабочий стол от фоновой работы. Тогда фоновые программы займут только свободные процессоры и первыми освободят память при её нехватке ({}, «{}»). Исправление записывает настройку, без которой systemd не сохраняет разделение. Она действует со следующего сеанса. Войдите снова или перезагрузите компьютер.
 
-Builds can't be kept apart from the desktop
-Сборки нельзя отделить от рабочего стола
+Background programs can't be kept apart from the desktop
+Фоновые программы нельзя отделить от рабочего стола
 
 Let Olo Divide Sessions
 Разрешить разделение сеансов
@@ -31207,14 +31207,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 Право от предыдущего входа действует до выхода.
 
-Processor {} is kept for the window server
-Процессор {} выделен оконному серверу
+One core is kept for the window server
+Одно ядро выделено оконному серверу
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 Каждое нажатие клавиши и каждый кадр проходят через цикл и поток ввода app_server. Ядро занято только ими. Ваши программы и системные службы работают на других ядрах.
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-Процессор {} выделен циклу и потоку ввода app_server ({}). Ваши программы работают на других процессорах, но обновления, индексирование и системные сборки могут попасть на этот. Исправление переносит работающие службы, а новые systemd будет запускать на остальных процессорах ({}).
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+Одно ядро ({} в Мониторе активности) выделено циклу и потоку ввода app_server ({}). Ваши программы работают на других процессорах, но обновления, индексирование и системные сборки могут попасть на это ядро. Исправление переносит работающие службы, а новые systemd будет запускать на остальных процессорах ({}).
 
 The system's services can run on the window server's core
 Системные службы могут использовать ядро оконного сервера
@@ -31222,14 +31222,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 Для оконного сервера больше не выделено ядро ({}), но systemd по-прежнему запускает службы только на других процессорах. Исправление разрешает использовать все процессоры.
 
-The system's services are kept off processor {}
-Системным службам недоступен процессор {}
+The system's services are kept off one core
+Системным службам недоступно одно ядро
 
 Let Them Back
 Снова разрешить ядро
 
-The system's services are still kept off it.
-Системные службы по-прежнему не могут использовать это ядро.
+The system’s services are still kept off one core.
+Системным службам по-прежнему недоступно одно ядро.
 
 Now: {} is scheduling.
 Текущий планировщик: {}
@@ -35578,14 +35578,77 @@ Edit List…
 The nice value lasts until each program exits.
 Значение nice действует до завершения каждой программы.
 
+Programs they start count too. You can also add one in Activity Monitor.
+Запущенные ими программы тоже фоновые. Добавить можно и в Мониторе активности.
+
+Limit background programs to some of the cores
+Ограничить фоновые программы частью ядер
+
+Performance cores
+Производительные ядра
+
+Efficiency cores
+Энергоэффективные ядра
+
+Background programs need at least one core.
+Фоновым программам нужно хотя бы одно ядро.
+
+Other programs can use these cores too.
+Другие программы тоже могут использовать эти ядра.
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+Другие программы тоже могут использовать эти ядра. Ещё одно производительное ядро выделено оконному серверу.
+
+Other programs can use these cores too. One more core is kept for the window server.
+Другие программы тоже могут использовать эти ядра. Ещё одно ядро выделено оконному серверу.
+
+These settings can’t be read or changed. Repair or remove {}.
+Эти настройки нельзя прочитать или изменить. Исправьте или удалите {}.
+
+Your programs can use every core.
+Ваши программы могут использовать все ядра.
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} и {}
+
+started by {}
+запущено {}
+
+background work started by {}
+фоновая работа, запущенная {}
+
+background work (by its name)
+фоновая работа (по имени)
+
+a terminal's job, busy for a minute and more
+задание терминала, занятое минуту или дольше
+
+Core limit
+Ограничение ядер
+
+As background work, it runs only on {}.
+Как фоновая работа, выполняется только на {}.
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}, причина: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+Добавлено в список «В фоне», но сейчас Olo не понижает приоритет фоновых задач. Включить?
+
 Condition:
 Условие:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD сокращает ожидание, но может замедлить рабочий стол при больших сборках.
 
-Reserved processors: {}
-Зарезервированные процессоры: {}
+One core is kept. Activity Monitor shows it as {}.
+Выделено одно ядро. В Мониторе активности это {}.
 
 Turn this off if the pointer or keyboard stops responding.
 Отключите, если указатель или клавиатура перестали отвечать.

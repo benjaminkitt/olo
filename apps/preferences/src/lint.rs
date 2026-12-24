@@ -1234,7 +1234,9 @@ fn ui_lint_settings_index() {
             // Each selection exposes a different set of controls. Use
             // the same route as a search result in Preferences or Palette.
             let selections: Vec<_> = match panel {
-                Panel::Performance => crate::performance::CONDITIONS.iter().map(|g| ("Watchdog", Some(*g), None)).chain([("Supervisor", None, Some("Background"))]).collect(),
+                Panel::Performance => {
+                    crate::performance::CONDITIONS.iter().map(|g| ("Watchdog", Some(*g), None)).chain([("Supervisor", None, Some("Background")), ("Supervisor", None, Some("Cores"))]).collect()
+                }
                 Panel::DefaultApps => crate::default_apps::KINDS.iter().flat_map(|(_, kinds)| kinds.iter().map(|k| ("File Types", None, Some(k.name)))).collect(),
                 _ => Vec::new(),
             };
@@ -1243,11 +1245,19 @@ fn ui_lint_settings_index() {
                     &options,
                     move |cx| PanelView::new(panel, Settings::default(), cx),
                     move |v, cx| {
+                        // (A computer with one kind of core.)
+                        if panel == Panel::Performance && name == Some("Cores") {
+                            crate::performance::one_kind_of_core(v);
+                        }
                         olo_kit::View::message(v, crate::PanelMsg::Show { tab: Some(tab.into()), group: group.map(String::from), name: name.map(String::from) }, cx);
                     },
                 );
                 if let Some(kind) = name {
-                    let role = if panel == Panel::Performance { "TextInput" } else { "ComboBox" };
+                    let role = match (panel, kind) {
+                        (Panel::Performance, "Cores") => "Slider",
+                        (Panel::Performance, _) => "TextInput",
+                        _ => "ComboBox",
+                    };
                     assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref().unwrap_or("").trim_end_matches(':') == kind), "missing {kind} control");
                 } else {
                     assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == group), "missing {group:?} thresholds");

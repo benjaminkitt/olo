@@ -1546,7 +1546,7 @@ after a burst it says a change).
 | `crates/find` | `olo-find`: Find's engine, on the file index's ignore rules and ripgrep's searcher (`grep-searcher`): names, contents or both under a folder, streamed in batches, Stop between files, each hit made the caller's own item by a `make` closure (Tracker's Find window, an `Entry`; the Armada daemon's). Find lists folders in parallel. It checks the shared mount list before asking for each entry’s type or opening ignore files. It skips virtual filesystems, runtime state and the drives the index skips. Pick a drive or a folder on it to search it directly. A crate of its own, never a feature of `olo-files`: the workspace unifies features across every package (`.cargo/config.toml`), so a feature one app turns on is on in every app's build, and every app would build ripgrep's crates. |
 | `crates/file-index` | The Palette and the Armada daemon use `olo-file-index`. Its entry point, `keep`, walks home once on a thread of its own, indexes up to 400,000 names and follows folders with `olo-watch`. Like `olo-find`, it has its own crate so apps that use only `olo-files` don’t have to build the search dependencies. Beyond the watch budget it walks again on request. Before opening a child it checks the mount table, read once per walk or burst of changes. Home itself stays searchable even on NFS. The automatic index skips network mounts, autofs triggers and all FUSE mounts below home, including encrypted folders and ntfs-3g disks. Even a local FUSE server can freeze before the walk finishes and hold up suspend. You can still browse those drives and use Tracker’s Find. |
 | `crates/folder-view` | `olo-folder-view`: a folder's view as Tracker shows one (see "Tracker", "A folder's view"): `FolderWin` (icons, mini icons, list, columns, the Navigator, the count bar), its model, columns, items, Go to, the folder sorts and widths, the watcher of shown folders, and `fs` (an item, `Entry`, and the paths, local and `rex://`). The app that holds views gives it a `Holder` (`set_holder`: what a view asks, `FolderAsk`, and what it shows of the app's: thumbnails, DiskBackup's marks, archive commands, AppImage icons) and a `remote::Remote` a scheme (`remote::set(scheme, …)`: Tracker's for `rex://`, the Armada app's for `armada://`), and shows it in a pane of another window where it is given an `InPane` (`FolderWin::in_pane`). A crate beside the kit, not in it: two apps hold it, and a change to it rebuilds those two, not every app. |
-| `crates/watch` | `olo-watch`: following files and folders by the kernel's events (inotify; one thread a process, nothing on a timer), re-exported by olo-kit-base as `olo_kit_base::watch` (and so `olo_kit::watch`); a crate of its own so what isn't a kit app (`olo-file-index`, the Armada daemon) follows folders the same way. |
+| `crates/watch` | `olo-watch`: following files and folders by the kernel's events (inotify; one thread a process, nothing on a timer; `follow` reads them first and at each change, in order), re-exported by olo-kit-base as `olo_kit_base::watch` (and so `olo_kit::watch`); a crate of its own so what isn't a kit app (`olo-file-index`, the Armada daemon) follows folders the same way. |
 | `crates/release` | `olo-release`: Olo's releases on GitHub (the newest, with its checksum file and commit's time; their list, `list`, and one by its tag, `install --tag`, for About Olo; downloaded, checked, unpacked, put in place): Setup's install, and the program an installed Olo's session asks for upgrades (`olo-release latest`, `install`). |
 | `crates/mail` | `olo-mail`: mail accounts read for one-time codes (see "Codes sent by mail"): Gmail and Fastmail over IMAP with an app password kept in the login keyring, natively (rustls with the system's certificates; IMAP: LOGIN, SELECT, SEARCH, FETCH, IDLE; MIME: encoded words, multipart, quoted-printable, base64, charsets, HTML made words); `Watch` an account's mail for a while on a thread of its own (the inbox told at once, IDLE; where else mail lands, a rule's folder or the junk, every five seconds); and Mail's engine (see "Mail's engine"): the mail kept on disk (`store`), conversations and places (`book`), keeping it in step and acting on it (`sync`), SMTP (`smtp`), writing messages (`compose`), HTML read as blocks (`rich`); `standin`, stand-in IMAP and SMTP servers for tests and the demo (`demo`). |
 | `crates/calendar` | `olo-calendar`: Calendar's engine (see "Calendar's engine"): iCalendar read and written back whole (`ical`), repeating events worked out (`rrule`), events with their zones, exceptions and occurrences (`event`), CalDAV for every account (`dav`), the accounts and their sign-ins (`account`), calendars kept on disk in step with their servers (`store`), and a stand-in server (`standin`). |
@@ -24071,8 +24071,8 @@ file for Tracker), Memory (smaps_rollup and mappings summed by file),
 Environment, Resources (the cores it may run on, how the kernel
 treats it when memory runs out, its limits: raise the soft limit to the
 hard or lift both) and Supervisor (its findings, how sure and why,
-whether it was lowered and why). Send Signal offers every common signal; Quit is
-SIGTERM, Force Quit asks first. `actions.rs` does all of it (nice and
+whether it was lowered and why, the cores it is limited to). Send Signal
+offers every common signal; Quit is SIGTERM, Force Quit asks first. `actions.rs` does all of it (nice and
 affinity for every thread; tunables only those in `TUNABLES`, governors
 only those the CPU offers).
 
@@ -24091,6 +24091,28 @@ and the Process menu act on the same set. Commands carry the pids
 ("quit:12,40,41", `pid_list`), so an agent's menu choice does the same;
 refusals are said once (`act_all`), those wanting full access asked about
 once.
+
+**Background**, after Priority in both menus, puts a program on the
+supervisor's Background list or takes it off (`processes::Background`;
+"The supervisor" has what that does to it). It is checked where the
+program's own name is on the list, and names what it adds where the row
+doesn't (a script: `train.py`) or whose list entry it is background by
+(`started by cargo`, unchecked). Greyed for a shell or an interpreter
+with no script (everything started from that terminal would follow it),
+`flatpak run` (it starts apps), Olo's own programs, the session's, the
+kernel's and other accounts'. Of several rows it adds all, or removes
+all where all are on the list. The item's command carries the names as
+the menu showed them (`BackgroundChange`), so a process that has ended by
+the click makes no difference, and another that has its number by then is
+not added. An agent can send `background:PIDS:on|off`, for the
+processes as they are then. Added while the supervisor or its priorities
+are off, the window asks whether to turn both on (Turn On changes nothing
+else).
+
+A CPU's number here is the kernel's and one more, read from the names in
+`/proc/stat` and not from the order of the lines, so with a CPU offline
+the others keep theirs (`olo_system::cores::activity_names` says the
+same numbers elsewhere).
 
 Full access: `helper.rs` runs Activity Monitor's own program as root
 (`olo-activity --helper`, through pkexec, which asks for the password
@@ -25435,7 +25457,9 @@ that would clear the flag. Tests: `a_stuck_thread_ends_its_program_with_a_report
 realtime).
 
 **The kept core** (`Settings::keep_core`, on by default; Preferences ▸
-Performance ▸ Scheduler ▸ Kept Core). One core, the fastest
+Performance ▸ Scheduler ▸ Kept Core, and Olo Doctor, by the names
+Activity Monitor has for its processors, "CPU 3" for the kernel's 2:
+`cores::activity_numbers`). One core, the fastest
 (`olo_system::cores::kept`: ACPI CPPC's `highest_perf`, else the highest
 clock; all its hardware threads; never CPU 0; only with four or more
 online; `OLO_KEPT_CORE` chooses another), has app_server's loop and
@@ -25467,7 +25491,8 @@ but nothing else"). `cores::tests::a_program_started_from_a_pinned_
 thread_begins_off_it` starts a program from a thread pinned to one
 processor, with and without it. The system's
 services are root's: Olo Doctor's "Keep Them Off" (`olo-doctor
---keep-core on|off`, Preferences' button beside the setting) writes
+--keep-core on|off`, Preferences' button beside the setting; with no word
+it says how things are, by `app_server.json` as the finding does) writes
 systemd's own `CPUAffinity=` (`/etc/systemd/system.conf.d/50-olo-kept-core.conf`),
 inherited by everything systemd starts from the next boot, and sweeps
 what runs now as root (`Step::KeepOffCores`). Affinity, not a cgroup's
@@ -29087,13 +29112,45 @@ the real session's services (`REAL_SHELL`): it waits, following
 `performance.json` (`olo_protocol::performance::PerformanceSettings`),
 until turned on in Preferences ▸ Performance, by Deskbar's gauge (a
 click; its menu has the findings, Show in Activity Monitor and
-Performance Settings…) or `olo-supervisor --on`. Then every two seconds
-(about 4 ms on its own thread; each command line read once a process)
-it looks at the person's own processes in /proc (`sample.rs`: told
-apart by their folders' owner, a `stat`, not each one's `status`, ten
-times the cost; a folder is its process's effective user's, so root's
-are read once, in case one is the person's running as root, and kept by
-the folder's change time, `Owners`; each file in one read) and:
+Performance Settings…) or `olo-supervisor --on`. Preferences, Activity
+Monitor, Deskbar and the supervisor all change that file, so each does
+it through `PerformanceSettings::change(|s| …)`: it takes a lock
+(`performance.lock`, beside it), reads the file as it is, makes one
+change, and renames a new file into place (`olo_xdg::replace_file`).
+Where the file is a link, the file it leads to is replaced and the link
+stays. It locks the settings' file too, as another program may come to
+that one by another path, which has another `performance.lock` beside it.
+The folder is held open from the start (`InFolder`), so the lock, the
+reading and the writing are all in that one, even if it is moved meanwhile
+and another folder gets its name. Before it writes, it checks that the
+file is still the one it read, with the same length and time. If an editor
+has saved it since, or it is gone, or it or its folder is a link that
+leads elsewhere by then, nothing is written and the change comes back as
+an error, also where there was nothing to write. A file that is there and
+can't be read is left alone, and the change comes back as an error (before
+2026-12-23 it was read as the defaults, and the next change saved those
+over it). An empty file counts as damaged, and so does a link to a file
+that isn't there. Preferences' page has a thread of its own for this: it
+makes the person's changes in order, and shows what others change
+meanwhile, less the field being edited. While the file can't be read, the
+page says so, with Show in Tracker beside it, and shows none of the file's
+settings. Whoever follows
+the file watches it before reading it the first time, so no change
+between the two is missed (`olo_kit::watch::follow` does both, one read
+at a time).
+
+In the Background list's field a comma ends a name. A name that has a
+comma, a quote or a space at an end stands in quotes there, a quote in it
+doubled (`"build,all.py"`), so what Activity Monitor added is read back
+whole.
+
+Turned on, every two seconds (about 4 ms on its own thread; each command
+line read once a process) it looks at the person's own processes in
+/proc (`sample.rs`: told apart by their folders' owner, a `stat`, not
+each one's `status`, ten times the cost; a folder is its process's
+effective user's, so root's are read once, in case one is the person's
+running as root, and kept by the folder's change time, `Owners`; each
+file in one read) and:
 
 - **Tiers first** (`olo_protocol::performance::tier`, Ben, 2026-11-01):
   what keeps the desktop responsive runs above everything else, always,
@@ -29166,14 +29223,74 @@ the folder's change time, `Owners`; each file in one read) and:
   200 ms RLIMIT_RTTIME set first, which rtkit wants), and a minute after
   each refusal. rtkit gives realtime to 15 processes a user by default;
   a desktop's programs use that up, and Olo Doctor offers more.
-- **Priorities** (`priority.rs`): background work, known by name (the
-  settings' list: compilers, linkers, build tools, indexers) or a
-  terminal's job busy for a minute and more, has every thread lowered:
+- **Who is background work** (`who.rs`): a program on the settings' list
+  (compilers, linkers, build tools, indexers) and everything it has
+  started. A program is known by the name a person would call it
+  (`olo_protocol::program::Program`): its file's, whole; for an
+  interpreter with a script, the script's (`train.py`, `npm`, `tsc`);
+  and the kernel's own name for it, cut at 15 characters, so a list made
+  before 2026-12-23 matches as it did. Olo's own, D-Bus, PipeWire,
+  systemd and an interpreter with no script are never listed by what
+  Activity Monitor adds. What the desktop runs on (Olo's own programs,
+  D-Bus, PipeWire, systemd) and `flatpak run` are never background work,
+  nor is what they start, though a build started them
+  (`Program::never_background`). A program that has had the active window
+  is the person's own from then on, whatever started it (`cargo run`, a
+  development server's browser), and so is what it starts; a listed
+  program with a window is the person's own while that window is the
+  active one. A listed program that becomes another in place (`gradle`
+  becomes `java`) stays background work until it has the active window.
+  What a listed program started stays background work after it has ended,
+  for as long as its name is on the list. That holds too for what no look
+  has seen with it: a launcher may start a program and end between two
+  looks, or do it through a helper that ends. Its record is kept after it
+  has ended (`Outlived`) until a look that missed no process, and what it
+  left is known by the I/O priority it was born with
+  (`Supervisor::take_in`, `priority::at_our_level`). Where several
+  lowered programs may have started it, nobody guesses which
+  (`Supervisor::left_by`): it is background work only if all of them are
+  by the same name on the list, and gets back what they had only if that
+  is the same too. Otherwise, or with none known, it is put back. With the
+  name taken off, or a choice turned off, all of it is put back at the
+  next look, which a change to the settings or the active window brings
+  at once. A program that the terminal in front runs has its cores and
+  its memory group changed, never its class or I/O, so nothing marks what
+  it left. When a name comes off the list, each thread of a process that
+  has no record gets every core back if it runs exactly where a limit put
+  it (`Supervisor::sweep`, `release_unknown`), and the group is read again
+  (`Group::read_again`). That may let go what another listed program had
+  left there too. The same is done for a process whose window becomes the
+  active one, and for all of them when the limit or the supervisor is
+  turned off. It goes on until two looks have missed no process, also with
+  the supervisor off, and what can't be given back at once is owed. Every
+  process here is known by its number and when it started, the active
+  window's too: a number used again is another process, and nothing is
+  done to it on the first one's account. A process a look couldn't read
+  is taken to be there until the kernel says it has ended, and nothing
+  is done to one whose start can't be read just now
+  (`olo_protocol::program::started`: there, ended, or not known).
+- **Priorities** (`priority.rs`): background work, and a terminal's job
+  busy for a minute and more, has every thread lowered:
   nice up to the setting's (never down: unprivileged, it couldn't come
-  back), `SCHED_BATCH`, idle I/O priority. Never a realtime thread (a
-  program's sound), and putting back only touches threads at batch, so
-  one made realtime meanwhile stays so (it once put every thread to
-  `SCHED_OTHER`). A class is set with the thread's mark kept (`policy`:
+  back), `SCHED_BATCH`, idle I/O priority. That is level 5 of the idle
+  class: the kernel keeps the level and does nothing with it, so it tells
+  what the supervisor lowered, and what that started, from a program that
+  was run with `ionice -c3` (level 7). Releases before 2026-12-24 gave
+  level 0. Never a realtime thread (a program's sound; FIFO, round robin
+  or deadline), lowering or putting back. What each thread had is kept
+  (`WasScheduled`) and is what it gets back, so a program someone started
+  in batch, or with an I/O priority of its own, has it again. A thread
+  started while its program is being lowered for the first time may be
+  born half lowered; it gets back what the program's first thread had.
+  Class, I/O and nice are each tried and each published as they came out
+  (`priority::Outcome`), and a thread that couldn't be lowered is tried
+  again at the next look, after an upgrade too. The record says of each
+  thread whether its class and its I/O priority are its own (`Parts`), so
+  where the kernel gives back the one and refuses the other, only the
+  other is tried again: what the program has chosen for itself since
+  stays. What can't be put back now is owed, as the
+  cores are (below). A
+  class is set with the thread's mark kept (`policy`:
   SCHED_RESET_ON_FORK, which a window's looper has once registered,
   "Realtime threads"): the kernel lets nobody without privilege take
   the mark off, so set without it a marked thread was neither lowered
@@ -29183,9 +29300,13 @@ the folder's change time, `Owners`; each file in one read) and:
   cgroup) has the unit lowered whole as well (`CPUWeight=idle` for as
   long as it runs, its cgroup's `cpu.idle`: it gets the processor only
   when nothing beside it wants it; `priority::unit_lowerable`: never an
-  app the person started, `app-…`, nor a unit with a weight of its own),
-  put back as its last lowered process ends or the supervisor is turned
-  off. That's why lowering a build's compilers didn't help before: in a
+  app the person started, `app-…`, nor a unit with a weight of its own,
+  or one that can't be read), put back as its last lowered process ends or
+  the supervisor is turned off, if the weight is still the one set here.
+  While the unit a process runs in can't be read, it is asked for again
+  at every look. A unit already lowered for that process stays lowered,
+  and where the process is the person's own, no other unit is lowered.
+  That's why lowering a build's compilers didn't help before: in a
   service of the user manager they were in a cgroup with five times the
   desktop's weight ("Realtime threads and the kept core", Groups'
   weights); Activity Monitor says when a unit was lowered. Never the active window's app
@@ -29196,32 +29317,140 @@ the folder's change time, `Owners`; each file in one read) and:
   then turns to) is put back as it becomes the active window's, and
   lowered again once it no longer is, if it still counts as
   background: it used to stay lowered until the supervisor was turned
-  off (found in review, 2026-11-20). Put back, or turned
-  off, batch and the I/O priority are put back (a raised nice stays until
-  its process ends: the account may not lower one, `RLIMIT_NICE` 0); a new supervisor (an upgrade) takes over what the
-  last one lowered from its published state, or puts it back if off.
+  off (found in review, 2026-11-20). A program with a window, the active
+  one or not, is never given a nice, since that can't be taken back. The
+  windows it knows are each one that has been the active one (`Focus`)
+  and each one app_server listed (`ListWindows`) when the supervisor
+  started or before a look gave any program a nice; after an upgrade,
+  those the supervisor before it knew as well. A look that would
+  give one asks first, and while app_server doesn't answer none is given.
+  A window opened and closed between two of those without ever being the
+  active one isn't known: `WindowsChanged` would tell of it, but it comes
+  with each new title too and would wake the supervisor for every one,
+  so it isn't followed. A window whose process can't be read just now
+  keeps that process from a nice until it can. Put back, or turned off,
+  batch and the
+  I/O priority are put back (a raised nice stays until its process ends:
+  the account may not lower one, `RLIMIT_NICE` 0); a new supervisor (an
+  upgrade) takes over what the last one lowered from its published state,
+  or puts it back if off, and a supervisor that is told to end (SIGTERM)
+  puts everything back first.
+- **The core limit** (`olo_system::cores::Limit`; "Limit background
+  programs to some of the cores", off as it comes). Every thread of a
+  background program gets an affinity, which what it starts inherits;
+  the cores aren't reserved, and other programs use them too. Not a
+  cgroup's `cpu.max`: that lets a build fill every core until its quota
+  is gone. A busy terminal job that isn't on the list isn't limited.
+  - **Which cores** (`Cores`): the kernel says the kinds, never a core's
+    speed alone (cores of one kind are given figures a little apart):
+    Intel's `/sys/devices/cpu_core/cpus` and the lists beside it, AMD's
+    CPUID leaf 0x80000026 read on each core, ARM's core model with
+    `cpu_capacity`. Performance cores have one slider, every slower kind
+    the other; where nothing says, there is one, for all. A core counts
+    once whatever its hardware threads, and the kept core isn't among
+    them. Taken in order: the slowest first, one shared L3 after
+    another, then the highest number. As it comes: no performance core
+    and every efficiency core, or three quarters of the cores where they
+    are one kind (`BackgroundCores`; a slider at its top saves "all", so
+    it follows Kept Core). The last core can't be taken away.
+    `OLO_SYS_DEVICES` names a copy of `/sys/devices` to read instead,
+    for a test or a picture of another computer's sliders.
+  - **Put back exactly**: a thread that had chosen processors for itself
+    keeps its choice, cut to the limit where the two overlap, and gets
+    it back whole. Each program has a record (`cores::Held`) of the
+    limits its own threads may still be at, however often the limit has
+    moved since, and of what each thread had chosen. It keeps the limits
+    they were at before as well, with when they left them (`Past`): a
+    program started until then and not looked at yet may still be there. A
+    thread counts as limited if it has exactly what one of those limits
+    left it. One that a kept core or a processor gone offline was taken
+    from since still does, and so does one seen through Intel's low-power
+    daemon, which narrows the whole slice. The record stays when the
+    program is let go, with the time that took (`over`), so what the
+    program or a thread of it chooses after that is its own, even the very
+    processors a limit had. Only in a program that nobody has a record of
+    can such
+    a choice not be told from a limit.
+    Realtime threads are never touched, not when others are put back
+    either. A thread that can't be given its cores back now (the kernel
+    refuses, or it plays sound) is tried at every look until it can or
+    has ended, also while the supervisor is turned off (`Owed` in the
+    published state, with its class and I/O priority where those are
+    owed too), and once more as it ends. A program's threads are listed
+    again after each pass that changed one, for those started meanwhile,
+    four times at most (`each_thread`): the rest wait for the next look.
+    What a program starts is born with what was done to that program, so
+    one nobody has looked at is put back by the record of the nearest
+    program above it that has one, unless it started before anything was
+    done there (`Did::since`) or after all of it was undone. For that a
+    record is kept until a look that began after all of it was undone
+    has missed no process: a look that ended early may have missed one,
+    and for a process that a look only passed over, or couldn't read,
+    the kernel is asked for the parent. (A process that started later
+    than its child isn't the parent, but another one that has got the
+    parent's number.) Once there has been such a look, the process is
+    known to have its own for as long as it runs (`let_go`), and neither
+    it nor what it starts is taken for one that a limit left behind.
+    Where a core has been kept for the window server since, what comes
+    back leaves that one out. The published state has the records for
+    the supervisor after an upgrade: `Lowered::cores` of a program that
+    is limited now, whose limit there is the one its threads were given
+    (none where the kernel refused), and `Lowered::limited_before` of
+    one that isn't.
+  - **As a program starts** (`starts.rs`): in the two seconds between
+    looks a new cargo has started a compiler for every core. The
+    kernel's process connector tells an ordinary account of each program
+    start, so while the core limit or the memory choice is on, a thread
+    waits for that and gives a listed program its cores, `SCHED_BATCH`,
+    idle I/O and its memory group before it does anything; what it
+    starts is born with them. Not its nice: that can't be taken back,
+    and waits for the look, which knows its windows. Reading what a
+    program is can be held up by the kernel, so that thread reads and
+    acts on a copy of the rules with no lock held, and nothing waits for
+    it: it asks right before it acts whether it is still to do anything,
+    and tells the supervisor whatever it did, which is put right from that
+    if the rules changed meanwhile (`Starts::follow`). Only a supervisor
+    that is ending waits for it, and for any before it that is at a
+    program still, for a moment (`Starts::finish`). A look
+    and this thread may both reach a new program: what it had is what the
+    first of them saw. This thread has no records, so a program that it
+    finds at the limit already may have chosen cores all the same: that is
+    only taken for no choice where the record of what started it says
+    nothing else (`Held::found`). Where the kernel refuses, or tells
+    faster than it is read, the look does it. The kernel tells of
+    everyone's programs: each one started costs about
+    0.09 ms of one processor, and one on the list about twice that, so a
+    build that starts 300 programs a second costs under a tenth of one
+    core, and nothing starting costs nothing (measured on the build host
+    at a load of 150, 2026-12-23; no message was lost at 850 a second).
 - **The background group** (`group.rs`; `olo_system::background`,
-  `olo_system::session_groups`; "Give compilers and linkers only spare
-  memory", off as it comes; kernel/TUNING.md has the measurements and
-  the three reviews that shaped it). Linux has no link between a
+  `olo_system::session_groups`; "Background programs give up their
+  memory first", off as it comes; kernel/TUNING.md has the measurements
+  and the three reviews that shaped it). Linux has no link between a
   process's priority and what is taken from memory first: it chooses by
   control group. Olo's login divides a login session in two before the
   desktop starts (`desk`, and `bg` beside it: "The session divided",
   under the login screen), and here:
-  - **Who goes in `bg`**: compilers and linkers by their own name
-    (`olo_protocol::performance::COMPILERS`, of the names the person
-    has in the Background list; every one of them is in that list as
-    it comes, which a test keeps so: Rust's own linker, gcc's link
-    driver and mold as a driver starts it, `ld.mold`, were in the
-    first and not the second until 2026-11-21, and so were never moved
-    by name). Never what starts them: cargo, make,
-    a cache's server, a shell start programs someone is waiting for (a
-    window, a server an editor asks, a helper asking for a password),
-    and what a process starts is born in its group. Found at the
-    supervisor's look and moved by one write, the process checked to
-    be the one seen before and after (`background::move_to`); only out
-    of the desktop's own group. What a compiler held until then stays
-    charged where it was (up to two seconds of its life).
+  - **Who goes in `bg`**: every background program (above), listed ones
+    as they start and the rest at the look. Until 2026-12-23 it was
+    compilers and linkers alone, by their own names, while Preferences
+    said the whole list. Moved by one write, the process checked to be
+    the one seen before and after (`background::move_to`), and only out
+    of the desktop's own group: a program under Rex's service or in a
+    container is left where it is, since an ordinary account can't move
+    it. What a program starts is born in its group. What it held until
+    it was moved stays charged where it was. One that has had the active
+    window goes back to the desktop's group with what it started; a
+    listed one goes back while its window is the active one. A move back
+    that is refused, or whose process can't be read just now, is tried
+    until it is done. Only the supervisor that keeps the group (it holds
+    a lock) moves programs, in or out. One that begins to keep it asks who
+    is in it already, and moves out what one before it left there that is
+    no background work. Only a program still
+    in `bg` is moved: one that someone put elsewhere stays there. So a
+    program a person waits on without a window (a server an editor asks,
+    on the list as it comes: rust-analyzer) can be slow when memory is
+    short; taking it off the list stops that.
   - **The allowance** (`background::allowance`, `memory.high` of `bg`,
     which is the person's file by the login's doing): what the group
     holds plus what is to be had for nothing, less a reserve
@@ -29302,11 +29531,10 @@ the folder's change time, `Owners`; each file in one read) and:
     lock taken and dropped 20,000 times). For the same reason the
     guard, who comes after a keeper that died, asks for the lock over
     a second before it takes it that another keeps.
-  - **Nothing of it on the supervisor's realtime thread** but a filter
-    of the process table it already has and a list sent over a
-    channel: a worker thread starts and stops the keeper, reads where
-    a process is and moves it, and tries a refused move again after 2,
-    8 and 32 seconds, then says so once.
+  - **Nothing of it on the supervisor's realtime thread** but a list
+    sent over a channel: a worker thread starts and stops the keeper,
+    reads where a process is and moves it, and tries a refused move
+    again after 2, 8 and 32 seconds, then says so once.
   - **Off**: the allowance lifted and read back and everything still
     in `bg` moved back to `desk` (off the idle processors), by the
     keeper under its lock, and what came of it noted (how many were
@@ -29314,13 +29542,11 @@ the folder's change time, `Owners`; each file in one read) and:
     with the choice off, or turned off altogether, clears what one
     before it left the same way, if nobody keeps. While another
     supervisor keeps the group, this one puts nothing in it and asks
-    again at every look. A compiler the active window's app started
-    is left where it is while that window is in front, as the
-    priorities leave it. In a session that isn't divided there is
+    again at every look. In a session that isn't divided there is
     nothing to do, and Preferences says what it takes.
   Tests: the rule, the credit, the keeper on groups of plain files (one
   keeper, read-back, lift), the move, the choosing, the worker thread
-  with a made-up compiler; against the kernel itself in a guest:
+  with a made-up program; against the kernel itself in a guest:
   `tools/dev/kernel-check session-groups` (the login's steps as root,
   then what the person may and may not do: 51 checks), `keeper` (a
   group asleep, a file locked in memory, a session from before the
@@ -29428,12 +29654,26 @@ the worse). **Not tried with a real controller's events**: that takes
 a computer with one and its owner's word.
 
 It publishes what it does in `$XDG_RUNTIME_DIR/olo-supervisor.json`
-(`SupervisorState`: on, its pid, what it favours, findings, what it
-lowered and why, the last 50 things it did, memory); a state whose
-supervisor has gone reads as off. Activity Monitor's Supervisor section
+(`SupervisorState`: on, its pid and when that started, what it favours,
+findings, what it lowered or holds to some cores and why, the last 50
+things it did, memory; and for the supervisor after it, what it treats
+as background work with nothing done to it now, what is owed its cores,
+class or I/O priority, which processes have all of that back, the units
+it lowered, and which processes have had a window, or may have: the pid
+is given with when it was last seen to have one, and when to have the
+active one, for a process that started later isn't that window's). A
+program's class, its cores and its unit are in it as the
+kernel and systemd took them, until they are put back; `limited_to` is
+the limit asked for. A state whose supervisor has gone reads as off, also where its number is another
+program's now. One that couldn't be written is written at the next look.
+Activity Monitor's Supervisor section
 shows it as cards (and turns it on or off), each process's inspector a
 Supervisor tab; Deskbar's gauge (`status::draw_gauge`, shown when it is
-installed) counts the findings, red when one is urgent. Agents read
+installed) counts the findings, red when one is urgent. Deskbar reads the
+settings and the state, and writes a click on the gauge, on one thread in
+the order asked (`status::Supervisor::follow`), so a click or a change
+in Preferences that came later is what stays shown; the gauge turns at
+the click, and back where it couldn't be written. Agents read
 `olo-supervisor --status [--json]` and drive the same controls.
 **Test it with a private `XDG_RUNTIME_DIR` and
 `OLO_SUPERVISOR_ONLY_UNDER=PID` (only that process and what it started

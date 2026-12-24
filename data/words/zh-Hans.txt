@@ -7222,8 +7222,8 @@ Give a Rex host a Token Manager of its own, with the same accounts, so Claude C
 Give a new key
 提供新密钥
 
-Give compilers and linkers only spare memory
-编译器和链接器只使用空闲内存
+Background programs give up their memory first
+后台程序最先让出内存
 
 Give it a name.
 请为其命名。
@@ -19615,8 +19615,8 @@ This will {} and {}.
 This will {}.
 这将{}。
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-“背景”列表中的这些程序只使用空闲内存。内存不足时，它们会最先让出内存，并且变慢。
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+内存不足时，它们会变慢。已在运行的程序会保留现有内存，直到重新启动。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 之后，这些终端可以使用您的密钥，直到 Passwords 锁定或最后一次使用后 10 分钟。密钥本身留在这台电脑上。
@@ -30217,8 +30217,8 @@ Give the Desktop Its Share
 The desktop and background work are kept apart
 桌面和后台工作已分开
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-此会话已分为两组。您可以限制编译器和链接器只使用桌面空出的处理器和内存（{}中的“{}”）。
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+此会话已分为两组。您可以限制后台程序只使用桌面空出的处理器和内存（{}中的“{}”）。
 
 The session delegation setting is installed
 已安装会话委派设置
@@ -30226,11 +30226,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 此会话开始时还没有这项设置，或登录界面跳过了分组。请从 Olo 登录界面重新登录。如果仍未分组，请查看日志中的原因（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Olo 登录界面可以将会话分为桌面和后台工作两组。编译器和链接器只在处理器空闲时运行，内存不足时最先释放内存（{}中的“{}”）。修复会写入登录会话设置，让 systemd 保留分组。新会话才会生效，请重新登录或重启。
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo 登录界面可以将会话分为桌面和后台工作两组。后台程序只在处理器空闲时运行，内存不足时最先释放内存（{}中的“{}”）。修复会写入登录会话设置，让 systemd 保留分组。新会话才会生效，请重新登录或重启。
 
-Builds can't be kept apart from the desktop
-无法将构建与桌面分开
+Background programs can't be kept apart from the desktop
+无法将后台程序与桌面分开
 
 Let Olo Divide Sessions
 允许 Olo 对会话分组
@@ -30298,14 +30298,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 先前登录时获得的权限持续到注销。
 
-Processor {} is kept for the window server
-处理器 {} 已为窗口服务器保留
+One core is kept for the window server
+已为窗口服务器保留一个核心
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 每次按键和每一帧都由 app_server 的主循环和输入线程处理。它们独占此核心。您的程序和系统服务在其他核心上运行。
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-处理器 {} 为 app_server 的主循环和输入线程保留（{}）。您的程序在其他处理器上运行，但更新、索引和构建等系统服务仍可在此运行。修复会移走现有服务，并让 systemd 以后在其余 {} 个处理器上启动服务。
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+一个核心（活动监视器中的 {}）为 app_server 的主循环和输入线程保留（{}）。您的程序在其他处理器上运行，但更新、索引和构建等系统服务仍可在此运行。修复会移走现有服务，并让 systemd 以后在其余 {} 个处理器上启动服务。
 
 The system's services can run on the window server's core
 系统服务可以在窗口服务器的核心上运行
@@ -30313,14 +30313,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 窗口服务器已不再保留核心（{}），但 systemd 仍只在其他处理器上启动系统服务。修复会允许它们使用全部处理器。
 
-The system's services are kept off processor {}
-系统服务不能使用处理器 {}
+The system's services are kept off one core
+系统服务不能使用其中一个核心
 
 Let Them Back
 允许使用此核心
 
-The system's services are still kept off it.
-系统服务仍不能使用此核心。
+The system’s services are still kept off one core.
+系统服务仍不能使用其中一个核心。
 
 Now: {} is scheduling.
 当前调度器为 {}。
@@ -34621,14 +34621,77 @@ Edit List…
 The nice value lasts until each program exits.
 nice 值一直有效，直到相应程序退出。
 
+Programs they start count too. You can also add one in Activity Monitor.
+它们启动的程序也算在内。您也可以在活动监视器中添加程序。
+
+Limit background programs to some of the cores
+限制后台程序只使用部分核心
+
+Performance cores
+性能核心
+
+Efficiency cores
+能效核心
+
+Background programs need at least one core.
+后台程序至少需要一个核心。
+
+Other programs can use these cores too.
+其他程序也可以使用这些核心。
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+其他程序也可以使用这些核心。另有一个性能核心为窗口服务器预留。
+
+Other programs can use these cores too. One more core is kept for the window server.
+其他程序也可以使用这些核心。另有一个核心为窗口服务器预留。
+
+These settings can’t be read or changed. Repair or remove {}.
+无法读取或更改这些设置。请修复或删除 {}。
+
+Your programs can use every core.
+您的程序可以使用所有核心。
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} 和 {}
+
+started by {}
+由 {} 启动
+
+background work started by {}
+由 {} 启动的后台工作
+
+background work (by its name)
+后台工作（按名称）
+
+a terminal's job, busy for a minute and more
+持续忙碌一分钟以上的终端任务
+
+Core limit
+核心限制
+
+As background work, it runs only on {}.
+作为后台工作，它只在 {} 上运行。
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{}（{}）：{}，原因：{}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+已添加到“后台”列表，但 Olo 目前没有降低后台任务的优先级。要打开此功能吗？
+
 Condition:
 条件：
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD 可缩短等待时间，但在大型构建期间可能使桌面变慢。
 
-Reserved processors: {}
-预留处理器：{}
+One core is kept. Activity Monitor shows it as {}.
+已预留一个核心。活动监视器将其显示为 {}。
 
 Turn this off if the pointer or keyboard stops responding.
 如果指针或键盘无响应，请关闭此项。

@@ -7268,8 +7268,8 @@ Rex होस्ट को इन्हीं खातों वाला अ�
 Give a new key
 नई कुंजी दें
 
-Give compilers and linkers only spare memory
-कंपाइलर और लिंकर को केवल खाली मेमोरी दें
+Background programs give up their memory first
+पृष्ठभूमि प्रोग्राम सबसे पहले मेमोरी छोड़ें
 
 Give it a name.
 इसे नाम दें।
@@ -19713,8 +19713,8 @@ This will {} and {}.
 This will {}.
 इससे {} होगा।
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-पृष्ठभूमि सूची वाले केवल खाली मेमोरी इस्तेमाल करते हैं। मेमोरी कम पड़ने पर वे सबसे पहले उसे छोड़ते हैं और धीमे हो जाते हैं।
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+मेमोरी कम पड़ने पर वे धीमे हो जाते हैं। पहले से चल रहा प्रोग्राम फिर शुरू होने तक अपनी मेमोरी रखता है।
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 तब वे टर्मिनल Passwords लॉक होने तक या आख़िरी उपयोग के 10 मिनट बाद तक आपकी कुंजियाँ इस्तेमाल कर सकेंगे। कुंजियाँ इसी कंप्यूटर पर रहती हैं।
@@ -30520,8 +30520,8 @@ CPU का हिस्सा बराबर करें
 The desktop and background work are kept apart
 डेस्कटॉप और पृष्ठभूमि के काम अलग हैं
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-सत्र दो हिस्सों में बँटा है। कंपाइलर और लिंकर को सिर्फ़ डेस्कटॉप से बचे प्रोसेसर और मेमोरी तक सीमित कर सकते हैं ({} में “{}”)।
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+सत्र दो हिस्सों में बँटा है। पृष्ठभूमि प्रोग्राम को सिर्फ़ डेस्कटॉप से बचे प्रोसेसर और मेमोरी तक सीमित कर सकते हैं ({} में “{}”)।
 
 The session delegation setting is installed
 सत्र सौंपने की सेटिंग इंस्टॉल है
@@ -30529,11 +30529,11 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 यह सत्र सेटिंग से पहले शुरू हुआ या लॉगिन स्क्रीन ने इसे बाँटा नहीं। Olo की लॉगिन स्क्रीन से फिर लॉगिन करें। सत्र फिर भी न बँटे तो कारण जर्नल में देखें (journalctl -t olo-login)।
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Olo की लॉगिन स्क्रीन डेस्कटॉप को पृष्ठभूमि के काम से अलग कर सकती है। तब कंपाइलर और लिंकर खाली CPU समय में चलते हैं और मेमोरी कम पड़ने पर सबसे पहले उसे छोड़ते हैं ({} में “{}”)। सुधार वह सेटिंग लिखता है जिससे systemd नए सत्रों में यह विभाजन बनाए रखता है। फिर से लॉगिन करें या कंप्यूटर फिर शुरू करें।
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo की लॉगिन स्क्रीन डेस्कटॉप को पृष्ठभूमि के काम से अलग कर सकती है। तब पृष्ठभूमि प्रोग्राम खाली CPU समय में चलते हैं और मेमोरी कम पड़ने पर सबसे पहले उसे छोड़ते हैं ({} में “{}”)। सुधार वह सेटिंग लिखता है जिससे systemd नए सत्रों में यह विभाजन बनाए रखता है। फिर से लॉगिन करें या कंप्यूटर फिर शुरू करें।
 
-Builds can't be kept apart from the desktop
-बिल्ड को डेस्कटॉप से अलग नहीं रख सकते
+Background programs can't be kept apart from the desktop
+पृष्ठभूमि प्रोग्राम को डेस्कटॉप से अलग नहीं रख सकते
 
 Let Olo Divide Sessions
 Olo को सत्र बाँटने दें
@@ -30601,14 +30601,14 @@ From an earlier login, until you log out. Intel's driver gives its drawing the h
 From an earlier login, until you log out.
 पहले के लॉगिन में मिली अनुमति लॉगआउट तक है।
 
-Processor {} is kept for the window server
-प्रोसेसर {} विंडो सर्वर के लिए आरक्षित है
+One core is kept for the window server
+एक कोर विंडो सर्वर के लिए आरक्षित है
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 हर कुंजी और फ़्रेम app_server के लूप और इनपुट थ्रेड से गुजरता है। इस कोर पर सिर्फ़ ये दोनों चलते हैं। आपके प्रोग्राम और सिस्टम सेवाएँ बाकी कोर पर चलते हैं।
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-प्रोसेसर {} app_server के लूप और इनपुट थ्रेड के लिए आरक्षित है ({})। आपके प्रोग्राम बाकी प्रोसेसर पर चलते हैं, लेकिन सिस्टम अपडेट, अनुक्रमण और बिल्ड अब भी यहाँ चल सकते हैं। सुधार इन्हें हटाकर दूसरे प्रोसेसर पर ले जाता है और systemd आगे से सेवाएँ बाकी {} प्रोसेसर पर शुरू करता है।
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+एक कोर (गतिविधि मॉनिटर में {}) app_server के लूप और इनपुट थ्रेड के लिए आरक्षित है ({})। आपके प्रोग्राम बाकी प्रोसेसर पर चलते हैं, लेकिन सिस्टम अपडेट, अनुक्रमण और बिल्ड अब भी यहाँ चल सकते हैं। सुधार इन्हें हटाकर दूसरे प्रोसेसर पर ले जाता है और systemd आगे से सेवाएँ बाकी {} प्रोसेसर पर शुरू करता है।
 
 The system's services can run on the window server's core
 सिस्टम सेवाएँ विंडो सर्वर के कोर पर चल सकती हैं
@@ -30616,14 +30616,14 @@ The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 अब विंडो सर्वर के लिए कोई कोर आरक्षित नहीं है ({}), फिर भी systemd सेवाएँ बाकी प्रोसेसर पर ही शुरू करता है। सुधार उन्हें सभी प्रोसेसर इस्तेमाल करने देता है।
 
-The system's services are kept off processor {}
-सिस्टम सेवाएँ प्रोसेसर {} पर नहीं चल सकतीं
+The system's services are kept off one core
+सिस्टम सेवाएँ एक कोर पर नहीं चल सकतीं
 
 Let Them Back
 इस कोर को फिर अनुमति दें
 
-The system's services are still kept off it.
-सिस्टम सेवाएँ अब भी इस कोर का उपयोग नहीं कर सकतीं।
+The system’s services are still kept off one core.
+सिस्टम सेवाएँ अब भी एक कोर का उपयोग नहीं कर सकतीं।
 
 Now: {} is scheduling.
 अभी {} शेड्यूल कर रहा है।
@@ -34940,14 +34940,77 @@ Edit List…
 The nice value lasts until each program exits.
 हर प्रोग्राम के बंद होने तक nice मान लागू रहता है।
 
+Programs they start count too. You can also add one in Activity Monitor.
+उनके शुरू किए गए प्रोग्राम भी गिने जाते हैं। आप गतिविधि मॉनिटर में भी प्रोग्राम जोड़ सकते हैं।
+
+Limit background programs to some of the cores
+पृष्ठभूमि प्रोग्राम को कुछ कोर तक सीमित रखें
+
+Performance cores
+परफ़ॉर्मेंस कोर
+
+Efficiency cores
+एफ़िशिएंसी कोर
+
+Background programs need at least one core.
+पृष्ठभूमि प्रोग्राम को कम से कम एक कोर चाहिए।
+
+Other programs can use these cores too.
+दूसरे प्रोग्राम भी इन कोर का उपयोग कर सकते हैं।
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+दूसरे प्रोग्राम भी इन कोर का उपयोग कर सकते हैं। एक और परफ़ॉर्मेंस कोर विंडो सर्वर के लिए आरक्षित है।
+
+Other programs can use these cores too. One more core is kept for the window server.
+दूसरे प्रोग्राम भी इन कोर का उपयोग कर सकते हैं। एक और कोर विंडो सर्वर के लिए आरक्षित है।
+
+These settings can’t be read or changed. Repair or remove {}.
+ये सेटिंग पढ़ी या बदली नहीं जा सकतीं। {} को ठीक करें या हटाएँ।
+
+Your programs can use every core.
+आपके प्रोग्राम सभी कोर का उपयोग कर सकते हैं।
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} और {}
+
+started by {}
+{} ने शुरू किया
+
+background work started by {}
+{} का शुरू किया पृष्ठभूमि का काम
+
+background work (by its name)
+पृष्ठभूमि का काम (नाम के अनुसार)
+
+a terminal's job, busy for a minute and more
+टर्मिनल का काम, जो एक मिनट या उससे ज़्यादा से व्यस्त है
+
+Core limit
+कोर सीमा
+
+As background work, it runs only on {}.
+पृष्ठभूमि का काम होने से यह केवल {} पर चलता है।
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}, कारण: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+“बैकग्राउंड” सूची में जोड़ दिया गया, लेकिन Olo अभी पृष्ठभूमि के काम की प्राथमिकता नहीं घटा रहा है। इसे चालू करें?
+
 Condition:
 शर्त:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD प्रतीक्षा घटाता है लेकिन बड़े बिल्ड के दौरान डेस्कटॉप धीमा कर सकता है।
 
-Reserved processors: {}
-आरक्षित प्रोसेसर: {}
+One core is kept. Activity Monitor shows it as {}.
+एक कोर आरक्षित है। गतिविधि मॉनिटर में इसका नाम {} है।
 
 Turn this off if the pointer or keyboard stops responding.
 पॉइंटर या कीबोर्ड काम करना बंद करे तो इसे बंद करें।

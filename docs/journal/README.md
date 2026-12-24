@@ -20,6 +20,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-23
 
+### Preferences ▸ Performance: background programs limited to some cores
+
+*23:15* — The Supervisor tab can limit background programs to some of the cores, with a slider for each kind of core the computer has. “Background programs give up their memory first” now covers the whole Background list, where it covered only compilers and linkers. The Scheduler tab names the kept core as Activity Monitor does (CPU 3).
+
+![Preferences ▸ Performance: background programs limited to some cores](2026-12-23/231528-preferences-performance-background-programs-limi.png)
+
+### Activity Monitor: Background in a process’s menu
+
+*23:15* — A program’s menu, and the Process menu, have Background under Priority. It is checked when the program is on the Background list of Preferences ▸ Performance, and choosing it adds the program there or takes it off. While background work isn’t being lowered, adding one offers to turn that on. For a script it names the script, and for a program that a listed one started it says which. A shell and Olo’s own programs can’t be added.
+
+![Activity Monitor: Background in a process’s menu](2026-12-23/231527-activity-monitor-background-in-a-process-s-menu.png)
+
 ### Snap at screen edges in Preferences
 
 *21:21* — Preferences ▸ Windows ▸ Placement & Dragging has a new box under the guide's, off by default, with a note on what each edge does.

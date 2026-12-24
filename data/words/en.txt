@@ -2405,7 +2405,7 @@ GitHub didn’t take the token: it may have expired or been revoked.
 Give Now
 Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
 Give a new key
-Give compilers and linkers only spare memory
+Background programs give up their memory first
 Give it a name.
 Give the Vault its own account to protect the files that hold its passwords and keys.
 Give the item a title.
@@ -6536,7 +6536,7 @@ This upload has more than 32 MiB of path names. Upload the folder in smaller gro
 This upload needs {}. The destination has {} free and keeps {} free. Free some space or wait for another upload to finish.
 This will {} and {}.
 This will {}.
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Threads
 Three fingers
@@ -10070,11 +10070,11 @@ Your own services get five times the desktop's share of the processor
 The processor is shared between groups of programs before any program's priority counts. uresourced gives your account's services (a browser started from the desktop, a build or cache service) a weight of {}, made for desktops whose shell runs among them; Olo's session, where app_server, every app and the terminal's jobs run, has {}. Under load the desktop then gets {}% of what those services get, and lowering a build's priority doesn't help. The fix gives login sessions the same weight, now and at every login.
 Give the Desktop Its Share
 The desktop and background work are kept apart
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
 The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-Builds can't be kept apart from the desktop
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Background programs can't be kept apart from the desktop
 Let Olo Divide Sessions
 Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.
 From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back. This session has it from an earlier login and keeps it until you log out: without this, the next one starts without it.
@@ -10097,14 +10097,14 @@ This account has the permission to set priorities for its next logins. Whether t
 The window server still holds the permission to set priorities
 From an earlier login, until you log out. Intel's driver gives its drawing the high priority meanwhile (the driver's own answer to it).
 From an earlier login, until you log out.
-Processor {} is kept for the window server
+One core is kept for the window server
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
 The system's services can run on the window server's core
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
-The system's services are kept off processor {}
+The system's services are kept off one core
 Let Them Back
-The system's services are still kept off it.
+The system’s services are still kept off one core.
 Now: {} is scheduling.
 The kernel has the card in an error state after a power change it couldn't finish, and its driver may not answer: video it would decode, screen recordings it would encode, a display on its ports. Restarting the computer is what starts it again: save your work first.
 Olo doesn't try to start it again in place: unloading its driver after that can hang in the kernel.
@@ -11538,9 +11538,30 @@ Activity Monitor shows which processes the supervisor flags.
 Background programs
 Edit List…
 The nice value lasts until each program exits.
+Programs they start count too. You can also add one in Activity Monitor.
+Limit background programs to some of the cores
+Performance cores
+Efficiency cores
+Background programs need at least one core.
+Other programs can use these cores too.
+Other programs can use these cores too. One more performance core is kept for the window server.
+Other programs can use these cores too. One more core is kept for the window server.
+These settings can’t be read or changed. Repair or remove {}.
+Your programs can use every core.
+CPU {}
+CPUs {} and {}
+started by {}
+background work started by {}
+background work (by its name)
+a terminal's job, busy for a minute and more
+Core limit
+As background work, it runs only on {}.
+CPUs {}
+{} ({}): {}, as {}
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
 Condition:
 LAVD favors short waits but may slow the desktop during heavy builds.
-Reserved processors: {}
+One core is kept. Activity Monitor shows it as {}.
 Turn this off if the pointer or keyboard stops responding.
 Changes affect the whole computer and require administrator approval.
 Connection Details…

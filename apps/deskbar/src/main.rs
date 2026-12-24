@@ -2030,18 +2030,11 @@ impl Deskbar {
             Some(("phone", "open")) => spawn("olo-phone"),
             Some(("phone", what)) => spawn(&format!("olo-phone --{what}")),
             // The supervisor on or off: its settings, which it follows
-            // (shown at once; written off the UI thread).
+            // (shown at once; written off the UI thread, and shown as it is
+            // then: as it was, where they can't be written).
             Some(("perf", "toggle")) => {
                 if let Some(sup) = &mut self.status.supervisor {
-                    sup.on = !sup.on;
-                    let on = sup.on;
-                    std::thread::spawn(move || {
-                        let mut s = olo_protocol::performance::PerformanceSettings::load();
-                        s.enabled = on;
-                        if let Err(e) = s.save() {
-                            tracing::warn!("supervisor settings: {e}");
-                        }
-                    });
+                    sup.turn();
                 }
             }
             Some(("approve", arg)) => self.approve_command(arg),
@@ -2395,7 +2388,10 @@ impl Deskbar {
                 self.workspace = (cur, count);
                 self.showing = showing;
             }
-            Msg::Status(s) => {
+            Msg::Status(mut s) => {
+                if let (Some(now), Some(shown)) = (&mut s.supervisor, &self.status.supervisor) {
+                    now.keep_turned(shown);
+                }
                 self.note_arrivals(&s);
                 if s.portal != self.status.portal {
                     self.tell_portal(s.portal.as_ref());

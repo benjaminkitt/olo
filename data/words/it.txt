@@ -7268,8 +7268,8 @@ Dai a un host Rex un proprio Token Manager con gli stessi account, così Claude�
 Give a new key
 Assegna un nuovo tasto
 
-Give compilers and linkers only spare memory
-Dai a compilatori e linker solo la memoria libera
+Background programs give up their memory first
+I programmi in background cedono per primi la memoria
 
 Give it a name.
 Assegna un nome.
@@ -19713,8 +19713,8 @@ L’operazione consente di {} e {}.
 This will {}.
 L’operazione consente di {}.
 
-Those in the Background list use only spare memory. When memory runs short, they give it up first and slow down.
-Quelli dell’elenco Sfondo usano solo la memoria libera. Quando la memoria scarseggia, la cedono per primi e rallentano.
+They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+Rallentano quando la memoria scarseggia. Un programma già aperto conserva la sua finché non viene riavviato.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Quei terminali potranno usare le tue chiavi finché Passwords non si blocca o fino a 10 minuti dopo l’ultimo uso. Le chiavi restano su questo computer.
@@ -30524,8 +30524,8 @@ Pareggia le quote di CPU
 The desktop and background work are kept apart
 Il desktop è separato dal lavoro in background
 
-This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
-La sessione è divisa in due. Compilatori e linker possono usare solo i processori e la memoria lasciati liberi dal desktop ({}, «{}»).
+This session is divided in two. Background programs can be given only the processors and the memory the desktop isn't using ({}, {}).
+La sessione è divisa in due. I programmi in background possono usare solo i processori e la memoria lasciati liberi dal desktop ({}, «{}»).
 
 The session delegation setting is installed
 L’impostazione della delega di sessione è installata
@@ -30533,11 +30533,11 @@ L’impostazione della delega di sessione è installata
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Questa sessione non è divisa perché è iniziata prima della modifica o la schermata di accesso ha saltato la divisione. Accedi di nuovo dalla schermata di Olo. Se non cambia nulla consulta il registro (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
-La schermata di accesso di Olo può separare il desktop dal lavoro in background. Compilatori e linker usano così la CPU libera e cedono memoria per primi quando scarseggia ({}, «{}»). La correzione scrive l’impostazione che serve a systemd per rispettare la divisione nelle nuove sessioni. Accedi di nuovo o riavvia.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+La schermata di accesso di Olo può separare il desktop dal lavoro in background. I programmi in background usano così la CPU libera e cedono memoria per primi quando scarseggia ({}, «{}»). La correzione scrive l’impostazione che serve a systemd per rispettare la divisione nelle nuove sessioni. Accedi di nuovo o riavvia.
 
-Builds can't be kept apart from the desktop
-Impossibile separare le compilazioni dal desktop
+Background programs can't be kept apart from the desktop
+Impossibile separare i programmi in background dal desktop
 
 Let Olo Divide Sessions
 Consenti a Olo di dividere le sessioni
@@ -30605,14 +30605,14 @@ Il permesso di un accesso precedente dura fino alla disconnessione. Il driver In
 From an earlier login, until you log out.
 Il permesso di un accesso precedente dura fino alla disconnessione.
 
-Processor {} is kept for the window server
-Il processore {} è riservato al server delle finestre
+One core is kept for the window server
+Un core è riservato al server delle finestre
 
 Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
 Ogni tasto e ogni fotogramma passano per il ciclo e il thread di input di app_server. Solo loro usano questo core. I tuoi programmi e i servizi di sistema usano gli altri.
 
-Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
-Il processore {} è riservato al ciclo e al thread di input di app_server ({}). I tuoi programmi usano gli altri, ma aggiornamenti, indicizzazione e compilazioni di sistema possono ancora usare questo core. La correzione li sposta e fa avviare i servizi da systemd sugli altri {} processori.
+One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+Un core ({} in Monitoraggio attività) è riservato al ciclo e al thread di input di app_server ({}). I tuoi programmi usano gli altri, ma aggiornamenti, indicizzazione e compilazioni di sistema possono ancora usare questo core. La correzione li sposta e fa avviare i servizi da systemd sugli altri {} processori.
 
 The system's services can run on the window server's core
 I servizi di sistema possono usare il core del server delle finestre
@@ -30620,14 +30620,14 @@ I servizi di sistema possono usare il core del server delle finestre
 No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
 Nessun core è più riservato al server delle finestre ({}), ma systemd continua ad avviare i servizi sugli altri processori. La correzione li rende tutti disponibili.
 
-The system's services are kept off processor {}
-I servizi di sistema non possono usare il processore {}
+The system's services are kept off one core
+I servizi di sistema non possono usare un core
 
 Let Them Back
 Consenti di nuovo il core
 
-The system's services are still kept off it.
-I servizi di sistema sono ancora esclusi da questo core.
+The system’s services are still kept off one core.
+I servizi di sistema sono ancora esclusi da un core.
 
 Now: {} is scheduling.
 Scheduler attivo: {}
@@ -34944,14 +34944,77 @@ Modifica elenco…
 The nice value lasts until each program exits.
 Il valore nice resta valido fino alla chiusura di ciascun programma.
 
+Programs they start count too. You can also add one in Activity Monitor.
+Contano anche i programmi che avviano. Puoi aggiungerne altri da Monitoraggio attività.
+
+Limit background programs to some of the cores
+Limita i programmi in background ad alcuni core
+
+Performance cores
+Core ad alte prestazioni
+
+Efficiency cores
+Core ad alta efficienza
+
+Background programs need at least one core.
+I programmi in background hanno bisogno di almeno un core.
+
+Other programs can use these cores too.
+Anche gli altri programmi possono usare questi core.
+
+Other programs can use these cores too. One more performance core is kept for the window server.
+Anche gli altri programmi possono usare questi core. Un altro core ad alte prestazioni è riservato al server delle finestre.
+
+Other programs can use these cores too. One more core is kept for the window server.
+Anche gli altri programmi possono usare questi core. Un altro core è riservato al server delle finestre.
+
+These settings can’t be read or changed. Repair or remove {}.
+Queste impostazioni non si possono leggere né modificare. Ripara o rimuovi {}.
+
+Your programs can use every core.
+I tuoi programmi possono usare tutti i core.
+
+CPU {}
+CPU {}
+
+CPUs {} and {}
+CPU {} e {}
+
+started by {}
+avviato da {}
+
+background work started by {}
+lavoro in background avviato da {}
+
+background work (by its name)
+lavoro in background (dal nome)
+
+a terminal's job, busy for a minute and more
+attività di un terminale, occupata da un minuto o più
+
+Core limit
+Limite di core
+
+As background work, it runs only on {}.
+Come lavoro in background, viene eseguito solo su {}.
+
+CPUs {}
+CPU {}
+
+{} ({}): {}, as {}
+{} ({}): {}, motivo: {}
+
+Added to the Background list, but Olo isn’t lowering background work now. Turn that on?
+Aggiunto all’elenco “In background”, ma ora Olo non riduce la priorità delle attività in background. Attivare la riduzione?
+
 Condition:
 Condizione:
 
 LAVD favors short waits but may slow the desktop during heavy builds.
 LAVD riduce le attese ma può rallentare il desktop durante compilazioni pesanti.
 
-Reserved processors: {}
-Processori riservati: {}
+One core is kept. Activity Monitor shows it as {}.
+Un core è riservato. Monitoraggio attività lo mostra come {}.
 
 Turn this off if the pointer or keyboard stops responding.
 Disattiva se il puntatore o la tastiera non rispondono.

@@ -8,6 +8,7 @@
 
 use std::{collections::HashMap, path::Path, time::Instant};
 
+use olo_protocol::program::Program;
 use serde::{Deserialize, Serialize};
 
 fn read(path: impl AsRef<Path>) -> String {
@@ -94,6 +95,10 @@ pub struct Proc {
     pub cpu_time: f64,
     /// When it started (seconds since boot).
     pub started: f64,
+    /// The same as the kernel counts it (clock ticks): with its pid, which
+    /// process it is, the pids being used again.
+    #[serde(default)]
+    pub start: u64,
     /// Bytes read and written each second, when they can be read (its
     /// own user's processes, everyone's with full access).
     pub read: Option<f64>,
@@ -110,6 +115,9 @@ pub struct Proc {
     pub gpus: Vec<Option<f64>>,
     /// Its command line, arguments spaced.
     pub command: String,
+    /// Which program it is, by the name the Background list has for it.
+    #[serde(default)]
+    pub program: Program,
 }
 
 /// A program using a GPU, from its DRM file descriptors' fdinfo (and
@@ -150,10 +158,10 @@ pub struct Before<'a> {
     pub with_io: bool,
 }
 
-/// What doesn't change in a process's life (its name, command line and
-/// owner, and whether its io can be read), kept by pid with when it
-/// started, so a list of hundreds reads only their stat and io each time,
-/// and only the io it can.
+/// What doesn't change while a process runs one program (its name, command
+/// line, program and owner, and whether its io can be read), kept by pid
+/// with when it started and where its arguments are, so a list of hundreds
+/// reads only their stat and io each time, and only the io it can.
 #[derive(Default)]
 pub struct Known {
     by_pid: HashMap<i32, Seen>,
@@ -161,8 +169,10 @@ pub struct Known {
 
 struct Seen {
     start: u64,
+    arguments: [u64; 2],
     name: String,
     command: String,
+    program: Program,
     uid: u32,
     /// Its io couldn't be read (another user's process, or one that
     /// can't be looked into): not tried again each look, ~400 of them
@@ -203,9 +213,11 @@ pub fn processes(before: Before, elapsed: f64, users: &HashMap<u32, String>, pag
         ticks.insert(pid, t);
         let cpu = before.ticks.get(&pid).map_or(0.0, |&p| t.saturating_sub(p) as f64 / hz / elapsed * 100.0);
         let start_ticks = num(f[19]);
-        // As it was when last seen: the same process (a program that
-        // runs another keeps its pid but changes its name: comm says so).
-        let kept = known.by_pid.get_mut(&pid).filter(|k| k.start == start_ticks && k.name.starts_with(comm));
+        // As it was when last seen: the same process, running the same
+        // program (one that starts another in its place keeps its pid: the
+        // kernel's name for it says so, or where its arguments are does).
+        let arguments = olo_protocol::program::arguments_at(&f);
+        let kept = known.by_pid.get_mut(&pid).filter(|k| k.start == start_ticks && k.name.starts_with(comm) && (k.arguments == arguments || state == 'Z'));
         // Its I/O, where it may be read.
         let io_tried = before.with_io && !kept.as_ref().is_some_and(|k| k.io_hidden);
         let counted = io_tried.then(|| read_record(&dir.join("io"), &mut io_buf)).flatten().map(|n| {
@@ -222,10 +234,10 @@ pub fn processes(before: Before, elapsed: f64, users: &HashMap<u32, String>, pag
         if let Some(c) = counted {
             io.insert(pid, c);
         }
-        let (name, command, uid) = match kept {
+        let (name, command, program, uid) = match kept {
             Some(k) => {
                 k.io_hidden |= io_hidden;
-                (k.name.clone(), k.command.clone(), k.uid)
+                (k.name.clone(), k.command.clone(), k.program.clone(), k.uid)
             }
             None => {
                 let cmd = read(dir.join("cmdline"));
@@ -240,8 +252,10 @@ pub fn processes(before: Before, elapsed: f64, users: &HashMap<u32, String>, pag
                     name = base;
                 }
                 let uid = std::fs::metadata(&dir).map_or(0, |m| std::os::unix::fs::MetadataExt::uid(&m));
-                known.by_pid.insert(pid, Seen { start: start_ticks, name: name.clone(), command: command.clone(), uid, io_hidden });
-                (name, command, uid)
+                let exe = std::fs::read_link(dir.join("exe")).ok();
+                let program = Program::new(comm, exe.as_deref(), &olo_protocol::program::arguments(cmd.as_bytes()));
+                known.by_pid.insert(pid, Seen { start: start_ticks, arguments, name: name.clone(), command: command.clone(), program: program.clone(), uid, io_hidden });
+                (name, command, program, uid)
             }
         };
         let user = users.get(&uid).cloned().unwrap_or_else(|| uid.to_string());
@@ -258,12 +272,14 @@ pub fn processes(before: Before, elapsed: f64, users: &HashMap<u32, String>, pag
             nice,
             cpu_time: t as f64 / hz,
             started,
+            start: start_ticks,
             read: read_rate,
             written: write_rate,
             // (From its sockets, after: `traffic`.)
             sent: None,
             received: None,
             command,
+            program,
             gpus: Vec::new(),
         });
     }
@@ -600,6 +616,37 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A script that starts another in its place, through the same
+    /// interpreter, is listed as that one from the next look: which of
+    /// them is on the Background list isn't the same.
+    #[test]
+    fn a_script_that_becomes_another_is_listed_as_that_one() {
+        use std::{
+            io::{BufRead as _, Write as _},
+            process::{Command, Stdio},
+        };
+        let dir = crate::test_dir::new("procs-");
+        let (serve, train) = (dir.path().join("serve.sh"), dir.path().join("train.sh"));
+        std::fs::write(&serve, "echo here\nread -r _\nexec /bin/sh \"$1\"\n").unwrap();
+        std::fs::write(&train, "echo there\nread -r _\n").unwrap();
+        let mut script = Command::new("/bin/sh").arg(&serve).arg(&train).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut to = script.stdin.take().unwrap();
+        let mut said = std::io::BufReader::new(script.stdout.take().unwrap()).lines().map(Result::unwrap);
+        let mut known = Known::default();
+        let mut listed = || {
+            let before = Before { ticks: &HashMap::new(), io: &HashMap::new(), with_io: false };
+            let (list, ..) = processes(before, 1.0, &HashMap::new(), 4096, 100.0, &mut known);
+            list.into_iter().find(|p| p.pid == script.id() as i32).unwrap().program.name
+        };
+        assert_eq!(said.next().unwrap(), "here");
+        assert_eq!(listed(), "serve.sh");
+        to.write_all(b"\n").unwrap();
+        assert_eq!(said.next().unwrap(), "there");
+        assert_eq!(listed(), "train.sh");
+        drop(to);
+        let _ = script.wait();
+    }
 
     /// This test's own process is among them, a look at memory needs no
     /// look before it, and a second look at the CPU measures from the

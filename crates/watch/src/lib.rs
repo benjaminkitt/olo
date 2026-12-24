@@ -173,6 +173,24 @@ pub fn watch(paths: impl IntoIterator<Item = PathBuf>, changed: impl Fn(&[PathBu
     watch_with(paths, None, Arc::new(changed))
 }
 
+/// Have `read` read `paths` now, before this returns, and those of them that
+/// change whenever they do, as [`watch`] says it. They are watched from
+/// before the first read, so what is written meanwhile isn't missed; and one
+/// read is made at a time, so what `read` passed on last is what it read
+/// last. None if they can't be watched: read once then.
+pub fn follow(paths: impl IntoIterator<Item = PathBuf>, read: impl Fn(&[PathBuf]) + Send + Sync + 'static) -> Option<Watch> {
+    let paths: Vec<PathBuf> = paths.into_iter().collect();
+    let one = Mutex::new(());
+    let read = Arc::new(move |changed: &[PathBuf]| {
+        let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+        read(changed);
+    });
+    let again = read.clone();
+    let watch = watch(paths.iter().cloned(), move |changed| again(changed));
+    read(&paths);
+    watch
+}
+
 /// Follow directories for entries appearing, disappearing or changing names.
 /// A write to one of `content_files` (such as a file of ignore rules) also
 /// reports its directory. A lost event reports every watched directory.
@@ -1021,6 +1039,25 @@ mod tests {
         assert_eq!(next(&entries), [dir.clone()]);
 
         drop((_files, _entries));
+    }
+
+    /// A file saved again right after the first read of it, or while that
+    /// read takes its time: the new contents are read, and passed on last.
+    #[test]
+    fn a_change_during_the_first_read_is_read_after_it() {
+        let scratch = tempfile::tempdir().unwrap();
+        let file = scratch.path().join("settings.json");
+        std::fs::write(&file, "before").unwrap();
+        let (tx, passed_on) = mpsc::channel();
+        let first = std::sync::Once::new();
+        let of = file.clone();
+        let _watch = follow([file.clone()], move |_| {
+            let read = std::fs::read_to_string(&of).unwrap();
+            first.call_once(|| std::fs::write(&of, "after").unwrap());
+            tx.send(read).unwrap();
+        });
+        assert_eq!(passed_on.recv().unwrap(), "before");
+        assert_eq!(passed_on.recv_timeout(Duration::from_secs(60)).unwrap(), "after");
     }
 
     #[test]

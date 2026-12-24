@@ -27,3 +27,6 @@ libc = "0.2"
 # NVIDIA GPUs' figures: NVIDIA's own library, loaded in process (gpus.rs).
 nvml-wrapper = "0.13"
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

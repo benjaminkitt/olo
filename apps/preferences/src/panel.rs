@@ -794,7 +794,7 @@ impl Panel {
             Panel::Language => (446, 222),
             Panel::Network => (504, 456),
             Panel::Notifications => (550, 260),
-            Panel::Performance => (performance::WIDTH as u32, 556),
+            Panel::Performance => (performance::WIDTH as u32, 720),
             Panel::Phone => (500, 398),
             Panel::Power => (532, 200),
             Panel::ScreenSaver => (500, 400),
