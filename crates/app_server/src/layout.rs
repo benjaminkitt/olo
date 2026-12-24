@@ -1848,6 +1848,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         // A display sliding under a swipe that is gone, hidden by the lid
         // or not as it was: its slide ends.
         self.swipe_displays_changed();
+        // A window in hand at an edge of a display that is out: what shows
+        // is on the one left.
+        self.snap_catch_up();
         self.follow_sensors();
         self.refresh_touch_outputs();
         self.discover_brightness();

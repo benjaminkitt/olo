@@ -1367,7 +1367,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // A ⌘-click: letting go of ⌘ after isn't a tap of it.
             self.keymap.command_used();
             self.update_keyboard_focus(self.pointer.current_location(), serial);
-            self.begin_press_drag(button, serial);
+            self.begin_press_drag(button, serial, device == TOUCH_POINTER_DEVICE);
         };
         if !self.seat_button(device, button, state, serial, time) {
             return;

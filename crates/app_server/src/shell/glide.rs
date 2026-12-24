@@ -184,19 +184,31 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// longer, which otherwise only its next configure would say. It is
     /// told the size it is drawn at where it was moved, since a step's
     /// size it hasn't drawn yet would grow it from there. One asked a
-    /// size (`follow`) is told with that size.
+    /// size (`follow`, a zoom) is told with that size.
     pub(super) fn glide_stopped_in_place(&mut self, window: &WindowElement) {
         if self.following_from(window).is_some() {
             return;
         }
         let drawn = window.content_size();
         let WindowSurface::Wayland(t) = window.0.underlying_surface();
-        if drawn.w > 0 && drawn.h > 0 {
+        if drawn.w > 0 && drawn.h > 0 && !self.is_zoomed(window) {
             t.with_pending_state(|state| state.size = Some(drawn));
         }
         if t.is_initial_configure_sent() {
             t.send_pending_configure();
         }
+    }
+
+    /// `f` places `window`, let go of or taken back by Undo. If that ended
+    /// a glide it was on, its app is told once `f` is done
+    /// (`glide_stopped_in_place`).
+    pub(super) fn glide_handed_over<R>(&mut self, window: &WindowElement, f: impl FnOnce(&mut Self) -> R) -> R {
+        let glided = self.gliding(window);
+        let done = f(self);
+        if glided && !self.gliding(window) {
+            self.glide_stopped_in_place(window);
+        }
+        done
     }
 
     /// `window` is where it was gliding to, at once: what's about to

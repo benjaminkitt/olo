@@ -14527,9 +14527,12 @@ edge; `window_under`, which input, hints and drops use instead of
 `Space::element_under`, finds it at points on that display only;
 `keep_in_tile_area` and `keep_on_screen` leave it where Scrolling put
 it, which pulled a column past the edge back onto whichever display
-its middle was over). Its part says where it is in the strip: left of
-0 or past 1 for one out of view. A window moved to another display,
-or a tree no longer Scrolling, frees its windows (`auto_unconfine`).
+its middle was over). Beside locked slots it is drawn and found only in
+the strip they leave, and while it is zoomed or full screen on the whole
+display, over the slots too (`WindowElement::kept_to`). Its part says
+where it is in the strip: left of 0 or past 1 for one out of view. A
+window moved to another display, or a tree no longer Scrolling, frees
+its windows (`auto_unconfine`).
 
 In the layout's order, as dwm, xmonad and Amethyst move (`in_order_step`,
 `windows_in_order`: Main and Stack's main windows then its stack, each
@@ -14774,7 +14777,10 @@ that workspace's, `main_place`, `main`, `previous_main`, `main_pinned`). Between
 window changing size its size in one round (`auto_apply`: a collected
 round, as an edge drag's last, `rounds.rs`), so they land in the same
 frame, each held till the others have drawn or 50 ms pass; a drag's
-last round collecting already, they join it. Tried in a tsession: four
+last round collecting already, they join it. An app can answer a size by
+drawing another, as one does that never gets as narrow as its tile.
+Asked for that size again it has nothing new to draw, so the round only
+moves its window (`auto_place`). Tried in a tsession: four
 apps opened in Main and Stack (the newest main; Telegram's least width
 holding the main edge at 624 rather than 55%); Tile All (three columns)
 then Main and Stack chosen again rebuilt it (the leftmost main at 691
@@ -16027,9 +16033,11 @@ it there as the key would:
   size rounded up to whole points, and reach at least a device pixel:
   at 150 % a display 2048 pixels wide is 1365⅓ pt, and the last pixel,
   at 1364⅔, is the edge. A finger counts within 16 pt (`TOUCH_REACH`)
-  when the finger made the press that moves the window (the first
-  device in `seat_buttons` to hold its button, read as the move's grab
-  is made, `begin_pointer_move`). Once a zone shows, it
+  when the finger made the press that moves the window. A press that
+  begins the move itself (`begin_press_drag`: the drag key held, a
+  bundle's tab) says which device made it (`Taken::finger`), since the
+  seat hasn't recorded the press yet. When an app asks for the move, the
+  press is the one `seat_buttons` has. Once a zone shows, it
   stays until the pointer is 8 pt further in (`EDGE_LEAVE`), so a hand
   that shakes at the edge doesn't make it flicker. That margin keeps
   only the zone shown: another zone shows only at its own edge.
@@ -16046,14 +16054,20 @@ it there as the key would:
   the outline were worked out from (`Laid`: the displays' frames, the
   display's scale and its size in device pixels, its room for windows,
   the gaps, whether it auto-tiles, the least sizes the outline gives way
-  to, and in Auto-Tiling mode that display's tiles and locks) and works
-  them out again when that changed (`snap_relay`): a display plugged
-  in, taken out, moved, scaled or given another mode, new margins,
-  Deskbar's room, Auto-Tiling switched on or off, an app asking for
-  another least size, or a window joining or leaving the tiles. Letting
-  go checks again first, so the window goes where the outline shows.
-  With every display taken out, no zone or outline is kept, and the
-  first display back is worked out afresh.
+  to, and in Auto-Tiling mode that display's tiling layout, tiles and
+  locks) and works them out again when that changed (`snap_relay`): a
+  display plugged in, taken out, moved, scaled or given another mode,
+  new margins, Deskbar's room, Auto-Tiling switched on or off, another
+  tiling layout, an app asking for another least size, or a window
+  joining or leaving the tiles. The other tiles' least sizes are read
+  only while a zone shows (`snap_mins`), all of them in one pass over
+  the windows (`least_frames`), however many tiles there are.
+- What can come before that frame checks first too (`snap_catch_up`):
+  letting go, so the window goes where the outline shows; a key of the
+  guide, so it is one the guide still has; and a display plugged in or
+  taken out, so an agent reads what shows on the displays there are.
+  With the last one taken out, the zone, the outline and the guide are
+  cleared, and the first display back is worked out afresh.
 - While an edge's outline shows, the window under the pointer isn't
   told it could take the dragged one as a tab (`snap_at_edge`), since
   letting go puts it at the edge. A zone that shows without a motion
@@ -16065,31 +16079,61 @@ it there as the key would:
 
 What the person sees is a tinted outline of the tile the window would
 take (`snap_frame`, the same frame the key gives, gaps and margins
-included; in Auto-Tiling mode the slot as the tiles are built round the
-locks and laid out with each window's least size, `auto_lock_frame`, so
-a half the window beside can't give up shows narrower: fill and border in the palette's `keyboard_navigation` colour,
-18% and 90%, the border 2 pt in whole device pixels, and just inside
-it a line 1 pt wide, at least a device pixel, in `ink_on` that colour
-at 60%, so the outline shows on any wallpaper, Be Blue in light mode
-and Aqua in dark included). A window with Olo's frame is outlined where
-its frame is drawn (`deco::drawn_frame`: the border and the content
-round apart, so at 150 % that can be a pixel more than the frame
-scaled as a whole). It is drawn under the
-dragged window and over the rest (`snap::outline`, placed by
-`render::space_elements` right after that window, or where that window
-is in the stack when it isn't drawn on that display: a Scrolling column
-kept to the display it came from shows its outline over a zoomed window
-on the next one). The window doesn't
-glide or change size while the outline shows; it stays under the
-pointer. On the guide the zone's key is drawn pressed
+included). In Auto-Tiling mode it is the slot as the tiles are built
+round the locks and laid out with each window's least size
+(`auto_lock_frame`), so a half the window beside can't give up shows
+narrower. Its fill and border are in the palette's `keyboard_navigation`
+colour, at 18% and 90%, the border 2 pt in whole device pixels. Inside
+the border is a line 1 pt wide, at least a device pixel, in `ink_on`
+that colour at 60%, so the outline shows on any wallpaper, Be Blue in
+light mode and Aqua in dark included. A window with Olo's frame is
+outlined where its frame is drawn (`deco::drawn_frame`: the border and
+the content round apart, so at 150 % that can be a pixel more than the
+frame scaled as a whole). It is drawn under the dragged window and over
+the rest (`snap::outline`, placed by `render::space_elements` right
+after that window, or where that window is in the stack when it isn't
+drawn on that display: a Scrolling column kept to the display it came
+from shows its outline over a zoomed window on the next one). The window
+doesn't glide or change size while the outline shows. It stays under the
+pointer, also when its app draws meanwhile (`auto_in_hand`: a tile is
+otherwise kept inside its display's area at each frame it draws,
+`keep_in_tile_area`). On the guide the zone's key is drawn pressed
 (`GuideLayout::lit`). Letting go with the outline showing goes through
 `snap_keep`, as a key does: in Auto-Tiling the edge locks the slot as
 the tiling keys do, and a tile dropped anywhere else behaves as above.
 A display's tiles are the windows kept to it (Scrolling's columns,
-`confined`) or else whose middle is over it, so on another display
-`lock_slot_on` first keeps the window to none (`unconfine`) and puts its
-middle in the slot, however wide it is, and the top edge's zoom keeps it
-to none as well. Then the display whose edge it was let go at takes it.
+`confined`) or else whose middle is over it. So before a window is
+placed on another display, `bring_onto` ends its keep to the one it came
+from, and a glide it is still on, and puts its middle where it is going,
+however wide it is. The tiles are laid out only then, and the display
+whose edge it was let go at takes it. A lock is in place before that
+(`lock_into`), so the new tile takes only the slots it overlaps. A tile
+whose app has yet to draw the size of its tile is on that tile's display
+(`following_to`): at that size, where it was let go, its middle can be
+over the next one. In Standard mode a column also leaves the tiles it
+came from (`leave_tiles`), which close up. Whether a window tiles or
+floats is asked of the display it is going to (`floats_on`), for the
+outline and the placement alike: one with a largest size can fill a
+small display's tiles and float on a bigger one, where the edge places
+it with no lock.
+
+A window in hand that is in no display's tiles (from a display in
+Standard mode, say) stays out of them till it is let go (`snap_holds`):
+held over another display's tiles, it moves none of them and costs none
+its lock. The guide's key for one of those tiles brings it in as any new
+window and then trades the two, with their locks (`auto_swap_in`). A
+window on its way somewhere is on the display it goes to, not the one it
+passes over (`glide_goal`, in `auto_units_all`), and whether it floats
+is asked of that display. So one that Escape sends back from another
+display joins no tiles there, and keeps the lock it has.
+
+Undo Window Arrangement takes back a lock on another display, or a trade
+with a tile there by a window that was in no tiles, in one step
+(`Undo::Moved`): the window goes back to the display and the frame it
+was taken from, and the tiles and locks of both displays are as they
+were before it left the one and came into the other. Redo does the
+reverse. If the display it came from is out, Undo does nothing.
+
 Escape puts everything back, the outline too. With the guide switched
 off, the outline still shows. Hot corners stay quiet for the whole move
 (`entering_hot_corner` refuses while the pointer is grabbed).
@@ -16455,7 +16499,17 @@ glides. Its `edges` module turns Snap at screen edges on and checks each
 zone and its outline, that the outline holds a few points in and goes
 further in, that one zone's motion makes no picture, a drop at an edge,
 a finger near one, Escape at one, a move begun at the top, a shared edge
-between two displays, and a slot locked in Auto-Tiling. `places_input_tests.rs` presses the shortcut's keys on an
+between two displays, a slot locked in Auto-Tiling, a Scrolling column
+let go at each kind of edge of another display and zoomed beside a
+locked slot, a lock on another display undone and redone, a window from
+a Standard display held over locked tiles and traded for one, Escape
+between displays of two sizes, an app that keeps its own size, and a
+display taken out, the last one too. `press_drag_tests.rs` has the
+finger that takes a window with the drag key, by a bundle's tab, and
+over its app's other window, a tile whose neighbours are still to draw,
+a window let go while it still glides or near the next display, and the
+guide's letters pressed before a frame has shown a change.
+`places_input_tests.rs` presses the shortcut's keys on an
 in-process server and checks that putting the guide away moves nothing
 and that the keys the guide takes reach no window. It also asks for the
 guide over the server's socket and presses `Q` to lock the top-left slot

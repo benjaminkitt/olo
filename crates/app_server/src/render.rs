@@ -385,7 +385,7 @@ where
             // Behind the window Focus shows (`shell::modes`), or filling
             // a display (drawn by that one).
             // (Kept to another display: not drawn on this one.)
-            if !region.overlaps(bbox) || w.meta().covered.get() || w.meta().fullscreen.get() && slide.is_none() || w.meta().confined.borrow().as_ref().is_some_and(|(_, c)| !c.overlaps(region)) {
+            if !region.overlaps(bbox) || w.meta().covered.get() || w.meta().fullscreen.get() && slide.is_none() || w.kept_to().is_some_and(|c| !c.overlaps(region)) {
                 // The window in hand not drawn here (a Scrolling column
                 // kept to the display it came from, one on its way
                 // elsewhere): its outline still where it is in the stack,

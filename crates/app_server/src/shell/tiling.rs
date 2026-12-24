@@ -94,20 +94,20 @@ pub enum ArrangedKind {
 
 #[derive(Clone, Debug)]
 pub struct Placed {
-    window: WindowElement,
-    frame: Rectangle<i32, Logical>,
-    tile: Option<Tile>,
-    part: Option<Part>,
+    pub(super) window: WindowElement,
+    pub(super) frame: Rectangle<i32, Logical>,
+    pub(super) tile: Option<Tile>,
+    pub(super) part: Option<Part>,
     /// Its own frame, if it was tiled or zoomed (for Restore).
-    pre: Option<Rectangle<i32, Logical>>,
+    pub(super) pre: Option<Rectangle<i32, Logical>>,
     /// Zoomed, or zoomed along one axis, and where unzooming goes back
     /// to: it is zoomed again, to unzoom as before.
-    zoomed: bool,
-    along: Option<ZoomedAlong>,
-    zoomed_from: Option<Rectangle<i32, Logical>>,
-    tab_offset: i32,
+    pub(super) zoomed: bool,
+    pub(super) along: Option<ZoomedAlong>,
+    pub(super) zoomed_from: Option<Rectangle<i32, Logical>>,
+    pub(super) tab_offset: i32,
     /// Zoomed to a part of its display, which: so again after Undo.
-    to_part: Option<f64>,
+    pub(super) to_part: Option<f64>,
 }
 
 /// The part a tiled window has after its edges were dragged, in place of
@@ -165,6 +165,26 @@ struct ToPart(Cell<Option<f64>>);
 /// huge one wrapped round: Astra's review, 2026-11-29).
 pub(crate) fn least_outer(content: Size<i32, Logical>, extra: Size<i32, Logical>) -> Size<i32, Logical> {
     Size::from((content.w.max(1).saturating_add(extra.w), content.h.max(1).saturating_add(extra.h)))
+}
+
+/// The least content size `window`'s app gives (0: none that way).
+pub(super) fn least_content(window: &WindowElement) -> Size<i32, Logical> {
+    use smithay::wayland::{compositor::with_states, shell::xdg::SurfaceCachedState};
+    window.wl_surface().map(|s| with_states(&s, |st| st.cached_state.get::<SurfaceCachedState>().current().min_size)).unwrap_or_default()
+}
+
+/// The least content size that holds each of `windows`, which share a
+/// frame.
+pub(super) fn least_content_of<'a>(windows: impl Iterator<Item = &'a WindowElement>) -> Size<i32, Logical> {
+    windows.map(least_content).fold(Size::default(), |a, b| Size::from((a.w.max(b.w), a.h.max(b.h))))
+}
+
+/// `window`'s frame round content of `least`: what Olo's decoration adds,
+/// not its frame less its content now (before it first draws, that is
+/// something else, and the tile beside it would move as it does).
+pub(super) fn least_framed(window: &WindowElement, least: Size<i32, Logical>) -> Size<i32, Logical> {
+    let extra = if window.decorated() || window.will_be_decorated() { super::deco::extra_size() } else { Size::default() };
+    least_outer(least, extra)
 }
 
 /// The largest frame of content at most `most` (0: no largest that way),
@@ -1423,18 +1443,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// The smallest frame `window`'s app draws it at (its group's), with
     /// no floor of Olo's.
     pub(super) fn least_frame(&self, window: &WindowElement) -> Size<i32, Logical> {
-        use smithay::wayland::{compositor::with_states, shell::xdg::SurfaceCachedState};
-        let least = |w: &WindowElement| w.wl_surface().map(|s| with_states(&s, |st| st.cached_state.get::<SurfaceCachedState>().current().min_size)).unwrap_or_default();
         // (Its group's as it is about to be: windows coming back from
         // another workspace together are placed before the groups are
         // made again, and each placed by its own least size would be put
         // back by the group's a frame later.)
-        let content = self.mates_to_be(window).iter().map(least).fold(least(window), |a, b| Size::from((a.w.max(b.w), a.h.max(b.h))));
-        // Its frame round the content: what Olo's decoration adds, not
-        // its frame less its content now (before it first draws, that is
-        // something else, and the tile beside it would move as it does).
-        let extra = if window.decorated() || window.will_be_decorated() { super::deco::extra_size() } else { Size::default() };
-        least_outer(content, extra)
+        least_framed(window, least_content_of(self.mates_to_be(window).iter().chain([window])))
     }
 
     /// `frame`, a part of `area`, for `window`: no smaller than its app
@@ -1623,6 +1636,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// asked for (`follow`).
     pub(super) fn following_from(&self, window: &WindowElement) -> Option<Rectangle<i32, Logical>> {
         self.tile_followers.iter().find(|f| f.window == *window).map(|f| f.start)
+    }
+
+    /// The frame `window` was last asked for (`follow`), if it has yet to
+    /// draw it and is still where it was when it was asked: it moves there
+    /// as it draws it.
+    pub(super) fn following_to(&self, window: &WindowElement) -> Option<Rectangle<i32, Logical>> {
+        let f = self.tile_followers.iter().find(|f| f.window == *window)?;
+        let WindowSurface::Wayland(t) = window.0.underlying_surface();
+        (super::grabs::settling(t) && self.space.element_geometry(window)?.loc == f.start.loc).then_some(f.target)
     }
 
     /// Whether `window` follows an edge drag: a neighbour of the window
@@ -2155,6 +2177,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !held || self.tile_drag.as_ref().is_some_and(|t| t.window == *window) {
             return;
         }
+        // (A tile in hand is where the pointer holds it, past the area's
+        // edge too: it goes to its place as it is let go.)
+        if self.auto_in_hand(window) {
+            return;
+        }
         // Still drawing the size it had (an arrangement has just asked
         // for its tile's): not kept bigger, only not there yet. Pushed
         // in now, it would stay where that size fitted.
@@ -2277,7 +2304,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         all.into_iter().filter(|w| self.window_output(w).as_ref() == Some(output) && !self.behind_in_group(w)).collect()
     }
 
-    fn placed(&self, windows: &[WindowElement]) -> Vec<Placed> {
+    /// How each of `windows` that shows is now.
+    pub(super) fn placed(&self, windows: &[WindowElement]) -> Vec<Placed> {
         windows
             .iter()
             .filter_map(|w| {
@@ -2363,6 +2391,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             ArrangedKind::Auto => {
                 let turned_on = self.auto_turned_on_undo();
                 if !self.auto_undo() {
+                    self.tell_arrangement();
                     return;
                 }
                 a.kind = match turned_on {

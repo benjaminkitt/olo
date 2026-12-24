@@ -70,7 +70,7 @@
 //! when it changed.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
@@ -95,8 +95,8 @@ use tiny_skia::Pixmap;
 
 use super::{
     WindowElement,
-    autotile::Node,
-    tiling::Part,
+    autotile::{BuiltAs, Node},
+    tiling::{Part, Placed},
     wm::{PreZoom, ZoomedFrom},
 };
 use crate::{
@@ -548,14 +548,15 @@ struct Laid {
     auto: Option<bool>,
     /// The least sizes the outline gives way to (`snap_frame`): the
     /// window's, and where Auto-Tiling places it, those of the windows in
-    /// that display's tiles, by window (`snap_mins`).
-    mins: Vec<(u64, Size<i32, Logical>)>,
-    /// Those tiles and their locks (`auto_tiles_on`).
+    /// that display's tiles (`snap_mins`). Kept while an edge's zone
+    /// shows, since nothing else shows them.
+    mins: Vec<(WindowElement, Size<i32, Logical>)>,
+    /// Those tiles, their locks and their layout (`auto_tiles_on`).
     tiles: Option<Tiles>,
 }
 
 /// A display's tiles in Auto-Tiling mode, and the slots locked in them.
-type Tiles = (Option<Node>, Vec<(u64, Tile)>);
+type Tiles = (Option<Node>, Vec<(u64, Tile)>, BuiltAs);
 
 /// A swapped-out window's brief 1-second fade glow so the person sees where
 /// it moved.
@@ -1116,7 +1117,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// `snap_auto`, with `output`'s room for windows read already.
     fn snap_auto_in(&self, window: &WindowElement, output: &Output, area: Option<Rect>) -> Option<bool> {
         area?;
-        Some(self.auto_on(output, self.showing(output)) && !self.floats(window))
+        Some(self.auto_on(output, self.showing(output)) && !self.floats_on(window, output))
     }
 
     /// A move's guide for `window` on `output` (`snap_guide`). A hidden
@@ -1206,6 +1207,21 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// What a move shows and does, by how things are now: worked out again
+    /// (`snap_relay`) if the displays, the room for windows, the mode or
+    /// the tiles changed since (`Laid`), and whether they had. Asked before
+    /// each frame, and by whatever comes before the next one and goes by
+    /// them: displays that come or go (an agent would read an edge and an
+    /// outline on a display that is out, and with none left no frame comes),
+    /// a letter, and letting go.
+    pub(crate) fn snap_catch_up(&mut self) -> bool {
+        let changed = self.snap.as_ref().is_some_and(|s| !s.by_keys && !self.snap_laid_still(s));
+        if changed {
+            self.snap_relay();
+        }
+        changed
+    }
+
     /// Before a frame: rebuild the guide if the display's scale or theme
     /// changed while it is up, and clear it if the window closed or nothing
     /// holds the move any longer (a guide its shortcut put up has no move).
@@ -1224,10 +1240,10 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (Compared at each frame while a window is in hand, and worked out
         // again only when something changed: the outline and the place let
         // go gives stay the same.)
-        if !snap.by_keys && !self.snap_laid_still(snap) {
-            self.snap_relay();
+        if self.snap_catch_up() {
             return;
         }
+        let Some(snap) = self.snap.as_ref() else { return };
         let now = (snap.output.current_scale().fractional_scale(), theme::generation());
         if snap.shown_for != now && (!snap.hidden || snap.outline.is_some()) {
             let (window, output) = (snap.window.clone(), snap.output.clone());
@@ -1247,8 +1263,6 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn snap_laid(&self, window: &WindowElement, output: &Output) -> Laid {
         let area = self.tile_area(output);
         let auto = self.snap_auto_in(window, output, area);
-        let mut mins = Vec::new();
-        self.snap_mins(window, output, auto, &mut |id, least| mins.push((id, least)));
         Laid {
             displays: self.space.outputs().filter_map(|o| self.space.output_geometry(o)).collect(),
             scale: output.current_scale().fractional_scale(),
@@ -1256,10 +1270,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             area,
             gap: self.tile_gap(),
             auto,
-            mins,
+            mins: Vec::new(),
             tiles: (auto == Some(true)).then(|| {
-                let (tree, locks) = self.auto_tiles_on(output);
-                (tree.cloned(), locks.to_vec())
+                let (tree, locks, built_as) = self.auto_tiles_on(output);
+                (tree.cloned(), locks.to_vec(), built_as)
             }),
         }
     }
@@ -1279,34 +1293,34 @@ impl<B: Backend + 'static> AnvilState<B> {
         if area != laid.area || auto != laid.auto {
             return false;
         }
-        if let Some((tree, locks)) = &laid.tiles
-            && self.auto_tiles_on(output) != (tree.as_ref(), locks.as_slice())
+        if let Some((tree, locks, built_as)) = &laid.tiles
+            && self.auto_tiles_on(output) != (tree.as_ref(), locks.as_slice(), *built_as)
         {
             return false;
         }
-        let (mut mins, mut same) = (laid.mins.iter(), true);
-        self.snap_mins(&snap.window, output, auto, &mut |id, least| same &= mins.next() == Some(&(id, least)));
-        same && mins.next().is_none()
+        // (The windows in the tiles are the ones they were, or the tiles
+        // had changed. With no zone showing there are none to read.)
+        laid.mins.is_empty() || self.least_frames(laid.mins.iter().map(|(w, _)| w)).into_iter().eq(laid.mins.iter().map(|(_, least)| *least))
     }
 
-    /// Each least size the outline on `output` gives way to (`snap_frame`):
-    /// the window's (an app can change it while the window is in hand),
-    /// and where Auto-Tiling places it, those of the windows in that
-    /// display's tiles (`auto_lock_frame`).
-    fn snap_mins(&self, window: &WindowElement, output: &Output, auto: Option<bool>, each: &mut dyn FnMut(u64, Size<i32, Logical>)) {
-        each(window.id(), self.least_frame(window));
-        if auto != Some(true) {
-            return;
+    /// The least sizes the outline of `snap`'s zone gives way to
+    /// (`snap_frame`), by window: the window's (an app can change it while
+    /// the window is in hand), and where Auto-Tiling places it, those of
+    /// the windows in that display's tiles (`auto_lock_frame`). None are
+    /// read while no zone shows: a frame then costs nothing for them.
+    fn snap_mins(&self, snap: &Snap) -> Vec<(WindowElement, Size<i32, Logical>)> {
+        if snap.zone.is_none() {
+            return Vec::new();
         }
-        let Some(tree) = self.auto_tiles_on(output).0 else { return };
-        tree.each_leaf(&mut |n| {
-            if let Node::Window(id) = n
-                && *id != window.id()
-                && let Some(w) = self.window_by_id(*id)
-            {
-                each(*id, self.least_frame(&w));
-            }
-        });
+        let mut of = vec![snap.window.clone()];
+        if snap.auto
+            && let Some(tree) = self.auto_tiles_on(&snap.output).0
+        {
+            let tiles: HashSet<u64> = tree.windows().into_iter().collect();
+            of.extend(self.all_windows().into_iter().filter(|w| *w != snap.window && tiles.contains(&w.id())));
+        }
+        let least = self.least_frames(of.iter());
+        of.into_iter().zip(least).collect()
     }
 
     /// The displays, the room for windows or the windowing mode changed
@@ -1326,11 +1340,13 @@ impl<B: Backend + 'static> AnvilState<B> {
             at = crate::input_handler::clamp_to_screens(&screens, at);
         }
         let Some(output) = self.space.output_under(at).next().cloned() else {
-            // (No display left: no edge and no outline, the move still in
-            // hand. The first display back is laid out afresh.)
+            // (No display left: no edge, outline or guide, and no letter to
+            // press, the move still in hand. The first display back is
+            // laid out afresh.)
             let snap = self.snap.as_mut().unwrap();
             snap.laid.displays.clear();
-            (snap.zone, snap.outline, snap.guide.lit) = (None, None, None);
+            (snap.zone, snap.outline, snap.guide) = (None, None, GuideLayout::default());
+            snap.others.clear();
             self.snap_show();
             return;
         };
@@ -1670,6 +1686,10 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn snap_motion(&mut self, window: &WindowElement, pointer: Point<f64, Logical>) {
         let Some(snap) = self.snap.as_mut().filter(|s| s.window == *window && !s.by_keys) else { return };
         snap.at = pointer;
+        // (No display: no edges, till one is back and laid out afresh.)
+        if self.space.outputs().next().is_none() {
+            return;
+        }
         let output = snap.output.clone();
         if self.space.output_under(pointer).next().is_some_and(|on| *on != output) {
             self.snap_relay();
@@ -1703,11 +1723,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         snap.zone = zone;
         snap.guide.lit = zone.and_then(letter_of);
         let snap = self.snap.as_ref().unwrap();
-        let outline = zone.and_then(|z| self.snap_frame(snap, z));
+        let (outline, mins) = (zone.and_then(|z| self.snap_frame(snap, z)), self.snap_mins(snap));
         let snap = self.snap.as_mut().unwrap();
         changed |= outline != snap.outline;
-        snap.outline = outline;
+        (snap.outline, snap.laid.mins) = (outline, mins);
         changed
+    }
+
+    /// Whether `window` is in hand with its places up (`snap_begin`), not
+    /// yet let go.
+    pub(super) fn snap_holds(&self, window: &WindowElement) -> bool {
+        self.snap.as_ref().is_some_and(|s| s.window == *window && !s.by_keys)
     }
 
     /// Whether an edge's zone shows for `window`'s move: let go, the
@@ -1724,8 +1750,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn snap_end(&mut self, window: &WindowElement, how: End) -> bool {
         // (Let go before the frame that would have shown a change to the
         // displays or the mode: what letting go does follows them.)
-        if how == End::Dropped && self.snap.as_ref().is_some_and(|s| s.window == *window && !s.by_keys && !self.snap_laid_still(s)) {
-            self.snap_relay();
+        if how == End::Dropped {
+            self.snap_catch_up();
         }
         let Some(snap) = self.snap.take_if(|s| s.window == *window && !s.by_keys) else { return false };
         self.snap_show();
@@ -1740,7 +1766,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 return true;
             }
-            (End::Dropped, Some(place)) => self.snap_keep(&snap, place),
+            (End::Dropped, Some(place)) => self.glide_handed_over(window, |s| s.snap_keep(&snap, place)),
             (End::Dropped, None) => false,
         };
         // Let go with no key pressed, or where its place can't be had
@@ -1754,38 +1780,62 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// Apply `place` chosen by a key during a move (or the edge it was let
-    /// go at): in Auto-Tiling mode,
-    /// lock into the slot (or unlock / swap / zoom); in Standard mode, tile,
-    /// zoom, or swap with the chosen window. False if nothing was placed:
-    /// the slot couldn't be locked (the display no longer auto-tiles),
-    /// or the place has gone (its display, the window to swap with).
+    /// go at): in Auto-Tiling mode, lock into the slot (or unlock / swap /
+    /// zoom); in Standard mode, tile, zoom, or swap with the chosen window.
+    /// False, with nothing moved, if it can't go there: the display doesn't
+    /// auto-tile it, so the slot can't be locked, or the place has gone
+    /// (its display, the window to swap with). A tile is then still marked
+    /// as being moved, and the move ends as one let go with no place chosen
+    /// (`auto_dropped`).
     fn snap_keep(&mut self, snap: &Snap, place: Place) -> bool {
         let (window, before) = (&snap.window, snap.before);
         if snap.auto {
-            self.auto_stop_moving(window);
+            let area = self.tile_area(&snap.output);
+            let gone = match place {
+                Place::Whole => area.is_none(),
+                Place::Window(id) => self.window_by_id(id).is_none(),
+                Place::Tile(_) | Place::Unlock(_) => false,
+            };
+            if gone {
+                return false;
+            }
+            // (As the move began, for Undo Window Arrangement.)
+            let was = self.placed(std::slice::from_ref(window)).pop();
+            let was = was.map(|now| Placed { frame: before.frame, tile: before.tile, part: before.part, zoomed: before.zoomed, zoomed_from: before.zoomed_from, pre: snap.pre, ..now });
             tracing::info!(window = window.id(), place = %place.name(), "placed via drag guide in auto-tiling");
+            // (One to lock is in hand till its slot is sure, `lock_slot_on`.)
+            if !matches!(place, Place::Tile(_)) {
+                self.auto_stop_moving(window);
+            }
             match place {
-                Place::Tile(tile) => return self.lock_slot_on(window, &snap.output, tile),
+                Place::Tile(tile) => return self.lock_slot_on(window, &snap.output, tile, was),
                 Place::Unlock(_) => {
+                    // (Taken again as it glided back: its slot has it now.)
+                    self.glide_stop(window);
                     self.lock_slot(window, None);
                 }
                 Place::Whole => {
                     // (On the display the outline was on, whichever the
                     // window's middle is over, and whichever a Scrolling
-                    // column was kept to.)
-                    self.unconfine(window);
+                    // column was kept to. In that display's tiles first:
+                    // zoomed from the ones it came from, it was still kept
+                    // to that display, and drawn on neither.)
+                    if let Some(area) = area {
+                        self.bring_onto(window, &snap.output, area);
+                    }
                     self.auto.changed();
                     self.auto_tick();
-                    let area = self.tile_area(&snap.output);
                     self.zoom_window_into(window, area);
                 }
                 Place::Window(id) => {
-                    if let Some(other) = self.window_by_id(id) {
-                        if !self.auto_swap_windows(window, &other) {
-                            self.auto.changed();
-                            self.auto_tick();
-                        }
-                    } else {
+                    let Some(other) = self.window_by_id(id) else { return false };
+                    // (In no tiles while it was held: from a display in
+                    // Standard mode, `snap_holds`.)
+                    if !self.auto_tiled(window) {
+                        return self.auto_swap_in(window, &other, was);
+                    }
+                    self.glide_stop(window);
+                    if !self.auto_swap_windows(window, &other) {
                         self.auto.changed();
                         self.auto_tick();
                     }
@@ -1793,11 +1843,17 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             return true;
         }
-        self.auto_stop_moving(window);
+        let Some(frame) = self.snap_frame(snap, place) else { return false };
+        // (The window to swap with has closed.)
+        if let Place::Window(id) = place
+            && self.window_by_id(id).is_none()
+        {
+            return false;
+        }
         tracing::info!(window = window.id(), place = %place.name(), "placed via drag guide");
         let arranged = before.tile.is_some() || before.zoomed;
         let own = if arranged { snap.pre.unwrap_or(Rect::new(before.frame.loc, snap.own)) } else { before.frame };
-        let Some(frame) = self.snap_frame(snap, place) else { return false };
+        self.leave_tiles(window, &snap.output, frame);
         let free = Arranged { frame, tile: None, part: None, zoomed: false, zoomed_from: None };
         match place {
             Place::Tile(tile) => {
@@ -1853,6 +1909,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         // it was held): this press's release is whoever gets the press.
         self.snap_keys_up.retain(|k| *k != key);
         self.snap_check_window();
+        // (Before the frame that would show a change: a letter that isn't
+        // on the guide any more is no place.)
+        self.snap_catch_up();
         // (A guide not shown takes no letters: they're typed.)
         let Some(snap) = self.snap.as_ref().filter(|s| !s.hidden) else { return false };
         // A translated chord can lift the Ctrl sent to the window while
@@ -1912,8 +1971,10 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn snap_info(&self) -> olo_protocol::SnapInfo {
         let (pictures_made, elements_placed) = counts();
         let frame = |r: Rect| olo_protocol::Frame { x: r.loc.x, y: r.loc.y, width: r.size.w, height: r.size.h };
-        // (With the guide hidden, only an edge's outline is shown.)
-        let Some(snap) = self.snap.as_ref().filter(|s| !s.hidden || s.zone.is_some()) else {
+        // (With the guide hidden, only an edge's outline is shown, and with
+        // no display left nothing is.)
+        let shown = |s: &&Snap| (!s.hidden || s.zone.is_some()) && self.space.outputs().next().is_some();
+        let Some(snap) = self.snap.as_ref().filter(shown) else {
             return olo_protocol::SnapInfo { pictures_made, elements_placed, ..Default::default() };
         };
         let zone = snap.zone.map(Place::name);

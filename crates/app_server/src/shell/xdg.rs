@@ -1175,12 +1175,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !pressed_on_it {
             start_data.location = pointer.current_location();
         }
-        self.begin_pointer_move(&pointer, window, start_data, serial, None, false);
+        let finger = self.seat_buttons.iter().find(|(_, b)| *b == start_data.button).is_some_and(|(by, _)| by == crate::input_handler::TOUCH_POINTER_DEVICE);
+        self.begin_pointer_move(&pointer, window, start_data, serial, Taken { finger, ..Taken::default() });
     }
 
-    /// `inside`: taken from inside with the drag key held
-    /// (`PointerMoveSurfaceGrab::inside`).
-    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, bundle_tab: Option<u64>, inside: bool) {
+    /// `window` moves with the pointer from here on, till its button is
+    /// let go.
+    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, taken: Taken) {
+        let Taken { bundle_tab, inside, finger } = taken;
         // The grab unzooms once the pointer moves past the drag threshold.
         // Pressing and releasing a zoomed window leaves it zoomed.
         let Some(initial_window_location) = self.space.element_location(&window) else { return };
@@ -1201,7 +1203,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // app closing it puts it down, `toplevel_destroyed`, and the grab
         // holds the press till it's let go.)
         let start_data = PointerGrabStartData { focus: None, ..start_data };
-        let finger = self.seat_buttons.iter().find(|(_, b)| *b == start_data.button).is_some_and(|(by, _)| by == crate::input_handler::TOUCH_POINTER_DEVICE);
         let marked = window.clone();
         let grab = PointerMoveSurfaceGrab {
             bundle_tab,
@@ -1297,6 +1298,20 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
     }
+}
+
+/// How a window's move takes hold of it (`begin_pointer_move`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Taken {
+    /// By this bundle's tab, on the window's own.
+    pub bundle_tab: Option<u64>,
+    /// From inside, the drag key held (`PointerMoveSurfaceGrab::inside`).
+    pub inside: bool,
+    /// By a finger working the pointer, which has a band at an edge of the
+    /// screen (`Snap::finger`). Said by whoever knows the press's device: a
+    /// move begun as the button goes down begins before the seat has it
+    /// (`seat_buttons`).
+    pub finger: bool,
 }
 
 /// The root surface and the origin of the popup's parent relative to it.

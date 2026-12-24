@@ -20244,7 +20244,7 @@ spaces when another filter changes. Four tests, each failing on main
 
 #### Features and enhancements
 
-- **Feature (Issue #231, accepted 2026-12-23) · Snap dragged windows at screen edges (`crates/app_server`, `apps/preferences/src/windows.rs`):** Opt-in checkbox in Preferences -> Windows (off by default, disabled while tiling is active, keyboard snapping continues through existing tile shortcuts); dragging a window within ~16-24 px of screen edges/corners shows a translucent snap preview and snaps to left/right halves, four quarters, or top-edge maximize, with dragging away restoring the pre-snap size.
+- **Feature (Issue #231, accepted 2026-12-23) · Snap dragged windows at screen edges (`crates/app_server`, `apps/preferences/src/windows.rs`):** Opt-in checkbox in Preferences ▸ Windows ▸ Placement & Dragging (off by default). A window dragged to the outermost pixel of a screen edge, or within 16 pt of it by a finger, shows an outline of the left or right half, a corner's quarter or, at the top, the whole screen, and letting go puts it there. Works in Auto-Tiling too, where letting go locks that slot. Dragging the window away again restores its own size, and the guide's keys and the tiling shortcuts work as before.
 
 - **Feature · Armada SSH config support (`apps/armada`, Issue #214):** Parse and apply `~/.ssh/config` host aliases, users, ports, identity files, and `ProxyJump` during SSH connection setup.
 - **Feature · Armada terminal Find in scrollback (`crates/rex-vt/src/search.rs`, `apps/armada`):** Wire `rex-vt`'s existing scrollback search into Armada's terminal panes (and optionally add read-only history refresh for already-open live terminals when scrollback is raised).

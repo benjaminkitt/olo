@@ -498,8 +498,10 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             // (roll up) it.
             self.window.decoration().last_press = None;
             // (Taken by its tab, it goes where the pointer takes it: no
-            // longer where it was asked to be when it next draws.)
+            // longer where it was asked to be when it next draws, or when
+            // its neighbours have drawn.)
             data.unfollow(&self.window);
+            data.round_unmove(&self.window);
             self.window.meta().moved_on_purpose.set(true);
             self.back_to = data.space.element_location(&self.window);
             let from = data.space.element_geometry(&self.window).unwrap_or_default();
@@ -790,6 +792,7 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
             // (roll up) it.
             self.window.decoration().last_press = None;
             data.unfollow(&self.window);
+            data.round_unmove(&self.window);
             self.back_to = data.space.element_location(&self.window);
             // (Its places come up, as when it's moved by the pointer:
             // `snap`.)
@@ -943,6 +946,20 @@ fn undrawn_ask(xdg: &smithay::wayland::shell::xdg::ToplevelSurface) -> Option<Op
             .or_else(|| data.pending_configures().last().map(|c| c.state.size))
             .or_else(|| data.last_acked.as_ref().map(|c| c.state.size))?;
         (data.initial_configure_sent && asked != drawn).then_some(asked)
+    })
+}
+
+/// Whether a size other than the one it last drew is still on its way to
+/// it: sent and not answered, or answered and not yet drawn. (The size it
+/// was last asked, `undrawn_ask`, can be the one it shows, with another
+/// asked before that still to be drawn.)
+pub(super) fn size_in_flight(xdg: &smithay::wayland::shell::xdg::ToplevelSurface) -> bool {
+    use smithay::wayland::shell::xdg::{ToplevelCachedState, XdgToplevelSurfaceData};
+    with_states(xdg.wl_surface(), |states| {
+        let Some(data) = states.data_map.get::<XdgToplevelSurfaceData>() else { return false };
+        let data = data.lock().unwrap();
+        let Some(drawn) = states.cached_state.get::<ToplevelCachedState>().current().last_acked.as_ref().map(|c| c.state.size) else { return false };
+        data.pending_configures().iter().chain(data.last_acked.as_ref()).any(|c| c.state.size != drawn)
     })
 }
 

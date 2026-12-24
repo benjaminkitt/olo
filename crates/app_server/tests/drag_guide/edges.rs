@@ -5,12 +5,14 @@
 //! agent reads it, and by the windows' frames.
 
 use super::{
-    BTN_LEFT, DragWindow, KEY_ESC, Reply, Request, SnapInfo, SyntheticEvent, TestServer, Tile, approx_part, find_arranged, find_win, open_pair, pump_all, release_left, start_drag, tap_key,
-    wait_settled, wait_until,
+    BTN_LEFT, DragKey, DragWindow, HANG_GUARD, KEY_A, KEY_ESC, KEY_J, KEY_LEFT_ALT, Reply, Request, SnapInfo, SyntheticEvent, TestServer, Tile, approx_part, find_arranged, find_win, open_pair,
+    pump_all, release_left, set_drag_key, start_drag, tap_key, wait_settled, wait_until,
 };
 use olo_protocol::{Frame, OutputConfig, Settings, TilingLayout, TouchPhase, WindowInfo};
 
-const ON: &str = r#"{"tiling":{"edge_snap":true}}"#;
+/// The setting on, and no desktop picture: one is made on a thread of its
+/// own, so it could arrive between two of a test's screenshots.
+const ON: &str = r#"{"wallpaper":null,"tiling":{"edge_snap":true}}"#;
 
 /// Display `name`'s frame, global logical pixels.
 fn display(server: &TestServer, name: &str) -> Frame {
@@ -518,19 +520,56 @@ fn auto_tile(server: &TestServer, names: &[&str]) {
     }
 }
 
-/// A window opened on display `on` and tiled there: a press on that
-/// display's desktop (its middle, with no window there) makes it the
-/// one new windows open on.
-fn open_tile(server: &TestServer, on: &str, title: &str) -> (DragWindow, u64) {
+/// A window opened on display `on`, at rest: a press on that display's
+/// desktop (its middle, with no window there) makes it the one new
+/// windows open on.
+fn open_on(server: &TestServer, on: &str, title: &str) -> (DragWindow, WindowInfo) {
     let at = display(server, on);
     let (x, y) = (f64::from(at.x + at.width / 2), f64::from(at.y + at.height / 2));
     server.synth(vec![SyntheticEvent::Move { x, y }, SyntheticEvent::Button { button: BTN_LEFT, pressed: true }]);
     server.ping();
     release_left(server);
     let mut w = DragWindow::open(server, title, &format!("olo.test.{}", title.to_lowercase()), 360, 240);
-    let tiled = wait_until(server, &mut [&mut w], &format!("{title} tiled"), |s| s.list_windows().into_iter().find(|i| i.title == title && i.tiled && !i.settling));
-    assert_eq!(tiled.output.as_deref(), Some(on), "{title} opened on {on}");
-    (w, tiled.id)
+    let opened = wait_until(server, &mut [&mut w], &format!("{title} open"), |s| s.list_windows().into_iter().find(|i| i.title == title && i.frame.is_some() && !i.settling));
+    assert_eq!(opened.output.as_deref(), Some(on), "{title} opened on {on}");
+    (w, opened)
+}
+
+/// `open_on` a display that tiles by itself: tiled there.
+fn open_tile(server: &TestServer, on: &str, title: &str) -> (DragWindow, u64) {
+    let (mut w, WindowInfo { id, .. }) = open_on(server, on, title);
+    wait_until(server, &mut [&mut w], &format!("{title} tiled"), |s| Some(find_win(s, id)).filter(|i| i.tiled && !i.settling));
+    (w, id)
+}
+
+fn run(server: &TestServer, shortcut: &str, window: Option<u64>) {
+    assert_eq!(server.request(&Request::RunShortcut { id: shortcut.into(), window, output: None }), Reply::Ok, "{shortcut}");
+}
+
+/// Where windows `ids` are: each one's display, locked slot and frame.
+fn places(server: &TestServer, ids: &[u64]) -> Vec<(Option<String>, Option<Tile>, Option<Frame>)> {
+    ids.iter().map(|id| find_win(server, *id)).map(|w| (w.output, w.locked_slot, w.frame)).collect()
+}
+
+/// `places` of `ids` once each window is at rest.
+fn places_at_rest(server: &TestServer, wins: &mut [&mut DragWindow], ids: &[u64]) -> Vec<(Option<String>, Option<Tile>, Option<Frame>)> {
+    for id in ids {
+        wait_settled(server, wins, *id);
+    }
+    places(server, ids)
+}
+
+/// `shortcut` (Undo or Redo Window Arrangement) puts `ids` at `there`.
+fn takes_them_to(server: &TestServer, wins: &mut [&mut DragWindow], shortcut: &str, ids: &[u64], there: &[(Option<String>, Option<Tile>, Option<Frame>)]) {
+    run(server, shortcut, None);
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    loop {
+        let now = places_at_rest(server, wins, ids);
+        if now == there {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "{shortcut}:\n{now:?}, not\n{there:?}");
+    }
 }
 
 /// Window `id` locked into `tile` on display `on`, at rest, the move
@@ -626,4 +665,587 @@ fn a_scrolling_column_let_go_at_another_displays_edge_is_locked_there() {
         (w.zoomed && !w.settling && s.snap().window.is_none()).then_some(w)
     });
     assert_eq!((zoomed.frame, zoomed.output.as_deref()), (Some(whole), Some("HEADLESS-2")), "on the second display, where the outline was");
+}
+
+/// Two displays side by side, both tiling by themselves, the first in
+/// Scrolling, the second `on_the_left` of it or on its right.
+fn scrolling_beside(server: &TestServer, on_the_left: bool) -> (Frame, Frame) {
+    if on_the_left {
+        let second = display(server, "HEADLESS-2");
+        let config = OutputConfig { position: Some((-second.width, 0)), ..Default::default() };
+        assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config }), Reply::Ok);
+    }
+    auto_tile(server, &["HEADLESS-1", "HEADLESS-2"]);
+    lay_out(server, "HEADLESS-1", TilingLayout::Scrolling);
+    let (first, second) = (display(server, "HEADLESS-1"), display(server, "HEADLESS-2"));
+    let (left, right) = if on_the_left { (&second, &first) } else { (&first, &second) };
+    assert_eq!((left.x + left.width, left.y), (right.x, right.y), "side by side: {left:?} {right:?}");
+    (first, second)
+}
+
+fn lay_out(server: &TestServer, name: &str, layout: TilingLayout) {
+    assert_eq!(server.request(&Request::SetTilingLayout { layout, workspace: None, output: Some(name.into()) }), Reply::Ok);
+}
+
+/// Window `id` at rest in `frame` on display `on`, the move over.
+fn rests_in(server: &TestServer, wins: &mut [&mut DragWindow], id: u64, frame: Frame, on: &str) -> WindowInfo {
+    wait_until(server, wins, &format!("{id} at rest in {frame:?} on {on}"), |s| {
+        let w = find_win(s, id);
+        (w.frame == Some(frame) && w.output.as_deref() == Some(on) && !w.settling && s.snap().window.is_none()).then_some(w)
+    })
+}
+
+/// Column `id` of `screen`'s strip made active, and at rest wholly in
+/// view. (The strip scrolls to it at the next frame: before that, it is
+/// still where it was, at rest off the screen.)
+fn bring_into_view(server: &TestServer, wins: &mut [&mut DragWindow], id: u64, screen: Frame) {
+    assert_eq!(server.request(&Request::Activate { id }), Reply::Ok);
+    wait_until(server, wins, &format!("{id} in view"), |s| {
+        let w = find_win(s, id);
+        w.frame.filter(|f| !w.settling && f.x >= screen.x && f.x + f.width <= screen.x + screen.width)
+    });
+}
+
+/// Window `id`'s app asks for a least size `width` points wide.
+fn least_width(win: &mut DragWindow, width: i32) {
+    win.toplevel.set_min_size(width, 80);
+    win.surface.commit();
+}
+
+/// In Auto-Tiling mode, a Scrolling column let go at the next display's
+/// top edge with its middle still over the display it came from is zoomed
+/// on the next display, and is that display's: kept to the one it left,
+/// it was drawn on neither.
+#[test]
+fn a_scrolling_column_let_go_at_the_next_displays_top_is_zoomed_there_wherever_its_middle_is() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    let (first, second) = scrolling_beside(&server, true);
+    let (mut a, id) = open_tile(&server, "HEADLESS-1", "Alpha");
+    let wins = &mut [&mut a];
+
+    start_drag(&server, wins, id, true);
+    let whole = move_to(&server, wins, (f64::from(first.x) - 120.0, 0.0), Some("Whole")).outline.unwrap();
+    let held = find_win(&server, id).frame.unwrap();
+    assert!(held.x + held.width / 2 > first.x, "its middle over the first display: {held:?}");
+    assert!(whole.x >= second.x && whole.x + whole.width <= first.x, "the outline on the second: {whole:?}");
+    release_left(&server);
+    assert!(rests_in(&server, wins, id, whole, "HEADLESS-2").zoomed, "zoomed where the outline was");
+}
+
+/// A Scrolling column let go at an edge of a display in Standard mode is
+/// tiled or zoomed there, and out of the tiles it came from, which close
+/// up. Still one of them, it was put back in its column.
+#[test]
+fn a_scrolling_column_let_go_at_a_standard_displays_edge_leaves_its_tiles() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    let (first, second) = scrolling_beside(&server, false);
+    let _ = server.request(&Request::SetAutoTiling { on: Some(false), workspace: None, output: Some("HEADLESS-2".into()) });
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-1", "Alpha");
+    let wins = &mut [&mut a];
+    let first_column = wait_settled(&server, wins, id_a).frame.unwrap();
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-1", "Beta");
+    let (mut c, id_c) = open_tile(&server, "HEADLESS-1", "Gamma");
+    let wins = &mut [&mut a, &mut b, &mut c];
+
+    let right_edge = (f64::from(second.x + second.width) - 0.001, f64::from(second.height / 2));
+    let top_edge = (f64::from(second.x + second.width / 2), 0.0);
+    for (id, at, zone) in [(id_a, right_edge, "Right"), (id_b, top_edge, "Whole")] {
+        bring_into_view(&server, wins, id, first);
+        start_drag(&server, wins, id, true);
+        let outline = move_to(&server, wins, at, Some(zone)).outline.unwrap();
+        release_left(&server);
+        let placed = rests_in(&server, wins, id, outline, "HEADLESS-2");
+        assert_eq!((placed.tiled, placed.zoomed, placed.locked_slot), (zone == "Right", zone == "Whole", None), "{zone}");
+    }
+    // Gamma has the strip to itself.
+    assert_eq!(server.request(&Request::Activate { id: id_c }), Reply::Ok);
+    rests_in(&server, wins, id_c, first_column, "HEADLESS-1");
+}
+
+/// A window with a largest size can fill a small display's tiles and
+/// float on a bigger one. Taken to the bigger one's edge it is placed as
+/// a floating window is there, and the outline and the guide say so: no
+/// lock, which its tiles would refuse once the window had been moved.
+#[test]
+fn a_tile_too_small_for_the_next_displays_tiles_is_placed_there_floating() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    let full = OutputConfig { scale: Some(1.0), ..Default::default() };
+    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config: full }), Reply::Ok);
+    let (first, second) = scrolling_beside(&server, false);
+    assert_eq!((first.width, second.width), (1280, 2560));
+    lay_out(&server, "HEADLESS-2", TilingLayout::Halves);
+    let (mut a, id) = open_tile(&server, "HEADLESS-1", "Alpha");
+    a.toplevel.set_max_size(1600, 0);
+    a.surface.commit();
+    let wins = &mut [&mut a];
+    wait_settled(&server, wins, id);
+    assert!(find_win(&server, id).tiled, "a tile on the first display");
+
+    start_drag(&server, wins, id, true);
+    let snap = move_to(&server, wins, (f64::from(second.x + second.width) - 0.001, f64::from(second.height / 2)), Some("Right"));
+    assert!(snap.pads.iter().any(|p| p.letter == "D" && p.inside && !p.lock), "D places it, with no lock: {:?}", snap.pads);
+    release_left(&server);
+    let placed = rests_in(&server, wins, id, snap.outline.unwrap(), "HEADLESS-2");
+    assert_eq!((placed.tiled, placed.locked_slot), (true, None), "the right half, floating");
+    // It floats there still as that display tiles another window.
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-2", "Beta");
+    let wins = &mut [&mut a, &mut b];
+    assert_eq!(wait_settled(&server, wins, id_b).frame.unwrap().width, second.width - 16, "Beta has the tiles to itself");
+    assert_eq!(rests_in(&server, wins, id, snap.outline.unwrap(), "HEADLESS-2").locked_slot, None);
+}
+
+/// What an edge's outline shows is where the lock leaves the window when
+/// the lock costs the oldest one its slot: Scrolling has room for its
+/// strip again then, and the new lock has the whole of its half.
+#[test]
+fn a_lock_that_takes_the_oldest_locks_room_lands_in_its_outline() {
+    let server = TestServer::start_with_settings("2560x1600", Some(ON));
+    let screen = display(&server, "HEADLESS-1");
+    auto_tile(&server, &["HEADLESS-1"]);
+    lay_out(&server, "HEADLESS-1", TilingLayout::Scrolling);
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-1", "Alpha");
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-1", "Beta");
+    let (mut c, id_c) = open_tile(&server, "HEADLESS-1", "Gamma");
+    let wins = &mut [&mut a, &mut b, &mut c];
+    least_width(wins[1], 800);
+    wait_until(&server, wins, "Beta at least 800 wide", |s| find_win(s, id_b).frame.filter(|f| f.width >= 800 && !find_win(s, id_b).settling).map(|_| ()));
+    assert_eq!(server.request(&Request::LockSlot { id: id_a, tile: Some(Tile::Left) }), Reply::Ok);
+    locked_on(&server, wins, id_a, Tile::Left, "HEADLESS-1");
+    bring_into_view(&server, wins, id_c, screen);
+
+    start_drag(&server, wins, id_c, true);
+    let right = move_to(&server, wins, (f64::from(screen.width) - 0.001, f64::from(screen.height / 2)), Some("Right")).outline.unwrap();
+    release_left(&server);
+    let locked = locked_on(&server, wins, id_c, Tile::Right, "HEADLESS-1");
+    assert_eq!(locked.frame, Some(right), "where the outline was");
+    assert_eq!(find_win(&server, id_a).locked_slot, None, "Alpha's lock made room for Beta");
+}
+
+/// An app can draw another size than it is asked, as a terminal that keeps
+/// to whole cells does. Let go at the edge of a slot the size it was asked
+/// last, it has nothing new to draw, and it goes there all the same.
+#[test]
+fn a_window_that_keeps_its_own_size_goes_where_it_is_let_go() {
+    let server = TestServer::start_with_settings("2560x1600", Some(ON));
+    let screen = display(&server, "HEADLESS-1");
+    auto_tile(&server, &["HEADLESS-1"]);
+    let (mut a, id) = open_tile(&server, "HEADLESS-1", "Alpha");
+    a.keeps_to = Some((600, 700));
+    let wins = &mut [&mut a];
+    let middle = f64::from(screen.height / 2);
+
+    for (x, tile) in [(0.0, Tile::Left), (f64::from(screen.width) - 0.001, Tile::Right)] {
+        start_drag(&server, wins, id, true);
+        let slot = move_to(&server, wins, (x, middle), Some(&format!("{tile:?}"))).outline.unwrap();
+        release_left(&server);
+        let placed = wait_until(&server, wins, &format!("Alpha in the {tile:?} slot"), |s| {
+            let w = find_win(s, id);
+            w.frame.filter(|f| w.locked_slot == Some(tile) && !w.settling && f.x >= slot.x && f.x + f.width <= slot.x + slot.width)
+        });
+        assert!(placed.width < slot.width, "its own size: {placed:?} in {slot:?}");
+    }
+}
+
+/// An app draws when it likes: a clock's minute, a terminal's output. A
+/// tile held at the screen's edge stays under the pointer as it does. Kept
+/// inside the tiles' area, it covered its own outline.
+#[test]
+fn a_tile_held_at_an_edge_stays_there_as_its_app_draws() {
+    let server = TestServer::start_with_settings("2560x1600", Some(ON));
+    let screen = display(&server, "HEADLESS-1");
+    auto_tile(&server, &["HEADLESS-1"]);
+    let (mut a, id) = open_tile(&server, "HEADLESS-1", "Alpha");
+    let wins = &mut [&mut a];
+
+    start_drag(&server, wins, id, true);
+    let slot = move_to(&server, wins, (f64::from(screen.width) - 0.001, f64::from(screen.height / 2)), Some("Right")).outline.unwrap();
+    let held = find_win(&server, id).frame.unwrap();
+    assert!(held.x + held.width > screen.width, "out past the screen's edge: {held:?}");
+    let (w, h) = wins[0].current_size;
+    wins[0].draw(w, h);
+    wins[0].sync("a frame drawn while it is held");
+    assert_eq!(find_win(&server, id).frame, Some(held), "still under the pointer");
+
+    release_left(&server);
+    rests_in(&server, wins, id, slot, "HEADLESS-1");
+}
+
+/// A tile locked in a corner of a display whose halves are both locked
+/// takes that corner's half and no other: the lock on the far half stays,
+/// as the outline said. Undo Window Arrangement puts both displays back as
+/// they were, the tile in the slot it was locked into on its own, and Redo
+/// locks it in the corner again.
+#[test]
+fn a_lock_on_another_display_leaves_the_locks_clear_of_it() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    let second = display(&server, "HEADLESS-2");
+    auto_tile(&server, &["HEADLESS-1", "HEADLESS-2"]);
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-2", "Alpha");
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-2", "Beta");
+    let (mut c, id_c) = open_tile(&server, "HEADLESS-1", "Gamma");
+    let (wins, ids) = (&mut [&mut a, &mut b, &mut c], [id_a, id_b, id_c]);
+    // (The right half first: the older of the two.)
+    for (id, tile, on) in [(id_a, Tile::Right, "HEADLESS-2"), (id_b, Tile::Left, "HEADLESS-2"), (id_c, Tile::Left, "HEADLESS-1")] {
+        assert_eq!(server.request(&Request::LockSlot { id, tile: Some(tile) }), Reply::Ok);
+        locked_on(&server, wins, id, tile, on);
+    }
+    let before = places_at_rest(&server, wins, &ids);
+
+    // Escape over the other display's tiles: it glides back to its own.
+    start_drag(&server, wins, id_c, true);
+    move_to(&server, wins, (f64::from(second.x + second.width / 2), f64::from(second.height / 2)), None);
+    tap_key(&server, KEY_ESC);
+    release_left(&server);
+    rests_in(&server, wins, id_c, before[2].2.unwrap(), "HEADLESS-1");
+    assert_eq!(places_at_rest(&server, wins, &ids), before, "Escape");
+
+    start_drag(&server, wins, id_c, true);
+    let corner = move_to(&server, wins, (f64::from(second.x + 200), f64::from(second.height) - 0.001), None).outline;
+    assert_eq!(corner, None, "the bottom's middle gives nothing");
+    let corner = move_to(&server, wins, (f64::from(second.x + 40), f64::from(second.height) - 0.001), Some("BottomLeft")).outline.unwrap();
+    release_left(&server);
+    assert_eq!(locked_on(&server, wins, id_c, Tile::BottomLeft, "HEADLESS-2").frame, Some(corner), "where the outline was");
+    locked_on(&server, wins, id_a, Tile::Right, "HEADLESS-2");
+    assert_eq!(find_win(&server, id_b).locked_slot, None, "Beta's half was the one taken");
+
+    let after = places_at_rest(&server, wins, &ids);
+    takes_them_to(&server, wins, "undo-arrangement", &ids, &before);
+    takes_them_to(&server, wins, "redo-arrangement", &ids, &after);
+    takes_them_to(&server, wins, "undo-arrangement", &ids, &before);
+
+    // Closed after it was locked there: the two halves as they were.
+    takes_them_to(&server, wins, "redo-arrangement", &ids, &after);
+    drop(c);
+    let wins = &mut [&mut a, &mut b];
+    wait_until(&server, wins, "Gamma closed", |s| (s.list_windows().len() == 2).then_some(()));
+    takes_them_to(&server, wins, "undo-arrangement", &ids[..2], &before[..2]);
+}
+
+/// A window from a display in Standard mode is no tile while it is held
+/// over another display's tiles: they keep their places and their locks
+/// till it is let go at an edge. Undo Window Arrangement puts it back
+/// where it was, and leaves no hole in the tiles.
+#[test]
+fn a_window_from_a_standard_display_is_no_tile_till_it_is_let_go() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    let second = display(&server, "HEADLESS-2");
+    auto_tile(&server, &["HEADLESS-2"]);
+    lay_out(&server, "HEADLESS-2", TilingLayout::Halves);
+    let (mut c, gamma) = open_on(&server, "HEADLESS-1", "Gamma");
+    let (id_c, home) = (gamma.id, places(&server, &[gamma.id]));
+    let middle = f64::from(second.height / 2);
+
+    // Into the right half of the empty display, and taken back.
+    let wins = &mut [&mut c];
+    start_drag(&server, wins, id_c, true);
+    move_to(&server, wins, (f64::from(second.x + second.width) - 0.001, middle), Some("Right"));
+    release_left(&server);
+    locked_on(&server, wins, id_c, Tile::Right, "HEADLESS-2");
+    takes_them_to(&server, wins, "undo-arrangement", &[id_c], &home);
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-2", "Alpha");
+    assert_eq!(find_win(&server, id_a).frame.unwrap().width, second.width - 16, "Alpha has the whole display");
+
+    // Held over two locked halves for a few frames.
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-2", "Beta");
+    let (wins, ids) = (&mut [&mut a, &mut b, &mut c], [id_a, id_b, id_c]);
+    for (id, tile) in [(id_a, Tile::Right), (id_b, Tile::Left)] {
+        assert_eq!(server.request(&Request::LockSlot { id, tile: Some(tile) }), Reply::Ok);
+        locked_on(&server, wins, id, tile, "HEADLESS-2");
+    }
+    let before = places_at_rest(&server, wins, &ids);
+    let hold = |wins: &mut [&mut DragWindow]| {
+        start_drag(&server, wins, id_c, true);
+        move_to(&server, wins, (f64::from(second.x + second.width / 2), middle), None);
+        for n in 0..3 {
+            shot(&server, "HEADLESS-2", &format!("held-{n}"));
+            pump_all(wins);
+        }
+        assert_eq!(places_at_rest(&server, wins, &[id_a, id_b]), before[..2], "the tiles as Gamma is held over them");
+        assert!(!find_win(&server, id_c).tiled, "Gamma a tile in hand");
+    };
+    hold(wins);
+    tap_key(&server, KEY_ESC);
+    release_left(&server);
+    rests_in(&server, wins, id_c, home[0].2.unwrap(), "HEADLESS-1");
+    assert_eq!(places_at_rest(&server, wins, &ids), before, "Escape");
+
+    hold(wins);
+    let corner = move_to(&server, wins, (f64::from(second.x + 40), f64::from(second.height) - 0.001), Some("BottomLeft")).outline.unwrap();
+    release_left(&server);
+    assert_eq!(locked_on(&server, wins, id_c, Tile::BottomLeft, "HEADLESS-2").frame, Some(corner), "where the outline was");
+    locked_on(&server, wins, id_a, Tile::Right, "HEADLESS-2");
+    takes_them_to(&server, wins, "undo-arrangement", &ids, &before);
+}
+
+/// Locked in a corner beside the next display, a narrow column is asked for
+/// a wider tile: at that size, where it was let go, its middle is over the
+/// next display. It is a tile of its own display alone. The next one, laid
+/// out before the app has drawn, keeps both its locks and its tiles.
+#[test]
+fn a_column_locked_beside_the_next_display_costs_no_lock_there() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    set_drag_key(&server, DragKey::Alt);
+    auto_tile(&server, &["HEADLESS-1", "HEADLESS-2"]);
+    lay_out(&server, "HEADLESS-1", TilingLayout::Columns);
+    lay_out(&server, "HEADLESS-2", TilingLayout::Halves);
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-2", "Alpha");
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-2", "Beta");
+    let (mut c, id_c) = open_tile(&server, "HEADLESS-1", "Gamma");
+    let (mut d, id_d) = open_tile(&server, "HEADLESS-1", "Delta");
+    let (mut e, id_e) = open_tile(&server, "HEADLESS-1", "Epsilon");
+    let wins = &mut [&mut a, &mut b, &mut c, &mut d, &mut e];
+    for (id, tile) in [(id_a, Tile::Left), (id_b, Tile::Right)] {
+        assert_eq!(server.request(&Request::LockSlot { id, tile: Some(tile) }), Reply::Ok);
+        locked_on(&server, wins, id, tile, "HEADLESS-2");
+    }
+    let there = places_at_rest(&server, wins, &[id_a, id_b]);
+    let columns = places_at_rest(&server, wins, &[id_c, id_d, id_e]);
+    let last = columns.iter().zip([id_c, id_d, id_e]).map(|((.., frame), id)| (frame.unwrap(), id)).max_by_key(|(f, _)| f.x);
+    let (column, id) = last.unwrap();
+    assert!(column.width < 430, "three columns: {columns:?}");
+
+    // Held by its middle, let go in the corner beside the next display.
+    let (x, y) = (f64::from(column.x + column.width / 2), f64::from(column.y + column.height / 2));
+    server.synth(vec![SyntheticEvent::Move { x, y }, SyntheticEvent::Key { key: KEY_LEFT_ALT, pressed: true }, SyntheticEvent::Button { button: BTN_LEFT, pressed: true }]);
+    server.ping();
+    server.synth(vec![SyntheticEvent::Move { x: x + 10.0, y: y - 10.0 }]);
+    let outline = move_to(&server, wins, (1240.0, 0.0), Some("TopRight")).outline;
+    let held = find_win(&server, id).frame.unwrap();
+    let middle = |width: i32| held.x + width / 2;
+    assert!(middle(held.width) < 1280 && middle(outline.unwrap().width) > 1280, "over the next display once it is as wide as its tile: {held:?}, {outline:?}");
+    release_left(&server);
+    server.synth(vec![SyntheticEvent::Key { key: KEY_LEFT_ALT, pressed: false }]);
+
+    assert_eq!(places_at_rest(&server, wins, &[id_a, id_b]), there, "the next display's locks and tiles");
+    assert_eq!(locked_on(&server, wins, id, Tile::TopRight, "HEADLESS-1").frame, outline);
+    assert_eq!(places_at_rest(&server, wins, &[id_a, id_b]), there, "the next display's locks and tiles, all at rest");
+}
+
+/// The guide's key for a tile, pressed while a window from a display in
+/// Standard mode is held over that tile's display: they trade places, the
+/// lock with them, wherever the middle of the window held is. One step of
+/// Undo Window Arrangement takes both back. So it is with “Snap at screen
+/// edges” off, too.
+#[test]
+fn a_letter_trades_a_window_from_a_standard_display_for_a_locked_tile() {
+    let server = TestServer::start("2560x1600,2560x1600");
+    let second = display(&server, "HEADLESS-2");
+    auto_tile(&server, &["HEADLESS-2"]);
+    lay_out(&server, "HEADLESS-2", TilingLayout::Halves);
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-2", "Alpha");
+    let (mut c, gamma) = open_on(&server, "HEADLESS-1", "Gamma");
+    let (wins, id_c) = (&mut [&mut a, &mut c], gamma.id);
+    assert_eq!(server.request(&Request::LockSlot { id: id_a, tile: Some(Tile::Left) }), Reply::Ok);
+    let left = locked_on(&server, wins, id_a, Tile::Left, "HEADLESS-2").frame;
+    let before = places_at_rest(&server, wins, &[id_a, id_c]);
+
+    // Wholly over the second display, and only just.
+    for x in [second.width / 2, 20] {
+        start_drag(&server, wins, id_c, true);
+        server.synth(vec![SyntheticEvent::Move { x: f64::from(second.x + x), y: f64::from(second.height / 2) }]);
+        let pads = wait_until(&server, wins, "the guide on the second display", |s| Some(s.snap()).filter(|snap| snap.output.as_deref() == Some("HEADLESS-2"))).pads;
+        assert!(pads.iter().any(|p| p.letter == "J" && p.place == format!("Window {id_a}")), "J trades places with Alpha: {pads:?}");
+        shot(&server, "HEADLESS-2", "held");
+        let held = find_win(&server, id_c).frame.unwrap();
+        assert_eq!(held.x + held.width / 2 >= second.x && held.x >= second.x, x > 20, "Gamma over the second display: {held:?}");
+        tap_key(&server, KEY_J);
+        release_left(&server);
+
+        assert_eq!(locked_on(&server, wins, id_c, Tile::Left, "HEADLESS-2").frame, left, "Gamma in Alpha's slot");
+        let after = places_at_rest(&server, wins, &[id_a, id_c]);
+        let (on, lock, frame) = &after[0];
+        assert_eq!((on.as_deref(), lock), (Some("HEADLESS-2"), &None), "Alpha beside it");
+        assert!(frame.unwrap().x > left.unwrap().x + left.unwrap().width, "in the other half: {frame:?}");
+        takes_them_to(&server, wins, "undo-arrangement", &[id_a, id_c], &before);
+        takes_them_to(&server, wins, "redo-arrangement", &[id_a, id_c], &after);
+        takes_them_to(&server, wins, "undo-arrangement", &[id_a, id_c], &before);
+    }
+}
+
+/// Whether a window tiles or floats where Escape sends it back to is asked
+/// of that display, not of the one it is still over. One that only floats
+/// on the big display, for its largest size, takes no lock from the tiles
+/// there as it glides back; and in a slot of the small one it keeps its
+/// own lock.
+#[test]
+fn escape_from_another_display_costs_no_lock_whatever_the_displays_sizes() {
+    let server = TestServer::start("2560x1600,2560x1600");
+    let full = OutputConfig { scale: Some(1.0), ..Default::default() };
+    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config: full }), Reply::Ok);
+    let (small, big) = (display(&server, "HEADLESS-1"), display(&server, "HEADLESS-2"));
+    assert_eq!((small.width, big.width), (1280, 2560));
+    auto_tile(&server, &["HEADLESS-1", "HEADLESS-2"]);
+    let (mut c, id_c) = open_tile(&server, "HEADLESS-2", "Gamma");
+    c.toplevel.set_max_size(1600, 0);
+    c.surface.commit();
+    wait_until(&server, &mut [&mut c], "Gamma floating", |s| (find_win(s, id_c).floating && !find_win(s, id_c).settling).then_some(()));
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-2", "Alpha");
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-2", "Beta");
+    let (wins, ids) = (&mut [&mut a, &mut b, &mut c], [id_a, id_b, id_c]);
+    for (id, tile) in [(id_a, Tile::Left), (id_b, Tile::Right)] {
+        assert_eq!(server.request(&Request::LockSlot { id, tile: Some(tile) }), Reply::Ok);
+        locked_on(&server, wins, id, tile, "HEADLESS-2");
+    }
+    let floating = Frame { x: big.x + 400, y: 300, width: 400, height: 300 };
+    assert_eq!(server.request(&Request::Place { id: id_c, frame: floating }), Reply::Ok);
+    assert_eq!(rests_in(&server, wins, id_c, floating, "HEADLESS-2").locked_slot, None, "Gamma floats over the tiles");
+
+    let middle = |d: Frame| (f64::from(d.x + d.width / 2), f64::from(d.y + d.height / 2));
+    let called_off = |wins: &mut [&mut DragWindow], over: (&str, Frame)| {
+        assert_eq!(server.request(&Request::Activate { id: id_c }), Reply::Ok);
+        let before = places_at_rest(&server, wins, &ids);
+        start_drag(&server, wins, id_c, true);
+        let (x, y) = middle(over.1);
+        server.synth(vec![SyntheticEvent::Move { x, y }]);
+        wait_until(&server, wins, "the guide on the other display", |s| (s.snap().output.as_deref() == Some(over.0)).then_some(()));
+        let (held, on) = (find_win(&server, id_c).frame.unwrap(), over.1);
+        assert!((on.x..on.x + on.width).contains(&(held.x + held.width / 2)), "Gamma's middle over {}: {held:?}", over.0);
+        tap_key(&server, KEY_ESC);
+        release_left(&server);
+        assert_eq!(places_at_rest(&server, wins, &ids), before, "Escape over {}", over.0);
+    };
+    called_off(wins, ("HEADLESS-1", small));
+
+    // Now in a slot of the small display, where it tiles.
+    start_drag(&server, wins, id_c, true);
+    let (x, y) = middle(small);
+    server.synth(vec![SyntheticEvent::Move { x, y }]);
+    wait_until(&server, wins, "the small display's guide", |s| s.snap().pads.iter().any(|p| p.letter == "A" && p.lock).then_some(()));
+    tap_key(&server, KEY_A);
+    release_left(&server);
+    locked_on(&server, wins, id_c, Tile::Left, "HEADLESS-1");
+    called_off(wins, ("HEADLESS-2", big));
+}
+
+/// Zoomed on a Scrolling display that has a slot locked, a column has the
+/// whole display, not only the strip beside the slot: it rests there, and
+/// a click over the slot is the zoomed window's, also once the tiles are
+/// laid out again. Unzoomed, it is in the strip, and the slot's window
+/// takes the click.
+#[test]
+fn a_column_zoomed_beside_a_locked_slot_has_the_whole_display() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    let (_, second) = scrolling_beside(&server, false);
+    lay_out(&server, "HEADLESS-2", TilingLayout::Scrolling);
+    let (mut b, id_b) = open_tile(&server, "HEADLESS-2", "Beta");
+    assert_eq!(server.request(&Request::LockSlot { id: id_b, tile: Some(Tile::Left) }), Reply::Ok);
+    locked_on(&server, &mut [&mut b], id_b, Tile::Left, "HEADLESS-2");
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-1", "Alpha");
+    let wins = &mut [&mut a, &mut b];
+    // Which window has a click in the middle of Beta's half.
+    let clicked = |wins: &mut [&mut DragWindow; 2]| {
+        let (x, y) = (f64::from(second.x + second.width / 4), f64::from(second.height / 2));
+        server.synth(vec![SyntheticEvent::Move { x, y }, SyntheticEvent::Button { button: BTN_LEFT, pressed: true }, SyntheticEvent::Button { button: BTN_LEFT, pressed: false }]);
+        wins.each_mut().map(|w| {
+            w.sync("the click");
+            !std::mem::take(&mut w.app.pressed_buttons).is_empty()
+        })
+    };
+
+    start_drag(&server, wins, id_a, true);
+    let whole = move_to(&server, wins, (f64::from(second.x + second.width / 2), 0.0), Some("Whole")).outline.unwrap();
+    release_left(&server);
+    assert!(rests_in(&server, wins, id_a, whole, "HEADLESS-2").zoomed, "zoomed where the outline was");
+    assert_eq!(clicked(wins), [true, false], "a click on the zoomed window");
+    // Beta asks for more room: the tiles are laid out again.
+    least_width(wins[1], 300);
+    pump_all(wins);
+    server.ping();
+    assert_eq!(clicked(wins), [true, false], "after another layout");
+
+    run(&server, "zoom", Some(id_a));
+    let strip = wait_until(&server, wins, "Alpha in the strip", |s| Some(find_win(s, id_a)).filter(|w| !w.zoomed && !w.settling).and_then(|w| w.frame));
+    assert!(strip.x > second.x + second.width / 2 && strip.x + strip.width < second.x + second.width, "beside Beta: {strip:?}");
+    assert_eq!(clicked(wins), [false, true], "a click on Beta");
+    // (In front again: a zoom keeps its place in the stack.)
+    assert_eq!(server.request(&Request::Activate { id: id_a }), Reply::Ok);
+    run(&server, "zoom", Some(id_a));
+    rests_in(&server, wins, id_a, whole, "HEADLESS-2");
+    assert_eq!(clicked(wins), [true, false], "zoomed again");
+}
+
+/// A display taken out with a window in hand and another display left:
+/// what an agent reads is on the one left at once, before any frame there.
+/// Taken out from under the pointer, the pointer goes to the middle of the
+/// other, away from its edges. Taken out beside it, the edge they shared is
+/// open, and the pointer that rests on it shows its outline.
+#[test]
+fn a_display_taken_out_leaves_the_edges_of_the_one_left() {
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
+    let (first, second) = (display(&server, "HEADLESS-1"), display(&server, "HEADLESS-2"));
+    let (mut a, alpha) = open_on(&server, "HEADLESS-1", "Alpha");
+    let wins = &mut [&mut a];
+    let right = |of: Frame| (f64::from(of.x + of.width) - 0.001, f64::from(of.height / 2));
+    let taken_out = || {
+        let mut replies = server.batch(&[Request::PlugDisplay { name: "HEADLESS-2".into(), plugged: false }, Request::Snap]);
+        let Some(Reply::Snap { snap }) = replies.pop() else { panic!("{replies:?}") };
+        assert_eq!(snap.output.as_deref(), Some("HEADLESS-1"));
+        snap
+    };
+
+    start_drag(&server, wins, alpha.id, true);
+    move_to(&server, wins, right(second), Some("Right"));
+    let snap = taken_out();
+    assert_eq!((snap.window, snap.zone, snap.outline), (Some(alpha.id), None, None), "from under the pointer");
+
+    assert_eq!(server.request(&Request::PlugDisplay { name: "HEADLESS-2".into(), plugged: true }), Reply::Ok);
+    move_to(&server, wins, right(first), None);
+    let snap = taken_out();
+    assert_eq!(snap.zone.as_deref(), Some("Right"), "beside the pointer");
+    release_left(&server);
+    rests_in(&server, wins, alpha.id, snap.outline.unwrap(), "HEADLESS-1");
+}
+
+/// The only display taken out with a window in hand at its edge: an agent
+/// reads no edge, outline or guide, though no frame is drawn any more, and
+/// the pointer moving on finds none. The display back, the outline shows
+/// again and letting go places the window.
+#[test]
+fn the_last_display_taken_out_leaves_no_edge() {
+    let server = TestServer::start_with_settings("2560x1600", Some(ON));
+    let screen = display(&server, "HEADLESS-1");
+    let (mut a, mut b, id, _, _) = open_pair(&server);
+    let wins = &mut [&mut a, &mut b];
+    let plug = |plugged: bool| assert_eq!(server.request(&Request::PlugDisplay { name: "HEADLESS-1".into(), plugged }), Reply::Ok);
+    let shown = |snap: SnapInfo| (snap.window, snap.zone, snap.outline, snap.guide);
+
+    start_drag(&server, wins, id, true);
+    let left = move_to(&server, wins, (0.0, f64::from(screen.height / 2)), Some("Left")).outline.unwrap();
+    plug(false);
+    assert_eq!(shown(server.snap()), (None, None, None, None), "as the display goes");
+    server.synth(vec![SyntheticEvent::Move { x: 0.0, y: f64::from(screen.height / 3) }]);
+    assert_eq!(shown(server.snap()), (None, None, None, None), "the pointer moved on");
+    let replies = server.batch(&[Request::PlugDisplay { name: "HEADLESS-1".into(), plugged: true }, Request::Snap]);
+    let Reply::Snap { snap: again } = &replies[1] else { panic!("{replies:?}") };
+    assert_eq!((again.zone.as_deref(), again.outline, again.window), (Some("Left"), Some(left), Some(id)), "as it is back");
+    release_left(&server);
+    assert!(rests_in(&server, wins, id, left, "HEADLESS-1").tiled);
+}
+
+/// In Auto-Tiling mode the outline follows what its half gives way to
+/// while the window is held still at the edge: the window beside it asking
+/// for more room, and the display's layout chosen anew, whose tiles can be
+/// the same ones.
+#[test]
+fn in_auto_tiling_the_outline_follows_the_tiles_beside_it() {
+    let server = TestServer::start_with_settings("2560x1600", Some(ON));
+    let screen = display(&server, "HEADLESS-1");
+    auto_tile(&server, &["HEADLESS-1"]);
+    lay_out(&server, "HEADLESS-1", TilingLayout::Columns);
+    let (mut a, id_a) = open_tile(&server, "HEADLESS-1", "Alpha");
+    let (mut b, _) = open_tile(&server, "HEADLESS-1", "Beta");
+    let wins = &mut [&mut a, &mut b];
+    wait_settled(&server, wins, id_a);
+
+    start_drag(&server, wins, id_a, true);
+    let half = move_to(&server, wins, (0.0, f64::from(screen.height / 2)), Some("Left")).outline.unwrap();
+    least_width(wins[1], 800);
+    let narrower = wait_until(&server, wins, "the outline gives way to Beta", |s| s.snap().outline.filter(|o| o.width < half.width));
+    assert!(narrower.width + 800 < screen.width, "{narrower:?}");
+    // Scrolling's strip scrolls beside a locked slot, which gives way to
+    // nothing.
+    lay_out(&server, "HEADLESS-1", TilingLayout::Scrolling);
+    wait_until(&server, wins, "the whole half again", |s| s.snap().outline.filter(|o| *o == half));
+    release_left(&server);
+    assert_eq!(locked_on(&server, wins, id_a, Tile::Left, "HEADLESS-1").frame, Some(half), "where the outline was");
 }

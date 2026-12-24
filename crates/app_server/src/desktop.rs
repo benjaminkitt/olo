@@ -288,11 +288,22 @@ pub struct WindowMeta {
     /// In the scratchpad (`to-scratchpad`): floating, hidden until
     /// `scratchpad` shows it over the active workspace.
     pub scratch: Cell<bool>,
-    /// Kept to one display (its connector and area): drawn and found under
-    /// the pointer there alone, and on it whatever part of it is past its
-    /// edges (a column of the Scrolling layout scrolled out of view, which
-    /// would otherwise show on the display beside it).
-    pub confined: RefCell<Option<(String, Rectangle<i32, Logical>)>>,
+    /// Kept to one display: drawn and found under the pointer there alone
+    /// (`WindowElement::kept_to`), and on it whatever part of it is past
+    /// its edges (a column of the Scrolling layout scrolled out of view,
+    /// which would otherwise show on the display beside it).
+    pub confined: RefCell<Option<Confined>>,
+}
+
+/// The display a window is kept to (`WindowMeta::confined`).
+#[derive(Debug, Clone)]
+pub struct Confined {
+    /// Its connector, and its frame.
+    pub output: String,
+    pub screen: Rectangle<i32, Logical>,
+    /// The part of it the window's column scrolls in: all of it, or what
+    /// the locked slots leave.
+    pub strip: Rectangle<i32, Logical>,
 }
 
 /// How long after Olo asked a window to close its going is the person's
@@ -458,6 +469,19 @@ impl WindowElement {
             on_top: Cell::new(false),
         });
         self.user_data().get::<WindowMeta>().unwrap()
+    }
+
+    /// Where it is drawn and found under the pointer, if it is kept to a
+    /// display (`WindowMeta::confined`): the strip its column scrolls in,
+    /// or while it is zoomed or full screen (asked to be, or still drawn
+    /// so) the whole display, over the locked slots too.
+    pub fn kept_to(&self) -> Option<Rectangle<i32, Logical>> {
+        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State;
+        let kept = self.meta().confined.borrow();
+        let kept = kept.as_ref()?;
+        let smithay::desktop::WindowSurface::Wayland(t) = self.0.underlying_surface();
+        let zoomed = || t.with_pending_state(|s| s.states.contains(State::Maximized)) || t.with_committed_state(|s| s.is_some_and(|s| s.states.contains(State::Maximized)));
+        Some(if self.meta().fullscreen.get() || zoomed() { kept.screen } else { kept.strip })
     }
 
     pub fn id(&self) -> u64 {
@@ -1124,6 +1148,18 @@ pub(crate) fn started_by_tests() -> Vec<String> {
     STARTED.take()
 }
 
+#[cfg(test)]
+thread_local! {
+    static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often a window's display was looked up (`display_of`) since the
+/// last call, in a test.
+#[cfg(test)]
+pub(crate) fn displays_looked_up() -> usize {
+    LOOKED_UP.take()
+}
+
 /// The order of a display's colour stripes as the kernel had it from the
 /// display when it was set up (what wl_output says may be a guess).
 pub struct DrmSubpixel(pub smithay::output::Subpixel);
@@ -1227,6 +1263,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// The display `w` is on, or was on while hidden or on another
     /// workspace (where it comes back).
     pub(crate) fn display_of(&self, w: &WindowElement) -> Option<Output> {
+        #[cfg(test)]
+        LOOKED_UP.set(LOOKED_UP.get() + 1);
         if self.space.element_location(w).is_some() {
             return self.window_output(w);
         }
@@ -1352,7 +1390,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub fn window_by_id(&self, id: u64) -> Option<WindowElement> {
-        self.all_windows().into_iter().find(|w| w.id() == id)
+        self.space.elements().find(|w| w.id() == id).cloned().or_else(|| self.parked.0.borrow().iter().find(|w| w.id() == id).cloned())
     }
 
     /// Set or fade the red dot on the windows the caller may mark.
@@ -1634,6 +1672,12 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// `w` is on the workspace its display shows (if hidden, there).
     pub fn shows(&self, w: &WindowElement) -> bool {
         self.space.element_location(w).is_some() || self.display_of(w).is_some_and(|o| w.meta().workspace.get().is_none_or(|ws| ws == self.showing(&o)))
+    }
+
+    /// The display `w` shows on (`shows`), if it does.
+    pub(crate) fn shown_on(&self, w: &WindowElement) -> Option<Output> {
+        let here = |o: &Output| self.space.element_location(w).is_some() || w.meta().workspace.get().is_none_or(|ws| ws == self.showing(o));
+        self.display_of(w).filter(here)
     }
 
     /// Each display's workspace showing, and which is the active one, as
