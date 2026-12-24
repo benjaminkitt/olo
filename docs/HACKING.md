@@ -19004,6 +19004,44 @@ certificate would change the fingerprint every device saved.
   that doesn't take `KeepAwake` (busy, or starting) is asked again after
   1 s, doubling the wait each time, six times at most, and after that
   only once its socket changes.
+- **Upgraded in place.** Both copies become the new version in the same
+  process once no device is connected or at the password: the unit when
+  its program's file changes (see "Before sign-in", above), and either
+  copy at olo-session's SIGURG. A SIGURG is passed over only while the
+  program's file is the one running, so one that reaches the unit just
+  after it upgraded by itself doesn't start it again. Where the file
+  can't be looked at (its volume gone for a moment), the copy takes
+  olo-session's word for it. Each copy also looks at its file once its
+  signal listeners are in place, since the SIGURGs sent while it waited
+  for its lock went unheard. While a device keeps a copy on the old
+  version, the copy writes olo-session's marker
+  (`$XDG_RUNTIME_DIR/olo-upgrade-waits/PID`, `World::upgrade_waits`), so
+  olo-session doesn't stop it 90 s after the upgrade. The unit writes it
+  too. A unit started from a running desktop has the session's
+  `WAYLAND_DISPLAY`, which olo-session gave systemd, so olo-session's
+  `check_stale` finds it. A marker that can't be written is tried again
+  at each wake, and every 2 s for 90 s at most (`MARK_AGAIN`), so it can
+  still be there in time when nothing else wakes the service. One that
+  has gone since it was written is written again at olo-session's next
+  SIGURG. The service makes the marker with `O_EXCL`, so it never writes
+  through a link left there, and makes or removes one only in a markers'
+  folder that is a folder of its account's, not a link. It removes the
+  marker as it ends, and removes one left under its pid as it starts. A
+  stop heard with the upgrade comes first: olo-session has already let
+  the copy go, so the copy ends instead of carrying on as the new
+  version. That includes a SIGTERM or SIGINT that comes while the old
+  version puts the sound back, after the runtime that heard signals has
+  gone. The same signals set a flag (`signal-hook`), which `run` reads
+  once SIGTERM and SIGINT are back to their default action, just before
+  it starts the new version. The copy starts the new version with
+  `olo_xdg::exec_self`, which keeps SIGPIPE ignored. It reads the
+  program's path as bytes, which keeps an install folder's name intact
+  when it isn't UTF-8, and takes the kernel's ` (deleted)` off once,
+  never from a file of that name that is the one running. Only the unit
+  is given `--before-sign-in`. Until 2026-12-23 the session's copy
+  ignored SIGURG, and olo-session stopped it 90 s into every upgrade,
+  which cut off the device connected then. app_server's own reload still
+  ends the connection, since the capture of `REMOTE-1` ends with it.
 - **Notices.** The service posts “sam-macbook connected” once the
   device has passed the lock screen (the desktop's `Locked { locked:
   false }`: `Session::passed`). At the next unlock at the computer it
@@ -19101,8 +19139,19 @@ Recent Connections that can't be read, and a new password made while the
 keyring is locked or while the unit serves are among them. So are a
 password's file that can't be written, a unit that ends before it writes
 its state or that is no longer enrolled, a session's copy that starts
-while the unit serves, and an upgrade heard as a handshake finishes.
-tests/status.rs runs `--status` against files of its own.
+while the unit serves, an upgrade heard as a handshake finishes or
+while a device is connected to either copy (the session's copy's first
+marker refused under a link where the markers' folder goes and written
+at the next try, a marker gone and written again at the next SIGURG, a
+link where the unit's marker goes, a marker of the old version's at the
+new one's start), and a stop
+heard with an upgrade. tests/status.rs runs `--status` against files of
+its own. tests/upgrade.rs runs both copies from an install folder whose
+name isn't UTF-8, the program named as the kernel names a replaced
+file. It replaces the file and sends SIGURG as olo-session does: before
+and after the upgrade, to a copy that waits for its lock, and while the
+folder is out of reach. The unit there stays up because its settings
+can't be read.
 `sound_comes_back_after_a_crash` and the `sound::tests` are live tests,
 run in a private sound server (`tools/dev/pw-sandbox`) one at a time:
 each asserts `audio::sandbox()` first and takes the same lock.

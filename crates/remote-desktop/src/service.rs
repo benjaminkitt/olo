@@ -85,6 +85,13 @@ const PORT_TRIES: u32 = 6;
 /// then only once its socket changes.
 const AWAKE_AGAIN: Duration = Duration::from_secs(1);
 const AWAKE_TRIES: u32 = 6;
+/// How long after the upgrade's marker couldn't be written the service
+/// tries again, [`MARK_TRIES`] times at most (90 s in all), while a device
+/// keeps it on the old version: olo-session stops a program still old
+/// 90 s after the upgrade unless the marker is there, and nothing else
+/// need wake the service before then.
+const MARK_AGAIN: Duration = Duration::from_secs(2);
+const MARK_TRIES: u32 = 45;
 
 /// Which copy of the service this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,9 +128,10 @@ pub enum Wake {
     WrongAtLockScreen,
     /// The person came back to the computer (`rd::seen_path` changed).
     Seen,
-    /// This program's file was replaced (an upgrade): the unit starts
+    /// This program's file was replaced (an upgrade: the unit sees its
+    /// file change, and olo-session sends SIGURG). The service starts
     /// again as the new one once no device is connected or at the
-    /// password.
+    /// password, unless it is asked to stop first.
     Upgrade,
     /// The service is asked to end (SIGTERM, SIGINT).
     Stop,
@@ -194,6 +202,8 @@ enum Done {
     UnitLook,
     /// Time to bind again the addresses another program held.
     Relisten,
+    /// Time to try the upgrade's marker again ([`MARK_AGAIN`]).
+    MarkAgain,
 }
 
 /// Held by a handshake's task: if the task ends without its answer (a
@@ -333,6 +343,9 @@ pub struct World {
     pub lock_wrong: PathBuf,
     /// When the person last came back to the computer (`rd::seen_path`).
     pub seen: PathBuf,
+    /// Where the service tells olo-session that its upgrade waits for the
+    /// device connected (`olo_kit_base::restore::waiting_marker`).
+    pub upgrade_waits: PathBuf,
     /// Whether the person is at the computer's desktop now, unlocked
     /// (app_server says).
     pub at_desktop: Box<dyn Fn() -> bool + Send + Sync>,
@@ -381,6 +394,7 @@ impl World {
             }),
             lock_wrong: rd::lock_wrong_path(),
             seen: rd::seen_path(),
+            upgrade_waits: olo_kit_base::restore::waiting_marker(std::process::id()),
             at_desktop: Box::new(|| {
                 let Ok(mut c) = olo_protocol::Client::connect() else { return false };
                 matches!(c.request(&olo_protocol::Request::PowerStatus), Ok(olo_protocol::Reply::Power { status }) if !status.locked)
@@ -518,8 +532,10 @@ fn show_notice(told: Told) {
 /// program) written, the unit set to start with the computer, and
 /// started.
 fn start_unit() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").replace('%', "%%").replace('"', "\\\"");
+    let exe = crate::program_file().map_err(|e| e.to_string())?;
+    // (A unit's file is text, so it can't name a program whose path isn't
+    // UTF-8. The path with its bytes replaced would name no program.)
+    let exe = exe.to_str().ok_or_else(|| format!("{}: a unit can't name a program whose path isn't UTF-8", exe.display()))?.replace('%', "%%").replace('"', "\\\"");
     let dir = olo_xdg::config_dir().parent().map(|c| c.join("systemd/user")).ok_or("no settings folder")?;
     let text = format!(
         "[Unit]\nDescription=Olo Remote Desktop, before sign-in\n\n[Service]\nExecStart=\"{exe}\" --before-sign-in\nExecStopPost=\"{exe}\" --restore-sound\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
@@ -552,6 +568,68 @@ fn read_nla(path: &Path) -> Result<Zeroizing<String>, String> {
         return Err("the password for before sign-in is damaged".into());
     }
     Ok(credential)
+}
+
+/// Writes olo-session's marker at `path` (as `olo_kit_base::restore::mark_waiting`
+/// does; olo-session's `check_stale` reads it), which says that the
+/// service waits for its device before it becomes the new version. The
+/// file is made new, never written through a link: anything else at
+/// `path` is taken away first. Its folder must be one of this account's
+/// ([`markers_folder`]).
+fn write_upgrade_marker(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+        if !markers_folder(dir) {
+            return Err(std::io::Error::other(format!("{} isn't a folder of this account's", dir.display())));
+        }
+    }
+    let make = || std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map(drop);
+    match make() {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if std::fs::symlink_metadata(path)?.is_file() {
+                return Ok(());
+            }
+            std::fs::remove_file(path)?;
+            make()
+        }
+        made => made,
+    }
+}
+
+/// Whether `dir`, where the markers go, is a folder of this account's
+/// itself, not a link to one elsewhere: the service makes and removes a
+/// marker only in such a folder, so it never writes or removes a file
+/// elsewhere through a link.
+fn markers_folder(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    // SAFETY: geteuid can't fail and has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() == me)
+}
+
+/// Whether the marker at `path` is there: a file, in a folder of this
+/// account's.
+fn upgrade_marker_there(path: &Path) -> bool {
+    path.parent().is_some_and(markers_folder) && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Removes the marker at `path`, from a folder of this account's only.
+fn remove_upgrade_marker(path: &Path) {
+    if path.parent().is_some_and(markers_folder) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Whether a stop is among the wakes not yet heard. The rest don't
+/// matter to a service that is about to end.
+fn stop_waits(wake: &mut mpsc::UnboundedReceiver<Wake>) -> bool {
+    while let Ok(w) = wake.try_recv() {
+        if matches!(w, Wake::Stop) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A session's app_server socket in `runtime` that something listens on
@@ -809,8 +887,18 @@ pub struct Service {
     unit_rechecks: u32,
     /// The unit, once it is to end.
     quit: bool,
-    /// The unit, once its program has been replaced.
+    /// Once its program has been replaced.
     upgrade: bool,
+    /// While olo-session is told that the upgrade waits for the device
+    /// connected (`World::upgrade_waits`).
+    upgrade_waits: bool,
+    /// The marker couldn't be written when last tried (the error is said
+    /// once). It is tried again at each wake, and [`MARK_AGAIN`] after a
+    /// try that failed: whether that try is due, and how many there have
+    /// been ([`MARK_TRIES`]).
+    upgrade_unmarked: bool,
+    mark_again: bool,
+    mark_tries: u32,
     /// How far the lock screen's word of wrong passwords has been read
     /// (`World::lock_wrong`).
     lock_wrong: u64,
@@ -821,6 +909,10 @@ pub struct Service {
 impl Service {
     /// Run until asked to stop. `wake` carries what other threads saw.
     pub async fn run(world: World, mut wake: mpsc::UnboundedReceiver<Wake>) -> Exit {
+        // (A marker left under this pid: by the old version, which became
+        // this one without removing it, or by a process that had the pid
+        // before. The service starts with no device to wait for.)
+        remove_upgrade_marker(&world.upgrade_waits);
         let (done_tx, mut done) = mpsc::unbounded_channel();
         let (accepted_tx, mut accepted) = mpsc::channel(ACCEPTED);
         let (settings, settings_unread) = match Settings::read_from(&world.settings) {
@@ -865,6 +957,10 @@ impl Service {
             unit_rechecks: 0,
             quit: false,
             upgrade: false,
+            upgrade_waits: false,
+            upgrade_unmarked: false,
+            mark_again: false,
+            mark_tries: 0,
             lock_wrong: 0,
             seen: None,
         };
@@ -882,7 +978,18 @@ impl Service {
                 break Exit::Stopped;
             }
             if s.upgrade && s.idle() {
-                break Exit::Upgrade;
+                // (A stop heard with the upgrade comes first: olo-session
+                // has let this copy go, and doesn't expect a new version
+                // to carry on in its place.)
+                break if stop_waits(&mut wake) { Exit::Stopped } else { Exit::Upgrade };
+            }
+            // (A device keeps the service on its old version until it
+            // goes. With the marker there, olo-session doesn't stop it 90 s
+            // after the upgrade and cut the device off. The unit writes it
+            // too: started from the desktop, it has the session's display
+            // in its environment, and olo-session finds it.)
+            if s.upgrade && !s.upgrade_waits {
+                s.mark_upgrade_waits();
             }
             tokio::select! {
                 w = wake.recv() => match w {
@@ -915,7 +1022,45 @@ impl Service {
         if s.published {
             let _ = std::fs::remove_file(&s.world.state);
         }
-        exit
+        // (The process may go on as the new version, under the same pid.)
+        if s.upgrade_waits {
+            remove_upgrade_marker(&s.world.upgrade_waits);
+        }
+        // (A stop heard while the service ended comes first too.)
+        if exit == Exit::Upgrade && stop_waits(&mut wake) { Exit::Stopped } else { exit }
+    }
+
+    /// Tells olo-session that the upgrade waits for the device connected
+    /// ([`write_upgrade_marker`]), or says why it can't, once.
+    fn mark_upgrade_waits(&mut self) {
+        let path = &self.world.upgrade_waits;
+        match write_upgrade_marker(path) {
+            Ok(()) => {
+                if self.upgrade_unmarked {
+                    eprintln!("olo-remote-desktop: {}: written now", path.display());
+                }
+                (self.upgrade_waits, self.upgrade_unmarked) = (true, false);
+            }
+            Err(e) => {
+                if !self.upgrade_unmarked {
+                    eprintln!(
+                        "olo-remote-desktop: {}: {e}; tried again every {} s. Until it is written, olo-session may stop the service 90 s after the upgrade, and the device with it",
+                        path.display(),
+                        MARK_AGAIN.as_secs()
+                    );
+                }
+                self.upgrade_unmarked = true;
+                if !self.mark_again && self.mark_tries < MARK_TRIES {
+                    self.mark_tries += 1;
+                    self.mark_again = true;
+                    let done = self.done.clone();
+                    tokio::task::spawn_local(async move {
+                        tokio::time::sleep(MARK_AGAIN).await;
+                        let _ = done.send(Done::MarkAgain);
+                    });
+                }
+            }
+        }
     }
 
     /// No device is connected or at the password, and none that passed it
@@ -980,7 +1125,19 @@ impl Service {
                     self.seen_again();
                 }
             }
-            Wake::Upgrade => self.upgrade = self.world.mode == Mode::Unit,
+            Wake::Upgrade => {
+                if !self.upgrade && !self.idle() {
+                    eprintln!("olo-remote-desktop: upgraded: the new version starts once no device is connected");
+                }
+                self.upgrade = true;
+                // (olo-session's next SIGURG looks at the marker again: one
+                // that has gone since it was written, or been replaced, is
+                // written again, with tries of its own.)
+                if self.upgrade_waits && !upgrade_marker_there(&self.world.upgrade_waits) {
+                    eprintln!("olo-remote-desktop: {}: no longer there; writing it again", self.world.upgrade_waits.display());
+                    (self.upgrade_waits, self.mark_tries) = (false, 0);
+                }
+            }
             Wake::Stop => {}
         }
     }
@@ -1532,6 +1689,8 @@ impl Service {
                 self.port_again = false;
                 self.apply().await;
             }
+            // (Tried as the loop goes round.)
+            Done::MarkAgain => self.mark_again = false,
         }
     }
 
