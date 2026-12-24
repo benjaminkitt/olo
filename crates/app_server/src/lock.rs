@@ -266,8 +266,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         if cfg!(test) || !self.lock.locked {
             return;
         }
-        if let Some((_, gone)) = &self.lock.locker {
-            if !gone.load(Ordering::SeqCst) {
+        if let Some(locker) = &self.lock.locker {
+            if !self.private_ended(locker) {
                 return;
             }
             warn!("the lock screen went away while locked; starting it again");
@@ -291,6 +291,21 @@ impl<B: Backend + 'static> AnvilState<B> {
         let (id, gone) = self.spawn_private("olo-lock", &[])?;
         info!(client = ?id, "lock screen started");
         Ok((id, gone))
+    }
+
+    /// Whether a program [`Self::spawn_private`] started has ended: its
+    /// flag, or its connection no longer known. The flag alone misses a
+    /// program that a protocol error ended. With the system libwayland,
+    /// wayland-backend (0.3.17) marks the client dead as it posts the
+    /// error, and its destroy listener then skips
+    /// `ClientData::disconnected`. A lock screen that ended that way was
+    /// never started again, and the session stayed locked with nothing on
+    /// screen to unlock it (2026-12-22).
+    pub(crate) fn private_ended(&self, (id, gone): &(ClientId, Arc<AtomicBool>)) -> bool {
+        if !gone.load(Ordering::SeqCst) && self.display_handle.backend_handle().get_client_data(id.clone()).is_err() {
+            gone.store(true, Ordering::SeqCst);
+        }
+        gone.load(Ordering::SeqCst)
     }
 
     /// Start one of our own programs on a connection of its own

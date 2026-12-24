@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ pub mod preview;
 
 use crate::job::{JobHandoff, JobTerm};
 use crate::proc_stats::{ProcSnapshot, ProcTable};
-use crate::pty::{Checked, HandoffEntry, LaunchFailure, PtyError, PtySpawnConfig, SpawnedPty};
+use crate::pty::{Checked, HandoffEntry, LaunchFailure, PtyError, PtySpawnConfig, SpawnedPty, open_folder};
 
 /// Output/lifecycle events pushed by a [`PtySession`] to subscribed listeners.
 #[derive(Clone, Debug)]
@@ -1504,7 +1504,53 @@ fn broadcast(subs: &Mutex<Vec<mpsc::Sender<PtyEvent>>>, ev: PtyEvent) {
 
 /// A process another thread asks the forking thread to start, and where its answer goes;
 /// none only wakes that thread.
-type SpawnAsk = Option<Box<dyn FnOnce(&PtyManager) + Send>>;
+type Start = Box<dyn FnOnce(&PtyManager) + Send>;
+/// None has the forking thread stop serving ([`PtyManager::wake_forker`]).
+type SpawnAsk = Option<Start>;
+
+/// Whether the forking thread waits for what it is asked, and how much of it isn't done yet.
+/// Every ask is sent under its lock, so that one counted here is there to be received.
+#[derive(Default)]
+struct Forking {
+    serving: bool,
+    asked: usize,
+    /// The events of those who wait for it to be idle ([`PtyManager::busy`]). Each is its
+    /// waiter's own, and closed as that one stops waiting.
+    waiting: Vec<Weak<OwnedFd>>,
+}
+
+impl Forking {
+    fn idle(&self) -> bool {
+        self.serving && self.asked == 0
+    }
+
+    fn wake_if_idle(&mut self) {
+        if !self.idle() {
+            return;
+        }
+        for event in self.waiting.drain(..).filter_map(|event| event.upgrade()) {
+            // SAFETY: eight bytes of ours to an event we hold.
+            unsafe { libc::write(event.as_raw_fd(), 1u64.to_ne_bytes().as_ptr().cast(), 8) };
+        }
+    }
+}
+
+/// The forking thread's next start, kept for whoever holds this ([`PtyManager::turn`]). It
+/// waits for that start, or for this to be dropped.
+pub struct Turn(Option<mpsc::Sender<Start>>);
+
+/// Where a run is made: its folder, already open, and the turn taken for it, if any. With
+/// none, it is made after all the forking thread was asked before.
+pub struct Place {
+    pub folder: OwnedFd,
+    pub turn: Option<Turn>,
+}
+
+impl From<OwnedFd> for Place {
+    fn from(folder: OwnedFd) -> Self {
+        Self { folder, turn: None }
+    }
+}
 
 // A rejected send leaves the request here. Once accepted, a lost reply
 // tells us nothing about whether the forking thread started a child.
@@ -1527,7 +1573,8 @@ fn checked_launch<P, G, S>(running: Option<u32>, acquire: impl FnOnce() -> Check
 type UntabledCount = Arc<(Mutex<usize>, Condvar)>;
 
 /// The manager lends this identity once, before the reader starts. The directory
-/// is the one requested at launch. Neither chdir nor exec is confirmed here.
+/// is the one requested at launch, open before the fork. That the child
+/// entered it, and its exec, are not confirmed here.
 pub struct LaunchIdentity<'a> {
     pty_id: &'a str,
     tree_id: &'a str,
@@ -1596,6 +1643,7 @@ pub struct PtyManager {
     /// What the other threads ask the forking thread to start.
     asks: mpsc::Sender<SpawnAsk>,
     asked: Mutex<mpsc::Receiver<SpawnAsk>>,
+    forking: Mutex<Forking>,
     /// How many terminals have joined (started here or adopted), and what wakes whoever
     /// sleeps until one does ([`PtyManager::wait_for_another`]): what watches the
     /// terminals has nothing to wake for while none lives.
@@ -1653,6 +1701,7 @@ impl Default for PtyManager {
             forker: std::sync::OnceLock::new(),
             asks,
             asked: Mutex::new(asked),
+            forking: Mutex::default(),
             joined: (Mutex::new(0), Condvar::new()),
             untabled: Arc::new((Mutex::new(0), Condvar::new())),
             scrollback: AtomicU64::new(olo_rex_vt::DEFAULT_SCROLLBACK_LINES as u64),
@@ -1789,10 +1838,98 @@ impl PtyManager {
     /// Forks what other threads ask to be started, on the calling thread, until it is woken
     /// ([`PtyManager::wake_forker`]); asleep in between.
     pub fn serve_spawns(&self) {
+        self.serve(|asked| asked.recv().ok());
+    }
+
+    fn serve(&self, next: impl Fn(&mpsc::Receiver<SpawnAsk>) -> Option<SpawnAsk>) {
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        while let Ok(Some(start)) = asked.recv() {
-            start(self);
+        let mut forking = self.forking();
+        forking.serving = true;
+        forking.wake_if_idle();
+        drop(forking);
+        loop {
+            let came = next(&asked);
+            let (counted, start) = (came.is_some(), came.flatten());
+            let more = start.is_some();
+            if let Some(start) = start {
+                start(self);
+            }
+            let mut forking = self.forking();
+            forking.asked -= usize::from(counted);
+            // (Its time over, what was asked just then is done still: a turn can have been
+            // taken of it.)
+            if !more && (counted || forking.asked == 0) {
+                forking.serving = false;
+                return;
+            }
+            forking.wake_if_idle();
         }
+    }
+
+    fn forking(&self) -> olo_sync::MutexGuard<'_, Forking> {
+        self.forking.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ask(&self, ask: SpawnAsk) -> Result<(), mpsc::SendError<SpawnAsk>> {
+        let mut forking = self.forking();
+        self.asks.send(ask)?;
+        forking.asked += 1;
+        Ok(())
+    }
+
+    fn forks_elsewhere(&self) -> bool {
+        self.forker.get().is_some_and(|forker| *forker != std::thread::current().id())
+    }
+
+    /// How much the forking thread was asked for and hasn't done yet, and how many wait for it
+    /// to be idle. (For a test to see that a start has come to it, or has gone.)
+    pub fn asked_for(&self) -> usize {
+        let forking = self.forking();
+        forking.asked + forking.waiting.iter().filter(|event| event.strong_count() > 0).count()
+    }
+
+    /// The forking thread's next start, where it has nothing else to do. It waits for that
+    /// start from here on, so its holder does nothing slow before it. None: it is busy.
+    pub fn turn(&self) -> Option<Turn> {
+        if !self.forks_elsewhere() {
+            return Some(Turn(None));
+        }
+        let mut forking = self.forking();
+        if !forking.idle() {
+            return None;
+        }
+        let (give, given) = mpsc::channel::<Start>();
+        let turn = move |manager: &PtyManager| {
+            if let Ok(start) = given.recv() {
+                start(manager);
+            }
+        };
+        self.asks.send(Some(Box::new(turn))).ok()?;
+        forking.asked += 1;
+        Some(Turn(Some(give)))
+    }
+
+    /// Where the forking thread is busy, an event to wait on, which can be read once that
+    /// thread is idle. It can be held long by one process it makes: a job's, whose folder
+    /// doesn't answer. Whoever stops waiting drops the event, and nothing of it is left.
+    pub fn busy(&self) -> io::Result<Option<Arc<OwnedFd>>> {
+        if !self.forks_elsewhere() {
+            return Ok(None);
+        }
+        let mut forking = self.forking();
+        if forking.idle() {
+            return Ok(None);
+        }
+        // SAFETY: eventfd takes a count and flags, and gives a new descriptor or -1.
+        let event = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if event < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a fresh descriptor, owned from here.
+        let event = Arc::new(unsafe { OwnedFd::from_raw_fd(event) });
+        forking.waiting.retain(|event| event.strong_count() > 0);
+        forking.waiting.push(Arc::downgrade(&event));
+        Ok(Some(event))
     }
 
     // Send the guard with the terminal. Even a successful send can go unread.
@@ -1818,26 +1955,31 @@ impl PtyManager {
     /// itself over, what it has in service may start an agent.
     pub fn serve_spawns_within(&self, within: std::time::Duration) {
         let by = std::time::Instant::now() + within;
-        let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        while let Ok(Some(start)) = asked.recv_timeout(by.saturating_duration_since(std::time::Instant::now())) {
-            start(self);
-        }
+        self.serve(|asked| asked.recv_timeout(by.saturating_duration_since(std::time::Instant::now())).ok());
     }
 
     /// Has [`PtyManager::serve_spawns`] return, once it has forked what was asked before.
     pub fn wake_forker(&self) {
-        let _ = self.asks.send(None);
+        let _ = self.ask(None);
     }
 
     /// Starts a run of `tree_id`/`handle`. Refused where one of it is running: the
     /// registry holds one run of each, and one put in over another left that one going,
     /// unknown to the daemon (2026-12-08).
     pub fn spawn(&self, tree_id: String, handle: String, cfg: &PtySpawnConfig, on_event: Option<mpsc::Sender<PtyEvent>>) -> Result<Arc<PtySession>, PtyError> {
-        let key = (tree_id, handle);
-        checked_launch(self.running(&key), || self.start_checked(cfg), |pty| self.register(key, cfg, on_event, pty, new_id(), Lifetime::default())).map_err(LaunchFailure::into_error)
+        self.spawn_in(tree_id, handle, cfg, open_folder(&cfg.cwd)?, on_event)
     }
 
-    /// Start a numbered run. Call `record` on the requesting thread after
+    /// [`Self::spawn`] in `folder`, `cfg`'s own already open ([`open_folder`]) and not opened
+    /// again: for a caller that holds a lock other starts wait for, which a folder that doesn't
+    /// answer would keep held. (With a turn of the forking thread's, where it has one.)
+    pub fn spawn_in(&self, tree_id: String, handle: String, cfg: &PtySpawnConfig, place: impl Into<Place>, on_event: Option<mpsc::Sender<PtyEvent>>) -> Result<Arc<PtySession>, PtyError> {
+        let key = (tree_id, handle);
+        checked_launch(self.running(&key), || self.start_checked(cfg, place), |pty| self.register(key, cfg, on_event, pty, new_id(), Lifetime::default())).map_err(LaunchFailure::into_error)
+    }
+
+    /// Start a numbered run in `place`, whose folder is `cfg`'s own, already open
+    /// ([`Self::spawn_in`]). Call `record` on the requesting thread after
     /// acquisition, before the reader can start. Only its returned observer
     /// stays with the terminal. It must only invalidate the binding, without
     /// waiting or calling back into the manager. The reader may hold the
@@ -1847,13 +1989,14 @@ impl PtyManager {
         tree_id: String,
         handle: String,
         cfg: &PtySpawnConfig,
+        place: impl Into<Place>,
         on_event: Option<mpsc::Sender<PtyEvent>>,
         record: impl FnOnce(LaunchIdentity<'_>) -> F,
     ) -> Result<Arc<PtySession>, LaunchFailure>
     where
         F: Fn(TerminalEnd) + Send + Sync + 'static,
     {
-        self.launch((tree_id, handle), cfg, || self.start_checked(cfg), record, |key, pty, id, lifetime| self.register(key, cfg, on_event, pty, id, lifetime))
+        self.launch((tree_id, handle), cfg, || self.start_checked(cfg, place), record, |key, pty, id, lifetime| self.register(key, cfg, on_event, pty, id, lifetime))
     }
 
     fn running(&self, key: &(String, String)) -> Option<u32> {
@@ -1925,34 +2068,35 @@ impl PtyManager {
     /// `cfg` started, by the forking thread where one has said it is: counted as not in its
     /// table till what is returned with it is dropped ([`Self::wait_tabled`]).
     fn started_by_forker(&self, cfg: &PtySpawnConfig) -> Result<(SpawnedPty, Option<Untabled>), PtyError> {
-        self.start_checked(cfg).map_err(LaunchFailure::into_error)
+        self.start_checked(cfg, open_folder(&cfg.cwd)?).map_err(LaunchFailure::into_error)
     }
 
-    fn start_checked(&self, cfg: &PtySpawnConfig) -> Checked<(SpawnedPty, Option<Untabled>)> {
-        match self.forker.get() {
-            Some(forker) if *forker != std::thread::current().id() => {
-                let cfg = cfg.clone();
-                let (pty, guard) = checked_ask(|answer| {
-                    self.asks.send(Some(Box::new(move |manager| {
-                        manager.answer_checked(answer, SpawnedPty::spawn_checked(&cfg));
-                    })))
-                })?;
-                Ok((pty, Some(guard)))
-            }
-            _ => SpawnedPty::spawn_checked(cfg).map(|pty| (pty, None)),
+    fn start_checked(&self, cfg: &PtySpawnConfig, place: impl Into<Place>) -> Checked<(SpawnedPty, Option<Untabled>)> {
+        let Place { folder, turn } = place.into();
+        if !self.forks_elsewhere() {
+            return SpawnedPty::spawn_in(cfg, folder).map(|pty| (pty, None));
         }
+        let cfg = cfg.clone();
+        let (pty, guard) = checked_ask(|answer| {
+            let start: Start = Box::new(move |manager| manager.answer_checked(answer, SpawnedPty::spawn_in(&cfg, folder)));
+            match turn.and_then(|turn| turn.0) {
+                Some(turn) => turn.send(start).map_err(drop),
+                None => self.ask(Some(start)).map_err(drop),
+            }
+        })?;
+        Ok((pty, Some(guard)))
     }
 
     /// Start an agent's job without a terminal on the same thread as
     /// its agent. The init's parent-death signal follows that thread
     /// across exec. The job runner owns its start gate and waits for it.
     pub fn spawn_job_command(&self, mut cmd: std::process::Command) -> io::Result<std::process::Child> {
-        if self.forker.get().is_none_or(|id| *id == std::thread::current().id()) {
+        if !self.forks_elsewhere() {
             return cmd.spawn();
         }
         let gone = || io::Error::other("the daemon isn't starting processes now");
         let (answer, answered) = mpsc::channel();
-        self.asks.send(Some(Box::new(move |_| {
+        self.ask(Some(Box::new(move |_| {
             let _ = answer.send(cmd.spawn());
         }))).map_err(|_| gone())?;
         answered.recv().map_err(|_| gone())?

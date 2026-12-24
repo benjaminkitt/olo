@@ -24,7 +24,10 @@ struct Host {
     sign_in: Arc<transport::SignIn>,
     project: Option<String>,
     replaces: Option<u64>,
+    carried_account: screens_tab::CarriedAccount,
     attempts: u32,
+    /// A saved host needs its pieces inspected when its next connection is accepted.
+    retry_host_sync: bool,
     moved: bool,
     state: State,
 }
@@ -51,20 +54,33 @@ struct Live {
     present: Option<u64>,
     ready: Option<olo_armada_proto::quick::Notice>,
     ports: Option<Box<ServerPush>>,
-    dirty: bool,
+    dirty_trees: bool,
+    dirty_jobs: bool,
+    dirty_slots: bool,
     unread: bool,
     projects: HashMap<String, FullSnapshot>,
     loading: HashMap<String, HashMap<Part, Box<ServerPush>>>,
     terminals: HashMap<String, ProjectTerminals>,
     #[cfg(test)]
     watch_counts: (usize, usize),
+    #[cfg(test)]
+    completed_screen_rechecks: usize,
     pictures: Option<helm::stream::Lease>,
     recent: Vec<olo_armada_proto::helm_preview::Tile>,
     screens: screens_tab::Feed,
+    screen_recheck: Option<ScreenRecheck>,
     pool: PoolPane,
     /// The accent colours asked of the host on this connection that it hasn't answered yet,
     /// by project. They stay while the window shows another host and go with the connection.
     recolouring: HashMap<String, Recolouring>,
+}
+
+/// A screen push overlapped the dial inventory. Keep checking until a newer list arrives.
+struct ScreenRecheck {
+    since: u64,
+    asked: Option<u64>,
+    timer: Option<olo_kit::TimerId>,
+    failures: usize,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -134,6 +150,35 @@ impl Connections {
         live.watch_counts
     }
 
+    #[cfg(test)]
+    pub(super) fn completed_screen_rechecks(&self, id: &str) -> usize {
+        let Some(Host { state: State::Live(live), .. }) = self.hosts.get(id) else { return 0 };
+        live.completed_screen_rechecks
+    }
+
+    #[cfg(test)]
+    pub(super) fn screen_recheck_pending(&self, id: &str) -> bool {
+        matches!(self.hosts.get(id), Some(Host { state: State::Live(live), .. }) if live.screen_recheck.is_some())
+    }
+
+    #[cfg(test)]
+    pub(super) fn parked_screen_revision(&self, id: &str) -> Option<u64> {
+        let State::Live(live) = &self.hosts.get(id)?.state else { return None };
+        live.payload.snapshot.screens_inventory_revision
+    }
+
+    #[cfg(test)]
+    pub(super) fn hear_parked_account_for_test(&mut self, id: &str, event: olo_rex_link::screen_wire::FollowEvent, cx: &mut Cx<ArmadaApp>) {
+        let State::Live(live) = &mut self.hosts.get_mut(id).unwrap().state else { panic!("host disconnected") };
+        live.screens.heard(event, false, cx);
+    }
+
+    pub(super) fn screen_inventory_arrived(&mut self, id: &str, revision: u64, cx: &mut Cx<ArmadaApp>) {
+        if let Some(Host { state: State::Live(live), .. }) = self.hosts.get_mut(id) {
+            live.screen_inventory_arrived(revision, cx);
+        }
+    }
+
     pub(super) fn listing_changed(&mut self, id: &str, tree: &str, agents: &[AgentView]) -> bool {
         let Some(Host { state: State::Live(live), .. }) = self.hosts.get_mut(id) else { return false };
         if live.terminals.get(tree).is_some_and(|t| t.members.len() == agents.len() && agents.iter().all(|a| t.matches(a))) {
@@ -155,9 +200,12 @@ impl Connections {
         Some(&mut live.pool)
     }
 
-    pub(super) fn remember_project(&mut self, host: &str, tree: &str, left: &ProjectLeft) {
+    pub(super) fn remember_project(&mut self, host: &str, conn: &ArmadaConn, tree: &str, left: &ProjectLeft) {
         let Some(slot) = self.hosts.get_mut(host) else { return };
         let State::Live(live) = &mut slot.state else { return };
+        if !Arc::ptr_eq(conn.calls(), live.payload.conn.calls()) {
+            return;
+        }
         live.loading.remove(tree);
         live.projects.insert(tree.to_owned(), FullSnapshot {
             agents: left.agents.clone(), board: left.board.clone(), pins: left.pins.clone(),
@@ -257,7 +305,10 @@ impl Host {
         match std::mem::replace(&mut self.state, State::Disconnected) {
             State::Waiting(Some(timer), _) => cx.cancel(timer),
             State::Dialing => self.sign_in.cancel(),
-            State::Live(live) => self.replaces = live.present,
+            State::Live(mut live) => {
+                self.replaces = live.present;
+                live.cancel_screen_recheck(cx);
+            }
             _ => {}
         }
     }
@@ -324,7 +375,7 @@ impl Live {
 
     // Keep the latest listing, never a backlog of terminal bytes or events.
     // Activity reads its own unread counts when the project comes forward.
-    fn background(&mut self, push: ServerPush) {
+    fn background(&mut self, push: ServerPush, cx: &mut Cx<ArmadaApp>) {
         let snap = &mut self.payload.snapshot;
         let ours = |tree: &str| snap.active_tree.as_deref() == Some(tree);
         match push {
@@ -340,19 +391,30 @@ impl Live {
             ServerPush::AgentRemoved { tree_id, agent_id, .. } if ours(&tree_id) => snap.agents.retain(|a| a.agent_id != agent_id),
             ServerPush::TreesUpdated(trees) => {
                 snap.trees = trees;
-                self.dirty = true;
+                self.dirty_trees = true;
             }
             ServerPush::BoardUpdated { tree_id, entries } if ours(&tree_id) => snap.board = entries,
             ServerPush::PinsUpdated { tree_id, pins } if ours(&tree_id) => snap.pins = pins,
             ServerPush::VaultUpdated(vault) if ours(&vault.tree_id) => snap.vault = vault,
             ServerPush::PoolUpdated(pool) => snap.pool = pool,
             ServerPush::ProvidersUpdated(providers) => snap.providers = providers,
-            ServerPush::ScreensUpdated(screens) => snap.screens = screens,
+            ServerPush::ScreensUpdated(screens) => {
+                let revision = screens_tab::next_account_revision();
+                let completeness = ScreenCompleteness::complete_list(snap.screen_completeness.inventory_supported);
+                self.apply_screen_inventory(ScreenListing { screens, completeness }, revision, cx);
+            }
+            ServerPush::ScreenInventoryUpdated(inventory) => {
+                let revision = screens_tab::next_account_revision();
+                let completeness = ScreenCompleteness::from(&inventory);
+                self.apply_screen_inventory(ScreenListing { screens: inventory.screens, completeness }, revision, cx);
+            }
             ServerPush::PresenceUpdated(people) => snap.presence = people,
             ServerPush::HostPiecesUpdated(hp) => {
-                self.payload.status.host_pieces = Some(hp.clone());
+                let current = snap.status.as_ref().unwrap_or(&self.payload.status);
+                let merged = crate::pushed::merge_host_pieces(current.host_pieces.as_ref(), hp, false);
+                self.payload.status.host_pieces = Some(merged.clone());
                 if let Some(status) = &mut snap.status {
-                    status.host_pieces = Some(hp);
+                    status.host_pieces = Some(merged);
                 }
             }
             ServerPush::ScrollbackChanged { lines } => {
@@ -361,12 +423,59 @@ impl Live {
                     status.scrollback_lines = Some(lines);
                 }
             }
-            ServerPush::SlotsChanged | ServerPush::RemindersChanged { .. } => self.dirty = true,
+            ServerPush::SlotsChanged => self.dirty_slots = true,
+            ServerPush::RemindersChanged { .. } => {}
             ServerPush::ActivityRead { read, of } if read >= of => self.unread = true,
-            ServerPush::Notification(_) | ServerPush::Event(_) | ServerPush::PinNews { .. } | ServerPush::DeliveriesUpdated { .. } => {
+            ServerPush::Event(ev) => {
+                use olo_armada_proto::EventKind;
+                match ev.kind {
+                    EventKind::SlotAcquired | EventKind::SlotReleased | EventKind::SlotSet => {
+                        self.dirty_slots = true;
+                    }
+                    EventKind::JobStarted | EventKind::JobFinished => {
+                        self.dirty_slots = true;
+                        if ours(&ev.tree_id) {
+                            self.dirty_jobs = true;
+                        }
+                    }
+                    EventKind::JobAsking | EventKind::JobArchived if ours(&ev.tree_id) => {
+                        self.dirty_jobs = true;
+                    }
+                    _ => {}
+                }
+                self.unread = true;
+            }
+            ServerPush::Notification(_) | ServerPush::PinNews { .. } | ServerPush::DeliveriesUpdated { .. } => {
                 self.unread = true;
             }
             _ => {}
+        }
+    }
+
+    fn apply_screen_inventory(&mut self, listed: ScreenListing, revision: u64, cx: &mut Cx<ArmadaApp>) {
+        let snap = &mut self.payload.snapshot;
+        if !listed.completeness.has_listing() || snap.screens_inventory_revision.is_some_and(|newer| revision < newer) {
+            return;
+        }
+        self.screens.account_inventory(&listed.screens, &listed.completeness, revision);
+        if listed.completeness.verified_account() {
+            snap.screens_helper_revision = Some(revision);
+        }
+        snap.screens_inventory_revision = Some(revision);
+        snap.screen_completeness = listed.completeness;
+        snap.screens = listed.screens;
+        self.screen_inventory_arrived(revision, cx);
+    }
+
+    fn screen_inventory_arrived(&mut self, revision: u64, cx: &mut Cx<ArmadaApp>) {
+        if self.screen_recheck.as_ref().is_some_and(|pending| revision > pending.since) {
+            self.cancel_screen_recheck(cx);
+        }
+    }
+
+    fn cancel_screen_recheck(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if let Some(timer) = self.screen_recheck.take().and_then(|pending| pending.timer) {
+            cx.cancel(timer);
         }
     }
 }
@@ -395,6 +504,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
         let ResponseData::Hello { status, profile, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
         (status, Some(profile))
     };
+    conn.set_daemon_wire(status.wire);
     let line = if let Some(line) = local {
         line
     } else {
@@ -404,7 +514,9 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     };
     // Listen first so changes during the listing arrive on top of it.
     let hearing = conn.hear_until(status.presence_channel, replaces, transport::remaining(deadline)?, sign_in)?;
-    // The profile and pending questions need no answers from the lists.
+    // Read authoritative post-subscribe `DaemonStatus` inside the same pipelined batch
+    // (zero extra RTT) so host piece/update or elevation changes between `Hello` and
+    // subscription are never missed.
     let mut requests = Vec::from(host_requests());
     if status.vault_pending {
         requests.push(Request::VaultPending);
@@ -412,6 +524,8 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     if profile.is_none() {
         requests.push(Request::ProfileGet { handle: conn.user().handle.clone() });
     }
+    // Account events heard after this request can supersede its screen list.
+    let revision = screens_tab::next_account_revision();
     let mut replies = line.batch(requests, transport::remaining(deadline)?)?;
     let mut last = || {
         let reply = replies.pop().unwrap();
@@ -436,7 +550,10 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
         None
     };
     let requested = active_tree.or(profile.active_tree.clone());
-    let snapshot = snapshot_from_host(&conn, requested, None, deadline, Some(sign_in), replies)?;
+    let mut snapshot = snapshot_from_host(&conn, requested, None, deadline, Some(sign_in), replies)?;
+    snapshot.screens_inventory_revision = Some(revision);
+    snapshot.screens_helper_revision = snapshot.screen_completeness.verified_account().then_some(revision);
+    let status = snapshot.status.clone().unwrap_or(status);
     let daemon_behind = crate::host_setup::daemon_is_behind(&status);
     Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, snapshot, pending, hearing, navigation_line: Some(line) }))
 }
@@ -478,7 +595,7 @@ impl ArmadaApp {
             return;
         }
         let front = self.connected_host_id.as_deref() == Some(id);
-        let shown = if front { self.agent_in_front().and_then(|_| terminal(self.current_agent_ref()?)) } else { None };
+        let shown = if front && self.window_visible { self.agent_in_front().and_then(|_| terminal(self.current_agent_ref()?)) } else { None };
         let host = self.connections.hosts.get_mut(id).unwrap();
         let State::Live(live) = &mut host.state else { return };
         let (agents, trees, active) = if front {
@@ -550,8 +667,10 @@ impl ArmadaApp {
                 user: self.config.user.clone(),
                 project: None,
                 replaces: None,
+                carried_account: Default::default(),
                 generation: 0,
                 attempts: 0,
+                retry_host_sync: false,
                 moved: false,
                 sign_in: Arc::default(),
                 state: State::Queued,
@@ -604,7 +723,7 @@ impl ArmadaApp {
                 let end = cx.messenger();
                 let source = id.clone();
                 let lost = id.clone();
-                let heard = payload.hearing.take(
+                let mut heard = payload.hearing.take(
                     move |push| {
                         to.send(Msg::HostPush(source.clone(), generation, Box::new(push)));
                     },
@@ -612,6 +731,12 @@ impl ArmadaApp {
                         end.send(Msg::HostLost(lost, generation, "the host's stream of news ended".into()));
                     },
                 );
+                // The request and presence lines have no shared inventory sequence.
+                // Recheck screen changes heard during the dial instead of treating
+                // a buffered push as newer than the inventory reply.
+                let before = heard.len();
+                heard.retain(|push| !matches!(push, ServerPush::ScreensUpdated(_) | ServerPush::ScreenInventoryUpdated(_)));
+                let screen_recheck = (heard.len() != before).then(|| ScreenRecheck { since: payload.snapshot.screens_inventory_revision.unwrap_or(0), asked: None, timer: None, failures: 0 });
                 if let Some(line) = &payload.navigation_line {
                     let end = cx.messenger();
                     let lost = id.clone();
@@ -621,24 +746,29 @@ impl ArmadaApp {
                 }
                 let out = payload.hearing.take_out();
                 let helm = helm::Watch::start(id.clone(), generation, payload.conn.clone(), payload.status.helm, cx.messenger());
-                let screens = {
-                    #[cfg(test)]
-                    let enabled = !payload.host.is_local() || transport::test_roads::answers_shell(&payload.host);
-                    #[cfg(not(test))]
-                    let enabled = true;
-                    if enabled { screens_tab::Feed::start(&payload.conn, cx) } else { Default::default() }
-                };
-                let mut pool = PoolPane::default();
-                pool.probe_host(&payload.host, &payload.conn, crate::providers::Asked::WithListing, cx);
+                // Defer Agent Screens `Feed::start` and Token Manager `probe_host`
+                // until a host actually enters the foreground so background hosts
+                // and Helm-only sessions do not open extra SSH channels at startup.
+                let mut screens = screens_tab::Feed::default();
+                let mut carried = std::mem::take(&mut slot.carried_account);
+                if let Some(previous) = self.screens_pane.carried_account(&id) {
+                    carried.merge(previous);
+                }
+                screens.restore_account(carried);
+                screens.account_inventory(&payload.snapshot.screens, &payload.snapshot.screen_completeness, payload.snapshot.screens_inventory_revision.unwrap_or(0));
+                let pool = PoolPane::default();
                 let mut live = Box::new(Live {
                     loading: HashMap::new(),
                     terminals: HashMap::new(),
                     #[cfg(test)]
                     watch_counts: (0, 0),
+                    #[cfg(test)]
+                    completed_screen_rechecks: 0,
                     pictures: None,
                     recent: Vec::new(),
                     helm,
                     screens,
+                    screen_recheck,
                     pool,
                     payload: *payload,
                     probing: false,
@@ -648,7 +778,9 @@ impl ArmadaApp {
                     present: None,
                     ready: None,
                     ports: None,
-                    dirty: false,
+                    dirty_trees: false,
+                    dirty_jobs: false,
+                    dirty_slots: false,
                     unread: false,
                     projects: HashMap::new(),
                     recolouring: HashMap::new(),
@@ -676,6 +808,15 @@ impl ArmadaApp {
                 let probe = slot.moved;
                 slot.attempts = 0;
                 slot.replaces = None;
+                if std::mem::take(&mut slot.retry_host_sync) {
+                    let conn = live.payload.conn.clone();
+                    cx.work(
+                        move || {
+                            let _ = conn.call(Request::HostSyncRetry);
+                        },
+                        |()| Msg::HostSyncRetried,
+                    );
+                }
                 if active {
                     for push in &heard {
                         self.signing.observe(&id, &live.payload.conn, push, cx);
@@ -690,7 +831,9 @@ impl ArmadaApp {
                         self.host_push(&id, generation, Box::new(push), cx);
                     }
                 }
+                self.start_screen_recheck(&id, generation, cx);
                 if self.helm.active { cx.invalidate(); }
+                self.import_windows_told();
                 self.file_managers_reached(&id, &home, cx);
                 self.visit_connected(&id, cx);
                 if probe {
@@ -698,6 +841,71 @@ impl ArmadaApp {
                 }
             }
             Err(why) => self.host_failed(&id, why, cx),
+        }
+    }
+
+    fn start_screen_recheck(&mut self, id: &str, generation: u64, cx: &mut Cx<Self>) {
+        let Some(slot) = self.connections.hosts.get_mut(id).filter(|slot| slot.generation == generation) else { return };
+        let State::Live(live) = &mut slot.state else { return };
+        let Some(pending) = &mut live.screen_recheck else { return };
+        if pending.asked.is_some() || pending.timer.is_some() {
+            return;
+        }
+        let asked = screens_tab::next_account_revision();
+        pending.asked = Some(asked);
+        let conn = live.payload.conn.clone();
+        let host = id.to_owned();
+        cx.work(move || recheck_screen_inventory(&conn), move |result| Msg::ScreenInventoryRechecked(host, generation, asked, result));
+    }
+
+    fn retry_screen_recheck(&mut self, id: &str, generation: u64, cx: &mut Cx<Self>) {
+        let Some(slot) = self.connections.hosts.get_mut(id).filter(|slot| slot.generation == generation) else { return };
+        let State::Live(live) = &mut slot.state else { return };
+        let Some(pending) = &mut live.screen_recheck else { return };
+        if pending.timer.take().is_some() {
+            self.start_screen_recheck(id, generation, cx);
+        }
+    }
+
+    pub(super) fn screen_inventory_rechecked(&mut self, id: &str, generation: u64, asked: u64, result: Result<Box<ScreenListing>, String>, cx: &mut Cx<Self>) {
+        let Some(slot) = self.connections.hosts.get_mut(id).filter(|slot| slot.generation == generation) else { return };
+        let State::Live(live) = &mut slot.state else { return };
+        #[cfg(test)]
+        {
+            live.completed_screen_rechecks += 1;
+        }
+        let Some(pending) = &mut live.screen_recheck else { return };
+        if pending.asked != Some(asked) {
+            return;
+        }
+        pending.asked = None;
+        if self.connected_host_id.as_deref() == Some(id) && self.conn.is_some() {
+            if asked >= self.screens_inventory_revision {
+                match result {
+                    Ok(listed) => {
+                        self.call_trouble = None;
+                        self.apply_screen_inventory(listed.screens, listed.completeness, Some(asked), cx);
+                        cx.invalidate();
+                    }
+                    Err(why) => {
+                        self.call_trouble = Some(why);
+                        cx.invalidate();
+                    }
+                }
+            }
+        } else if let Ok(listed) = result {
+            live.apply_screen_inventory(*listed, asked, cx);
+        }
+        // An accepted newer inventory took away the requirement. Otherwise retry on
+        // this connection, even if it is parked or the person changes hosts.
+        let Some(slot) = self.connections.hosts.get_mut(id).filter(|slot| slot.generation == generation) else { return };
+        let State::Live(live) = &mut slot.state else { return };
+        if let Some(pending) = &mut live.screen_recheck {
+            let delays = [100, 500, 2000, 5000];
+            let delay = delays[pending.failures];
+            pending.failures = (pending.failures + 1).min(delays.len() - 1);
+            let host = id.to_owned();
+            pending.timer = Some(cx.after_do(Duration::from_millis(delay), move |app, cx| app.retry_screen_recheck(&host, generation, cx)));
         }
     }
 
@@ -716,6 +924,7 @@ impl ArmadaApp {
         };
         if Some(&tree) != active.as_ref() && trees.iter().any(|t| t.tree_id == tree) {
             live.projects.entry(tree).or_insert(*snap);
+            self.import_windows_told();
             self.sync_previews(id, cx);
         }
     }
@@ -746,12 +955,32 @@ impl ArmadaApp {
         Some(snap)
     }
 
+    /// The Vault of `host`'s project `tree` as last heard, in front or not, and the host's
+    /// connection now (`host` as [`ArmadaApp::host_key`] says it). None while it is away.
+    pub(super) fn held_vault(&self, host: &str, tree: &str) -> Option<(Arc<ArmadaConn>, &VaultSnapshot)> {
+        let front = self.host_key() == host;
+        let live = self.connections.hosts.iter().find(|(id, slot)| format!("{id}\n{}", slot.entry.address) == host).and_then(|(_, slot)| match &slot.state {
+            State::Live(live) => Some(live),
+            _ => None,
+        });
+        let conn = live.map(|live| live.payload.conn.clone()).or_else(|| self.conn.clone().filter(|_| front))?;
+        let vault = if front && self.active_tree.as_deref() == Some(tree) {
+            &self.vault
+        } else {
+            let live = live?;
+            let listing = &live.payload.snapshot;
+            if !front && listing.active_tree.as_deref() == Some(tree) { &listing.vault } else { &live.projects.get(tree)?.vault }
+        };
+        (vault.tree_id == tree).then_some((conn, vault))
+    }
+
     pub(super) fn host_push(&mut self, id: &str, generation: u64, push: Box<ServerPush>, cx: &mut Cx<Self>) {
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
         self.signing.observe(id, &live.payload.conn, &push, cx);
         live.remember(&push);
         live.update_project(&push);
+        let vault = matches!(*push, ServerPush::VaultUpdated(_));
         let watch = match &*push {
             ServerPush::AgentUpdated(a) if live.terminals.get(&a.tree_id).is_some_and(|t| !t.matches(a)) => {
                 live.terminals.remove(&a.tree_id);
@@ -773,7 +1002,10 @@ impl ArmadaApp {
             let conn = live.payload.conn.clone();
             self.pin_draw_on(conn, ask, pin, owner, cx);
         } else {
-            live.background(*push);
+            live.background(*push, cx);
+        }
+        if vault {
+            self.import_windows_told();
         }
         if watch {
             self.sync_previews(id, cx);
@@ -794,7 +1026,10 @@ impl ArmadaApp {
         };
         let heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
-        let refresh = std::mem::take(&mut live.dirty) | std::mem::take(&mut live.unread);
+        let dirty_trees = std::mem::take(&mut live.dirty_trees);
+        let dirty_jobs = std::mem::take(&mut live.dirty_jobs);
+        let dirty_slots = std::mem::take(&mut live.dirty_slots);
+        let dirty_unread = std::mem::take(&mut live.unread);
         self.presence_out = live.out.clone();
         let snapshot = std::mem::take(&mut live.payload.snapshot);
         let mut payload = live.payload.clone();
@@ -805,15 +1040,43 @@ impl ArmadaApp {
         payload.conn = Arc::new((*payload.conn).clone());
         self.screens_pane.resume(id.to_owned(), std::mem::take(&mut live.screens), cx);
         self.pool_pane = std::mem::take(&mut live.pool);
+        #[cfg(test)]
+        let host_for_start = payload.host.clone();
         self.show_connected(payload, heard, cx);
-        if refresh {
-            self.refresh_live(cx);
+        if self.screens_pane.feed_is_not_asked() {
+            #[cfg(test)]
+            let enabled = !host_for_start.is_local() || transport::test_roads::answers_shell(&host_for_start);
+            #[cfg(not(test))]
+            let enabled = true;
+            if enabled {
+                self.screens_begin(cx);
+            }
+        }
+        if self.pool_pane.stands.is_none() && self.pool_pane.probe.is_none() {
+            self.probe_pool(crate::providers::Asked::WithListing, cx);
+        }
+        self.sync_screens_visibility(cx);
+        if dirty_trees {
+            self.ask_status(cx);
+        }
+        if dirty_jobs {
+            self.board_pane.fleet.jobs_dirty = true;
+        }
+        if dirty_slots {
+            self.board_pane.fleet.slots_dirty = true;
+        }
+        self.flush_jobs_dirty(cx);
+        if dirty_unread
+            && let Some(tree) = self.active_tree.clone()
+        {
+            self.activity_poke(&tree, cx);
         }
     }
 
     pub(super) fn leave_host(&mut self, cx: &mut Cx<Self>) {
         self.cancel_activity_save_check(cx);
         self.close_lower_alert(cx);
+        self.screens_pane.close_update_dialog(cx);
         if let Some(slot) = self.config.active_host_id.as_ref().and_then(|id| self.connections.hosts.get(id)) {
             slot.sign_in.background.store(true, std::sync::atomic::Ordering::Release);
         }
@@ -823,39 +1086,63 @@ impl ArmadaApp {
         if let Some(id) = &self.connected_host_id
             && let Some(host) = self.connections.hosts.get_mut(id)
         {
-            host.project = self.active_tree.clone();
             if let State::Live(live) = &mut host.state {
-                live.screens = self.screens_pane.park();
-                live.pool.stands = self.pool_pane.stands.take();
-                live.pool.probe = self.pool_pane.probe.take();
-                live.payload.snapshot = FullSnapshot {
-                    active_tree: host.project.clone(),
-                    trees: std::mem::take(&mut self.trees),
-                    agents: self.agents.clone(),
-                    board: self.board.clone(),
-                    jobs: self.jobs.clone(),
-                    slots: std::mem::take(&mut self.slots),
-                    locks: std::mem::take(&mut self.locks),
-                    pool: std::mem::take(&mut self.pool),
-                    providers: std::mem::take(&mut self.providers),
-                    agy_auth: std::mem::take(&mut self.agy_auth),
-                    vault: self.vault.clone(),
-                    screens: std::mem::take(&mut self.screens),
-                    pins: self.pins.clone(),
-                    presence: std::mem::take(&mut self.presence),
-                    status: self.status.take(),
-                    ..Default::default()
-                };
-                if let Some(profile) = self.profile.take() {
-                    live.payload.profile = profile;
+                // A lost foreground visit can outlast a new connection to the same host.
+                if self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls())) {
+                    host.project = self.active_tree.clone();
+                    // Carry deferred or in-flight jobs/slots refreshes onto the parked host so
+                    // returning via `SelectHost` flushes them once Board > Jobs/Fleet is open.
+                    let pending_reload = self.board_pane.fleet.has_pending_reload();
+                    live.dirty_jobs |= self.board_pane.fleet.jobs_dirty || pending_reload;
+                    live.dirty_slots |= self.board_pane.fleet.slots_dirty || pending_reload;
+                    live.screens = self.screens_pane.park(cx);
+                    live.pool.stands = self.pool_pane.stands.take();
+                    live.pool.probe = self.pool_pane.probe.take();
+                    if let Some(status) = &self.status {
+                        live.payload.status = status.clone();
+                    }
+                    live.payload.snapshot = FullSnapshot {
+                        active_tree: host.project.clone(),
+                        trees: std::mem::take(&mut self.trees),
+                        agents: self.agents.clone(),
+                        board: self.board.clone(),
+                        jobs: self.jobs.clone(),
+                        slots: std::mem::take(&mut self.slots),
+                        locks: std::mem::take(&mut self.locks),
+                        pool: std::mem::take(&mut self.pool),
+                        providers: std::mem::take(&mut self.providers),
+                        agy_auth: std::mem::take(&mut self.agy_auth),
+                        vault: self.vault.clone(),
+                        screens: std::mem::take(&mut self.screens),
+                        screen_completeness: self.screen_completeness.clone(),
+                        screens_inventory_revision: Some(self.screens_inventory_revision),
+                        screens_helper_revision: Some(self.screens_helper_revision),
+                        pins: self.pins.clone(),
+                        presence: std::mem::take(&mut self.presence),
+                        status: self.status.take(),
+                        ..Default::default()
+                    };
+                    if let Some(profile) = self.profile.take() {
+                        live.payload.profile = profile;
+                    }
+                } else {
+                    self.screens_pane.carry_account_into(id, &mut live.screens);
+                    self.screens_pane.forget_host(id, cx);
+                }
+            } else {
+                host.project = self.active_tree.clone();
+                if let Some(carried) = self.screens_pane.carried_account(id) {
+                    host.carried_account.merge(carried);
                 }
             }
         }
+        self.screens.clear();
         self.set_active_tree(None, cx);
         // Withdraw the numbered visit before changing the connection that owns it.
         self.say_where(cx);
         self.presence_out = None;
         self.conn = None;
+        self.screen_completeness = ScreenCompleteness::default();
         self.quick_visit();
         self.place_said = None;
         self.people = Default::default();
@@ -873,11 +1160,11 @@ impl ArmadaApp {
         self.other_live.clear();
         self.call_trouble = None;
         self.connection_error = None;
-        self.retry_host_sync_after_connect = false;
         self.connect_generation += 1;
         self.reconnect_try = 0;
         self.connecting = false;
         self.actions_out = 0;
+        self.board_pane.fleet.new_connection();
         self.waiting_said = false;
         if let Some(timer) = self.waiting_timer.take() {
             cx.cancel(timer);
@@ -929,9 +1216,12 @@ impl ArmadaApp {
         self.foreground(id, None, cx);
     }
 
-    pub(super) fn reconnect_host(&mut self, id: &str, cx: &mut Cx<Self>) {
-        if self.config.active_host_id.as_deref() == Some(id) && self.conn.is_some() {
+    pub(super) fn reconnect_host(&mut self, id: &str, inspect_after_connect: bool, cx: &mut Cx<Self>) {
+        if self.connections.hosts.get(id).is_some_and(|slot| matches!(slot.state, State::Live(_))) {
             self.disconnect_host(id, cx);
+        }
+        if inspect_after_connect && let Some(slot) = self.connections.hosts.get_mut(id) {
+            slot.retry_host_sync = true;
         }
         self.queue_again(id, cx);
         self.connect_host(id, cx);
@@ -968,8 +1258,10 @@ impl ArmadaApp {
         if self.config.active_host_id.as_deref() == Some(id) || self.connected_host_id.as_deref() == Some(id) {
             self.leave_host(cx);
         }
+        self.screens_pane.forget_host(id, cx);
         if let Some(slot) = self.connections.hosts.get_mut(id) {
             slot.stop(cx);
+            slot.carried_account = Default::default();
             slot.sign_in = Arc::default();
             slot.attempts = 0;
             let key = format!("{}\n{}", id, slot.entry.address);
@@ -982,6 +1274,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn close_hosts(&mut self, cx: &mut Cx<Self>) {
+        self.screens_pane.stop_all(cx);
         self.detach_agent_pty();
         self.jobs_pane.let_go();
         self.presence_out = None;
@@ -1015,6 +1308,10 @@ impl ArmadaApp {
         let slot = self.connections.hosts.get_mut(id).unwrap();
         let active = self.connected_host_id.as_deref() == Some(id) || (!self.helm.active && self.config.active_host_id.as_deref() == Some(id));
         let live = matches!(slot.state, State::Live(_));
+        if let State::Live(live) = &slot.state {
+            let owns_visit = self.connected_host_id.as_deref() == Some(id) && self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls()));
+            slot.carried_account = if owns_visit { self.screens_pane.carried_account(id).unwrap_or_else(|| live.screens.carried_account()) } else { live.screens.carried_account() };
+        }
         slot.stop(cx);
         if !live && slot.sign_in.needs_person() {
             slot.state = State::Failed(why.clone());
@@ -1067,9 +1364,11 @@ impl ArmadaApp {
             self.people.gone();
             self.people_changed();
             self.typing_through_conn();
+            self.screens_host_disconnected(cx);
         }
         self.quick_visit();
         self.actions_out = 0;
+        self.board_pane.fleet.new_connection();
         self.waiting_said = false;
         self.connecting = self.connected_host_id.is_some() && tries < 4;
         self.reconnect_try = tries;
@@ -1181,5 +1480,366 @@ impl ArmadaApp {
             }
             self.pump(cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::heard_while_listed::{host, inventory_host, local, window_of};
+    use crate::projects::test_host::{WAIT, ask};
+    use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState, RemoteScreenInfo, ScreenInventory};
+    use olo_rex_link::screen_wire::{FollowEvent, HostScreen};
+
+    #[test]
+    fn issue209_parked_redial_preserves_verified_replacement() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("parked-redial");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let run = RemoteScreenInfo { screen_id: "web@r6".into(), name: "web".into(), running: true, runtime: Some("/fixture/run".into()), tree_id: Some("t".into()), ..Default::default() };
+        let (fixture, _a) = inventory_host(&a, ScreenInventory { screens: vec![run.clone()], complete: true, account_complete: true, ..Default::default() });
+        let _b = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+        let window = window_of(vec![local("box", &a), local("spare", &b)]);
+        let wait_for = |id| {
+            let deadline = Instant::now() + WAIT;
+            while !ask(&window, move |app, _| app.connected_host_id.as_deref() == Some(id) && app.conn.is_some()) {
+                assert!(Instant::now() < deadline, "host {id} did not connect");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for("box");
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        wait_for("spare");
+        fixture.set_inventory(ScreenInventory { screens: vec![run], account_unknown: Some(true), ..Default::default() });
+        let generation = ask(&window, |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.lost("box", generation, "a test lost its connection", cx);
+            generation
+        });
+        let deadline = Instant::now() + WAIT;
+        while !ask(&window, move |app, _| app.connections.generation("box").is_some_and(|newer| newer > generation) && matches!(app.connections.states().get("box"), Some(HostState::Connected))) {
+            assert!(Instant::now() < deadline, "the parked host did not redial");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        ask(&window, |app, cx| {
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            let screen: HostScreen = serde_json::from_value(serde_json::json!({"name":"web", "state":"stopped", "width":1280, "height":800, "scale":1.0})).unwrap();
+            live.screens.heard(FollowEvent::Screen { screen: Box::new(screen) }, false, cx);
+            app.message(Msg::SelectHost(0), cx);
+        });
+        wait_for("box");
+        assert_eq!(ask(&window, |app, _| app.screens_pane.stopped_total), 0, "the parked redial forgot the previously verified replacement");
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["web@r6"]);
+        let generation = ask(&window, |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.disconnect_host("box", cx);
+            app.connect_host("spare", cx);
+            app.retry_for_visit("box", cx);
+            generation
+        });
+        wait_for("spare");
+        let deadline = Instant::now() + WAIT;
+        while !ask(&window, move |app, _| app.connections.generation("box").is_some_and(|newer| newer > generation) && matches!(app.connections.states().get("box"), Some(HostState::Connected))) {
+            assert!(Instant::now() < deadline, "the explicitly disconnected host did not redial");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        ask(&window, |app, cx| {
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            let screen: HostScreen = serde_json::from_value(serde_json::json!({"name":"web", "state":"stopped", "width":1280, "height":800, "scale":1.0})).unwrap();
+            live.screens.heard(FollowEvent::Screen { screen: Box::new(screen) }, false, cx);
+            app.message(Msg::SelectHost(0), cx);
+        });
+        wait_for("box");
+        assert_eq!(ask(&window, |app, _| app.screens_pane.stopped_total), 1, "an explicit disconnect retained the replacement evidence");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_dial_stamp_is_newer_than_carried_helper_evidence() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("dial-revision");
+        let sock = dir.join("a.sock");
+        let _host = host(&sock, true, Vec::new(), Vec::new(), Vec::new());
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, "none\n".into()));
+        let entry = local("box", &sock);
+        let window = window_of(vec![entry.clone()]);
+        let carried = ask(&window, |_, cx| {
+            let mut feed = screens_tab::Feed::default();
+            feed.heard(FollowEvent::Gone { name: "web".into() }, false, cx);
+            feed.account_revision()
+        });
+        let sign_in = transport::SignIn::default().next(&entry);
+        let user = LocalUserConfig { handle: "dana".into(), ..Default::default() };
+        let payload = dial(entry, user, &sign_in, None, None, false).unwrap();
+        assert!(payload.snapshot.screens_inventory_revision.is_some_and(|stamp| stamp > carried), "the new dial baseline predates carried helper rows");
+        assert!(!payload.snapshot.screen_completeness.account_complete);
+        assert!(payload.snapshot.screens_helper_revision.is_none(), "an incomplete dial claimed fresh account evidence");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_parked_partial_inventory_keeps_its_helper_watermark() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("parked-inventory");
+        let a = dir.join("a.sock");
+        let b = dir.join("b.sock");
+        let _a = host(&a, true, Vec::new(), Vec::new(), Vec::new());
+        let _b = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+        for sock in [&a, &b] {
+            crate::transport::test_roads::shell_answers(sock, |_| (true, "none\n".into()));
+        }
+        let window = window_of(vec![local("box", &a), local("spare", &b)]);
+        let wait_for = |host| {
+            let deadline = std::time::Instant::now() + WAIT;
+            while !ask(&window, move |app, _| app.connected_host_id.as_deref() == Some(host)) {
+                assert!(std::time::Instant::now() < deadline, "host {host} did not connect");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        wait_for("box");
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        wait_for("spare");
+        ask(&window, |app, cx| {
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            live.background(
+                ServerPush::HostPiecesUpdated(HostPiecesStatus {
+                    can_update_running_screens: true,
+                    daemon_release: Some("v2026.12.10".into()),
+                    screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                    ..Default::default()
+                }),
+                cx,
+            );
+            let stopped = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() };
+            live.background(ServerPush::ScreenInventoryUpdated(ScreenInventory { screens: vec![stopped.clone()], complete: true, account_complete: true, ..Default::default() }), cx);
+            let stamp = live.payload.snapshot.screens_helper_revision;
+            let screen: HostScreen = serde_json::from_value(serde_json::json!({"name":"web", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+            live.screens.heard(FollowEvent::Screen { screen: Box::new(screen) }, false, cx);
+            live.background(
+                ServerPush::ScreenInventoryUpdated(ScreenInventory { screens: vec![stopped], complete: false, account_complete: false, account_unknown: Some(false), ..Default::default() }),
+                cx,
+            );
+            assert_eq!(live.payload.snapshot.screens_helper_revision, stamp);
+            app.message(Msg::SelectHost(0), cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["web"], "the parked partial inventory overwrote the newer helper start");
+            let running = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![running.clone()]))), cx);
+            app.message(Msg::SelectHost(1), cx);
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            let stamp = live.payload.snapshot.screens_helper_revision;
+            live.screens.heard(FollowEvent::Gone { name: "web".into() }, false, cx);
+            let review =
+                RemoteScreenInfo { screen_id: "review@r1".into(), name: "review".into(), running: true, runtime: Some("/fixture/run".into()), tree_id: Some("other".into()), ..Default::default() };
+            live.background(
+                ServerPush::ScreenInventoryUpdated(ScreenInventory { screens: vec![running, review], complete: false, account_complete: false, account_unknown: Some(false), ..Default::default() }),
+                cx,
+            );
+            assert_eq!(live.payload.snapshot.screens_helper_revision, stamp);
+            app.message(Msg::SelectHost(0), cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["review@r1"], "the parked partial inventory revived web");
+            use olo_armada_proto::{HostScreensUpdate, HostScreensUpdatePhase};
+            let mut terminal = app.status.as_ref().unwrap().host_pieces.clone().unwrap();
+            let previous_id = olo_armada_proto::new_id();
+            terminal.screens_update = Some(HostScreensUpdate { id: olo_armada_proto::new_id(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Finished { reloaded: 1 } });
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(terminal.clone()))), cx);
+            assert!(app.toast.is_some());
+            app.message(Msg::SelectHost(1), cx);
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            let mut previous = terminal.clone();
+            previous.screens_update.as_mut().unwrap().id = previous_id;
+            previous.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Failed { reason: "earlier failure".into() };
+            live.background(ServerPush::HostPiecesUpdated(previous), cx);
+            assert_eq!(live.payload.status.host_pieces.as_ref(), Some(&terminal), "a parked earlier update ID replaced the current receipt");
+            let mut progress = terminal.clone();
+            progress.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Updating { step: None, permille: None };
+            live.background(ServerPush::HostPiecesUpdated(progress), cx);
+            assert_eq!(live.payload.status.host_pieces.as_ref(), Some(&terminal), "parked progress regressed the terminal receipt accepted in the foreground");
+            app.message(Msg::SelectHost(0), cx);
+            assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&terminal));
+            app.toast = None;
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(terminal))), cx);
+            assert!(app.toast.is_none(), "the matching terminal push repeated the notice after foregrounding");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_parked_inventory_reconciles_only_proven_account_evidence() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("parked-inventory-support");
+        let a = dir.join("a.sock");
+        let b = dir.join("b.sock");
+        let _a = host(&a, true, Vec::new(), Vec::new(), Vec::new());
+        let _b = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+        for sock in [&a, &b] {
+            crate::transport::test_roads::shell_answers(sock, |_| (true, "none\n".into()));
+        }
+        let window = window_of(vec![local("box", &a), local("spare", &b)]);
+        let wait_for = |host| {
+            let deadline = std::time::Instant::now() + WAIT;
+            while !ask(&window, move |app, _| app.connected_host_id.as_deref() == Some(host)) {
+                assert!(std::time::Instant::now() < deadline, "host {host} did not connect");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        wait_for("box");
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        wait_for("spare");
+        ask(&window, |app, cx| {
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            live.background(ServerPush::HostPiecesUpdated(HostPiecesStatus { can_update_running_screens: true, ..Default::default() }), cx);
+            let web: HostScreen = serde_json::from_value(serde_json::json!({"name":"web", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+            live.screens.heard(FollowEvent::Screen { screen: Box::new(web.clone()) }, false, cx);
+            let before = live.payload.snapshot.screens_helper_revision;
+            live.background(ServerPush::ScreensUpdated(Vec::new()), cx);
+            let unchanged = live.payload.snapshot.screens_helper_revision == before;
+            app.message(Msg::SelectHost(0), cx);
+            let unproven_kept = app.running_screen_names_for_hold() == ["web"];
+            app.message(Msg::SelectHost(1), cx);
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            live.background(ServerPush::HostPiecesUpdated(HostPiecesStatus::default()), cx);
+            live.screens.heard(FollowEvent::Screen { screen: Box::new(web) }, false, cx);
+            live.background(ServerPush::ScreenInventoryUpdated(ScreenInventory { complete: true, account_complete: true, ..Default::default() }), cx);
+            app.message(Msg::SelectHost(0), cx);
+            let proven_reconciled = app.running_screen_names_for_hold().is_empty() && app.screen_completeness.inventory_supported;
+            app.message(Msg::SelectHost(1), cx);
+            assert!(!app.screen_completeness.inventory_supported, "host B inherited host A's inventory support");
+            let State::Live(live) = &mut app.connections.hosts.get_mut("box").unwrap().state else { panic!("host A is not parked") };
+            let web: HostScreen = serde_json::from_value(serde_json::json!({"name":"web", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+            live.screens.heard(FollowEvent::Screen { screen: Box::new(web) }, false, cx);
+            live.background(ServerPush::ScreensUpdated(Vec::new()), cx);
+            app.message(Msg::SelectHost(0), cx);
+            assert!(app.screen_completeness.inventory_supported && app.running_screen_names_for_hold().is_empty(), "a complete push lost proven account inventory support after parking");
+            assert!(unchanged && unproven_kept && proven_reconciled, "parked unproven stamp unchanged={unchanged}, helper kept={unproven_kept}, modern account reconciled={proven_reconciled}");
+        });
+        window.close();
+    }
+}
+
+#[cfg(test)]
+impl Connections {
+    pub(super) fn set_test_book(&mut self, host_id: &str, live: bool, projects: Vec<Arc<olo_armada_proto::helm::Project>>) {
+        let slot = self.hosts.get_mut(host_id).unwrap();
+        slot.book.live = live;
+        slot.book.projects = projects;
+    }
+}
+
+#[cfg(test)]
+mod fix2_tests {
+    use super::*;
+
+    #[test]
+    fn dial_lands_post_subscribe_daemon_status_after_hello() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = crate::test_dir::TestDir::new("dial-post-sub-status");
+        let sock = dir.join("host.sock");
+        let status_calls = Arc::new(AtomicUsize::new(0));
+        let sc = status_calls.clone();
+        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+            let mut st_hello = crate::projects::test_host::status(true);
+            st_hello.system_elevation = true;
+            let mut st_after = crate::projects::test_host::status(true);
+            st_after.system_elevation = false;
+            let trees = vec![crate::projects::test_host::project("site", "Site", 0)];
+            Ok(match req {
+                Request::Hello { .. } => ResponseData::Hello { status: st_hello, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: Vec::new() },
+                Request::DaemonStatus => {
+                    sc.fetch_add(1, Ordering::SeqCst);
+                    ResponseData::DaemonStatus(st_after)
+                }
+                Request::TreeList => ResponseData::Trees(trees),
+                Request::AgentList { .. } => ResponseData::Agents(Vec::new()),
+                Request::BoardGet { .. } => ResponseData::Board(Vec::new()),
+                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                Request::SlotList => ResponseData::Slots(Vec::new()),
+                Request::LockList => ResponseData::Locks(Vec::new()),
+                Request::VaultList { .. } => ResponseData::VaultSnapshot(VaultSnapshot { tree_id: "site".into(), ..Default::default() }),
+                Request::PinList { .. } => ResponseData::Pins(Vec::new()),
+                Request::PoolStatus => ResponseData::PoolStatus(Default::default()),
+                Request::ProviderList => ResponseData::Providers(Vec::new()),
+                Request::AgyAuthStatus => ResponseData::AgyAuthStatus(Default::default()),
+                Request::ScreenList => ResponseData::Screens(Vec::new()),
+                Request::PresenceList => ResponseData::Presence(Vec::new()),
+                _ => ResponseData::Ok,
+            })
+        });
+        let entry: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
+        let user = LocalUserConfig { handle: "dana".into(), ..Default::default() };
+        let sign_in = transport::SignIn::default();
+        let payload = dial(entry, user, &sign_in, Some("site".into()), None, false).expect("dial succeeds");
+        assert!(status_calls.load(Ordering::SeqCst) >= 1, "dial must read post-subscribe DaemonStatus");
+        assert!(!payload.status.system_elevation, "dial must use authoritative post-subscribe DaemonStatus");
+    }
+
+    #[test]
+    fn hidden_window_keeps_foreground_preview_hidden_across_trees_and_present() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("hidden-preview-shown");
+        let sock = dir.join("host.sock");
+        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+            let mut st = crate::projects::test_host::status(true);
+            st.helm_preview = olo_armada_proto::helm_preview::VERSION;
+            let trees = vec![crate::projects::test_host::project("site", "Site", 1)];
+            let ag: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-a", "handle": "lead", "tree_id": "site", "cli": CliKind::Claude,
+                "cwd": "/tmp/site", "state": AgentState::Working, "has_pty": true, "pty_id": "p1", "updated_at": 100
+            })).unwrap();
+            Ok(match req {
+                Request::Hello { .. } => ResponseData::Hello { status: st, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: Vec::new() },
+                Request::DaemonStatus => ResponseData::DaemonStatus(st),
+                Request::TreeList => ResponseData::Trees(trees),
+                Request::AgentList { .. } => ResponseData::Agents(vec![ag]),
+                Request::BoardGet { .. } => ResponseData::Board(Vec::new()),
+                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                Request::SlotList => ResponseData::Slots(Vec::new()),
+                Request::LockList => ResponseData::Locks(Vec::new()),
+                Request::VaultList { .. } => ResponseData::VaultSnapshot(VaultSnapshot { tree_id: "site".into(), ..Default::default() }),
+                Request::PinList { .. } => ResponseData::Pins(Vec::new()),
+                Request::PoolStatus => ResponseData::PoolStatus(Default::default()),
+                Request::ProviderList => ResponseData::Providers(Vec::new()),
+                Request::AgyAuthStatus => ResponseData::AgyAuthStatus(Default::default()),
+                Request::ScreenList => ResponseData::Screens(Vec::new()),
+                Request::PresenceList => ResponseData::Presence(Vec::new()),
+                _ => ResponseData::Ok,
+            })
+        });
+        let entry: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
+        let config = ClientConfig { active_host_id: Some("A".into()), hosts: vec![entry], user: LocalUserConfig { handle: "dana".into(), ..Default::default() }, ..Default::default() };
+        let window = open_window(WindowOptions::new("Hidden Preview", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        // Wait until host A is connected and live with `lead`.
+        let deadline = Instant::now() + crate::projects::test_host::WAIT;
+        loop {
+            let ready = crate::projects::test_host::ask(&window, |app, _| {
+                app.connected_host_id.as_deref() == Some("A") && app.agents.iter().any(|a| a.handle == "lead")
+            });
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < deadline, "host A did not connect");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (shown_hidden, shown_visible) = crate::projects::test_host::ask(&window, |app, cx| {
+            app.connections.set_test_book("A", true, Vec::new());
+            app.selected_agent = Some("lead".into());
+            app.tab = MainTab::Agent;
+            app.sync_previews("A", cx);
+            app.window_shown(false, cx);
+            // Simulate TreesUpdated / Present triggering sync_previews while window is hidden.
+            app.sync_previews("A", cx);
+            let while_hidden = app.connections.hosts.get("A").and_then(|h| match &h.state {
+                State::Live(live) => live.pictures.as_ref().and_then(|p| p.shown()),
+                _ => None,
+            });
+            app.window_shown(true, cx);
+            let after_shown = app.connections.hosts.get("A").and_then(|h| match &h.state {
+                State::Live(live) => live.pictures.as_ref().and_then(|p| p.shown()),
+                _ => None,
+            });
+            (while_hidden, after_shown)
+        });
+        window.close();
+        assert!(shown_hidden.is_none(), "sync_previews must keep shown=None while window is hidden");
+        assert!(shown_visible.is_some(), "window_shown(true) must restore shown preview");
     }
 }

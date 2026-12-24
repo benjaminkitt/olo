@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 const HELPER: &str = env!("CARGO_BIN_EXE_olo-rex-link");
 const OLO: &str = include_str!("../../../apps/rex/src/bridge_olo.sh");
 
@@ -1017,6 +1020,195 @@ mod live_and_follow {
     };
 
     const HELPER: &str = env!("CARGO_BIN_EXE_olo-rex-link");
+
+    struct OwnerCompletion {
+        host: super::Host,
+        session: super::Session,
+        state: PathBuf,
+        runtime_owner: PathBuf,
+    }
+
+    impl OwnerCompletion {
+        fn new() -> Self {
+            let host = super::Host::new("owner-completion");
+            host.with_olo("[]");
+            let session = host.screen(&host.screens(), "qa");
+            let state = host.dir.join("home/.local/state/olo/screens/qa");
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("screen.json"), b"{}").unwrap();
+            let runtime_owner = host.screens().join("qa.owner.json");
+            let fixture = Self { host, session, state, runtime_owner };
+            fixture.publish_owner(&Self::owner("previous", fixture.session.0.id()));
+            fixture
+        }
+
+        fn owner(block: &str, pid: u32) -> ScreenOwner {
+            ScreenOwner { session_id: "session".into(), block_id: block.into(), screen_pid: Some(pid as i32), screen_started: Some(1), at: 1, ..Default::default() }
+        }
+
+        fn publish_owner(&self, owner: &ScreenOwner) {
+            let bytes = serde_json::to_vec(owner).unwrap();
+            std::fs::write(&self.runtime_owner, &bytes).unwrap();
+            std::fs::write(self.state.join("owner.json"), bytes).unwrap();
+        }
+
+        fn assert_owner(&self, expected: &ScreenOwner) {
+            for path in [&self.runtime_owner, &self.state.join("owner.json")] {
+                let actual: ScreenOwner = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                assert_eq!(&actual, expected, "{}", path.display());
+            }
+        }
+
+        /// Pause a stand-in for the installed CLI after it has changed the owner
+        /// and prepared its answer, but before the wrapper sees its exit status.
+        fn run(&self, args: &[&str], block: Option<&str>, after_completion: impl FnOnce()) {
+            let answer = serde_json::json!({ "name": "qa", "pid": self.session.0.id(), "started": 1 });
+            let ready = self.host.dir.join("completed");
+            let reply = self.host.dir.join("reply");
+            let owner = self.host.dir.join("completed-owner");
+            std::fs::write(&reply, format!("{answer}\n")).unwrap();
+            std::fs::write(&owner, serde_json::to_vec(&Self::owner(block.unwrap_or_default(), self.session.0.id())).unwrap()).unwrap();
+            std::fs::write(
+                self.host.prefix().join("bin/olo-screen"),
+                r#"#!/bin/sh
+set -eu
+rt="$XDG_RUNTIME_DIR/olo-screens"
+state="$XDG_STATE_HOME/olo/screens/qa"
+case "$1" in
+    start|click)
+        if [ "$1" = start ]; then [ "$#" = 2 ] && [ "$2" = qa ] || exit 2; fi
+        if [ -n "${REX_BLOCK:-}" ]; then
+            cp "$OWNER_COMPLETED" "$rt/qa.owner.json"
+            cp "$OWNER_COMPLETED" "$state/owner.json"
+        else
+            rm -f "$rt/qa.owner.json" "$state/owner.json"
+        fi
+        if [ "$1" = start ]; then cat "$OWNER_REPLY"; fi
+        ;;
+    stop|delete)
+        rm -f "$rt/qa.json" "$rt/qa.owner.json"
+        if [ "$1" = delete ]; then mv "$state" "$state.deleted"; fi
+        ;;
+    *) exit 2 ;;
+esac
+: > "$OWNER_READY"
+read -r resume
+"#,
+            )
+            .unwrap();
+            let mut command = Command::new(HELPER);
+            command
+                .args(["screen"])
+                .args(args)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", self.host.dir.join("home"))
+                .env("XDG_RUNTIME_DIR", &self.host.dir)
+                .env("XDG_STATE_HOME", self.host.dir.join("home/.local/state"))
+                .env("OLO_HOST_DESKTOP", self.host.prefix())
+                .env("OWNER_COMPLETED", owner)
+                .env("OWNER_REPLY", reply)
+                .env("OWNER_READY", &ready)
+                .env("REX_SESSION", "session")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
+            if let Some(block) = block {
+                command.env("REX_BLOCK", block);
+            }
+            let mut child = super::Session(command.spawn().unwrap());
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !ready.exists() {
+                assert!(child.0.try_wait().unwrap().is_none(), "command exited before completing");
+                assert!(Instant::now() < deadline, "command never completed");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            after_completion();
+            writeln!(child.0.stdin.take().unwrap(), "resume").unwrap();
+            assert!(wait_child_timeout(&mut child.0, Duration::from_secs(60)).success());
+            let mut stdout = String::new();
+            std::io::Read::read_to_string(&mut child.0.stdout.take().unwrap(), &mut stdout).unwrap();
+            assert_eq!(stdout, if args[0] == "start" { format!("{answer}\n") } else { String::new() });
+        }
+    }
+
+    #[test]
+    fn owner_completion_does_not_claim_replacement_after_action() {
+        let fixture = OwnerCompletion::new();
+        let replacement = super::Session::of("qa");
+        let newer = OwnerCompletion::owner("pane-b", replacement.0.id());
+        fixture.run(&["click", "qa", "10", "20"], Some("pane-a"), || {
+            fixture.assert_owner(&OwnerCompletion::owner("pane-a", fixture.session.0.id()));
+            replacement.record(&fixture.host.screens(), "qa");
+            fixture.publish_owner(&newer);
+        });
+        fixture.assert_owner(&newer);
+    }
+
+    #[test]
+    fn owner_completion_does_not_recreate_trashed_start_state() {
+        let fixture = OwnerCompletion::new();
+        fixture.run(&["start", "qa", "--keep"], Some("pane-a"), || {
+            fixture.assert_owner(&OwnerCompletion::owner("pane-a", fixture.session.0.id()));
+            std::fs::remove_file(fixture.host.screens().join("qa.json")).unwrap();
+            std::fs::remove_file(&fixture.runtime_owner).unwrap();
+            std::fs::rename(&fixture.state, fixture.state.with_file_name("qa.deleted")).unwrap();
+        });
+        assert!(!fixture.state.exists(), "Start recreated the trashed state folder");
+        assert!(!fixture.runtime_owner.exists(), "Start recreated the runtime owner");
+        assert!(fixture.state.with_file_name("qa.deleted").join("owner.json").exists());
+    }
+
+    #[test]
+    fn owner_completion_standalone_start_preserves_new_claim() {
+        let fixture = OwnerCompletion::new();
+        let newer = OwnerCompletion::owner("pane-b", fixture.session.0.id());
+        fixture.run(&["start", "qa", "--keep"], None, || {
+            assert!(!fixture.runtime_owner.exists());
+            assert!(!fixture.state.join("owner.json").exists());
+            fixture.publish_owner(&newer);
+        });
+        fixture.assert_owner(&newer);
+    }
+
+    fn stopped_replacement_after_command(command: &str) {
+        let fixture = OwnerCompletion::new();
+        let replacement = super::Session::of("qa");
+        let newer = OwnerCompletion::owner("pane-b", replacement.0.id());
+        fixture.run(&[command, "qa"], Some("pane-a"), || {
+            assert!(!fixture.runtime_owner.exists());
+            assert!(!fixture.host.screens().join("qa.json").exists());
+            std::fs::create_dir_all(&fixture.state).unwrap();
+            fixture.publish_owner(&newer);
+            // The replacement exited and listing has already removed its descriptor.
+            drop(replacement);
+        });
+        fixture.assert_owner(&newer);
+    }
+
+    #[test]
+    fn owner_completion_forwarded_stop_preserves_stopped_replacement() {
+        stopped_replacement_after_command("stop");
+    }
+
+    #[test]
+    fn owner_completion_forwarded_delete_preserves_stopped_replacement() {
+        stopped_replacement_after_command("delete");
+    }
+
+    // These older forwarding fixtures use a fixed descriptor (pid 1,
+    // started 1). Model the installed CLI writing both owner copies, without
+    // rewriting a copy that already contains the same record.
+    const DIRECT_OWNER_STUB: &str = r#"#!/bin/sh
+set -e
+write_fixture_owner() {
+    name="$1"
+    starter="$2"
+    value=$(printf '{"session_id":"%s","block_id":"%s","started_by":{"session_id":"%s","block_id":"%s"},"screen_pid":1,"screen_started":1,"at":1}' "$REX_SESSION" "$REX_BLOCK" "$REX_SESSION" "$starter")
+    for path in "$XDG_RUNTIME_DIR/olo-screens/$name.owner.json" "$XDG_STATE_HOME/olo/screens/$name/owner.json"; do
+        if [ "$(cat "$path" 2>/dev/null)" != "$value" ]; then printf '%s\n' "$value" > "$path"; fi
+    done
+}
+"#;
 
     fn scratch_dir(tag: &str) -> PathBuf {
         let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-screens-test-{tag}-{}", std::process::id()));
@@ -2032,7 +2224,8 @@ mod live_and_follow {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn owner_file_written_on_start_and_not_rewritten_for_same_pane() {
-        let dir = scratch_dir("owner");
+        let scratch = super::test_dir::new("owner-");
+        let dir = scratch.path();
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -2041,17 +2234,19 @@ mod live_and_follow {
         std::fs::create_dir_all(desktop.join("share/olo")).unwrap();
         std::fs::write(desktop.join("share/olo/version"), "9-test\n").unwrap();
 
-        // Stand-in `olo-screen`: creates NAME.json and state/NAME/screen.json on `start`.
+        // Stand-in `olo-screen`: creates the screen and writes the owner itself.
         let tool = desktop.join("bin/olo-screen");
         let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = start ]; then\n\
-             mkdir -p '{rt}/olo-screens' '{state}/olo/screens/'\"$2\"\n\
-             printf '{{\"name\":\"%s\",\"wayland_display\":\"w\",\"olo_socket\":\"/tmp/x\",\"pid\":1,\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false,\"started\":1}}\\n' \"$2\" > '{rt}/olo-screens/'\"$2\".json\n\
-             printf '{{\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false}}\\n' > '{state}/olo/screens/'\"$2\"/screen.json\n\
+            "{DIRECT_OWNER_STUB}if [ \"$1\" = start ]; then\n\
+             [ \"$#\" = 2 ] && [ \"$2\" = qa ] || exit 2\n\
+             mkdir -p \"$XDG_RUNTIME_DIR/olo-screens\" \"$XDG_STATE_HOME/olo/screens/$2\"\n\
+             printf '{{\"name\":\"%s\",\"wayland_display\":\"w\",\"olo_socket\":\"/tmp/x\",\"pid\":1,\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false,\"started\":1}}\\n' \"$2\" > \"$XDG_RUNTIME_DIR/olo-screens/$2.json\"\n\
+             printf '{{\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false}}\\n' > \"$XDG_STATE_HOME/olo/screens/$2/screen.json\"\n\
+             write_fixture_owner \"$2\" \"$REX_BLOCK\"\n\
              printf '{{\"name\":\"%s\",\"pid\":1}}\\n' \"$2\"\n\
+             elif [ \"$1\" = click ]; then\n\
+             write_fixture_owner \"$2\" block-A\n\
              fi\n",
-            rt = rt.display(),
-            state = state.display(),
         );
         std::fs::write(&tool, script).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2060,6 +2255,8 @@ mod live_and_follow {
             let out = Command::new(HELPER)
                 .arg("screen")
                 .args(args)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &home)
                 .env("XDG_RUNTIME_DIR", &rt)
                 .env("XDG_STATE_HOME", &state)
@@ -2109,8 +2306,6 @@ mod live_and_follow {
         let st_other: ScreenOwner = serde_json::from_slice(&std::fs::read(&st_owner).unwrap()).unwrap();
         assert_eq!(st_other.block_id, "block-B");
         assert_eq!(st_other.started_by.as_ref().map(|p| p.block_id.as_str()), Some("block-A"));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn history_msg_channel(mut stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<Option<HistoryMsg>> {
@@ -2831,7 +3026,8 @@ mod live_and_follow {
     #[ignore = "live: rex-link, a real server and screens"]
     #[test]
     fn review_27_rejected_action_does_not_overwrite_owner_take_new_and_repairs_divergence() {
-        let dir = scratch_dir("rev27-owner");
+        let scratch = super::test_dir::new("owner-");
+        let dir = scratch.path();
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -2843,26 +3039,30 @@ mod live_and_follow {
 
         let tool = desktop.join("bin/olo-screen");
         let script = format!(
-            "#!/bin/sh\n\
+            "{DIRECT_OWNER_STUB}\n\
              case \"$1\" in\n\
              start)\n\
-               mkdir -p '{rt}/olo-screens' '{state}/olo/screens/'\"$2\"\n\
-               printf '{{\"name\":\"%s\",\"wayland_display\":\"w\",\"olo_socket\":\"/tmp/x\",\"pid\":1,\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false,\"started\":1}}\\n' \"$2\" > '{rt}/olo-screens/'\"$2\".json\n\
-               printf '{{\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false}}\\n' > '{state}/olo/screens/'\"$2\"/screen.json\n\
+               [ \"$#\" = 2 ] && [ \"$2\" = qa ] || exit 2\n\
+               mkdir -p \"$XDG_RUNTIME_DIR/olo-screens\" \"$XDG_STATE_HOME/olo/screens/$2\"\n\
+               printf '{{\"name\":\"%s\",\"wayland_display\":\"w\",\"olo_socket\":\"/tmp/x\",\"pid\":1,\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false,\"started\":1}}\\n' \"$2\" > \"$XDG_RUNTIME_DIR/olo-screens/$2.json\"\n\
+               printf '{{\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false}}\\n' > \"$XDG_STATE_HOME/olo/screens/$2/screen.json\"\n\
+               write_fixture_owner \"$2\" \"$REX_BLOCK\"\n\
                printf '{{\"name\":\"%s\",\"pid\":1}}\\n' \"$2\"\n\
                ;;\n\
              click)\n\
                if [ \"${{FAIL_CLICK:-0}}\" = 1 ]; then echo 'controlled by person' >&2; exit 1; fi\n\
+               write_fixture_owner \"$2\" block-A\n\
                ;;\n\
              take)\n\
-               mkdir -p '{rt}/olo-screens' '{state}/olo/screens/taken1'\n\
-               printf '{{\"name\":\"taken1\",\"wayland_display\":\"w\",\"olo_socket\":\"/tmp/x\",\"pid\":1,\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false,\"started\":1}}\\n' > '{rt}/olo-screens/taken1.json\n\
-               printf '{{\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false}}\\n' > '{state}/olo/screens/taken1/screen.json\n\
+               [ \"$#\" = 4 ] && [ \"$2\" = --new ] && [ \"$3\" = --window ] && [ \"$4\" = 42 ] || exit 2\n\
+               [ \"$REX_SESSION\" = s1 ] && [ \"$REX_BLOCK\" = block-B ] || exit 2\n\
+               mkdir -p \"$XDG_RUNTIME_DIR/olo-screens\" \"$XDG_STATE_HOME/olo/screens/taken1\"\n\
+               printf '{{\"name\":\"taken1\",\"wayland_display\":\"w\",\"olo_socket\":\"/tmp/x\",\"pid\":1,\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false,\"started\":1}}\\n' > \"$XDG_RUNTIME_DIR/olo-screens/taken1.json\"\n\
+               printf '{{\"width\":1440,\"height\":900,\"scale\":1.0,\"sound\":false}}\\n' > \"$XDG_STATE_HOME/olo/screens/taken1/screen.json\"\n\
+               write_fixture_owner taken1 \"$REX_BLOCK\"\n\
                printf '{{\"name\":\"taken1\",\"went\":[42],\"stayed\":[]}}\\n'\n\
                ;;\n\
              esac\n",
-            rt = rt.display(),
-            state = state.display(),
         );
         std::fs::write(&tool, script).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2871,6 +3071,8 @@ mod live_and_follow {
             Command::new(HELPER)
                 .arg("screen")
                 .args(args)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &home)
                 .env("XDG_RUNTIME_DIR", &rt)
                 .env("XDG_STATE_HOME", &state)
@@ -2895,6 +3097,7 @@ mod live_and_follow {
         // 2. `take --new --window 42` attributes to created screen `taken1`, NOT `42`.
         let took = run(&["take", "--new", "--window", "42"], "block-B", false);
         assert!(took.status.success());
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&took.stdout).unwrap()["name"], "taken1");
         assert!(!rt.join("olo-screens/42.owner.json").exists(), "window id 42 must not become owner file");
         let taken_owner: ScreenOwner = serde_json::from_slice(&std::fs::read(rt.join("olo-screens/taken1.owner.json")).unwrap()).unwrap();
         assert_eq!(taken_owner.block_id, "block-B");
@@ -2907,8 +3110,6 @@ mod live_and_follow {
         assert!(run(&["click", "qa", "3", "4"], "block-B", false).status.success());
         let repaired: ScreenOwner = serde_json::from_slice(&std::fs::read(&st_owner).unwrap()).unwrap();
         assert_eq!(repaired.block_id, "block-B", "diverged state owner copy must be repaired");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Findings 9, 23, 25, 26: FIFO descriptor never hangs `follow`, bare `sleep`
@@ -5070,7 +5271,7 @@ mod live_and_follow {
     /// Findings 3, 44, 54:
     /// (A) Host `olo-screen` supporting `--part` receives `--part 0,2-3` for
     ///     discontiguous exports AND `--protocol` advertises `"discontiguous_part"`;
-    /// (B) `record_owner` binds `(screen_pid, screen_started)` so `follow`
+    /// (B) the CLI binds the owner to `(screen_pid, screen_started)` so `follow`
     ///     discards stale owner records when a replacement session runs, and
     ///     `stop` unlinks `NAME.owner.json`;
     /// (C) `olo-rex-link screen stop NAME --expected-started N` refuses mismatched
@@ -5080,7 +5281,11 @@ mod live_and_follow {
     fn review2_w3_export_discontiguous_part_stop_generation_and_owner_binding() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let dir = scratch_dir("r2-w3-exp-own");
+        // The relay sends socket paths as UTF-8 lines. Leave room for the
+        // longest backend socket name, including PID and sequence digits.
+        let scratch = super::test_dir::with_limit("o-", 107 - "/run/.backend-4294967295-18446744073709551615.sock".len());
+        let scratch = if scratch.path().to_str().is_some_and(|s| !s.contains(['\n', '\r', '\t'])) { scratch } else { super::test_dir::create(Path::new("/var/tmp"), "o-", 6) };
+        let dir = scratch.path().to_path_buf();
         let home = dir.join("home");
         let rt = dir.join("run");
         let state = dir.join("state");
@@ -5092,33 +5297,35 @@ mod live_and_follow {
         std::fs::create_dir_all(desktop.join("bin")).unwrap();
         std::fs::create_dir_all(&export_disk).unwrap();
 
-        // (A) Finding 44: fake host `olo-screen` that understands `--part`!
+        // (A) A host `olo-screen` that understands `--part` and records ownership on click.
         let part_log = dir.join("part-args.txt");
         let stop_log = dir.join("stop-args.txt");
+        let click_owner = dir.join("click-owner.json");
         let tool = desktop.join("bin/olo-screen");
-        let script = format!(
-            "#!/bin/sh\n\
-             OLO_TEST_SCREEN_CAPS=control-lock,lifecycle-lock,discontiguous_part\n\
-             if [ \"$1\" = 'history' ]; then\n\
-               printf '%s\\n' \"$*\" > '{part_log}'\n\
-               out=''\n\
-               while [ $# -gt 0 ]; do\n\
-                 if [ \"$1\" = '--export' ]; then out=\"$2\"; shift 2; continue; fi\n\
-                 if [ \"$1\" = '--part' ]; then shift 2; continue; fi\n\
-                 shift\n\
-               done\n\
-               printf 'mp4bytes' > \"$out\"\n\
-               echo '{{\"frames\":4,\"pictures_encoded\":2,\"encoder\":\"cpu\",\"size\":[64,64]}}'\n\
-               exit 0\n\
-             fi\n\
-             if [ \"$1\" = 'stop' ]; then\n\
-               printf '%s\\n' \"$*\" > '{stop_log}'\n\
-               exit 0\n\
-             fi\n\
-             exit 0\n",
-            part_log = part_log.display(),
-            stop_log = stop_log.display(),
-        );
+        let script = r#"#!/bin/sh
+set -e
+OLO_TEST_SCREEN_CAPS=control-lock,lifecycle-lock,discontiguous_part
+if [ "$1" = 'history' ]; then
+    printf '%s\n' "$*" > "$XDG_RUNTIME_DIR/../part-args.txt"
+    out=''
+    while [ $# -gt 0 ]; do
+        if [ "$1" = '--export' ]; then out="$2"; shift 2; continue; fi
+        if [ "$1" = '--part' ]; then shift 2; continue; fi
+        shift
+    done
+    printf 'mp4bytes' > "$out"
+    echo '{"frames":4,"pictures_encoded":2,"encoder":"cpu","size":[64,64]}'
+    exit 0
+fi
+if [ "$1" = 'stop' ]; then
+    printf '%s\n' "$*" > "$XDG_RUNTIME_DIR/../stop-args.txt"
+    exit 0
+fi
+if [ "$1" = 'click' ]; then
+    cp "$CLICK_OWNER" "$XDG_RUNTIME_DIR/olo-screens/gen.owner.json"
+fi
+exit 0
+"#;
         std::fs::write(&tool, script).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -5183,7 +5390,9 @@ mod live_and_follow {
         )
         .unwrap();
 
-        // Trigger owner recording via an OWNER_ACTION (`click`) from REX_BLOCK=blk-old!
+        // The installed CLI records the controlling pane with the launch identity.
+        let claimed = ScreenOwner { session_id: "ses-1".into(), block_id: "blk-old".into(), screen_pid: Some(stub.pid()), screen_started: Some(2000), ..Default::default() };
+        std::fs::write(&click_owner, serde_json::to_vec(&claimed).unwrap()).unwrap();
         let st_click = Command::new(HELPER)
             .args(["screen", "click", "gen", "10", "10"])
             .env("HOME", &home)
@@ -5192,6 +5401,7 @@ mod live_and_follow {
             .env("OLO_HOST_DESKTOP", &desktop)
             .env("REX_SESSION", "ses-1")
             .env("REX_BLOCK", "blk-old")
+            .env("CLICK_OWNER", &click_owner)
             .status()
             .unwrap();
         assert!(st_click.success());

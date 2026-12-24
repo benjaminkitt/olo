@@ -60,6 +60,7 @@ pub mod priority;
 pub mod procs;
 pub mod realtime;
 pub mod recording;
+pub mod remote_desktop;
 pub mod rfkill;
 pub mod sata_power;
 pub mod scheduler;

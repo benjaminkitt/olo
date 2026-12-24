@@ -229,6 +229,17 @@ impl Worker {
     }
 }
 
+/// What a start was checked against ([`Reservation::recheck`]): the pool's ownership record,
+/// and how many mode changes Armada had saved.
+#[derive(PartialEq)]
+pub(in crate::engine) struct Record(Option<(u64, u64, i64, i64)>, u64);
+
+impl Record {
+    fn now(engine: &ArmadaEngine) -> Record {
+        Record(engine.ownership_record(), engine.ownership.mode_saves.load(SeqCst))
+    }
+}
+
 pub(in crate::engine) struct Reservation {
     worker: Arc<Worker>,
     start: Start,
@@ -253,7 +264,9 @@ impl Reservation {
         self.worker.ask(|ack| Request::Writer(self.number(), session, ack))
     }
 
-    pub(in crate::engine) fn launch(mut self, engine: &ArmadaEngine, handle: &str, cfg: &PtySpawnConfig, events: Sender<PtyEvent>) -> Result<Arc<PtySession>> {
+    // The caller opened the folder before it took the account's lock, which
+    // it holds here.
+    pub(in crate::engine) fn launch(mut self, engine: &ArmadaEngine, handle: &str, cfg: &PtySpawnConfig, place: olo_armada_pty::session::Place, events: Sender<PtyEvent>) -> Result<Arc<PtySession>> {
         let start = &self.start;
         let Some(endpoint) = engine.endpoints.get(&start.tree, handle) else { return Err(closed()) };
         if endpoint.is_closed() || endpoint.agent_id != start.agent || endpoint.spawn != start.spawn {
@@ -261,7 +274,7 @@ impl Reservation {
         }
         let spawn = start.spawn;
         let tx = self.worker.tx.clone();
-        manager::launch(self.producer.take().unwrap(), &engine.ptys, handle, cfg, events, move |end| {
+        manager::launch(self.producer.take().unwrap(), &engine.ptys, handle, cfg, place, events, move |end| {
             if end == TerminalEnd::Exited {
                 // The manager installed this observer on the exact terminal.
                 let _ = tx.send(Request::End(Exit::Reader(spawn)));
@@ -875,16 +888,28 @@ impl ArmadaEngine {
 }
 
 impl Reservation {
-    pub(in crate::engine) fn recheck(&self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent) -> Result<Option<std::fs::File>> {
+    /// Asks the pool whether this start's account is still its own, which can wait. The answer
+    /// holds for as long as the record it gives is the pool's.
+    pub(in crate::engine) fn recheck(&self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent) -> Result<Record> {
         let cli = agent.manifest.cli;
-        let lock = engine.account_lock().map_err(|_| closed())?;
+        let _lock = engine.account_lock().map_err(|_| closed())?;
+        let record = Record::now(engine);
         engine.account_holds();
         if engine.changing_mode(cli) || self.start.tree != agent.manifest.tree_id || self.start.agent != agent.agent_id
             || self.worker.source != Source::read(engine, cli)? || !self.worker.gate.lock().unwrap().open
         {
             return Err(closed());
         }
-        Ok(lock)
+        Ok(record)
+    }
+
+    /// The account's lock to make the run under, asking no one: an error where it isn't free,
+    /// or something has changed since [`Self::recheck`], to be asked again.
+    pub(in crate::engine) fn admitted(&self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent, asked: &Record) -> std::io::Result<Option<std::fs::File>> {
+        let cli = agent.manifest.cli;
+        let lock = engine.account_lock_now()?;
+        let same = Record::now(engine) == *asked && engine.managed_launch(cli) && self.worker.gate.lock().unwrap().open;
+        if same { Ok(lock) } else { Err(std::io::ErrorKind::WouldBlock.into()) }
     }
 }
 
@@ -1288,6 +1313,7 @@ impl Reservation {
         }
         let mut env = m.env.clone();
         env.insert("HOME".into(), engine.home_dir.to_string_lossy().into_owned());
+        let env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         let cfg = PtySpawnConfig {
             argv: crate::harness::build_spawn_argv(m, None),
             cwd: m.cwd.clone().into(), cols: 120, rows: 40, env,

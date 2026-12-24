@@ -163,6 +163,9 @@ other: Ещё {n}
 1 screen
 1 экран
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+На этом хосте запущен 1 экран: {}. Он перезагрузится при обновлении Экранов агентов. Окна вернутся, но незавершённая работа может пропасть, а работа использующего экран агента прервётся.
+
 1 second
 1 секунда
 
@@ -450,6 +453,12 @@ A Vault is a project’s. Launch a lead agent to make this host’s first projec
 
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 Сейф принадлежит проекту: запустите ведущего агента, чтобы создать первый проект этого хоста.
+
+A Vault item can have up to 100 attachments.
+У элемента сейфа может быть не более 100 вложений.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+Вложения одного элемента сейфа могут занимать в сумме не более 64 МБ.
 
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 Файл WireGuard с сервера или из wg-quick сохраняется вместе с ключами. Пока соединение активно, запросы идут только на указанные в нём DNS-серверы.
@@ -1609,6 +1618,12 @@ An app
 An application is keeping the display awake.
 Приложение не даёт экрану погаснуть.
 
+An attachment can hold up to 8 MB.
+Вложение может занимать не более 8 МБ.
+
+An attachment needs a name of one line, up to 255 characters.
+Вложению нужно имя в одну строку, не длиннее 255 символов.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 Прежняя настройка дала olo-agent-armada здесь sudo без пароля, как говорит её запись на хосте: пока оно есть, любой агент на этом хосте может стать root, песочницы нет.
 
@@ -2319,6 +2334,12 @@ Attaching terminal stream…
 
 Attachments
 Вложения
+
+Attachments and sections
+Вложения и разделы
+
+Attachments and tags
+Вложения и метки
 
 Attach…
 Прикрепить…
@@ -3242,7 +3263,7 @@ Changed by {} {}
 Изменил(а) {} {}
 
 Changed elsewhere: Cancel to see it.
-Изменено в другом месте: нажмите «Отменить», чтобы увидеть.
+Изменено в другом месте: нажмите «Отмена», чтобы увидеть.
 
 Changed elsewhere: Revert to see it.
 Изменено в другом месте: нажмите «Восстановить», чтобы увидеть.
@@ -3498,6 +3519,9 @@ Choose how they look and sound in Notifications.
 
 Choose one item alone to preview it.
 Выберите один элемент для предпросмотра.
+
+Choose one item alone to see its fields.
+Выберите один элемент, чтобы увидеть его поля.
 
 Choose the accounts of this computer’s Token Manager to sync.
 Выберите учётные записи Token Manager этого компьютера для синхронизации.
@@ -4252,11 +4276,23 @@ Copied
 Copied a reference to {}.
 Ссылка на {} скопирована.
 
+Copied a reference to “{}” of “{}”.
+Скопирована ссылка на «{}» элемента «{}».
+
+Copied a reference to “{}”.
+Скопирована ссылка на «{}».
+
 Copied from {0}’s terminal: {1} characters
 one: Скопировано из терминала {0}: {1} символ
 few: Скопировано из терминала {0}: {1} символа
 many: Скопировано из терминала {0}: {1} символов
 other: Скопировано из терминала {0}, символов: {1}
+
+Copied references to {n} items.
+one: Скопирована ссылка на {n} элемент.
+few: Скопированы ссылки на {n} элемента.
+many: Скопированы ссылки на {n} элементов.
+other: Скопированы ссылки на {n} элемента.
 
 Copied the reference to “{}”’s {}.
 Ссылка на поле «{1}» записи «{0}» скопирована.
@@ -4266,6 +4302,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 Скопировано: {}. Буфер обмена очистится через {} с.
+
+Copied “{}”.
+Скопировано: «{}».
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+Скопировано: «{}». Через {} с значение будет удалено из буфера обмена.
 
 Copied!
 Скопировано!
@@ -4603,8 +4645,14 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 Не удалось прочитать ключ: {}
 
+Couldn’t read this item’s fields
+Не удалось прочитать поля этого элемента
+
 Couldn’t read your password store: {}
 Не удалось прочитать ваше хранилище паролей: {}
+
+Couldn’t read “{}”: {}.
+Не удалось прочитать «{}»: {}.
 
 Couldn’t remove
 Не удалось удалить
@@ -4632,6 +4680,12 @@ Couldn’t save the settings: {}
 
 Couldn’t save your passwords: {}
 Не удалось сохранить пароли: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+Не удалось сохранить {} из сейфа на {}: {}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+Не удалось сохранить {} из сейфа на этом компьютере: {}.
 
 Couldn’t save {}: {}.
 Не удалось сохранить {}: {}.
@@ -6712,6 +6766,9 @@ Fine-tuned on your newest commands a minute after you type them
 Finger
 Палец
 
+Fingerprint
+Отпечаток
+
 Fingerprint:
 Отпечаток:
 
@@ -7624,6 +7681,9 @@ Hide Chat List
 Hide Deskbar
 Скрыть Deskbar
 
+Hide Details
+Скрыть подробности
+
 Hide List
 Скрыть список
 
@@ -7810,6 +7870,12 @@ IMAP через TLS работает на порту 993.
 INI
 INI
 
+Imported From
+Источник импорта
+
+Imported “{}” into the Vault without its {}.
+«{}» импортирован в Сейф без следующего: {}.
+
 Its menu needs you: slow response
 Его меню ждёт вас: медленный ответ
 
@@ -7824,6 +7890,9 @@ one: Оставить {n} строку
 few: Оставить {n} строки
 many: Оставить {n} строк
 other: Оставить {n} строки
+
+Key Type
+Тип ключа
 
 Leftovers
 Остатки
@@ -7875,6 +7944,9 @@ If it does, confirm here, and on the phone too.
 
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Если панель не отмечает касаний, рукав до неё не достаёт. Нажмите пробел, чтобы пропустить.
+
+If you wait, Agent Screens updates by itself when the screens have stopped.
+Если подождать, Экраны агентов обновятся автоматически после остановки экранов.
 
 Ignore
 Игнорировать
@@ -8278,6 +8350,9 @@ Installed, but its service isn’t running.
 Installing
 Установка
 
+Installing Olo
+Установка Olo
+
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 После установки службы вентиляторы будут включаться раньше. По умолчанию в режиме «Адаптивная производительность» используется профиль «Прохладно», а в режиме «Малая задержка» используется «Прохладнее». В режиме «Экономия заряда» и при выборе «Авто» действуют настройки прошивки.
 
@@ -8632,6 +8707,18 @@ No app can use it
 No built-in camera
 Нет встроенной камеры
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+Не показывается. Агенты смогут входить с ним по SSH, когда к нему откроют доступ.
+
+Not shown. Agents sign in through SSH with it.
+Не показывается. С ним агенты входят по SSH.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+Не показывается. Не используется, пока для «Назначение ключа» выбрано «Отключён».
+
+Not shown. Only release signing uses it.
+Не показывается. Используется только для подписи выпусков.
+
 Olo Doctor sets up this key
 Olo Doctor настраивает эту клавишу
 
@@ -8680,6 +8767,15 @@ Open Videos Folder
 Photo
 Фото
 
+Private Key
+Закрытый ключ
+
+Public Key
+Открытый ключ
+
+Reading fields…
+Чтение полей…
+
 Recording {}
 Запись {}
 
@@ -8707,6 +8803,9 @@ Reply withheld
 Reply withheld by the provider
 Провайдер задержал ответ
 
+Reveal
+Показать
+
 Rotate automatically in tablet mode
 Автоматически поворачивать в режиме планшета
 
@@ -8727,6 +8826,9 @@ one: История прокрутки на {} теперь {n} строка.
 few: История прокрутки на {} теперь {n} строки.
 many: История прокрутки на {} теперь {n} строк.
 other: История прокрутки на {} теперь {n} строки.
+
+Select an item above to see its fields here.
+Выберите элемент выше, чтобы увидеть здесь его поля.
 
 Setting up the Vault service…
 Настройка службы сейфа…
@@ -8809,6 +8911,15 @@ Timer
 Timer:
 Таймер:
 
+Update Olo on this computer to see this item’s other fields here.
+Обновите Olo на этом компьютере, чтобы увидеть здесь остальные поля этого элемента.
+
+Update Olo on {} to see this item’s other fields here.
+Обновите Olo на {}, чтобы увидеть здесь остальные поля этого элемента.
+
+Vault Details
+Подробности Сейфа
+
 Video
 Видео
 
@@ -8821,8 +8932,23 @@ other: Удаляется то, что оставили прерванные з�
 Clean pacman’s package cache?
 Очистить кэш пакетов pacman?
 
+Websites
+Сайты
+
 Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
+
+attachments
+вложения
+
+attachments and sections
+вложения и разделы
+
+attachments and tags
+вложения и метки
+
+attachments, sections and tags
+вложения, разделы и метки
 
 can't reach the sound server
 нет связи со звуковым сервером
@@ -8830,14 +8956,26 @@ can't reach the sound server
 can't record
 запись невозможна
 
+couldn’t read its attachment “{}”: {}
+не удалось прочитать вложение «{}»: {}
+
 no windows open
 нет открытых окон
+
+sections
+разделы
+
+sections and tags
+разделы и метки
 
 the camera gave no picture before the video ended
 камера не дала ни одного кадра до конца видео
 
 the camera stopped before it gave the picture
 камера остановилась, не успев передать кадр
+
+the host answered something else
+хост ответил что-то другое
 
 the microphone the person agreed to couldn't be opened
 не удалось открыть подтверждённый микрофон
@@ -9678,6 +9816,9 @@ Left empty, the tab shows what runs in it again: its program’s or coding agent
 
 Left Half
 Левая половина
+
+Left Out
+Не перенесено
 
 Left Third
 Левая треть
@@ -12587,7 +12728,7 @@ Olo couldn’t sign in to the outgoing server.
 Olo не удалось войти на сервер исходящей почты.
 
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
-На этом компьютере нет приложения для {}. Введите ID и секрет клиента (Google Cloud ▸ проект Olo ▸ Clients) или нажмите «Отменить», затем «Добавить учётную запись Google…», чтобы поручить настройку агенту.
+На этом компьютере нет приложения для {}. Введите ID и секрет клиента (Google Cloud ▸ проект Olo ▸ Clients) или нажмите «Отмена», затем «Добавить учётную запись Google…», чтобы поручить настройку агенту.
 
 Olo has no Token Manager for that host.
 У Olo нет Token Manager для этого хоста.
@@ -12914,7 +13055,7 @@ One differs from the next by
 Разница между соседними:
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Один файл, возможно, остался в папке {}: Agent ▸ Удалить вставленные файлы… удалит его.
+Один файл, возможно, остался в папке {}: Агент ▸ Удалить вставленные файлы… удалит его.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Если уведомление видно или не прочитано, такое же (приложение, заголовок и текст) заменит его.
@@ -15655,6 +15796,12 @@ Saved the vault “{}”.
 Saved to /etc/hosts.
 Сохранено в /etc/hosts.
 
+Saved {} from the Vault on {}.
+Файл {} сохранён из сейфа на {}.
+
+Saved {} from this computer’s Vault.
+Файл {} сохранён из сейфа на этом компьютере.
+
 Saved “{}”.
 «{}» сохранён.
 
@@ -15781,6 +15928,9 @@ Screens on this computer
 Screens on {}
 Экраны на {}
 
+Screens running on this host: {}. Update Now reloads them.
+На этом хосте работают экраны: {}. Кнопка «Обновить сейчас» перезагрузит их.
+
 Screenshot
 Снимок экрана
 
@@ -15867,6 +16017,12 @@ Section:
 
 Section: {}
 Раздел: {}
+
+Sections
+Разделы
+
+Sections and tags
+Разделы и метки
 
 Secure Note
 Защищённая заметка
@@ -16938,6 +17094,9 @@ Some files couldn’t be labelled for SELinux: {}
 
 Some items are left out…
 Некоторые элементы пропущены…
+
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+Некоторые элементы могут оставаться в «{}», но Tracker не смог прочитать эту папку.
 
 Some of what changed takes effect only once the computer starts again.
 Часть изменений вступит в силу после перезапуска компьютера.
@@ -18307,6 +18466,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 Хост не смог прочитать запись загрузки. Начните загрузку заново.
 
+The host did not list its Agent Screens.
+Хост не предоставил список Экранов агентов.
+
 The host did not return a live run for elevation.
 Хост не сообщил об активном запуске, которому можно повысить права.
 
@@ -18345,6 +18507,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 Хост один раз после обновления читает свою историю, чтобы показать её здесь: прочитано {}%.
+
+The host release changed. Check Agent Screens again.
+Версия хоста изменилась. Проверьте Экраны агентов ещё раз.
 
 The host said nothing for {} seconds.
 Хост не отвечал {} с.
@@ -19075,6 +19240,12 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 Датчик компьютера определяет, есть ли перед ним человек.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+Olo на этом компьютере старее и сохраняет только поля и метки каждого элемента. Чтобы перенести также вложения и разделы, обновите Olo на этом компьютере до импорта.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+Olo на этом компьютере старее и сохраняет только поля каждого элемента. Чтобы перенести также вложения, разделы и метки, обновите Olo на этом компьютере до импорта.
+
 This computer’s Token Manager
 Token Manager этого компьютера
 
@@ -19198,6 +19369,9 @@ This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
 Здесь есть {}, которые не видны: копировать не предлагается.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+Теперь этот хост может хранить всё. Чтобы перенести остальное, импортируйте снова. При этом добавятся новые элементы, поэтому неполные удалите.
+
 This host isn’t connected.
 Этот хост не подключён.
 
@@ -19252,6 +19426,12 @@ Olo Agent Armada на этом хосте устарел: обновите ег�
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 Olo Agent Armada на этом хосте старее: обновите его через {}, чтобы устанавливать навыки отсюда.
 
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+Сейф на этом хосте пока не может хранить вложения и метки. Чтобы перенести и их, до импорта настройте его кнопкой «Настроить…».
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+Служба сейфа на этом хосте старее и сохраняет только поля каждого элемента. Чтобы перенести также вложения, разделы и метки, до импорта обновите её кнопкой «Обновить…».
+
 This host’s daemon is older than Run Again: update Olo there.
 Демон этого хоста старше функции «Запустить снова»: обновите Olo на нём.
 
@@ -19305,6 +19485,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 
 This keyboard has no backlight.
 У этой клавиатуры нет подсветки.
+
+The keyboard’s backlight can’t be changed while a remote device is connected.
+Подсветку клавиатуры нельзя изменить, пока подключено удалённое устройство.
 
 This message had {n} files attached; only its words are filled in.
 one: К этому сообщению был прикреплён {n} файл; подставлен только текст.
@@ -19515,6 +19698,18 @@ To Do
 
 To allow it, you can also {}.
 Также можно разрешить доступ так: {}.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+Чтобы перенести остальное, настройте сейф на этом хосте кнопкой «Настроить…» и импортируйте снова. При этом добавятся новые элементы, поэтому неполные удалите.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+Чтобы перенести остальное, обновите Olo на этом компьютере и импортируйте снова. При этом добавятся новые элементы, поэтому неполные удалите.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+Чтобы перенести остальное, обновите Olo на {} и импортируйте снова. При этом добавятся новые элементы, поэтому неполные удалите.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+Чтобы перенести остальное, обновите службу сейфа кнопкой «Обновить…» и импортируйте снова. При этом добавятся новые элементы, поэтому неполные удалите.
 
 To do
 Сделать
@@ -20317,11 +20512,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 Обновить Экраны агентов (→ {})
 
+Update Agent Screens now?
+Обновить Экраны агентов сейчас?
+
 Update Interval
 Интервал обновления
 
 Update Now
 Обновить сейчас
+
+Update Now…
+Обновить сейчас…
 
 Update Olo host helper
 Обновить хост-помощник Olo
@@ -20341,6 +20542,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 Обновите Olo на этом компьютере, чтобы менять это здесь.
 
+Update Olo on this computer to manage servers for Antigravity.
+Обновите Olo на этом компьютере, чтобы управлять серверами Antigravity.
+
+Update Olo on this computer to manage servers for Pi.
+Обновите Olo на этом компьютере, чтобы управлять серверами Pi.
+
 Update Olo on this computer to place pins.
 Обновите Olo на этом компьютере, чтобы размещать закрепы.
 
@@ -20355,6 +20562,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 Обновите Olo на {}, чтобы менять это здесь.
+
+Update Olo on {} to manage servers for Antigravity.
+Обновите Olo на {}, чтобы управлять серверами Antigravity.
+
+Update Olo on {} to manage servers for Pi.
+Обновите Olo на {}, чтобы управлять серверами Pi.
 
 Update Olo on {} to place pins.
 Обновите Olo на {}, чтобы размещать пины.
@@ -20388,6 +20601,9 @@ Update These {}…
 
 Update Token Manager
 Обновить Token Manager
+
+Update and Reload
+Обновить и перезагрузить
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Обновление проверит наличие новой версии в репозитории Rex и установит её.
@@ -20531,7 +20747,7 @@ Upload failed. {}
 Не удалось загрузить. {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Отправка остановлена, но {} уже в папке {} удалить не удалось: Agent ▸ Удалить вставленные файлы… удалит их.
+Отправка остановлена, но {} уже в папке {} удалить не удалось: Агент ▸ Удалить вставленные файлы… удалит их.
 
 Upload stopped.
 Загрузка остановлена.
@@ -20979,6 +21195,15 @@ Waiting for it…
 
 Waiting for power
 Ожидание питания
+
+Waiting for running screens to stop: {}.
+Ожидание остановки запущенных экранов: {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+Ожидание остановки запущенных экранов: {}. После их остановки Экраны агентов обновятся автоматически.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+Ожидание остановки запущенных экранов: {}. После их остановки Экраны агентов обновятся автоматически. Кнопка «Обновить сейчас» перезагрузит их.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 Ожидание остановки работающих экранов: {}. Остановите их, чтобы обновиться без прерывания сеансов.
@@ -23698,6 +23923,12 @@ few: Найдено событий: {n}
 many: Найдено событий: {n}
 other: Найдено событий: {n}
 
+{n} Items Are Incomplete
+one: Не полностью перенесён {n} элемент
+few: Не полностью перенесены {n} элемента
+many: Не полностью перенесены {n} элементов
+other: Не полностью перенесены {n} элемента
+
 {n} Items Selected
 one: Выбран {n} элемент
 few: Выбрано {n} элемента
@@ -24112,6 +24343,9 @@ few: {n} минуты назад
 many: {n} минут назад
 other: {n} минуты назад
 
+{n} more
+other: ещё {n}
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: Ещё {n} строка не показана: копировать не предлагается.
 few: Ещё {n} строки не показаны: копировать не предлагается.
@@ -24189,6 +24423,12 @@ one: {n} другой проект ждёт вас
 few: {n} других проекта ждут вас
 many: {n} других проектов ждут вас
 other: {n} других проекта ждут вас
+
+{n} other screens
+one: ещё {n} экран
+few: ещё {n} экрана
+many: ещё {n} экранов
+other: ещё {n} экрана
 
 {n} overdue
 one: {n} просроченная задача
@@ -24345,6 +24585,18 @@ one: {n} экран в другом проекте.
 few: {n} экрана в других проектах.
 many: {n} экранов в других проектах.
 other: {n} экрана в других проектах.
+
+{n} screens in other projects
+one: {n} экран в другом проекте
+few: {n} экрана в других проектах
+many: {n} экранов в других проектах
+other: {n} экрана в других проектах
+
+{n} screens reloaded.
+one: Перезагружен {n} экран.
+few: Перезагружено {n} экрана.
+many: Перезагружено {n} экранов.
+other: Перезагружено {n} экрана.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: На приёмниках AirPlay виден {n} экран. Нажмите, чтобы приостановить или остановить показ.
@@ -25606,6 +25858,9 @@ Olo не удалось восстановить прежние настройк
 {} said:
 {} ответил:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+На этом хосте запущено экранов: {}. Список: {}. Все они перезагрузятся при обновлении Экранов агентов. Окна вернутся, но незавершённая работа на экранах может пропасть, а работа использующих их агентов прервётся.
+
 {} selected
 Выбрано: {}
 
@@ -25743,6 +25998,9 @@ other: {}: на этом хосте теперь хранится {n} строк
 
 {} until about {}
 {} примерно до {}
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} обновил(а) Экраны агентов на этом хосте до {}. Перезагружены запущенные экраны проекта: {}.
 
 {} updated this pin at {}.
 {} обновил этот закреп в {}.
@@ -26181,6 +26439,12 @@ other: {}: на этом хосте теперь хранится {n} строк
 
 {}–{}% performance range
 Диапазон производительности {}–{}%
+
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+Olo на {} старее и сохраняет только поля и метки каждого элемента. Чтобы перенести также вложения и разделы, обновите Olo на {} до импорта.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+Olo на {} старее и сохраняет только поля каждого элемента. Чтобы перенести также вложения, разделы и метки, обновите Olo на {} до импорта.
 
 {}’s Screens Can’t Be Reached
 Экраны {} недоступны
@@ -28336,6 +28600,9 @@ Notes appended from:
 Attachments carried over:
 Сохранённые вложения:
 
+Attachments, sections and tags
+Вложения, разделы и метки
+
 Kept differing “{}” from “{}” under {}
 Отличающееся значение поля «{}» из «{}» сохранено в разделе «{}»
 
@@ -28840,6 +29107,12 @@ The login service isn't answering ({})
 its connection ended
 соединение закрыто
 
+Connected from {}
+Подключено с {}
+
+Connected from {} over {}
+Подключено с {} через {}
+
 Can’t check passwords ({})
 Не удалось проверить пароль ({})
 
@@ -29265,6 +29538,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 Версия программы «Экраны агентов» новее {}. Оставьте установленную версию.
+
+Agent Screens is waiting for running screens to stop.
+Экраны агентов ждут остановки запущенных экранов.
 
 this release
 этой версии
@@ -30024,6 +30300,9 @@ nothing answers it
 
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 Если программа просит показать папку, пока Tracker ещё не отвечает, например из Chrome после обновления, {}. Исправление установит {}, чтобы D-Bus всегда запускал Tracker. Это действует только для вашей учётной записи, в том числе на других рабочих столах. Для отмены удалите файл.
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+Если программа просит показать папку, пока Tracker ещё не отвечает, например из Chrome после обновления, {}. Doctor не может сделать так, чтобы вместо этого D-Bus запускал Tracker. Программы Olo находятся в {}, и Doctor не может записать этот путь в файл службы D-Bus, потому что путь содержит обратную косую черту, перевод строки или символ не в кодировке UTF-8.
 
 Always Use Tracker
 Всегда использовать Tracker
@@ -31507,6 +31786,9 @@ Browser использует камеру. Нажмите, чтобы отклю
 Browser is using the microphone. Click to stop it.
 Browser использует микрофон. Нажмите, чтобы отключить его.
 
+Browser opens only HTML files from this computer.
+Browser открывает с этого компьютера только HTML-файлы.
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Когда вы вернётесь, Browser загрузит эти страницы заново. Если памяти мало, Browser может раньше выгрузить спящие вкладки.
 
@@ -31897,11 +32179,8 @@ On for {}
 Open Link in New Tab
 Открыть ссылку в новой вкладке
 
-Open Page
-Открыть страницу
-
-Open Page…
-Открыть страницу…
+Open File…
+Открыть файл…
 
 Open Passwords
 Открыть Passwords
@@ -32506,6 +32785,12 @@ No MCP servers
 No skills
 Нет навыков
 
+Couldn’t read the MCP servers
+Не удалось прочитать серверы MCP
+
+Couldn’t read the skills
+Не удалось прочитать навыки
+
 Antigravity · Read only
 Antigravity · Только чтение
 
@@ -32529,6 +32814,9 @@ Needs Sign-In
 
 No sign-in
 Вход недоступен
+
+Terminal sign-in
+Вход в терминале
 
 Timed out
 Время истекло
@@ -32599,8 +32887,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 Выберите на узле папку с файлом SKILL.md.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Войти через Claude Code здесь нельзя. Проверьте OAuth в программе, где вы вошли.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Здесь входит только Codex. Другие программы входят в терминале каждого агента.
 
 Enter arguments as a JSON array of strings.
 Введите аргументы в виде массива строк JSON.
@@ -34225,6 +34513,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 На этом хосте нельзя запустить установщик.
 
+This host cannot update Agent Screens through Armada.
+На этом хосте Экраны агентов нельзя обновить через Armada.
+
 Trust local project files
 Доверять локальным файлам проекта
 
@@ -34546,6 +34837,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 Управлять общими записями или входить в систему может только человек.
 
+Only a person can update Agent Screens while screens run.
+Только человек может обновить Экраны агентов, пока экраны запущены.
+
 Operator Identity
 Оператор
 
@@ -34641,6 +34935,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 Через него работают экраны агентов на хосте.
+
+Agent Screens updated to {}.
+Экраны агентов обновлены до {}.
+
+Agent Screens updates by itself when the screens have stopped.
+Экраны агентов обновятся автоматически, когда экраны остановятся.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+Экраны агентов обновятся автоматически, когда экраны остановятся. Их можно обновить сразу на странице «Экраны агентов».
 
 Always matches this Olo.
 Всегда соответствует местной версии Olo.
@@ -35935,6 +36238,9 @@ Filter History…
 Agent Screens isn’t installed.
 Приложение «Экраны агентов» не установлено.
 
+Agent Screens needs the matching host helper.
+Экранам агентов нужна подходящая версия вспомогательной программы хоста.
+
 Couldn’t move to an agent screen
 Не удалось переместить на экран агента
 
@@ -35973,6 +36279,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 Службе «Экраны агентов» не удалось определить, какому приложению принадлежит это окно.
+
+Agent Screens has no update to confirm.
+Нет обновления Экранов агентов, которое нужно подтвердить.
+
+Agent Screens is already updating.
+Экраны агентов уже обновляются.
 
 {} refused the move and gave no reason.
 {} отклонило запрос на перемещение без объяснения причин.
@@ -37083,3 +37395,240 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · Запись экрана
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{}, возможно, остались в папке {}: Агент ▸ Удалить вставленные файлы… удалит их.
+
+{} is using this computer
+{} использует этот компьютер
+
+{} is signing in
+{} выполняет вход
+
+Connected over {} since {}.
+Подключено через {} с {}.
+
+Press Return to disconnect it and lock this computer.
+Enter отключит его и заблокирует этот компьютер.
+
+Press Return to disconnect it.
+Enter отключит его.
+
+Remote Desktop
+Удалённый рабочий стол
+
+Lets another device use this computer when you turn it on.
+Позволяет другому устройству работать с этим компьютером, когда вы это включите.
+
+Wi-Fi “{}”
+Wi-Fi «{}»
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Пользуйтесь этим компьютером с другого устройства через любое приложение удалённого рабочего стола (RDP). Сервер Olo запускает сам.
+
+Allow Remote Desktop connections to this computer
+Разрешить подключения к этому компьютеру через удалённый рабочий стол
+
+Turn off Remote Desktop?
+Выключить удалённый рабочий стол?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} подключено и будет отключено. Компьютер останется заблокированным.
+
+Remote Desktop isn’t available on this screen.
+Удалённый рабочий стол недоступен на этом экране.
+
+Off. Nothing is listening.
+Выключено. Ничто не принимает подключения.
+
+Can’t listen
+Не удаётся принимать подключения
+
+The Remote Desktop password could not be read.
+Не удалось прочитать пароль удалённого рабочего стола.
+
+The Remote Desktop settings could not be read.
+Не удалось прочитать настройки удалённого рабочего стола.
+
+The Remote Desktop certificate could not be read.
+Не удалось прочитать сертификат удалённого рабочего стола.
+
+Tick a network under Listen On. Nothing is listening.
+Отметьте сеть в разделе «Сети для подключения». Ничто не принимает подключения.
+
+Waiting for {} to connect. Nothing is listening.
+Ожидание подключения {}. Ничто не принимает подключения.
+
+Another program is using port {} on {}.
+Другая программа занимает порт {} на {}.
+
+This computer refused port {} on {}.
+Этот компьютер не разрешил порт {} на {}.
+
+In use by {} since {}.
+Используется устройством {} с {}.
+
+Ready. Listening on {}.
+Готово. Принимает подключения через {}.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+С {}, с адреса {} через {}. Собственные экраны компьютера остаются тёмными, а динамики молчат.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+С {}, с адреса {} через {}. Собственные экраны компьютера остаются тёмными.
+
+To Connect
+Для подключения
+
+Port {}
+Порт {}
+
+New Password…
+Новый пароль…
+
+Made when Remote Desktop is first turned on
+Создаётся при первом включении удалённого рабочего стола
+
+Made with the password
+Создаётся вместе с паролем
+
+Make a new Remote Desktop password?
+Создать новый пароль удалённого рабочего стола?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+Устройствам, сохранившим старый пароль, понадобится новый. Подключённое сейчас устройство останется подключённым.
+
+Make New Password
+Создать новый пароль
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+Приложение на другом устройстве при первом подключении показывает отпечаток. Убедитесь, что он совпадает с этим.
+
+Listen On
+Сети для подключения
+
+Remote Desktop answers only on the networks ticked here.
+Удалённый рабочий стол отвечает только в сетях, отмеченных здесь.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+Любой в сети {} может добраться до входа в удалённый рабочий стол.
+
+Allow connections before sign-in
+Разрешить подключения до входа в систему
+
+Answer before sign-in for {} instead of {}?
+Отвечать до входа в систему для {} вместо {}?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+На этом компьютере до входа в систему может отвечать удалённый рабочий стол только одного человека. Удалённый рабочий стол {} перестанет отвечать.
+
+Switch
+Переключить
+
+Needs Olo’s login screen on this computer.
+Нужен экран входа Olo на этом компьютере.
+
+Your home folder is locked until you sign in.
+Ваша домашняя папка заблокирована, пока вы не войдёте в систему.
+
+Play sound on the other device
+Воспроизводить звук на другом устройстве
+
+The connected device didn’t ask for sound when it connected.
+Подключённое устройство не запросило звук при подключении.
+
+Share the clipboard’s text
+Общий текст буфера обмена
+
+Keep this computer awake while Remote Desktop is on
+Не давать компьютеру засыпать, пока включён удалённый рабочий стол
+
+Every connection also needs your account password, at the lock screen or the login screen.
+Для каждого подключения также нужен пароль вашей учётной записи, на экране блокировки или на экране входа.
+
+A new password could not be made.
+Не удалось создать новый пароль.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+Новый пароль сохранён, но удалённый рабочий стол по-прежнему принимает только старый.
+
+Connections before sign-in could not be allowed.
+Не удалось разрешить подключения до входа в систему.
+
+The change could not be saved.
+Не удалось сохранить изменение.
+
+{n} failed sign-ins
+one: {n} неудачный вход
+few: {n} неудачных входа
+many: {n} неудачных входов
+other: {n} неудачного входа
+
+Refused: someone else is signed in
+Отклонено: в системе другой пользователь
+
+Did not sign in
+Вход не выполнен
+
+Less than a minute
+Меньше минуты
+
+Connected now
+Подключено сейчас
+
+Interrupted
+Прервано
+
+Recent Connections
+Последние подключения
+
+{n} this week
+one: {n} на этой неделе
+few: {n} на этой неделе
+many: {n} на этой неделе
+other: {n} на этой неделе
+
+Lasted
+Длительность
+
+No device has connected yet.
+Ни одно устройство ещё не подключалось.
+
+{} is using this computer. Click to disconnect.
+{} использует этот компьютер. Нажмите, чтобы отключить.
+
+Remote Desktop Preferences…
+Настройки удалённого рабочего стола…
+
+{} connected
+{} подключено
+
+{}, over {}. This computer’s own screens stay dark.
+{}, через {}. Собственные экраны компьютера остаются тёмными.
+
+{} was connected
+{} было подключено
+
+{}, over {}.
+{}, через {}.
+
+{n} remote sessions since you locked
+one: {n} удалённый сеанс с момента блокировки
+few: {n} удалённых сеанса с момента блокировки
+many: {n} удалённых сеансов с момента блокировки
+other: {n} удалённого сеанса с момента блокировки
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, с адреса {}. Он был заблокирован на 10 минут.
+
+{} was connected from {} to {}
+{} было подключено с {} до {}
+
+{}, {} to {}
+{}, с {} до {}
+
+{}, {} to {}, {}
+{}, с {} до {}, {}

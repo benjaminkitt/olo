@@ -176,8 +176,10 @@ impl ArmadaEngine {
             restart_now,
             auto_approve_off: different && policy.auto_approve && !choice.cli.auto_approve_answers(),
             token_pool_off: different && policy.allow_token_pool && crate::pool::provider_of(choice.cli).is_none(),
-            account_connectors_off: different && policy.account_mcp && choice.cli == CliKind::Pi,
-            account_connectors_always: different && !crate::harness::account_mcp_switch(choice.cli),
+            // (A change of harness keeps the switch as it is: Pi has run the account's servers
+            // since 0.99. The field stays for older apps. The change takes its flags away.)
+            account_connectors_off: false,
+            account_connectors_always: different && crate::harness::account_mcp_always(&olo_armada_proto::AgentManifest { cli: choice.cli, flags: vec![], ..manifest.clone() }),
             removed: if different {
                 RemovedLaunch {
                     flags: (!manifest.flags.is_empty()).then(|| flag_names(&manifest.flags)),
@@ -222,9 +224,6 @@ impl ArmadaEngine {
             }
             if preview.token_pool_off {
                 manifest.policy.allow_token_pool = false;
-            }
-            if preview.account_connectors_off {
-                manifest.policy.account_mcp = false;
             }
         })?;
         // A manual harness change by a person or lead begins an explicit new run,

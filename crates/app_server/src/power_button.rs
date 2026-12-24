@@ -108,6 +108,18 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
     }
 
+    /// The button's hold, if it is down, given up with nothing done: none
+    /// of its holds, and no press when it is let go. A remote device takes
+    /// the session (`remote_desktop`), and the computer's own let go
+    /// reaches nothing while it has it: the hold went on with nobody
+    /// holding the button, and ten seconds later shut the computer down.
+    pub fn power_button_forget(&mut self) {
+        if let Some(t) = self.power_held.timer.take() {
+            self.handle.remove(t);
+        }
+        self.power_held = Held::default();
+    }
+
     /// The holds reached since the last look: done. How long until the
     /// next, if there is one.
     fn power_hold_tick(&mut self) -> Option<Duration> {

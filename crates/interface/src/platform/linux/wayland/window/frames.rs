@@ -2,16 +2,18 @@
 //! Import completion, page replacement and compositor release can arrive
 //! in any order, including after the window has closed.
 use super::{External, Globals, WaylandClientStatePtr, wl_buffer, zwp_linux_buffer_params_v1 as params};
-use crate::{ExternalFrame, ExternalMemory, FramePresentation, platform::frame::PresentationCallback};
+use crate::{
+    ExternalFrame, ExternalMemory, FramePresentation,
+    platform::{frame::PresentationCallback, linux::wayland::dmabuf::Dmabuf},
+};
 use std::{
     cell::OnceCell,
-    os::fd::AsFd,
+    os::fd::AsFd as _,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 use wayland_backend::client::ObjectId;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child, protocol::wl_shm};
-use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback as feedback};
 
 // Bind only when a producer asks to trace this surface. Feedback belongs
@@ -206,7 +208,7 @@ impl External {
         self.import_frame(&globals.shm, globals.linux_dmabuf.as_ref(), &globals.qh, parent, key);
     }
 
-    fn import_frame(&mut self, shm: &wl_shm::WlShm, dmabuf: Option<&ZwpLinuxDmabufV1>, qh: &QueueHandle<WaylandClientStatePtr>, parent: ObjectId, key: u64) {
+    fn import_frame(&mut self, shm: &wl_shm::WlShm, dmabuf: Option<&Dmabuf>, qh: &QueueHandle<WaylandClientStatePtr>, parent: ObjectId, key: u64) {
         let Some(frame) = self.frames.next.as_ref() else { return };
         if self.frames.import.is_some() {
             return;
@@ -227,14 +229,10 @@ impl External {
                 self.accept(buffer);
             }
             ExternalMemory::DmaBuf => {
-                let Some(dmabuf) = dmabuf else {
+                let Some(params) = dmabuf.and_then(|dmabuf| dmabuf.params(b, qh, Import { parent, key, frame: Mutex::new(None) })) else {
                     self.frames.next.take().unwrap().reject();
                     return;
                 };
-                let params = dmabuf.create_params(qh, Import { parent, key, frame: Mutex::new(None) });
-                for (i, plane) in b.planes.iter().enumerate() {
-                    params.add(plane.fd.as_fd(), i as u32, plane.offset, plane.stride, (b.modifier >> 32) as u32, b.modifier as u32);
-                }
                 params.create(b.width as i32, b.height as i32, b.fourcc, params::Flags::empty());
                 *params.data::<Import>().unwrap().frame.lock().unwrap() = self.frames.next.take();
                 self.frames.import = Some(params);
@@ -299,7 +297,7 @@ impl External {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ExternalBuffer, ExternalPlane};
+    use crate::{ExternalBuffer, ExternalPlane, platform::linux::wayland::dmabuf::Dmabufs};
     use std::{
         fs::File,
         io::{self, Read, Write},
@@ -313,9 +311,14 @@ mod tests {
         EventQueue, delegate_noop,
         protocol::{wl_compositor, wl_registry, wl_subcompositor, wl_surface},
     };
-    use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+    use wayland_protocols::wp::{
+        linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1,
+        viewporter::client::{wp_viewport, wp_viewporter},
+    };
 
     delegate_noop!(WaylandClientStatePtr: ignore wl_registry::WlRegistry);
+
+    const XR24: u32 = u32::from_le_bytes(*b"XR24");
 
     /// A private peer receives the kit's actual wire requests. It can hold
     /// a buffer across window close and inject a late release or failure.
@@ -325,7 +328,7 @@ mod tests {
         peer: UnixStream,
         parent: wl_surface::WlSurface,
         shm: wl_shm::WlShm,
-        dma: ZwpLinuxDmabufV1,
+        dma: Dmabuf,
     }
 
     impl Display {
@@ -340,7 +343,8 @@ mod tests {
             let subs: wl_subcompositor::WlSubcompositor = registry.bind(2, 1, &qh, ());
             let viewporter: wp_viewporter::WpViewporter = registry.bind(3, 1, &qh, ());
             let shm = registry.bind(4, 1, &qh, ());
-            let dma = registry.bind(5, 3, &qh, ());
+            let dma = Dmabuf::new(registry.bind(5, 3, &qh, ()));
+            dma.known.borrow_mut().add(XR24, 0);
             let parent = compositor.create_surface(&qh, ());
             let surface = compositor.create_surface(&qh, ());
             let sub = subs.get_subsurface(&surface, &parent, &qh, ());
@@ -410,12 +414,13 @@ mod tests {
             id,
             width: 8,
             height: 8,
-            fourcc: u32::from_le_bytes(*b"XR24"),
+            fourcc: XR24,
             modifier: 0,
             planes: vec![ExternalPlane { fd: Arc::new(file.into()), offset: 16, stride: 32 }],
             released: Arc::new(move |key| {
                 let _ = tx.send(key);
             }),
+            refused: None,
         }
     }
 
@@ -531,5 +536,41 @@ mod tests {
         assert_eq!(rx.try_recv(), Ok(10));
         assert!(display.messages().contains(&(params, params::REQ_DESTROY_OPCODE, vec![])));
         assert!(display.client.protocol_error().is_none());
+    }
+
+    /// The engine and an Agent Screen keep the layouts they were told of.
+    /// Once the desktop moves to another GPU, asking for one of those can
+    /// end the program's connection, and every window with it.
+    #[test]
+    fn a_layout_the_compositor_no_longer_takes_is_never_asked_for() {
+        let (mut display, mut external) = Display::open();
+        let (tx, rx) = mpsc::channel();
+        let create = |display: &mut Display| {
+            let dma = display.dma.proxy.id().protocol_id();
+            display.messages().iter().any(|(id, opcode, _)| *id == dma && *opcode == zwp_linux_dmabuf_v1::REQ_CREATE_PARAMS_OPCODE)
+        };
+        let frame = |id, tx: &mpsc::Sender<u64>| {
+            let failed = tx.clone();
+            ExternalFrame::checked(buffer(id, 272, true, tx.clone()), ExternalMemory::DmaBuf, [5, 4], [0; 4], Arc::new(move |id| failed.send(id + 100).unwrap())).unwrap()
+        };
+        let shown = |id, tx: &mpsc::Sender<u64>| {
+            let refused = tx.clone();
+            ExternalBuffer { refused: Some(Arc::new(move |id| refused.send(id + 100).unwrap())), ..buffer(id, 272, true, tx.clone()) }
+        };
+        external.shown = Some(shown(1, &tx));
+        external.attach(Some(&display.dma), &display.queue.handle());
+        assert!(create(&mut display), "a layout it takes");
+
+        // The desktop's feedback now names another GPU's layout alone.
+        display.dma.known.replace(Dmabufs::new("/nonexistent"));
+        display.dma.known.borrow_mut().add(XR24, 9);
+        external.attach(Some(&display.dma), &display.queue.handle());
+        assert!(external.attached && rx.try_recv().is_err(), "a buffer made before can still be shown");
+        external.shown = Some(shown(2, &tx));
+        external.attach(Some(&display.dma), &display.queue.handle());
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [102, 2], "the screen's owner is told, then gets it back");
+        display.submit(&mut external, frame(3, &tx));
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [103, 3], "Browser is told, then gets it back");
+        assert!(!create(&mut display));
     }
 }

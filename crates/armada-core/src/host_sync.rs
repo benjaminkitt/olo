@@ -18,7 +18,7 @@
 //!    else is a failure, and that look is the status published either way.
 //!    - While any screen runs, the install exits `4` / `"held"`: record `Held { screens }`,
 //!      emit one Activity item for the person, park on a condvar (zero timers), and retry
-//!      automatically only when the last holding screen stops (`notify_screen_stopped`).
+//!      automatically when `screens_changed` confirms the last holding screen stopped.
 //!    - If no helper matches `X`, record `NeedsHelper` ("needs the app to connect once") and
 //!      emit one Activity item for the person.
 //!    - If the install fails, record `Failed { reason }` and emit one Activity item for the
@@ -33,18 +33,20 @@
 //!    release mismatch so dev and test daemons never download release archives or fail.
 
 use std::collections::HashMap;
-use std::io::Read as _;
+use std::io::{BufRead as _, BufReader, Read as _};
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use olo_armada_proto::release::{SCREENS_MISSING, SCREENS_NEWER, build_release_repo, build_release_tag, build_release_version, format_release_name, release_matches, release_matches_from, release_ordering, release_spec};
-use olo_armada_proto::{CliKind, EventKind, HostPieceInfo, HostPiecesStatus, PendingPieceUpdate, PieceSyncState, ServerPush, SkillsStand};
+use olo_armada_proto::{CliKind, EventKind, HostPieceInfo, HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PendingPieceUpdate, PieceSyncState, ServerPush, SkillsStand};
 use olo_sync::{Condvar, Mutex};
 
-use crate::engine::ArmadaEngine;
+use crate::engine::{ArmadaEngine, activity::Actor};
 
 /// Environment variable that enables `HostSync` on a scratch daemon (non-default
 /// `OLO_ARMADA_STATE_DIR`) for integration tests without ever touching the real account.
@@ -98,6 +100,8 @@ struct HelperProto {
 }
 
 type FileStamp = (u64, SystemTime);
+type PoolSocketStamp = (u64, u64, i64, i64);
+type ScreenReloads = Arc<Mutex<Vec<crate::screens::ScreenReload>>>;
 
 /// One look at the host's pieces ([`HostSync::inspect_release`]).
 struct Inspection {
@@ -132,12 +136,19 @@ struct SyncState {
     status: HostPiecesStatus,
     /// Worker thread is currently running (including parked while `Held`).
     worker_running: bool,
-    /// Monotonic counter incremented when a screen stops (wakes a `Held` worker).
+    resume_after_handoff: bool,
+    /// The newest publication seen, including unavailable inventories.
+    screen_inventory_ticket: u64,
+    /// Only a complete inventory can wake the held installer as proof of a stop.
     screen_stopped_seq: u64,
+    screen_inventory_complete: bool,
     /// Monotonic counter incremented when an operator requests `HostSyncRetry`.
     retry_seq: u64,
     /// Whether `HostSyncRetry` asked for a fresh pass while the worker was already running.
     retry_requested: bool,
+    pool_refresh_requested: bool,
+    confirmed_update: Option<ConfirmedUpdate>,
+    reloading_screens: Option<ScreenReloads>,
     /// Currently running `screen install` child PID so shutdown / `SIGURG` can stop it cleanly.
     active_child_pid: Option<u32>,
     /// Deduplication keys of Activity notices already emitted during this daemon run.
@@ -146,6 +157,7 @@ struct SyncState {
     helper_cache: HashMap<PathBuf, (FileStamp, HelperProto)>,
     /// Cached `olo-pool-host --release` probe keyed by `(len, modified)`.
     pool_release_cache: Option<(FileStamp, Option<String>)>,
+    live_pool: Option<(PoolSocketStamp, HostPieceInfo)>,
 }
 
 /// Manages host-piece inspection and background catch-up for a daemon.
@@ -153,6 +165,18 @@ pub struct HostSync {
     state: Mutex<SyncState>,
     wake: Condvar,
     stop: AtomicBool,
+    pool_watch: OnceLock<Option<olo_watch::Watch>>,
+}
+
+enum Work {
+    Inspect { retry: bool },
+    RefreshPool,
+    Confirmed(ConfirmedUpdate),
+}
+
+struct ConfirmedUpdate {
+    id: String,
+    actor: Actor,
 }
 
 impl HostSync {
@@ -171,6 +195,8 @@ impl HostSync {
             helper: HostPieceInfo { name: "Helper".into(), ..HostPieceInfo::default() },
             skills: HostPieceInfo { name: "Skills".into(), ..HostPieceInfo::default() },
             pending_updates: Vec::new(),
+            can_update_running_screens: enabled && release.is_release,
+            screens_update: None,
         };
         Self {
             state: Mutex::new(SyncState {
@@ -178,16 +204,24 @@ impl HostSync {
                 release,
                 status: initial,
                 worker_running: false,
+                resume_after_handoff: false,
+                screen_inventory_ticket: 0,
                 screen_stopped_seq: 0,
+                screen_inventory_complete: false,
                 retry_seq: 0,
                 retry_requested: false,
+                pool_refresh_requested: false,
+                confirmed_update: None,
+                reloading_screens: None,
                 active_child_pid: None,
                 emitted_notices: Vec::new(),
                 helper_cache: HashMap::new(),
                 pool_release_cache: None,
+                live_pool: None,
             }),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
+            pool_watch: OnceLock::new(),
         }
     }
 
@@ -205,8 +239,46 @@ impl HostSync {
         st.enabled.then(|| st.status.clone())
     }
 
+    pub(crate) fn screen_work_pending(&self) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.enabled
+            && (st.confirmed_update.is_some()
+                || matches!(
+                    st.status.screens.sync,
+                    PieceSyncState::Held { .. } | PieceSyncState::Pending { .. } | PieceSyncState::Updating | PieceSyncState::Failed { .. } | PieceSyncState::NeedsHelper
+                ))
+    }
+
     /// Start the background catch-up worker after the daemon begins accepting connections.
     pub fn start(self: &Arc<Self>, engine: &Arc<ArmadaEngine>) {
+        self.spawn_worker(engine, true);
+    }
+
+    fn watch_pool(self: &Arc<Self>, engine: &Arc<ArmadaEngine>) {
+        if self.enabled() && self.release().is_release {
+            let weak = Arc::downgrade(engine);
+            let sync = Arc::downgrade(self);
+            self.pool_watch.get_or_init(|| {
+                let program = engine.home_dir.join(".local/share/olo/pool/olo-pool-host");
+                let paths = std::iter::once(program).chain(engine.pool.host());
+                olo_watch::watch(paths, move |_| {
+                    if let (Some(sync), Some(engine)) = (sync.upgrade(), weak.upgrade()) {
+                        sync.pool_changed(&engine);
+                    }
+                })
+            });
+        }
+    }
+
+    fn pool_changed(self: &Arc<Self>, engine: &Arc<ArmadaEngine>) {
+        {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.pool_refresh_requested = true;
+            if st.worker_running {
+                self.wake.notify_all();
+                return;
+            }
+        }
         self.spawn_worker(engine, false);
     }
 
@@ -228,29 +300,73 @@ impl HostSync {
                 return st.status.clone();
             }
         }
-        self.spawn_worker(engine, true);
+        self.spawn_worker(engine, false);
         self.state.lock().unwrap_or_else(|e| e.into_inner()).status.clone()
     }
 
-    /// Called when any screen stops (`Engine::screens_changed` or `Request::ScreenStop`).
-    /// Wakes a `Held` worker with zero timers. Never retries a `Failed` install.
-    pub fn notify_screen_stopped(&self) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if !st.enabled {
-            return;
-        }
-        st.screen_stopped_seq = st.screen_stopped_seq.wrapping_add(1);
-        if matches!(st.status.screens.sync, PieceSyncState::Held { .. }) {
+    pub(crate) fn update_running_screens(self: &Arc<Self>, engine: &Arc<ArmadaEngine>, expected_release_version: &str, actor: Actor) -> Result<HostPiecesStatus, (String, String)> {
+        {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.enabled || !st.release.is_release || self.stop.load(Ordering::SeqCst) {
+                return Err(("host_update_unavailable".into(), "This host cannot update Agent Screens through Armada.".into()));
+            }
+            let version = st.release.version.as_deref().or(st.release.spec.as_deref());
+            if version != Some(expected_release_version) {
+                return Err(("host_release_changed".into(), "The host release changed. Check Agent Screens again.".into()));
+            }
+            if st.status.screens_update.as_ref().is_some_and(|u| matches!(u.phase, HostScreensUpdatePhase::Updating { .. })) || matches!(st.status.screens.sync, PieceSyncState::Updating) {
+                return Err(("host_update_busy".into(), "Agent Screens is already updating.".into()));
+            }
+            if !matches!(st.status.screens.sync, PieceSyncState::Held { .. } | PieceSyncState::Pending { .. } | PieceSyncState::Failed { .. }) {
+                return Err(("host_update_unavailable".into(), "Agent Screens has no update to confirm.".into()));
+            }
+            let id = olo_armada_proto::new_id();
+            let release = st.release.display.clone().unwrap_or_else(|| expected_release_version.to_owned());
+            st.status.screens_update = Some(HostScreensUpdate { id: id.clone(), release, phase: HostScreensUpdatePhase::Updating { step: None, permille: None } });
+            st.confirmed_update = Some(ConfirmedUpdate { id, actor });
             self.wake.notify_all();
+        }
+        self.spawn_worker(engine, false);
+        Ok(self.state.lock().unwrap_or_else(|e| e.into_inner()).status.clone())
+    }
+
+    /// Recheck a held install and remember screens that start during a confirmed install.
+    pub(crate) fn screens_changed(&self, engine: &ArmadaEngine, ticket: u64, inventory: &crate::engine::ScreenInventorySnapshot) {
+        let reloading = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.enabled || ticket <= st.screen_inventory_ticket {
+                return;
+            }
+            st.screen_inventory_ticket = ticket;
+            st.screen_inventory_complete = inventory.fresh && inventory.view.complete;
+            if st.screen_inventory_complete {
+                st.screen_stopped_seq = st.screen_stopped_seq.wrapping_add(1);
+                if matches!(st.status.screens.sync, PieceSyncState::Held { .. }) {
+                    self.wake.notify_all();
+                }
+            }
+            st.reloading_screens.clone()
+        };
+        if let Some(reloading) = reloading {
+            engine.capture_screen_reloads(&inventory.fresh_rows, &mut reloading.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+    }
+
+    pub(crate) fn screens_unavailable(&self, ticket: u64) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if ticket >= st.screen_inventory_ticket {
+            st.screen_inventory_ticket = ticket;
+            st.screen_inventory_complete = false;
         }
     }
 
     /// Cancel any parked worker or in-flight `screen install` child cleanly on daemon stop or
     /// `SIGURG` hot-upgrade.
     pub fn shutdown(&self) {
-        self.stop.store(true, Ordering::SeqCst);
         let pid = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.stop.store(true, Ordering::SeqCst);
+            st.resume_after_handoff = false;
             self.wake.notify_all();
             st.active_child_pid.take()
         };
@@ -264,7 +380,59 @@ impl HostSync {
         }
     }
 
-    fn spawn_worker(self: &Arc<Self>, engine: &Arc<ArmadaEngine>, is_retry: bool) {
+    /// Resume inspection after an unsuccessful daemon exec. A worker that was stopped
+    /// must finish its old work before it can start the fresh inspection.
+    pub(crate) fn resume_after_handoff(self: &Arc<Self>, engine: &Arc<ArmadaEngine>) {
+        let evicted = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !self.stop.load(Ordering::SeqCst) {
+                return;
+            }
+            if st.worker_running {
+                st.resume_after_handoff = true;
+                self.wake.notify_all();
+                return;
+            }
+            self.resume_locked(&mut st, engine)
+        };
+        engine.evict_present(&evicted);
+        self.spawn_worker(engine, false);
+    }
+
+    fn resume_locked(&self, st: &mut SyncState, engine: &ArmadaEngine) -> Vec<u64> {
+        st.resume_after_handoff = false;
+        st.confirmed_update = None;
+        st.reloading_screens = None;
+        st.active_child_pid = None;
+        let mut changed = false;
+        if let Some(update) = st.status.screens_update.as_mut().filter(|update| matches!(update.phase, HostScreensUpdatePhase::Updating { .. })) {
+            update.phase = HostScreensUpdatePhase::Failed { reason: "host sync stopped".into() };
+            changed = true;
+        }
+        if matches!(st.status.screens.sync, PieceSyncState::Updating) {
+            st.status.screens.sync = PieceSyncState::Failed { reason: "host sync stopped".into() };
+            rebuild_pending(&mut st.status, &st.release, None);
+            changed = true;
+        }
+        // Queue the interrupted result before a new confirmation can be accepted.
+        let evicted = if changed { engine.enqueue_push(&ServerPush::HostPiecesUpdated(st.status.clone())) } else { Vec::new() };
+        st.retry_requested = st.enabled;
+        self.stop.store(false, Ordering::SeqCst);
+        evicted
+    }
+
+    fn spawn_worker(self: &Arc<Self>, engine: &Arc<ArmadaEngine>, startup: bool) {
+        self.spawn_worker_with(engine, startup, |sync, weak_engine, startup| {
+            std::thread::Builder::new()
+                .name("armada-host-sync".into())
+                .spawn(move || {
+                    sync.worker_loop(weak_engine, startup);
+                })
+                .map(|_| ())
+        });
+    }
+
+    fn spawn_worker_with(self: &Arc<Self>, engine: &Arc<ArmadaEngine>, startup: bool, spawn: impl FnOnce(Arc<Self>, Weak<ArmadaEngine>, bool) -> std::io::Result<()>) {
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if !st.enabled || st.worker_running || self.stop.load(Ordering::SeqCst) {
@@ -272,27 +440,107 @@ impl HostSync {
             }
             st.worker_running = true;
         }
-        let host_sync = Arc::clone(self);
-        let weak_engine = Arc::downgrade(engine);
-        let spawned = std::thread::Builder::new().name("armada-host-sync".into()).spawn(move || {
-            host_sync.worker_loop(weak_engine, is_retry);
-        });
-        if spawned.is_err() {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.worker_running = false;
+        let spawned = spawn(Arc::clone(self), Arc::downgrade(engine), startup);
+        if let Err(error) = spawned {
+            let (failed, resume, evicted) = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.worker_running = false;
+                let resume = st.resume_after_handoff;
+                let evicted = if resume { self.resume_locked(&mut st, engine) } else { Vec::new() };
+                let failed = if let Some(pending) = st.confirmed_update.take()
+                    && let Some(update) = st.status.screens_update.as_mut().filter(|update| update.id == pending.id)
+                {
+                    let reason = format!("Could not start the Agent Screens update: {error}");
+                    update.phase = HostScreensUpdatePhase::Failed { reason: reason.clone() };
+                    st.status.screens.sync = PieceSyncState::Failed { reason };
+                    let release = st.release.clone();
+                    rebuild_pending(&mut st.status, &release, None);
+                    Some(st.status.clone())
+                } else {
+                    None
+                };
+                (failed, resume, evicted)
+            };
+            engine.evict_present(&evicted);
+            if let Some(status) = failed {
+                engine.broadcast(ServerPush::HostPiecesUpdated(status));
+            }
+            if resume {
+                self.spawn_worker(engine, false);
+            }
         }
     }
 
-    fn worker_loop(&self, weak_engine: Weak<ArmadaEngine>, mut is_retry: bool) {
-        struct Guard<'a>(&'a HostSync);
+    fn worker_loop(self: &Arc<Self>, weak_engine: Weak<ArmadaEngine>, startup: bool) {
+        struct Guard<'a>(Option<&'a HostSync>);
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
-                let mut st = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.worker_running = false;
-                st.active_child_pid = None;
+                if let Some(sync) = self.0 {
+                    let mut st = sync.state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.worker_running = false;
+                    st.active_child_pid = None;
+                }
             }
         }
-        let _guard = Guard(self);
+        let mut guard = Guard(Some(self));
+        if startup && let Some(engine) = weak_engine.upgrade() {
+            self.watch_pool(&engine);
+        }
+        let mut first = startup.then_some(Work::Inspect { retry: false });
+        loop {
+            let mut resumed_engine = None;
+            let (work, evicted) = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let evicted = if self.stop.load(Ordering::SeqCst) {
+                    if st.resume_after_handoff
+                        && let Some(engine) = weak_engine.upgrade()
+                    {
+                        let evicted = self.resume_locked(&mut st, &engine);
+                        resumed_engine = Some(engine);
+                        first = None;
+                        evicted
+                    } else {
+                        st.worker_running = false;
+                        st.active_child_pid = None;
+                        guard.0 = None;
+                        return;
+                    }
+                } else {
+                    Vec::new()
+                };
+                let work = if let Some(work) = first.take() {
+                    work
+                } else if let Some(update) = st.confirmed_update.take() {
+                    Work::Confirmed(update)
+                } else if std::mem::take(&mut st.retry_requested) {
+                    Work::Inspect { retry: true }
+                } else if std::mem::take(&mut st.pool_refresh_requested) {
+                    Work::RefreshPool
+                } else {
+                    st.worker_running = false;
+                    guard.0 = None;
+                    return;
+                };
+                (work, evicted)
+            };
+            if let Some(engine) = resumed_engine {
+                engine.evict_present(&evicted);
+            }
+            match work {
+                Work::Inspect { retry } => self.catch_up(&weak_engine, retry, None),
+                Work::Confirmed(update) => self.catch_up(&weak_engine, false, Some(update)),
+                Work::RefreshPool => {
+                    let Some(engine) = weak_engine.upgrade() else { return };
+                    let release = self.release();
+                    let mut status = self.snapshot().unwrap_or_default();
+                    self.refresh_pool_status(&engine, &release, &mut status);
+                    self.publish_status(&engine, status);
+                }
+            }
+        }
+    }
+
+    fn catch_up(&self, weak_engine: &Weak<ArmadaEngine>, is_retry: bool, mut confirmed: Option<ConfirmedUpdate>) {
         let mut ever_moved_skills = false;
 
         loop {
@@ -316,28 +564,45 @@ impl HostSync {
             ever_moved_skills |= skills_moved;
 
             // 3. Inspect every host piece (Agent Screens, Token Manager, Helper, Skills).
-            let Inspection { mut status, helper: matching_helper, screens_behind, screens_from, .. } = self.inspect_release(&engine, &release, skills_err.as_deref());
-            self.publish_status(&engine, status.clone());
+            if confirmed.is_some() {
+                engine.screens.invalidate_caches();
+            }
+            let Inspection { mut status, helper: matching_helper, screens_behind, screens_from, screens } = self.inspect_release(&engine, &release, skills_err.as_deref());
+            let previous_sync = self.snapshot().map(|st| st.screens.sync);
+            let previous_hold = if is_retry && confirmed.is_none() {
+                previous_sync.as_ref().and_then(|sync| match sync {
+                    PieceSyncState::Held { screens } => Some(screens.clone()),
+                    _ => None,
+                })
+            } else {
+                None
+            };
 
             let target_display = release.display.clone().unwrap_or_else(|| "this release".into());
             let target_spec = release.spec.clone().unwrap_or_else(|| target_display.clone());
 
             if !screens_behind {
+                let completion = confirmed.as_ref().map(|update| {
+                    let phase = match installed_as_asked(&screens, &release, &target_display) {
+                        Ok(()) => HostScreensUpdatePhase::Finished { reloaded: 0 },
+                        Err(_) if !screens.installed => HostScreensUpdatePhase::Failed { reason: "Agent Screens isn’t installed.".into() },
+                        Err(reason) => HostScreensUpdatePhase::Failed { reason },
+                    };
+                    (update.id.as_str(), phase)
+                });
+                self.publish_status_with_update(&engine, status, completion);
                 // Agent Screens are either not installed or already at release X.
                 if ever_moved_skills {
-                    ever_moved_skills = false;
                     let line = format!("Updated host to {target_display}: Skills");
                     self.emit_activity_once(&engine, &format!("updated:{target_display}:skills"), "updated", &target_display, &line, serde_json::json!({ "pieces": ["Skills"] }));
                     engine.broadcast(ServerPush::ProvidersUpdated(engine.provider_configs()));
                 }
-                // Check if another retry was queued while we ran.
-                if self.take_queued_retry() {
-                    is_retry = true;
-                    continue;
-                }
                 return;
             }
 
+            if previous_hold.is_none() {
+                self.publish_status(&engine, status.clone());
+            }
             // 4. Agent Screens are installed and behind release X: require a helper matching X.
             let Some(helper_path) = matching_helper else {
                 status.screens.sync = PieceSyncState::NeedsHelper;
@@ -345,20 +610,48 @@ impl HostSync {
                 self.publish_status(&engine, status);
                 let line = format!("Host update to {target_display} needs Olo Agent Armada to connect once so Agent Screens can update");
                 self.emit_activity_once(&engine, &format!("needs_helper:{target_display}"), "needs_helper", &target_display, &line, serde_json::json!({}));
-                if self.take_queued_retry() {
-                    is_retry = true;
-                    continue;
+                if let Some(update) = confirmed {
+                    self.publish_update(&engine, &update.id, HostScreensUpdatePhase::Failed { reason: "Agent Screens needs the matching host helper.".into() });
                 }
                 return;
             };
 
-            // 5. Run `<helper> screen install --tag <X> [--repo <R>] --no-chrome --wait-for-network` (never `--under-screens`).
+            // A screen may stop before the helper finishes reporting its hold.
+            engine.endpoints.watch_account_screens(&engine, engine.screens.runtime());
+            // A retry while screens still hold the update refreshes the status in place.
             let stop_seq_before = self.state.lock().unwrap_or_else(|e| e.into_inner()).screen_stopped_seq;
+            if let Some(previous) = previous_hold {
+                engine.screens.invalidate_caches();
+                let held = match engine.all_screens_checked() {
+                    Some(screens) => {
+                        let running = screens.into_iter().filter(|s| s.running).map(|s| s.screen_id).collect::<Vec<_>>();
+                        (!running.is_empty()).then_some(running)
+                    }
+                    None => Some(previous),
+                };
+                if let Some(screens) = held {
+                    status.screens.sync = PieceSyncState::Held { screens };
+                    rebuild_pending(&mut status, &release, engine.screens.stale_installed().as_deref());
+                    self.publish_status(&engine, status);
+                    drop(engine);
+                    if self.wait_while_held(weak_engine, &release, stop_seq_before) {
+                        continue;
+                    }
+                    return;
+                }
+            }
             status.screens.sync = PieceSyncState::Updating;
             rebuild_pending(&mut status, &release, engine.screens.stale_installed().as_deref());
             self.publish_status(&engine, status);
 
-            let outcome = self.run_screens_install(&engine, &helper_path, &target_spec, release.repo.as_deref());
+            let reloading = confirmed.as_ref().map(|_| Arc::new(Mutex::new(Vec::new())));
+            if let Some(reloading) = &reloading {
+                self.state.lock().unwrap_or_else(|e| e.into_inner()).reloading_screens = Some(Arc::clone(reloading));
+            }
+            let outcome = self.run_screens_install(&engine, &helper_path, &target_spec, release.repo.as_deref(), confirmed.as_ref().zip(reloading.as_deref()));
+            if reloading.is_some() {
+                self.state.lock().unwrap_or_else(|e| e.into_inner()).reloading_screens = None;
+            }
             if self.stop.load(Ordering::SeqCst) {
                 return;
             }
@@ -390,20 +683,27 @@ impl HostSync {
                     };
                     moved.push(screens_piece);
                     if ever_moved_skills {
-                        ever_moved_skills = false;
                         moved.push("Skills".into());
                     }
                     let final_status = looked.unwrap_or_else(|| self.inspect_release(&engine, &release, skills_err.as_deref()).status);
-                    self.publish_status(&engine, final_status);
                     let line = format!("Updated host to {target_display}: {}", moved.join(", "));
                     let dedup_key = if is_retry { format!("updated-retry:{target_display}:{}", self.retry_seq()) } else { format!("updated:{target_display}") };
-                    self.emit_activity_once(&engine, &dedup_key, "updated", &target_display, &line, serde_json::json!({ "pieces": moved, "screens_updated": true, "screens_from": screens_from }));
-                    engine.broadcast(ServerPush::ScreensUpdated(engine.all_screens()));
+                    let completion = if let Some((update, reloading)) = confirmed.as_ref().zip(reloading) {
+                        let (reloads, complete) = {
+                            let mut captured = reloading.lock().unwrap_or_else(|e| e.into_inner());
+                            let complete = engine.capture_running_screens(&mut captured).is_some();
+                            (std::mem::take(&mut *captured), complete)
+                        };
+                        let Some(reloaded) = engine.finish_screens_update(&update.id, &update.actor, &target_display, reloads, &self.stop) else { return };
+                        let phase = if complete { HostScreensUpdatePhase::Finished { reloaded } } else { HostScreensUpdatePhase::Failed { reason: SCREENS_INVENTORY_UNAVAILABLE.into() } };
+                        Some((update.id.as_str(), phase))
+                    } else {
+                        self.emit_activity_once(&engine, &dedup_key, "updated", &target_display, &line, serde_json::json!({ "pieces": moved, "screens_updated": true, "screens_from": screens_from }));
+                        None
+                    };
+                    self.publish_status_with_update(&engine, final_status, completion);
+                    engine.screens_changed();
                     engine.broadcast(ServerPush::ProvidersUpdated(engine.provider_configs()));
-                    if self.take_queued_retry() {
-                        is_retry = true;
-                        continue;
-                    }
                     return;
                 }
                 InstallOutcome::Held(screens) => {
@@ -416,27 +716,49 @@ impl HostSync {
                     rebuild_pending(&mut held_status, &release, engine.screens.stale_installed().as_deref());
                     self.publish_status(&engine, held_status);
 
-                    let named = if held_screens.is_empty() { "running screens".to_owned() } else { held_screens.join(", ") };
-                    let line = format!("Agent Screens update to {target_display} is waiting for running screens to stop: {named}");
-                    self.emit_activity_once(&engine, &format!("held:{target_display}:{named}"), "held", &target_display, &line, serde_json::json!({ "screens": held_screens }));
+                    let line = format!("Agent Screens update to {target_display} is waiting for running screens to stop.");
+                    self.emit_activity_once(&engine, &format!("held:{target_display}"), "held", &target_display, &line, serde_json::json!({ "screens": [] }));
+                    if let Some(update) = confirmed.take() {
+                        self.publish_update(&engine, &update.id, HostScreensUpdatePhase::Failed { reason: "Agent Screens is waiting for running screens to stop.".into() });
+                    }
 
-                    // Ensure the account's own runtime `olo-screens` folder is also watched via
-                    // inotify (agent runs are already watched when started), then park on condvar
-                    // with zero timers until screens stop, HostSyncRetry arrives, or shutdown.
-                    engine.endpoints.watch_account_screens(&engine, engine.screens.runtime());
                     drop(engine);
-                    if !self.wait_while_held(&weak_engine, &release, stop_seq_before) {
+                    if !self.wait_while_held(weak_engine, &release, stop_seq_before) {
                         return;
                     }
                     // Loop around and run the install now that screens have stopped (or retry was asked).
                     continue;
                 }
+                InstallOutcome::InventoryUnavailable => {
+                    let mut kept = self.inspect_release(&engine, &release, skills_err.as_deref()).status;
+                    if matches!(kept.screens.sync, PieceSyncState::Pending { .. })
+                        && let Some(sync @ (PieceSyncState::Held { .. } | PieceSyncState::Pending { .. } | PieceSyncState::Failed { .. })) = previous_sync
+                    {
+                        kept.screens.sync = sync;
+                    }
+                    let held = matches!(kept.screens.sync, PieceSyncState::Held { .. });
+                    rebuild_pending(&mut kept, &release, engine.screens.stale_installed().as_deref());
+                    let completion = confirmed.as_ref().map(|update| (update.id.as_str(), HostScreensUpdatePhase::Failed { reason: SCREENS_INVENTORY_UNAVAILABLE.into() }));
+                    self.publish_status_with_update(&engine, kept, completion);
+                    confirmed = None;
+                    if held {
+                        drop(engine);
+                        if self.wait_while_held(weak_engine, &release, stop_seq_before) {
+                            continue;
+                        }
+                    }
+                    return;
+                }
                 InstallOutcome::Failed(reason) => {
                     let mut fail_status = looked.unwrap_or_else(|| self.inspect_release(&engine, &release, skills_err.as_deref()).status);
-                    fail_status.screens.sync = PieceSyncState::Failed { reason: reason.clone() };
-                    rebuild_pending(&mut fail_status, &release, engine.screens.stale_installed().as_deref());
                     let newer = release_ordering(fail_status.screens.release.as_deref(), fail_status.screens.version.as_deref(), release.tag.as_deref(), release.version.as_deref())
                         == Some(std::cmp::Ordering::Greater);
+                    if confirmed.is_some() && (!fail_status.screens.installed || newer) {
+                        fail_status.screens.sync = if newer { PieceSyncState::Current } else { PieceSyncState::NotInstalled };
+                    } else {
+                        fail_status.screens.sync = PieceSyncState::Failed { reason: reason.clone() };
+                    }
+                    rebuild_pending(&mut fail_status, &release, engine.screens.stale_installed().as_deref());
                     let (guidance, recovery) = if !fail_status.screens.installed {
                         ("Choose Set Up Agent Screens in Olo Agent Armada.", SCREENS_MISSING)
                     } else if newer {
@@ -444,75 +766,74 @@ impl HostSync {
                     } else {
                         ("Press Update in Olo Agent Armada to try again.", reason.as_str())
                     };
-                    self.publish_status(&engine, fail_status);
+                    let completion = confirmed.as_ref().map(|update| (update.id.as_str(), HostScreensUpdatePhase::Failed { reason: reason.clone() }));
+                    self.publish_status_with_update(&engine, fail_status, completion);
 
                     let line = format!("Agent Screens update to {target_display} failed: {reason}. {guidance}");
                     self.emit_activity_once(&engine, &format!("failed:{target_display}:{reason}"), "failed", &target_display, &line, serde_json::json!({ "reason": recovery }));
 
-                    // Never loop automatically on failure: exit unless an explicit HostSyncRetry
-                    // arrived while we were running.
-                    if self.take_queued_retry() {
-                        is_retry = true;
-                        continue;
-                    }
                     return;
                 }
             }
         }
     }
 
-    fn take_queued_retry(&self) -> bool {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let queued = st.retry_requested;
-        st.retry_requested = false;
-        queued
-    }
-
     fn retry_seq(&self) -> u64 {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).retry_seq
     }
 
-    /// Wait without timers while `Held`. Returns `true` when it is time to attempt the install
-    /// again (all holding screens have stopped, or an operator requested `HostSyncRetry`), or
-    /// `false` when the daemon is shutting down.
+    /// Wait without timers while screens hold the install. Resume it when the screens stop,
+    /// or return to the worker's queue when a person requests another inspection.
     fn wait_while_held(&self, weak_engine: &Weak<ArmadaEngine>, release: &DaemonRelease, mut seen_stop: u64) -> bool {
-        let mut seen_retry = self.state.lock().unwrap_or_else(|e| e.into_inner()).retry_seq;
         loop {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if self.stop.load(Ordering::SeqCst) {
                 return false;
             }
-            if st.retry_requested || st.retry_seq != seen_retry {
-                st.retry_requested = false;
-                return true;
+            if st.retry_requested || st.confirmed_update.is_some() {
+                return false;
             }
-            if st.screen_stopped_seq == seen_stop {
-                st = self.wake.wait(st).unwrap_or_else(|e| e.into_inner());
+            let screens_changed = st.screen_stopped_seq != seen_stop && st.screen_inventory_complete;
+            if !screens_changed && !st.pool_refresh_requested {
+                drop(self.wake.wait(st).unwrap_or_else(|e| e.into_inner()));
                 continue;
             }
-            seen_stop = st.screen_stopped_seq;
-            seen_retry = st.retry_seq;
+            let pending_stop = st.screen_stopped_seq;
+            st.pool_refresh_requested = false;
+            let mut status = st.status.clone();
             drop(st);
 
             let Some(engine) = weak_engine.upgrade() else { return false };
-            engine.screens.invalidate_caches();
-            let still_running: Vec<String> = engine.all_screens().into_iter().filter(|s| s.running).map(|s| s.screen_id).collect();
-            if still_running.is_empty() {
-                return true;
-            }
-            // Some screens still run: update the holding list and keep waiting.
-            let mut status = self.state.lock().unwrap_or_else(|e| e.into_inner()).status.clone();
-            if status.screens.sync != (PieceSyncState::Held { screens: still_running.clone() }) {
+            if screens_changed && let Some(still_running) = engine.verified_running_screens() {
+                seen_stop = pending_stop;
+                if still_running.is_empty() {
+                    return true;
+                }
                 status.screens.sync = PieceSyncState::Held { screens: still_running };
-                rebuild_pending(&mut status, release, engine.screens.stale_installed().as_deref());
-                self.publish_status(&engine, status);
             }
+            self.refresh_pool_status(&engine, release, &mut status);
+            self.publish_status(&engine, status);
         }
     }
 
+    fn refresh_pool_status(&self, engine: &ArmadaEngine, release: &DaemonRelease, status: &mut HostPiecesStatus) {
+        status.pool = self.inspect_pool(engine, release);
+        rebuild_pending(status, release, engine.screens.stale_installed().as_deref());
+    }
+
     fn publish_status(&self, engine: &ArmadaEngine, status: HostPiecesStatus) {
+        self.publish_status_with_update(engine, status, None);
+    }
+
+    fn publish_status_with_update(&self, engine: &ArmadaEngine, mut status: HostPiecesStatus, phase: Option<(&str, HostScreensUpdatePhase)>) {
         let changed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            status.screens_update = st.status.screens_update.clone();
+            if let Some((id, phase)) = phase
+                && let Some(update) = status.screens_update.as_mut().filter(|update| update.id == id)
+            {
+                update.phase = phase;
+            }
             let diff = st.status != status;
             st.status = status.clone();
             diff
@@ -520,6 +841,19 @@ impl HostSync {
         if changed {
             engine.broadcast(ServerPush::HostPiecesUpdated(status));
         }
+    }
+
+    fn publish_update(&self, engine: &ArmadaEngine, id: &str, phase: HostScreensUpdatePhase) {
+        let status = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(update) = st.status.screens_update.as_mut().filter(|update| update.id == id) else { return };
+            if update.phase == phase {
+                return;
+            }
+            update.phase = phase;
+            st.status.clone()
+        };
+        engine.broadcast(ServerPush::HostPiecesUpdated(status));
     }
 
     fn emit_activity_once(&self, engine: &ArmadaEngine, dedup_key: &str, kind: &str, target: &str, summary: &str, extra: serde_json::Value) {
@@ -659,6 +993,8 @@ impl HostSync {
             helper: helper_piece,
             skills: skills_piece,
             pending_updates: Vec::new(),
+            can_update_running_screens: release.is_release,
+            screens_update: None,
         };
         rebuild_pending(&mut status, release, engine.screens.stale_installed().as_deref());
         Inspection { status, helper: matching_helper, screens_behind, screens_from, screens: seen }
@@ -743,6 +1079,7 @@ impl HostSync {
     fn inspect_pool(&self, engine: &ArmadaEngine, release: &DaemonRelease) -> HostPieceInfo {
         let pool_bin = engine.home_dir.join(".local/share/olo/pool/olo-pool-host");
         if !pool_bin.is_file() {
+            self.state.lock().unwrap_or_else(|e| e.into_inner()).live_pool = None;
             return HostPieceInfo {
                 name: "Token Pool".into(),
                 installed: false,
@@ -754,9 +1091,25 @@ impl HostSync {
         let link = std::fs::read_link(&pool_bin).ok().map(|p| p.to_string_lossy().into_owned());
         // A desktop pool can answer while the installed host service is
         // stopped. Its release says nothing about the host binary.
-        let live = engine.pool.host().and_then(|path| crate::pool::PoolAt::Named(path).ask(&serde_json::json!({ "do": "status" })).ok());
+        let stamp = |path: &Path| std::fs::metadata(path).ok().filter(|meta| meta.file_type().is_socket()).map(|meta| (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()));
+        let socket = engine.pool.host();
+        let (identity, live) = if let Some((path, before)) = socket.as_deref().and_then(|path| Some((path, stamp(path)?))) {
+            let answer = UnixStream::connect(path).and_then(|stream| crate::pool::PoolAt::ask_on(stream, &serde_json::json!({ "do": "status" })));
+            let same = stamp(path) == Some(before);
+            let transient = answer.as_ref().is_err_and(|error| matches!(error.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
+            if same
+                && transient
+                && let Some((_, previous)) = self.state.lock().unwrap_or_else(|e| e.into_inner()).live_pool.as_ref().filter(|(old, _)| *old == before)
+            {
+                return previous.clone();
+            }
+            (same.then_some(before), answer.ok().filter(|_| same))
+        } else {
+            (None, None)
+        };
         let live_release = live.as_ref().and_then(|v| v["release"].as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
         let live_version = live.as_ref().and_then(|v| v["release_version"].as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        let verified_live = live_release.is_some() || live_version.is_some();
         let disk_release = if live_release.is_some() { None } else { self.probe_pool_release(&engine.home_dir, &pool_bin) };
         let installed_release = live_release.or(disk_release);
         let pool_is_newer = release_ordering(installed_release.as_deref(), live_version.as_deref(), release.tag.as_deref(), release.version.as_deref()) == Some(std::cmp::Ordering::Greater);
@@ -768,14 +1121,9 @@ impl HostSync {
         } else {
             PieceSyncState::Pending { reason: "Token Pool on this host is behind the daemon release. Update this host in Olo Agent Armada.".into() }
         };
-        HostPieceInfo {
-            name: "Token Pool".into(),
-            installed: true,
-            release: installed_release,
-            version: live_version.or(link),
-            target_release: release.display.clone(),
-            sync,
-        }
+        let piece = HostPieceInfo { name: "Token Pool".into(), installed: true, release: installed_release, version: live_version.or(link), target_release: release.display.clone(), sync };
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).live_pool = identity.filter(|_| verified_live).map(|identity| (identity, piece.clone()));
+        piece
     }
 
     fn probe_pool_release(&self, home: &Path, pool_bin: &Path) -> Option<String> {
@@ -803,16 +1151,33 @@ impl HostSync {
     }
 
     /// Run `<helper> screen install --tag <spec> [--repo <repo>] --no-chrome --wait-for-network`
-    /// (never `--under-screens`, never `latest`). `repo` publishes this daemon's release, so
+    /// Only a confirmed update can add `--under-screens`. `repo` publishes this daemon's release, so
     /// the tag and its repository come from one build: an Olo the account installed from
     /// another repository can't send the install there. Without one (a release built
     /// without the stamp), the helper chooses the repository itself.
-    fn run_screens_install(&self, engine: &ArmadaEngine, helper: &Path, target_spec: &str, repo: Option<&str>) -> InstallOutcome {
+    fn run_screens_install(
+        &self,
+        engine: &ArmadaEngine,
+        helper: &Path,
+        target_spec: &str,
+        repo: Option<&str>,
+        confirmed: Option<(&ConfirmedUpdate, &Mutex<Vec<crate::screens::ScreenReload>>)>,
+    ) -> InstallOutcome {
         use std::os::unix::process::CommandExt as _;
         let mut cmd = olo_armada_proto::fds::command(helper);
         cmd.args(["screen", "install", "--tag", target_spec]);
         if let Some(repo) = repo {
             cmd.args(["--repo", repo]);
+        }
+        let under_screens = if let Some((_, reloading)) = confirmed {
+            let mut captured = reloading.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(running) = engine.capture_running_screens(&mut captured) else { return InstallOutcome::InventoryUnavailable };
+            running
+        } else {
+            false
+        };
+        if under_screens {
+            cmd.arg("--under-screens");
         }
         cmd.args(["--no-chrome", "--wait-for-network"])
             .env("HOME", &engine.home_dir)
@@ -851,7 +1216,18 @@ impl HostSync {
             st.active_child_pid = Some(child.id());
             child
         };
-        let output = child.wait_with_output();
+        let output = if let Some((update, reloading)) = confirmed {
+            let mut noted_installing = false;
+            Self::read_install_progress(child, |step, permille| {
+                if under_screens && step == "installing" && !noted_installing {
+                    engine.capture_running_screens(&mut reloading.lock().unwrap_or_else(|e| e.into_inner()));
+                    noted_installing = true;
+                }
+                self.publish_update(engine, &update.id, HostScreensUpdatePhase::Updating { step: Some(step.to_owned()), permille });
+            })
+        } else {
+            child.wait_with_output()
+        };
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.active_child_pid = None;
@@ -864,11 +1240,39 @@ impl HostSync {
         let stderr = String::from_utf8_lossy(&output.stderr);
         parse_install_outcome(output.status.code(), &stdout, &stderr)
     }
+
+    fn read_install_progress(mut child: std::process::Child, mut progress: impl FnMut(&str, Option<u16>)) -> std::io::Result<std::process::Output> {
+        let mut stderr_pipe = child.stderr.take().unwrap();
+        std::thread::scope(|scope| {
+            let diagnostics = scope.spawn(move || {
+                let mut stderr = Vec::new();
+                let _ = stderr_pipe.read_to_end(&mut stderr);
+                stderr
+            });
+            let mut stdout = Vec::new();
+            for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line)
+                    && let Some(step @ ("downloading" | "unpacking" | "installing")) = value.get("doing").and_then(|value| value.as_str())
+                {
+                    let permille = value.get("fraction").and_then(|fraction| fraction.as_f64()).filter(|n| (0.0..=1.0).contains(n)).map(|n| (n * 1000.0).round() as u16);
+                    progress(step, permille);
+                } else {
+                    stdout.extend_from_slice(line.as_bytes());
+                    stdout.push(b'\n');
+                }
+            }
+            let status = child.wait()?;
+            Ok(std::process::Output { status, stdout, stderr: diagnostics.join().unwrap_or_default() })
+        })
+    }
 }
+
+const SCREENS_INVENTORY_UNAVAILABLE: &str = "The host did not list its Agent Screens.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum InstallOutcome {
     Installed,
+    InventoryUnavailable,
     Held(Vec<String>),
     Failed(String),
 }
@@ -883,9 +1287,6 @@ fn installed_as_asked(seen: &ScreensSeen, release: &DaemonRelease, target: &str)
     if !seen.installed {
         return Err(SCREENS_MISSING.into());
     }
-    if !seen.isolates {
-        return Err("the helper ended, and Olo on this host still keeps every agent's screens in the account's folder".into());
-    }
     if let Some(problem) = seen.problem {
         return Err(problem.into());
     }
@@ -893,7 +1294,7 @@ fn installed_as_asked(seen: &ScreensSeen, release: &DaemonRelease, target: &str)
     let version_ok = release.version.as_deref().is_none_or(|v| seen.version.as_deref() == Some(v));
     let repo_ok = release.repo.as_deref().is_none_or(|r| seen.repo.as_deref().is_some_and(|have| have.eq_ignore_ascii_case(r)));
     if tag_ok && version_ok && repo_ok {
-        return Ok(());
+        return if seen.isolates { Ok(()) } else { Err("Agent Screens still keeps every agent's screens in the account's folder".into()) };
     }
     let here = format_release_name(seen.tag.as_deref(), seen.version.as_deref()).unwrap_or_else(|| "a release it doesn't name".into());
     let recorded = match (&seen.tag, &seen.repo) {
@@ -902,8 +1303,8 @@ fn installed_as_asked(seen: &ScreensSeen, release: &DaemonRelease, target: &str)
         (Some(_), None) => ", with no repository recorded".into(),
     };
     Err(match release.repo.as_deref() {
-        Some(to) => format!("the helper ended without installing {target} from {to}: Agent Screens here are {here}{recorded}"),
-        None => format!("the helper ended without installing {target}: Agent Screens here are {here}{recorded}"),
+        Some(to) => format!("Agent Screens here are {here}{recorded}. The update requires {target} from {to}"),
+        None => format!("Agent Screens here are {here}{recorded}. The update requires {target}"),
     })
 }
 
@@ -939,13 +1340,12 @@ fn rebuild_pending(status: &mut HostPiecesStatus, release: &DaemonRelease, stale
 
     match &status.screens.sync {
         PieceSyncState::Held { screens } => {
-            let named = if screens.is_empty() { "running screens".to_owned() } else { screens.join(", ") };
             pending.push(PendingPieceUpdate {
                 piece: "screens".into(),
                 name: "Agent Screens".into(),
                 from: status.screens.release.clone(),
                 to: to.clone(),
-                reason: format!("Waiting for running screens to stop: {named}"),
+                reason: "Waiting for running screens to stop.".into(),
                 held_by: screens.clone(),
                 failed: false,
                 needs_app: false,
@@ -1073,6 +1473,88 @@ fn run_command_bounded(cmd: &mut std::process::Command, limit: Duration) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issue209_worker_spawn_failure_drops_the_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = ArmadaEngine::open_in(dir.path().join("state"), dir.path().join("armada.sock"), dir.path().join("home"), "dana".into(), dir.path().join("run")).unwrap();
+        let sync = Arc::new(HostSync::new(&engine.home_dir, &engine.state_dir));
+        {
+            let mut state = sync.state.lock().unwrap();
+            state.enabled = true;
+            state.status.screens.sync = PieceSyncState::Failed { reason: "previous install failed".into() };
+            state.status.screens_update = Some(HostScreensUpdate { id: "confirmed".into(), release: "v2026.12.10.3".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } });
+            state.confirmed_update = Some(ConfirmedUpdate { id: "confirmed".into(), actor: Actor::default() });
+        }
+        sync.spawn_worker_with(&engine, false, |_, _, _| Err(std::io::Error::other("test worker did not start")));
+        let status = sync.snapshot().unwrap();
+        let receipt = status.screens_update.unwrap();
+        assert_eq!(receipt.id, "confirmed");
+        assert!(matches!(receipt.phase, HostScreensUpdatePhase::Failed { .. }), "{receipt:?}");
+        let mut state = sync.state.lock().unwrap();
+        assert!(!state.worker_running);
+        assert!(state.confirmed_update.take().is_none(), "a later pool change could run the rejected confirmation");
+    }
+
+    #[test]
+    fn issue209_handoff_resume_restarts_inspection_after_the_old_worker_exits() {
+        use std::time::Instant;
+        for (overlapping, held) in [(false, false), (false, true), (true, false), (true, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let engine = ArmadaEngine::open_in(dir.path().join("state"), dir.path().join("armada.sock"), dir.path().join("home"), "dana".into(), dir.path().join("run")).unwrap();
+            let sync = Arc::new(HostSync::new(&engine.home_dir, &engine.state_dir));
+            let pushes = engine.subscribe_push();
+            {
+                let mut st = sync.state.lock().unwrap();
+                st.enabled = true;
+                st.release.is_release = false;
+                st.status.screens.sync = if held { PieceSyncState::Held { screens: vec!["qa".into()] } } else { PieceSyncState::Updating };
+                st.status.screens_update = Some(HostScreensUpdate { id: "interrupted".into(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } });
+                st.confirmed_update = Some(ConfirmedUpdate { id: "interrupted".into(), actor: Actor::default() });
+            }
+            let (go, wait) = std::sync::mpsc::channel();
+            let mut worker = None;
+            if overlapping {
+                sync.spawn_worker_with(&engine, false, |sync, weak, startup| {
+                    worker = Some(std::thread::spawn(move || {
+                        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                        sync.worker_loop(weak, startup);
+                    }));
+                    Ok(())
+                });
+            }
+            sync.shutdown();
+            sync.resume_after_handoff(&engine);
+            if let Some(worker) = worker {
+                {
+                    let st = sync.state.lock().unwrap();
+                    assert!(st.worker_running && st.resume_after_handoff && sync.stop.load(Ordering::SeqCst));
+                }
+                go.send(()).unwrap();
+                worker.join().unwrap();
+            }
+            let ServerPush::HostPiecesUpdated(interrupted) = pushes.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("the interrupted receipt was not published") };
+            assert!(
+                if held { matches!(interrupted.screens.sync, PieceSyncState::Held { .. }) } else { matches!(interrupted.screens.sync, PieceSyncState::Failed { .. }) },
+                "the interrupted state was not published before reinspection: {:?}",
+                interrupted.screens
+            );
+            assert!(interrupted.screens_update.is_some_and(|update| matches!(update.phase, HostScreensUpdatePhase::Failed { .. })));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let st = sync.state.lock().unwrap();
+                if !st.worker_running && !sync.stop.load(Ordering::SeqCst) {
+                    assert!(!st.resume_after_handoff && st.confirmed_update.is_none());
+                    assert!(matches!(st.status.screens.sync, PieceSyncState::NotInstalled));
+                    assert!(st.status.screens_update.as_ref().is_some_and(|update| matches!(update.phase, HostScreensUpdatePhase::Failed { .. })));
+                    break;
+                }
+                assert!(Instant::now() < deadline, "host sync did not resume after handoff rollback");
+                drop(st);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
 
     #[test]
     fn parse_install_outcome_distinguishes_installed_held_and_failed() {

@@ -13,6 +13,9 @@ sound = ["dep:olo-system"]
 [dependencies]
 olo-system = { workspace = true, optional = true }
 openh264 = "0.9"
+# Full-range BT.709 for RDP's H.264 (MS-RDPEGFX 3.3.8.3.1), which
+# OpenH264's own conversion (limited BT.601) can't make; SIMD.
+yuv = "0.8.23"
 libc = "0.2"
 # NVENC's declarations, nothing linked (nvenc.rs opens the library).
 nvenc-sys = { path = "../../vendor/nvenc-sys" }

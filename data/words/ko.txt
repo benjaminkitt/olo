@@ -154,6 +154,9 @@ SSH 키 1개
 1 screen
 화면 1개
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+이 호스트에서 화면 1개가 실행 중입니다: {}. 에이전트 화면을 업데이트하면 이 화면이 다시 로드됩니다. 창은 돌아오지만 진행 중인 작업은 손실될 수 있으며 화면을 사용하는 에이전트의 작업은 중단됩니다.
+
 1 second
 1초
 
@@ -441,6 +444,12 @@ A Vault is a project’s. Launch a lead agent to make this host’s first projec
 
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 금고는 프로젝트에 속합니다. 리드 에이전트를 시작해 이 호스트의 첫 프로젝트를 만드세요.
+
+A Vault item can have up to 100 attachments.
+금고 항목 하나에는 첨부 항목을 100개까지 넣을 수 있습니다.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+금고 항목 하나의 첨부 항목은 모두 합쳐 64 MB까지입니다.
 
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 서버나 wg-quick에서 받은 WireGuard 파일은 키와 함께 저장합니다. 연결 중에는 그 파일에 지정된 DNS 서버만 사용합니다.
@@ -1588,6 +1597,12 @@ An app
 An application is keeping the display awake.
 앱이 화면이 꺼지지 않게 유지하고 있습니다.
 
+An attachment can hold up to 8 MB.
+첨부 항목 하나는 8 MB까지입니다.
+
+An attachment needs a name of one line, up to 255 characters.
+첨부 항목에는 255자 이내의 한 줄짜리 이름이 필요합니다.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 호스트의 기록에 따르면 이전 설정이 여기서 olo-agent-armada에 암호 없는 sudo를 주었습니다. 그것이 있는 동안에는 샌드박스가 없으니 이 호스트의 모든 에이전트가 root가 될 수 있습니다.
 
@@ -2292,6 +2307,12 @@ Attaching terminal stream…
 
 Attachments
 첨부 항목
+
+Attachments and sections
+첨부 항목과 섹션
+
+Attachments and tags
+첨부 항목과 태그
 
 Attach…
 첨부…
@@ -3442,6 +3463,9 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 미리보려면 항목을 하나만 선택하세요.
 
+Choose one item alone to see its fields.
+필드를 보려면 항목을 하나만 선택하세요.
+
 Choose the accounts of this computer’s Token Manager to sync.
 동기화할 이 컴퓨터 Token Manager의 계정을 선택하세요.
 
@@ -4174,8 +4198,17 @@ Copied
 Copied a reference to {}.
 {} 참조를 복사했습니다.
 
+Copied a reference to “{}” of “{}”.
+“{1}”의 “{0}” 참조를 복사했습니다.
+
+Copied a reference to “{}”.
+“{}” 참조를 복사했습니다.
+
 Copied from {0}’s terminal: {1} characters
 other: {0}의 터미널에서 복사함: {1}자
+
+Copied references to {n} items.
+other: 항목 {n}개의 참조를 복사했습니다.
 
 Copied the reference to “{}”’s {}.
 ‘{}’의 {} 필드 참조를 복사했습니다.
@@ -4185,6 +4218,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} 복사 완료. {}초 후 클립보드에서 지웁니다.
+
+Copied “{}”.
+“{}” 복사 완료.
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+“{}” 복사 완료. {}초 뒤 클립보드에서 지워집니다.
 
 Copied!
 복사했습니다!
@@ -4522,8 +4561,14 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 키를 읽을 수 없습니다: {}
 
+Couldn’t read this item’s fields
+이 항목의 필드를 읽을 수 없습니다
+
 Couldn’t read your password store: {}
 암호 저장소를 읽을 수 없습니다: {}
+
+Couldn’t read “{}”: {}.
+“{}”을(를) 읽을 수 없습니다: {}.
 
 Couldn’t remove
 제거할 수 없음
@@ -4551,6 +4596,12 @@ Couldn’t save the settings: {}
 
 Couldn’t save your passwords: {}
 암호를 저장할 수 없습니다: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+{1}의 금고에서 {0}을(를) 저장할 수 없습니다: {2}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+이 컴퓨터의 금고에서 {}을(를) 저장할 수 없습니다: {}.
 
 Couldn’t save {}: {}.
 {}을(를) 저장할 수 없습니다: {}.
@@ -6577,6 +6628,9 @@ Fine-tuned on your newest commands a minute after you type them
 Finger
 손가락
 
+Fingerprint
+지문
+
 Fingerprint:
 지문:
 
@@ -7489,6 +7543,9 @@ Hide Chat List
 Hide Deskbar
 Deskbar 가리기
 
+Hide Details
+세부 사항 숨기기
+
 Hide List
 목록 가리기
 
@@ -7675,6 +7732,12 @@ TLS를 통한 IMAP은 포트 993을 씁니다.
 INI
 INI
 
+Imported From
+가져온 곳
+
+Imported “{}” into the Vault without its {}.
+“{}”을(를) {} 없이 금고로 가져왔습니다.
+
 Its menu needs you: slow response
 메뉴가 기다리고 있습니다: 응답 지연
 
@@ -7686,6 +7749,9 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n}줄 보관
+
+Key Type
+키 유형
 
 Leftovers
 남은 파일
@@ -7737,6 +7803,9 @@ If it does, confirm here, and on the phone too.
 
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 터치패드에 아무것도 표시되지 않으면 소매가 닿지 않은 것입니다. 스페이스 바를 눌러 건너뛰세요.
+
+If you wait, Agent Screens updates by itself when the screens have stopped.
+기다리면 화면이 멈춘 뒤 에이전트 화면이 자동으로 업데이트됩니다.
 
 Ignore
 무시
@@ -8128,6 +8197,9 @@ Installed, but its service isn’t running.
 Installing
 설치 중
 
+Installing Olo
+Olo 설치 중
+
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 서비스를 설치하면 팬이 더 일찍 작동합니다. 기본적으로 적응형 성능 모드는 “시원하게”를, 저지연 모드는 “더 시원하게”를 사용합니다. 배터리 절약 모드와 자동으로 설정한 모드에서는 펌웨어 설정을 사용합니다.
 
@@ -8482,6 +8554,18 @@ No app can use it
 No built-in camera
 내장 카메라 없음
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+표시하지 않습니다. 공유하면 에이전트가 이 키로 SSH에 로그인할 수 있습니다.
+
+Not shown. Agents sign in through SSH with it.
+표시하지 않습니다. 에이전트가 이 키로 SSH에 로그인합니다.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+표시하지 않습니다. 키 용도가 ‘사용 안 함’인 동안에는 사용되지 않습니다.
+
+Not shown. Only release signing uses it.
+표시하지 않습니다. 릴리스 서명에만 사용됩니다.
+
 Olo Doctor sets up this key
 Olo Doctor에서 이 키를 설정합니다
 
@@ -8530,6 +8614,15 @@ Open Videos Folder
 Photo
 사진
 
+Private Key
+개인 키
+
+Public Key
+공개 키
+
+Reading fields…
+필드 읽는 중…
+
 Recording {}
 녹화 중 {}
 
@@ -8557,6 +8650,9 @@ Reply withheld
 Reply withheld by the provider
 제공자가 응답을 보류함
 
+Reveal
+표시
+
 Rotate automatically in tablet mode
 태블릿 모드에서 자동으로 회전
 
@@ -8571,6 +8667,9 @@ other: 이 컴퓨터의 스크롤 기록이 이제 {n}줄입니다.
 
 Scrollback on {} is now {n} lines.
 other: {}의 스크롤 기록이 이제 {n}줄입니다.
+
+Select an item above to see its fields here.
+위에서 항목을 선택하면 그 필드를 여기에서 봅니다.
 
 Setting up the Vault service…
 금고 서비스 설정 중…
@@ -8653,6 +8752,15 @@ Timer
 Timer:
 타이머:
 
+Update Olo on this computer to see this item’s other fields here.
+이 항목의 다른 필드를 여기에서 보려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Update Olo on {} to see this item’s other fields here.
+이 항목의 다른 필드를 여기에서 보려면 {}의 Olo를 업데이트하세요.
+
+Vault Details
+금고 세부 사항
+
 Video
 비디오
 
@@ -8662,8 +8770,23 @@ other: 중단된 다운로드 {n}개가 남긴 파일을 삭제합니다.
 Clean pacman’s package cache?
 pacman의 패키지 캐시를 정리할까요?
 
+Websites
+웹사이트
+
 Your account can’t read {}.
 사용자 계정에서 {}을(를) 읽을 수 없습니다.
+
+attachments
+첨부 항목
+
+attachments and sections
+첨부 항목과 섹션
+
+attachments and tags
+첨부 항목과 태그
+
+attachments, sections and tags
+첨부 항목, 섹션, 태그
 
 can't reach the sound server
 사운드 서버에 연결할 수 없습니다
@@ -8671,14 +8794,26 @@ can't reach the sound server
 can't record
 녹음할 수 없습니다
 
+couldn’t read its attachment “{}”: {}
+첨부 항목 “{}”을(를) 읽을 수 없습니다: {}
+
 no windows open
 열린 창 없음
+
+sections
+섹션
+
+sections and tags
+섹션과 태그
 
 the camera gave no picture before the video ended
 비디오가 끝나기 전에 카메라가 화면을 보내지 않았습니다
 
 the camera stopped before it gave the picture
 카메라가 화면을 보내기 전에 멈췄습니다
+
+the host answered something else
+호스트가 다른 응답을 보냈습니다
 
 the microphone the person agreed to couldn't be opened
 승인한 마이크를 열지 못했습니다
@@ -9507,6 +9642,9 @@ Left empty, the tab shows what runs in it again: its program’s or coding agent
 
 Left Half
 왼쪽 절반
+
+Left Out
+제외됨
 
 Left Third
 왼쪽 ⅓
@@ -12743,7 +12881,7 @@ One differs from the next by
 인접한 두 값의 차이
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} 폴더에 파일 하나가 아직 남아 있을 수 있습니다. Agent ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
+{} 폴더에 파일 하나가 아직 남아 있을 수 있습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 같은 앱에서 제목과 내용이 같으면 표시 중이거나 읽지 않은 알림을 교체합니다.
@@ -15460,6 +15598,12 @@ Saved the vault “{}”.
 Saved to /etc/hosts.
 /etc/hosts에 저장했습니다.
 
+Saved {} from the Vault on {}.
+{1}의 금고에서 {0}을(를) 저장했습니다.
+
+Saved {} from this computer’s Vault.
+이 컴퓨터의 금고에서 {}을(를) 저장했습니다.
+
 Saved “{}”.
 ‘{}’을(를) 저장했습니다.
 
@@ -15586,6 +15730,9 @@ Screens on this computer
 Screens on {}
 {}의 화면
 
+Screens running on this host: {}. Update Now reloads them.
+이 호스트에서 실행 중인 화면: {}. 지금 업데이트하면 화면이 다시 로드됩니다.
+
 Screenshot
 스크린샷
 
@@ -15672,6 +15819,12 @@ Section:
 
 Section: {}
 섹션: {}
+
+Sections
+섹션
+
+Sections and tags
+섹션과 태그
 
 Secure Note
 보안 메모
@@ -16740,6 +16893,9 @@ Some files couldn’t be labelled for SELinux: {}
 
 Some items are left out…
 일부 항목은 제외됩니다…
+
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+일부 항목이 아직 ‘{}’에 남아 있을 수 있지만 Tracker가 해당 폴더를 읽지 못했습니다.
 
 Some of what changed takes effect only once the computer starts again.
 일부 변경 사항은 컴퓨터를 다시 시작한 뒤 적용됩니다.
@@ -18085,6 +18241,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 호스트에서 업로드 항목을 읽지 못했습니다. 업로드를 다시 시작하세요.
 
+The host did not list its Agent Screens.
+호스트가 에이전트 화면 목록을 반환하지 않았습니다.
+
 The host did not return a live run for elevation.
 호스트가 권한을 부여할 실행 중인 에이전트를 반환하지 않았습니다.
 
@@ -18123,6 +18282,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 호스트는 업데이트 후 한 번 기록을 읽어 여기에 표시합니다: {}% 읽음.
+
+The host release changed. Check Agent Screens again.
+호스트 버전이 바뀌었습니다. 에이전트 화면을 다시 확인하세요.
 
 The host said nothing for {} seconds.
 호스트가 {}초 동안 응답하지 않았습니다.
@@ -18850,6 +19012,12 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 이 컴퓨터의 센서는 앞에 사람이 있는지 감지합니다.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+이 컴퓨터의 Olo는 이전 버전이라 각 항목의 필드와 태그만 보관합니다. 첨부 항목과 섹션도 가져오려면 가져오기 전에 이 컴퓨터의 Olo를 업데이트하세요.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+이 컴퓨터의 Olo는 이전 버전이라 각 항목의 필드만 보관합니다. 첨부 항목, 섹션, 태그도 가져오려면 가져오기 전에 이 컴퓨터의 Olo를 업데이트하세요.
+
 This computer’s Token Manager
 이 컴퓨터의 Token Manager
 
@@ -18940,6 +19108,9 @@ This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
 표시되지 않는 {}이(가) 들어 있습니다: 복사할 수 없습니다.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+이제 이 호스트가 모든 내용을 보관할 수 있습니다. 나머지도 가져오려면 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
 This host isn’t connected.
 이 호스트는 연결되어 있지 않습니다.
 
@@ -18994,6 +19165,12 @@ This host’s Olo Agent Armada is older: update it to see its files.
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 이 호스트의 Olo Agent Armada는 이전 버전입니다. {}(으)로 업데이트하면 여기에서 스킬을 설치할 수 있습니다.
 
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+이 호스트의 금고는 아직 첨부 항목과 태그를 보관할 수 없습니다. 함께 가져오려면 가져오기 전에 ‘설정…’으로 금고를 설정하세요.
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+이 호스트의 금고 서비스는 이전 버전이라 각 항목의 필드만 보관합니다. 첨부 항목, 섹션, 태그도 가져오려면 가져오기 전에 ‘업데이트…’로 업데이트하세요.
+
 This host’s daemon is older than Run Again: update Olo there.
 이 호스트의 데몬은 '다시 실행'보다 오래된 버전입니다. 그 호스트에서 Olo를 업데이트하세요.
 
@@ -19047,6 +19224,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 
 This keyboard has no backlight.
 이 키보드에는 백라이트가 없습니다.
+
+The keyboard’s backlight can’t be changed while a remote device is connected.
+원격 기기가 연결되어 있는 동안에는 키보드 백라이트를 변경할 수 없습니다.
 
 This message had {n} files attached; only its words are filled in.
 other: 이 메시지에는 파일 {n}개가 첨부되어 있었습니다. 글자만 채워집니다.
@@ -19254,6 +19434,18 @@ To Do
 
 To allow it, you can also {}.
 {} 방법으로도 허용할 수 있습니다.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 ‘설정…’으로 이 호스트의 금고를 설정하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 이 컴퓨터의 Olo를 업데이트하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 {}의 Olo를 업데이트하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+나머지도 가져오려면 ‘업데이트…’로 금고 서비스를 업데이트하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
 
 To do
 할 일
@@ -20056,11 +20248,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 에이전트 화면 업데이트 (→ {})
 
+Update Agent Screens now?
+에이전트 화면을 지금 업데이트할까요?
+
 Update Interval
 갱신 간격
 
 Update Now
 지금 업데이트
+
+Update Now…
+지금 업데이트…
 
 Update Olo host helper
 Olo 호스트 도우미 업데이트
@@ -20080,6 +20278,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 여기서 변경하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
+Update Olo on this computer to manage servers for Antigravity.
+Antigravity 서버를 관리하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
+Update Olo on this computer to manage servers for Pi.
+Pi 서버를 관리하려면 이 컴퓨터의 Olo를 업데이트하세요.
+
 Update Olo on this computer to place pins.
 핀을 배치하려면 이 컴퓨터의 Olo를 업데이트하세요.
 
@@ -20094,6 +20298,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 여기서 변경하려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on {} to manage servers for Antigravity.
+Antigravity 서버를 관리하려면 {}의 Olo를 업데이트하세요.
+
+Update Olo on {} to manage servers for Pi.
+Pi 서버를 관리하려면 {}의 Olo를 업데이트하세요.
 
 Update Olo on {} to place pins.
 핀을 배치하려면 {}의 Olo를 업데이트하세요.
@@ -20127,6 +20337,9 @@ Update These {}…
 
 Update Token Manager
 Token Manager 업데이트
+
+Update and Reload
+업데이트하고 다시 로드
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 업데이트를 누르면 Rex 저장소에서 새 버전을 확인하고 있으면 설치합니다.
@@ -20270,7 +20483,7 @@ Upload failed. {}
 업로드에 실패했습니다. {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-업로드를 중지했지만 {}이(가) {} 폴더에 남아 제거하지 못했습니다. Agent ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
+업로드를 중지했지만 {}가 {} 폴더에 남아 제거하지 못했습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
 
 Upload stopped.
 업로드를 중지했습니다.
@@ -20718,6 +20931,15 @@ Waiting for it…
 
 Waiting for power
 전원 연결 대기 중
+
+Waiting for running screens to stop: {}.
+실행 중인 화면이 멈추기를 기다리는 중: {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+실행 중인 화면이 멈추기를 기다리는 중: {}. 화면이 멈추면 에이전트 화면이 자동으로 업데이트됩니다.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+실행 중인 화면이 멈추기를 기다리는 중: {}. 화면이 멈추면 에이전트 화면이 자동으로 업데이트됩니다. 지금 업데이트하면 화면이 다시 로드됩니다.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 실행 중인 화면이 멈추기를 기다립니다: {}. 세션을 중단하지 않고 업데이트하려면 먼저 중지하세요.
@@ -23356,6 +23578,9 @@ other: 백그라운드 프로세스 {n}개 우선순위 낮춤
 {n} Events Found
 other: 일정 {n}개 찾음
 
+{n} Items Are Incomplete
+other: 항목 {n}개가 불완전합니다
+
 {n} Items Selected
 other: 항목 {n}개 선택됨
 
@@ -23563,6 +23788,9 @@ other: {n}분
 {n} minutes ago
 other: {n}분 전
 
+{n} more
+other: 외 {n}개
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 other: {n}줄이 더 표시되지 않았습니다: 복사할 수 없습니다.
 
@@ -23601,6 +23829,9 @@ other: ~/.ssh의 다른 개인 키 {n}개
 
 {n} other projects need you
 other: 다른 프로젝트 {n}개가 응답을 기다림
+
+{n} other screens
+other: 다른 화면 {n}개
 
 {n} overdue
 other: 기한 지남 {n}건
@@ -23679,6 +23910,12 @@ other: 화면 {n}개
 
 {n} screens are in other projects.
 other: 다른 프로젝트에 화면 {n}개가 있습니다.
+
+{n} screens in other projects
+other: 다른 프로젝트의 화면 {n}개
+
+{n} screens reloaded.
+other: 화면 {n}개가 다시 로드되었습니다.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlay 수신기에 화면 {n}개를 표시 중입니다. 클릭해 일시 정지하거나 중지하세요.
@@ -24865,6 +25102,9 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 {} said:
 {} 응답:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+이 호스트에서 화면 {}개가 실행 중입니다: {}. 에이전트 화면을 업데이트하면 각 화면이 다시 로드됩니다. 창은 돌아오지만 진행 중인 작업은 손실될 수 있으며 화면을 사용하는 에이전트의 작업은 중단됩니다.
+
 {} selected
 {} 선택됨
 
@@ -24999,6 +25239,9 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 
 {} until about {}
 {} 약 {}까지
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} 님이 이 호스트의 에이전트 화면을 {} 버전으로 업데이트했습니다. 이 프로젝트에서 다시 로드된 실행 중인 화면: {}.
 
 {} updated this pin at {}.
 {}이(가) {}에 이 핀을 업데이트했습니다.
@@ -25437,6 +25680,12 @@ RAM의 {}%
 
 {}–{}% performance range
 성능 범위 {}~{}%
+
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{0}의 Olo는 이전 버전이라 각 항목의 필드와 태그만 보관합니다. 첨부 항목과 섹션도 가져오려면 가져오기 전에 {1}의 Olo를 업데이트하세요.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+{0}의 Olo는 이전 버전이라 각 항목의 필드만 보관합니다. 첨부 항목, 섹션, 태그도 가져오려면 가져오기 전에 {1}의 Olo를 업데이트하세요.
 
 {}’s Screens Can’t Be Reached
 {}의 화면에 연결할 수 없습니다
@@ -27523,6 +27772,9 @@ Notes appended from:
 Attachments carried over:
 유지한 첨부 파일:
 
+Attachments, sections and tags
+첨부 항목, 섹션, 태그
+
 Kept differing “{}” from “{}” under {}
 “{}” 필드의 값이 달라 “{}”의 값을 “{}”에 보관했습니다
 
@@ -28021,6 +28273,12 @@ The login service isn't answering ({})
 its connection ended
 연결 종료
 
+Connected from {}
+{}에서 연결됨
+
+Connected from {} over {}
+{1}를 통해 {0}에서 연결됨
+
 Can’t check passwords ({})
 암호를 확인할 수 없습니다({})
 
@@ -28446,6 +28704,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 에이전트 화면이 {} 버전보다 최신입니다. 설치된 버전을 유지하세요.
+
+Agent Screens is waiting for running screens to stop.
+에이전트 화면은 실행 중인 화면이 멈추기를 기다리는 중입니다.
 
 this release
 이번
@@ -29166,6 +29427,9 @@ nothing answers it
 
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 업그레이드 후 다시 시작할 때처럼 Tracker가 아직 응답하지 못할 때 Chrome의 “폴더에 표시” 등을 사용하면 {}. 복구하면 {} 파일을 설치해 D-Bus가 항상 Tracker를 시작합니다. 이 계정에만 적용되며 다른 데스크톱에서도 유효합니다. 파일을 지우면 되돌릴 수 있습니다.
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+업그레이드 후 다시 시작할 때처럼 Tracker가 아직 응답하지 못할 때 Chrome의 “폴더에 표시” 등을 사용하면 {}. Doctor는 D-Bus가 대신 Tracker를 시작하도록 설정할 수 없습니다. Olo 프로그램은 {}에 있으며, 이 경로에 백슬래시, 줄바꿈 또는 UTF-8이 아닌 문자가 있어 Doctor가 D-Bus 서비스 파일에 쓸 수 없습니다.
 
 Always Use Tracker
 항상 Tracker 사용
@@ -30637,6 +30901,9 @@ Browser에서 카메라를 사용 중입니다. 중지하려면 클릭하세요.
 Browser is using the microphone. Click to stop it.
 Browser에서 마이크를 사용 중입니다. 중지하려면 클릭하세요.
 
+Browser opens only HTML files from this computer.
+Browser는 이 컴퓨터의 파일 중 HTML 파일만 엽니다.
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 탭으로 돌아오면 Browser에서 페이지를 다시 불러옵니다. 메모리가 부족하면 절전 중인 탭의 메모리를 더 빨리 확보할 수 있습니다.
 
@@ -31027,11 +31294,8 @@ On for {}
 Open Link in New Tab
 새 탭에서 링크 열기
 
-Open Page
-페이지 열기
-
-Open Page…
-페이지 열기…
+Open File…
+파일 열기…
 
 Open Passwords
 Passwords 열기
@@ -31621,6 +31885,12 @@ MCP 서버 없음
 No skills
 스킬 없음
 
+Couldn’t read the MCP servers
+MCP 서버를 읽을 수 없습니다
+
+Couldn’t read the skills
+스킬을 읽을 수 없습니다
+
 Antigravity · Read only
 Antigravity · 읽기 전용
 
@@ -31644,6 +31914,9 @@ Needs Sign-In
 
 No sign-in
 로그인 불가
+
+Terminal sign-in
+터미널에서 로그인
 
 Timed out
 시간 초과
@@ -31714,8 +31987,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 호스트에서 SKILL.md가 있는 폴더를 선택하세요.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-여기서는 Claude Code에 로그인할 수 없습니다. 로그인한 프로그램에서 OAuth를 테스트하세요.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+여기서는 Codex만 로그인합니다. 다른 프로그램은 각 에이전트의 터미널에서 로그인합니다.
 
 Enter arguments as a JSON array of strings.
 인수를 JSON 문자열 배열로 입력하세요.
@@ -33319,6 +33592,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 이 호스트에서 설치 프로그램을 실행할 수 없습니다.
 
+This host cannot update Agent Screens through Armada.
+이 호스트에서는 Armada로 에이전트 화면을 업데이트할 수 없습니다.
+
 Trust local project files
 로컬 프로젝트 파일 신뢰
 
@@ -33637,6 +33913,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 사람만 공유 항목을 관리하거나 로그인할 수 있습니다.
 
+Only a person can update Agent Screens while screens run.
+화면이 실행 중일 때는 사람만 에이전트 화면을 업데이트할 수 있습니다.
+
 Operator Identity
 운영자 정보
 
@@ -33732,6 +34011,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 이 호스트의 에이전트 화면에서 사용합니다.
+
+Agent Screens updated to {}.
+에이전트 화면이 {} 버전으로 업데이트되었습니다.
+
+Agent Screens updates by itself when the screens have stopped.
+화면이 멈추면 에이전트 화면이 자동으로 업데이트됩니다.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+화면이 멈추면 에이전트 화면이 자동으로 업데이트됩니다. 에이전트 화면 페이지에서 지금 업데이트할 수도 있습니다.
 
 Always matches this Olo.
 항상 이 Olo와 같은 버전입니다.
@@ -35008,6 +35296,9 @@ Filter History…
 Agent Screens isn’t installed.
 에이전트 화면이 설치되어 있지 않습니다.
 
+Agent Screens needs the matching host helper.
+에이전트 화면에 버전이 맞는 호스트 도우미가 필요합니다.
+
 Couldn’t move to an agent screen
 에이전트 화면으로 이동할 수 없습니다
 
@@ -35046,6 +35337,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 에이전트 화면에서 해당 창이 어느 앱에 속하는지 확인할 수 없습니다.
+
+Agent Screens has no update to confirm.
+확인할 에이전트 화면 업데이트가 없습니다.
+
+Agent Screens is already updating.
+에이전트 화면이 이미 업데이트 중입니다.
 
 {} refused the move and gave no reason.
 {}에서 이유를 밝히지 않고 이동을 거부했습니다.
@@ -36060,3 +36357,231 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · 화면 기록기
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{}가 {} 폴더에 아직 남아 있을 수 있습니다. 에이전트 ▸ 붙여넣은 파일 제거…로 제거할 수 있습니다.
+
+{} is using this computer
+{}에서 이 컴퓨터를 사용하는 중입니다
+
+{} is signing in
+{}에서 로그인하는 중입니다
+
+Connected over {} since {}.
+{}을(를) 통해 {}부터 연결되어 있습니다.
+
+Press Return to disconnect it and lock this computer.
+Return 키로 연결을 끊고 이 컴퓨터를 잠급니다.
+
+Press Return to disconnect it.
+Return 키로 연결을 끊습니다.
+
+Remote Desktop
+원격 데스크톱
+
+Lets another device use this computer when you turn it on.
+켜 두면 다른 기기에서 이 컴퓨터를 사용할 수 있게 합니다.
+
+Wi-Fi “{}”
+Wi-Fi ‘{}’
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+원격 데스크톱(RDP) 앱만 있으면 다른 기기에서 이 컴퓨터를 사용할 수 있습니다. 서버는 Olo가 직접 실행합니다.
+
+Allow Remote Desktop connections to this computer
+이 컴퓨터에 원격 데스크톱 연결 허용
+
+Turn off Remote Desktop?
+원격 데스크톱을 끌까요?
+
+{} is connected and will be disconnected. This computer stays locked.
+{}이(가) 연결되어 있으며 연결이 끊깁니다. 이 컴퓨터는 잠긴 상태로 유지됩니다.
+
+Remote Desktop isn’t available on this screen.
+이 화면에서는 원격 데스크톱을 사용할 수 없습니다.
+
+Off. Nothing is listening.
+꺼짐. 수신 대기 중인 것이 없습니다.
+
+Can’t listen
+수신 대기할 수 없음
+
+The Remote Desktop password could not be read.
+원격 데스크톱 암호를 읽을 수 없습니다.
+
+The Remote Desktop settings could not be read.
+원격 데스크톱 설정을 읽을 수 없습니다.
+
+The Remote Desktop certificate could not be read.
+원격 데스크톱 인증서를 읽을 수 없습니다.
+
+Tick a network under Listen On. Nothing is listening.
+‘수신 대기 네트워크’에서 네트워크를 선택하세요. 수신 대기 중인 것이 없습니다.
+
+Waiting for {} to connect. Nothing is listening.
+{} 연결을 기다리는 중입니다. 수신 대기 중인 것이 없습니다.
+
+Another program is using port {} on {}.
+다른 프로그램이 포트 {}을(를) {}에서 사용하고 있습니다.
+
+This computer refused port {} on {}.
+이 컴퓨터가 포트 {}을(를) {}에서 거부했습니다.
+
+In use by {} since {}.
+{}에서 {}부터 사용 중입니다.
+
+Ready. Listening on {}.
+준비됨. {}에서 수신 대기 중입니다.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+{}부터, {}에서 {}을(를) 통해 연결됨. 이 컴퓨터의 화면은 꺼진 채로, 스피커는 무음으로 유지됩니다.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+{}부터, {}에서 {}을(를) 통해 연결됨. 이 컴퓨터의 화면은 꺼진 채로 유지됩니다.
+
+To Connect
+연결 정보
+
+Port {}
+포트 {}
+
+New Password…
+새 암호…
+
+Made when Remote Desktop is first turned on
+원격 데스크톱을 처음 켤 때 만들어집니다
+
+Made with the password
+암호와 함께 만들어집니다
+
+Make a new Remote Desktop password?
+새 원격 데스크톱 암호를 만들까요?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+이전 암호를 저장한 기기에는 새 암호가 필요합니다. 지금 연결된 기기는 연결이 유지됩니다.
+
+Make New Password
+새 암호 만들기
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+다른 기기의 앱은 처음 연결할 때 지문을 표시합니다. 이 지문과 일치하는지 확인하세요.
+
+Listen On
+수신 대기 네트워크
+
+Remote Desktop answers only on the networks ticked here.
+원격 데스크톱은 여기에서 선택한 네트워크에서만 응답합니다.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+{}에 있는 누구나 원격 데스크톱 로그인 화면에 접근할 수 있습니다.
+
+Allow connections before sign-in
+로그인 전 연결 허용
+
+Answer before sign-in for {} instead of {}?
+로그인 전 응답 대상을 {}(으)로 바꿀까요? 지금은 {}입니다.
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+이 컴퓨터에서는 한 사람의 원격 데스크톱만 로그인 전에 응답할 수 있습니다. {}의 응답은 중지됩니다.
+
+Switch
+전환
+
+Needs Olo’s login screen on this computer.
+이 컴퓨터에 Olo 로그인 화면이 필요합니다.
+
+Your home folder is locked until you sign in.
+로그인할 때까지 홈 폴더가 잠겨 있습니다.
+
+Play sound on the other device
+다른 기기에서 소리 재생
+
+The connected device didn’t ask for sound when it connected.
+연결된 기기가 연결할 때 소리를 요청하지 않았습니다.
+
+Share the clipboard’s text
+클립보드 텍스트 공유
+
+Keep this computer awake while Remote Desktop is on
+원격 데스크톱이 켜져 있는 동안 이 컴퓨터를 깨어 있게 유지
+
+Every connection also needs your account password, at the lock screen or the login screen.
+모든 연결에는 잠금 화면이나 로그인 화면에서 입력하는 계정 암호도 필요합니다.
+
+A new password could not be made.
+새 암호를 만들 수 없습니다.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+새 암호가 저장되었지만 원격 데스크톱은 아직 이전 암호만 받습니다.
+
+Connections before sign-in could not be allowed.
+로그인 전 연결을 허용할 수 없습니다.
+
+The change could not be saved.
+변경 사항을 저장할 수 없습니다.
+
+{n} failed sign-ins
+other: 로그인 실패 {n}회
+
+Refused: someone else is signed in
+거부됨: 다른 사람이 로그인되어 있음
+
+Did not sign in
+로그인하지 않음
+
+Less than a minute
+1분 미만
+
+Connected now
+지금 연결됨
+
+Interrupted
+중단됨
+
+Recent Connections
+최근 연결
+
+{n} this week
+other: 이번 주 {n}건
+
+Lasted
+지속 시간
+
+No device has connected yet.
+아직 연결한 기기가 없습니다.
+
+{} is using this computer. Click to disconnect.
+{}에서 이 컴퓨터를 사용하는 중입니다. 클릭하면 연결을 끊습니다.
+
+Remote Desktop Preferences…
+원격 데스크톱 환경설정…
+
+{} connected
+{} 연결됨
+
+{}, over {}. This computer’s own screens stay dark.
+{}, {}을(를) 통해 연결. 이 컴퓨터의 화면은 꺼진 채로 유지됩니다.
+
+{} was connected
+{} 연결되었음
+
+{}, over {}.
+{}, {}을(를) 통해.
+
+{n} remote sessions since you locked
+other: 잠근 후 원격 세션 {n}개
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, {}에서. 10분 동안 거부되었습니다.
+
+{} was connected from {} to {}
+{}이(가) {}부터 {}까지 연결되었습니다
+
+{}, {} to {}
+{}, {}~{}
+
+{}, {} to {}, {}
+{}, {}~{}, {}

@@ -26,8 +26,9 @@ use serde::Deserialize;
 use crate::screen_history::MAX_ACTION_RECORD_BYTES;
 use crate::screens::{
     BudgetedTailProbe, CancelFd, NOT_INSTALLED_REASON, OwnedFd, PinResult, RuntimeScreen, default_now, exists_at, host_readiness, is_controller_pid_alive_with_ticks, open_regular_at,
-    open_verified_subdir, pidfd_exited, pin_live_pid, prefix, probe_last_used_from_file_budgeted, read_bounded_regular_at, read_control_meta, read_installed_meta, read_owner, read_owner_for_running,
-    read_runtime_screen, screen_pid_running, screens_runtime_dir_candidates_checked, screens_state_dir, set_nonblocking, timeout_ms_ceil, try_cleanup_stale_control, valid_name, write_all_cancellable,
+    open_verified_subdir, pidfd_exited, pin_live_pid, prefix, probe_last_used_from_file_budgeted, read_bounded_regular_at, read_control_meta, read_installed_meta, read_owner_for_running,
+    read_owner_for_stopped, read_runtime_screen, screen_pid_running, screens_runtime_dir_candidates_checked, screens_state_dir, set_nonblocking, timeout_ms_ceil, try_cleanup_stale_control,
+    valid_name, write_all_cancellable,
 };
 
 /// Minimum interval between `LastUsed` lines for the same screen (at most 2/s).
@@ -1057,6 +1058,9 @@ fn scan_screens(
         }
     }
 
+    // Match the CLI's runtime root choice: the first existing directory,
+    // with olo-screens before tabula-screens. Running screens use their own root.
+    let active_runtime = runtime_dirs.iter().find(|rt| std::fs::symlink_metadata(rt).is_ok()).map(PathBuf::as_path);
     let mut out = BTreeMap::new();
     let total_screens = names.len();
     for (idx, name) in names.into_iter().enumerate() {
@@ -1085,7 +1089,7 @@ fn scan_screens(
         // so stale owner records from a previous session generation are discarded.
         let owner_record: Option<ScreenOwner> = match rt_entry {
             Some((rt, s)) => read_owner_for_running(rt, state_root, &name, s),
-            None => runtime_dirs.iter().find_map(|rt| read_owner(rt, state_root, &name)),
+            None => read_owner_for_stopped(active_runtime, state_root, &name),
         };
         let (owner, started_by) = match owner_record {
             Some(o) => (Some(o.pane()), o.started_by),
@@ -1681,6 +1685,42 @@ fn runtime_screen_event(name: &str) -> bool {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    fn owner_completion_stopped_follow_uses_the_active_runtime_root() {
+        let scratch = tempfile::tempdir().unwrap();
+        let modern = scratch.path().join("olo-screens");
+        let legacy = scratch.path().join("tabula-screens");
+        let state = scratch.path().join("state");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(state.join("qa")).unwrap();
+        std::fs::write(state.join("qa/screen.json"), b"{}").unwrap();
+        let old_pane = olo_rex_link::screen_wire::OwnerPane { host_key: None, session_id: "session".into(), block_id: "pane-a".into() };
+        let old_owner = ScreenOwner { session_id: old_pane.session_id.clone(), block_id: old_pane.block_id.clone(), started_by: Some(old_pane.clone()), ..Default::default() };
+        let old_bytes = serde_json::to_vec(&old_owner).unwrap();
+        let legacy_owner = legacy.join("qa.owner.json");
+        std::fs::write(&legacy_owner, &old_bytes).unwrap();
+
+        let scan = || scan_screens(&[modern.clone(), legacy.clone()], &state, &mut HashMap::new(), &mut HashMap::new(), &mut VecDeque::new(), INITIAL_SCAN_BUDGET_BYTES).0.remove("qa").unwrap();
+        let legacy_only = scan();
+        assert_eq!(legacy_only.state, HostScreenState::Stopped);
+        assert_eq!(legacy_only.owner, Some(old_pane.clone()));
+        assert_eq!(legacy_only.started_by, Some(old_pane));
+
+        // A standalone Start and subsequent Stop in the modern root leave no
+        // runtime or persistent owner there. The obsolete legacy file remains.
+        std::fs::create_dir(&modern).unwrap();
+        let mixed = scan();
+        assert_eq!(mixed.state, HostScreenState::Stopped);
+        assert_eq!(mixed.owner, None);
+        assert_eq!(mixed.started_by, None);
+        assert_eq!(std::fs::read(&legacy_owner).unwrap(), old_bytes);
+
+        let current = ScreenOwner { session_id: "session".into(), block_id: "pane-b".into(), ..Default::default() };
+        std::fs::write(state.join("qa/owner.json"), serde_json::to_vec(&current).unwrap()).unwrap();
+        assert_eq!(scan().owner, Some(current.pane()));
+        assert_eq!(std::fs::read(&legacy_owner).unwrap(), old_bytes);
+    }
 
     #[test]
     fn safety_fix1_runtime_watcher_observes_settings_suffix_names() {

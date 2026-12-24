@@ -71,31 +71,89 @@ pub fn save_folder(host_label: &str) -> PathBuf {
 /// there), not runnable. Checked as they come against what the item was, as listed: its
 /// size and SHA-256, the host's answer's too; what isn't is refused and nothing of it
 /// kept. `stop` set: stopped, nothing kept.
+#[cfg(test)]
 pub fn receive(item: &Delivery, answer: &FileAnswer, bytes: &mut dyn Read, folder: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
+    receive_cancel(item, answer, bytes, folder, crate::transfers::Cancel::user(stop), progress)
+}
+
+fn receive_cancel(
+    item: &Delivery,
+    answer: &FileAnswer,
+    bytes: &mut dyn Read,
+    folder: &Path,
+    cancel: crate::transfers::Cancel<'_>,
+    progress: &mut dyn FnMut(u64),
+) -> Result<PathBuf, String> {
     if !answer.ok {
         return Err(answer.why());
     }
     if answer.size != item.size || answer.sha256.as_deref() != Some(item.sha256.as_str()) {
         return Err(olo_kit::tr!("the host’s copy isn’t what was sent (its size or its SHA-256 differs)").to_owned());
     }
-    write_checked(&item.name, item.size, &item.sha256, bytes, folder, stop, progress)
+    write_checked_cancel(&item.name, item.size, &item.sha256, bytes, folder, cancel, progress)
 }
 
 /// A picture’s original bytes and an incoming file use the same checks
 /// and the same no-overwrite rename.
 pub(crate) fn write_checked(name: &str, size: u64, sha256: &str, bytes: &mut dyn Read, folder: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
+    write_checked_cancel(name, size, sha256, bytes, folder, crate::transfers::Cancel::user(stop), progress)
+}
+
+fn write_checked_cancel(
+    name: &str,
+    size: u64,
+    sha256: &str,
+    bytes: &mut dyn Read,
+    folder: &Path,
+    cancel: crate::transfers::Cancel<'_>,
+    progress: &mut dyn FnMut(u64),
+) -> Result<PathBuf, String> {
+    write_with_mode(name, size, sha256, bytes, folder, cancel, progress, (0o644, olo_xdg::file::rename_new))
+}
+
+/// [`write_checked`] for a Vault item's attachment, which may be a key or a certificate:
+/// readable by the person alone (mode 0600) from the moment it is made, and given its name
+/// only in a way that can't replace a file of that name.
+pub(crate) fn write_private(name: &str, size: u64, sha256: &str, bytes: &mut dyn Read, folder: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
+    write_with_mode(name, size, sha256, bytes, folder, crate::transfers::Cancel::user(stop), progress, (0o600, published))
+}
+
+/// [`olo_xdg::file::publish_new`]. A file that has its name is saved, though the one it was
+/// written under couldn't be removed: taken for a failure, it would be saved again under the
+/// next name.
+fn published(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let olo_xdg::file::Published::Twice(why) = olo_xdg::file::publish_new(from, to)? {
+        tracing::warn!("saved {}, which is also still {}: {why}", to.display(), from.display());
+    }
+    Ok(())
+}
+
+/// How a file, once whole, is given its name in the folder.
+type Publish = fn(&Path, &Path) -> std::io::Result<()>;
+
+#[allow(clippy::too_many_arguments)]
+fn write_with_mode(
+    name: &str,
+    size: u64,
+    sha256: &str,
+    bytes: &mut dyn Read,
+    folder: &Path,
+    cancel: crate::transfers::Cancel<'_>,
+    progress: &mut dyn FnMut(u64),
+    (mode, publish): (u32, Publish),
+) -> Result<PathBuf, String> {
     #[cfg(test)]
     crate::picture_window::saved_io_test::reach(folder);
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let name = f::safe_name(name);
     let part = folder.join(format!(".{}.olo-part-{}", name.chars().take(40).collect::<String>(), olo_armada_proto::new_id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode_of(mode).open(&part).map_err(|e| e.to_string())?;
     let kept = (|| -> Result<PathBuf, String> {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode_0644().open(&part).map_err(|e| e.to_string())?;
         let mut hash = sha2::Sha256::new();
-        let mut buf = vec![0u8; 64 * 1024];
+        let mut buf = vec![0u8; crate::transfers::COPY_BUF_BYTES];
         let (mut got, mut heard) = (0u64, Instant::now());
         while got < size {
-            if stop.load(Ordering::Relaxed) {
+            if cancel.is_cancelled() {
                 return Err(String::new());
             }
             let want = usize::try_from((size - got).min(buf.len() as u64)).unwrap_or(buf.len());
@@ -129,74 +187,185 @@ pub(crate) fn write_checked(name: &str, size: u64, sha256: &str, bytes: &mut dyn
         }
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
-        // (Stop set during the last read, the check or the sync: nothing is put in the
-        // folder, as where it is set between reads.)
-        if stop.load(Ordering::Relaxed) {
+        // (Stop or abort set during the last read, the check or the sync: nothing is put
+        // in the folder, as where it is set between reads.)
+        if cancel.is_cancelled() {
             return Err(String::new());
         }
-        olo_xdg::trash::move_into_free(folder, &name, &part, |from, to| olo_xdg::file::rename_new(from, to).map_err(olo_xdg::trash::Moved::Nowhere)).map_err(|e| e.to_string())
+        olo_xdg::trash::move_into_free(folder, &name, &part, |from, to| publish(from, to).map_err(olo_xdg::trash::Moved::Nowhere)).map_err(|e| e.to_string())
     })();
-    if kept.is_err() {
-        let _ = std::fs::remove_file(&part);
+    if kept.is_err()
+        && let Err(why) = std::fs::remove_file(&part)
+        && why.kind() != std::io::ErrorKind::NotFound
+    {
+        // (Of a save the person stopped too, which ends with nothing to say to them.)
+        tracing::warn!("{name} was not saved, and some or all of it may still be in {}, which could not be removed: {why}", part.display());
     }
     kept
 }
 
-/// Made with mode 0644 whatever the umask asks of runnable bits: a file saved from
-/// Activity never runs by being opened.
-trait Mode0644 {
-    fn mode_0644(&mut self) -> &mut Self;
+/// Made with mode 0644 (0600 for a Vault attachment) whatever the umask asks of runnable
+/// bits: a file saved from Activity or the Vault never runs by being opened.
+trait SavedMode {
+    fn mode_of(&mut self, mode: u32) -> &mut Self;
 }
 
-impl Mode0644 for std::fs::OpenOptions {
-    fn mode_0644(&mut self) -> &mut Self {
-        std::os::unix::fs::OpenOptionsExt::mode(self, 0o644)
+impl SavedMode for std::fs::OpenOptions {
+    fn mode_of(&mut self, mode: u32) -> &mut Self {
+        std::os::unix::fs::OpenOptionsExt::mode(self, mode)
     }
 }
 
-/// `items` saved from `conn`'s host into `folder`, one after another: each told as it is
-/// saved; why the rest weren't, if they weren't.
+fn save_one(conn: &ArmadaConn, item: &Delivery, folder: &Path, cancel: crate::transfers::Cancel<'_>, mut on_delta: impl FnMut(u64)) -> Result<Option<PathBuf>, String> {
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    let (stream, quic_cancel) = conn.open_files_cancellable(FileAsk::Get { tree_id: item.tree_id.clone(), item_id: item.item_id.clone() })?;
+    // (The host's answer waited for a quarter second at a time, Stop looked at between:
+    // in one read of all the silence a host is allowed, Stop waited that long too.)
+    let _ = stream.set_read_timeout(Some(crate::transfers::STOP_HEARD));
+    let mut from = BufReader::with_capacity(64 * 1024, stream);
+    // Declared AFTER `from` so early returns drop `quic_guard` first and reset the QUIC
+    // stream before closing the local socketpair signals EOF.
+    let mut quic_guard = crate::transport::CancelOnDrop::arm(quic_cancel);
+    let line = match crate::transfers::read_line_cancel(&mut from, cancel, f::MAX_FILES_HEADER)? {
+        Some(line) => line,
+        None => return Ok(None),
+    };
+    let answer: FileAnswer = serde_json::from_slice(&line).map_err(|_| olo_kit::tr!("the host ended it").to_owned())?;
+    let mut prev_got = 0u64;
+    let mut tell = |got: u64| {
+        let delta = got.saturating_sub(prev_got);
+        if delta > 0 {
+            prev_got = got;
+            on_delta(delta);
+        }
+    };
+    match receive_cancel(item, &answer, &mut from, folder, cancel, &mut tell) {
+        Ok(path) => {
+            quic_guard.disarm();
+            Ok(Some(path))
+        }
+        Err(_) if cancel.is_cancelled() => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// `items` saved from `conn`'s host into `folder`: parallel over QUIC (bounded), serial
+/// over SSH stdio and local Unix. Each is told as it is saved; returns why the rest
+/// weren't, if any failed.
 pub fn save_items(conn: &ArmadaConn, items: &[Delivery], folder: &Path, stop: &AtomicBool, saved: &mut dyn FnMut(&Delivery, PathBuf), progress: &mut dyn FnMut(Progress)) -> Option<String> {
     let total: u64 = items.iter().map(|i| i.size).sum();
-    let mut done = 0u64;
-    let mut told = Instant::now() - Duration::from_secs(1);
-    for (index, item) in items.iter().enumerate() {
-        let failed = |why: String| Some(olo_kit::tr!("Couldn’t save {}: {}.", item.name, olo_kit_base::words::of_said(why.trim_end_matches('.'))));
-        if stop.load(Ordering::Relaxed) {
-            return None;
-        }
-        let stream = match conn.open_files(FileAsk::Get { tree_id: item.tree_id.clone(), item_id: item.item_id.clone() }) {
-            Ok(stream) => stream,
-            Err(e) => return failed(e),
-        };
-        // (The host's answer waited for a quarter second at a time, Stop looked at between:
-        // in one read of all the silence a host is allowed, Stop waited that long too.)
-        let _ = stream.set_read_timeout(Some(crate::transfers::STOP_HEARD));
-        let mut from = BufReader::new(stream);
-        let line = match crate::transfers::read_line(&mut from, stop, f::MAX_FILES_HEADER) {
-            Ok(Some(line)) => line,
-            Ok(None) => return None,
-            Err(e) => return failed(e),
-        };
-        let answer: FileAnswer = match serde_json::from_slice(&line) {
-            Ok(answer) => answer,
-            Err(_) => return failed(olo_kit::tr!("the host ended it").to_owned()),
-        };
-        let mut tell = |got: u64| {
+    let concurrency = conn.file_upload_concurrency().min(items.len().max(1));
+    if concurrency <= 1 {
+        let mut done = 0u64;
+        let mut told = Instant::now() - Duration::from_secs(1);
+        for (index, item) in items.iter().enumerate() {
+            let failed = |why: String| Some(olo_kit::tr!("Couldn’t save {}: {}.", item.name, olo_kit_base::words::of_said(why.trim_end_matches('.'))));
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            let mut file_got = 0u64;
             if told.elapsed() >= Duration::from_millis(100) {
                 told = Instant::now();
-                progress(Progress { name: item.name.clone(), index: index + 1, count: items.len(), done: done + got, total });
+                progress(Progress { name: item.name.clone(), index: index + 1, count: items.len(), done, total });
             }
-        };
-        tell(0);
-        match receive(item, &answer, &mut from, folder, stop, &mut tell) {
-            Ok(path) => saved(item, path),
-            Err(_) if stop.load(Ordering::Relaxed) => return None,
-            Err(why) => return failed(why),
+            match save_one(conn, item, folder, crate::transfers::Cancel::user(stop), |delta| {
+                file_got += delta;
+                if told.elapsed() >= Duration::from_millis(100) {
+                    told = Instant::now();
+                    progress(Progress { name: item.name.clone(), index: index + 1, count: items.len(), done: done + file_got, total });
+                }
+            }) {
+                Ok(Some(path)) => saved(item, path),
+                Ok(None) => return None,
+                Err(why) => return failed(why),
+            }
+            done += item.size;
         }
-        done += item.size;
+        return None;
     }
-    None
+
+    // Bounded parallel QUIC downloads: workers coalesce byte deltas in a shared atomic
+    // and send throttled index ticks (zero String clones) plus completions over a bounded
+    // channel so the caller's `&mut` callbacks stay single-threaded without heap churn.
+    enum Ev {
+        Tick(usize),
+        Saved(usize, PathBuf),
+        Failed(usize, String),
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done_bytes = std::sync::atomic::AtomicU64::new(0);
+    let last_tick = std::sync::Mutex::new(Instant::now() - Duration::from_secs(1));
+    let abort = AtomicBool::new(false);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Ev>((concurrency * 4).max(8));
+    let mut first_err: Option<(usize, String)> = None;
+    std::thread::scope(|scope| {
+        let next_ref = &next;
+        let done_ref = &done_bytes;
+        let tick_ref = &last_tick;
+        let abort_ref = &abort;
+        let cancel = crate::transfers::Cancel::with_abort(stop, abort_ref);
+        for _ in 0..concurrency {
+            let tx = tx.clone();
+            scope.spawn(move || {
+                loop {
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(idx) else { break };
+                    match save_one(conn, item, folder, cancel, |delta| {
+                        done_ref.fetch_add(delta, Ordering::Relaxed);
+                        if let Ok(mut guard) = tick_ref.try_lock()
+                            && guard.elapsed() >= Duration::from_millis(100)
+                        {
+                            *guard = Instant::now();
+                            let _ = tx.try_send(Ev::Tick(idx));
+                        }
+                    }) {
+                        Ok(Some(path)) => {
+                            let _ = tx.send(Ev::Saved(idx, path));
+                        }
+                        Ok(None) => {
+                            if cancel.is_stopped() {
+                                abort_ref.store(true, Ordering::Relaxed);
+                            }
+                            break;
+                        }
+                        Err(why) => {
+                            abort_ref.store(true, Ordering::Relaxed);
+                            let _ = tx.send(Ev::Failed(idx, why));
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut completed = 0usize;
+        for ev in rx {
+            match ev {
+                Ev::Tick(idx) => {
+                    let done = done_bytes.load(Ordering::Relaxed).min(total);
+                    progress(Progress { name: items[idx].name.clone(), index: (completed + 1).min(items.len()), count: items.len(), done, total });
+                }
+                Ev::Saved(idx, path) => {
+                    completed += 1;
+                    saved(&items[idx], path);
+                }
+                Ev::Failed(idx, why) => {
+                    if first_err.as_ref().is_none_or(|(prev, _)| idx < *prev) {
+                        first_err = Some((idx, why));
+                    }
+                }
+            }
+        }
+    });
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    first_err.map(|(idx, why)| olo_kit::tr!("Couldn’t save {}: {}.", items[idx].name, olo_kit_base::words::of_said(why.trim_end_matches('.'))))
 }
 
 /// `path` (a file saved from the host) opened with this computer's app for its kind; a
@@ -283,6 +452,76 @@ mod tests {
             owner: Default::default(),
             pixels: None,
         }
+    }
+
+    /// An attachment that couldn't be saved, whose hidden file couldn't be removed either, is
+    /// not saved for the reason it wasn't, and the log names the file, for its owner to remove.
+    /// (Fault: nothing said that a key or a password was still in the folder.)
+    #[test]
+    fn a_hidden_file_a_failed_save_leaves_is_named_in_the_log() {
+        /// The bytes of an attachment, whose folder nothing can be added to or removed from by
+        /// the time they come.
+        struct Shutting<'a>(&'a Path, &'a [u8]);
+        impl Read for Shutting<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::fs::set_permissions(self.0, std::os::unix::fs::PermissionsExt::from_mode(0o500))?;
+                self.1.read(buf)
+            }
+        }
+        static LOGGED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        struct Log;
+        impl tracing::field::Visit for Log {
+            fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                LOGGED.lock().unwrap().push_str(&format!("{value:?}\n"));
+            }
+        }
+        impl tracing::Subscriber for Log {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                event.record(&mut Log);
+            }
+            fn enter(&self, _: &tracing::span::Id) {}
+            fn exit(&self, _: &tracing::span::Id) {}
+        }
+        // (A process of its own: the log is the whole program's.)
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own("saving::tests::a_hidden_file_a_failed_save_leaves_is_named_in_the_log") else { return };
+        // SAFETY: geteuid has no preconditions.
+        assert_ne!(unsafe { libc::geteuid() }, 0, "root removes from any folder: run this as another user");
+        tracing::subscriber::set_global_default(Log).unwrap();
+        let sent = b"-----BEGIN PRIVATE KEY-----";
+        let digest: String = sha2::Sha256::digest(sent).iter().map(|b| format!("{b:02x}")).collect();
+        // (Whole, then stopped as it comes: that one ends with nothing to say to the person.)
+        for (stopped, sum) in [(false, digest.as_str()), (true, digest.as_str())] {
+            let folder = home.join(format!("saved-{stopped}"));
+            let stop = AtomicBool::new(false);
+            let why = write_private("a.key", sent.len() as u64, sum, &mut Shutting(&folder, sent), &folder, &stop, &mut |_| stop.store(stopped, Ordering::Relaxed)).unwrap_err();
+            std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+            assert_eq!(why.contains("Permission denied"), !stopped, "stopped: {stopped}: {why:?}");
+            let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
+            assert_eq!(left.len(), 1, "stopped: {stopped}: {left:?}");
+            let logged = std::mem::take(&mut *LOGGED.lock().unwrap());
+            assert!(logged.contains(&left[0].display().to_string()) && logged.contains("Permission denied") && !logged.contains("BEGIN"), "stopped: {stopped}: {logged:?}");
+        }
+        // (One whose hidden file couldn't be made has none to name: here nothing can be done in
+        // the folder, nor any file there looked for.)
+        let folder = home.join("shut");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        let made = write_private("a.key", sent.len() as u64, &digest, &mut &sent[..], &folder, &AtomicBool::new(false), &mut |_| {});
+        std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        assert!(made.is_err_and(|why| why.contains("Permission denied")));
+        assert_eq!((std::fs::read_dir(&folder).unwrap().count(), LOGGED.lock().unwrap().as_str()), (0, ""));
+        // (One that leaves nothing says nothing.)
+        let folder = home.join("cut");
+        assert!(write_private("a.key", 9, &digest, &mut &sent[..5], &folder, &AtomicBool::new(false), &mut |_| {}).is_err());
+        assert_eq!((std::fs::read_dir(&folder).unwrap().count(), LOGGED.lock().unwrap().as_str()), (0, ""));
     }
 
     /// What arrives whole is saved under a safe, free name, never runnable, never over a
@@ -378,5 +617,86 @@ mod tests {
         let end = end.recv_timeout(WAIT).expect("Stop is heard while the host has not answered");
         drop(done);
         assert_eq!((end, folder.exists()), ((None, 0), false), "a stopped save failed, saved something, or made its folder");
+    }
+
+    #[test]
+    fn quic_parallel_save_failure_cancels_stalled_sibling_and_leaves_no_part_file() {
+        use tokio::io::AsyncBufReadExt as _;
+        let dir = crate::test_dir::TestDir::new("saving-quic-abort");
+        let folder = dir.join("saved");
+        let (rel_tx, rel_rx) = tokio::sync::watch::channel(false);
+        let (part_ready_tx, part_ready_rx) = tokio::sync::watch::channel(false);
+        let (refuse_tx, refuse_rx) = tokio::sync::watch::channel(false);
+        let big = vec![0x55u8; 64 * 1024];
+        let big_sha: String = sha2::Sha256::digest(&big).iter().map(|b| format!("{b:02x}")).collect();
+        let big_sha_s = big_sha.clone();
+        let qconn = crate::transport::test_rpc::quic_files_conn(move |mut send, recv| {
+            let mut rel_rx = rel_rx.clone();
+            let part_ready_tx = part_ready_tx.clone();
+            let mut refuse_rx = refuse_rx.clone();
+            let big_sha_s = big_sha_s.clone();
+            async move {
+                let mut reader = tokio::io::BufReader::new(recv);
+                let mut auth = String::new();
+                let mut hdr_line = String::new();
+                if reader.read_line(&mut auth).await.unwrap_or(0) > 0 && reader.read_line(&mut hdr_line).await.unwrap_or(0) > 0 {
+                    let hdr: olo_armada_proto::files::FileHeader = serde_json::from_str(hdr_line.trim()).unwrap();
+                    if let FileAsk::Get { item_id, .. } = hdr.ask {
+                        if item_id == "fail-0" {
+                            // Refuse only after stall-1 has created its `.olo-part-*` file on disk.
+                            let _ = tokio::time::timeout(Duration::from_secs(5), refuse_rx.wait_for(|v| *v)).await;
+                            let ans = FileAnswer::refused("missing", "gone on host");
+                            let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                            let _ = send.finish();
+                            return;
+                        }
+                        // Send header + 100 partial bytes so `.olo-part-*` is created, then stall.
+                        let ans = FileAnswer { ok: true, size: 64 * 1024, sha256: Some(big_sha_s), ..Default::default() };
+                        let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
+                        let _ = send.write_all(&[0x55u8; 100]).await;
+                        let _ = part_ready_tx.send(true);
+                        let _ = tokio::time::timeout(Duration::from_secs(10), rel_rx.changed()).await;
+                    }
+                }
+                let _ = send.finish();
+            }
+        });
+        let mut d0 = item(b"short");
+        d0.item_id = "fail-0".into();
+        d0.name = "missing.txt".into();
+        let mut d1 = item(&big);
+        d1.item_id = "stall-1".into();
+        d1.name = "huge.bin".into();
+        let items = vec![d0, d1];
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stop_t = stop.clone();
+        let folder_t = folder.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut saved = 0usize;
+            let err = save_items(&qconn, &items, &folder_t, &stop_t, &mut |_, _| saved += 1, &mut |_| {});
+            let _ = done_tx.send((err, saved));
+        });
+        // Wait until stall-1 has actually created its `.olo-part-*` file on disk before
+        // letting fail-0 refuse and starting the cancellation timer.
+        let part_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let has_part = *part_ready_rx.borrow()
+                && std::fs::read_dir(&folder).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().contains(".olo-part-"));
+            if has_part {
+                break;
+            }
+            assert!(Instant::now() < part_deadline, "sibling save never created .olo-part-* file");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = refuse_tx.send(true);
+        let res = done_rx.recv_timeout(Duration::from_secs(2));
+        let _ = rel_tx.send(true);
+        let _ = worker.join();
+        let (err, saved) = res.expect("stalled sibling save must cancel promptly when item 0 fails");
+        assert!(err.as_deref().is_some_and(|w| w.contains("gone on host")), "{err:?}");
+        assert_eq!(saved, 0);
+        let leftover: Vec<String> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(leftover.is_empty(), "aborted sibling left partial files behind: {leftover:?}");
     }
 }

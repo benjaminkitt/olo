@@ -12,8 +12,10 @@
 //! - `{"conf": NetConf}`: the services' order and DNS of one's own,
 //!   written to NetworkManager's conf.d (`olo_system::netconf`; search
 //!   domains given alone onto each connection), NetworkManager told to
-//!   read it again (`Reload`), and every link connected given it
-//!   (`Reapply`), without disconnecting.
+//!   read it again (`Reload`), and every link connected that
+//!   NetworkManager set up given it (`Reapply`), without disconnecting.
+//!   A link another program set up, such as a VPN's tunnel, is left
+//!   alone (`network::reapply_all`).
 //! - `{"hosts": {"text": "…", "was": "…"}}`: /etc/hosts as `text`
 //!   (checked: comments and entries only), in place, if it's still `was`.
 //! - `{"shape": {"interface": "enp3s0", "shaping": Shaping}}`: the link

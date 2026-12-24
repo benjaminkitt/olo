@@ -7,6 +7,16 @@ use olo_armada_proto::{VaultItemSummary, VaultShare, VaultStorage};
 
 impl ArmadaEngine {
     pub(super) fn vault_request(&self, caller: &CallerContext, req: Request) -> Result<ResponseData, Refusal> {
+        // (The attachments sent for an import go with it: whatever refuses it, none is kept.)
+        let uploads: Vec<String> = if let Request::VaultImportWhole { files, .. } = &req { files.iter().map(|f| f.upload.clone()).collect() } else { Vec::new() };
+        let answer = self.vault_answer(caller, req);
+        if answer.is_err() && !uploads.is_empty() {
+            self.vault.uploads.lock().unwrap().drop_all(&uploader(caller), &uploads);
+        }
+        answer
+    }
+
+    fn vault_answer(&self, caller: &CallerContext, req: Request) -> Result<ResponseData, Refusal> {
         let agent = self.resolve_caller_agent(caller)?;
         let access = VaultAccess {
             reported_actor: agent.as_ref().map(|a| a.manifest.handle.as_str()).or_else(|| caller.user.as_ref().map(|u| u.handle.as_str())).filter(|name| !name.trim().is_empty())
@@ -24,17 +34,109 @@ impl ArmadaEngine {
                 Request::VaultShare { tree_id, item_ids, share: VaultShare::Until(now_ms() + 3_600_000) }
             }
             Request::VaultPut { .. } | Request::VaultEdit { .. } | Request::VaultSign { .. } | Request::VaultAnswer { .. }
+            | Request::VaultImportWhole { options: Some(_), .. }
                 if updating =>
             {
                 return Err(("vault_update_required".into(), "Update the Vault service to use Key Use and signing requests.".into()));
             }
+            // (A service from the previous build would drop sections and attachments.)
+            Request::VaultImportWhole { ref item, ref files, .. } if updating && (!files.is_empty() || item.fields.iter().any(|f| f.section.is_some())) => {
+                return Err(("vault_update_required".into(), "Update the Vault service to import sections and attachments.".into()));
+            }
+            // (Refused at its first part, before the rest is sent and held.)
+            Request::VaultFilePart { .. } if updating => return Err(("vault_update_required".into(), "Update the Vault service to import sections and attachments.".into())),
+            Request::VaultFilePart { .. } if matches!(*self.vault.backend.read().unwrap(), Backend::Legacy(_)) => {
+                return Err(("vault_setup_required".into(), "Set up the Vault service to import attachments.".into()));
+            }
+            Request::VaultOutline { .. } | Request::VaultReadFile { .. } if updating => {
+                return Err(("vault_update_required".into(), "Update the Vault service to see an item’s fields and attachments.".into()));
+            }
             other => other,
         };
-        let (req, options) = match req {
-            Request::VaultPut { item, options } => (item.with_share(VaultShare::Off), Some(options)),
-            other => (other, None),
+        let (req, options, files) = match req {
+            Request::VaultPut { item, options } => (item.with_share(VaultShare::Off), Some(options), Vec::new()),
+            Request::VaultImportWhole { item, shared, options, files } => {
+                // (Each attachment's content, whole, from its parts; none kept once this ends.)
+                if !files.is_empty() && access.agent {
+                    return Err(("vault_forbidden".into(), "Only people can import from a password store or choose how an item is shared.".into()));
+                }
+                if !files.is_empty() && matches!(*self.vault.backend.read().unwrap(), Backend::Legacy(_)) {
+                    return Err(("vault_setup_required".into(), "Set up the Vault service to import attachments.".into()));
+                }
+                let who = uploader(caller);
+                let files = {
+                    let mut uploads = self.vault.uploads.lock().unwrap();
+                    files
+                        .into_iter()
+                        .map(|file| {
+                            let content = uploads.take(&who, &file.upload)?;
+                            Ok((crate::vault_store::NewFile { name: file.name, section: file.section, size: content.len() as u64 }, content))
+                        })
+                        .collect::<Result<Vec<_>, Refusal>>()?
+                };
+                let headers: Vec<_> = files.iter().map(|(file, _)| file.clone()).collect();
+                if let Some(why) = crate::vault_store::NewFile::refusal(&headers) {
+                    return Err(("invalid_request".into(), why.into()));
+                }
+                let share = if options.is_some() || !shared { VaultShare::Off } else { VaultShare::On };
+                (item.with_share(share), options, files)
+            }
+            other => (other, None, Vec::new()),
         };
         match req {
+            Request::VaultFilePart { upload, index, last, data } => {
+                if access.agent {
+                    return Err(("vault_forbidden".into(), "Only people can import from a password store.".into()));
+                }
+                let data = data.decode().ok_or_else(|| ("invalid_request".into(), "A part of an attachment could not be read.".to_owned()))?;
+                if self.vault.uploads.lock().unwrap().part(&uploader(caller), &upload, index, last, data, now_ms())? {
+                    // (The Vault's worker lets go of it at its time if nobody finishes it.)
+                    self.vault.wake();
+                }
+                Ok(ResponseData::Ok)
+            }
+            Request::VaultUploadsDrop { uploads } => {
+                self.vault.uploads.lock().unwrap().drop_all(&uploader(caller), &uploads);
+                Ok(ResponseData::Ok)
+            }
+            Request::VaultOutline { tree_id, item_id } => {
+                let backend = self.vault.backend.read().unwrap();
+                if let Backend::Legacy(crypto) = &*backend {
+                    let (item, fields) = self.legacy_item(crypto, &tree_id, &item_id)?;
+                    let fields = crate::vault::outlined(fields);
+                    return Ok(ResponseData::VaultOutline(olo_armada_proto::VaultItemOutline { item, fields, files: Vec::new() }));
+                }
+                let reply = backend.call(Call::Outline { tree: tree_id.clone(), item: item_id.clone(), access: access.clone() });
+                drop(backend);
+                match reply {
+                    Ok(Reply::Outline(outline)) => Ok(ResponseData::VaultOutline(outline)),
+                    Ok(_) => Err(unavailable()),
+                    Err(why) => {
+                        if why.0 == "vault_unshared" {
+                            self.vault_share_refused(&tree_id, &access.reported_actor, &item_id);
+                        }
+                        Err(why)
+                    }
+                }
+            }
+            Request::VaultReadFile { tree_id, item_id, file, offset } => {
+                let backend = self.vault.backend.read().unwrap();
+                if matches!(*backend, Backend::Legacy(_)) {
+                    return Err(("vault_file_missing".into(), "The Vault item has no attachment with that name.".into()));
+                }
+                let reply = backend.call(Call::ReadFile { tree: tree_id.clone(), item: item_id.clone(), file, offset, access: access.clone() });
+                drop(backend);
+                match reply {
+                    Ok(Reply::File(content)) => Ok(ResponseData::VaultFile(content)),
+                    Ok(_) => Err(unavailable()),
+                    Err(why) => {
+                        if why.0 == "vault_unshared" {
+                            self.vault_share_refused(&tree_id, &access.reported_actor, &item_id);
+                        }
+                        Err(why)
+                    }
+                }
+            }
             Request::VaultPending => {
                 let who = self.who(caller)?;
                 let pending = self.vault.questions.visible(|tree| {
@@ -86,7 +188,7 @@ impl ArmadaEngine {
                     title: title.trim().to_owned(),
                     category: if category.trim().is_empty() { "LOGIN".into() } else { category.trim().to_owned() },
                     url: url.filter(|s| !s.trim().is_empty()),
-                    username: username.filter(|s| !s.trim().is_empty()),
+                    username: olo_armada_proto::vault_listed_username(username, &fields),
                     source_op_ref: source_op_ref.filter(|s| !s.trim().is_empty()),
                     field_keys: fields.iter().map(|f| f.key.clone()).collect(),
                     tags: Vec::new(), key_use: None, ask_before_signing: None,
@@ -114,11 +216,16 @@ impl ArmadaEngine {
                         if !self.db.has_tree(&tree_id).map_err(|e| e.refusal())? {
                             return Err(("not_found".into(), format!("This host has no project `{tree_id}`.")));
                         }
-                        let add = match options {
-                            Some(options) => Call::Put { item: summary, fields, options, access },
-                            None => Call::Add { item: summary, creator: creator.map(str::to_owned), fields },
+                        let (headers, contents): (Vec<_>, Vec<_>) = files.into_iter().unzip();
+                        let reply = if updating {
+                            // (A service from the previous build knows no `PutWhole`. What it
+                            // would drop was refused above, but for a field's kind.)
+                            backend.call(Call::Add { item: summary, creator: creator.map(str::to_owned), fields })?
+                        } else {
+                            let call = Call::PutWhole { item: summary, creator: creator.map(str::to_owned), fields, files: headers, options, access };
+                            backend.call_with_files(call, &contents)?
                         };
-                        let Reply::Added(item) = backend.call(add)? else { return Err(unavailable()) };
+                        let Reply::Added(item) = reply else { return Err(unavailable()) };
                         item
                     }
                 };
@@ -301,8 +408,7 @@ impl ArmadaEngine {
     pub(super) fn read_vault(&self, tree: &str, item: &str, field: Option<&str>, access: &VaultAccess, use_for: FieldUse) -> Result<VaultItemDetail, Refusal> {
         let backend = self.vault.backend.read().unwrap();
         if let Backend::Legacy(crypto) = &*backend {
-            let stored = self.db.get_vault_item(tree, item).map_err(|_| ("not_found".into(), format!("This project’s Vault has no item `{item}`.")))?;
-            let fields = crypto.unseal_fields(tree, item, &stored.sealed_fields).map_err(|e| ("vault_crypto".into(), e))?;
+            let (mut summary, fields) = self.legacy_item(crypto, tree, item)?;
             let fields = crate::vault::without_private_keys(fields);
             if access.agent {
                 let _ = self.db.record_audit(None, "vault_read", &format!("{tree}/{item}"), serde_json::json!({ "agent": access.reported_actor, "field": field }));
@@ -311,9 +417,8 @@ impl ArmadaEngine {
                 Some(field) => vec![crate::vault::field_named(fields, field).ok_or_else(field_missing)?],
                 None => fields,
             };
-            let mut summary = stored.summary;
             summary.field_keys = fields.iter().map(|f| f.key.clone()).collect();
-            return Ok(VaultItemDetail { item: summary, fields });
+            return Ok(VaultItemDetail { item: summary, fields, files: Vec::new() });
         }
         let reply = backend.call(Call::Read {
             tree: tree.to_owned(), item: item.to_owned(), field: field.map(str::to_owned), access: access.clone(), use_for,
@@ -329,6 +434,50 @@ impl ArmadaEngine {
                 Err(error)
             }
         }
+    }
+
+    /// Item `item` of a Vault that isn't set up, as it is listed, and its fields. (A username
+    /// that is one of its secrets, kept in its row by an earlier import, isn't given. The row
+    /// stays as it is: the move to the Vault service checks every row it moves.)
+    fn legacy_item(&self, crypto: &crate::vault::VaultCrypto, tree: &str, item: &str) -> Result<(VaultItemSummary, Vec<olo_armada_proto::VaultFieldPayload>), Refusal> {
+        let stored = self.db.get_vault_item(tree, item).map_err(|_| ("not_found".into(), format!("This project’s Vault has no item `{item}`.")))?;
+        let fields = crypto.unseal_fields(tree, item, &stored.sealed_fields).map_err(|e| ("vault_crypto".into(), e))?;
+        let mut summary = stored.summary;
+        summary.username = olo_armada_proto::vault_listed_username(summary.username, &fields);
+        Ok((summary, fields))
+    }
+
+    /// The items of `tree` in a Vault that isn't set up, each with its username where that may
+    /// be listed: not one that is a secret of its item ([`Self::legacy_item`]), nor that of an
+    /// item that can't be opened to see. Each is opened once, and again only once it changed.
+    /// What was found is kept while the daemon runs, so an item that an earlier release adds
+    /// meanwhile, its daemon put back for a while, is looked at by the next of this one.
+    fn legacy_items(&self, crypto: &crate::vault::VaultCrypto, tree: &str) -> Result<Vec<VaultItemSummary>, Refusal> {
+        // (Held from before the rows are read: what is kept is of the last list read, never of
+        // one that was read before it and came to be kept after.)
+        let mut all = self.vault.listed_by_name.lock().unwrap();
+        let mut items = self.db.list_vault_items(tree).map_err(|e| e.refusal())?;
+        let known = all.remove(tree).unwrap_or_default();
+        let mut now = crate::vault_backend::ListedByName::new();
+        for item in items.iter_mut().filter(|item| item.username.is_some()) {
+            let listed = match known.get(&item.item_id) {
+                Some((changed, listed)) if *changed == item.updated_at => Some(*listed),
+                _ => match self.legacy_item(crypto, tree, &item.item_id) {
+                    Ok((summary, _)) => Some(summary.username.is_some()),
+                    Err((code, _)) if code == "vault_crypto" => Some(false),
+                    // (Its row couldn't be read now: looked at again the next time.)
+                    Err(_) => None,
+                },
+            };
+            if let Some(listed) = listed {
+                now.insert(item.item_id.clone(), (item.updated_at, listed));
+            }
+            if listed != Some(true) {
+                item.username = None;
+            }
+        }
+        all.insert(tree.to_owned(), now);
+        Ok(items)
     }
 
     pub(super) fn vault_share_refused(&self, tree: &str, actor: &str, item: &str) {
@@ -347,7 +496,7 @@ impl ArmadaEngine {
         let backend = self.vault.backend.read().unwrap();
         let mut storage = backend.storage();
         let (items, became_shared) = match &*backend {
-            Backend::Legacy(_) => (self.db.list_vault_items(tree).map_err(|e| e.refusal())?, self.db.vault_became_shared(tree).map_err(|e| e.refusal())?),
+            Backend::Legacy(crypto) => (self.legacy_items(crypto, tree)?, self.db.vault_became_shared(tree).map_err(|e| e.refusal())?),
             Backend::Service(_) => match backend.call(Call::List { tree: tree.to_owned(), agent }) {
                 Ok(Reply::List(items)) => (items, None),
                 Ok(_) => return Err(unavailable()),
@@ -362,7 +511,19 @@ impl ArmadaEngine {
         let service_update = storage == VaultStorage::Service && self.vault.service_update.load(std::sync::atomic::Ordering::Acquire);
         let supports_key_use = storage == VaultStorage::Service && !service_update;
         let signing_questions = if supports_key_use && !agent { self.vault.questions.list(tree) } else { Vec::new() };
-        Ok(VaultSnapshot { supports_key_use, signing_questions, service_update, tree_id: tree.to_owned(), owner_handle: self.tree_owner_handle(tree), items, shared_with_project: true, became_shared, storage })
+        Ok(VaultSnapshot {
+            supports_key_use,
+            signing_questions,
+            service_update,
+            tree_id: tree.to_owned(),
+            owner_handle: self.tree_owner_handle(tree),
+            items,
+            shared_with_project: true,
+            became_shared,
+            storage,
+            keeps_whole_items: supports_key_use,
+            keeps_sections: storage == VaultStorage::Legacy || supports_key_use,
+        })
     }
 
     fn broadcast_vault(&self, tree: &str) {
@@ -380,6 +541,11 @@ impl ArmadaEngine {
             self.broadcast_vault(&tree.tree_id);
         }
     }
+}
+
+/// Who sent an attachment's parts, for holding them apart from anyone else's.
+fn uploader(caller: &CallerContext) -> String {
+    format!("{:?}/{}", caller.principal, caller.user.as_ref().map_or("", |user| user.handle.as_str()))
 }
 
 fn field_missing() -> Refusal {

@@ -141,6 +141,10 @@ pub enum ActivityWording {
     HostNeedsHelper { target: String },
     HostHeld { target: String, screens: Vec<String> },
     HostFailed { target: String, reason: String },
+    HostScreensReloaded {
+        release: String,
+        names: Vec<String>,
+    },
     CodexMenu { outcome: String },
     Settings {
         whose: crate::Whose,

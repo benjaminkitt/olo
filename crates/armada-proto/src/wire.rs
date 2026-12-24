@@ -603,6 +603,53 @@ pub struct HostPiecesStatus {
     /// Every piece currently behind, held, missing its helper, or failed.
     #[serde(default)]
     pub pending_updates: Vec<PendingPieceUpdate>,
+    /// The daemon can install Agent Screens with a person's confirmation while screens run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_update_running_screens: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screens_update: Option<HostScreensUpdate>,
+}
+
+/// The known rows of a host's screens. A missing source cannot establish that its
+/// screens have stopped.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenInventory {
+    pub screens: Vec<RemoteScreenInfo>,
+    pub complete: bool,
+    pub account_complete: bool,
+    /// Run folder names whose list did not answer. Older daemons omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_runs: Option<Vec<String>>,
+    /// Unavailable sources that have never returned a valid list, even an empty one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_runs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_unknown: Option<bool>,
+}
+
+/// The latest confirmed Agent Screens update on this host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostScreensUpdate {
+    pub id: String,
+    pub release: String,
+    pub phase: HostScreensUpdatePhase,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HostScreensUpdatePhase {
+    Updating {
+        step: Option<String>,
+        permille: Option<u16>,
+    },
+    Finished {
+        reloaded: usize,
+    },
+    Failed {
+        reason: String,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 /// A kind of pin as a daemon makes it ([`Request::PinKinds`]).
@@ -1163,6 +1210,10 @@ pub enum Request {
     /// Re-inspect all host pieces and retry any failed or pending automatic catch-up
     /// (operator-only; answered [`ResponseData::HostPieces`]).
     HostSyncRetry,
+    /// A person confirmed updating Agent Screens even if the host still has running screens.
+    HostScreensUpdate {
+        expected_release_version: String,
+    },
     /// `policy.path_acl` taken out of every stored manifest and tree kind that still names
     /// it ([`DaemonStatus::path_limits_unkept`]), which no build since ARMADA-HOST-15
     /// (2026-12-08) keeps: a person's to ask. Nothing running is started again. Answered
@@ -2258,6 +2309,7 @@ pub enum Request {
 
     // --- Remote Host Agent Screens Viewing & Management (all client platforms) ---
     ScreenList,
+    ScreenInventory,
     ScreenCreate {
         name: String,
         width: u32,
@@ -2337,6 +2389,47 @@ pub enum Request {
     VaultPut {
         item: VaultPrivateImport,
         options: crate::VaultOptions,
+    },
+    /// Part `index` (from 0) of an attachment's content, sent before the
+    /// [`Request::VaultImportWhole`] that names `upload`. The daemon holds the parts in memory
+    /// until that import, and lets them go a few minutes after the last one came.
+    VaultFilePart {
+        upload: String,
+        index: u32,
+        /// The attachment has no more parts.
+        last: bool,
+        data: crate::VaultFileData,
+    },
+    /// The sender's attachments under `uploads`, whole or not, let go of: their import ended
+    /// before it named them.
+    VaultUploadsDrop {
+        uploads: Vec<String>,
+    },
+    /// An item imported whole: its fields with their sections and kinds, every web address
+    /// (fields of kind `website`), and its attachments, sent before in parts. A request of
+    /// its own, so that an older host refuses it unread rather than dropping what it doesn't
+    /// know. `options` as [`Request::VaultPut`]'s (sharing off unless they say), else shared
+    /// as `shared` says.
+    VaultImportWhole {
+        item: VaultPrivateImport,
+        shared: bool,
+        #[serde(default)]
+        options: Option<crate::VaultOptions>,
+        #[serde(default)]
+        files: Vec<crate::VaultFileUpload>,
+    },
+    /// What an item holds without its secrets ([`crate::VaultItemOutline`]).
+    VaultOutline {
+        tree_id: String,
+        item_id: String,
+    },
+    /// Part of an attachment's content, from `offset` ([`crate::VAULT_FILE_PART`] at most).
+    VaultReadFile {
+        tree_id: String,
+        item_id: String,
+        file: crate::VaultFileRef,
+        #[serde(default)]
+        offset: u64,
     },
     VaultEdit {
         tree_id: String,
@@ -2530,7 +2623,12 @@ pub struct RpcEnvelope {
 /// Level 4 can read Persistent and Ultra in an agent list, manifest or push.
 /// Level 5 accepts base64-encoded bytes on `PtyInput::bytes` and `home_upload::Entry::path`
 /// in addition to legacy JSON integer arrays.
-pub const WIRE_LEVEL: u32 = 5;
+/// Level 6 shows Antigravity and Pi for a managed MCP server ([`MCP_PROGRAMS_WIRE`]).
+pub const WIRE_LEVEL: u32 = 6;
+
+/// The least level of the wire whose MCP server edits name every program. A sender below
+/// it shows only Claude Code and Codex, so its edit keeps a server's Antigravity and Pi.
+pub const MCP_PROGRAMS_WIRE: u32 = 6;
 
 /// How many lines of history a host's terminals keep where nobody has chosen
 /// ([`Request::DaemonScrollback`]).
@@ -2819,6 +2917,7 @@ pub enum ResponseData {
     ScreenFillReport(olo_screen_fill_wire::Report),
     PoolStatus(PoolStatus),
     Screens(Vec<RemoteScreenInfo>),
+    ScreenInventory(ScreenInventory),
     Screen(RemoteScreenInfo),
     AgyAuthStatus(AgyAuthStatus),
     AgyLoginSession(AgyLoginSession),
@@ -2858,6 +2957,10 @@ pub enum ResponseData {
     },
     VaultSecret(VaultSecretValue),
     VaultItemDetail(VaultItemDetail),
+    /// [`Request::VaultOutline`]'s answer.
+    VaultOutline(crate::VaultItemOutline),
+    /// [`Request::VaultReadFile`]'s answer.
+    VaultFile(crate::VaultFileContent),
     DirListing(DirListing),
     /// What a wait answers ([`Request::Wait`]).
     Waited(crate::wait::Waited),
@@ -3020,6 +3123,9 @@ pub enum ServerPush {
     TreesUpdated(Vec<TreeSummary>),
     ProvidersUpdated(Vec<ProviderConfigInfo>),
     ScreensUpdated(Vec<RemoteScreenInfo>),
+    /// The sources that answered supply current rows. Unavailable sources keep their
+    /// last verified rows. A complete inventory still uses ScreensUpdated for older apps.
+    ScreenInventoryUpdated(ScreenInventory),
     VaultUpdated(VaultSnapshot),
     PinsUpdated {
         tree_id: String,

@@ -384,7 +384,40 @@ pub fn full(data: &Data, e: &Entry) -> Value {
     }
     v["sections"] = Value::Array(sections);
     v["fields"] = Value::Array(fields);
+    // (Its attachments, and a Document item's file, as 1Password lists
+    // them: read by `op read` of the reference, `CliQuery::FileGet`.)
+    let files: Vec<Value> = i
+        .document
+        .iter()
+        .map(|d| json!({ "id": d.id, "name": d.name, "size": d.size }))
+        .chain(i.files.iter().map(|f| {
+            let mut x = json!({ "id": f.attributes.id, "name": f.attributes.name, "size": f.attributes.size });
+            if let Some(s) = i.sections.iter().find(|s| !f.section_id.is_empty() && s.id == f.section_id) {
+                x["section"] = json!({ "id": s.id, "label": s.title });
+            }
+            x
+        }))
+        .collect();
+    if !files.is_empty() {
+        v["files"] = Value::Array(files);
+    }
     v
+}
+
+/// The file an `op://` reference names, `(its id, its name)`: one of the
+/// item's attachments (in the section it names, if it names one), or a
+/// Document item's file, by ID, else by name.
+pub fn attachment(data: &Data, text: &str) -> Result<(String, String), String> {
+    let r = reference::validate(text).map_err(|e| e.to_string())?;
+    let e = item(data, Some(&r.vault), &r.item)?;
+    let i = &e.item;
+    let in_section = |id: &str| match &r.section {
+        None => true,
+        Some(s) => i.sections.iter().any(|x| x.id == id && (x.id == *s || x.title.eq_ignore_ascii_case(s))),
+    };
+    let files: Vec<&onepassword::FileAttributes> = i.document.iter().filter(|_| r.section.is_none()).chain(i.files.iter().filter(|f| in_section(&f.section_id)).map(|f| &f.attributes)).collect();
+    let found = files.iter().find(|f| f.id == r.field).or_else(|| files.iter().find(|f| f.name == r.field)).or_else(|| files.iter().find(|f| f.name.eq_ignore_ascii_case(&r.field)));
+    found.map(|f| (f.id.clone(), f.name.clone())).ok_or_else(|| format!("{text}: no field or file \"{}\" in item \"{}\"", r.field, i.title))
 }
 
 /// The value an `op://` reference names.
@@ -439,7 +472,7 @@ pub fn resolve(data: &Data, text: &str) -> Result<String, String> {
             (true, "password") => "PASSWORD".into(),
             _ => String::new(),
         },
-        Some(reference::Attribute::Content) => return Err(format!("{text}: files aren't kept in Passwords")),
+        Some(reference::Attribute::Content) => return Err(format!("{text}: names a file, which only op read gives")),
         Some(reference::Attribute::Value) | None => field.value.clone(),
     })
 }
@@ -475,7 +508,8 @@ pub fn answer(data: &Data, query: &CliQuery) -> Response {
         | CliQuery::Delete { .. }
         | CliQuery::Move { .. }
         | CliQuery::Unarchive { .. }
-        | CliQuery::DocumentGet { .. } => Err("unexpected".into()),
+        | CliQuery::DocumentGet { .. }
+        | CliQuery::FileGet { .. } => Err("unexpected".into()),
     };
     match result {
         Ok(json) => Response::Cli { json },
@@ -568,6 +602,32 @@ mod tests {
         assert_eq!(json["fields"][0]["reference"], "op://Developers/Deploy/public key");
         assert_eq!(json["fields"][2]["ssh_formats"]["openssh"]["reference"], "op://Developers/Deploy/private key?ssh-format=openssh");
         assert_eq!(json["fields"][2]["ssh_formats"]["openssh"]["value"], openssh);
+    }
+
+    /// An item's attachments as `op item get` lists them, with their
+    /// sections, and found by the reference Armada's Vault import reads
+    /// each by (`op read op://VAULT_ID/ITEM_ID/[SECTION_ID/]FILE_ID`).
+    /// (Fault: `op item get` listed no file, so an import left every
+    /// attachment behind.)
+    #[test]
+    fn attachments_are_listed_and_found_by_their_reference() {
+        use onepassword::{FileAttributes, ItemFile};
+        let mut d = data();
+        let attached =
+            |id: &str, name: &str, size, section: &str| ItemFile { attributes: FileAttributes { id: id.into(), name: name.into(), size }, section_id: section.into(), field_id: String::new() };
+        d.entries[0].item.files = vec![attached("fa", "cert.der", 7, "s1"), attached("fb", "cert.der", 9, "s2"), attached("fc", "notes.txt", 0, "")];
+        let json = full(&d, &d.entries[0]);
+        let files: Vec<(&str, &str, u64, Option<&str>)> =
+            json["files"].as_array().unwrap().iter().map(|f| (f["id"].as_str().unwrap(), f["name"].as_str().unwrap(), f["size"].as_u64().unwrap(), f["section"]["label"].as_str())).collect();
+        assert_eq!(files, [("fa", "cert.der", 7, Some("ai")), ("fb", "cert.der", 9, Some("old")), ("fc", "notes.txt", 0, None)]);
+        assert_eq!(attachment(&d, "op://v1/i1/s2/cert.der").unwrap().0, "fb");
+        assert_eq!(attachment(&d, "op://Developers/App Env/ai/cert.der").unwrap().0, "fa");
+        assert_eq!(attachment(&d, "op://v1/i1/notes.txt").unwrap().0, "fc");
+        assert_eq!(attachment(&d, "op://v1/i1/fb").unwrap().0, "fb");
+        assert_eq!(attachment(&d, "op://v1/i1/s2/fb").unwrap().0, "fb");
+        assert!(attachment(&d, "op://v1/i1/s1/notes.txt").is_err(), "a file was found outside the section named");
+        // (A field is still a field: `op read` asks for a file only where no field has the name.)
+        assert!(attachment(&d, "op://v1/i1/password").is_err());
     }
 
     #[test]

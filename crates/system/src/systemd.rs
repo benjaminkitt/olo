@@ -243,6 +243,16 @@ pub fn user_unit_enabled(name: &str) -> Result<bool> {
     Ok(state == "enabled")
 }
 
+/// Have user unit `name` start on its own, and start it now
+/// (`systemctl --user enable --now`). Starting one that runs does nothing.
+pub fn user_enable(name: &str) -> Result<()> {
+    let conn = bus::session()?;
+    bus::call::<_, (bool, Vec<(String, String, String)>)>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "EnableUnitFiles", &(vec![name], false, true))?;
+    bus::call::<_, ()>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "Reload", &())?;
+    bus::call::<_, zvariant::OwnedObjectPath>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "StartUnit", &(name, "replace"))?;
+    Ok(())
+}
+
 /// Stop user unit `name` and have it not start again on its own
 /// (`systemctl --user disable --now`).
 pub fn user_disable(name: &str) -> Result<()> {

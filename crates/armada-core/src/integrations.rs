@@ -7,6 +7,8 @@ use olo_armada_proto::{CallerContext, CliKind, ResponseData, integrations::*, ne
 use std::{collections::BTreeMap, path::Path, sync::Mutex};
 use zeroize::Zeroizing;
 
+#[path = "mcp_launch.rs"]
+mod launch;
 #[path = "mcp_login.rs"]
 mod login;
 #[path = "managed_skills.rs"]
@@ -21,12 +23,19 @@ type Reply = Result<ResponseData>;
 #[derive(Default)]
 pub(super) struct Changes {
     servers: Mutex<()>,
-    files: Mutex<()>,
+    /// Held as skills change or are linked. Counts the folders made for links to them: a start
+    /// looks for one with this free, and looks again if one was made by the time it holds it.
+    pub(super) files: Mutex<u64>,
     logins: login::Flows,
 }
 
 fn error(why: &str) -> Error {
     ("integration".into(), why.into())
+}
+/// Why a start of Antigravity's is refused where its MCP servers, or the settings that trust
+/// their folder, can't be written: it would start without them and say nothing.
+pub(super) fn agy_settings_unwritten() -> Error {
+    ("start_failed".into(), "Armada couldn’t write this run’s Antigravity settings, so Antigravity wouldn’t load its MCP servers.".into())
 }
 fn db(e: DbError) -> Error {
     e.refusal()
@@ -187,8 +196,8 @@ impl ArmadaEngine {
                 support: BTreeMap::from([
                     ("claude".into(), Support::Managed { browser_sign_in: false }),
                     ("codex".into(), Support::Managed { browser_sign_in: self.agy_auth.find_cli_binary(CliKind::Codex).is_some() }),
-                    ("agy".into(), Support::HostReadOnly),
-                    ("pi".into(), Support::Unsupported),
+                    ("agy".into(), Support::Managed { browser_sign_in: false }),
+                    ("pi".into(), Support::Managed { browser_sign_in: false }),
                 ]),
                 antigravity_read_only: if scope == Scope::Host { crate::harness::antigravity_account_servers(&self.home_dir) } else { vec![] },
                 affected_projects: self.projects_for(tree, scope)?,
@@ -209,6 +218,12 @@ impl ArmadaEngine {
         };
         if !valid_name(&name) {
             return Err(error("Give a short server name with letters, digits, hyphens or underscores."));
+        }
+        let no_program = || error("Choose Claude Code, Codex, Antigravity or Pi.");
+        if let Mcp::Add { harnesses, .. } | Mcp::Edit { harnesses, .. } | Mcp::Enable { harnesses, .. } | Mcp::Disable { harnesses, .. } = &change
+            && harnesses.contains(&CliKind::Command)
+        {
+            return Err(no_program());
         }
         let get = || -> Result<Option<Server>> { Ok(self.servers(owner)?.into_iter().find(|s| s.name == name)) };
         let prior: Option<Server> = get()?;
@@ -273,16 +288,18 @@ impl ArmadaEngine {
                     Mcp::Edit { transport, harnesses, .. } => {
                         validate(&transport)?;
                         row.transport = transport;
+                        // An older app shows only Claude Code and Codex. Its edit keeps the
+                        // programs it couldn't show.
+                        let older = caller.wire.is_some_and(|level| level < olo_armada_proto::MCP_PROGRAMS_WIRE);
+                        let kept: Vec<CliKind> = row.harnesses.iter().copied().filter(|c| older && matches!(c, CliKind::Antigravity | CliKind::Pi) && !harnesses.contains(c)).collect();
                         row.harnesses = harnesses;
+                        row.harnesses.extend(kept);
                     }
                     Mcp::Enable { harnesses, .. } | Mcp::Disable { harnesses, .. } => {
                         if harnesses.is_empty() {
                             return Err(error("Name the programs to change."));
                         }
                         for cli in harnesses {
-                            if !matches!(cli, CliKind::Claude | CliKind::Codex) {
-                                return Err(error("Only Claude Code and Codex accept managed servers."));
-                            }
                             row.harnesses.retain(|c| *c != cli);
                             if !disable {
                                 row.harnesses.push(cli);
@@ -292,8 +309,8 @@ impl ArmadaEngine {
                     Mcp::Add { .. } => {}
                     _ => unreachable!(),
                 }
-                if (!allow_off && row.harnesses.is_empty()) || row.harnesses.iter().any(|c| !matches!(c, CliKind::Claude | CliKind::Codex)) {
-                    return Err(error("Choose Claude Code, Codex or both."));
+                if !allow_off && row.harnesses.is_empty() {
+                    return Err(no_program());
                 }
                 if !disable {
                     for id in row.projects.iter().map(String::as_str).chain(row.projects.is_empty().then_some("")) {
@@ -322,6 +339,24 @@ impl ArmadaEngine {
     }
 }
 
+/// The run's own settings of Antigravity's, in the run's folder.
+pub(super) const AGY_SETTINGS: &str = "agy-settings.json";
+
+/// Where a start's managed servers go: the run's own socket (the relay's) and the run's own
+/// folder.
+pub(super) struct Launch<'a> {
+    pub socket: &'a Path,
+    pub run: &'a Path,
+}
+
+#[cfg(test)]
+impl<'a> Launch<'a> {
+    /// A start whose socket and run folder are both `path`.
+    pub(super) fn only(path: &'a Path) -> Self {
+        Self { socket: path, run: path }
+    }
+}
+
 // OAuth grants belong to this configuration, including its URL. Never
 // reuse the account's entry for a server with the same display name.
 fn alias(row: &Server) -> String {
@@ -335,14 +370,19 @@ fn codex_value(value: &serde_json::Value) -> Result<String> {
 }
 
 impl ArmadaEngine {
-    pub(super) fn managed_servers(&self, agent: &StoredAgent, socket: &Path, argv: &mut Vec<String>) -> Result<()> {
+    /// This start's managed servers, each harness its own way: Claude Code's and Codex's by
+    /// their flags, Antigravity's by a plugin and Pi's by an extension in the run's folder.
+    /// Where Antigravity got servers, the folder its plugin is in, for its run to trust.
+    pub(super) fn managed_servers(&self, agent: &StoredAgent, place: &Launch, argv: &mut Vec<String>) -> Result<Option<String>> {
         let cli = agent.manifest.cli;
-        if !matches!(cli, CliKind::Codex | CliKind::Claude) || agent.lineage.is_fork || agent.lineage.read_only_fork {
-            return Ok(());
+        if cli == CliKind::Command {
+            return Ok(None);
         }
         let tree = &agent.manifest.tree_id;
         let mut configs = serde_json::Map::new();
-        for row in self.servers("")?.into_iter().chain(self.servers(tree)?) {
+        // (A fork gets none.)
+        let rows = if agent.lineage.is_fork || agent.lineage.read_only_fork { vec![] } else { self.servers("")?.into_iter().chain(self.servers(tree)?).collect() };
+        for row in rows {
             if !row.harnesses.contains(&cli) {
                 continue;
             }
@@ -356,14 +396,19 @@ impl ArmadaEngine {
                     }
                 }
                 _ => {
-                    let program = self.agent_init.lock().unwrap().clone().ok_or_else(|| error("The MCP relay is unavailable."))?;
-                    serde_json::json!({"command":program,"args":["mcp-pipe",socket,row.revision]})
+                    // (Its paths go in the program's own settings, as text.)
+                    let relay = || error("The MCP relay is unavailable.");
+                    let program = self.agent_init.lock().unwrap().clone().ok_or_else(relay)?;
+                    serde_json::json!({"command":program.to_str().ok_or_else(relay)?,"args":["mcp-pipe",place.socket.to_str().ok_or_else(relay)?,row.revision]})
                 }
             };
             configs.insert(alias(&row), config);
         }
-        if configs.is_empty() {
-            return Ok(());
+        match cli {
+            CliKind::Antigravity => return launch::antigravity(place.run, &agent.manifest.flags, configs, argv),
+            CliKind::Pi => return launch::pi(place.run, configs, argv).map(|()| None),
+            _ if configs.is_empty() => return Ok(None),
+            _ => {}
         }
         let at = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
         let collision = || error("Remove the custom MCP override before using managed servers.");
@@ -396,7 +441,7 @@ impl ArmadaEngine {
                 argv.splice(at..at, ["-c".to_string(), format!("mcp_servers={{{}}}", entries.join(","))]);
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// A child opened the run socket. Look up its program by revision

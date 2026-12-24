@@ -600,6 +600,9 @@ impl ArmadaApp {
             self.helm.active = false;
             Self::menus_go_with_the_project(cx);
             self.keep_counting(cx);
+            self.sync_screens_visibility(cx);
+            self.flush_jobs_dirty(cx);
+            self.flush_accounts_refresh(cx);
         }
         let host = d.host.clone();
         self.selected_files = None;
@@ -634,6 +637,7 @@ impl ArmadaApp {
             }
             self.navigation.visits = Some(pending.visits);
         }
+        self.flush_jobs_dirty(cx);
     }
 
     pub(super) fn refresh_visited_project(&mut self, cx: &mut Cx<Self>) {
@@ -641,6 +645,7 @@ impl ArmadaApp {
         cx.cancel(timer);
         if !self.helm.active && serial == self.navigation.serial && host == self.connect_generation && project == self.project_generation {
             self.refresh_project(cx);
+            self.flush_jobs_dirty(cx);
         }
     }
 

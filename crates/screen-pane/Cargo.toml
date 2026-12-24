@@ -8,6 +8,7 @@ license.workspace = true
 olo-screen-codec.workspace = true
 olo-rex-link.workspace = true
 olo-sync.workspace = true
+olo-system.workspace = true
 olo-kit.workspace = true
 olo-theme.workspace = true
 olo-protocol.workspace = true

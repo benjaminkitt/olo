@@ -889,7 +889,7 @@ fn login_config(cli: CliKind, bin_path: PathBuf, staging_dir: PathBuf, mut env: 
         cwd: staging_dir.clone(),
         cols: 160,
         rows: 48,
-        env,
+        env: env.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),
         env_strip: STRIP_ENV.iter().map(|s| (*s).to_owned()).collect(),
         allow_token_pool: false,
         // (Started on the thread of the person who asked, which ends long before the

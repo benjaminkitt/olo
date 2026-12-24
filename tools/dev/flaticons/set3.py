@@ -110,5 +110,14 @@ def _(): return [S("M6 20V12Q6 8 10 8H18M46 8H54Q58 8 58 12V20M58 44V52Q58 56 54
 def _(): return monitor(G800, G700) + [poly([(20, 17), (20, 39), (26, 33), (30.5, 42), (35, 40), (30.5, 31), (38, 31)], WHITE), poly([(46, 15), (47.6, 19.4), (52, 21), (47.6, 22.6), (46, 27), (44.4, 22.6), (40, 21), (44.4, 19.4)], YELLOW)]
 @icon("ai", "AI")
 def _(): return tile(PURPLE) + [poly([(28, 12), (32.4, 25.6), (46, 30), (32.4, 34.4), (28, 48), (23.6, 34.4), (10, 30), (23.6, 25.6)], WHITE), poly([(45, 37), (47.2, 42.8), (53, 45), (47.2, 47.2), (45, 53), (42.8, 47.2), (37, 45), (42.8, 42.8)], YELLOW_L)]
+@icon("remote-desktop", "Remote Desktop")
+def _():
+    # Display's screen at the back left, a smaller one in front at its lower
+    # right, in a rim of the ground's light (as a badge is).
+    def screen(x0, y0, k, rim=False):
+        at = lambda x, y, w, h, r, f: R(x0 + (x - 5) * k, y0 + (y - 9) * k, w * k, h * k, r * k, f)
+        out = [R(x0 - 2, y0 - 2, 54 * k + 4, 39 * k + 4, 4 * k + 2, WHITE)] if rim else []
+        return out + [at(27, 46, 10, 8, 0, G400), at(19, 53, 26, 4, 2, G400), at(5, 9, 54, 39, 4, G700), at(8, 12, 48, 33, 2, SKY)]
+    return screen(3, 4, .8) + screen(27.6, 32.2, .6, True)
 @icon("airplay", "AirPlay")
 def _(): return [R(5, 9, 54, 37, 5, G700), R(9, 13, 46, 29, 2, SKY), poly([(32, 36), (48, 58), (16, 58)], BLUE_D), poly([(32, 36), (48, 58), (16, 58)], "none")]

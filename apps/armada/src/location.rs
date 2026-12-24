@@ -109,6 +109,9 @@ impl ArmadaApp {
             self.helm.deck.hide(cx);
             self.helm.active = false;
             Self::menus_go_with_the_project(cx);
+            self.sync_screens_visibility(cx);
+            self.flush_jobs_dirty(cx);
+            self.flush_accounts_refresh(cx);
         }
         if let Some(i) = self.config.hosts.iter().position(|h| h.id == id) {
             self.message(Msg::SelectHost(i), cx);
@@ -141,6 +144,32 @@ impl ArmadaApp {
     /// away over it. The Helm is a row of this menu now, so without the
     /// count a decision waiting in another project was seen only by
     /// opening the menu: request 94's fault again.)
+    /// Fingerprint of every Helm-backed field shown in Project mode's location
+    /// picker (rows, project names, accents, lead jump targets, request counts,
+    /// signing counts, and tooltip labels). Used by `helm::Message::Received`
+    /// to avoid repainting Project mode on unrelated background Helm ticks.
+    pub(super) fn location_picker_fingerprint(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for host in &self.config.hosts {
+            host.id.hash(&mut h);
+            let book = self.connections.helm(&host.id).map(|(b, _)| b).filter(|b| b.live);
+            book.is_some().hash(&mut h);
+            if let Some(book) = book {
+                book.projects.len().hash(&mut h);
+                for p in &book.projects {
+                    p.tree.hash(&mut h);
+                    p.name.hash(&mut h);
+                    p.accent.hash(&mut h);
+                    p.lead.as_ref().map(|l| l.id.as_str()).hash(&mut h);
+                    p.requests.len().hash(&mut h);
+                    self.signing.project(&host.id, &p.tree).count().hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+
     pub(super) fn location_field(&self, w: f32, cx: &Cx<Self>) -> Element {
         let (places, hosts) = self.location_places();
         let id = self.config.active_host_id.as_deref();
@@ -236,5 +265,62 @@ impl ArmadaApp {
         cx.flush_then(move |cx| {
             location.open(cx);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn location_fingerprint_detects_swapped_project_requests_and_renames() {
+        use olo_armada_proto::helm::{Need, Project, Target};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("location-fp");
+        let sock = dir.join("unused.sock");
+        let h: HostEntry = serde_json::from_value(serde_json::json!({"id":"H","label":"Studio","address":"local","socket_path":sock})).unwrap();
+        let config = ClientConfig { hosts: vec![h], active_host_id: Some("H".into()), ..Default::default() };
+        let window = open_window(WindowOptions::new("Location FP", 800., 600.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |app, _cx| {
+            app.active_tree = Some("active".into());
+            let mk_proj = |tree: &str, name: &str, reqs: usize| {
+                let requests = (0..reqs).map(|i| Need {
+                    at: i as i64,
+                    by: None,
+                    text: "help".into(),
+                    target: Target::Decision { id: format!("d-{i}") },
+                }).collect();
+                Arc::new(Project {
+                    tree: tree.into(),
+                    name: name.into(),
+                    accent: None,
+                    lead: None,
+                    handles: Vec::new(),
+                    working: 0,
+                    idle: 0,
+                    blocked: 0,
+                    stopped: 0,
+                    jobs: 0,
+                    history: None,
+                    highlight: String::new(),
+                    latest: None,
+                    requests,
+                })
+            };
+            app.connections.set_test_book("H", true, vec![mk_proj("p1", "Alpha", 1), mk_proj("p2", "Beta", 0)]);
+            let f1 = app.location_picker_fingerprint();
+            // Swap which project has the single request (same project count = 1, total = 1, different tooltip!).
+            app.connections.set_test_book("H", true, vec![mk_proj("p1", "Alpha", 0), mk_proj("p2", "Beta", 1)]);
+            let f2 = app.location_picker_fingerprint();
+            // Rename Beta -> Gamma with same count.
+            app.connections.set_test_book("H", true, vec![mk_proj("p1", "Alpha", 0), mk_proj("p2", "Gamma", 1)]);
+            let f3 = app.location_picker_fingerprint();
+            let _ = tx.send((f1, f2, f3));
+        });
+        let (f1, f2, f3) = rx.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        window.close();
+        assert_ne!(f1, f2, "swapping which project needs attention must invalidate tooltip/picker");
+        assert_ne!(f2, f3, "renaming a project must invalidate location picker");
     }
 }

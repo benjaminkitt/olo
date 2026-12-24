@@ -22,6 +22,8 @@ pub(super) struct Ownership {
     pub(super) no_other_clients: OnceLock<()>,
     pub(super) programs: OnceLock<super::account_admission::account_pool::Programs>,
     current: Mutex<Vec<AccountHold>>,
+    /// How many times a mode change was saved ([`ArmadaEngine::save_mode_change`]).
+    pub(super) mode_saves: std::sync::atomic::AtomicU64,
     refresh: Mutex<Refresh>,
     files: OnceLock<Option<olo_watch::Watch>>,
     stream: Mutex<Option<UnixStream>>,
@@ -58,6 +60,24 @@ impl ArmadaEngine {
     pub(super) fn account_lock(&self) -> std::io::Result<Option<File>> {
         let Some(folder) = self.account_folder() else { return Ok(None) };
         olo_armada_proto::handover::account_lock(&folder)
+    }
+
+    /// The same with no wait: [`std::io::ErrorKind::WouldBlock`] while an account is changed.
+    pub(super) fn account_lock_now(&self) -> std::io::Result<Option<File>> {
+        let folder = match self.account_folder().map(File::open) {
+            None => return Ok(None),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Some(folder) => folder?,
+        };
+        folder.try_lock_shared()?;
+        Ok(Some(folder))
+    }
+
+    /// Which file the pool's record of who signs in is: it writes a new one at each change.
+    pub(super) fn ownership_record(&self) -> Option<(u64, u64, i64, i64)> {
+        use std::os::unix::fs::MetadataExt as _;
+        let record = std::fs::symlink_metadata(self.account_folder()?.join("pool.accounts")).ok()?;
+        Some((record.dev(), record.ino(), record.ctime(), record.ctime_nsec()))
     }
 
     /// Decide before the daemon begins to give up sockets and terminals.

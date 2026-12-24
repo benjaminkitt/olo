@@ -10,7 +10,8 @@
 //! - [`tiles`]: 64×64 RGBA tile delta encoding/decoding for live streams,
 //!   supporting both per-tile and single-stream-per-frame zstd compression.
 
-use std::io::{Read as _, Write as _};
+use std::cell::RefCell;
+use std::io::Read as _;
 
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
@@ -22,7 +23,7 @@ pub mod olof;
 pub mod tiles;
 
 pub use olof::{Entry, Frame, FrameIndex, FrameMark, OwnedPlayer, Player, Segment, Writer};
-pub use tiles::{EncodedDelta, TileEncoding, TileRect};
+pub use tiles::{DeltaDecoder, DeltaEncoder, EncodeSummary, EncodedDelta, TileEncoding, TileRect};
 
 /// Maximum allowed local `.olof` frame width or height in pixels (`7680 × 3 = 23040`,
 /// fitting in `u16` tile coordinates and preserving every screen size `screens::start`
@@ -102,38 +103,118 @@ pub(crate) fn validate_canonical_tile(w: usize, h: usize, x: usize, y: usize, tw
     tw.checked_mul(th).and_then(|p| p.checked_mul(4)).ok_or_else(|| "tile byte length overflow".to_owned())
 }
 
-/// Compress `raw` with zstd at `level` while capping the encoder's sliding
-/// window at [`MAX_WINDOW_LOG`] so the decoder always accepts the output.
-pub(crate) fn encode_zstd_bounded(raw: &[u8], level: i32) -> std::io::Result<Vec<u8>> {
-    let mut enc = zstd::stream::write::Encoder::new(Vec::new(), level)?;
-    enc.window_log(MAX_WINDOW_LOG)?;
-    enc.write_all(raw)?;
-    enc.finish()
+thread_local! {
+    static ZSTD_ENC: RefCell<Option<(i32, zstd::bulk::Compressor<'static>)>> = const { RefCell::new(None) };
+    static ZSTD_DEC: RefCell<Option<zstd::bulk::Decompressor<'static>>> = const { RefCell::new(None) };
 }
 
-/// Decompress a zstd block that must expand to exactly `expect` bytes,
-/// refusing immediately if the header declares more or the stream expands past
-/// `expect` bytes.
-pub(crate) fn decode_zstd_exact(compressed: &[u8], expect: usize) -> Result<Vec<u8>, String> {
-    if let Some(declared) = zstd::stream::decompressed_size(compressed)
+pub(crate) fn new_bounded_compressor(level: i32) -> std::io::Result<zstd::bulk::Compressor<'static>> {
+    let mut c = zstd::bulk::Compressor::new(level)?;
+    c.set_parameter(zstd::zstd_safe::CParameter::WindowLog(MAX_WINDOW_LOG))?;
+    Ok(c)
+}
+
+pub(crate) fn new_bounded_decompressor() -> std::io::Result<zstd::bulk::Decompressor<'static>> {
+    let mut d = zstd::bulk::Decompressor::new()?;
+    d.set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(MAX_WINDOW_LOG))?;
+    Ok(d)
+}
+
+pub(crate) fn compress_with_compressor(c: &mut zstd::bulk::Compressor<'static>, raw: &[u8], dst: &mut Vec<u8>) -> std::io::Result<()> {
+    let bound = zstd::zstd_safe::compress_bound(raw.len());
+    dst.clear();
+    dst.reserve(bound);
+    c.compress_to_buffer(raw, dst)?;
+    Ok(())
+}
+
+/// Compress `raw` with zstd at `level` into `dst` while capping the encoder's
+/// sliding window at [`MAX_WINDOW_LOG`] so the decoder always accepts the output.
+pub(crate) fn encode_zstd_bounded_into(raw: &[u8], level: i32, dst: &mut Vec<u8>) -> std::io::Result<()> {
+    ZSTD_ENC.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let c = match slot.as_mut() {
+            Some((cur_level, c)) => {
+                if *cur_level != level {
+                    c.set_compression_level(level)?;
+                    *cur_level = level;
+                }
+                c
+            }
+            None => {
+                let c = new_bounded_compressor(level)?;
+                &mut slot.insert((level, c)).1
+            }
+        };
+        compress_with_compressor(c, raw, dst)
+    })
+}
+
+fn decode_zstd_exact_stream(compressed: &[u8], expect: usize, dst: &mut Vec<u8>) -> Result<(), String> {
+    let mut decoder = zstd::stream::read::Decoder::with_buffer(compressed).map_err(|e| format!("zstd decoder init: {e}"))?;
+    let _ = decoder.window_log_max(MAX_WINDOW_LOG);
+    dst.clear();
+    // Reserve only a bounded hint proportional to the input so a tiny corrupt
+    // block cannot force a large upfront allocation before failing.
+    let hint = compressed.len().saturating_mul(8).min(expect).min(4 * 1024 * 1024);
+    let _ = dst.try_reserve_exact(hint);
+    let limit = (expect as u64).checked_add(1).ok_or_else(|| "expected length overflow".to_owned())?;
+    decoder.take(limit).read_to_end(dst).map_err(|e| format!("zstd decode: {e}"))?;
+    if dst.len() > expect {
+        return Err(format!("decompressed data exceeds expected {expect} bytes"));
+    }
+    if dst.len() != expect {
+        return Err(format!("decompressed pixel length {} != expected {expect}", dst.len()));
+    }
+    Ok(())
+}
+
+pub(crate) fn decompress_exact_with_decompressor(d: &mut zstd::bulk::Decompressor<'static>, compressed: &[u8], expect: usize, dst: &mut Vec<u8>) -> Result<(), String> {
+    let declared = zstd::stream::decompressed_size(compressed);
+    if let Some(declared) = declared
         && declared > expect as u64
     {
         return Err(format!("zstd frame declares {declared} bytes, exceeds expected {expect}"));
     }
-    let mut decoder = zstd::stream::read::Decoder::with_buffer(compressed).map_err(|e| format!("zstd decoder init: {e}"))?;
-    let _ = decoder.window_log_max(MAX_WINDOW_LOG);
-    let mut out = Vec::new();
-    // Reserve only a bounded hint proportional to the input so a tiny corrupt
-    // block cannot force a large upfront allocation before failing.
-    let hint = compressed.len().saturating_mul(8).min(expect).min(4 * 1024 * 1024);
-    let _ = out.try_reserve_exact(hint);
-    let limit = (expect as u64).checked_add(1).ok_or_else(|| "expected length overflow".to_owned())?;
-    decoder.take(limit).read_to_end(&mut out).map_err(|e| format!("zstd decode: {e}"))?;
-    if out.len() > expect {
-        return Err(format!("decompressed data exceeds expected {expect} bytes"));
+    // Avoid pre-allocating a huge buffer for a tiny corrupt or streaming packet;
+    // only use bulk decode when `dst` already has capacity or `expect` is bounded
+    // relative to the compressed input size.
+    let safe_bulk = expect > 0
+        && (expect <= dst.capacity() || expect <= compressed.len().saturating_mul(64).max(4 * 1024 * 1024));
+    if !safe_bulk {
+        return decode_zstd_exact_stream(compressed, expect, dst);
     }
-    if out.len() != expect {
-        return Err(format!("decompressed pixel length {} != expected {expect}", out.len()));
+    if dst.len() < expect {
+        dst.resize(expect, 0);
     }
-    Ok(out)
+    let n = d.decompress_to_buffer(compressed, &mut dst[..expect]).map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("Destination buffer is too small") {
+            format!("decompressed data exceeds expected {expect} bytes")
+        } else {
+            format!("zstd decode: {msg}")
+        }
+    })?;
+    if n != expect {
+        return Err(format!("decompressed pixel length {n} != expected {expect}"));
+    }
+    dst.truncate(expect);
+    Ok(())
+}
+
+/// Decompress a zstd block into `dst` that must expand to exactly `expect` bytes,
+/// refusing immediately if the header declares more or the stream expands past
+/// `expect` bytes.
+pub(crate) fn decode_zstd_exact_into(compressed: &[u8], expect: usize, dst: &mut Vec<u8>) -> Result<(), String> {
+    ZSTD_DEC.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let d = match slot.as_mut() {
+            Some(d) => d,
+            None => {
+                let d = new_bounded_decompressor().map_err(|e| format!("zstd decoder init: {e}"))?;
+                slot.insert(d)
+            }
+        };
+        decompress_exact_with_decompressor(d, compressed, expect, dst)
+    })
 }

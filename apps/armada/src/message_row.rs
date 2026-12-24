@@ -1004,10 +1004,7 @@ impl ArmadaApp {
             about: to.about,
             files: Vec::new(),
         };
-        let (cli, tree) = (to.cli, self.active_tree.clone());
-        let asked = Some(self.pushed.count());
-        let messenger = cx.messenger();
-        let of = Arc::downgrade(&conn);
+        let cli = to.cli;
         let told = cx.messenger();
         cx.work(
             move || {
@@ -1036,9 +1033,6 @@ impl ArmadaApp {
                     // (Refused: its files, put for it alone, taken away again.)
                     let _ = crate::transfers::take_away(&conn, &put_tree, &put_handle, put, crate::transfers::TAKE_AWAY_WITHIN);
                     return Outcome::Refused(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()));
-                }
-                if let Ok(snap) = fetch_snapshot(&conn, tree, asked) {
-                    messenger.send(Msg::Refreshed(of, Ok(Box::new(snap))));
                 }
                 Outcome::Receipts(match reply.data {
                     Some(ResponseData::Receipts(receipts)) => receipts,

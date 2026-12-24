@@ -53,6 +53,7 @@ use std::{
     sync::{Arc, mpsc},
 };
 
+use olo_system::keyring_prompt::NoAnswer;
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -324,7 +325,14 @@ fn ask_password_for(why: Why, sealed: Option<&[u8]>, open: &[u8; 32]) -> Result<
         };
         found.is_some()
     })
-    .map_err(|e| format!("asking for the login password: {e}"))?;
+    .map_err(|e| {
+        tracing::warn!("secrets: couldn't ask for the login password: {e}");
+        match e {
+            NoAnswer::NotAsked(_) => NOT_ASKED,
+            // (Asking again works: the session starts its agent again.)
+            NoAnswer::Lost(_) => NOT_GIVEN,
+        }
+    })?;
     if let Some(e) = stuck {
         return Err(e);
     }
@@ -347,6 +355,9 @@ fn password_check(user: &str, password: &str) -> Result<(), olo_system::auth::Au
 
 /// What the person said Not Now to.
 const NOT_GIVEN: &str = "the secrets stay locked: the login password wasn't given";
+/// `olo-polkit-agent` doesn't run, so there was no prompt. (“Authentication”
+/// is its name in Services.)
+const NOT_ASKED: &str = "Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services";
 
 /// The store's key as an earlier version kept it in GNOME Keyring's login
 /// keyring, its files opened natively with `password`.
@@ -680,10 +691,11 @@ fn main() -> std::process::ExitCode {
                 replies.extend(reply);
             }
         }
+        // (Before the answers: who has one may read it next.)
+        write_status(&status);
         for reply in replies {
             let _ = reply.send(serving.is_some());
         }
-        write_status(&status);
     }
     std::process::ExitCode::SUCCESS
 }

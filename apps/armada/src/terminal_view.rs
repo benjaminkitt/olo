@@ -210,6 +210,8 @@ struct Drawn {
     term: GhosttyTerminal,
     render: RenderState,
     frame: Frame,
+    /// True once `frame` reflects the latest `term` content/scroll position.
+    frame_current: bool,
     /// What tells a program that asked for the mouse of it, and the button held.
     mouse: Option<MouseEncoder>,
     mouse_held: Option<VtButton>,
@@ -251,6 +253,16 @@ pub struct TerminalView {
     /// The person's choices (the text's size, the theme), and the colours they give.
     look: TermLook,
     theme: Option<TerminalTheme>,
+    /// Last `(look, palette)` signature that resolved `self.theme`, avoiding repeated
+    /// theme resolution on every `prepare()`.
+    theme_key: Option<u64>,
+    theme_rev: u64,
+    texture_rev: u64,
+    /// Monotonic revision bumped on every selection mutation so `canvas_paint_key`
+    /// always repaints selection drags, word/line selections, and clears.
+    selection_rev: Cell<u64>,
+    /// Monotonic revision bumped whenever `self.held` is installed, updated, or cleared.
+    held_rev: u64,
     metrics: Option<Metrics>,
     focus: FocusHandle,
     cols: u16,
@@ -348,7 +360,7 @@ impl TerminalView {
         Self {
             held: None,
             pastes: Default::default(),
-            drawn: RefCell::new(Drawn { term, render, frame: Frame::new(), mouse: None, mouse_held: None }),
+            drawn: RefCell::new(Drawn { term, render, frame: Frame::new(), frame_current: false, mouse: None, mouse_held: None }),
             visual: PaneVisualState::default(),
             predict: Predictor::new(true),
             prediction_base: 0,
@@ -357,6 +369,11 @@ impl TerminalView {
             wake: None,
             look: TermLook::default(),
             theme: None,
+            theme_key: None,
+            theme_rev: 0,
+            texture_rev: 0,
+            selection_rev: Cell::new(0),
+            held_rev: 0,
             metrics: None,
             focus: FocusHandle::new(),
             cols,
@@ -478,6 +495,7 @@ impl TerminalView {
         self.lock = lock;
         if !self.may_send(Sent::Typed) && let Some(h) = &mut self.held {
             h.clear();
+            self.held_rev = self.held_rev.wrapping_add(1);
         }
     }
 
@@ -724,16 +742,23 @@ impl TerminalView {
     /// The host's terminal was made `cols` × `rows` (pushed in its order with what was
     /// written there): the copy is made the same.
     pub fn resize_copy(&mut self, cols: u16, rows: u16, cx: &mut Cx<Self>) {
-        if self.told == Some((cols, rows)) {
+        let mut changed = false;
+        if self.told == Some((cols, rows)) && self.awaiting {
             self.awaiting = false;
+            changed = true;
         }
         if (cols, rows) != (self.cols, self.rows) {
             let (cw, ch) = self.cell_px();
-            if self.drawn.borrow_mut().term.resize(cols, rows, u32::from(cw), u32::from(ch)).is_ok() {
+            let mut drawn = self.drawn.borrow_mut();
+            if drawn.term.resize(cols, rows, u32::from(cw), u32::from(ch)).is_ok() {
+                drawn.frame_current = false;
                 (self.cols, self.rows) = (cols, rows);
+                changed = true;
             }
         }
-        cx.invalidate();
+        if changed {
+            cx.invalidate();
+        }
     }
 
     /// The size last asked of the host wasn't set (refused, or no answer): a size other
@@ -791,11 +816,14 @@ impl TerminalView {
         if self.awaiting && self.told == Some(want) {
             return;
         }
+        let was_other = self.at_other_size();
         (self.told, self.awaiting) = (Some(want), true);
         if let Some(cb) = self.on_resize.clone() {
             cb(want.0, want.1, cx);
         }
-        cx.invalidate();
+        if was_other != self.at_other_size() {
+            cx.invalidate();
+        }
     }
 
     /// A person's own act in the pane (a press, a key): a copy at another window's size is
@@ -880,7 +908,9 @@ impl TerminalView {
     /// `term` in place of the copy shown: another terminal, nothing typed into the last one
     /// waited for here, its colours this app's, and nothing kept of how the last was drawn.
     fn replace(&mut self, mut term: GhosttyTerminal) {
-        self.held = None;
+        if self.held.take().is_some() {
+            self.held_rev = self.held_rev.wrapping_add(1);
+        }
         self.forget_predictions();
         self.updating_since = None;
         self.run = None;
@@ -894,6 +924,7 @@ impl TerminalView {
             let mut drawn = self.drawn.borrow_mut();
             drawn.term = term;
             drawn.frame = Frame::new();
+            drawn.frame_current = false;
             drawn.mouse_held = None;
         }
         self.selection_changed();
@@ -1115,6 +1146,7 @@ impl TerminalView {
         // Split at most once, and let Ghostty decide whether the byte
         // actually sets the mode (it could be text in a control string).
         let mut started = false;
+        self.drawn.get_mut().frame_current = false;
         if let Some(i) = sync_start(bytes) {
             let term = &mut self.drawn.get_mut().term;
             term.vt_write(&bytes[..i]);
@@ -1182,6 +1214,7 @@ impl TerminalView {
         let now = self.redraw_now();
         if let Some(held) = &mut self.held {
             held.push(bytes, key, now);
+            self.held_rev = self.held_rev.wrapping_add(1);
             return;
         }
         // (Drawn ahead of an echo that never comes, a letter stayed on a run's last screen.)
@@ -1193,6 +1226,7 @@ impl TerminalView {
             let mut drawn = self.drawn.borrow_mut();
             if !drawn.term.is_viewport_at_bottom() {
                 let _ = drawn.term.scroll_to_bottom();
+                drawn.frame_current = false;
             }
         }
         let screen = self.caret_screen();
@@ -1322,14 +1356,18 @@ impl TerminalView {
         if keys.modifiers.shift && !keys.modifiers.control && !keys.modifiers.alt && !keys.modifiers.platform {
             let rows = self.rows.max(1) as isize;
             let scrolled = {
-                let term = &mut self.drawn.borrow_mut().term;
-                match keys.key.as_str() {
-                    "pageup" => Some(term.scroll_delta(-rows)),
-                    "pagedown" => Some(term.scroll_delta(rows)),
-                    "home" => Some(term.scroll_to_top()),
-                    "end" => Some(term.scroll_to_bottom()),
+                let mut drawn = self.drawn.borrow_mut();
+                let res = match keys.key.as_str() {
+                    "pageup" => Some(drawn.term.scroll_delta(-rows)),
+                    "pagedown" => Some(drawn.term.scroll_delta(rows)),
+                    "home" => Some(drawn.term.scroll_to_top()),
+                    "end" => Some(drawn.term.scroll_to_bottom()),
                     _ => None,
+                };
+                if res.is_some() {
+                    drawn.frame_current = false;
                 }
+                res
             };
             if scrolled.is_some() {
                 cx.invalidate();
@@ -1432,6 +1470,7 @@ impl TerminalView {
     /// The selection may have changed: the flag says it as it is.
     fn selection_changed(&self) {
         self.selected.set(self.has_selection());
+        self.selection_rev.set(self.selection_rev.get().wrapping_add(1));
     }
 
     pub fn select_all(&mut self, cx: &mut Cx<Self>) {
@@ -1593,7 +1632,10 @@ impl TerminalView {
         let delta = f32::from(e.delta.pixel_delta(px(ch)).y);
         let goes = self.wheel_goes(e.modifiers.shift);
         if goes == Wheel::Scrollback {
-            self.visual.scroll_smooth(delta, ch, &mut self.drawn.borrow_mut().term);
+            let mut drawn = self.drawn.borrow_mut();
+            self.visual.scroll_smooth(delta, ch, &mut drawn.term);
+            drawn.frame_current = false;
+            drop(drawn);
             cx.invalidate();
             cx.stop_propagation();
             return;
@@ -1642,7 +1684,11 @@ impl TerminalView {
         }
         (self.cols, self.rows) = (cols, rows);
         let (cw, ch) = metrics.device_cell();
-        let _ = self.drawn.borrow_mut().term.resize(cols, rows, cw, ch);
+        {
+            let mut drawn = self.drawn.borrow_mut();
+            let _ = drawn.term.resize(cols, rows, cw, ch);
+            drawn.frame_current = false;
+        }
         cx.invalidate();
         if let Some(cb) = self.on_resize.clone().filter(|_| !self.blank) {
             cb(cols, rows, cx);
@@ -1661,13 +1707,36 @@ impl TerminalView {
     /// captured, and what the predictions draw over it.
     fn prepare(&mut self, cx: &mut Cx<Self>) {
         // The colours: the person's choice of Olo's themes, for the look as it is now.
-        let theme = themes::resolve_theme(&self.look, &theme::palette());
-        if self.theme.as_ref() != Some(&theme) {
-            let _ = self.drawn.borrow_mut().term.apply_theme(&theme);
-            if let Some(cb) = self.on_colors.clone() {
-                cb(&theme, cx);
+        let palette = theme::palette();
+        let mode = match self.look.scheme_choice {
+            olo_rex_term::settings::SchemeChoice::Auto => palette.mode,
+            olo_rex_term::settings::SchemeChoice::Light => olo_theme::ThemeMode::Light,
+            olo_rex_term::settings::SchemeChoice::Dark => olo_theme::ThemeMode::Dark,
+        };
+        let t = palette.terminal_in(mode);
+        let theme_sig = style::key((
+            self.look.scheme_choice as u8,
+            &self.look.light_theme_id,
+            &self.look.dark_theme_id,
+            mode as u8,
+            &t.name,
+            t.background,
+            t.foreground,
+            t.cursor,
+            t.selection,
+            t.ansi,
+        ));
+        if self.theme_key != Some(theme_sig) {
+            self.theme_key = Some(theme_sig);
+            let theme = themes::resolve_theme(&self.look, &palette);
+            if self.theme.as_ref() != Some(&theme) {
+                let _ = self.drawn.borrow_mut().term.apply_theme(&theme);
+                if let Some(cb) = self.on_colors.clone() {
+                    cb(&theme, cx);
+                }
+                self.theme = Some(theme);
+                self.theme_rev += 1;
             }
-            self.theme = Some(theme);
         }
         // The text's size, at this screen's scale; the grid follows it.
         if let Cow::Owned(measured) = self.metrics_at(cx.scale_factor()) {
@@ -1724,7 +1793,7 @@ impl TerminalView {
 
     fn capture(&mut self, held: bool, cx: &mut Cx<Self>) {
         if self.held.is_some() { return; }
-        let Drawn { term, render, frame, .. } = self.drawn.get_mut();
+        let Drawn { term, render, frame, frame_current, .. } = self.drawn.get_mut();
         let mut read = |frame: &mut Frame| {
             if !self.staged {
                 return frame.capture(render, term);
@@ -1747,6 +1816,7 @@ impl TerminalView {
             let Ok(missing) = read(frame) else { return };
             missing
         };
+        *frame_current = !held;
         self.staged = false;
         let owner = frame.owner;
         for key in missing {
@@ -1829,6 +1899,70 @@ impl TextInput for TerminalView {
     fn delete_marked_text(&mut self, _cx: &mut Cx<Self>) {}
 }
 
+impl TerminalView {
+    fn canvas_paint_key(&self, focused: bool) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let drawn = self.drawn.borrow();
+        let sb = drawn.term.scrollbar();
+        let cursor_key = drawn.frame.header.as_ref().map(|(_, c)| (c.viewport_pos, c.wide_tail, c.visible, c.blinking, c.password_input, c.style as u8));
+        self.theme_rev.hash(&mut h);
+        self.texture_rev.hash(&mut h);
+        self.selection_rev.get().hash(&mut h);
+        self.held_rev.hash(&mut h);
+        self.metrics.as_ref().map(|m| (m.size.to_bits(), m.scale.to_bits())).hash(&mut h);
+        focused.hash(&mut h);
+        self.held.is_some().hash(&mut h);
+        self.cursor_shown.hash(&mut h);
+        drawn.frame.owner.hash(&mut h);
+        drawn.frame.revision.hash(&mut h);
+        cursor_key.hash(&mut h);
+        drawn.frame.placements.len().hash(&mut h);
+        drawn.frame.placements_generation().hash(&mut h);
+        (sb.offset, sb.len, sb.total).hash(&mut h);
+        self.visual.scroll_pos_bits().hash(&mut h);
+        self.view_grid.hash(&mut h);
+        self.follows_host.hash(&mut h);
+        (self.cols, self.rows).hash(&mut h);
+        {
+            let hover = self.visual.hover.borrow();
+            hover.is_some().hash(&mut h);
+            if let Some(hv) = hover.as_ref() {
+                hv.cells.hash(&mut h);
+                hv.named.hash(&mut h);
+                match &hv.target {
+                    olo_rex_term::links::LinkTarget::Url(u) => (0u8, u.as_str(), None::<u32>, None::<u32>).hash(&mut h),
+                    olo_rex_term::links::LinkTarget::FilePath { path, line, col } => (1u8, path.as_str(), *line, *col).hash(&mut h),
+                }
+            }
+        }
+        self.overlay.is_some().hash(&mut h);
+        if let Some(o) = self.overlay.as_ref() {
+            (o.row, o.col, o.caret, o.was, o.drawn, o.cells.len()).hash(&mut h);
+            for (ch, like) in &o.cells {
+                ch.hash(&mut h);
+                match like {
+                    olo_rex_term::predict::Like::Cell(c) => (0u8, *c).hash(&mut h),
+                    olo_rex_term::predict::Like::Typed => (1u8, 0u16).hash(&mut h),
+                    olo_rex_term::predict::Like::Blank => (2u8, 0u16).hash(&mut h),
+                    olo_rex_term::predict::Like::Caret => (3u8, 0u16).hash(&mut h),
+                }
+            }
+        }
+        self.standing().hash(&mut h);
+        self.said().hash(&mut h);
+        let lock_tag: u8 = match self.lock {
+            Lock::Open => 0,
+            Lock::Fork => 1,
+            Lock::Locked(_) => 2,
+            Lock::Unlocked(_) => 3,
+            Lock::Ended { .. } => 4,
+        };
+        lock_tag.hash(&mut h);
+        h.finish()
+    }
+}
+
 impl View for TerminalView {
     type Message = TermMsg;
 
@@ -1856,6 +1990,7 @@ impl View for TerminalView {
                 let now = self.redraw_now();
                 if let Some(held) = &mut self.held {
                     held.paste(text, now);
+                    self.held_rev = self.held_rev.wrapping_add(1);
                     return;
                 }
                 let bracketed = self.drawn.borrow().term.bracketed_paste_mode();
@@ -1885,6 +2020,7 @@ impl View for TerminalView {
                 {
                     *slot = image;
                     drop(drawn);
+                    self.texture_rev += 1;
                     cx.invalidate();
                 }
             }
@@ -1901,6 +2037,7 @@ impl View for TerminalView {
         // (While it reads only, it can't have the keyboard: a click leaves the keyboard
         // where it is, and an agent can't give it either.)
         let well = if self.reads_only { well.with_focus_handle(&focus).keeps_focus() } else { well.track_focus(&focus) };
+        let canvas_key = self.canvas_paint_key(focused);
         well
             // (Its well and cursor show whether it has the keyboard, also
             // when the window takes it away.)
@@ -1997,6 +2134,7 @@ impl View for TerminalView {
                         g.agent(agent::Node { role: "Label", name: Some(said.into()), bounds: screen, enabled: true, ..Default::default() });
                     }
                 })
+                .paint_key(canvas_key)
                 .on_bounds_changed(laid)
                 .size_full(),
             )
@@ -2193,5 +2331,79 @@ mod tests {
             got, want,
             "each size kept: the size read, the look's scheme, the file's hosts and the one in use; the times its text was measured once drawn, and after five more frames, and the size drawn"
         );
+    }
+
+    #[test]
+    fn canvas_paint_key_tracks_full_overlay_selection_and_held() {
+        use olo_rex_term::predict::{Like, Overlay};
+        let mut tv = TerminalView::new(None, None);
+        let k0 = tv.canvas_paint_key(true);
+
+        // Middle character change in predicted overlay must change key.
+        tv.overlay = Some(Overlay {
+            row: 0,
+            col: 2,
+            cells: vec![('a', Like::Typed), ('b', Like::Typed), ('c', Like::Typed)],
+            caret: 5,
+            was: 2,
+            drawn: true,
+        });
+        let k_ov1 = tv.canvas_paint_key(true);
+        assert_ne!(k0, k_ov1);
+        tv.overlay.as_mut().unwrap().cells[1].0 = 'x';
+        let k_ov2 = tv.canvas_paint_key(true);
+        assert_ne!(k_ov1, k_ov2, "changing a middle overlay char must change canvas_paint_key");
+        tv.overlay.as_mut().unwrap().cells[1].1 = Like::Cell(3);
+        let k_ov3 = tv.canvas_paint_key(true);
+        assert_ne!(k_ov2, k_ov3, "changing a cell's Like style must change canvas_paint_key");
+        tv.overlay.as_mut().unwrap().col = 3;
+        let k_ov4 = tv.canvas_paint_key(true);
+        assert_ne!(k_ov3, k_ov4, "changing overlay col must change canvas_paint_key");
+        tv.overlay.as_mut().unwrap().was = 3;
+        let k_ov5 = tv.canvas_paint_key(true);
+        assert_ne!(k_ov4, k_ov5, "changing overlay was must change canvas_paint_key");
+
+        // Selection mutation must bump selection_rev and change key.
+        tv.selection_changed();
+        let k_sel = tv.canvas_paint_key(true);
+        assert_ne!(k_ov5, k_sel, "selection change must change canvas_paint_key");
+
+        // Held input transitions must bump held_rev and change key.
+        tv.hold_input(Some("pty-1"), false);
+        let k_held1 = tv.canvas_paint_key(true);
+        assert_ne!(k_sel, k_held1);
+        tv.held.as_mut().unwrap().push(b"hi".to_vec(), None, Instant::now());
+        tv.held_rev = tv.held_rev.wrapping_add(1);
+        let k_held2 = tv.canvas_paint_key(true);
+        assert_ne!(k_held1, k_held2, "updated held input must change canvas_paint_key");
+    }
+
+    #[test]
+    fn canvas_paint_key_tracks_equal_count_kitty_placement_move() {
+        let mut tv = TerminalView::new(None, None);
+        // Size terminal with concrete cell pixel dimensions so Kitty graphics places images.
+        {
+            let drawn = tv.drawn.get_mut();
+            drawn.term.resize(80, 24, 8, 16).unwrap();
+            // Transmit 2x2 RGB Kitty image id=1, place p=1 at cursor without moving cursor (C=1).
+            drawn.term.vt_write(b"\x1b[1;1H\x1b_Ga=T,f=24,s=2,v=2,i=1,p=1,C=1,q=2;AAAAAAAAAAAAAAAA\x1b\\");
+            drawn.frame.capture(&mut drawn.render, &drawn.term).unwrap();
+            assert_eq!(drawn.frame.placements.len(), 1);
+        }
+        let k1 = tv.canvas_paint_key(true);
+        let rev1 = tv.drawn.borrow().frame.revision;
+        let gen1 = tv.drawn.borrow().frame.placements_generation();
+        // Re-place p=1 with a sub-cell offset/crop and C=1 (no cursor move, no text cell change):
+        // keeps placements.len() == 1 and frame.revision unchanged while advancing placements_generation().
+        {
+            let drawn = tv.drawn.get_mut();
+            drawn.term.vt_write(b"\x1b_Ga=p,i=1,p=1,C=1,X=2,Y=2,w=1,h=1,q=2;\x1b\\");
+            drawn.frame.capture(&mut drawn.render, &drawn.term).unwrap();
+            assert_eq!(drawn.frame.placements.len(), 1);
+            assert_eq!(drawn.frame.revision, rev1, "placement-only update keeps text revision unchanged");
+            assert_ne!(drawn.frame.placements_generation(), gen1, "placement-only update must advance placements_generation");
+        }
+        let k2 = tv.canvas_paint_key(true);
+        assert_ne!(k1, k2, "equal-count Kitty placement move/crop must change canvas_paint_key");
     }
 }

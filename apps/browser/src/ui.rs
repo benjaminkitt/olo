@@ -12,19 +12,35 @@ use std::rc::Rc;
 
 pub(super) const STATUS_LINE_THRESHOLD: f32 = 282.;
 
-// A local file keeps the path from the home folder down. The editable
-// field and the commands socket always carry the complete URL.
-fn address_label(address: &str) -> String {
-    if address.starts_with("file:///") {
-        static HOME: std::sync::OnceLock<Option<url::Url>> = std::sync::OnceLock::new();
-        let home = HOME.get_or_init(|| url::Url::from_directory_path(std::env::var_os("HOME")?).ok());
-        if let Some(home) = home
-            && let Some(path) = address.strip_prefix(home.as_str())
-        {
-            return format!("~/{}", path.replace("%20", " "));
-        }
+// A local file shows its path as Tracker does, from the home folder down
+// if it is in there. The editable field and the commands socket always
+// carry the complete URL.
+pub(crate) fn address_label(address: &str) -> String {
+    local_label(address).unwrap_or_else(|| address.to_owned())
+}
+
+// None for a web address. Also None for a name that is not text, or that
+// has a character which breaks the line, turns the direction it reads in
+// or cannot be seen, and so could show another name. Its encoded address
+// is safe to show. Joiners and variation selectors stay, because Persian,
+// Hindi and emoji names need them.
+fn local_label(address: &str) -> Option<String> {
+    if !address.starts_with("file:") {
+        return None;
     }
-    address.to_owned()
+    let url = url::Url::parse(address).ok()?;
+    let path = url.to_file_path().ok()?.into_os_string().into_string().ok()?;
+    let misleads = |c: char| matches!(c, '\u{2028}' | '\u{2029}') || (olo_kit::links::hidden_in_link(c) && !matches!(c, '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}'));
+    if path.chars().any(misleads) {
+        return None;
+    }
+    let home = olo_xdg::home_dir().and_then(|home| home.into_os_string().into_string().ok());
+    let mut label = match home.and_then(|home| path.strip_prefix(home.trim_end_matches('/'))?.strip_prefix('/').map(|rest| format!("~/{rest}"))) {
+        Some(label) => label,
+        None => path,
+    };
+    label.push_str(&address[address.find(['?', '#']).unwrap_or(address.len())..]);
+    Some(label)
 }
 
 pub(crate) fn mark(g: &mut Painter, r: Bounds<Pixels>, kind: &str, on: bool) {
@@ -203,6 +219,9 @@ impl Browser {
     pub fn more_menu(&self) -> Menu {
         let (darken, can_darken) = self.darkening_item();
         Menu::new("More")
+            .item("Open File…", "open")
+            .key("o")
+            .separator()
             .item("Site Permissions", "site")
             .enabled(!self.tab().origin().is_empty())
             .item("Passwords…", "passwords")
@@ -253,7 +272,7 @@ impl Browser {
             .key("n")
             .item("New Private Window", "private")
             .shift_key("n")
-            .item("Open Page…", "open")
+            .item("Open File…", "open")
             .key("o")
             .item("Print…", "print")
             .key("p")
@@ -406,6 +425,7 @@ impl Browser {
             };
             let label = display.clone();
             let look = (&display, site.clone());
+            let file = address.starts_with("file:");
             control("current-address", 0., m::CONTROL_HEIGHT, move |g, r, state| {
                 let p = theme::palette();
                 style::sunken(g, r, &p, state.focused);
@@ -419,6 +439,9 @@ impl Browser {
                 // a path here could make it look like the site's name.
                 if !site.is_empty() && (site == label || style::text_width(site.clone(), style::PLAIN_SIZE, font.clone()) > room) {
                     style::label_fit_middle(g, x, r.center().y, style::Align::Left, site.clone(), style::PLAIN_SIZE, font, ink, room);
+                } else if file {
+                    // A local file has no site, and its name comes last.
+                    style::label_fit_middle(g, x, r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, font, ink, room);
                 } else {
                     style::label_fit(g, x, r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, font, ink, room);
                 }
@@ -795,6 +818,8 @@ impl Browser {
         let p = theme::palette();
         let show_url = !title.is_empty() && !url.is_empty() && title != url;
         let title = if title.is_empty() { url.to_owned() } else { title };
+        let words = StringView::new(title.clone()).bold(selected);
+        let words = if command == "go" && crate::session::names_file(&title) { words.name(true) } else { words.cut(true) };
         let mut row = div()
             .w_full()
             .h(px(m::TOOLBAR_HEIGHT))
@@ -803,11 +828,11 @@ impl Browser {
             .gap(px(m::SPACING))
             .items_center()
             .px(px(m::SPACING))
-            .agent("Link", title.clone())
+            .agent("Link", title)
             .agent_value(url.to_owned())
             .agent_clickable(true)
             .on_click(cx.msg_with(move |_| Msg::Command(command.clone())))
-            .child(div().flex_1().min_w_0().child(StringView::new(title).cut(true).bold(selected)));
+            .child(div().flex_1().min_w_0().child(words));
         if selected {
             row = row.bg(style::c(style::selection_ground(&p, p.document_background, true)));
         }
@@ -890,6 +915,7 @@ impl Browser {
             Panel::Engine | Panel::Print => unreachable!(),
             Panel::Suggestions => {
                 let choices = self.suggestions(cx);
+                let nothing = choices.is_empty();
                 for (i, choice) in choices.into_iter().enumerate() {
                     let line = self.link(cx, choice.label, &choice.url, choice.command, self.suggestion == i).child(StringView::new(choice.kind).dim(true));
                     if let Some(url) = choice.history {
@@ -906,7 +932,11 @@ impl Browser {
                     }
                 }
                 let words = self.address.read(cx).text().trim();
-                if !words.is_empty() {
+                if crate::session::names_file(words) {
+                    if nothing {
+                        rows = rows.child(div().p(px(m::SPACING)).child(StringView::new("Browser opens only HTML files from this computer.").wrap(true).dim(true)));
+                    }
+                } else if !words.is_empty() {
                     let text = if narrow { tr("Search").to_owned() } else { olo_kit::tr!("Search {} for “{}”", crate::preferences::options().search.name(), words) };
                     footer = footer.child(button(cx, text, "search").max_width((width - 2. * m::WINDOW_INSET).max(80.)));
                     has_footer = true;

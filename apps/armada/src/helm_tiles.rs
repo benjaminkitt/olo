@@ -130,6 +130,7 @@ pub(crate) struct Deck {
     pan_start: f32,
     interests: HashMap<String, Interest>,
     timer: Option<olo_kit::TimerId>,
+    faces: std::rc::Rc<std::cell::RefCell<grid::FaceCache>>,
 }
 
 impl Deck {
@@ -352,7 +353,22 @@ impl Deck {
             if let Some(row) = view.reading {
                 value.push_str(&format!(" · {}", view.screen.read(row)));
             }
-            canvas(move |g, b| view.paint(g, b, &look, focused)).size_full().into_element()
+            let view_key = style::key((
+                "helm-tile-view",
+                view.screen.stamp,
+                view.screen.columns,
+                view.top,
+                view.left,
+                view.rows,
+                view.reading,
+                focused,
+                look.metrics.font_family.as_deref(),
+                look.metrics.size.to_bits(),
+                look.metrics.scale.to_bits(),
+                look.theme_key,
+            ));
+            let faces = self.faces.clone();
+            canvas(move |g, b| view.paint(g, b, &look, focused, &faces)).paint_key(view_key).size_full().into_element()
         } else {
             self.readers.remove(&key);
             let (text, action) = if !card.live {
@@ -382,6 +398,7 @@ impl Deck {
                         g.paint_quad(olo_kit::fill(r, style::c(p.panel_background)).corner_radii(px(22.)));
                         style::fill_rect(g, style::snap_centred(g, r.center(), 16., 16.), style::c(p.panel_text));
                     })
+                    .paint_key(style::key("helm-tile-stopped-icon"))
                     .w(px(44.))
                     .h(px(44.))
                 }))
@@ -397,6 +414,7 @@ impl Deck {
                         style::fill_rect(g, b, waiting.unwrap_or_else(|| style::c(p.document_background)));
                         style::sunken(g, b, &p, focused);
                     })
+                    .paint_key(style::key(("helm-tile-backdrop", focused)))
                     .absolute()
                     .inset_0(),
                 )
@@ -405,6 +423,16 @@ impl Deck {
         };
         let host = if fixed { tr("Fixed grid").to_owned() } else { card.host.clone() };
         let live = card.live;
+        let head_key = style::key((
+            "helm-tile-head",
+            &card.project.name,
+            &host,
+            card.requests,
+            lead.map(|l| (l.handle.as_str(), std::mem::discriminant(&l.state))),
+            fixed,
+            &card.status,
+            chip,
+        ));
         let heading = canvas(move |g, b| {
             let lead = card.project.lead.as_ref();
             let dot = match lead.map(|l| l.state) {
@@ -414,6 +442,7 @@ impl Deck {
             };
             Heading { project: &card.project.name, host: &host, requests: card.requests as u32, handle: lead.map_or("", |l| l.handle.as_str()), fixed, status: &card.status, dot, chip }.paint(g, b);
         })
+        .paint_key(head_key)
         .h_full()
         .flex_1()
         .min_w_0();
@@ -431,6 +460,7 @@ impl Deck {
                     style::fill_rect(g, r, style::c(p.panel_background));
                     style::raised(g, r, &p);
                 })
+                .paint_key(style::key("helm-tile-head-bg"))
                 .absolute()
                 .inset_0(),
             )
@@ -560,6 +590,7 @@ impl Deck {
                         style::fill_rect(g, r, style::c(p.document_background));
                         style::sunken(g, r, &p, false);
                     })
+                    .paint_key(style::key("helm-strip-empty-bg"))
                     .absolute()
                     .inset_0(),
                 )
@@ -579,6 +610,7 @@ impl Deck {
                             style::hline(g, x, b.right(), r.top() + px(8.), style::c(p.panel_text));
                         }
                     })
+                    .paint_key(style::key("helm-strip-empty-icon"))
                     .w(px(46.))
                     .h(px(36.))
                 }))
@@ -594,6 +626,15 @@ impl Deck {
         // tile, clipped where the grid clips it, never over the head row.)
         let tops = (!strips.is_empty()).then(|| {
             let tile_w = grid.width;
+            let strips_key = {
+                use std::hash::{Hash as _, Hasher as _};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                tile_w.to_bits().hash(&mut h);
+                for (x, fill) in &strips {
+                    (x.to_bits(), *fill).hash(&mut h);
+                }
+                h.finish()
+            };
             canvas(move |g, b| {
                 g.with_content_mask(Some(olo_kit::ContentMask { bounds: b }), |g| {
                     let scale = g.scale_factor();
@@ -605,6 +646,7 @@ impl Deck {
                     }
                 });
             })
+            .paint_key(strips_key)
             .absolute()
             .left_0()
             .right_0()

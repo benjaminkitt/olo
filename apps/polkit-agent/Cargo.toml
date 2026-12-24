@@ -19,3 +19,10 @@ tracing.workspace = true
 
 [dev-dependencies]
 olo-kit = { workspace = true, features = ["lint"] }
+# (tests/activated.rs: a bus and a session of its own.)
+libc = "0.2"
+olo-bus = { path = "../../crates/bus" }
+olo-protocol.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }

@@ -162,6 +162,15 @@ impl Destination {
         let hint = tip.clone().unwrap_or_else(|| text.into());
         // Give the whole row the same hit area as its selection band.
         let edge = style::line_pixels(cx.scale_factor()) / cx.scale_factor();
+        let look = (
+            title,
+            icon,
+            badge.as_ref().map(|(n, c)| (n.clone(), *c)),
+            tip.clone(),
+            selected,
+            width.to_bits(),
+            edge.to_bits(),
+        );
         let button = olo_kit::widgets::control(title, width + 2. * m::SPACING - edge, ROW, move |g, b, s| {
             let p = theme::palette();
             // (On the sidebar's ground, in the bands of the kit's own rows.)
@@ -197,6 +206,7 @@ impl Destination {
                 ..Default::default()
             });
         })
+        .look(look)
         .focusable()
         .tip(hint)
         .on_click(cx.msg(action));

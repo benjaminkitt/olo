@@ -2,9 +2,10 @@
 //! and `SIGURG` hot-upgrade FD handoff.
 
 use std::collections::BTreeMap;
-use std::ffi::CString;
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,9 @@ pub enum PtyError {
     EmptyArgv,
     #[error("invalid NUL byte in spawn argument")]
     InvalidString,
+    /// The folder it was to run in can't be entered: nothing was started.
+    #[error("can't start in the folder {}: {error}", .folder.display())]
+    Folder { folder: PathBuf, error: io::Error },
     #[error("a run of it is going already (pid {0})")]
     Running(u32),
 }
@@ -71,7 +75,9 @@ pub struct PtySpawnConfig {
     pub cwd: PathBuf,
     pub cols: u16,
     pub rows: u16,
-    pub env: BTreeMap<String, String>,
+    /// Its own variables, put in last. (Names and values as the system has them: a private
+    /// run's hold what it was let inherit, and that needn't be UTF-8.)
+    pub env: BTreeMap<OsString, OsString>,
     pub env_strip: Vec<String>,
     /// False strips Token Manager & proxy overrides (e.g. for Antigravity).
     pub allow_token_pool: bool,
@@ -322,19 +328,21 @@ fn env_key_allowed(k: &str) -> bool {
 impl PtySpawnConfig {
     /// Including the manifest's final overrides. A private run can check
     /// this map and use it with Inherit::Nothing to freeze its decision.
-    pub fn environment(&self) -> BTreeMap<String, String> {
+    /// What it inherits is passed on byte for byte. (Read as UTF-8, one variable of the
+    /// daemon's that isn't ended the thread that starts every run, the daemon's main one.)
+    pub fn environment(&self) -> BTreeMap<OsString, OsString> {
         // Construct clean child environment from an explicit allowlist before fork (no heap allocs after fork).
-        let mut merged_env: BTreeMap<String, String> = match self.inherit {
-            Inherit::Allowlisted => std::env::vars().filter(|(k, _)| env_key_allowed(k)).collect(),
-            Inherit::Whole => std::env::vars().collect(),
+        let mut merged_env: BTreeMap<OsString, OsString> = match self.inherit {
+            Inherit::Allowlisted => std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(env_key_allowed)).collect(),
+            Inherit::Whole => std::env::vars_os().collect(),
             Inherit::Nothing => BTreeMap::new(),
         };
         for k in &self.env_strip {
-            merged_env.remove(k);
+            merged_env.remove(OsStr::new(k));
         }
         if !self.allow_token_pool {
             for &k in TOKEN_POOL_ENV_VARS {
-                merged_env.remove(k);
+                merged_env.remove(OsStr::new(k));
             }
         }
         // Standard terminal identity for rich TUIs (Claude Code, Codex, Antigravity, Pi).
@@ -347,10 +355,36 @@ impl PtySpawnConfig {
     }
 }
 
+/// The folder a run is to start in ([`PtySpawnConfig::cwd`]), opened before the fork for the
+/// child to enter: one that isn't there, isn't a folder or may not be entered refuses the
+/// start, with no process made. (A failed `chdir` in the child went unseen, and the program
+/// ran in the daemon's own folder.) A folder on a mount that doesn't answer holds whoever
+/// opens it. So the thread that asks for the start does, never the one that forks every other,
+/// and before it takes a lock other starts wait for ([`crate::PtyManager::spawn_in`]).
+pub fn open_folder(folder: &Path) -> Result<OwnedFd, PtyError> {
+    // (Its name byte for byte: one that is no UTF-8 is a folder all the same.)
+    let path = CString::new(folder.as_os_str().as_bytes()).map_err(|_| PtyError::InvalidString)?;
+    let open = |at: RawFd, path: &CStr| loop {
+        // SAFETY: an open of a C string of ours, from a folder we hold or our own.
+        let fd = unsafe { libc::openat(at, path.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        if fd >= 0 {
+            // SAFETY: the descriptor openat just made, owned once.
+            return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(PtyError::Folder { folder: folder.to_owned(), error });
+        }
+    };
+    let entry = open(libc::AT_FDCWD, &path)?;
+    // (`O_PATH` asks nothing of the folder itself. `.` from it asks the right to enter.)
+    open(entry.as_raw_fd(), c".")
+}
+
 impl SpawnedPty {
     /// Spawn a process inside a new Linux PTY, under its init.
     pub fn spawn(cfg: &PtySpawnConfig) -> Result<Self, PtyError> {
-        Self::spawn_checked(cfg).map_err(LaunchFailure::into_error)
+        Self::spawn_in(cfg, open_folder(&cfg.cwd)?).map_err(LaunchFailure::into_error)
     }
 
     /// [`Self::spawn`] of a file the daemon holds open: `program` runs in place of
@@ -363,14 +397,16 @@ impl SpawnedPty {
     /// runs its workload in another process, a gate closes every other descriptor, and a
     /// supervisor's channel is a second descriptor of the daemon's left open in the child.
     pub fn spawn_held(cfg: &PtySpawnConfig, program: BorrowedFd<'_>) -> Result<Self, PtyError> {
-        record_launch(|stage| Self::spawn_inner(cfg, Some(program), stage)).map_err(LaunchFailure::into_error)
+        let folder = open_folder(&cfg.cwd)?;
+        record_launch(|stage| Self::spawn_inner(cfg, folder, Some(program), stage)).map_err(LaunchFailure::into_error)
     }
 
-    pub(crate) fn spawn_checked(cfg: &PtySpawnConfig) -> Checked<Self> {
-        record_launch(|stage| Self::spawn_inner(cfg, None, stage))
+    /// [`Self::spawn`] in `folder`, `cfg`'s own already open ([`open_folder`]).
+    pub(crate) fn spawn_in(cfg: &PtySpawnConfig, folder: OwnedFd) -> Checked<Self> {
+        record_launch(|stage| Self::spawn_inner(cfg, folder, None, stage))
     }
 
-    fn spawn_inner(cfg: &PtySpawnConfig, held: Option<BorrowedFd<'_>>, stage: &mut ForkStage) -> Result<Self, PtyError> {
+    fn spawn_inner(cfg: &PtySpawnConfig, folder: OwnedFd, held: Option<BorrowedFd<'_>>, stage: &mut ForkStage) -> Result<Self, PtyError> {
         if cfg.argv.is_empty() {
             return Err(PtyError::EmptyArgv);
         }
@@ -420,9 +456,7 @@ impl SpawnedPty {
         let c_argv: Vec<CString> = argv.iter().map(|a| CString::new(a.as_str()).map_err(|_| PtyError::InvalidString)).collect::<Result<_, _>>()?;
         let mut c_argv_ptrs: Vec<*const libc::c_char> = c_argv.iter().map(|s| s.as_ptr()).collect();
         c_argv_ptrs.push(std::ptr::null());
-        // (Its folder's name byte for byte: one that is no UTF-8 is a folder all the same.)
-        let c_cwd = CString::new(std::os::unix::ffi::OsStrExt::as_bytes(cfg.cwd.as_os_str())).map_err(|_| PtyError::InvalidString)?;
-        let c_env: Vec<CString> = env.iter().map(|(k, v)| CString::new(format!("{k}={v}")).map_err(|_| PtyError::InvalidString)).collect::<Result<_, _>>()?;
+        let c_env: Vec<CString> = env.iter().map(|(k, v)| CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).map_err(|_| PtyError::InvalidString)).collect::<Result<_, _>>()?;
         let mut c_env_ptrs: Vec<*const libc::c_char> = c_env.iter().map(|s| s.as_ptr()).collect();
         c_env_ptrs.push(std::ptr::null());
         let supervise_fd = cfg.supervise.as_ref().map(|f| high(f.as_raw_fd())).transpose()?;
@@ -435,7 +469,12 @@ impl SpawnedPty {
 
         let ws = libc::winsize { ws_row: cfg.rows, ws_col: cfg.cols, ws_xpixel: cfg.cols.saturating_mul(8), ws_ypixel: cfg.rows.saturating_mul(16) };
         // (Both ends close-on-exec from the moment they exist: `olo_pty::open` says why.)
-        let (master, slave) = olo_pty::open(&ws).map_err(PtyError::Io)?;
+        let (master, opened) = olo_pty::open(&ws).map_err(PtyError::Io)?;
+        // (Its other end above the first numbers too: in a daemon with those closed it can be
+        // opened as 2, where putting it on 2 makes no copy, and it closed as the program
+        // started.)
+        let slave = high(opened.as_raw_fd())?;
+        drop(opened);
 
         // Enable UTF-8 input processing on the PTY.
         unsafe {
@@ -447,6 +486,7 @@ impl SpawnedPty {
         }
 
         let slave_fd = slave.as_raw_fd();
+        let folder_raw = folder.as_raw_fd();
 
         stage.before_syscall();
         // SAFETY: fork + strictly async-signal-safe child setup (ZERO heap allocations!) + execvpe.
@@ -458,6 +498,14 @@ impl SpawnedPty {
         if pid == 0 {
             // Child process — strictly async-signal-safe calls only!
             unsafe {
+                // (Its folder first, before any descriptor is put in another's place: in a
+                // daemon with its first ones closed, the folder's number is one its terminal
+                // takes. The right to enter can have gone since the folder was opened: then
+                // nothing of the run's own runs.)
+                if libc::fchdir(folder_raw) < 0 {
+                    libc::_exit(126);
+                }
+                libc::close(folder_raw);
                 libc::setsid();
                 libc::ioctl(slave_fd, libc::TIOCSCTTY as _, 0);
                 libc::dup2(slave_fd, 0);
@@ -467,7 +515,6 @@ impl SpawnedPty {
                 for sig in [libc::SIGINT, libc::SIGQUIT, libc::SIGPIPE, libc::SIGTERM, libc::SIGHUP, libc::SIGCHLD] {
                     libc::signal(sig, libc::SIG_DFL);
                 }
-                let _ = libc::chdir(c_cwd.as_ptr());
                 // The supervisor's channel where it is looked for, and nothing else of the
                 // daemon's: every other descriptor closes as it starts (another agent's
                 // terminal, a socket of the daemon's).
@@ -517,7 +564,7 @@ impl SpawnedPty {
                 libc::_exit(127);
             }
         }
-        drop((supervise_fd, gate_fd, held_fd));
+        drop((folder, supervise_fd, gate_fd, held_fd));
         // SAFETY: a stat of a descriptor we hold into a struct of ours.
         let slave_rdev = unsafe {
             let mut st: libc::stat = std::mem::zeroed();
@@ -613,9 +660,146 @@ pub fn write_handoff_file(path: &Path, entries: &[HandoffEntry]) -> io::Result<(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::io::Read as _;
     use std::os::fd::AsFd as _;
+    use std::os::unix::ffi::OsStringExt as _;
+    use std::time::{Duration, Instant};
+
+    /// Ends only a test that hangs.
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    /// The pid of the test that started this one again, alone, with an environment of its own.
+    const PARENT: &str = "OLO_PTY_ENV_PARENT";
+
+    /// How `child`, a test's own, ended (none: it hung, and was ended here), waited for.
+    pub(crate) fn ended(child: &SpawnedPty) -> Option<(i32, Option<i32>)> {
+        let guard = Instant::now() + HANG_GUARD;
+        let mut end = ended_unwaited(child.pid, false);
+        while end.is_none() && Instant::now() < guard {
+            std::thread::sleep(Duration::from_millis(5));
+            end = ended_unwaited(child.pid, false);
+        }
+        // SAFETY: a signal to a child not yet waited for, its number its own, and its wait.
+        unsafe {
+            if end.is_none() {
+                libc::kill(child.pid, libc::SIGKILL);
+            }
+            libc::waitpid(child.pid, std::ptr::null_mut(), 0);
+        }
+        end
+    }
+
+    /// What `cfg`'s program wrote on its terminal, run to its end: a few hundred bytes, which
+    /// the terminal holds till they are read.
+    fn written(cfg: &PtySpawnConfig) -> Vec<u8> {
+        let child = SpawnedPty::spawn(cfg).unwrap();
+        assert_eq!(ended(&child), Some((0, None)));
+        let mut said = Vec::new();
+        // (A terminal's other end closed reads as an error, after everything written.)
+        let _ = std::fs::File::from(child.master).read_to_end(&mut said);
+        said
+    }
+
+    /// Runs test `name` again alone, in a process with `vars` for its environment, where what
+    /// it changes of that process is no other test's: false once it has passed there. True in
+    /// that process, which is one whose parent is this test and that runs nothing else.
+    fn alone(name: &str, vars: &[(OsString, OsString)]) -> bool {
+        let args = ["--exact", name, "--test-threads=1", "--nocapture"];
+        // SAFETY: getppid has no preconditions.
+        let parent = unsafe { libc::getppid() }.to_string();
+        if std::env::var(PARENT).is_ok_and(|by| by == parent) && std::env::args().skip(1).eq(args) {
+            return true;
+        }
+        let vars = vars.iter().map(|(k, v)| (k, v));
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(args).env_clear().env(PARENT, std::process::id().to_string()).envs(vars).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        false
+    }
+
+    /// `argv` run in `/`, with no init.
+    fn run_of(argv: &[&str]) -> PtySpawnConfig {
+        PtySpawnConfig {
+            argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: "/".into(),
+            cols: 80,
+            rows: 24,
+            env: BTreeMap::new(),
+            env_strip: Vec::new(),
+            allow_token_pool: false,
+            init: None,
+            supervise: None,
+            run: 0,
+            personal: false,
+            inherit: Inherit::Allowlisted,
+            job: None,
+            gate: None,
+        }
+    }
+
+    /// A daemon whose standard input, output and error are closed starts its runs all the same,
+    /// each with its terminal on all three. (The folder's descriptor had one of those numbers,
+    /// and the terminal was put there before the folder was entered. The terminal's own was 2,
+    /// which closed as the program started.)
+    #[test]
+    fn a_run_starts_where_the_daemons_first_descriptors_are_closed() {
+        if !alone("pty::tests::a_run_starts_where_the_daemons_first_descriptors_are_closed", &[]) {
+            return;
+        }
+        // SAFETY: this process runs this test alone. Its own three are kept above the numbers
+        // the run takes and put back before anything is printed.
+        let kept = [0, 1, 2].map(|fd| unsafe {
+            let kept = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10);
+            libc::close(fd);
+            kept
+        });
+        let run = run_of(&["/bin/sh", "-c", "test -t 0 || exit 10; test -t 1 || exit 11; test -t 2 || exit 12"]);
+        let end = SpawnedPty::spawn(&run).map(|child| ended(&child));
+        for (fd, kept) in (0..).zip(kept) {
+            // SAFETY: as above.
+            unsafe { libc::dup2(kept, fd) };
+        }
+        assert_eq!(end.unwrap(), Some((0, None)));
+    }
+
+    /// A run is given the daemon's variables byte for byte, whatever one of them holds. (One
+    /// that isn't UTF-8, even one no run is given, ended the daemon as any run started.)
+    #[test]
+    fn a_run_is_given_variables_that_are_not_utf8_as_they_are() {
+        let raw = |bytes: &[u8]| OsString::from_vec(bytes.to_vec());
+        let vars = [
+            ("NODE_PATH".into(), raw(b"/lib/\xff")),
+            ("EDITOR".into(), raw(b"edit\xff")),
+            ("OPENAI_API_KEY".into(), raw(b"key\xff")),
+            ("HTTPS_PROXY".into(), raw(b"proxy\xff")),
+            (raw(b"NAME\xff"), "1".into()),
+        ];
+        if !alone("pty::tests::a_run_is_given_variables_that_are_not_utf8_as_they_are", &vars) {
+            return;
+        }
+        let mut cfg = run_of(&["/bin/cat", "/proc/self/environ"]);
+        cfg.env.insert("EDITOR".into(), raw(b"its own\xfe"));
+        cfg.env_strip.push("OPENAI_API_KEY".into());
+        let given = |cfg: &PtySpawnConfig| {
+            let mut vars: Vec<Vec<u8>> = written(cfg).split(|b| *b == 0).filter(|var| !var.is_empty()).map(<[u8]>::to_vec).collect();
+            vars.sort();
+            vars
+        };
+        let allowed: [&[u8]; 4] = [b"COLORTERM=truecolor", b"EDITOR=its own\xfe", b"NODE_PATH=/lib/\xff", b"TERM=xterm-256color"];
+        assert_eq!(given(&cfg), allowed);
+
+        cfg.inherit = Inherit::Whole;
+        let marker = format!("{PARENT}={}", std::env::var(PARENT).unwrap());
+        let mut whole = allowed.to_vec();
+        whole.extend([&b"NAME\xff=1"[..], marker.as_bytes()]);
+        whole.sort_unstable();
+        assert_eq!(given(&cfg), whole);
+
+        cfg.env.insert("HOLDS_A_NUL".into(), "a\0b".into());
+        assert!(matches!(SpawnedPty::spawn(&cfg), Err(PtyError::InvalidString)));
+    }
 
     /// A held program keeps nothing of the daemon's but its own file, and runs in the
     /// process forked for it: a config that gives it more, or runs it elsewhere, is refused
@@ -647,7 +831,8 @@ mod tests {
             ("a supervisor's channel", PtySpawnConfig { supervise: Some(end()), ..plain.clone() }),
         ];
         for (what, cfg) in cases {
-            let refused = record_launch(|stage| SpawnedPty::spawn_inner(&cfg, Some(held.as_fd()), stage));
+            let folder = open_folder(&cfg.cwd).unwrap();
+            let refused = record_launch(|stage| SpawnedPty::spawn_inner(&cfg, folder, Some(held.as_fd()), stage));
             assert!(matches!(&refused, Err(LaunchFailure::NoFork(PtyError::Io(why))) if why.kind() == io::ErrorKind::InvalidInput), "a held program was started with {what}");
         }
     }

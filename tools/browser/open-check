@@ -1,19 +1,241 @@
 #!/usr/bin/python3
-"""Open the same folder from Files, the command line and a second launch."""
+"""Open local pages every way a person can, and keep web pages away from them."""
 
 import argparse
 from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler
 from io import StringIO
 import os
 from pathlib import Path
 import runpy
+import signal
 import subprocess
 from urllib.parse import unquote, urlsplit
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-helper = runpy.run_path(HERE / "desktop.py")
+cache = runpy.run_path(HERE / "cache-check")
+helper = cache["desktop"]
 until = helper["until"]
+REFUSAL = "Browser opens only HTML files from this computer."
+
+
+class Site(BaseHTTPRequestHandler):
+    """Each page tries one way to reach the file in `target`. The file asks for /reached if it ever runs."""
+
+    target = ""
+    asked = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.asked.append(self.path)
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", self.target)
+            self.end_headers()
+            return
+        area = 'style="position:fixed;inset:0;display:block;background:#e4edf1"'
+        # The title follows the attempt from the page to Browser.
+        script = "function tried() { fetch('/tried').then(() => document.title = 'Tried ' + location.pathname.slice(1)) }"
+        body = {
+            "/link": f'<a {area} href="{self.target}" onclick="tried()">Read</a>',
+            "/blank": f'<a {area} href="{self.target}" target=_blank onclick="tried()">Read</a>',
+            "/script": f"""<a {area} href="#" onclick="location.href='{self.target}'; tried(); return false">Read</a>""",
+            "/popup": f"""<a {area} href="#" onclick="window.open('{self.target}'); tried(); return false">Read</a>""",
+            "/form": f'<form action="{self.target}" onsubmit="tried()"><button {area}>Read</button></form>',
+            "/jump": f'<a {area} href="/redirect">Read</a>',
+            "/meta": f'<meta http-equiv=refresh content="0;url={self.target}"><script>onload = () => setTimeout(tried)</script>',
+            "/frame": f'<iframe src="{self.target}"></iframe><script>onload = tried</script>',
+            "/fetch": f"<script>onload = () => fetch('{self.target}').catch(tried)</script>",
+        }.get(self.path, "")
+        data = f"<!doctype html><title>Trail {self.path[1:]}</title><script>{script}</script>{body}".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def address(desk):
+    return next(node.get("value") for node in desk.nodes() if node.get("name") == "Address")
+
+
+def showing(desk, words):
+    return any((node.get("name") or "").startswith(words) for node in desk.nodes())
+
+
+def notes(desk, site):
+    """A folder with a page, the files the page uses and a text file."""
+    home = desk.directory / "home"
+    folder = home / "Field reports"
+    folder.mkdir()
+    page = folder / "ridge.html"
+    page.write_text("""<!doctype html><title>Loading</title><link rel=stylesheet href="night%20sky.css">
+        <img src="star.svg" alt=""><h1 id=south>Southern ridge</h1><script src="ridge.js"></script>""")
+    (folder / "night sky.css").write_text("body { background: #152b34; color: rgb(1, 2, 3) }")
+    (folder / "star.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>')
+    (folder / "ridge.js").write_text(f"""new Image().src = "http://127.0.0.1:{site.server_port}/reached";
+        onload = () => {{
+            const complete = getComputedStyle(document.body).color === "rgb(1, 2, 3)" && document.images[0].naturalWidth === 9;
+            document.title = (complete ? "Ridge" : "Incomplete") + location.search + location.hash;
+        }}""")
+    (folder / "notes.txt").write_text("Clear until three")
+    (home / "summit.html").write_text("<!doctype html><title>Summit</title><p>Second page")
+    return page
+
+
+def reload(desk):
+    """Reload by its command. The kit ignores a second click where Stop has only now become Reload."""
+    until(lambda: desk.control("Reload"))
+    assert desk.ask(invoke="reload")["ok"]
+
+
+def runs_again(desk, title, action):
+    """Do `action` and wait for ridge.html to run and finish. A stopped tab and a copied one have its title before that."""
+    seen = Site.asked.count("/reached")
+    action()
+    until(lambda: Site.asked.count("/reached") > seen, 25)
+    loaded(desk, title)
+
+
+def loaded(desk, title):
+    """Wait until the page has finished. The engine keeps no way back to a page left before that."""
+    desk.wait_title(title)
+    until(lambda: desk.control("Reload"), 25)
+
+
+def stop_page(desk):
+    """End the process of the only page this Browser shows."""
+    pages = [pid for pid in desk.sample(desk.window()["pid"])["tree"] if os.readlink(f"/proc/{pid}/exe").endswith("/ladybird-render")]
+    assert pages, "No page process under this Browser"
+    for pid in pages:
+        os.kill(int(pid), signal.SIGKILL)
+    until(lambda: showing(desk, "Browser could not open the page."))
+
+
+def by_hand(desk, site, page, dest):
+    home = page.parent.parent
+    desk.launch()
+    until(lambda: showing(desk, "Start Page"))
+    for typed, title in (
+        ("~/Field reports/ridge.html", "Ridge"),
+        (str(home / "summit.html"), "Summit"),
+        (page.as_uri() + "?q=1#south", "Ridge?q=1#south"),
+        (f"file://localhost{home}/summit.html", "Summit"),
+    ):
+        desk.navigate(typed)
+        desk.wait_title(title)
+        print("Typed", typed.replace(str(home), "HOME"))
+    assert address(desk) == (home / "summit.html").as_uri()
+
+    # A file Browser cannot open, by Return and by Go > Search.
+    for typed in (str(page.with_name("notes.txt")), "~/Field reports/notes.txt", "file://other-host/srv/ridge.html", "~nobody/ridge.html"):
+        desk.navigate(typed)
+        until(lambda: showing(desk, REFUSAL))
+        assert desk.ask(invoke="search")["ok"]
+        desk.acted()
+        assert showing(desk, REFUSAL) and not showing(desk, "Search DuckDuckGo")
+        assert address(desk) == typed and desk.window()["title"].startswith("Summit ")
+        desk.key(1)
+        until(lambda: address(desk) == (home / "summit.html").as_uri())
+    print("Kept other local paths out of the search")
+
+    desk.navigate("~/Field reports/ridge.html")
+    desk.wait_title("Ridge")
+    desk.key(125, 24)
+    until(lambda: (desk.window() or {}).get("title") == "Open File")
+    # The panel keeps its files from agents. summit.html is on its third row.
+    picture = dest / "panel.png"
+    desk.wait_picture(picture, lambda frame: sum(frame.crop((45, 115, 155, 129)).convert("L").histogram()[:90]) > 30)
+    desk.type_ascii("summit")
+    desk.wait_picture(picture, lambda frame: frame.getpixel((175, 121))[2] > frame.getpixel((175, 121))[0] + 20)
+    desk.key(28)
+    desk.wait_title("Summit")
+    print("Opened a page from the Open File panel")
+
+    (home / "summit.html").write_text("<!doctype html><title>Summit at noon</title><p>Second page")
+    reload(desk)
+    desk.wait_title("Summit at noon")
+    valley = home / "valley.html"
+    desk.navigate("~/valley.html")
+    desk.wait_title("Can’t reach " + valley.as_uri())
+    valley.write_text("<!doctype html><title>Valley</title><p>Third page")
+    reload(desk)
+    desk.wait_title("Valley")
+    print("Reload read a changed file and a file that was missing")
+
+    desk.navigate("~/Field reports/ridge.html#south")
+    desk.wait_title("Ridge#south")
+    stop_page(desk)
+    runs_again(desk, "Ridge#south", lambda: reload(desk))
+    print("Reload opened the page again after its process ended")
+
+    tabs = len(desk.tabs())
+    runs_again(desk, "Ridge#south", lambda: desk.ask(invoke="duplicate"))
+    assert len(desk.tabs()) == tabs + 1 and address(desk) == page.as_uri() + "#south"
+    desk.ask(invoke="close")
+    until(lambda: len(desk.tabs()) == tabs)
+    print("Duplicate Tab opened the same page")
+
+    desk.navigate("~/valley.html")
+    loaded(desk, "Valley")
+    website = f"http://127.0.0.1:{site.server_port}/website"
+    desk.navigate(website)
+    loaded(desk, "Trail website")
+    for button, title, shown in (
+        ("Back", "Valley", valley.as_uri()),
+        ("Back", "Ridge#south", page.as_uri() + "#south"),
+        ("Forward", "Valley", valley.as_uri()),
+        ("Forward", "Trail website", website),
+    ):
+        desk.button(button)
+        desk.wait_title(title)
+        assert address(desk) == shown
+    print("Went back and forward between local pages and a website")
+
+
+def by_a_site(desk, site, page):
+    base = f"http://127.0.0.1:{site.server_port}"
+    Site.target = page.as_uri()
+    Site.asked.clear()
+    for path in ("/link", "/blank", "/script", "/popup", "/form", "/jump", "/meta", "/frame", "/fetch"):
+        tabs = len(desk.tabs())
+        desk.navigate(base + path)
+        if path in ("/link", "/blank", "/script", "/popup", "/form", "/jump"):
+            desk.wait_title("Trail " + path[1:])
+            desk.drawn()
+            desk.point(490, 340)
+        if path == "/jump":
+            desk.wait_title("Can’t reach " + base.removeprefix("http://"))
+        else:
+            until(lambda: any((tab.get("name") or "").startswith("Tried " + path[1:]) for tab in desk.tabs()), 25)
+        assert address(desk) in ("about:blank", base + path, base + "/redirect"), address(desk)
+        # Reload is the person's, and still cannot follow the site's address.
+        if desk.control("Reload"):
+            seen = len(Site.asked)
+            desk.ask(invoke="reload")
+            until(lambda: len(Site.asked) > seen, 25)
+        # After the page's process ends, Browser opens the address itself.
+        if path in ("/link", "/script"):
+            desk.wait_title("Trail " + path[1:])
+            stop_page(desk)
+            seen = len(Site.asked)
+            reload(desk)
+            until(lambda: path in Site.asked[seen:], 25)
+            until(lambda: desk.control("Reload") and not showing(desk, "Browser could not open the page."), 25)
+            assert address(desk) == base + path and desk.window()["title"].startswith("Trail " + path[1:])
+        if len(desk.tabs()) > tabs:
+            desk.ask(invoke="close")
+            until(lambda: len(desk.tabs()) == tabs)
+        assert "/reached" not in Site.asked, path
+        print("Refused", path)
+    # The same page does ask for /reached when a person opens it.
+    desk.navigate(str(page))
+    desk.wait_title("Ridge")
+    until(lambda: "/reached" in Site.asked)
 
 
 def exercise(desk, dest):
@@ -80,6 +302,14 @@ def main():
     args.destination.mkdir(parents=True, exist_ok=False)
     with helper["private"]() as desk:
         exercise(desk, args.destination)
+    with cache["origins"](1, Site) as (site,), helper["private"]("1600x1000") as desk:
+        page = notes(desk, site)
+        try:
+            by_hand(desk, site, page, args.destination)
+            by_a_site(desk, site, page)
+        except Exception:
+            desk.shot(args.destination / "failed.png")
+            raise
 
 
 if __name__ == "__main__":

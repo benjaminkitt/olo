@@ -145,6 +145,10 @@ pub struct PaneVisualState {
     /// under it while that key is held: underlined, the pointer a hand.
     pub pointer: StdCell<Option<Point<Pixels>>>,
     pub hover: RefCell<Option<Hover>>,
+    /// Last hovered cell that yielded no link, stamped with `(frame.owner, frame.revision)`.
+    pub(crate) hover_miss: StdCell<Option<(u16, u16, u64, u64)>>,
+    /// `(frame.owner, frame.revision)` of the last painted frame.
+    pub(crate) frame_stamp: StdCell<(u64, u64)>,
     /// The letters a link's underline has gone round, as drawn.
     inks: RefCell<olo_kit::underline::Inks>,
     /// A wheel's turn short of a whole line, kept for the next (what a
@@ -156,6 +160,15 @@ pub struct PaneVisualState {
 }
 
 impl PaneVisualState {
+    /// Drop any cached non-link hover result (e.g. after a host path lookup finishes).
+    pub fn clear_hover_cache(&self) {
+        self.hover_miss.set(None);
+    }
+
+    /// Raw bit representation of the current smooth-scroll pixel offset, for `paint_key`.
+    pub fn scroll_pos_bits(&self) -> u32 {
+        self.smooth.borrow().pos.to_bits()
+    }
     /// Whole lines of a turn of the wheel (`delta_px`, up positive; a
     /// line `ch` points), what is short of one kept for the next turn the
     /// same way. (Kept across a change of way, a notch, 15.3 points to a
@@ -180,6 +193,8 @@ impl PaneVisualState {
     }
 }
 
+type AsciiGlyphTable = [Option<(FontId, Box<[Option<Option<GlyphId>>; 95]>)>; 4];
+
 #[derive(Default)]
 struct RowCache {
     key: Option<RowKey>,
@@ -187,7 +202,7 @@ struct RowCache {
     revision: u64,
     by_id: olo_rex_vt::RowMap<CachedRow>,
     order: Vec<Option<RowId>>,
-    ascii: Vec<(FontStyleKey, FontId, Box<[Option<Option<GlyphId>>; 95]>)>,
+    ascii: AsciiGlyphTable,
 }
 
 #[derive(Clone, PartialEq)]
@@ -202,10 +217,18 @@ struct RowKey {
     palette_ansi: [Rgb; 16],
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FontStyleKey {
-    bold: bool,
-    italic: bool,
+impl RowKey {
+    #[allow(clippy::too_many_arguments)]
+    fn matches(&self, m: &Metrics, default_fg: Rgb, default_bg: Rgb, selection_bg: Rgb, selection_fg: Option<Rgb>, min_contrast: f32, bold_is_bright: bool, palette_ansi: &[Rgb; 16]) -> bool {
+        self.metrics == *m
+            && self.default_fg == default_fg
+            && self.default_bg == default_bg
+            && self.selection_bg == selection_bg
+            && self.selection_fg == selection_fg
+            && self.min_contrast == min_contrast
+            && self.bold_is_bright == bold_is_bright
+            && self.palette_ansi == *palette_ansi
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -312,22 +335,22 @@ pub fn paint_pane(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
     let selection_bg = theme.selection_bg.unwrap_or(Rgb::new(56, 114, 212));
     let selection_fg = theme.selection_fg;
     let mut ansi16 = [Rgb::new(0, 0, 0); 16];
-    for i in 0..16 {
-        ansi16[i] = colors.palette[i];
-    }
-
-    let key = RowKey { metrics: m.clone(), default_fg, default_bg, selection_bg, selection_fg, min_contrast: settings::MINIMUM_CONTRAST, bold_is_bright: false, palette_ansi: ansi16 };
+    ansi16.copy_from_slice(&colors.palette[..16]);
 
     // Update RowCache only for rows that changed (or full dirty / key change).
+    let stamp = (frame.owner, frame.revision);
+    if visual.frame_stamp.replace(stamp) != stamp {
+        visual.hover_miss.set(None);
+    }
     {
         let mut cache = visual.rows.borrow_mut();
-        let rebuild = cache.owner != frame.owner || cache.key.as_ref() != Some(&key);
+        let rebuild = cache.owner != frame.owner || !cache.key.as_ref().is_some_and(|k| k.matches(m, default_fg, default_bg, selection_bg, selection_fg, settings::MINIMUM_CONTRAST, false, &ansi16));
         if rebuild || cache.revision != frame.revision {
             if rebuild {
-                cache.key = Some(key);
+                cache.key = Some(RowKey { metrics: m.clone(), default_fg, default_bg, selection_bg, selection_fg, min_contrast: settings::MINIMUM_CONTRAST, bold_is_bright: false, palette_ansi: ansi16 });
                 cache.owner = frame.owner;
                 cache.by_id.clear();
-                cache.ascii.clear();
+                cache.ascii = [None, None, None, None];
             }
             cache.order.clear();
             for id in &frame.order {
@@ -407,21 +430,24 @@ pub fn paint_pane(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
         // 3. Kitty graphics AboveText.
         paint_kitty_layer(g, frame, ImageLayer::AboveText, origin, (cw, ch), m.scale);
 
-        // Schedule Kitty animation tick if any animated images are active.
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        if let Some(delay_ms) = term.kitty_animation_tick(now_ms) {
-            g.paint_again_within(delay_ms as f64 / 1000.0);
+        // Schedule Kitty animation tick only when placements are present.
+        if !frame.placements.is_empty() {
+            let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+            if let Some(delay_ms) = term.kitty_animation_tick(now_ms) {
+                g.paint_again_within(delay_ms as f64 / 1000.0);
+            }
         }
 
         // 4. Search match highlights.
         if !search_matches.is_empty() {
             let match_bg = style::c([255, 210, 64, 105]);
             let selected_bg = style::c([255, 149, 0, 170]);
+            let term_last_col = term.size().0.saturating_sub(1);
             for sm in search_matches {
                 let col = if sm.selected { selected_bg } else { match_bg };
                 for row_y in sm.start_row..=sm.end_row {
                     let c0 = if row_y == sm.start_row { sm.start_col } else { 0 };
-                    let c1 = if row_y == sm.end_row { sm.end_col } else { term.size().0.saturating_sub(1) };
+                    let c1 = if row_y == sm.end_row { sm.end_col } else { term_last_col };
                     let x = origin.0 + c0 as f32 * cw;
                     let y = origin.1 + row_y as f32 * ch;
                     let w = (c1.saturating_sub(c0) + 1) as f32 * cw;
@@ -434,6 +460,13 @@ pub fn paint_pane(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
         let cursor_rgb = colors.cursor.or(theme.cursor).unwrap_or(default_fg);
         let cursor_color = hsla(cursor_rgb);
         if let Some(link) = hover_link {
+            let mut link_fonts: [Option<Font>; 4] = [None, None, None, None];
+            let mut link_font = |bold: bool, italic: bool| -> Font {
+                let idx = usize::from(bold) | (usize::from(italic) << 1);
+                link_fonts[idx]
+                    .get_or_insert_with(|| resolve_mono_font(m.font_family.as_deref(), if bold { FontWeight::BOLD } else { FontWeight::NORMAL }, italic))
+                    .clone()
+            };
             // (One line for each run of its cells on a row: a link may
             // lie over several rows.)
             let mut cells = link.cells.iter().copied().peekable();
@@ -452,11 +485,8 @@ pub fn paint_pane(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
                 let cells = frame.order.iter().filter_map(|id| frame.rows.get(id)).map(|r| &r.row).find(|r| r.viewport_y == row as i32).map(|r| r.cells.as_slice()).unwrap_or(&[]);
                 let text: Vec<(char, Font)> = (from..=to)
                     .map(|col| match cells.get(col as usize) {
-                        Some(cell) if cell.wide != CellWide::SpacerTail => {
-                            let weight = if cell.style.bold { FontWeight::BOLD } else { FontWeight::NORMAL };
-                            (char::from_u32(cell.codepoint).filter(|c| *c != '\0').unwrap_or(' '), resolve_mono_font(m.font_family.as_deref(), weight, cell.style.italic))
-                        }
-                        _ => (' ', resolve_mono_font(m.font_family.as_deref(), FontWeight::NORMAL, false)),
+                        Some(cell) if cell.wide != CellWide::SpacerTail => (char::from_u32(cell.codepoint).filter(|c| *c != '\0').unwrap_or(' '), link_font(cell.style.bold, cell.style.italic)),
+                        _ => (' ', link_font(false, false)),
                     })
                     .collect();
                 olo_kit::underline::paint(g, &mut visual.inks.borrow_mut(), origin.0 + from as f32 * cw, origin.1 + row as f32 * ch + m.baseline, cw, &text, m.size, cursor_color);
@@ -554,7 +584,7 @@ fn paint_cursor(g: &mut Painter, cursor: &CursorInfo, origin: (f32, f32), (cw, c
 #[allow(clippy::too_many_arguments)]
 fn build_cached_row(
     g: &Painter,
-    ascii_table: &mut Vec<(FontStyleKey, FontId, Box<[Option<Option<GlyphId>>; 95]>)>,
+    ascii_table: &mut AsciiGlyphTable,
     row: &RenderRow,
     m: &Metrics,
     default_fg: Rgb,
@@ -568,12 +598,12 @@ fn build_cached_row(
     let (cw, ch) = m.cell;
     let line_px = (1.0 / m.scale).max(0.5);
     let mut bgs: Vec<(f32, f32, Hsla)> = Vec::new();
+    let mut glyphs: Vec<Glyph> = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
     let mut shapes: Vec<Shape> = Vec::new();
     let mut emoji_clusters: Vec<(usize, String, GlyphStyle, usize)> = Vec::new();
     let mut last_bg: Option<(usize, Rgb)> = None;
     let cols = row.cells.len();
-    let mut used = vec![false; cols + 1];
     let mut legible_last: Option<(Rgb, Rgb, Rgb)> = None;
     let mut last_ink = None;
 
@@ -657,46 +687,51 @@ fn build_cached_row(
         if cell.codepoint == 0 || (primary_char == ' ' && cell.grapheme.is_empty()) {
             continue;
         }
-        used[col] = true;
 
         // (Drawn on the cell grid, so lines join; what isn't drawn is the font's.)
         if cell.grapheme.is_empty() && is_box_char(primary_char) && draw_box(&mut shapes, (x, 0.0, cw, ch), primary_char, st.fg, m.scale) {
             continue;
         }
 
-        let cluster = if cell.grapheme.is_empty() { primary_char.to_string() } else { cell.grapheme.clone() };
+        // Fast path: printable ASCII without combining marks emits directly into `glyphs`
+        // with zero per-cell String, Run, or glyph-ID Vec allocations.
+        if cell.grapheme.is_empty()
+            && (0x21..=0x7e).contains(&cell.codepoint)
+            && let Some((font, id)) = ascii_glyph_one(g, ascii_table, m.font_family.as_deref(), st, cell.codepoint as u8)
+        {
+            if glyphs.is_empty() {
+                glyphs.reserve(cols);
+            }
+            glyphs.push(Glyph { x, font, id, size: m.size, color: st.fg, emoji: false });
+            continue;
+        }
 
-        if wants_color_emoji(&cluster, wide) {
-            emoji_clusters.push((col, cluster, st, span));
+        let mut utf8 = [0u8; 4];
+        let cluster: &str = if cell.grapheme.is_empty() { primary_char.encode_utf8(&mut utf8) } else { &cell.grapheme };
+
+        if wants_color_emoji(cluster, wide) {
+            emoji_clusters.push((col, cluster.to_owned(), st, span));
             continue;
         }
 
         match runs.last_mut() {
             Some(r) if r.style == st && r.next == col => {
                 r.starts.push((r.text.len(), col));
-                r.text.push_str(&cluster);
+                r.text.push_str(cluster);
                 r.next = col + span;
             }
-            _ => runs.push(Run { text: cluster, style: st, starts: vec![(0, col)], next: col + span }),
+            _ => runs.push(Run { text: cluster.to_owned(), style: st, starts: vec![(0, col)], next: col + span }),
         }
     }
 
-    let mut glyphs = Vec::new();
     for Run { text, style: st, starts, .. } in &runs {
-        if text.bytes().all(|b| (0x21..0x7f).contains(&b))
-            && let Some((font, ids)) = ascii_glyphs(g, ascii_table, m.font_family.as_deref(), *st, text)
-        {
-            for (&(_, col), id) in starts.iter().zip(ids) {
-                glyphs.push(Glyph { x: col as f32 * cw, font, id, size: m.size, color: st.fg, emoji: false });
-            }
-            continue;
-        }
         let font = resolve_mono_font(m.font_family.as_deref(), if st.bold { FontWeight::BOLD } else { FontWeight::NORMAL }, st.italic);
         let run = TextRun { len: text.len(), font, color: st.fg, background_color: None, underline: None, strikethrough: None, size: None };
         let layout = g.text_system().layout_line_now(text, px(m.size), &[run]);
         for shaped in &layout.runs {
+            let monotonic = shaped.glyphs.windows(2).all(|w| w[0].index <= w[1].index);
             let mut cluster_base: Option<(usize, f32)> = None;
-            for gl in &shaped.glyphs {
+            for (gi, gl) in shaped.glyphs.iter().enumerate() {
                 let k = starts.partition_point(|&(byte, _)| byte <= gl.index).saturating_sub(1);
                 let (byte, col) = starts[k];
                 let gx = f32::from(gl.position.x);
@@ -709,7 +744,11 @@ fn build_cached_row(
                 };
                 let wide_cell = row.cells.get(col).is_some_and(|c| c.wide == CellWide::Wide);
                 let adv = if wide_cell { 2.0 * cw } else { cw };
-                let next_pos = shaped.glyphs.iter().find(|n| n.index > gl.index).map_or(layout.width, |n| n.position.x);
+                let next_pos = if monotonic {
+                    shaped.glyphs[gi + 1..].iter().find(|n| n.index > gl.index).map_or(layout.width, |n| n.position.x)
+                } else {
+                    shaped.glyphs.iter().find(|n| n.index > gl.index).map_or(layout.width, |n| n.position.x)
+                };
                 let glyph_w = (f32::from(next_pos) - gx).max(0.0);
                 let centre = if (glyph_w - m.advance).abs() > 0.5 { ((adv - glyph_w) / 2.0 * m.scale).round() / m.scale } else { 0.0 };
                 glyphs.push(Glyph { x: col as f32 * cw + (gx - base) + centre, font: shaped.font_id, id: gl.id, size: f32::from(shaped.font_size), color: st.fg, emoji: gl.is_emoji });
@@ -718,7 +757,13 @@ fn build_cached_row(
     }
 
     for (col, text, st, span) in emoji_clusters {
-        let eff_span = if span == 1 && col + 1 < cols && !used[col + 1] { 2 } else { span };
+        let next_used = row.cells.get(col + 1).is_some_and(|c| {
+            !matches!(c.wide, CellWide::SpacerTail | CellWide::SpacerHead)
+                && !c.style.invisible
+                && c.codepoint != 0
+                && !(c.codepoint == u32::from(' ') && c.grapheme.is_empty())
+        });
+        let eff_span = if span == 1 && col + 1 < cols && !next_used { 2 } else { span };
         let font = resolve_mono_font(m.font_family.as_deref(), if st.bold { FontWeight::BOLD } else { FontWeight::NORMAL }, st.italic);
         let run = TextRun { len: text.len(), font, color: st.fg, background_color: None, underline: None, strikethrough: None, size: None };
         let layout = g.text_system().layout_line_now(&text, px(m.size), &[run]);
@@ -735,25 +780,17 @@ fn build_cached_row(
     CachedRow { revision: 0, bgs, glyphs, emoji, run: RefCell::default(), shapes }
 }
 
-fn ascii_glyphs(g: &Painter, table: &mut Vec<(FontStyleKey, FontId, Box<[Option<Option<GlyphId>>; 95]>)>, family: Option<&str>, st: GlyphStyle, text: &str) -> Option<(FontId, Vec<GlyphId>)> {
+#[inline]
+fn ascii_glyph_one(g: &Painter, table: &mut AsciiGlyphTable, family: Option<&str>, st: GlyphStyle, byte: u8) -> Option<(FontId, GlyphId)> {
+    let idx = usize::from(st.bold) | (usize::from(st.italic) << 1);
     let ts = g.text_system();
-    let fkey = FontStyleKey { bold: st.bold, italic: st.italic };
-    let idx = match table.iter().position(|(k, _, _)| *k == fkey) {
-        Some(i) => i,
-        None => {
-            let font = resolve_mono_font(family, if st.bold { FontWeight::BOLD } else { FontWeight::NORMAL }, st.italic);
-            table.push((fkey, ts.resolve_font(&font), Box::new([None; 95])));
-            table.len() - 1
-        }
-    };
-    let (_, font, slots) = &mut table[idx];
-    let mut ids = Vec::with_capacity(text.len());
-    for b in text.bytes() {
-        let slot = &mut slots[usize::from(b - 0x20)];
-        let id = *slot.get_or_insert_with(|| ts.glyph_for_char(*font, char::from(b)));
-        ids.push(id?);
-    }
-    Some((*font, ids))
+    let (font, slots) = table[idx].get_or_insert_with(|| {
+        let font = resolve_mono_font(family, if st.bold { FontWeight::BOLD } else { FontWeight::NORMAL }, st.italic);
+        (ts.resolve_font(&font), Box::new([None; 95]))
+    });
+    let slot = &mut slots[usize::from(byte - 0x20)];
+    let id = *slot.get_or_insert_with(|| ts.glyph_for_char(*font, char::from(byte)));
+    Some((*font, id?))
 }
 
 fn image_rect(p: &ImagePlacement, origin: (f32, f32), cell: (f32, f32), scale: f32) -> Bounds<Pixels> {
@@ -799,7 +836,7 @@ pub fn rgba_to_render_image(rgba: &[u8], width: u32, height: u32) -> Option<Arc<
         return None;
     }
     let mut bgra = Vec::with_capacity(rgba.len());
-    for px_ in rgba.chunks_exact(4) {
+    for px_ in rgba.as_chunks::<4>().0 {
         bgra.extend_from_slice(&[px_[2], px_[1], px_[0], px_[3]]);
     }
     let buf = image::RgbaImage::from_raw(width, height, bgra)?;

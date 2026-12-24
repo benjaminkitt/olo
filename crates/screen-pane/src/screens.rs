@@ -767,6 +767,8 @@ impl SessionProcess {
     }
 }
 
+/// None when no screen's session can have this PID: it has ended, or it is
+/// another program or the desktop ([`is_desktop_session`]).
 fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io::Result<Option<SessionProcess>> {
     let (stat, stat_cut) = read_proc_field(pid, "stat")?;
     if stat_cut {
@@ -778,7 +780,7 @@ fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io:
     if matches!(state, Some("Z" | "X" | "x")) || expected_start_ticks.is_some_and(|expected| expected != ticks) {
         return Ok(None);
     }
-    let (cmdline, _) = read_proc_field(pid, "cmdline")?;
+    let (cmdline, cmdline_cut) = read_proc_field(pid, "cmdline")?;
     if cmdline.is_empty() {
         // Kernel threads have no command line. A user process can temporarily
         // have none while replacing its address space during exec.
@@ -795,11 +797,49 @@ fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io:
     if !olo_rex_link::is_screen_session_command(&cmdline) {
         return Ok(None);
     }
-    let (mut environ, may_be_cut) = read_proc_field(pid, "environ")?;
+    let desktop = |environ_refused| !cmdline_cut && is_desktop_session(pid, ticks, &cmdline, environ_refused);
+    if desktop(false) {
+        return Ok(None);
+    }
+    let (mut environ, may_be_cut) = match read_proc_field(pid, "environ") {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && desktop(true) => return Ok(None),
+        read => read?,
+    };
     let environ_complete = !may_be_cut && environ.ends_with(&[0]);
     // The trailing fragment cannot establish either a name or a runtime.
     environ.truncate(environ.iter().rposition(|&byte| byte == 0).map_or(0, |end| end + 1));
     Ok(Some(SessionProcess { cmdline, environ, environ_complete }))
+}
+
+/// Whether the session that began at `started` is the desktop on the
+/// computer's own displays. No screen's session is: `start` always gives it
+/// `--headless`.
+///
+/// With Put the Desktop First on, the desktop holds `CAP_SYS_NICE` and Linux
+/// refuses its environment to the account's other programs
+/// (`environ_refused`). Its command line and status stay readable. The login
+/// entry gives no arguments, so `--tty-udev` is there only once the session
+/// has replaced itself for an upgrade. Until then the capability tells the
+/// desktop apart: the login gives it to nothing else. A screen that an old
+/// version restarted without its arguments has neither, so one whose
+/// environment can't be read is still unverified.
+fn is_desktop_session(pid: i32, started: u64, cmdline: &[u8], environ_refused: bool) -> bool {
+    // The last argument is known whole by its NUL.
+    let Some(arguments) = cmdline.strip_suffix(&[0]) else { return false };
+    let named = |argument: &[u8]| arguments.split(|&byte| byte == 0).skip(1).any(|given| given == argument);
+    if named(b"--headless") || !(named(b"--tty-udev") || (environ_refused && may_set_priorities(pid))) {
+        return false;
+    }
+    // What was read is this session's only if the PID is still its own.
+    read_proc_field(pid, "stat").is_ok_and(|(stat, cut)| !cut && started_ticks(&stat) == Some(started))
+}
+
+/// Whether the process is permitted `CAP_SYS_NICE`. Linux goes by the
+/// permitted set when it refuses the environment.
+fn may_set_priorities(pid: i32) -> bool {
+    let Ok((status, false)) = read_proc_field(pid, "status") else { return false };
+    let permitted = String::from_utf8_lossy(&status).lines().find_map(|line| u64::from_str_radix(line.strip_prefix("CapPrm:")?.trim(), 16).ok());
+    permitted.is_some_and(|held| held & (1 << olo_system::caps::SYS_NICE) != 0)
 }
 
 /// The initial data read normally covers the executable name and most session
@@ -2864,7 +2904,7 @@ pub fn type_text(text: &str) -> Result<Vec<SyntheticEvent>, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     type CleanupHook = Box<dyn FnOnce(&Path)>;
     type StraySweep = Box<dyn FnMut(&str)>;
@@ -2873,6 +2913,7 @@ mod tests {
 
     thread_local! {
         static START_FIXTURE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static START_LIMIT: Cell<Duration> = const { Cell::new(Duration::from_secs(2)) };
         static START_CHILD: RefCell<Option<PidfdOpen>> = const { RefCell::new(None) };
         static DEAD_CLEANUP: RefCell<Option<CleanupHook>> = const { RefCell::new(None) };
         static STRAY_SWEEP: RefCell<Option<StraySweep>> = const { RefCell::new(None) };
@@ -2897,7 +2938,10 @@ mod tests {
         if crate::private_test_process(test, "screen-safety-") {
             return true;
         }
-        keep_in_test_folders("screens".into());
+        // An absolute folder, with a name no other test's has. `start` looks for a
+        // session's relative folder in its own working directory, so with one
+        // these tests ended each other's sessions as strays.
+        keep_in_test_folders(std::env::current_dir().unwrap().join("safety"));
         std::fs::create_dir_all(dir()).unwrap();
         START_FIXTURE.with(|slot| slot.replace(Some(PathBuf::from("./missing-session-fixture"))));
         false
@@ -2910,17 +2954,25 @@ mod tests {
             Self::with_settings(name, None)
         }
 
+        /// Keeps a copy of `tail` running until this test's process ends. A sleep
+        /// would end by the clock. With the test's output open in `tail`, each
+        /// would wait for the other: the runner reads that output to its end
+        /// before it reaps the test's process, and `tail` waits for the reaping.
+        fn while_testing(tail: &mut Command) -> &mut Command {
+            tail.arg(format!("--pid={}", std::process::id())).args(["-f", "/dev/null"]).stdout(Stdio::null()).stderr(Stdio::null())
+        }
+
         fn with_settings(name: &str, settings: Option<&Path>) -> Self {
             use std::os::unix::process::CommandExt as _;
             let program = if settings.is_some() {
                 let program = "./olo-session";
-                std::fs::copy("/usr/bin/sleep", program).unwrap();
+                std::fs::copy("/usr/bin/tail", program).unwrap();
                 program
             } else {
-                "/usr/bin/sleep"
+                "/usr/bin/tail"
             };
             let mut child = std::process::Command::new(program);
-            child.arg0("olo-session").arg("30").env_clear().env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", runtime_dir());
+            Self::while_testing(child.arg0("olo-session")).env_clear().env("OLO_SCREEN", name).env("XDG_RUNTIME_DIR", runtime_dir());
             if let Some(settings) = settings {
                 child.env("OLO_APP_SERVER_SETTINGS", settings);
             }
@@ -3690,6 +3742,167 @@ mod tests {
         assert_eq!(reserved, [true, true], "start reused a settings path with an unreadable owner");
     }
 
+    /// The capabilities a session is permitted, and those in effect.
+    type Held = (u64, u64);
+    /// The desktop's with Put the Desktop First on: `CAP_SYS_NICE`.
+    const SYS_NICE: Held = (0x80_0000, 0x80_0000);
+
+    /// `/proc/PID/status` of a session that holds these.
+    fn session_status((permitted, effective): Held) -> Vec<u8> {
+        format!("Name:\tolo-session\nCapInh:\t{:016x}\nCapPrm:\t{permitted:016x}\nCapEff:\t{effective:016x}\n", 0).into_bytes()
+    }
+
+    /// Answers this test's reads of its own sessions with `read`, and shows it
+    /// other tests' sessions as other programs: one of those that is starting
+    /// or ending can't be verified, and would refuse a start here.
+    fn with_own_sessions<T>(mut read: impl FnMut(i32, &str) -> Option<(Vec<u8>, bool)> + 'static, run: impl FnOnce() -> T) -> T {
+        with_process_read_override(
+            move |pid, field| match field {
+                "cmdline" if parent(pid) != Some(std::process::id() as i32) => Some((b"another-program\0".to_vec(), false)),
+                _ => read(pid, field),
+            },
+            run,
+        )
+    }
+
+    #[test]
+    fn desktop_first_screens_start_stop_and_start_again() {
+        use std::{
+            io::{BufRead as _, BufReader, Write as _},
+            os::unix::{fs::PermissionsExt as _, net::UnixListener, process::CommandExt as _},
+        };
+        if safety_fixture(concat!(module_path!(), "::desktop_first_screens_start_stop_and_start_again")) {
+            return;
+        }
+        // It has the session's name before it says that it is ready, and ends
+        // with this test.
+        std::fs::write("announcement", "session: WAYLAND_DISPLAY=test OLO_SOCKET=ready.sock\n").unwrap();
+        std::fs::write("session-fixture", "#!/bin/bash\nXDG_RUNTIME_DIR=\"$PWD/safety/runtime\" exec -a olo-session /usr/bin/tail --pid=$PPID -n +1 -f announcement\n").unwrap();
+        std::fs::set_permissions("session-fixture", std::fs::Permissions::from_mode(0o700)).unwrap();
+        START_FIXTURE.with(|fixture| fixture.replace(Some(PathBuf::from("./session-fixture"))));
+        START_LIMIT.set(crate::test_wait::HANG_GUARD);
+        let listener = UnixListener::bind("ready.sock").unwrap();
+        // This test has a process of its own, which ends this thread.
+        std::thread::spawn(move || {
+            for peer in listener.incoming() {
+                let mut peer = BufReader::new(peer.unwrap());
+                let mut line = String::new();
+                while peer.read_line(&mut line).is_ok_and(|read| read > 0) {
+                    let reply = match serde_json::from_str::<Request>(&line).unwrap() {
+                        Request::Ping => Reply::Pong { version: "fixture".into() },
+                        Request::Outputs => Reply::Outputs { outputs: Vec::new() },
+                        Request::ListWindows => Reply::Windows { windows: Vec::new() },
+                        other => panic!("unexpected request: {other:?}"),
+                    };
+                    let _ = writeln!(peer.get_mut(), "{}", serde_json::to_string(&reply).unwrap());
+                    line.clear();
+                }
+            }
+        });
+
+        std::fs::copy("/usr/bin/tail", "olo-session").unwrap();
+        // Other tests' starts read its environment, so it needs one.
+        let desktop = SafetySession(SafetySession::while_testing(Command::new("./olo-session").arg0("olo-session")).env("XDG_RUNTIME_DIR", runtime_dir()).spawn().unwrap());
+        let pid = desktop.pid();
+        UNREADABLE_PROCESS_FIELDS.with(|slot| slot.replace(Some((pid, &["environ"]))));
+        let legacy = dir().join("qa-settings.json");
+        let mut outcomes = Vec::new();
+        for cmdline in [b"/home/sam/.local/bin/olo-session\0".as_slice(), b"olo-session\0--tty-udev\0"] {
+            outcomes.push(with_own_sessions(
+                move |candidate, field| match field {
+                    "cmdline" if candidate == pid => Some((cmdline.to_vec(), false)),
+                    "status" if candidate == pid => Some((session_status(SYS_NICE), false)),
+                    _ => None,
+                },
+                || {
+                    let begin = || start("qa", &Options::default()).map(|screen| screen.name);
+                    let started = begin();
+                    std::fs::write(&legacy, br#"{"appearance":{"look":"light"}}"#).unwrap();
+                    let stopped = stop("qa");
+                    let cleared = !legacy.exists();
+                    let again = begin();
+                    (started, stopped, cleared, again, stop("qa"))
+                },
+            ));
+        }
+        let worked = (Ok("qa".to_owned()), Ok(()), true, Ok("qa".to_owned()), Ok(()));
+        assert_eq!(outcomes, [worked.clone(), worked], "the desktop kept screens from starting");
+    }
+
+    #[test]
+    fn desktop_first_only_the_desktop_is_passed_over() {
+        if safety_fixture(concat!(module_path!(), "::desktop_first_only_the_desktop_is_passed_over")) {
+            return;
+        }
+        const PASSED_OVER: &str = "the screen couldn't be started";
+        const UNVERIFIED: &str = "couldn't verify the settings owner";
+        const IN_USE: &str = "still uses settings";
+        const NOTHING: Held = (0, 0);
+        const NET_BIND_SERVICE: Held = (0x400, 0x400);
+        struct Case {
+            label: &'static str,
+            cmdline: &'static [u8],
+            cut: bool,
+            held: Held,
+            /// The PID goes to another process between two looks at it.
+            reused: bool,
+            refused: &'static [&'static str],
+            expected: &'static str,
+        }
+        let base = Case { label: "", cmdline: b"olo-session\0", cut: false, held: SYS_NICE, reused: false, refused: &["environ"], expected: UNVERIFIED };
+        let cases = [
+            Case { label: "from the login", expected: PASSED_OVER, ..base },
+            Case { label: "through the login's own copy", cmdline: b"olo-session\0--exec\0/home/sam/.local/bin/olo-session\0", expected: PASSED_OVER, ..base },
+            Case { label: "restarted for an upgrade", cmdline: b"olo-session\0--tty-udev\0", held: NOTHING, expected: PASSED_OVER, ..base },
+            Case { label: "no arguments and no capability", held: NOTHING, ..base },
+            Case { label: "the capability permitted and not in effect", held: (SYS_NICE.0, 0), expected: PASSED_OVER, ..base },
+            Case { label: "another capability", held: NET_BIND_SERVICE, ..base },
+            Case { label: "no arguments, another holder of its PID", reused: true, ..base },
+            Case { label: "--tty-udev, another holder of its PID", cmdline: b"olo-session\0--tty-udev\0", reused: true, held: NOTHING, ..base },
+            Case { label: "--tty-udev within an argument", cmdline: b"olo-session\0--tty-udev-2\0x--tty-udev\0", held: NOTHING, ..base },
+            Case { label: "a screen that names both", cmdline: b"olo-session\0--headless\x001600x1000\0--tty-udev\0", ..base },
+            Case { label: "an argument without its end", cmdline: b"olo-session\0--tty-udev", ..base },
+            Case { label: "a command line cut short", cmdline: b"olo-session\0--tty-udev\0", cut: true, ..base },
+            Case { label: "no command line to read", refused: &["cmdline", "environ"], ..base },
+            Case { label: "a capable screen that can be read", refused: &[], expected: IN_USE, ..base },
+        ];
+        // A start that gets past the check would end the fixture as a stray.
+        STRAY_SWEEP.with(|slot| slot.replace(Some(Box::new(|_| ()))));
+        let owner = SafetySession::with_settings("qa", Some(&dir().join("qa-settings.json")));
+        let pid = owner.pid();
+        let mut mismatches = Vec::new();
+        for Case { label, cmdline, cut, held, reused, refused, expected } in cases {
+            UNREADABLE_PROCESS_FIELDS.with(|slot| slot.replace(Some((pid, refused))));
+            let mut looks = 0;
+            let result = with_own_sessions(
+                move |candidate, field| {
+                    if candidate != pid {
+                        return None;
+                    }
+                    match field {
+                        "cmdline" => Some((cmdline.to_vec(), cut)),
+                        "status" => Some((session_status(held), false)),
+                        "stat" if reused => {
+                            looks += 1;
+                            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+                            let (before, after) = stat.rsplit_once(')').unwrap();
+                            let mut fields: Vec<_> = after.split_whitespace().map(str::to_owned).collect();
+                            fields[19] = (looks + 1000).to_string();
+                            Some((format!("{before}) {}", fields.join(" ")).into_bytes(), false))
+                        }
+                        _ => None,
+                    }
+                },
+                || start("qa", &Options::default()).map(|screen| screen.name),
+            );
+            if !result.as_ref().is_err_and(|error| error.contains(expected)) {
+                mismatches.push(format!("{label}: {result:?}, expected {expected:?}"));
+            }
+        }
+        UNREADABLE_PROCESS_FIELDS.with(|slot| slot.replace(None));
+        assert!(mismatches.is_empty(), "{mismatches:#?}");
+    }
+
     #[test]
     fn safety_start_reads_readiness_from_the_log_it_opened() {
         use std::io::Write as _;
@@ -4270,7 +4483,7 @@ mod tests {
     }
 
     pub(super) fn start_fixture_deadline(until: Instant) -> Instant {
-        if start_fixture_program().is_some() { Instant::now() + Duration::from_secs(2) } else { until }
+        if start_fixture_program().is_some() { Instant::now() + START_LIMIT.get() } else { until }
     }
 
     pub(super) fn remember_start_child(pid: i32) {

@@ -19,8 +19,10 @@ const MAX_TABS: usize = 512;
 const MAX_ENTRIES: usize = 32;
 const MAX_RECENT: usize = 256;
 
-/// Typing words into the address field never sends them to a search
-/// provider. Search is a separate command.
+/// A web address. Pages, notifications and saved data may name only
+/// these, so every address they supply goes through here. Typing words
+/// into the address field never sends them to a search provider. Search
+/// is a separate command.
 pub fn address(input: &str) -> Option<Url> {
     let input = input.trim();
     if input.is_empty() || input.len() > olo_browser_engine::MAX_ADDRESS || input.contains(['\\', '\n', '\r', '\t']) {
@@ -42,18 +44,103 @@ pub fn address(input: &str) -> Option<Url> {
     (url.as_str().len() <= olo_browser_engine::MAX_ADDRESS && url.has_host() && url.username().is_empty() && url.password().is_none()).then_some(url)
 }
 
-/// Files opens a local URI. A second invocation can instead pass a path
-/// relative to its own working directory. Keep both out of web navigation.
-pub fn launch_address(input: &str, cwd: Option<&Path>) -> Option<String> {
+fn is_file_uri(input: &str) -> bool {
+    input.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:"))
+}
+
+// Someone's home folder has an account name after the `~`. A search can
+// start with one too: `~1/2 cup in grams`.
+fn is_local(input: &str) -> bool {
+    let account = |user: &str| user.is_empty() || (user.starts_with(|c: char| c.is_alphabetic() || c == '_') && !user.contains(char::is_whitespace));
+    let home = input.strip_prefix('~').is_some_and(|rest| rest.is_empty() || rest.split_once('/').is_some_and(|(user, _)| account(user)));
+    home || input.starts_with('/') || (is_file_uri(input) && input[5..].starts_with(|c: char| !c.is_whitespace()))
+}
+
+// A path copied from a shell or a document can keep its quotes.
+fn unquoted(input: &str) -> &str {
+    let input = input.trim();
+    ['"', '\''].iter().find_map(|q| input.strip_prefix(*q)?.strip_suffix(*q)).unwrap_or(input)
+}
+
+/// Whether the person wrote a local path or a `file:` address. Browser
+/// never sends one to a search provider or looks it up as a host name,
+/// even if it cannot open the file or the path lost its closing quote.
+pub fn names_file(input: &str) -> bool {
+    let input = unquoted(input);
+    is_local(input.strip_prefix(['"', '\'']).unwrap_or(input))
+}
+
+/// The files Browser opens as pages. Their names decide it, so a drag
+/// over the window never waits for a disk.
+pub fn is_page(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ["html", "htm", "xhtml"].iter().any(|s| ext.eq_ignore_ascii_case(s)))
+}
+
+/// The address of the HTML file at an absolute path.
+pub fn page_at(path: &Path) -> Option<Url> {
+    is_page(path).then(|| Url::from_file_path(path).ok()).flatten().filter(|url| url.as_str().len() <= olo_browser_engine::MAX_ADDRESS)
+}
+
+// `tail` is empty, or starts at the `?` or `#` that ended the file's name.
+fn page_with(path: &Path, tail: &str) -> Option<Url> {
+    let mut url = page_at(path)?;
+    let (query, fragment) = tail.split_once('#').map_or((tail, None), |(query, fragment)| (query, Some(fragment)));
+    url.set_query(query.strip_prefix('?'));
+    url.set_fragment(fragment);
+    (url.as_str().len() <= olo_browser_engine::MAX_ADDRESS).then_some(url)
+}
+
+/// The HTML file a `file:` URI of this computer names, with the URI's
+/// query and fragment. A URI that names another computer has no page here.
+pub fn page_of(uri: &str) -> Option<Url> {
     use olo_xdg::open::Target;
 
-    if let Target::Path(path) = Target::parse(input)
-        && let Some(ext) = path.extension()
-        && ["htm", "html", "xhtml"].iter().any(|s| ext.eq_ignore_ascii_case(s))
-        && (path.is_absolute() || !input.split('/').next()?.contains(':'))
-    {
-        let path = if path.is_absolute() { path } else { cwd?.join(path) };
-        return Url::from_file_path(path).ok().filter(|url| url.as_str().len() <= olo_browser_engine::MAX_ADDRESS).map(String::from);
+    if !is_file_uri(uri) {
+        return None;
+    }
+    let Target::Path(path) = Target::parse(uri) else { return None };
+    page_with(&path, &uri[uri.find(['?', '#']).unwrap_or(uri.len())..])
+}
+
+/// The page named in the address field: a web address, or an HTML file
+/// on this computer. Only a person or an agent working for them writes
+/// there. Use `address` for anything a page supplied.
+pub fn typed(input: &str) -> Option<Url> {
+    if !names_file(input) {
+        return address(input);
+    }
+    let input = unquoted(input);
+    if is_file_uri(input) {
+        return page_of(input);
+    }
+    // A file's name can hold `#` and `?`. They start a query or a fragment
+    // only after the name of an HTML file: the field shows a page's
+    // address as `~/notes.html#south`, and that has to open too. The first
+    // such name counts, since a fragment can end in `.html` itself.
+    let end = input.match_indices(['?', '#']).map(|(at, _)| at).chain(std::iter::once(input.len())).find(|end| is_page(Path::new(&input[..*end])))?;
+    let (path, tail) = input.split_at(end);
+    match path.strip_prefix("~/") {
+        Some(rest) => page_with(&olo_xdg::home_dir()?.join(rest.trim_start_matches('/')), tail),
+        None => page_with(Path::new(path), tail),
+    }
+}
+
+/// Load a tab's own address again after its page stopped or failed. A
+/// local page can link to a folder or a text file, so any local file
+/// already open in the tab will do.
+pub fn reopen(input: &str) -> Option<Url> {
+    address(input).or_else(|| Url::parse(input).ok().filter(|url| url.scheme() == "file" && url.host().is_none() && input.len() <= olo_browser_engine::MAX_ADDRESS))
+}
+
+/// Tracker opens a local URI. A second invocation can instead pass a path
+/// relative to its own working directory. Keep both out of web navigation.
+pub fn launch_address(input: &str, cwd: Option<&Path>) -> Option<String> {
+    if is_file_uri(input) {
+        return page_of(input).map(String::from);
+    }
+    let path = Path::new(input);
+    if is_page(path) && (path.is_absolute() || !input.split('/').next()?.contains(':')) {
+        return page_at(&if path.is_absolute() { path.to_owned() } else { cwd?.join(path) }).map(String::from);
     }
     address(input).map(String::from)
 }
@@ -662,5 +749,23 @@ mod tests {
         let cleared = open(temp.path(), Pending { done: true, ..Pending::default() }).pop().unwrap();
         assert!(cleared.recent.is_empty() && cleared.username_fields.is_empty());
         assert_eq!(cleared.bookmarks[0].url, a);
+    }
+
+    #[test]
+    fn a_launch_keeps_the_place_in_a_local_page() {
+        let opens = |input: &str| launch_address(input, Some(Path::new("/srv/reports")));
+        for (input, address) in [
+            ("file:///srv/ridge.html?q=1#south", "file:///srv/ridge.html?q=1#south"),
+            ("file://localhost/srv/Field%20notes/ridge.HTM#south", "file:///srv/Field%20notes/ridge.HTM#south"),
+            // A path has no fragment. `#` and `?` belong to the name.
+            ("/srv/Meteor #1?.html", "file:///srv/Meteor%20%231%3F.html"),
+            ("ridge.html", "file:///srv/reports/ridge.html"),
+            ("http://example.org/ridge.html#south", "http://example.org/ridge.html#south"),
+        ] {
+            assert_eq!(opens(input).as_deref(), Some(address), "{input}");
+        }
+        for input in ["file://other-host/srv/ridge.html", "file:///srv/notes.txt", "file:///srv/bad%zz.html", "/srv/notes.txt"] {
+            assert_eq!(opens(input), None, "{input}");
+        }
     }
 }

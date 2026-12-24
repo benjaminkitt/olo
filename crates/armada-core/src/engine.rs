@@ -11,8 +11,8 @@ use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::{
-    AgentManifest, AgentState, AgentView, ArmadaEvent, CallerContext, CliKind, DaemonStatus, DeliveryStatus, ENV_AGENT, ENV_SESSION, ENV_SOCK, ENV_TREE, EventKind, InboxItem,
-    MessageEnvelope, PROTOCOL_VERSION, PoolStatus, ProviderConfigInfo, Request, ResponseData, RpcEnvelope, RpcReply, ScreenFillDestination, SendReceipt, ServerPush, SessionLineage, TargetSelector,
+    AgentManifest, AgentState, AgentView, ArmadaEvent, CallerContext, CliKind, DaemonStatus, DeliveryStatus, ENV_AGENT, ENV_SESSION, ENV_SOCK, ENV_TREE, EventKind, InboxItem, MessageEnvelope,
+    PROTOCOL_VERSION, PoolStatus, ProviderConfigInfo, Request, ResponseData, RpcEnvelope, RpcReply, ScreenFillDestination, ScreenInventory, SendReceipt, ServerPush, SessionLineage, TargetSelector,
     VaultItemDetail, VaultSecretValue, VaultSnapshot, VerbResult, WaitState, new_id, now_ms,
 };
 use olo_armada_pty::session::AnswerClaim;
@@ -360,6 +360,189 @@ pub type OpenTurns = HashMap<String, crate::harness::OpenTurn>;
 /// Terminal id to agent id, run and the pending Return on that terminal.
 pub type CodexSubmissions = HashMap<String, (String, u64, deliver::CodexSubmission)>;
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ScreenSource {
+    Account,
+    Run { path: PathBuf, spawn: u64 },
+}
+
+impl ScreenSource {
+    fn run(ep: &crate::endpoints::Endpoint) -> Self {
+        Self::Run { path: ep.run.clone(), spawn: ep.spawn }
+    }
+}
+
+#[derive(Clone)]
+struct ScreenSourceRead {
+    rows: Option<Vec<olo_armada_proto::RemoteScreenInfo>>,
+    shares_account_state: bool,
+}
+
+#[derive(Clone, Default)]
+struct ScreenSourceInventory {
+    ticket: u64,
+    rows: Vec<olo_armada_proto::RemoteScreenInfo>,
+    available: bool,
+    verified: bool,
+    shares_account_state: bool,
+}
+
+#[derive(Default)]
+struct ScreenSummaryRows {
+    rows_ticket: u64,
+    rows: Vec<olo_armada_proto::RemoteScreenInfo>,
+    shares_account_state: bool,
+}
+
+impl ScreenSourceInventory {
+    fn accept(&mut self, ticket: u64, result: ScreenSourceRead) {
+        if ticket < self.ticket {
+            return;
+        }
+        self.ticket = ticket;
+        self.shares_account_state = result.shares_account_state;
+        self.available = result.rows.is_some();
+        if let Some(rows) = result.rows {
+            self.rows = rows;
+            self.verified = true;
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ScreenInventorySnapshot {
+    pub view: ScreenInventory,
+    pub fresh_rows: Vec<olo_armada_proto::RemoteScreenInfo>,
+    pub fresh: bool,
+}
+
+#[derive(Default)]
+struct ScreenPublication {
+    started: u64,
+    accepted: u64,
+    published: u64,
+    sources: BTreeMap<ScreenSource, ScreenSourceInventory>,
+    summary_runs: BTreeMap<ScreenSource, ScreenSummaryRows>,
+    summary_runs_ticket: u64,
+    latest: ScreenInventorySnapshot,
+    last_partial_published: Option<ScreenInventory>,
+    retry_pending: bool,
+    retry_epoch: u64,
+    retry_running: bool,
+    retry_stopped: bool,
+}
+
+struct ScreenPublications {
+    order: Mutex<ScreenPublication>,
+    wake: olo_sync::Condvar,
+}
+
+struct MissingScreenToolWatch {
+    paths: Vec<PathBuf>,
+    identities: Vec<Option<(u64, u64)>>,
+    watch: olo_watch::Watch,
+}
+
+impl MissingScreenToolWatch {
+    fn identities(paths: &[PathBuf]) -> Option<Vec<Option<(u64, u64)>>> {
+        use std::os::unix::fs::MetadataExt as _;
+        paths
+            .iter()
+            .map(|path| match std::fs::symlink_metadata(path) {
+                Ok(metadata) if !metadata.file_type().is_symlink() => Some(Some((metadata.dev(), metadata.ino()))),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn covers_missing_chain(&self, paths: &[PathBuf]) -> bool {
+        self.paths == paths && Self::identities(paths).as_deref() == Some(self.identities.as_slice()) && self.paths.iter().all(|path| self.watch.covers(path))
+    }
+}
+
+impl ScreenPublication {
+    // Supervisor lists are fresh even when only a summary requested them. Keep their
+    // latest rows for summaries, leaving the authoritative inventory and account alone.
+    fn remember_summary_runs(&mut self, ticket: u64, read: &BTreeMap<ScreenSource, ScreenSourceRead>) {
+        if ticket >= self.summary_runs_ticket {
+            self.summary_runs_ticket = ticket;
+            self.summary_runs.retain(|source, _| read.contains_key(source));
+            for source in read.keys().filter(|source| matches!(source, ScreenSource::Run { .. })) {
+                self.summary_runs.entry(source.clone()).or_default();
+            }
+        }
+        // The latest membership decides which runs still exist. Among those runs,
+        // an unavailable read cannot displace a verified list.
+        for (source, result) in read {
+            if let (Some(kept), Some(rows)) = (self.summary_runs.get_mut(source), &result.rows)
+                && ticket >= kept.rows_ticket
+            {
+                kept.rows_ticket = ticket;
+                kept.rows.clone_from(rows);
+                kept.shares_account_state = result.shares_account_state;
+            }
+        }
+    }
+
+    fn accept(&mut self, ticket: u64, read: BTreeMap<ScreenSource, ScreenSourceRead>, fresh: bool) {
+        self.remember_summary_runs(ticket, &read);
+        if ticket < self.accepted {
+            return;
+        }
+        self.accepted = ticket;
+        self.sources.retain(|source, _| read.contains_key(source));
+        for (source, result) in read {
+            self.sources.entry(source).or_default().accept(ticket, result);
+        }
+        let account_complete = self.sources.get(&ScreenSource::Account).is_some_and(|source| source.available);
+        let complete = account_complete && self.sources.values().all(|source| source.available);
+        let screens = self.merge(false, true);
+        let fresh_rows = if complete && fresh { screens.clone() } else { self.merge(true, fresh) };
+        let unavailable_runs = self
+            .sources
+            .iter()
+            .filter_map(|(key, source)| match key {
+                ScreenSource::Run { path, .. } if !source.available => path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        let unknown_runs = self
+            .sources
+            .iter()
+            .filter_map(|(key, source)| match key {
+                ScreenSource::Run { path, .. } if !source.available && !source.verified => path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        let account_unknown = self.sources.get(&ScreenSource::Account).is_none_or(|source| !source.verified);
+        self.latest = ScreenInventorySnapshot {
+            view: ScreenInventory { screens, complete, account_complete, unavailable_runs: Some(unavailable_runs), unknown_runs: Some(unknown_runs), account_unknown: Some(account_unknown) },
+            fresh_rows,
+            fresh,
+        };
+    }
+
+    fn merge(&self, fresh_only: bool, include_account: bool) -> Vec<olo_armada_proto::RemoteScreenInfo> {
+        let mut out = Vec::new();
+        for (_, source) in self.sources.iter().filter(|(key, s)| (include_account || **key != ScreenSource::Account) && (!fresh_only || s.available)) {
+            for screen in &source.rows {
+                if source.shares_account_state {
+                    // A personal run's running screen replaces the account's stopped row.
+                    if !screen.running {
+                        continue;
+                    }
+                    if let Some((base, _)) = screen.screen_id.split_once('@') {
+                        out.retain(|existing: &olo_armada_proto::RemoteScreenInfo| !(existing.assigned_agent.is_none() && !existing.running && existing.screen_id == base));
+                    }
+                }
+                out.push(screen.clone());
+            }
+        }
+        out
+    }
+}
+
 /// Live runtime engine behind `olo-armadad`.
 pub struct ArmadaEngine {
     pub db: Arc<Db>,
@@ -377,6 +560,14 @@ pub struct ArmadaEngine {
     /// person: one record a burst ([`Self::job_typing`]).
     job_bursts: Mutex<HashMap<(String, String), TypingBurst>>,
     pub screens: Arc<ScreenManager>,
+    screen_publication: Arc<ScreenPublications>,
+    missing_screen_tool_watch: Mutex<Option<MissingScreenToolWatch>>,
+    #[cfg(test)]
+    screen_watch_override: Mutex<Option<Option<olo_watch::Watch>>>,
+    #[cfg(test)]
+    screen_watch_after_ticket_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    screen_watch_before_registration: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     screen_fill_previews: Mutex<Vec<ScreenFillPreview>>,
     pub agy_auth: Arc<AgyAuthManager>,
     pub(crate) vault: vault_backend::Vault,
@@ -579,6 +770,9 @@ pub struct ArmadaEngine {
     /// Where a test holds an agent's start between its run begun and its record saved.
     #[cfg(test)]
     start_hold: deliver::AgentHold,
+    /// Where a test holds a start's last look at its agent's folder.
+    #[cfg(test)]
+    folder_hold: deliver::AgentHold,
     /// The watch's tells of agents' ends under way ([`Self::hold_end_tells`]).
     end_tells: EndTells,
     /// Where a test holds the watch's tell of an agent's end, once it is the watch's to tell.
@@ -1320,7 +1514,7 @@ impl Drop for ArmadaEngine {
     /// (The watch may be asleep with nothing to watch: woken, it finds the engine gone
     /// and ends.)
     fn drop(&mut self) {
-        self.host_sync.shutdown();
+        self.stop_host_sync();
         self.ptys.wake_watchers();
     }
 }
@@ -1341,7 +1535,8 @@ impl ArmadaEngine {
     ) -> Result<Arc<Self>, crate::db::DbError> {
         let agents = crate::screens::agents_root(&state_dir, handed_root);
         let runtime = crate::screens::runtime_dir(&state_dir);
-        Self::open_with(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, pool)
+        let screen_prefix = crate::screens::desktop_prefix(&home_dir);
+        Self::open_with_prefix(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, pool, screen_prefix)
     }
 
     /// [`Self::open`], its screens and agents' sockets in runtime folder `runtime` (a test's
@@ -1350,11 +1545,12 @@ impl ArmadaEngine {
         let agents = runtime.join("olo-armada");
         // (In the test's own home: never the account's `~/tmp`, nor its pool.)
         let temp = crate::temp::AccountTemp::find(&home_dir, &state_dir, None);
-        Self::open_with(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, crate::pool::PoolAt::Nowhere)
+        let screen_prefix = crate::screens::default_desktop_prefix(&home_dir);
+        Self::open_with_prefix(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, crate::pool::PoolAt::Nowhere, screen_prefix)
     }
 
-    /// The account's screens in runtime folder `runtime`, its agents' sockets and runtime
-    /// folders in `agents` ([`crate::screens::agents_root`]).
+    /// Tests with their own named pool and runtime folders also use the private home prefix.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn open_with(
         state_dir: PathBuf,
@@ -1366,6 +1562,24 @@ impl ArmadaEngine {
         temp: crate::temp::AccountTemp,
         pool: crate::pool::PoolAt,
     ) -> Result<Arc<Self>, crate::db::DbError> {
+        let screen_prefix = crate::screens::default_desktop_prefix(&home_dir);
+        Self::open_with_prefix(state_dir, socket_path, home_dir, user_name, runtime, agents, temp, pool, screen_prefix)
+    }
+
+    /// The account's screens in runtime folder `runtime`, its agents' sockets and runtime
+    /// folders in `agents` ([`crate::screens::agents_root`]).
+    #[allow(clippy::too_many_arguments)]
+    fn open_with_prefix(
+        state_dir: PathBuf,
+        socket_path: PathBuf,
+        home_dir: PathBuf,
+        user_name: String,
+        runtime: PathBuf,
+        agents: PathBuf,
+        temp: crate::temp::AccountTemp,
+        pool: crate::pool::PoolAt,
+        screen_prefix: PathBuf,
+    ) -> Result<Arc<Self>, crate::db::DbError> {
         std::fs::create_dir_all(&state_dir)?;
         let skills_written = crate::account_own_daemon(&home_dir, &state_dir);
         let db = Arc::new(Db::open(state_dir.join("armada.db"))?);
@@ -1374,7 +1588,7 @@ impl ArmadaEngine {
         // (Before any terminal is started or taken up from the build before.)
         ptys.set_scrollback(scrollback::kept(&db) as usize);
         let jobs = Arc::new(JobRunner::new(db.clone(), state_dir.clone(), push_subs.clone(), ptys.clone()));
-        let screens = Arc::new(ScreenManager::new(db.clone(), &home_dir, runtime));
+        let screens = Arc::new(ScreenManager::with_prefix(db.clone(), screen_prefix, runtime));
         let agy_auth = Arc::new(AgyAuthManager::new(state_dir.clone(), home_dir.clone()));
         let (vault, vault_wake) = vault_backend::Vault::open(&state_dir, &home_dir, db.vault_was_moved()?)?;
         let endpoints = crate::endpoints::Endpoints::new(&agents, &state_dir);
@@ -1388,6 +1602,14 @@ impl ArmadaEngine {
             ptys,
             jobs,
             screens,
+            screen_publication: Arc::new(ScreenPublications { order: Mutex::new(ScreenPublication::default()), wake: olo_sync::Condvar::new() }),
+            missing_screen_tool_watch: Mutex::new(None),
+            #[cfg(test)]
+            screen_watch_override: Mutex::new(None),
+            #[cfg(test)]
+            screen_watch_after_ticket_check: Mutex::new(None),
+            #[cfg(test)]
+            screen_watch_before_registration: Mutex::new(None),
             screen_fill_previews: Mutex::new(Vec::new()),
             agy_auth,
             vault,
@@ -1478,6 +1700,8 @@ impl ArmadaEngine {
             submit_hold: deliver::AgentHold::default(),
             #[cfg(test)]
             start_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            folder_hold: deliver::AgentHold::default(),
             end_tells: EndTells::default(),
             #[cfg(test)]
             tell_hold: deliver::AgentHold::default(),
@@ -2106,6 +2330,12 @@ impl ArmadaEngine {
         // skip shutdown.)
         let _ = writer.get_ref().shutdown(std::net::Shutdown::Both);
         self.unsubscribe_push(id);
+    }
+
+    /// Enqueue a push while a caller orders its state changes. Evict the returned
+    /// presence channels after releasing the caller's state lock.
+    pub(crate) fn enqueue_push(&self, push: &ServerPush) -> Vec<u64> {
+        send_push_subs(&self.push_subs, push, |_| true)
     }
 
     pub(crate) fn broadcast(&self, push: ServerPush) {
@@ -4182,12 +4412,15 @@ impl ArmadaEngine {
                 | Request::NotificationsDrain { .. }
                 | Request::PoolStatus
                 | Request::ScreenList
+                | Request::ScreenInventory
                 | Request::AgyAuthStatus
                 | Request::AgyLoginPoll { .. }
                 | Request::ProviderList
                 | Request::ProviderAccounts(olo_armada_proto::provider_accounts::Command::List { .. })
                 | Request::VaultList { .. }
                 | Request::VaultRead { .. }
+                | Request::VaultOutline { .. }
+                | Request::VaultReadFile { .. }
                 | Request::ScreenVaultList { .. }
                 | Request::TreeAdopt { from_fork: true, .. }
                 // (A fork's hooks say what it does, as its screen does: of itself alone.)
@@ -5438,6 +5671,14 @@ impl ArmadaEngine {
                     Ok(ResponseData::HostPieces(self.host_sync.snapshot().unwrap_or_default()))
                 }
             }
+            Request::HostScreensUpdate { expected_release_version } => {
+                if self.resolve_caller_agent(caller)?.is_some() {
+                    return Err(("forbidden".into(), "Only a person can update Agent Screens while screens run.".into()));
+                }
+                let engine = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).upgrade().ok_or_else(|| ("host_update_unavailable".into(), "The host is stopping.".into()))?;
+                let actor = self.actor_of(caller, None);
+                Ok(ResponseData::HostPieces(self.host_sync.update_running_screens(&engine, &expected_release_version, actor)?))
+            }
 
             Request::WhoAmI { .. } => {
                 let found = self.resolve_caller_agent(caller)?;
@@ -6405,6 +6646,7 @@ impl ArmadaEngine {
             // limit: `screen_request`.)
             req @ (Request::ScreenPasteSecret { .. }
             | Request::ScreenList
+            | Request::ScreenInventory
             | Request::ScreenCreate { .. }
             | Request::ScreenAssign { .. }
             | Request::ScreenVaultList { .. }
@@ -6494,7 +6736,12 @@ impl ArmadaEngine {
             | Request::VaultShare { .. }
             | Request::VaultGrant { .. }
             | Request::VaultRevoke { .. }
-            | Request::VaultRead { .. }) => self.vault_request(caller, req),
+            | Request::VaultRead { .. }
+            | Request::VaultFilePart { .. }
+            | Request::VaultUploadsDrop { .. }
+            | Request::VaultImportWhole { .. }
+            | Request::VaultOutline { .. }
+            | Request::VaultReadFile { .. }) => self.vault_request(caller, req),
             // (Answered before this, by `handle`: `files::request`.)
             Request::DeliveryList { .. } | Request::DeliveryRemove { .. } | Request::PastedList { .. } | Request::PastedRemove { .. } => {
                 Err(("bad_request".into(), "what was sent and pasted is answered by `files`".into()))
@@ -7397,7 +7644,11 @@ impl ArmadaEngine {
                     ag.manifest.policy.keep_going_by = keep_going_by(&ag.manifest.policy, Some(&before), by.clone());
                 }
                 // (The account's connectors: from its next start, said so where it runs now.
-                // Only a person turns them on: see `access`.)
+                // Only a person turns them on: see `access`. A harness with no switch for them
+                // keeps what it had, on or off, and the answer says that nothing changes: a
+                // later harness would take what was saved here.)
+                let no_switch = account_mcp.is_some() && !crate::harness::account_mcp_switch(ag.manifest.cli);
+                let account_mcp = account_mcp.filter(|_| !no_switch);
                 let connectors_changed = account_mcp.is_some_and(|v| ag.manifest.policy.account_mcp != v);
                 if let Some(v) = account_mcp {
                     ag.manifest.policy.account_mcp = v;
@@ -7434,13 +7685,16 @@ impl ArmadaEngine {
                 if was.keep_going_message != now.keep_going_message {
                     self.person_acted(&tree_id, &handle, &actor, None, &format!("changed Keep It Going’s words for {handle}"), serde_json::json!({ "did": "set", "setting": "keep_going_message" }));
                 }
-                // (A harness with no switch for them: said, as the answer, and nothing it does
-                // changes. The rest of what was asked is done.)
-                let no_switch = (account_mcp.is_some() && !crate::harness::account_mcp_switch(ag.manifest.cli)).then(|| {
+                // (Said as the answer. The rest of what was asked is done.)
+                let no_switch = no_switch.then(|| {
+                    if let Some(flag) = crate::harness::mcp_kept_off_by(&ag.manifest) {
+                        return format!("the account's MCP servers switch changes nothing for `{handle}`: its {flag} flag keeps Pi from every MCP server");
+                    }
                     let name = crate::agy_auth::cli_display_name(ag.manifest.cli);
-                    format!("the account's MCP servers switch changes nothing for `{handle}`: {name} runs the servers its own configuration names (~/.gemini/config/mcp_config.json) whatever it says")
+                    let file = crate::harness::account_servers_file(&ag.manifest, &self.home_dir).map(|(_, shown)| shown).unwrap_or_default();
+                    format!("the account's MCP servers switch changes nothing for `{handle}`: {name} runs the servers its own configuration names ({file}) whatever it says")
                 });
-                if connectors_changed && no_switch.is_none() && self.ptys.get(&tree_id, &handle).is_some_and(|s| s.is_alive()) {
+                if connectors_changed && self.ptys.get(&tree_id, &handle).is_some_and(|s| s.is_alive()) {
                     let now = if ag.manifest.policy.account_mcp { "on" } else { "off" };
                     let _ = self.emit(
                         &tree_id,
@@ -7733,18 +7987,17 @@ impl ArmadaEngine {
     }
 
     fn stop_screen(&self, ep: Option<&crate::endpoints::Endpoint>, name: &str, screen_id: &str) -> Result<ResponseData, (String, String)> {
-        let info = if let Some(ep) = ep {
+        let account_info = if let Some(ep) = ep {
             let run = self.agent_screens_run(ep)?;
             self.screens.stop_for(&run.as_ctx(), name).map_err(|e| ("screen_error".into(), e))?;
-            self.all_screens().into_iter().find(|s| s.screen_id == screen_id).unwrap_or_else(|| olo_armada_proto::RemoteScreenInfo {
-                screen_id: screen_id.to_owned(),
-                ..Default::default()
-            })
+            None
         } else {
-            self.screens.stop(name).map_err(|e| ("screen_error".into(), e))?
+            Some(self.screens.stop(name).map_err(|e| ("screen_error".into(), e))?)
         };
-        self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
-        self.host_sync.notify_screen_stopped();
+        let listed = self.publish_screens();
+        let info = account_info.unwrap_or_else(|| {
+            listed.fresh_rows.into_iter().find(|s| s.screen_id == screen_id).unwrap_or_else(|| olo_armada_proto::RemoteScreenInfo { screen_id: screen_id.to_owned(), ..Default::default() })
+        });
         Ok(ResponseData::Screen(info))
     }
 
@@ -7781,7 +8034,8 @@ impl ArmadaEngine {
             }
 
             // --- Remote Host Agent Screens Viewing & Management ---
-            Request::ScreenList => Ok(ResponseData::Screens(self.all_screens())),
+            Request::ScreenList => Ok(ResponseData::Screens(self.screens_for_request())),
+            Request::ScreenInventory => Ok(ResponseData::ScreenInventory(self.inventory_for_request())),
 
             Request::ScreenCreate { name, width, height, assign_agent, initial_command } => {
                 let info = match assign_agent {
@@ -7808,7 +8062,7 @@ impl ArmadaEngine {
                             .ok_or_else(|| ("screen_error".to_owned(), format!("the screen `{made}` was started and isn’t listed")))?
                     }
                 };
-                self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
+                self.publish_screens();
                 Ok(ResponseData::Screen(info))
             }
 
@@ -7819,7 +8073,7 @@ impl ArmadaEngine {
                     return Err(("screen_error".into(), "A screen is its agent’s from when it starts: start a screen for the agent instead.".into()));
                 }
                 let info = self.screens.assign(&screen_id, None).map_err(|e| ("screen_error".into(), e))?;
-                self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
+                self.publish_screens();
                 Ok(ResponseData::Screen(info))
             }
 
@@ -8083,6 +8337,22 @@ impl ArmadaEngine {
         if self.db.start_blocked(&stored) {
             return Err(refused("Account Pool has paused starts for this agent.".into()));
         }
+        // (One saved with no folder starts in the account's home, and is saved with it, so that
+        // every step of its start and all that looks at its run after read the same folder: the
+        // app gives none for a terminal opened before the host has said where its home is.)
+        if stored.manifest.cwd.is_empty()
+            && let Some(home) = self.home_dir.to_str()
+        {
+            stored = self.db.update_agent(tree_id, handle, |a| home.clone_into(&mut a.manifest.cwd)).map_err(dbe)?;
+        }
+        // (A home that is no UTF-8 can't be saved in its manifest. An ordinary run starts there
+        // still. A managed one is refused, as with any folder that is no UTF-8.)
+        let cwd = if stored.manifest.cwd.is_empty() { self.home_dir.clone() } else { PathBuf::from(&stored.manifest.cwd) };
+        // (Its folder opened before the account's lock is asked for: on a mount that doesn't
+        // answer, it holds this start alone, and no change of how an account signs in.)
+        // (What is read inside it from here on is read through the one opened.)
+        let open_folder = || crate::folder_brings::Held::open(&cwd).map_err(|e| ("pty_spawn_failed".to_owned(), e.to_string()));
+        let mut own = open_folder()?;
         let route = self.start_route(stored.manifest.cli).map_err(refused)?;
         let mut reservation = None;
         let mut cancel = None;
@@ -8100,11 +8370,17 @@ impl ArmadaEngine {
                 Ok::<_, String>((start, store))
             }).map_err(refused)?;
             stop.wait(None).map_err(|_| refused("The managed start was cancelled.".into()))?;
+            // (Opened again, no lock held: it can have waited long for its last run to be
+            // saved, and its folder have been replaced meanwhile.)
+            own = open_folder()?;
             cancel = Some(stop);
             reservation = Some(start);
             (None, store)
         };
         let managed = reservation.is_some();
+        // (A `CODEX_HOME` that is a path from its folder is told to its run as it stands.)
+        let given = stored.manifest.env.get("CODEX_HOME").map(std::path::Path::new).filter(|given| given.is_relative() && cwd.join(given) == store.codex);
+        let codex_in_run = given.unwrap_or(&store.codex).to_owned();
         // The last run may have ended without an explicit stop. Retire its
         // request before the new run can ask for messages on its socket.
         self.db.retire_drain_notice(tree_id, handle).map_err(dbe)?;
@@ -8206,9 +8482,10 @@ impl ArmadaEngine {
         let brings = matches!(stored.manifest.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity).then(|| {
             crate::folder_brings::read(&crate::folder_brings::Reading {
                 cli: stored.manifest.cli,
-                cwd: std::path::Path::new(&stored.manifest.cwd),
+                cwd: &own,
                 home: &store.home,
                 codex_home: &store.codex,
+                codex_in_run: &codex_in_run,
                 connectors: stored.manifest.policy.account_mcp,
             })
         });
@@ -8218,8 +8495,8 @@ impl ArmadaEngine {
         if managed { rules.push_str(hooks::ACCOUNT_RULE); }
         // (The account's Codex settings, read once a start: whether they give its developer
         // instructions, below; its permissions and servers, further on.)
-        let mut codex_account = (stored.manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::of(&store.codex));
-        let codex_picker_keys = codex_account.as_ref().map(|account| crate::harness::codex_has_default_picker_keys(&stored.manifest, &store.codex, Some(account)));
+        let mut codex_account = (stored.manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
+        let codex_picker_keys = codex_account.as_ref().map(|account| crate::harness::codex_picker_keys_in_start(&stored.manifest, &codex_in_run, account, &own));
         let mut rules_by_message = false;
         let mut rules_folder = None;
         let mut codex_rules = false;
@@ -8269,11 +8546,12 @@ impl ArmadaEngine {
         let mut codex_hooks_said: Option<String> = None;
         let mut codex_unhooked: Option<olo_armada_proto::CodexUnhooked> = None;
         let mut codex_asked: Option<(PathBuf, String)> = None;
-        // (What Antigravity runs of the account's whatever its switch says, said once a start.)
-        let account_servers_said = (!crate::harness::account_mcp_switch(stored.manifest.cli))
-            .then(|| crate::harness::antigravity_account_servers(&store.home))
-            .filter(|names| !names.is_empty())
-            .map(|names| format!("Antigravity runs the MCP servers the account's ~/.gemini/config/mcp_config.json names, whatever its switch says: {}", names.iter().map(|n| hooks::one_line(n, 40)).collect::<Vec<_>>().join(", ")));
+        // (The account's own servers that Antigravity or Pi runs whatever the switch says,
+        // named once in the start's notice.)
+        let account_servers_said = crate::harness::account_servers(&stored.manifest, &store.home).filter(|(_, names)| !names.is_empty()).map(|(file, names)| {
+            let name = crate::agy_auth::cli_display_name(stored.manifest.cli);
+            format!("{name} runs the MCP servers the account's {file} names, whatever its switch says: {}", names.iter().map(|n| hooks::one_line(n, 40)).collect::<Vec<_>>().join(", "))
+        });
         if stored.manifest.cli == CliKind::Claude {
             let exe = self.agent_init.lock().unwrap_or_else(|e| e.into_inner()).clone();
             // (Everything after the program: its flags wherever they stand.)
@@ -8362,7 +8640,7 @@ impl ArmadaEngine {
         // plugins and the account's servers off after its flags, so none of them brings one
         // back. Never the account's file written.)
         if stored.manifest.cli == CliKind::Codex {
-            let account = codex_account.take().unwrap_or_else(|| crate::harness::CodexAccount::of(&store.codex));
+            let account = codex_account.take().unwrap_or_else(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
             // (Asked of the program it runs, with the `PATH` its start gives it, bounded by the
             // engine's clock, outside every lock but this agent's run's own: an exact yes alone.
             // `codex_flag`.)
@@ -8413,18 +8691,6 @@ impl ArmadaEngine {
             let flag = codex_hooked.then(|| crate::codex_flag::BYPASS_HOOK_TRUST.to_owned());
             argv.splice(at..at, flag.into_iter().chain(settings.into_iter().flat_map(|setting| ["-c".to_owned(), setting])));
         }
-        // (Antigravity's own folder trusted for this run alone, by settings in the run's own
-        // folder, private, gone with the run; the account's settings never written.)
-        if stored.manifest.cli == CliKind::Antigravity
-            && let Some(settings) = crate::harness::agy_run_settings(&stored.manifest.flags, &stored.manifest.cwd)
-        {
-            let file = ep.run.join("agy-settings.json");
-            let written = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create(true).truncate(true), 0o600).open(&file).and_then(|mut f| std::io::Write::write_all(&mut f, settings.as_bytes()));
-            if written.is_ok() {
-                let at = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
-                argv.splice(at..at, ["--settings".to_owned(), file.to_string_lossy().into_owned()]);
-            }
-        }
         env.insert(ENV_TREE.into(), tree_id.to_owned());
         env.insert(ENV_AGENT.into(), handle.to_owned());
         let session_token = resume_id.clone().or_else(|| fresh_session_id.clone()).unwrap_or_else(new_id);
@@ -8459,16 +8725,41 @@ impl ArmadaEngine {
             return Err(("start_failed".into(), why));
         }
 
-        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv).and_then(|_| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &ep.run, &mut argv)) {
-            self.endpoints.retire_run(tree_id, handle, ep.spawn);
-            return Err(reason);
+        let socket = ep.daemon_socket();
+        let launch = integrations::Launch { socket: &socket, run: &ep.run };
+        let codex_home = [&*store.codex, &*codex_in_run];
+        let trusted = match self.managed_servers(&stored, &launch, &mut argv).and_then(|trusted| self.managed_skills(&stored, &own, codex_home, rules_folder.as_deref(), &ep.run, &mut argv).map(|_| trusted)) {
+            Ok(trusted) => trusted,
+            Err(reason) => {
+                self.endpoints.retire_run(tree_id, handle, ep.spawn);
+                // (Where a folder on the way was replaced meanwhile, that is said, not what its
+                // skills made of it.)
+                own.lost().map_err(|why| ("pty_spawn_failed".to_owned(), why.to_string()))?;
+                return Err(reason);
+            }
+        };
+        // (Antigravity's own folder trusted for this run alone, by settings in the run's own
+        // folder, private, gone with the run; the account's settings never written. The folder
+        // its MCP servers were put in too, where it got any.)
+        if stored.manifest.cli == CliKind::Antigravity
+            && let Some(settings) = crate::harness::agy_run_settings(&stored.manifest.flags, &stored.manifest.cwd, trusted.as_deref())
+        {
+            let file = ep.run.join(integrations::AGY_SETTINGS);
+            let written = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create_new(true), 0o600).open(&file).and_then(|mut f| std::io::Write::write_all(&mut f, settings.as_bytes()));
+            if let Some(file) = file.to_str().filter(|_| written.is_ok()) {
+                let at = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
+                argv.splice(at..at, ["--settings".to_owned(), file.to_owned()]);
+            } else if trusted.is_some() {
+                self.endpoints.retire_run(tree_id, handle, ep.spawn);
+                return Err(integrations::agy_settings_unwritten());
+            }
         }
         let mut cfg = PtySpawnConfig {
             argv,
-            cwd: PathBuf::from(&stored.manifest.cwd),
+            cwd,
             cols: 120,
             rows: 40,
-            env,
+            env: env.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),
             // (The daemon's provider keys, each to the harness of its provider alone: a
             // command, a person's terminal among them, had every one, and a harness each
             // other provider's. Its manifest's own values, a person's, still go in.)
@@ -8492,21 +8783,57 @@ impl ArmadaEngine {
         let pty_tx = self.pty_forwarder(handle);
 
         let spawn_ts = now_ms();
+        // (Asked right before its run is made, after the last wait of all. Its harness is told
+        // to trust the folder by its path, and its record names it so: moved meanwhile, with
+        // another in its place, its run started in the one opened, under the other's name.)
+        let in_place = |own: &crate::folder_brings::Held| {
+            #[cfg(test)]
+            self.folder_hold.here(&(tree_id.to_owned(), handle.to_owned()));
+            own.in_place().map_err(|why| ("pty_spawn_failed".to_owned(), why.to_string()))
+        };
         let launched = if let Some(start) = reservation {
             held.outside_run(|| {
-                start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join("agy-settings.json")).map_err(refused)?;
-                let _lock = start.recheck(self, &stored).map_err(refused)?;
-                cancel.as_ref().unwrap().wait(None).map_err(|_| refused("The managed start was cancelled.".into()))?;
-                start.launch(self, handle, &cfg, pty_tx).map_err(|why| ("pty_spawn_failed".into(), why))
+                start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join(integrations::AGY_SETTINGS)).map_err(refused)?;
+                let cancel = cancel.as_ref().unwrap();
+                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The managed start was cancelled.".into()));
+                // (The forking thread is waited for first, which a job can hold as long as its
+                // own folder does, and its account is asked about, which can wait for the pool.
+                // Its folder is looked at next, with no lock held, since that takes as long as
+                // its mount does. Nothing waits after that: where the account's lock isn't free
+                // at once, its answer may be old, or the forking thread has something else to
+                // do, it all begins again. A stop ends the first wait, and is looked for before
+                // each other and last.)
+                let (_lock, turn) = loop {
+                    let free = self.ptys.busy().map_err(|why| ("pty_spawn_failed".to_owned(), why.to_string()))?;
+                    wanted(free.as_deref())?;
+                    let asked = start.recheck(self, &stored).map_err(refused)?;
+                    wanted(None)?;
+                    in_place(&own)?;
+                    if let Ok(lock) = start.admitted(self, &stored, &asked)
+                        && let Some(turn) = self.ptys.turn()
+                    {
+                        break (lock, turn);
+                    }
+                };
+                wanted(None)?;
+                let place = olo_armada_pty::session::Place { folder: own.folder, turn: Some(turn) };
+                start.launch(self, handle, &cfg, place, pty_tx).map_err(|why| ("pty_spawn_failed".into(), why))
             })
         } else {
-            self.ptys.spawn(tree_id.to_owned(), handle.to_owned(), &cfg, Some(pty_tx)).map_err(|e| match e {
-                olo_armada_pty::PtyError::Running(pid) => ("already_running".into(), format!("`{handle}` is running (pid {pid}): stop it first to start it again")),
-                _ => ("pty_spawn_failed".into(), e.to_string()),
+            in_place(&own).and_then(|()| {
+                self.ptys.spawn_in(tree_id.to_owned(), handle.to_owned(), &cfg, own.folder, Some(pty_tx)).map_err(|e| match e {
+                    olo_armada_pty::PtyError::Running(pid) => ("already_running".into(), format!("`{handle}` is running (pid {pid}): stop it first to start it again")),
+                    _ => ("pty_spawn_failed".into(), e.to_string()),
+                })
             })
         };
         let sess = launched.inspect_err(|_| {
             self.endpoints.retire_run(tree_id, handle, ep.spawn);
+            // (And a managed run's quota helper, given before those last looks, with the
+            // programs' files it holds open.)
+            if let Some(marks) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&(tree_id.to_owned(), handle.to_owned())) {
+                marks.status.take_if(|status| status.spawn == ep.spawn);
+            }
         })?;
         drop(cfg);
         #[cfg(test)]
@@ -9735,7 +10062,24 @@ impl ArmadaEngine {
 
     /// Stop any background host-piece catch-up worker cleanly (on shutdown or `SIGURG`).
     pub fn stop_host_sync(&self) {
+        {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.retry_stopped = true;
+            self.screen_publication.wake.notify_all();
+        }
         self.host_sync.shutdown();
+    }
+
+    /// The old daemon is still serving after an unsuccessful exec.
+    pub fn resume_host_sync_after_handoff(self: &Arc<Self>) {
+        {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.retry_stopped = false;
+            order.retry_epoch += 1;
+            self.screen_publication.wake.notify_all();
+        }
+        self.host_sync.resume_after_handoff(self);
+        self.spawn_screen_inventory_retry();
     }
 
     /// Build the [`crate::screens::AgentRunScreens`] context for a running agent endpoint once.
@@ -9760,36 +10104,128 @@ impl ArmadaEngine {
     /// person's terminal runs it, under that terminal as running; every other screen in the
     /// account's folder once, stopped, as no one's.
     pub(crate) fn all_screens(&self) -> Vec<olo_armada_proto::RemoteScreenInfo> {
-        let mut out: Vec<_> = self
-            .screens
-            .list()
-            .into_iter()
-            .map(|mut s| {
-                s.assigned_agent = None;
-                s
-            })
-            .collect();
+        let ticket = self.begin_screen_inventory();
+        let mut read = self.read_screen_inventory(false);
+        let mut sources = {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.remember_summary_runs(ticket, &read);
+            let mut sources: BTreeMap<_, _> = order
+                .summary_runs
+                .iter()
+                .map(|(source, kept)| (source.clone(), ScreenSourceInventory { rows: kept.rows.clone(), shares_account_state: kept.shares_account_state, ..Default::default() }))
+                .collect();
+            if let Some(account) = order.sources.get(&ScreenSource::Account) {
+                sources.insert(ScreenSource::Account, account.clone());
+            }
+            if ticket < order.accepted {
+                read.remove(&ScreenSource::Account);
+            }
+            sources
+        };
+        // Cached account rows serve this summary without changing the authoritative list.
+        if let Some(account) = read.remove(&ScreenSource::Account) {
+            sources.entry(ScreenSource::Account).or_default().accept(ticket, account);
+        }
+        ScreenPublication { sources, ..Default::default() }.merge(false, true)
+    }
+
+    fn begin_screen_inventory(&self) -> u64 {
+        let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        order.started += 1;
+        order.started
+    }
+
+    /// A decision about whether the last screen stopped needs a fresh, complete inventory.
+    pub(crate) fn all_screens_checked(&self) -> Option<Vec<olo_armada_proto::RemoteScreenInfo>> {
+        let inventory = self.current_screen_inventory();
+        (inventory.fresh && inventory.view.complete).then_some(inventory.view.screens)
+    }
+
+    pub(crate) fn current_screen_inventory(&self) -> ScreenInventorySnapshot {
+        let inventory = self.screen_inventory(true, false, true);
+        if inventory.fresh {
+            return inventory;
+        }
+        // A confirmation or stop check needs a reading that actually asked the host.
+        let retried = self.screen_inventory(true, false, true);
+        if !retried.fresh {
+            self.request_screen_inventory_retry();
+        }
+        retried
+    }
+
+    /// Use the newest accepted reading, even if a request was completed after the watch.
+    pub(crate) fn verified_running_screens(&self) -> Option<Vec<String>> {
+        let ticket = {
+            let order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            if order.latest.fresh && order.latest.view.complete {
+                return Some(order.latest.view.screens.iter().filter(|s| s.running).map(|s| s.screen_id.clone()).collect());
+            }
+            order.accepted
+        };
+        self.host_sync.screens_unavailable(ticket);
+        self.request_screen_inventory_retry();
+        None
+    }
+
+    fn request_screen_inventory_retry(&self) {
+        {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.retry_pending = true;
+            order.retry_epoch += 1;
+            self.screen_publication.wake.notify_all();
+        }
+        self.spawn_screen_inventory_retry();
+    }
+
+    fn screens_for_request(&self) -> Vec<olo_armada_proto::RemoteScreenInfo> {
+        self.inventory_for_request().screens
+    }
+
+    fn inventory_for_request(&self) -> ScreenInventory {
+        let retry = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner()).retry_pending;
+        self.screen_inventory(true, retry, true).view
+    }
+
+    fn screen_inventory(&self, fresh: bool, publish: bool, retry_on_failure: bool) -> ScreenInventorySnapshot {
+        let ticket = self.begin_screen_inventory();
+        let read = self.read_screen_inventory(fresh);
+        self.accept_screen_read(ticket, read, fresh, publish, retry_on_failure)
+    }
+
+    fn read_screen_inventory(&self, fresh: bool) -> BTreeMap<ScreenSource, ScreenSourceRead> {
+        let mut read = BTreeMap::new();
+        let account = self.screens.list_checked(fresh).map(|mut rows| {
+            for screen in &mut rows {
+                screen.assigned_agent = None;
+            }
+            rows
+        });
+        read.insert(ScreenSource::Account, ScreenSourceRead { rows: account, shares_account_state: false });
         let account_state = self.account_screens_state();
         for ep in self.endpoints.all() {
+            // Older runs without a supervisor have no per-run screen source.
             let Ok(run) = self.agent_screens_run(&ep) else { continue };
-            let shares_account_state = self.is_personal_run(&ep) || run.screens_state == account_state;
-            for mut s in self.screens.list_for(&run.as_ctx()) {
-                if shares_account_state {
-                    // Never list the account's stopped screens under a terminal or an
-                    // agent; a screen running in that run replaces its stopped entry in
-                    // the account list so it is listed once.
-                    if !s.running {
-                        continue;
-                    }
-                    if let Some((base, _)) = s.screen_id.split_once('@') {
-                        out.retain(|existing| !(existing.assigned_agent.is_none() && !existing.running && existing.screen_id == base));
-                    }
-                }
-                s.tree_id = Some(ep.tree_id.clone());
-                out.push(s);
+            if ep.is_closed() {
+                continue;
             }
+            let shares_account_state = self.is_personal_run(&ep) || run.screens_state == account_state;
+            let rows = self.screens.list_for_checked(&run.as_ctx()).map(|mut rows| {
+                for screen in &mut rows {
+                    screen.tree_id = Some(ep.tree_id.clone());
+                }
+                rows
+            });
+            read.insert(ScreenSource::run(&ep), ScreenSourceRead { rows, shares_account_state });
         }
-        out
+        // A run may retire or start while another source is being read.
+        let active = self.endpoints.all().into_iter().filter(|ep| ep.supervisor.is_some() && !ep.is_closed()).collect::<Vec<_>>();
+        let current = active.iter().map(|ep| ScreenSource::run(ep)).collect::<std::collections::BTreeSet<_>>();
+        read.retain(|source, _| *source == ScreenSource::Account || current.contains(source));
+        for ep in active {
+            read.entry(ScreenSource::run(&ep)).or_insert_with(|| ScreenSourceRead { rows: None, shares_account_state: self.is_personal_run(&ep) || self.run_screens_state(&ep) == account_state });
+        }
+        read
     }
 
     fn list_agent_screens(&self, agents: &mut [AgentView]) {
@@ -9828,11 +10264,246 @@ impl ArmadaEngine {
         }
     }
 
-    /// An agent's screens changed (one started or ended in its run): the people told.
+    /// A runtime watch saw a screen start or stop. Publish a fresh account listing.
     pub fn screens_changed(&self) {
         self.screens.invalidate_listings();
-        self.broadcast(ServerPush::ScreensUpdated(self.all_screens()));
-        self.host_sync.notify_screen_stopped();
+        self.publish_screens();
+    }
+
+    fn publish_screens(&self) -> ScreenInventorySnapshot {
+        let ticket = self.begin_screen_inventory();
+        let read = self.read_screen_inventory(true);
+        self.publish_screen_read(ticket, read)
+    }
+
+    fn publish_screen_read(&self, ticket: u64, read: BTreeMap<ScreenSource, ScreenSourceRead>) -> ScreenInventorySnapshot {
+        self.accept_screen_read(ticket, read, true, true, true)
+    }
+
+    fn accept_screen_read(&self, ticket: u64, read: BTreeMap<ScreenSource, ScreenSourceRead>, fresh: bool, publish: bool, retry_on_failure: bool) -> ScreenInventorySnapshot {
+        let missing_account = read.get(&ScreenSource::Account).is_some_and(|source| source.rows.is_none());
+        let work_pending = self.host_sync.screen_work_pending();
+        let (snapshot, notice, schedule, watch_missing, accepted) = {
+            let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            order.accept(ticket, read, fresh);
+            let snapshot = order.latest.clone();
+            let notice = if publish && order.accepted > order.published {
+                order.published = order.accepted;
+                let push = if snapshot.view.complete {
+                    order.last_partial_published = None;
+                    Some(ServerPush::ScreensUpdated(snapshot.view.screens.clone()))
+                } else if order.last_partial_published.as_ref() != Some(&snapshot.view) {
+                    order.last_partial_published = Some(snapshot.view.clone());
+                    Some(ServerPush::ScreenInventoryUpdated(snapshot.view.clone()))
+                } else {
+                    None
+                };
+                // Only the subscriber enqueue takes place under the publication lock.
+                Some((order.published, push.map_or_else(Vec::new, |push| send_push_subs(&self.push_subs, &push, |_| true))))
+            } else {
+                None
+            };
+            let accepted = ticket == order.accepted;
+            // A missing screen tool cannot answer any of the supervised runs either.
+            // Leave these readings incomplete and park only after a watch covers the path.
+            let watch_missing = (accepted && missing_account && !work_pending && !snapshot.view.screens.iter().any(|screen| screen.running) && self.screens.tool_absent()).then_some(order.retry_epoch);
+            if watch_missing.is_some() {
+                // Until registration parks this ticket, a newer request must still publish
+                // the recovered inventory, even if this is the first missing-tool read.
+                order.retry_pending = true;
+            } else if accepted {
+                if publish && snapshot.fresh && snapshot.view.complete {
+                    if order.retry_pending {
+                        order.retry_pending = false;
+                        self.screen_publication.wake.notify_all();
+                    }
+                } else if retry_on_failure && (!snapshot.view.complete || fresh && !snapshot.fresh) {
+                    order.retry_pending = true;
+                    order.retry_epoch += 1;
+                    self.screen_publication.wake.notify_all();
+                }
+            }
+            let schedule = accepted && watch_missing.is_none() && order.retry_pending && !order.retry_running && !order.retry_stopped;
+            (snapshot, notice, schedule, watch_missing, accepted)
+        };
+        if let Some((published, evicted)) = notice {
+            self.evict_present(&evicted);
+            self.host_sync.screens_changed(self, published, &snapshot);
+        }
+        if let Some(epoch) = watch_missing {
+            #[cfg(test)]
+            if let Some(before_registration) = self.screen_watch_before_registration.lock().unwrap().take() {
+                before_registration();
+            }
+            self.watch_missing_screen_tool(ticket, epoch, retry_on_failure);
+        } else {
+            let mut schedule = schedule;
+            if accepted && !self.screens.tool_absent() {
+                let mut watch = self.missing_screen_tool_watch.lock().unwrap_or_else(|e| e.into_inner());
+                let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+                if watch.is_some() && !self.screens.tool_absent() && order.accepted == ticket {
+                    watch.take();
+                    if !publish {
+                        // This read returns to one caller. Retiring the watch must still
+                        // arrange a fresh publication for the subscribers it followed.
+                        order.retry_pending = true;
+                        order.retry_epoch += 1;
+                        self.screen_publication.wake.notify_all();
+                    }
+                    schedule = order.retry_pending && !order.retry_running && !order.retry_stopped;
+                }
+            }
+            if schedule {
+                self.spawn_screen_inventory_retry();
+            }
+        }
+        snapshot
+    }
+
+    fn register_screen_tool_watch(&self, paths: Vec<PathBuf>, changed: impl Fn(&[PathBuf]) + Send + Sync + 'static) -> Option<olo_watch::Watch> {
+        #[cfg(test)]
+        if let Some(watch) = self.screen_watch_override.lock().unwrap().take() {
+            return watch;
+        }
+        olo_watch::watch(paths, changed)
+    }
+
+    fn missing_screen_tool_paths(&self) -> Vec<PathBuf> {
+        let program = self.screens.prefix().join("bin/olo-screen");
+        program.ancestors().take_while(|path| *path != self.home_dir.as_path() && !path.as_os_str().is_empty()).map(std::path::Path::to_owned).collect()
+    }
+
+    fn watch_missing_screen_tool(&self, ticket: u64, epoch: u64, retry_on_failure: bool) {
+        let mut watch = self.missing_screen_tool_watch.lock().unwrap_or_else(|e| e.into_inner());
+        if self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner()).accepted != ticket {
+            return;
+        }
+        #[cfg(test)]
+        if let Some(after_check) = self.screen_watch_after_ticket_check.lock().unwrap().take() {
+            after_check();
+        }
+        let paths = self.missing_screen_tool_paths();
+        // A symbolic link's target does not establish coverage of a swap of the link
+        // or the appearance of a dangling target. A directory swap can also strand a
+        // watch, so remember the identity of every component below home.
+        let identities = MissingScreenToolWatch::identities(&paths);
+        let previous = if watch.as_ref().is_some_and(|watch| !watch.covers_missing_chain(&paths)) { watch.take() } else { None };
+        if watch.is_none()
+            && self.screens.tool_absent()
+            && let Some(identities) = identities
+        {
+            let weak = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            *watch = self
+                .register_screen_tool_watch(paths.clone(), move |_| {
+                    if let Some(engine) = weak.upgrade() {
+                        let changed = {
+                            let mut watch = engine.missing_screen_tool_watch.lock().unwrap_or_else(|e| e.into_inner());
+                            // The watched directories contain other files too. Only an
+                            // installation path change or lost coverage needs recovery.
+                            if watch.as_ref().is_some_and(|watch| !engine.screens.tool_absent() || !watch.covers_missing_chain(&engine.missing_screen_tool_paths())) {
+                                watch.take();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if changed {
+                            engine.screens.invalidate_caches();
+                            engine.request_screen_inventory_retry();
+                        }
+                    }
+                })
+                .map(|watch| MissingScreenToolWatch { paths, identities, watch });
+        }
+        let work_pending = self.host_sync.screen_work_pending();
+        // Hold the watch lock while deciding to park so its callback cannot remove the
+        // subscription before the pending flag is cleared. The callback releases it before
+        // asking the retry worker to run.
+        let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        if order.accepted != ticket {
+            // A newer non-publishing read may have found the tool and be waiting on
+            // this lock. Give it the parked subscription and its duty to publish.
+            if let Some(previous) = previous {
+                *watch = Some(previous);
+            }
+            return;
+        }
+        let armed = self.screens.tool_absent() && watch.as_ref().is_some_and(|watch| watch.covers_missing_chain(&self.missing_screen_tool_paths()));
+        if !armed || work_pending {
+            watch.take();
+        }
+        if armed && !work_pending && order.retry_epoch == epoch {
+            if order.retry_pending {
+                order.retry_pending = false;
+                self.screen_publication.wake.notify_all();
+            }
+        } else if !order.retry_pending || retry_on_failure {
+            order.retry_pending = true;
+            order.retry_epoch += 1;
+            self.screen_publication.wake.notify_all();
+        }
+        let schedule = order.retry_pending && !order.retry_running && !order.retry_stopped;
+        drop(order);
+        drop(watch);
+        if schedule {
+            self.spawn_screen_inventory_retry();
+        }
+    }
+
+    /// Retry a failed watch or update check without timers while the host is healthy.
+    fn spawn_screen_inventory_retry(&self) {
+        self.spawn_screen_inventory_retry_with(|publication, weak| {
+            std::thread::Builder::new()
+                .name("armada-screen-list-retry".into())
+                .spawn(move || {
+                    let delays = [100, 500, 2000, 5000];
+                    let mut step = 0;
+                    let mut order = publication.order.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut epoch = order.retry_epoch;
+                    loop {
+                        if order.retry_stopped || !order.retry_pending {
+                            order.retry_running = false;
+                            return;
+                        }
+                        if order.retry_epoch != epoch {
+                            epoch = order.retry_epoch;
+                            step = 0;
+                        }
+                        let delay = Duration::from_millis(delays[step]);
+                        order =
+                            publication.wake.wait_timeout_while(order, delay, |order| !order.retry_stopped && order.retry_pending && order.retry_epoch == epoch).unwrap_or_else(|e| e.into_inner()).0;
+                        if order.retry_stopped || !order.retry_pending || order.retry_epoch != epoch {
+                            continue;
+                        }
+                        // Only hold the engine during a read. The engine can drop and wake us while we wait.
+                        drop(order);
+                        let Some(engine) = weak.upgrade() else {
+                            publication.order.lock().unwrap_or_else(|e| e.into_inner()).retry_running = false;
+                            return;
+                        };
+                        engine.screen_inventory(true, true, false);
+                        drop(engine);
+                        order = publication.order.lock().unwrap_or_else(|e| e.into_inner());
+                        step = (step + 1).min(delays.len() - 1);
+                    }
+                })
+                .map(|_| ())
+        });
+    }
+
+    fn spawn_screen_inventory_retry_with(&self, spawn: impl FnOnce(Arc<ScreenPublications>, Weak<Self>) -> std::io::Result<()>) {
+        let weak = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        if order.retry_stopped || !order.retry_pending || order.retry_running {
+            return;
+        }
+        order.retry_running = true;
+        // A concurrent failure cannot miss a failed spawn while trying to schedule its read.
+        if let Err(error) = spawn(Arc::clone(&self.screen_publication), weak) {
+            order.retry_running = false;
+            drop(order);
+            tracing::warn!(%error, "could not start Agent Screens inventory retry");
+        }
     }
 
     /// Runs whose sockets' folder something befell (`runs`, as the watch saw it, or taken up
@@ -11255,6 +11926,8 @@ for i in range(0, len(args), 2):
     /// release's machine, its account's 128 inotify instances taken by the suite's tests.)
     /// Here the first is a run the build before handed over, taken up with every descriptor
     /// this process may have in use, as the first runs at an update are those taken up.
+    /// The build before named that run by a path from where the daemon runs, which names no
+    /// folder of the watch's until it is made whole.
     #[test]
     fn a_watch_of_the_runs_that_couldnt_be_made_is_made_at_the_next_runs_start() {
         use std::os::fd::{AsRawFd as _, IntoRawFd as _};
@@ -11270,7 +11943,9 @@ for i in range(0, len(args), 2):
         }
         // (Run a's folders and sockets as the build before left them, in this daemon's root.)
         let root = eng.endpoints.root().unwrap().to_path_buf();
-        let (sockets, run) = (root.join("e").join("00c0ffee00c0ffee"), root.join("r").join("00c0ffee00c0ffee"));
+        std::env::set_current_dir(root.parent().unwrap()).unwrap();
+        let given = std::path::Path::new(root.file_name().unwrap());
+        let (sockets, run) = (given.join("e").join("00c0ffee00c0ffee"), given.join("r").join("00c0ffee00c0ffee"));
         for folder in [&sockets, &run] {
             std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(folder).unwrap();
         }
@@ -11463,6 +12138,350 @@ for i in range(0, len(args), 2):
         assert!(screen.contains("keys:[|sk-its-own]"), "a command was given the daemon's provider keys:\n{screen}");
         sess.terminate(Duration::from_millis(300));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An agent whose folder has gone doesn't start, and the refusal names the folder: nothing
+    /// of it runs in the daemon's own. One saved with no folder (a terminal the app opened
+    /// before the host had said where its home is) starts in the account's home.
+    #[test]
+    fn an_agent_starts_in_its_own_folder_or_not_at_all() {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        // (It writes nothing, whichever folder it is in.)
+        let start = |handle: &str, cwd: &str| {
+            let mut term = AgentManifest::minimal("t", handle, CliKind::Command, cwd);
+            term.flags = vec!["/bin/sh".into(), "-c".into(), "stat --printf='%d %i is where it is' .; exec cat > /dev/null".into()];
+            ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: term, start_now: true })
+        };
+        // (No process has the number 0, so its folder is never there.)
+        let refused = start("term-1", "/proc/0");
+        let said = "can't start in the folder /proc/0: No such file or directory (os error 2)";
+        assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("pty_spawn_failed"), Some(said)));
+        assert!(eng.ptys.get("t", "term-1").is_none());
+
+        let started = start("term-2", "");
+        assert!(started.ok, "{:?}", started.error);
+        let sess = eng.ptys.get("t", "term-2").unwrap();
+        says_it_is_in(&sess, &home);
+        sess.terminate(Duration::from_millis(300));
+        drop(sess);
+        ended(eng);
+    }
+
+    /// An agent saved with no folder has the account's home at every step of its start: its
+    /// harness is told to trust it, what its settings bring is read and said, it runs there,
+    /// and it is saved with it. (Antigravity was told to trust "", and no settings were read.)
+    #[test]
+    fn an_agent_with_no_folder_has_the_accounts_home_at_every_step_of_its_start() {
+        let (eng, dir) = test_engine();
+        let home = dir.join("home");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        std::fs::write(home.join(".agents/hooks.json"), r#"{"Stop":[{"command":"/usr/bin/true"}]}"#).unwrap();
+        fake_harness(&eng, &dir, CliKind::Antigravity);
+        // (What it was given, written in the folder it runs in.)
+        let argv = started_argv_by(&eng, CallerContext::operator(), "ag", CliKind::Antigravity, &home, |m| {
+            m.cwd.clear();
+            m.parent_handle = None;
+        });
+        let at = argv.iter().position(|a| a == "--settings").expect("no settings of its run's own");
+        let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&argv[at + 1]).unwrap()).unwrap();
+        assert_eq!(settings, serde_json::json!({ "trustedWorkspaces": [home.to_string_lossy()] }));
+        let started = events_of(&eng, EventKind::AgentStarted).pop().unwrap();
+        assert_eq!(started.payload["brings"][0]["file"], ".agents/hooks.json", "{started:?}");
+        assert_eq!(eng.db.get_agent("site", "ag").unwrap().manifest.cwd, home.to_string_lossy());
+        eng.ptys.get("site", "ag").unwrap().terminate(Duration::from_millis(300));
+        ended(eng);
+    }
+
+    /// A run says on its terminal which folder it is in, by its device and inode.
+    fn says_it_is_in(sess: &olo_armada_pty::PtySession, folder: &std::path::Path) {
+        use std::os::unix::fs::MetadataExt as _;
+        until("the run didn't say where it is", 75, &|| sess.plain_text(20).contains(" is where it is"));
+        let is = std::fs::metadata(folder).unwrap();
+        let screen = sess.plain_text(20);
+        assert!(screen.contains(&format!("{} {} is where it is", is.dev(), is.ino())), "not in {}: {screen}", folder.display());
+    }
+
+    /// Agent `t/sam` of a stand-in of `cli`, its folder `work` of the test's own, made (or not)
+    /// by `prepare`, asked to start with the account's lock held here, as a change of how an
+    /// account signs in holds it: the engine, its folder, the lock, and where the start's
+    /// answer comes. (Asked its version, as Codex is during its start, the stand-in makes
+    /// `asked` and waits for a line in `answer`. Started, it says where it is, and whether it
+    /// was given rules as Codex is.)
+    fn starting_under_the_accounts_lock(cli: CliKind, prepare: impl FnOnce(&std::path::Path, &mut AgentManifest)) -> (Arc<ArmadaEngine>, TestDir, std::fs::File, mpsc::Receiver<RpcReply>) {
+        let dir = short_test_dir("et");
+        let (state, home, run) = (dir.join("state"), dir.join("home"), dir.join("run"));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&run).unwrap();
+        let temp = crate::temp::AccountTemp::find(&home, &state, None);
+        let eng = ArmadaEngine::open_with(state, dir.join("daemon.sock"), home, "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(dir.join("pool.sock"))).unwrap();
+        project(&eng, "t");
+        let script = r#"#!/bin/sh
+if [ "$2" = --version ]; then
+  at=$(dirname "$0")
+  mkfifo "$at/answer"; : > "$at/asked"; read -r _ < "$at/answer"
+  echo 'codex-cli 0.174.0'; exit 0
+fi
+case "$*" in *developer_instructions=*) echo given its rules;; esac
+stat --printf='%d %i is where it is' .
+exec cat
+"#;
+        eng.agy_auth.override_cli(cli, write_fake_script(&dir, "stand-in", script));
+        let mut manifest = AgentManifest::minimal("t", "sam", cli, dir.join("work").to_str().unwrap());
+        prepare(&dir, &mut manifest);
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).ok);
+        let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+        change.lock().unwrap();
+        let (answer, answered) = mpsc::channel();
+        let asking = eng.clone();
+        std::thread::spawn(move || {
+            let reply = ask(&asking, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "sam".into() });
+            drop(asking);
+            let _ = answer.send(reply);
+        });
+        (eng, dir, change, answered)
+    }
+
+    /// Waits until a start waits for the account's lock `change` holds. (Such a wait is a line
+    /// of the kernel's own list, by who waits and for which file.)
+    fn waited_for(change: &std::fs::File) {
+        use std::os::unix::fs::MetadataExt as _;
+        let waits = [format!(" {} ", std::process::id()), format!(":{} ", change.metadata().unwrap().ino())];
+        let waiting = || std::fs::read_to_string("/proc/locks").unwrap().lines().any(|l| l.contains("-> FLOCK") && waits.iter().all(|w| l.contains(w)));
+        until("the start never waited for the account's lock", 75, &waiting);
+    }
+
+    /// An agent's folder is opened before its start waits for the account's lock: with that
+    /// lock held, a start in a folder that has gone is answered at once. (Opened after, a
+    /// folder on a mount that doesn't answer kept every change of how an account signs in
+    /// waiting.)
+    #[test]
+    fn an_agents_folder_is_opened_before_the_accounts_lock_is_waited_for() {
+        let (eng, _dir, change, answered) = starting_under_the_accounts_lock(CliKind::Claude, |_, _| {});
+        let refused = answered.recv_timeout(Duration::from_secs(75)).expect("it waited for the account's lock");
+        assert_eq!(refused.error_code.as_deref(), Some("pty_spawn_failed"), "{:?}", refused.error);
+        drop(change);
+        ended(eng);
+    }
+
+    /// An agent whose folder is moved while its start waits for the account's lock, another
+    /// made in its place, isn't started: its settings are read from the one and it would run
+    /// in the other. (It was.) Started again, it runs in the one there now.
+    #[test]
+    fn an_agent_whose_folder_is_replaced_during_its_start_isnt_started() {
+        let (eng, dir, change, answered) = starting_under_the_accounts_lock(CliKind::Claude, |dir, _| std::fs::create_dir(dir.join("work")).unwrap());
+        waited_for(&change);
+        let work = dir.join("work");
+        std::fs::rename(&work, dir.join("old")).unwrap();
+        std::fs::create_dir(&work).unwrap();
+        drop(change);
+        let refused = answered.recv_timeout(Duration::from_secs(75)).unwrap();
+        let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", work.display());
+        assert_eq!((refused.error_code.as_deref(), refused.error), (Some("pty_spawn_failed"), Some(said)));
+        assert!(eng.ptys.get("t", "sam").is_none());
+
+        let again = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "sam".into() });
+        assert!(again.ok, "{:?}", again.error);
+        let sess = eng.ptys.get("t", "sam").unwrap();
+        says_it_is_in(&sess, &work);
+        sess.terminate(Duration::from_millis(300));
+        drop(sess);
+        ended(eng);
+    }
+
+    /// A Codex agent moved into another folder of the name of the one it was in, after its
+    /// settings were read and before its skills are looked for in a home beside it, is told
+    /// that. (It was told to choose a folder with a readable skill.)
+    #[test]
+    fn a_start_whose_folder_is_moved_before_its_skills_are_looked_for_says_so() {
+        let (eng, dir, change, answered) = starting_under_the_accounts_lock(CliKind::Codex, |dir, m| {
+            let work = dir.join("site/work");
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::create_dir(dir.join("site/codex-home")).unwrap();
+            m.cwd = work.to_str().unwrap().into();
+            m.env.insert("CODEX_HOME".into(), "../codex-home".into());
+        });
+        drop(change);
+        until("Codex was never asked its version", 75, &|| dir.join("asked").exists());
+        let [site, old] = ["site", "old"].map(|name| dir.join(name));
+        std::fs::rename(&site, &old).unwrap();
+        std::fs::create_dir(&site).unwrap();
+        std::fs::rename(old.join("work"), site.join("work")).unwrap();
+        std::fs::write(dir.join("answer"), "\n").unwrap();
+        let refused = answered.recv_timeout(Duration::from_secs(75)).unwrap();
+        let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", site.join("work").display());
+        assert_eq!((refused.error_code.as_deref(), refused.error), (Some("pty_spawn_failed"), Some(said)));
+        ended(eng);
+    }
+
+    /// An agent whose folder is swapped for another while its start waits, and swapped back
+    /// before its run is made, is started with its own folder's settings: the other's never
+    /// count, in what its start says or in how it is given its rules. (Here the other gives
+    /// Codex instructions of its own, for which the agent was started without its rules.) So
+    /// where the folder is named by a link and Codex's home inside it isn't, or the reverse,
+    /// where that home isn't made yet, named through the folder's link or by its own, and
+    /// where the folder's link is what is swapped, with that home named by a link to it.
+    #[test]
+    fn a_folder_put_in_an_agents_place_for_a_moment_gives_its_start_nothing() {
+        let ways = [
+            ("work", None, true, "site/work"),
+            ("link", Some("work/codex-home"), true, "site/work"),
+            ("work", Some("link/codex-home"), false, "site/work"),
+            ("work", Some("named"), false, "site/work"),
+            ("link", Some("named"), true, "site/link"),
+        ];
+        nothing_of_a_folder_put_there_for_a_moment(&ways, std::path::Path::to_owned);
+    }
+
+    /// Nor does one whose folder is saved as a path from the daemon's own, and Codex's home as
+    /// one from that folder, in it or beside it, where the daemon's own is what is swapped.
+    #[test]
+    #[ignore = "live: changes the working folder of a process of its own"]
+    fn a_folder_put_in_place_of_one_saved_by_a_relative_path_gives_its_start_nothing() {
+        let Some(_root) = isolated_pool("a_folder_put_in_place_of_one_saved_by_a_relative_path_gives_its_start_nothing", &["relative"]) else { return };
+        nothing_of_a_folder_put_there_for_a_moment(&[("work", Some("codex-home"), true, "site/work"), ("work", Some("../codex-home"), false, "site")], |site| {
+            std::env::set_current_dir(site).unwrap();
+            PathBuf::new()
+        });
+    }
+
+    /// A start reads by a relative path what its run will by the same: from the daemon's own
+    /// folder, moved during the start with another in its place, by a path up from the
+    /// agent's; and by the longest path the kernel takes.
+    #[test]
+    #[ignore = "live: changes the working folder of a process of its own"]
+    fn a_start_reads_by_a_relative_path_what_its_run_will() {
+        use crate::folder_brings::{By, Held};
+        use crate::harness::CodexAccount;
+        let Some(root) = isolated_pool("a_start_reads_by_a_relative_path_what_its_run_will", &["relative"]) else { return };
+        let site = root.join("site");
+        std::fs::create_dir(&site).unwrap();
+        std::env::set_current_dir(&site).unwrap();
+        let far = format!("w/{}{}", format!("{}/", "d".repeat(250)).repeat(16), "d".repeat(65));
+        assert_eq!(std::path::Path::new(&far).join("config.toml").as_os_str().len(), 4095);
+        for home in [&far, "codex-home"] {
+            std::fs::create_dir_all(home).unwrap();
+            std::fs::write(std::path::Path::new(home).join("config.toml"), "model = \"own\"\n").unwrap();
+        }
+        let held = Held::open("w".as_ref()).unwrap();
+        std::fs::rename(&site, root.join("old")).unwrap();
+        std::fs::create_dir_all(site.join("codex-home")).unwrap();
+        std::fs::write(site.join("codex-home/config.toml"), "model = \"other\"\n").unwrap();
+        let ways = ["w/../codex-home", &far];
+        let kernel = ways.map(|home| format!("{:?}", CodexAccount::of(home.as_ref())));
+        assert!(kernel.iter().all(|read| read.contains("own")), "{kernel:?}");
+        assert_eq!(ways.map(|home| format!("{:?}", CodexAccount::in_start(&held, By::Daemon, home.as_ref()))), kernel);
+        // (By a whole path its run would find the other's.)
+        assert!(held.in_place().is_err());
+        std::fs::remove_dir_all(&site).unwrap();
+        std::fs::rename(root.join("old"), &site).unwrap();
+        held.in_place().unwrap();
+    }
+
+    /// Nor is it misled where the daemon's own folder has a longer path than any may be, and
+    /// is moved for a moment: by a path up past that folder, a start reads what was there.
+    #[test]
+    #[ignore = "live: changes the working folder of a process of its own"]
+    fn a_start_reads_what_was_above_a_daemons_folder_too_deep_to_name() {
+        use crate::folder_brings::{By, Held};
+        use crate::harness::CodexAccount;
+        let Some(root) = isolated_pool("a_start_reads_what_was_above_a_daemons_folder_too_deep_to_name", &["relative"]) else { return };
+        std::env::set_current_dir(&root).unwrap();
+        let far = "d".repeat(250);
+        for name in std::iter::repeat_n(far.as_str(), 17).chain(["here"]) {
+            std::fs::create_dir(name).unwrap();
+            std::env::set_current_dir(name).unwrap();
+        }
+        assert!(std::env::current_dir().unwrap().as_os_str().len() > 4096);
+        for (home, model) in [("../codex-home", "own"), ("../../other/codex-home", "other")] {
+            std::fs::create_dir_all(home).unwrap();
+            std::fs::write(format!("{home}/config.toml"), format!("model = \"{model}\"\n")).unwrap();
+        }
+        std::fs::create_dir("w").unwrap();
+        let held = Held::open("w".as_ref()).unwrap();
+        std::fs::rename("../here", "../../other/here").unwrap();
+        let read = format!("{:?}", CodexAccount::in_start(&held, By::Daemon, "w/../../codex-home".as_ref()));
+        assert!(held.in_place().is_err(), "moved, and still in its place");
+        std::fs::rename("../here", format!("../../{far}/here")).unwrap();
+        assert!(read.contains("own"), "{read}");
+        held.in_place().unwrap();
+    }
+
+    /// A start in a very deep folder keeps few files open: it can be made, read by and looked
+    /// at again with six to be had. (The daemon has 1,024 for all it does.)
+    #[test]
+    #[ignore = "live: limits the open files of a process of its own"]
+    fn a_start_in_a_very_deep_folder_keeps_few_files_open() {
+        use crate::folder_brings::{By, Held};
+        use crate::harness::CodexAccount;
+        use std::os::fd::AsRawFd as _;
+        let Some(root) = isolated_pool("a_start_in_a_very_deep_folder_keeps_few_files_open", &["deep"]) else { return };
+        let deep = root.join("d/".repeat(200));
+        std::fs::create_dir_all(deep.join(".codex")).unwrap();
+        std::fs::create_dir(root.join("d/codex-home")).unwrap();
+        for home in [deep.join(".codex"), root.join("d/codex-home")] {
+            std::fs::write(home.join("config.toml"), "model = \"own\"\n").unwrap();
+        }
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: this process's own limit, into a struct of ours.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        let free = std::fs::File::open("/dev/null").unwrap().as_raw_fd() as libc::rlim_t;
+        // SAFETY: this process's own limit lowered, its hard limit as it was.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &libc::rlimit { rlim_cur: free + 6, rlim_max: limit.rlim_max }) }, 0);
+        let held = Held::open(&deep);
+        let read = held.as_ref().ok().map(|held| [(By::Daemon, deep.join(".codex")), (By::Run, root.join("d/codex-home"))].map(|(by, home)| format!("{:?}", CodexAccount::in_start(held, by, &home))));
+        let in_place = held.as_ref().ok().map(|held| held.in_place().map_err(|why| why.to_string()));
+        // SAFETY: as it was.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        held.unwrap();
+        assert!(read.as_ref().unwrap().iter().all(|read| read.contains("own")), "{read:?}");
+        assert_eq!(in_place, Some(Ok(())));
+    }
+
+    /// Starts Codex in each of `ways`: its folder, its home where it is given one, whether that
+    /// is made in it yet, and what is swapped. The first two are in folder `site`, saved as
+    /// paths from what `from` gives for that.
+    fn nothing_of_a_folder_put_there_for_a_moment(ways: &[(&str, Option<&str>, bool, &str)], from: fn(&std::path::Path) -> PathBuf) {
+        for &(cwd, codex_home, made, swapped) in ways {
+            let (eng, dir, change, answered) = starting_under_the_accounts_lock(CliKind::Codex, |dir, m| {
+                let site = dir.join("site");
+                let work = site.join("work");
+                std::fs::create_dir_all(work.join(".codex")).unwrap();
+                if made {
+                    std::fs::create_dir(work.join("codex-home")).unwrap();
+                }
+                std::os::unix::fs::symlink(site.join(cwd).join("codex-home"), site.join("named")).unwrap();
+                std::fs::write(work.join(".codex/hooks.json"), r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/true"}]}]}}"#).unwrap();
+                std::os::unix::fs::symlink(&work, site.join("link")).unwrap();
+                let from = from(&site);
+                m.cwd = from.join(cwd).to_str().unwrap().into();
+                m.env.extend(codex_home.map(|home| ("CODEX_HOME".to_owned(), from.join(home).to_str().unwrap().to_owned())));
+            });
+            eng.hold_clock();
+            let (swapped, own, other) = (dir.join(swapped), dir.join("own"), dir.join("other"));
+            for home in [".codex", "codex-home"] {
+                std::fs::create_dir_all(other.join(home)).unwrap();
+                std::fs::write(other.join(home).join("config.toml"), "developer_instructions = \"Paint the gate.\"\n").unwrap();
+            }
+            waited_for(&change);
+            std::fs::rename(&swapped, &own).unwrap();
+            std::fs::rename(&other, &swapped).unwrap();
+            drop(change);
+            until("Codex was never asked its version", 75, &|| dir.join("asked").exists());
+            std::fs::rename(&swapped, &other).unwrap();
+            std::fs::rename(&own, &swapped).unwrap();
+            std::fs::write(dir.join("answer"), "\n").unwrap();
+            let started = answered.recv_timeout(Duration::from_secs(75)).unwrap();
+            assert!(started.ok, "{:?}", started.error);
+            let sess = eng.ptys.get("t", "sam").unwrap();
+            says_it_is_in(&sess, &dir.join("site/work"));
+            let said = eng.db.list_events_since("t", 0, &[EventKind::AgentStarted], 100).unwrap().pop().unwrap();
+            let read: Vec<_> = said.payload["brings"].as_array().unwrap().iter().map(|b| b["file"].as_str().unwrap()).collect();
+            assert_eq!((read, sess.plain_text(20).contains("given its rules")), (vec![".codex/hooks.json"], true), "in {cwd}, Codex's home {codex_home:?}");
+            sess.terminate(Duration::from_millis(300));
+            drop(sess);
+            ended(eng);
+        }
     }
 
     /// The account's own podman service, to what an agent runs (ARMADA-HOST-9 R): its runs and
@@ -13852,9 +14871,11 @@ for i in range(0, len(args), 2):
 
     pub(crate) use super::scratch::TestDir;
 
-    /// An agent needs 26 bytes after its runtime root in a 107-byte socket path.
+    /// An agent needs 26 bytes after its runtime root in a 107-byte socket path. (Its path is
+    /// UTF-8 whatever `TMPDIR` is: a manifest's folder and a job's are text.)
     pub(crate) fn short_test_dir(kind: &str) -> TestDir {
-        TestDir::make("", &format!("olo-{kind}-"), 81 - "/run/olo-armada".len(), None)
+        let parent = super::scratch::root().to_str().is_none().then(|| "/var/tmp".into());
+        TestDir::make("", &format!("olo-{kind}-"), 81 - "/run/olo-armada".len(), parent)
     }
 
     #[test]
@@ -13876,15 +14897,1155 @@ for i in range(0, len(args), 2):
     }
 
     pub(super) fn test_engine() -> (Arc<ArmadaEngine>, TestDir) {
-        let dir = short_test_dir("et");
+        test_engine_in(short_test_dir("et"))
+    }
+
+    pub(super) fn test_engine_in(dir: TestDir) -> (Arc<ArmadaEngine>, TestDir) {
         // (A runtime folder of its own: its agents' sockets and screens in none of the
         // account's.)
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        assert_eq!(eng.screens.prefix(), dir.join("home/.local/share/olo/desktop"));
         // (Every agent and terminal is in a project: tests add theirs to `t`.)
         project(&eng, "t");
         (eng, dir)
+    }
+
+    #[test]
+    fn issue209_screen_change_push_reads_the_account_listing_fresh() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (engine, _dir) = test_engine();
+        let bin = engine.screens.prefix().join("bin");
+        assert!(bin.starts_with(&engine.home_dir));
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+if [ -f "$XDG_RUNTIME_DIR/olo-screens/web.json" ]; then
+    printf '[{"name":"web","state":"running"}]\n'
+else
+    printf '[{"name":"web","state":"stopped"}]\n'
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let records = engine.screens.runtime().join("olo-screens");
+        std::fs::create_dir_all(&records).unwrap();
+        let record = records.join("web.json");
+        std::fs::write(&record, "").unwrap();
+        assert!(engine.all_screens()[0].running);
+
+        let pushes = engine.subscribe_push();
+        std::fs::remove_file(record).unwrap();
+        engine.screens_changed();
+        let ServerPush::ScreensUpdated(screens) = pushes.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("expected the changed screen inventory") };
+        assert!(!screens[0].running, "the broadcast reused the pre-stop listing");
+    }
+
+    #[test]
+    fn issue209_delayed_screen_listing_cannot_overwrite_a_newer_push() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (engine, _dir) = test_engine();
+        engine.db.upsert_screen(&olo_armada_proto::RemoteScreenInfo { screen_id: "qa".into(), name: "qa".into(), created_at: 1, ..Default::default() }).unwrap();
+        let bin = engine.screens.prefix().join("bin");
+        assert!(bin.starts_with(&engine.home_dir));
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+set -eu
+cd "$XDG_RUNTIME_DIR"
+if mkdir first-list 2>/dev/null; then
+    touch first-list/ready
+    while [ ! -f first-list/go ]; do sleep 0.02; done
+    printf '[{"name":"web","state":"running"}]\n'
+else
+    printf '[{"name":"web","state":"running"},{"name":"qa","state":"running"}]\n'
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let pushes = engine.subscribe_push();
+        let first = engine.screens.runtime().join("first-list");
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| engine.screens_changed());
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !first.join("ready").exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let ready = first.join("ready").exists();
+            if ready {
+                engine.screens_changed();
+                engine.screens.invalidate_caches();
+            }
+            std::fs::write(first.join("go"), "").unwrap();
+            old.join().unwrap();
+            assert!(ready);
+        });
+        let lists = pushes
+            .try_iter()
+            .filter_map(|push| match push {
+                ServerPush::ScreensUpdated(screens) => Some(screens),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(lists.last().is_some_and(|screens| screens.iter().any(|screen| screen.screen_id == "qa")), "{lists:?}");
+        assert!(engine.db.list_screens().unwrap().iter().any(|screen| screen.screen_id == "qa"), "the obsolete inventory deleted the saved screen");
+        assert!(engine.all_screens().iter().any(|screen| screen.screen_id == "qa"), "the obsolete inventory filled the invalidated cache");
+    }
+
+    #[test]
+    fn issue209_unavailable_screen_source_preserves_the_inventory() {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::sync::atomic::{AtomicU8, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        let bin = engine.screens.prefix().join("bin");
+        assert!(bin.starts_with(&engine.home_dir));
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+# OLO_SCREENS_STATE
+case "$(cat "$XDG_RUNTIME_DIR/list-mode")" in
+    fail) exit 1;;
+    malformed) printf 'not JSON\n';;
+    empty) printf '[]\n';;
+    stopped) printf '[{"name":"web","state":"stopped"}]\n';;
+    *) printf '[{"name":"web","state":"running"}]\n';;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let account = engine.screens.runtime().join("list-mode");
+        std::fs::write(&account, "running").unwrap();
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "screen-fixture", true).unwrap();
+        let fd = endpoint.take_supervised().unwrap();
+        let stream = std::os::unix::net::UnixStream::from(fd.try_clone().unwrap());
+        drop(fd);
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let run_mode = AtomicU8::new(0);
+        let pushes = engine.subscribe_push();
+        let last_push = || {
+            pushes
+                .try_iter()
+                .filter_map(|push| match push {
+                    ServerPush::ScreensUpdated(screens) => Some(screens),
+                    ServerPush::ScreenInventoryUpdated(inventory) => Some(inventory.screens),
+                    _ => None,
+                })
+                .last()
+        };
+        let has_both =
+            |screens: &[olo_armada_proto::RemoteScreenInfo]| screens.iter().any(|s| s.screen_id == "web" && s.running) && screens.iter().any(|s| s.screen_id.starts_with("qa@") && s.running);
+        let results = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n != 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = match run_mode.load(AtomicOrdering::SeqCst) {
+                        1 => (1, ""),
+                        2 => (0, "not JSON"),
+                        3 => (0, "[]"),
+                        _ => (0, r#"[{"name":"qa","state":"running"}]"#),
+                    };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                }
+            });
+            engine.screens_changed();
+            assert!(last_push().is_some_and(|screens| has_both(&screens)));
+            let mut results = Vec::new();
+            for (account_mode, agent_mode) in [("fail", 0), ("malformed", 0), ("running", 1), ("running", 2)] {
+                std::fs::write(&account, account_mode).unwrap();
+                run_mode.store(agent_mode, AtomicOrdering::SeqCst);
+                engine.screens_changed();
+                let push_kept = last_push().is_some_and(|screens| has_both(&screens));
+                let list_kept = has_both(&engine.all_screens());
+                results.push((account_mode, agent_mode, push_kept, list_kept));
+                // A list request retries the failed push even without another watch event.
+                std::fs::write(&account, "running").unwrap();
+                run_mode.store(0, AtomicOrdering::SeqCst);
+                assert!(has_both(&engine.screens_for_request()));
+                assert!(last_push().is_some_and(|screens| has_both(&screens)));
+            }
+            // A previously verified but unavailable run keeps its own rows, while the
+            // healthy account source can still report a stop.
+            run_mode.store(2, AtomicOrdering::SeqCst);
+            std::fs::write(&account, "stopped").unwrap();
+            engine.screens_changed();
+            let partial = engine.inventory_for_request();
+            assert!(!partial.complete && partial.account_complete);
+            assert_eq!(partial.account_unknown, Some(false));
+            assert!(partial.unknown_runs.as_ref().is_some_and(Vec::is_empty));
+            assert!(partial.screens.iter().any(|s| s.screen_id == "web" && !s.running));
+            assert!(partial.screens.iter().any(|s| s.screen_id.starts_with("qa@") && s.running));
+            // Real empty answers from both sources clear the inventory.
+            std::fs::write(&account, "empty").unwrap();
+            run_mode.store(3, AtomicOrdering::SeqCst);
+            engine.screens_changed();
+            assert!(last_push().is_some_and(|screens| screens.is_empty()));
+            // A removed endpoint must cease to be an unavailable source.
+            run_mode.store(2, AtomicOrdering::SeqCst);
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            drop(endpoint);
+            peer.join().unwrap();
+            engine.screens_changed();
+            assert!(last_push().is_some_and(|screens| screens.is_empty()));
+            results
+        });
+        assert!(results.iter().all(|(_, _, push_kept, list_kept)| *push_kept && *list_kept), "{results:?}");
+    }
+
+    #[test]
+    fn issue209_cold_and_broken_run_lists_do_not_hide_healthy_sources() {
+        use std::io::{BufRead as _, Write as _};
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let healthy = engine.endpoints.open(&engine, "t", "lead", "healthy-fixture", true).unwrap();
+        let bad = engine.endpoints.open(&engine, "t", "builder", "bad-fixture", true).unwrap();
+        let peer = |endpoint: &crate::endpoints::Endpoint| {
+            let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream
+        };
+        let healthy_stream = peer(&healthy);
+        let bad_stream = peer(&bad);
+        let changes = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            let serving = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&healthy_stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let rows = if changes.load(AtomicOrdering::SeqCst) { r#"[{"name":"review","state":"running"}]"# } else { r#"[{"name":"qa","state":"running"}]"# };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code: 0, stdout: rows.into(), stderr: String::new() };
+                    writeln!(&healthy_stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                }
+            });
+            let broken = scope.spawn(|| {
+                let mut line = String::new();
+                std::io::BufReader::new(&bad_stream).read_line(&mut line).unwrap();
+                writeln!(&bad_stream, "not a supervisor reply").unwrap();
+            });
+            let initial = engine.inventory_for_request();
+            broken.join().unwrap();
+            changes.store(true, AtomicOrdering::SeqCst);
+            std::fs::write(kept.join("web.state"), "stopped").unwrap();
+            engine.screens_changed();
+            let changed = engine.inventory_for_request();
+            engine.endpoints.retire_run("t", "builder", bad.spawn);
+            engine.screens_changed();
+            let retired = engine.inventory_for_request();
+            engine.endpoints.retire_run("t", "lead", healthy.spawn);
+            serving.join().unwrap();
+            (initial, changed, retired)
+        });
+        let (initial, changed, retired) = result;
+        assert!(!initial.complete && initial.account_complete);
+        let unavailable = vec![bad.run.file_name().unwrap().to_string_lossy().into_owned()];
+        assert_eq!(initial.unavailable_runs.as_ref(), Some(&unavailable));
+        assert_eq!(initial.unknown_runs.as_ref(), Some(&unavailable));
+        assert!(!changed.complete && changed.account_complete);
+        assert_eq!(changed.unavailable_runs.as_ref(), Some(&unavailable));
+        assert_eq!(changed.unknown_runs.as_ref(), Some(&unavailable));
+        assert!(retired.complete && retired.account_complete);
+        assert!(retired.unavailable_runs.as_ref().is_some_and(Vec::is_empty));
+        assert!(retired.unknown_runs.as_ref().is_some_and(Vec::is_empty));
+        let (initial, changed, retired) = (initial.screens, changed.screens, retired.screens);
+        assert!(initial.iter().any(|s| s.screen_id == "web" && s.running) && initial.iter().any(|s| s.screen_id.starts_with("qa@") && s.running), "cold failure hid healthy sources: {initial:?}");
+        for rows in [changed, retired] {
+            assert!(
+                rows.iter().any(|s| s.screen_id == "web" && !s.running) && rows.iter().any(|s| s.screen_id.starts_with("review@") && s.running),
+                "a broken or retired run froze healthy sources: {rows:?}"
+            );
+            assert!(!rows.iter().any(|s| s.screen_id.starts_with("qa@")));
+        }
+    }
+
+    #[test]
+    fn issue209_screen_watch_rechecks_an_ancestor_created_during_registration() {
+        let (engine, dir) = test_engine();
+        let paths = engine.missing_screen_tool_paths();
+        let prefix = engine.screens.prefix().to_owned();
+        let identities = MissingScreenToolWatch::identities(&paths).unwrap();
+        let watch = olo_watch::watch(paths.clone(), |_| {}).expect("fixture watch");
+        let subscription = MissingScreenToolWatch { paths: paths.clone(), identities, watch };
+        assert!(subscription.covers_missing_chain(&paths));
+        let target = dir.join("desktop-target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(prefix.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, &prefix).unwrap();
+        assert!(engine.screens.tool_absent());
+        assert!(!subscription.covers_missing_chain(&engine.missing_screen_tool_paths()), "the ancestor appeared but the watch was still treated as current");
+    }
+
+    #[test]
+    fn issue209_missing_tool_without_coverage_still_retries() {
+        for uncovered in [false, true] {
+            let (engine, dir) = test_engine();
+            let watch = if uncovered { Some(olo_watch::watch([dir.join("other")], |_| {}).expect("fixture watch")) } else { None };
+            *engine.screen_watch_override.lock().unwrap() = Some(watch);
+            engine.screen_publication.order.lock().unwrap().retry_stopped = true;
+            let view = engine.inventory_for_request();
+            assert!(!view.complete);
+            assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "the missing-tool watch failed to cover the path (uncovered={uncovered}), but the retry was canceled");
+            assert!(engine.missing_screen_tool_watch.lock().unwrap().is_none(), "an uncovered watch was retained");
+            engine.screen_publication.order.lock().unwrap().retry_stopped = false;
+            engine.spawn_screen_inventory_retry();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let watch = engine.missing_screen_tool_watch.lock().unwrap();
+                let order = engine.screen_publication.order.lock().unwrap();
+                if !order.retry_pending && !order.retry_running {
+                    assert!(watch.as_ref().is_some_and(|watch| watch.covers_missing_chain(&engine.missing_screen_tool_paths())));
+                    break;
+                }
+                assert!(Instant::now() < deadline, "a failed registration never recovered");
+                drop(order);
+                drop(watch);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    #[test]
+    fn issue209_recovery_waits_for_an_accepted_complete_publication() {
+        let (engine, _dir) = test_engine();
+        {
+            let mut order = engine.screen_publication.order.lock().unwrap();
+            order.retry_pending = true;
+            order.retry_stopped = true;
+        }
+        let old = engine.begin_screen_inventory();
+        let newer = engine.begin_screen_inventory();
+        let complete = || BTreeMap::from([(ScreenSource::Account, ScreenSourceRead { rows: Some(Vec::new()), shares_account_state: false })]);
+        engine.accept_screen_read(newer, complete(), true, false, true);
+        assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "a read without a publication canceled recovery");
+        engine.accept_screen_read(old, complete(), true, true, true);
+        assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "an obsolete read canceled recovery");
+        let fresh = engine.begin_screen_inventory();
+        engine.accept_screen_read(fresh, complete(), true, true, true);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+    }
+
+    #[test]
+    fn issue209_obsolete_absent_inventory_does_not_arm_a_timer() {
+        let (engine, _dir) = test_engine();
+        let old = engine.begin_screen_inventory();
+        let newer = engine.begin_screen_inventory();
+        let missing = || BTreeMap::from([(ScreenSource::Account, ScreenSourceRead { rows: None, shares_account_state: false })]);
+        engine.accept_screen_read(newer, missing(), true, false, true);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        engine.accept_screen_read(old, missing(), true, false, true);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending, "an obsolete absence reading armed a retry");
+    }
+
+    #[test]
+    fn issue209_missing_tool_parks_beneath_symlinked_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real-home");
+        let home = dir.path().join("home-link");
+        std::fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &home).unwrap();
+        let engine = ArmadaEngine::open_in(dir.path().join("state"), dir.path().join("daemon.sock"), home, "dana".into(), dir.path().join("run")).unwrap();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending, "a symlink above the screen prefix prevented idle parking");
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn issue209_existing_symlink_tool_paths_keep_recovery_running() {
+        use std::os::unix::fs::symlink;
+        for dangling in [false, true] {
+            let (engine, dir) = test_engine();
+            let prefix = engine.screens.prefix().to_owned();
+            let target_home = dir.join("installed-home");
+            let target = target_home.join(".local/share/olo/desktop");
+            if dangling {
+                std::fs::create_dir_all(prefix.parent().unwrap()).unwrap();
+                symlink(&target, &prefix).unwrap();
+            } else {
+                let empty = dir.join("empty-bin");
+                std::fs::create_dir_all(&empty).unwrap();
+                std::fs::create_dir_all(&prefix).unwrap();
+                symlink(empty, prefix.join("bin")).unwrap();
+            }
+            let pushes = engine.subscribe_push();
+            assert!(!engine.inventory_for_request().complete);
+            assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "a pre-existing symlink parked recovery (dangling={dangling})");
+            let kept = target_home.join("screens-kept");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            crate::screens::tests::stand_in_olo(&target_home);
+            if !dangling {
+                let swap = prefix.join("swap-bin");
+                symlink(target.join("bin"), &swap).unwrap();
+                std::fs::rename(swap, prefix.join("bin")).unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+                .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+            assert!(seen, "the existing symlink's install did not recover (dangling={dangling})");
+        }
+    }
+
+    fn intermediate_symlink_keeps_recovery_running(dangling: bool) {
+        use std::os::unix::fs::symlink;
+        let (engine, dir) = test_engine();
+        let ancestor = engine.home_dir.join(".local/share/olo");
+        let target_home = dir.join("installed-home");
+        let target = target_home.join(".local/share/olo");
+        std::fs::create_dir_all(ancestor.parent().unwrap()).unwrap();
+        if dangling {
+            symlink(&target, &ancestor).unwrap();
+        } else {
+            let empty = dir.join("empty-olo");
+            std::fs::create_dir_all(empty.join("desktop/bin")).unwrap();
+            symlink(empty, &ancestor).unwrap();
+        }
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(engine.screen_publication.order.lock().unwrap().retry_pending, "an intermediate symlink parked recovery (dangling={dangling})");
+        let kept = target_home.join("screens-kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        crate::screens::tests::stand_in_olo(&target_home);
+        if !dangling {
+            let swap = ancestor.with_file_name("swap-olo");
+            symlink(&target, &swap).unwrap();
+            std::fs::rename(swap, &ancestor).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "the intermediate symlink's install did not recover (dangling={dangling})");
+    }
+
+    #[test]
+    fn issue209_intermediate_symlink_swap_keeps_recovery_running() {
+        intermediate_symlink_keeps_recovery_running(false);
+    }
+
+    #[test]
+    fn issue209_intermediate_symlink_target_creation_keeps_recovery_running() {
+        intermediate_symlink_keeps_recovery_running(true);
+    }
+
+    fn first_missing_read_keeps_publication_duty(before_registration: bool, host_check: bool) {
+        let (engine, _dir) = test_engine();
+        let pushes = engine.subscribe_push();
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_none());
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        let (entered, waiting) = std::sync::mpsc::sync_channel(0);
+        let (resume, released) = std::sync::mpsc::sync_channel(0);
+        let hook = if before_registration { &engine.screen_watch_before_registration } else { &engine.screen_watch_after_ticket_check };
+        *hook.lock().unwrap() = Some(Box::new(move || {
+            entered.send(()).unwrap();
+            released.recv_timeout(Duration::from_secs(10)).unwrap();
+        }));
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| engine.screens_changed());
+            waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(pushes.try_iter().any(|push| matches!(push, ServerPush::ScreenInventoryUpdated(view) if !view.complete)));
+            let old_ticket = engine.screen_publication.order.lock().unwrap().accepted;
+            let kept = engine.home_dir.join("screens-kept");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let new = scope.spawn(|| if host_check { engine.current_screen_inventory().view } else { engine.inventory_for_request() });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let order = engine.screen_publication.order.lock().unwrap();
+                if order.accepted > old_ticket && order.latest.view.complete {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the new reading did not accept the installation");
+                drop(order);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            resume.send(()).unwrap();
+            old.join().unwrap();
+            assert!(new.join().unwrap().complete);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "the first missing read lost its publication duty (before_registration={before_registration})");
+    }
+
+    #[test]
+    fn issue209_first_missing_read_retains_duty_before_registration() {
+        first_missing_read_keeps_publication_duty(true, false);
+    }
+
+    #[test]
+    fn issue209_first_missing_read_retains_duty_after_ticket_check() {
+        first_missing_read_keeps_publication_duty(false, false);
+    }
+
+    #[test]
+    fn issue209_first_missing_read_retains_duty_when_host_checks_inventory() {
+        first_missing_read_keeps_publication_duty(false, true);
+    }
+
+    fn superseded_missing_read_preserves_watch_recovery(existing_bin: bool) {
+        let (engine, _dir) = test_engine();
+        if existing_bin {
+            std::fs::create_dir_all(engine.screens.prefix().join("bin")).unwrap();
+        }
+        let watch = olo_watch::watch(engine.missing_screen_tool_paths(), |_| {}).expect("fixture watch with inert callback");
+        *engine.screen_watch_override.lock().unwrap() = Some(Some(watch));
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        let (entered, waiting) = std::sync::mpsc::sync_channel(0);
+        let (resume, released) = std::sync::mpsc::sync_channel(0);
+        *engine.screen_watch_after_ticket_check.lock().unwrap() = Some(Box::new(move || {
+            entered.send(()).unwrap();
+            released.recv_timeout(Duration::from_secs(10)).unwrap();
+        }));
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| engine.inventory_for_request());
+            waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+            let old_ticket = engine.screen_publication.order.lock().unwrap().accepted;
+            let kept = engine.home_dir.join("screens-kept");
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let new = scope.spawn(|| engine.inventory_for_request());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let order = engine.screen_publication.order.lock().unwrap();
+                if order.accepted > old_ticket && order.latest.view.complete {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "new read did not reach the watch lock");
+                drop(order);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            resume.send(()).unwrap();
+            old.join().unwrap();
+            assert!(new.join().unwrap().complete);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "a superseded missing read dropped the publication obligation (existing_bin={existing_bin})");
+    }
+
+    #[test]
+    fn issue209_superseded_missing_read_preserves_existing_chain_watch() {
+        superseded_missing_read_preserves_watch_recovery(true);
+    }
+
+    #[test]
+    fn issue209_superseded_missing_read_preserves_changed_chain_watch() {
+        superseded_missing_read_preserves_watch_recovery(false);
+    }
+
+    fn swapped_ancestor_wakes_missing_tool_watch(link: bool) {
+        let (engine, dir) = test_engine();
+        let prefix = engine.screens.prefix();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        let target_home = dir.join("installed-home");
+        let kept = crate::screens::tests::stand_in_olo(&target_home);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let target = target_home.join(".local/share/olo/desktop");
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        std::fs::rename(prefix, dir.join("old-desktop")).unwrap();
+        if link {
+            std::os::unix::fs::symlink(target, prefix).unwrap();
+        } else {
+            std::fs::rename(target, prefix).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "swapping an existing ancestor escaped the watch (link={link})");
+    }
+
+    #[test]
+    fn issue209_missing_tool_watch_follows_existing_ancestor_swap() {
+        swapped_ancestor_wakes_missing_tool_watch(false);
+    }
+
+    #[test]
+    fn issue209_missing_tool_watch_follows_existing_ancestor_link_swap() {
+        swapped_ancestor_wakes_missing_tool_watch(true);
+    }
+
+    #[test]
+    fn issue209_external_prefix_watch_covers_ancestors_without_unrelated_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let state = root.join("state");
+        let home = root.join("home");
+        let runtime = root.join("run");
+        let prefix = root.join("external/desktop");
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        let temp = crate::temp::AccountTemp::find(&home, &state, None);
+        let engine =
+            ArmadaEngine::open_with_prefix(state, root.join("daemon.sock"), home, "dana".into(), runtime.clone(), runtime.join("olo-armada"), temp, crate::pool::PoolAt::Nowhere, prefix.clone())
+                .unwrap();
+        let paths = engine.missing_screen_tool_paths();
+        assert_eq!(paths.last().map(PathBuf::as_path), Some(std::path::Path::new("/")));
+        assert!(paths.contains(&root.join("external")));
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        let epoch = engine.screen_publication.order.lock().unwrap().retry_epoch;
+        let unrelated = root.join("external/unrelated");
+        let (sent, heard) = std::sync::mpsc::channel();
+        let _unrelated_watch = olo_watch::watch([unrelated.clone()], move |_| {
+            let _ = sent.send(());
+        })
+        .unwrap();
+        std::fs::write(unrelated, b"another program's file").unwrap();
+        heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(pushes.recv_timeout(Duration::from_millis(600)).is_err());
+        assert_eq!(engine.screen_publication.order.lock().unwrap().retry_epoch, epoch, "an unrelated entry woke missing-tool recovery");
+        let target_home = root.join("installed-home");
+        let kept = crate::screens::tests::stand_in_olo(&target_home);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        std::fs::rename(root.join("external"), root.join("old-external")).unwrap();
+        std::fs::create_dir(root.join("external")).unwrap();
+        std::fs::rename(target_home.join(".local/share/olo/desktop"), &prefix).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "swapping the custom prefix's ancestor escaped recovery");
+    }
+
+    #[test]
+    fn issue209_inventory_request_reads_fresh_account_state() {
+        for stopped in [false, true] {
+            let (engine, _dir) = test_engine();
+            let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+            if stopped {
+                std::fs::write(kept.join("web.state"), "stopped").unwrap();
+            }
+            let first = engine.inventory_for_request();
+            assert!(first.complete && !first.screens.iter().any(|row| row.running));
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            let second = engine.inventory_for_request();
+            assert!(second.complete && second.screens.iter().any(|row| row.screen_id == "web" && row.running), "an ordinary inventory returned stale account evidence (stopped={stopped})");
+            let order = engine.screen_publication.order.lock().unwrap();
+            assert!(!order.retry_pending && !order.retry_running);
+        }
+    }
+
+    #[test]
+    fn issue209_run_summary_retains_the_latest_verified_rows() {
+        use std::io::{BufRead as _, Write as _};
+        use std::sync::atomic::{AtomicU8, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "summary-fixture", true).unwrap();
+        let fd = endpoint.take_supervised().unwrap();
+        let stream = std::os::unix::net::UnixStream::from(fd.try_clone().unwrap());
+        drop(fd);
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mode = AtomicU8::new(0);
+        let running = || engine.all_screens().iter().any(|screen| screen.screen_id.starts_with("qa@") && screen.running);
+        let (cold, after_published, untouched, overlap, newer_success, retired) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = match mode.load(AtomicOrdering::SeqCst) {
+                        1 => (1, ""),
+                        2 => (0, "[]"),
+                        _ => (0, r#"[{"name":"qa","state":"running"}]"#),
+                    };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let cold = [0, 1, 2, 1].map(|m| {
+                mode.store(m, AtomicOrdering::SeqCst);
+                running()
+            });
+            let untouched = engine.screen_publication.order.lock().unwrap().accepted == 0;
+            mode.store(0, AtomicOrdering::SeqCst);
+            engine.screens_changed();
+            let after_published = [2, 1].map(|m| {
+                mode.store(m, AtomicOrdering::SeqCst);
+                running()
+            });
+            let overlap = [(0, 2), (2, 0)].map(|(before, after)| {
+                mode.store(before, AtomicOrdering::SeqCst);
+                let _ = running();
+                mode.store(after, AtomicOrdering::SeqCst);
+                let ticket = engine.begin_screen_inventory();
+                let read = engine.read_screen_inventory(true);
+                mode.store(1, AtomicOrdering::SeqCst);
+                let before_publish = running();
+                let published = engine.publish_screen_read(ticket, read);
+                let after_publish = running();
+                (before_publish, published.view.screens.iter().any(|s| s.screen_id.starts_with("qa@") && s.running), after_publish)
+            });
+            mode.store(0, AtomicOrdering::SeqCst);
+            let older = engine.begin_screen_inventory();
+            let old_rows = engine.read_screen_inventory(true);
+            mode.store(2, AtomicOrdering::SeqCst);
+            let _ = running();
+            engine.publish_screen_read(older, old_rows);
+            mode.store(1, AtomicOrdering::SeqCst);
+            let newer_success = running();
+            mode.store(0, AtomicOrdering::SeqCst);
+            let older = engine.begin_screen_inventory();
+            let old_rows = engine.read_screen_inventory(true);
+            let source = ScreenSource::run(&endpoint);
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            drop(endpoint);
+            peer.join().unwrap();
+            let _ = running();
+            engine.publish_screen_read(older, old_rows);
+            let retired = engine.screen_publication.order.lock().unwrap().summary_runs.contains_key(&source);
+            (cold, after_published, untouched, overlap, newer_success, retired)
+        });
+        assert_eq!(cold, [true, true, false, false], "a summary lost the latest verified run rows without a preceding push");
+        assert_eq!(after_published, [false, false], "a failed summary resurrected an older published run row");
+        assert!(untouched, "summary reads advanced the authoritative inventory ticket");
+        assert_eq!(overlap, [(true, false, false), (false, true, true)], "a later failed summary vetoed verified rows from a delayed publication");
+        assert!(!newer_success, "a delayed read displaced newer successful summary rows");
+        assert!(!retired, "a delayed read reinserted a retired run");
+    }
+
+    #[test]
+    fn issue209_screen_stop_returns_only_fresh_rows() {
+        use std::io::{BufRead as _, Write as _};
+        for fail_after_stop in [true, false] {
+            let (engine, _dir) = test_engine();
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let cwd = engine.home_dir.to_string_lossy().into_owned();
+            let agent = engine.db.upsert_agent(&AgentManifest::minimal("t", "lead", CliKind::Claude, &cwd)).unwrap();
+            let endpoint = engine.endpoints.open(&engine, "t", "lead", &agent.agent_id, true).unwrap();
+            let id = format!("qa@{}", endpoint.run.file_name().unwrap().to_string_lossy());
+            let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+            let pushes = engine.subscribe_push();
+            let (primed, untouched, response, published) = std::thread::scope(|scope| {
+                let peer = scope.spawn(|| {
+                    let mut reader = std::io::BufReader::new(&stream);
+                    let mut line = String::new();
+                    let mut stopped = false;
+                    let mut fail_next = false;
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                        let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                        line.clear();
+                        let (code, stdout) = match ask.argv.get(1).map(String::as_str) {
+                            Some("stop") => {
+                                stopped = true;
+                                fail_next = fail_after_stop;
+                                (0, "")
+                            }
+                            Some("list") if std::mem::take(&mut fail_next) => (1, ""),
+                            Some("list") if stopped => (0, r#"[{"name":"qa","state":"stopped","width":1280,"height":800}]"#),
+                            Some("list") => (0, r#"[{"name":"qa","state":"running","width":1280,"height":800}]"#),
+                            _ => (1, ""),
+                        };
+                        let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                        if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                            break;
+                        }
+                    }
+                });
+                let primed = engine.all_screens().iter().any(|row| row.screen_id == id && row.running);
+                let untouched = engine.screen_publication.order.lock().unwrap().accepted == 0;
+                let response = engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenStop { screen_id: id.clone() } });
+                let deadline = Instant::now() + Duration::from_secs(8);
+                let published = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+                    .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == id && !row.running)));
+                engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+                drop(endpoint);
+                peer.join().unwrap();
+                (primed, untouched, response, published)
+            });
+            assert!(primed && untouched, "the fixture must prime only the summary");
+            assert!(published, "the stop did not publish the stopped screen");
+            let Some(ResponseData::Screen(row)) = response.data else { panic!("screen stop failed: {:?}", response.error) };
+            assert_eq!(row.screen_id, id);
+            assert!(!row.running, "ScreenStop returned a retained running summary row after stopping");
+            if !fail_after_stop {
+                assert_eq!(row.width, 1280, "the response lost the fresh stopped row");
+            }
+        }
+    }
+
+    #[test]
+    fn issue209_uninstalled_host_parks_with_retained_stopped_rows() {
+        let (engine, dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "stopped").unwrap();
+        let pushes = engine.subscribe_push();
+        let initial = engine.publish_screens();
+        assert!(initial.view.complete && initial.view.screens.iter().any(|row| row.screen_id == "web" && !row.running));
+        let program = engine.screens.prefix().join("bin/olo-screen");
+        let removed = dir.join("removed-screen-tool");
+        assert!(program.starts_with(&engine.home_dir));
+        std::fs::rename(&program, &removed).unwrap();
+        let partial = engine.publish_screens();
+        assert!(!partial.view.complete && partial.view.screens.iter().any(|row| row.screen_id == "web" && !row.running));
+        let parked = {
+            let order = engine.screen_publication.order.lock().unwrap();
+            !order.retry_pending && !order.retry_running
+        } && engine.missing_screen_tool_watch.lock().unwrap().is_some();
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        std::fs::rename(&removed, &program).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let recovered = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(recovered, "reinstalling the screen tool did not publish its inventory");
+        assert!(parked, "retained stopped rows kept the missing-tool retry timer running");
+    }
+
+    #[test]
+    fn issue209_cached_summary_cannot_supersede_authoritative_inventory() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        engine.screens_changed();
+        let ticket = engine.screen_publication.order.lock().unwrap().accepted;
+        assert!(engine.all_screens().iter().any(|row| row.screen_id == "web" && row.running));
+        let order = engine.screen_publication.order.lock().unwrap();
+        assert_eq!(order.accepted, ticket, "a cached summary advanced the authoritative publication ticket");
+        assert!(order.latest.fresh);
+    }
+
+    #[test]
+    fn issue209_nonpublishing_installation_read_preserves_watch_recovery() {
+        let (engine, _dir) = test_engine();
+        let paths = engine.missing_screen_tool_paths();
+        let watch = olo_watch::watch(paths, |_| {}).expect("fixture coverage with callback paused");
+        *engine.screen_watch_override.lock().unwrap() = Some(Some(watch));
+        let pushes = engine.subscribe_push();
+        assert!(!engine.inventory_for_request().complete);
+        assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_some());
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        // Let the ordinary request beat the watch callback. Its reply alone cannot notify subscribers.
+        assert!(engine.inventory_for_request().complete);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+            .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+        assert!(seen, "a non-publishing read retired the armed watch without notifying subscribers");
+    }
+
+    #[test]
+    fn issue209_missing_tool_watch_follows_symlink_installation() {
+        use std::os::unix::fs::symlink;
+        for link_prefix in [true, false] {
+            let (engine, dir) = test_engine();
+            let target_home = dir.join("installed-home");
+            let kept = crate::screens::tests::stand_in_olo(&target_home);
+            std::fs::write(kept.join("web.state"), "running").unwrap();
+            let prefix = engine.screens.prefix();
+            let target = target_home.join(".local/share/olo/desktop");
+            let (path, target) = if link_prefix { (prefix.to_owned(), target) } else { (prefix.join("bin"), target.join("bin")) };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let pushes = engine.subscribe_push();
+            assert!(!engine.inventory_for_request().complete);
+            assert!(!engine.screen_publication.order.lock().unwrap().retry_pending);
+            symlink(target, path).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let seen = std::iter::from_fn(|| pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok())
+                .any(|push| matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+            assert!(seen, "installing the tool through a symlink did not wake the inventory (prefix={link_prefix})");
+        }
+    }
+
+    #[test]
+    fn issue209_uninstalled_host_does_not_retry_its_inventory() {
+        let (engine, _dir) = test_engine();
+        let ep = engine.endpoints.open(&engine, "t", "lead", "ordinary-agent", true).unwrap();
+        let pushes = engine.subscribe_push();
+        let reply = engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenInventory });
+        let Some(ResponseData::ScreenInventory(inventory)) = reply.data else { panic!("expected a screen inventory") };
+        assert!(!inventory.complete && inventory.screens.is_empty());
+        let order = engine.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!order.retry_pending && !order.retry_running && order.retry_epoch == 0, "an uninstalled host armed an inventory retry");
+        drop(order);
+        assert!(pushes.recv_timeout(Duration::from_millis(600)).is_err(), "an uninstalled host published a retry");
+        engine.endpoints.retire_run("t", "lead", ep.spawn);
+    }
+
+    #[test]
+    fn issue209_absent_account_tool_does_not_suppress_unavailable_run_recovery() {
+        use std::io::{BufRead as _, Write as _};
+        let (engine, _dir) = test_engine();
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "unavailable-run", true).unwrap();
+        let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let pushes = engine.subscribe_push();
+        let (initial, recovered) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code: 0, stdout: r#"[{"name":"qa","state":"running"}]"#.into(), stderr: String::new() };
+                    if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let initial = engine.inventory_for_request();
+            {
+                let order = engine.screen_publication.order.lock().unwrap();
+                assert!(!order.retry_pending && !order.retry_running);
+            }
+            assert!(engine.missing_screen_tool_watch.lock().unwrap().is_some());
+            crate::screens::tests::stand_in_olo(&engine.home_dir);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut recovered = false;
+            while let Ok(push) = pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                if matches!(push, ServerPush::ScreensUpdated(rows) if rows.iter().any(|row| row.screen_id.starts_with("qa@") && row.running)) {
+                    recovered = true;
+                    break;
+                }
+            }
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            peer.join().unwrap();
+            (initial, recovered)
+        });
+        assert!(!initial.complete && !initial.account_complete);
+        assert_eq!(initial.unavailable_runs, Some(vec![endpoint.run.file_name().unwrap().to_string_lossy().into_owned()]));
+        assert!(recovered, "the absent tool's installation did not wake inventory recovery");
+        assert!(engine.missing_screen_tool_watch.lock().unwrap().is_none(), "the installation watch stayed subscribed");
+    }
+
+    #[test]
+    fn issue209_partial_publication_reports_changed_source_availability() {
+        let (engine, _dir) = test_engine();
+        let pushes = engine.subscribe_push();
+        let publish = |account: bool, first: bool, second: bool| {
+            let source = |available: bool| ScreenSourceRead { rows: available.then(Vec::new), shares_account_state: false };
+            let read = BTreeMap::from([
+                (ScreenSource::Account, source(account)),
+                (ScreenSource::Run { path: engine.home_dir.join("r1"), spawn: 1 }, source(first)),
+                (ScreenSource::Run { path: engine.home_dir.join("r2"), spawn: 2 }, source(second)),
+            ]);
+            engine.accept_screen_read(engine.begin_screen_inventory(), read, true, true, false);
+        };
+        for (account, first, second, unavailable) in [(true, false, true, "r1"), (true, true, false, "r2"), (false, true, false, "r2")] {
+            publish(account, first, second);
+            let ServerPush::ScreenInventoryUpdated(inventory) = pushes.try_recv().unwrap() else { panic!("expected partial inventory push") };
+            assert!(!inventory.complete && inventory.screens.is_empty());
+            assert_eq!(inventory.account_complete, account);
+            assert_eq!(inventory.unavailable_runs, Some(vec![unavailable.into()]));
+            assert_eq!(inventory.account_unknown, Some(false));
+            assert_eq!(inventory.unknown_runs, Some(if unavailable == "r1" { vec!["r1".into()] } else { Vec::new() }));
+            publish(account, first, second);
+            assert!(pushes.try_recv().is_err(), "an unchanged partial inventory was published twice");
+        }
+        publish(true, true, true);
+        assert!(matches!(pushes.try_recv(), Ok(ServerPush::ScreensUpdated(rows)) if rows.is_empty()));
+    }
+
+    #[test]
+    fn issue209_screen_inventory_run_ids_are_narrowed_to_the_asking_agent() {
+        let (engine, _dir) = test_engine();
+        project(&engine, "other");
+        let cwd = engine.home_dir.to_string_lossy().into_owned();
+        let own = engine.db.upsert_agent(&AgentManifest::minimal("t", "lead", CliKind::Claude, &cwd)).unwrap();
+        let other = engine.db.upsert_agent(&AgentManifest::minimal("other", "lead", CliKind::Claude, &cwd)).unwrap();
+        let own_run = engine.endpoints.open(&engine, "t", "lead", &own.agent_id, false).unwrap();
+        let other_run = engine.endpoints.open(&engine, "other", "lead", &other.agent_id, false).unwrap();
+        let own_name = own_run.run.file_name().unwrap().to_string_lossy().into_owned();
+        let other_name = other_run.run.file_name().unwrap().to_string_lossy().into_owned();
+        let mut data = ResponseData::ScreenInventory(ScreenInventory {
+            screens: Vec::new(),
+            complete: false,
+            account_complete: true,
+            unavailable_runs: Some(vec![own_name.clone(), other_name.clone()]),
+            unknown_runs: Some(vec![own_name.clone(), other_name]),
+            account_unknown: Some(false),
+        });
+        engine.narrow(&access::Who::Agent(Box::new(own)), &mut data);
+        let ResponseData::ScreenInventory(inventory) = data else { unreachable!() };
+        assert_eq!(inventory.unavailable_runs, Some(vec![own_name.clone()]));
+        assert_eq!(inventory.unknown_runs, Some(vec![own_name]));
+        engine.endpoints.retire_run("t", "lead", own_run.spawn);
+        engine.endpoints.retire_run("other", "lead", other_run.spawn);
+    }
+
+    #[test]
+    fn issue209_failed_inventory_retry_spawn_can_be_retried() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let pushes = engine.subscribe_push();
+        engine.screen_publication.order.lock().unwrap().retry_pending = true;
+        engine.spawn_screen_inventory_retry_with(|_, _| Err(std::io::Error::other("fixture refused worker spawn")));
+        {
+            let order = engine.screen_publication.order.lock().unwrap();
+            assert!(order.retry_pending && !order.retry_running);
+        }
+        engine.request_screen_inventory_retry();
+        assert!(matches!(pushes.recv_timeout(Duration::from_secs(5)), Ok(ServerPush::ScreensUpdated(rows)) if rows.iter().any(|row| row.screen_id == "web" && row.running)));
+    }
+
+    #[test]
+    fn issue209_cold_inventory_request_recovers_without_a_watch_event() {
+        use std::io::{BufRead as _, Write as _};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        std::fs::write(kept.join("web.state"), "running").unwrap();
+        let list = || engine.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::ScreenInventory });
+        for _ in 0..2 {
+            assert!(matches!(list().data, Some(ResponseData::ScreenInventory(inventory)) if inventory.complete));
+        }
+        {
+            let order = engine.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(!order.retry_pending && !order.retry_running, "healthy cached read started a retry");
+        }
+
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "cold-inventory-fixture", true).unwrap();
+        let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        let recovered = AtomicBool::new(false);
+        let failures = AtomicUsize::new(0);
+        let pushes = engine.subscribe_push();
+        let (initial, answered, failed_reads, partial_pushes) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let (code, stdout) = if recovered.load(AtomicOrdering::SeqCst) { (0, r#"[{"name":"qa","state":"running"}]"#) } else { (1, "") };
+                    let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code, stdout: stdout.into(), stderr: String::new() };
+                    if writeln!(&stream, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                        break;
+                    }
+                    if code != 0 {
+                        failures.fetch_add(1, AtomicOrdering::SeqCst);
+                    }
+                }
+            });
+            let initial = list();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while failures.load(AtomicOrdering::SeqCst) < 3 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let failed_reads = failures.load(AtomicOrdering::SeqCst);
+            recovered.store(true, AtomicOrdering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut answered = false;
+            let mut partial_pushes = 0;
+            while let Ok(push) = pushes.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                if matches!(&push, ServerPush::ScreenInventoryUpdated(_)) {
+                    partial_pushes += 1;
+                }
+                if let ServerPush::ScreensUpdated(rows) = push
+                    && rows.iter().any(|screen| screen.screen_id.starts_with("qa@") && screen.running)
+                {
+                    answered = rows.iter().any(|screen| screen.screen_id == "web" && screen.running);
+                    break;
+                }
+            }
+            engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+            peer.join().unwrap();
+            (initial, answered, failed_reads, partial_pushes)
+        });
+        assert!(
+            matches!(initial.data, Some(ResponseData::ScreenInventory(inventory)) if !inventory.complete && inventory.account_complete && inventory.screens.iter().any(|screen| screen.screen_id == "web" && screen.running))
+        );
+        assert!(answered, "the client never received the recovered inventory without another request or watch event");
+        assert!(failed_reads >= 3, "the repeated failures were not observed");
+        assert_eq!(partial_pushes, 1, "unchanged retry readings repeated partial inventory pushes");
+    }
+
+    #[test]
+    fn issue209_delayed_push_cannot_overtake_a_newer_request() {
+        let (engine, _dir) = test_engine();
+        let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let pushes = engine.subscribe_push();
+        let ticket = engine.begin_screen_inventory();
+        let old = engine.read_screen_inventory(true);
+        assert!(old[&ScreenSource::Account].rows.as_ref().unwrap().is_empty());
+        std::fs::write(kept.join("qa.state"), "running").unwrap();
+        engine.screens.invalidate_caches();
+        assert!(engine.screens_for_request().iter().any(|s| s.screen_id == "qa" && s.running));
+        engine.publish_screen_read(ticket, old);
+        let pushed = pushes
+            .try_iter()
+            .filter_map(|push| match push {
+                ServerPush::ScreensUpdated(rows) => Some(rows),
+                _ => None,
+            })
+            .last();
+        assert!(pushed.is_some_and(|rows| rows.iter().any(|s| s.screen_id == "qa" && s.running)), "the old completed watch overtook the newer request");
+    }
+
+    #[test]
+    fn issue209_failed_capability_read_is_not_a_verified_legacy_tool() {
+        let (engine, _dir) = test_engine();
+        crate::screens::tests::stand_in_olo(&engine.home_dir);
+        let program = engine.screens.prefix().join("bin/olo-screen");
+        std::fs::remove_file(&program).unwrap();
+        std::fs::create_dir(&program).unwrap();
+        assert!(std::fs::metadata(&program).is_ok());
+        assert!(std::fs::read(&program).is_err(), "fixture must be unreadable");
+        let endpoint = engine.endpoints.open(&engine, "t", "lead", "caps-fixture", true).unwrap();
+        let run = engine.agent_screens_run(&endpoint).unwrap();
+        let listed = engine.screens.list_for_checked(&run.as_ctx());
+        engine.endpoints.retire_run("t", "lead", endpoint.spawn);
+        assert!(listed.is_none(), "an unreadable tool verified an empty run: {listed:?}");
+    }
+
+    #[test]
+    fn issue209_invalid_or_duplicate_names_cannot_forget_saved_screens() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (engine, _dir) = test_engine();
+        let bin = engine.screens.prefix().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("olo-screen");
+        std::fs::write(&program, "#!/bin/sh\ncat \"$XDG_RUNTIME_DIR/list.json\"\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = engine.screens.runtime().join("list.json");
+        let saved = olo_armada_proto::RemoteScreenInfo { screen_id: "qa".into(), name: "qa".into(), created_at: 1, ..Default::default() };
+        let mut outcomes = Vec::new();
+        for malformed in [r#"[{"name":" ","state":"stopped"}]"#, r#"[{"name":"web","state":"running"},{"name":"web","state":"stopped"}]"#] {
+            engine.db.upsert_screen(&saved).unwrap();
+            std::fs::write(&path, r#"[{"name":"qa","state":"running"}]"#).unwrap();
+            assert!(engine.screens.list_checked(true).unwrap()[0].running);
+            std::fs::write(&path, malformed).unwrap();
+            let rejected = engine.screens.list_checked(true).is_none();
+            let kept = engine.db.list_screens().unwrap().iter().any(|s| s.screen_id == "qa");
+            outcomes.push((rejected, kept));
+        }
+        assert_eq!(outcomes, [(true, true), (true, true)]);
     }
 
     /// Project `tree` made (named as its id, in `/var/tmp`), for a test's agents to be added
@@ -14922,7 +17083,7 @@ for i in range(0, len(args), 2):
                     url: None,
                     username: None,
                     source_op_ref: None,
-                    fields: vec![olo_armada_proto::VaultFieldPayload { key: "password".into(), label: "Password".into(), value: format!("pw-{n}"), secret: true }],
+                    fields: vec![olo_armada_proto::VaultFieldPayload { key: "password".into(), label: "Password".into(), value: format!("pw-{n}"), secret: true, section: None, kind: None }],
                 },
             });
             let Some(ResponseData::VaultItem(item)) = added.data else { panic!("item {n} was not added: {:?}", added.error) };
@@ -15764,7 +17925,14 @@ for i in range(0, len(args), 2):
                 url: None,
                 username: None,
                 source_op_ref: None,
-                fields: vec![olo_armada_proto::VaultFieldPayload { key: "private_key".into(), label: "private key".into(), value: olo_ssh_sign::test_keys::RSA_KEY.into(), secret: true }],
+                fields: vec![olo_armada_proto::VaultFieldPayload {
+                    key: "private_key".into(),
+                    label: "private key".into(),
+                    value: olo_ssh_sign::test_keys::RSA_KEY.into(),
+                    secret: true,
+                    section: None,
+                    kind: None,
+                }],
             },
         });
         // (A terminal has its project's Vault's keys, as every agent of the project.)
@@ -16535,7 +18703,11 @@ for i in range(0, len(args), 2):
     /// A project and its agents (`lead`, `qa`, `b-2`), and another project (`shop`, its
     /// `clerk`), each agent with its sockets open.
     fn two_projects() -> (Arc<ArmadaEngine>, TestDir) {
-        let (eng, dir) = test_engine();
+        two_projects_in(short_test_dir("et"))
+    }
+
+    fn two_projects_in(dir: TestDir) -> (Arc<ArmadaEngine>, TestDir) {
+        let (eng, dir) = test_engine_in(dir);
         for (tree_id, handles) in [("website", &["lead", "qa", "b-2"][..]), ("shop", &["clerk"][..])] {
             let mut tree = TreeManifest { tree_id: tree_id.into(), name: tree_id.into(), root_cwd: "/var/tmp".into(), ..Default::default() };
             for (n, &handle) in handles.iter().enumerate() {
@@ -16564,7 +18736,7 @@ for i in range(0, len(args), 2):
     }
 
     fn vault_field(key: &str, value: &str) -> olo_armada_proto::VaultFieldPayload {
-        olo_armada_proto::VaultFieldPayload { key: key.into(), label: key.into(), value: value.into(), secret: true }
+        olo_armada_proto::VaultFieldPayload { key: key.into(), label: key.into(), value: value.into(), secret: true, section: None, kind: None }
     }
 
     /// One conversation with an agent's SSH agent (its `k.sock`, as `ssh` in its run has it):
@@ -19676,7 +21848,10 @@ read -r later
 "#);
         eng.agy_auth.override_cli(cli, fake);
         let caller = CallerContext::operator();
-        let manifest = AgentManifest::minimal("t", "kim", cli, root.to_string_lossy());
+        // (Saved with no folder: it starts in the account's home, which its worker is asked for
+        // and where the stand-in writes.)
+        let folder = root.join("home");
+        let manifest = AgentManifest::minimal("t", "kim", cli, "");
         let upsert = || ask(&eng, &caller, Request::AgentUpsert { manifest: manifest.clone(), start_now: true });
         // The host has committed the mode, but Watch has not notified this daemon.
         assert!(eng.account_hold(cli).is_none());
@@ -19684,15 +21859,15 @@ read -r later
         let reply = upsert();
         assert!(reply.ok, "{:?}", reply.error);
         let session = eng.ptys.get("t", "kim").unwrap();
-        until("the managed folder or a failed launch", 10, &|| root.join("started").exists() || !session.is_alive());
-        assert_eq!(std::fs::read_to_string(root.join("started")).unwrap(), managed.to_str().unwrap());
+        until("the managed folder or a failed launch", 10, &|| folder.join("started").exists() || !session.is_alive());
+        assert_eq!(std::fs::read_to_string(folder.join("started")).unwrap(), managed.to_str().unwrap());
         let ep = eng.endpoints.get("t", "kim").unwrap();
         assert_eq!(ep.spawn, session.run);
         assert!(final_save.try_recv().is_err());
         assert!(!root.join("home/.claude/settings.json").exists());
         assert!(eng.runs.lock().unwrap().get(&("t".into(), "kim".into())).unwrap().status.is_some(), "no quota helper for the first prompt");
         session.write_input(b"hello\n".to_vec()).unwrap();
-        until("the stand-in accepted the prompt", 10, &|| root.join("received").exists());
+        until("the stand-in accepted the prompt", 10, &|| folder.join("received").exists());
         // Stop detaches the PTY before its reader exits. Even without a
         // transcript, the worker must finish saving this terminal's files.
         let stopped = ask(&eng, &caller, Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false });
@@ -19702,6 +21877,260 @@ read -r later
         assert_eq!(receipt["operation"], format!("{:016x}", ep.spawn));
         assert!(session.wait_exit() >= 0);
         assert!(eng.hold_account_runs(true, &[]).is_err(), "exit invented a conversation");
+    }
+
+    /// Agent `t/kim` of a stand-in Claude Code on the managed host of [`managed_engine`], in
+    /// folder `work` of the test's own: the engine, that folder, and the agent's key.
+    fn managed_agent_in_work(root: &std::path::Path) -> (Arc<ArmadaEngine>, PathBuf, (String, String)) {
+        let (eng, _managed, _final_save) = managed_engine(root, CliKind::Claude);
+        eng.agy_auth.override_cli(CliKind::Claude, write_fake_script(root, "claude", "#!/bin/sh\nstat --printf='%d %i is where it is' .\nexec cat\n"));
+        let work = root.join("work");
+        std::fs::create_dir(&work).unwrap();
+        let manifest = AgentManifest::minimal("t", "kim", CliKind::Claude, work.to_str().unwrap());
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).ok);
+        (eng, work, ("t".into(), "kim".into()))
+    }
+
+    /// A start that was refused left no terminal, no sockets and no quota helper.
+    fn nothing_left_of(eng: &Arc<ArmadaEngine>, key: &(String, String)) {
+        let helper = eng.runs.lock().unwrap().get(key).is_some_and(|m| m.status.is_some());
+        assert_eq!((eng.ptys.get(&key.0, &key.1).is_some(), eng.endpoints.get(&key.0, &key.1).is_some(), helper), (false, false, false), "a terminal, sockets or a quota helper left");
+    }
+
+    /// A managed agent's folder is looked at with the account's lock free, since the look can
+    /// take as long as the folder's mount does: a change of how the account signs in doesn't
+    /// wait for it, and a stop asked for meanwhile ends the start at once, even while that
+    /// change holds the lock. (The start waited for the lock, or went on.)
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_starts_last_look_at_its_folder_holds_up_nothing() {
+        let Some(root) = isolated_pool("a_managed_starts_last_look_at_its_folder_holds_up_nothing", &["private"]) else { return };
+        let (eng, _work, key) = managed_agent_in_work(&root);
+        eng.folder_hold.hold(key.clone());
+        let (told, answer) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| told.send(ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() })).unwrap());
+            assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+            let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+            let (took, taken) = mpsc::channel();
+            scope.spawn(move || {
+                change.lock().unwrap();
+                let _ = took.send(change);
+            });
+            let change = taken.recv_timeout(Duration::from_secs(30)).ok();
+            let stopped = scope.spawn(|| ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false }));
+            until("the stop never waited for the start", 60, &|| eng.runs_held.lock().unwrap().get(&key).is_some_and(|q| q.stops_waiting != 0));
+            eng.folder_hold.let_go();
+            let started = answer.recv_timeout(Duration::from_secs(30)).ok().and_then(|started| started.error);
+            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The managed start was cancelled.")));
+            drop(change);
+            assert!(stopped.join().unwrap().ok);
+        });
+        nothing_left_of(&eng, &key);
+    }
+
+    /// Once a managed agent's folder has been looked at, its start asks the pool and the
+    /// database nothing more: the folder could be replaced while it waited for either. Where
+    /// who signs in changed during the look, or a change of that began, it does ask again,
+    /// and is refused.
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_start_asks_about_its_account_again_only_if_that_changed() {
+        let Some(root) = isolated_pool("a_managed_start_asks_about_its_account_again_only_if_that_changed", &["private", "late", "beginning"]) else { return };
+        let (host, managed) = (std::env::var("OLO_TEST_POOL_HOST").unwrap(), root.join("ownership-changed"));
+        let changes = host != "private";
+        std::fs::write(&managed, b"").unwrap();
+        let (eng, work, key) = managed_agent_in_work(&root);
+        eng.folder_hold.hold(key.clone());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+                if host == "beginning" {
+                    // (As `apply_mode` first saves a change.)
+                    let alone = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+                    alone.lock().unwrap();
+                    eng.save_mode_change(CliKind::Claude, Some("{}")).unwrap();
+                }
+                // (Whoever asks the pool or reads the database now waits here.)
+                let _waiting = (eng.stable_ownership(), eng.db.hold_readers());
+                if host == "late" {
+                    std::fs::remove_file(&managed).unwrap();
+                    std::fs::write(root.join("new"), b"fixture").unwrap();
+                    std::fs::rename(root.join("new"), root.join("pool.accounts")).unwrap();
+                }
+                eng.folder_hold.let_go();
+                if !changes {
+                    until("the start asked the pool or the database after its last look at the folder", 30, &|| eng.ptys.get("t", "kim").is_some());
+                }
+            });
+            // (Started on this thread, since a run is ended with the thread that made it.)
+            let started = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+            assert_eq!(started.ok, !changes, "{:?}", started.error);
+        });
+        if changes {
+            nothing_left_of(&eng, &key);
+        } else {
+            let sess = eng.ptys.get("t", "kim").unwrap();
+            says_it_is_in(&sess, &work);
+            sess.terminate(Duration::from_millis(300));
+        }
+    }
+
+    /// Runs `test` on a thread of its own while this one forks, as in armadad, where that
+    /// thread outlives every start. Otherwise the init's parent-death signal ends the new
+    /// terminal as soon as the thread that requested it returns.
+    fn forking_here(ptys: &olo_armada_pty::PtyManager, test: impl FnOnce() + Send) {
+        struct Wake<'a>(&'a olo_armada_pty::PtyManager);
+        impl Drop for Wake<'_> {
+            fn drop(&mut self) {
+                self.0.wake_forker();
+            }
+        }
+        ptys.fork_on_this_thread();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _wake = Wake(ptys);
+                test();
+            });
+            ptys.serve_spawns();
+        });
+    }
+
+    /// A job that keeps the forking thread in its making, as one whose folder doesn't answer
+    /// does, until this is dropped.
+    struct StalledJob(std::os::unix::net::UnixStream);
+
+    impl StalledJob {
+        fn make(ptys: &Arc<olo_armada_pty::PtyManager>) -> StalledJob {
+            use std::os::{fd::AsRawFd as _, unix::process::CommandExt as _};
+            let (mut ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            let mut job = std::process::Command::new("/bin/true");
+            let parents = ours.as_raw_fd();
+            // SAFETY: three system calls between fork and exec, on descriptors the child has.
+            unsafe {
+                job.pre_exec(move || {
+                    // (Its copy of the test's end, with which it would outlive a test killed
+                    // before this is dropped.)
+                    libc::close(parents);
+                    let mut byte = [0u8];
+                    libc::write(theirs.as_raw_fd(), byte.as_ptr().cast(), 1);
+                    libc::read(theirs.as_raw_fd(), byte.as_mut_ptr().cast(), 1);
+                    Ok(())
+                });
+            }
+            let ptys = ptys.clone();
+            std::thread::spawn(move || ptys.spawn_job_command(job).unwrap().wait());
+            ours.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            std::io::Read::read_exact(&mut ours, &mut [0]).expect("the job's making never began");
+            StalledJob(ours)
+        }
+    }
+
+    impl Drop for StalledJob {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// A managed start waits for what the forking thread is making (here a job whose folder
+    /// doesn't answer) before it looks at its own folder, never after: one replaced
+    /// meanwhile is refused, a change of how the account signs in goes ahead, and a stop ends
+    /// the start, of which nothing is left with the forking thread. (It was queued behind the
+    /// job with the account's lock held: it ran in the folder moved away, the change waited,
+    /// and so did the stop.)
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_start_doesnt_wait_behind_a_job_after_its_last_look() {
+        let Some(root) = isolated_pool("a_managed_start_doesnt_wait_behind_a_job_after_its_last_look", &["replaced", "stopped"]) else { return };
+        let (eng, work, key) = managed_agent_in_work(&root);
+        let start = || ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+        let stop = || ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false });
+        forking_here(&eng.ptys, || {
+            std::thread::scope(|scope| {
+                // (It looks at its folder before the job is made, and comes to the forking
+                // thread after.)
+                eng.folder_hold.hold(key.clone());
+                let (told, answer) = mpsc::channel();
+                scope.spawn(move || _ = told.send(start()));
+                assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+                let job = StalledJob::make(&eng.ptys);
+                eng.folder_hold.let_go();
+                until("the start never came to the forking thread", 60, &|| eng.ptys.asked_for() == 2);
+                if std::env::var("OLO_TEST_POOL_HOST").unwrap() == "replaced" {
+                    std::fs::rename(&work, root.join("old")).unwrap();
+                    std::fs::create_dir(&work).unwrap();
+                    drop(job);
+                    let refused = answer.recv_timeout(Duration::from_secs(60)).unwrap().error;
+                    let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", work.display());
+                    assert_eq!(refused, Some(said));
+                } else {
+                    let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+                    let (took, taken) = mpsc::channel();
+                    scope.spawn(move || {
+                        change.lock().unwrap();
+                        let _ = took.send(change);
+                    });
+                    let change = taken.recv_timeout(Duration::from_secs(20)).ok();
+                    scope.spawn(stop);
+                    let stopped = answer.recv_timeout(Duration::from_secs(20)).ok().and_then(|started| started.error);
+                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The managed start was cancelled.")));
+                    drop(change);
+                    // (However many are stopped, the forking thread has the job alone to do.)
+                    let left = [(); 3].map(|()| {
+                        let before = eng.ptys.asked_for();
+                        let started = scope.spawn(start);
+                        until("the start never came to the forking thread", 60, &|| eng.ptys.asked_for() > before);
+                        stop();
+                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The managed start was cancelled."));
+                        eng.ptys.asked_for()
+                    });
+                    drop(job);
+                    assert_eq!(left, [1; 3]);
+                }
+            });
+            nothing_left_of(&eng, &key);
+
+            let again = start();
+            assert!(again.ok, "{:?}", again.error);
+            let sess = eng.ptys.get("t", "kim").unwrap();
+            says_it_is_in(&sess, &work);
+            sess.terminate(Duration::from_millis(300));
+        });
+    }
+
+    /// A managed agent's folder is looked at after the last wait of its start: replaced while
+    /// that waits for the account's lock, the start is refused and leaves nothing behind. (It
+    /// ran in the folder moved away, recorded in the new one.) Started again, it runs in the
+    /// one there now.
+    #[test]
+    #[ignore = "live: private account host and a stand-in Claude terminal"]
+    fn a_managed_agents_folder_is_looked_at_after_its_last_wait() {
+        let Some(root) = isolated_pool("a_managed_agents_folder_is_looked_at_after_its_last_wait", &["private"]) else { return };
+        let (eng, work, key) = managed_agent_in_work(&root);
+        let start = || ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+        std::thread::scope(|scope| {
+            // (The account's lock taken as it looks at its folder, which it then waits for.)
+            eng.folder_hold.hold(key.clone());
+            let refused = scope.spawn(start);
+            assert!(eng.folder_hold.reached(60), "the start never looked at its folder");
+            let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
+            change.lock().unwrap();
+            eng.folder_hold.let_go();
+            waited_for(&change);
+            std::fs::rename(&work, root.join("old")).unwrap();
+            std::fs::create_dir(&work).unwrap();
+            drop(change);
+            let refused = refused.join().unwrap();
+            let said = format!("can't start in the folder {}: another folder took its place during the start, so start it again", work.display());
+            assert_eq!((refused.error_code.as_deref(), refused.error), (Some("pty_spawn_failed"), Some(said)));
+        });
+        nothing_left_of(&eng, &key);
+
+        let again = start();
+        assert!(again.ok, "{:?}", again.error);
+        let sess = eng.ptys.get("t", "kim").unwrap();
+        says_it_is_in(&sess, &work);
+        sess.terminate(Duration::from_millis(300));
     }
 
     #[test]
@@ -19730,22 +22159,7 @@ read -r later
         let Some(dir) = isolated_pool("a_pause_blocks_starts_but_keeps_reading_until_a_verified_stop", &["private", "broken", "unverified", "switch", "lost", "auth", "early", "auth-exit", "exit", "manual"]) else { return };
         let cli = CliKind::Claude;
         let (eng, managed, saved) = managed_engine(&dir, cli);
-        // As in armadad, fork on a thread that outlives every rollout.
-        // Otherwise the init's parent-death signal ends the new terminal
-        // as soon as the thread that requested it returns.
-        let ptys = eng.ptys.clone();
-        ptys.fork_on_this_thread();
-        std::thread::scope(|scope| {
-            scope.spawn(move || {
-                struct Wake(Arc<olo_armada_pty::PtyManager>);
-                impl Drop for Wake {
-                    fn drop(&mut self) { self.0.wake_forker(); }
-                }
-                let _wake = Wake(eng.ptys.clone());
-                exercise_pause(eng, dir, managed, saved);
-            });
-            ptys.serve_spawns();
-        });
+        forking_here(&eng.ptys.clone(), move || exercise_pause(eng, dir, managed, saved));
     }
 
     fn exercise_pause(eng: Arc<ArmadaEngine>, dir: PathBuf, managed: PathBuf, saved: mpsc::Receiver<serde_json::Value>) {
@@ -21965,8 +24379,29 @@ done"#;
         edit(&mut m);
         let made = eng.handle(RpcEnvelope { id: 4, caller, request: Request::AgentUpsert { manifest: m, start_now: true } });
         assert!(made.ok, "{:?}", made.error);
-        until(&format!("{handle} never started"), 10, &|| std::fs::read_to_string(folder.join(format!("{handle}.env"))).is_ok_and(|e| e.contains("OLO_ARMADA_AGENT=")));
+        // (What it inherits needn't be UTF-8.)
+        until(&format!("{handle} never started"), 10, &|| std::fs::read(folder.join(format!("{handle}.env"))).is_ok_and(|e| String::from_utf8_lossy(&e).contains("OLO_ARMADA_AGENT=")));
         std::fs::read_to_string(folder.join(format!("{handle}.argv"))).unwrap().lines().map(str::to_owned).collect()
+    }
+
+    /// A person's own instructions, in a Codex home given as a path from the agent's folder,
+    /// stand though the path to that folder is nearly as long as one can be. (Codex reads them
+    /// from the folder it is in. By the two paths in one, they were too long to be read, and
+    /// the start was refused.)
+    #[test]
+    fn a_persons_instructions_stand_in_a_codex_home_from_a_folder_by_a_long_path() {
+        let (eng, dir) = test_engine();
+        let work = with_fake_claude(&eng, &dir, ROADS_FAKE, Default::default(), Vec::new());
+        fake_harness(&eng, &dir, CliKind::Codex);
+        std::fs::create_dir_all(work.join("local")).unwrap();
+        for (handle, config, stands) in [("own", "developer_instructions = \"Paint the gate.\"\n", true), ("none", "", false)] {
+            std::fs::write(work.join("local/config.toml"), config).unwrap();
+            let argv = started_argv(&eng, handle, CliKind::Codex, &work, |m| {
+                m.cwd = format!("{}{}", m.cwd, "/.".repeat((4094 - m.cwd.len()) / 2));
+                m.env.insert("CODEX_HOME".into(), "local".into());
+            });
+            assert_eq!(argv.iter().any(|arg| arg.starts_with("developer_instructions=")), !stands, "{argv:?}");
+        }
     }
 
     /// Each harness's own folder trusted for one run, and nothing of the account's written.

@@ -9,9 +9,33 @@ use olo_rex_term::{
     themes,
 };
 use olo_rex_vt::{Rgb, TerminalTheme, UnderlineStyle};
+use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+static NEXT_SCREEN_STAMP: AtomicU64 = AtomicU64::new(1);
+
+type FaceSlot = Option<(olo_kit::FontId, [Option<Option<olo_kit::GlyphId>>; 128])>;
+
+/// Per-deck cached monospace font faces and ASCII glyph IDs, invalidated
+/// whenever tile metrics (font family, size, or display scale) change.
+#[derive(Default)]
+pub struct FaceCache {
+    key: Option<(Option<String>, u32, u32)>,
+    faces: [FaceSlot; 4],
+}
+
+impl FaceCache {
+    fn sync(&mut self, metrics: &olo_rex_term::terminal_pane::Metrics) {
+        let key = (metrics.font_family.clone(), metrics.size.to_bits(), metrics.scale.to_bits());
+        if self.key.as_ref() != Some(&key) {
+            self.key = Some(key);
+            self.faces = [None, None, None, None];
+        }
+    }
+}
 
 pub const HEADER: f32 = m::CONTROL_HEIGHT + 2. * m::TIGHT;
 pub const GAP: f32 = 2. * m::TIGHT;
@@ -59,6 +83,9 @@ struct Slice {
 
 pub struct Screen {
     pub frame: Arc<Frame>,
+    /// Monotonic stamp assigned on every `Screen::new` so canvas `paint_key`
+    /// never suffers allocator pointer reuse (ABA).
+    pub stamp: u64,
     pub columns: usize,
     lines: Vec<Vec<Slice>>,
     cursor: Option<(usize, usize)>,
@@ -115,7 +142,8 @@ impl Screen {
             }
         }
         lines.resize_with(if fixed { frame.rows as usize } else { used }, Vec::new);
-        Self { frame, columns, lines, cursor, fixed }
+        let stamp = NEXT_SCREEN_STAMP.fetch_add(1, Ordering::Relaxed);
+        Self { frame, stamp, columns, lines, cursor, fixed }
     }
 
     pub fn rows(&self) -> usize {
@@ -147,13 +175,15 @@ pub struct Look {
     pub metrics: Metrics,
     pub theme: Arc<TerminalTheme>,
     palette: Arc<[Rgb; 256]>,
+    pub theme_key: u64,
 }
 
 impl Look {
-    pub fn of(terminal: &settings::TermLook) -> Self {
+    pub fn with_metrics(terminal: &settings::TermLook, metrics: Metrics) -> Self {
         let theme = themes::resolve_theme(terminal, &theme::palette());
-        let metrics = Metrics::new(olo_kit::scale_factor(), None, (terminal.font_size - 2.).max(10.), 1., 0.);
-        Look { metrics, palette: Arc::new(theme.palette_256()), theme: Arc::new(theme) }
+        let palette = theme.palette_256();
+        let theme_key = style::key((theme.foreground, theme.background, theme.cursor, palette.as_slice()));
+        Look { metrics, palette: Arc::new(palette), theme: Arc::new(theme), theme_key }
     }
 }
 
@@ -167,16 +197,16 @@ pub struct View {
 }
 
 impl View {
-    pub fn paint(&self, g: &mut Painter, bounds: Bounds<Pixels>, look: &Look, focused: bool) {
+    pub fn paint(&self, g: &mut Painter, bounds: Bounds<Pixels>, look: &Look, focused: bool, cache: &RefCell<FaceCache>) {
         let p = theme::palette();
         let bounds = style::snap(g, bounds);
         style::fill_rect(g, bounds, themes::hsla(picture::defaults(&self.screen.frame, &look.theme).1));
         let mask = Bounds::from_corners(bounds.origin + point(px(GAP), px(m::TIGHT)), bounds.bottom_right() - point(px(GAP), px(m::TIGHT)));
-        g.with_content_mask(Some(ContentMask { bounds: mask }), |g| self.cells(g, mask, look));
+        g.with_content_mask(Some(ContentMask { bounds: mask }), |g| self.cells(g, mask, look, cache));
         style::sunken(g, bounds, &p, focused);
     }
 
-    fn cells(&self, g: &mut Painter, screen: Bounds<Pixels>, Look { metrics, theme, palette }: &Look) {
+    fn cells(&self, g: &mut Painter, screen: Bounds<Pixels>, Look { metrics, theme, palette, .. }: &Look, cache: &RefCell<FaceCache>) {
         let (letters, ground, cursor) = picture::defaults(&self.screen.frame, theme);
         let own = picture::own(&self.screen.frame).is_some();
         let (cw, ch) = metrics.cell;
@@ -184,8 +214,10 @@ impl View {
         let top = screen.top();
         let font_size = px(metrics.size);
         let mut legible = None;
-        let mut faces = [None; 4];
         let mut glyphs = Vec::new();
+        let mut cache = cache.borrow_mut();
+        cache.sync(metrics);
+        let faces = &mut cache.faces;
         for (i, line) in self.screen.lines.iter().skip(self.top).take(self.rows).enumerate() {
             for s in line {
                 if s.x + s.width as usize <= self.left || s.x >= self.left + self.screen.columns {
@@ -213,6 +245,9 @@ impl View {
                 let baseline = style::snap_coord(g, origin.y + px(metrics.baseline));
                 let font = || {
                     let mut font = style::mono_font(if marked(Ink::BOLD) { FontWeight::BOLD } else { FontWeight::NORMAL });
+                    if let Some(family) = &metrics.font_family {
+                        font.family = family.clone().into();
+                    }
                     if marked(Ink::ITALIC) {
                         font.style = FontStyle::Italic;
                     }
@@ -251,6 +286,7 @@ impl View {
                 }
             }
         }
+        drop(cache);
         g.paint_glyphs(glyphs);
         if let Some((x, y)) = self.screen.cursor
             && (self.top..self.top + self.rows).contains(&y)
@@ -419,5 +455,31 @@ mod tests {
         assert!(v.active() == [tile(2), tile(4)]);
         v.replace(Vec::new(), true);
         assert!(v.active().is_empty());
+    }
+
+    #[test]
+    fn screen_stamp_is_strictly_monotonic_across_replacements() {
+        let mk = |rev| {
+            Arc::new(Frame {
+                watch: 1,
+                tile: 0,
+                revision: rev,
+                seq: rev,
+                frame_base: None,
+                source_cols: 40,
+                source_rows: 10,
+                cols: 40,
+                rows: 10,
+                top: 0,
+                omitted_right: false,
+                layout: None,
+                changed: Vec::new(),
+            })
+        };
+        let s1 = Screen::new(mk(1), 40);
+        let stamp1 = s1.stamp;
+        drop(s1);
+        let s2 = Screen::new(mk(2), 40);
+        assert!(s2.stamp > stamp1, "expected strictly monotonic stamp: {} vs {}", s2.stamp, stamp1);
     }
 }

@@ -63,9 +63,9 @@ mod tests {
         // are run 7's. The panel goes and the page stays.
         let tabs = [page(8), page(7)];
         assert_eq!(Loss::of(&tabs, 0, None, Some(7), 7), Loss { page: false, close: false, save: true });
-        // An Open Page panel stays, and so does a Save Download panel that run 8 asked for.
+        // An Open File panel stays, and so does a Save Download panel that run 8 asked for.
         assert!(!Loss::of(&tabs, 0, None, None, 7).save && !Loss::of(&tabs, 0, None, Some(8), 7).save);
-        // The window shows run 7's page beside a page of run 8. That page goes. An Open Page
+        // The window shows run 7's page beside a page of run 8. That page goes. An Open File
         // panel stays, and so does a Save Download panel that run 8 asked for.
         assert_eq!(Loss::of(&tabs, 1, None, None, 7), Loss { page: true, close: false, save: false });
         assert_eq!(Loss::of(&tabs, 1, None, Some(8), 7), Loss { page: true, close: false, save: false });

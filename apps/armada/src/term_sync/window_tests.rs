@@ -46,7 +46,7 @@ struct PtyHost {
 
 impl PtyHost {
     fn new(sock: &std::path::Path) -> PtyHost {
-        use std::io::{BufRead, Write};
+        use std::io::Write;
         use std::sync::atomic::{AtomicUsize, Ordering};
         let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
         let (tx, asked) = mpsc::channel();
@@ -59,13 +59,34 @@ impl PtyHost {
                 let put = put.clone();
                 let (tx, held, counts) = (tx.clone(), held.clone(), counts.clone());
                 std::thread::spawn(move || {
+                    let mut stream = stream;
                     let mut out = stream.try_clone().unwrap();
-                    for line in std::io::BufReader::new(stream).lines() {
-                        if let Ok(s) = &line && s.starts_with(olo_armada_proto::files::FILES_HEADER) {
-                            let _ = put.send((s.clone(), out));
+                    let read_line_raw = |s: &mut std::os::unix::net::UnixStream| -> Option<String> {
+                        use std::io::Read as _;
+                        let mut buf = Vec::new();
+                        let mut b = [0u8; 1];
+                        loop {
+                            match s.read(&mut b) {
+                                Ok(0) => return (!buf.is_empty()).then(|| String::from_utf8_lossy(&buf).into_owned()),
+                                Ok(_) => {
+                                    if b[0] == b'\n' {
+                                        if buf.last() == Some(&b'\r') {
+                                            buf.pop();
+                                        }
+                                        return Some(String::from_utf8_lossy(&buf).into_owned());
+                                    }
+                                    buf.push(b[0]);
+                                }
+                                Err(_) => return None,
+                            }
+                        }
+                    };
+                    while let Some(s) = read_line_raw(&mut stream) {
+                        if s.starts_with(olo_armada_proto::files::FILES_HEADER) {
+                            let _ = put.send((s, out));
                             return;
                         }
-                        let Ok(env) = line.map_err(|e| e.to_string()).and_then(|l| serde_json::from_str::<olo_armada_proto::RpcEnvelope>(&l).map_err(|e| e.to_string())) else { return };
+                        let Ok(env) = serde_json::from_str::<olo_armada_proto::RpcEnvelope>(&s) else { return };
                         let kind = match &env.request {
                             Request::PtyAttach { .. } | Request::PtyAttachPacked { .. } => Some(true),
                             Request::PtyResize { .. } => Some(false),

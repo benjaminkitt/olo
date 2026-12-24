@@ -85,8 +85,10 @@ mod transfers;
 mod transport;
 mod update_bar;
 mod vault_add_dialog;
+mod vault_details;
 mod vault_import_dialog;
 mod vault_key;
+mod vault_reference;
 mod vault_signing;
 mod vault_tab;
 
@@ -238,6 +240,10 @@ struct SavedWindowState {
     /// in what an older build saved).
     #[serde(default)]
     status_split: Option<(f32, bool)>,
+    /// The Vault tab's pane of the selected item: its height and whether it was put away
+    /// (none in what an older build saved).
+    #[serde(default)]
+    vault_split: Option<(f32, bool)>,
     /// The agents whose terminals the person unlocked (by their draft's key): kept through
     /// an in-place reload, which isn't the person leaving; never across quitting, nor onto
     /// an agent screen.
@@ -536,7 +542,9 @@ enum Msg {
     OpenVaultImportDialog,
     OpenVaultAddDialog,
     /// An item the host has put in the Vault, from this app: imported (true) or added by hand.
-    VaultItemLanded(u64, VaultItemSummary, bool),
+    /// An item in the Vault from a dialog: imported (or added), and what of it the host
+    /// didn't keep, in words ("attachments").
+    VaultItemLanded(u64, VaultItemSummary, bool, Option<&'static str>),
     RemoveSelectedVaultItem,
     /// The Vault tab's notice of the update that shared it with every agent, closed.
     CloseVaultNotice,
@@ -562,6 +570,7 @@ enum Msg {
     // (Boxed, as the daemon's pushes below are: a whole snapshot of a host is over a
     // kilobyte, and every message would be as large.)
     HostPush(String, u64, Box<ServerPush>),
+    ScreenInventoryRechecked(String, u64, u64, Result<Box<ScreenListing>, String>),
     Preloaded(String, u64, String, Option<Box<FullSnapshot>>),
     /// A host's live connection is gone: the host, the connection, and why, for the log.
     HostLost(String, u64, String),
@@ -583,6 +592,9 @@ enum Msg {
     /// app connected to the new one, was taken for the new one's). The number is the count
     /// of pushes the window had applied when it asked.
     StatusLoaded(std::sync::Weak<ArmadaConn>, u64, Option<Box<(DaemonStatus, Vec<TreeSummary>)>>),
+    /// Targeted follow-up data returned by `run_daemon_actions` for the few
+    /// requests that do not broadcast a live push (replaces 14-RPC full snapshots).
+    ActionRefreshed(std::sync::Weak<ArmadaConn>, Box<ActionRefresh>),
     ActionResult(u64, u64, Result<String, String>),
     /// An action of [`ArmadaApp::run_daemon_action`]'s answered (or failed): said as
     /// [`Msg::ActionResult`] is, and no longer waited on.
@@ -659,6 +671,10 @@ enum Msg {
     VaultShareAt { host: String, tree: String, items: Vec<String>, share: VaultShare },
     /// A row's own menu asked for in the Vault tab's table.
     VaultContext(usize, olo_kit::Point<olo_kit::Pixels>),
+    /// Copy Reference for the Vault items selected.
+    VaultReference,
+    /// The Vault tab's details pane.
+    VaultDetails(crate::vault_details::DetailsMsg),
     /// A tree's jobs and the daemon's slots, as just asked for.
     JobsLoaded(u64, String, Option<Vec<JobRecord>>, Option<Vec<SlotInfo>>, Option<Vec<LockInfo>>),
     Ports(ports_view::Action),
@@ -727,19 +743,88 @@ struct ConnectedPayload {
     navigation_line: Option<Arc<transport::NavigationLine>>,
 }
 
+#[derive(Clone)]
+struct ScreenCompleteness {
+    inventory_supported: bool,
+    complete: bool,
+    account_complete: bool,
+    unavailable_runs: Option<Vec<String>>,
+    unknown_runs: Option<Vec<String>>,
+    account_unknown: Option<bool>,
+}
+
+impl From<&olo_armada_proto::ScreenInventory> for ScreenCompleteness {
+    fn from(inventory: &olo_armada_proto::ScreenInventory) -> Self {
+        Self {
+            inventory_supported: true,
+            complete: inventory.complete,
+            account_complete: inventory.account_complete,
+            unavailable_runs: inventory.unavailable_runs.clone(),
+            unknown_runs: inventory.unknown_runs.clone(),
+            account_unknown: inventory.account_unknown,
+        }
+    }
+}
+
+impl ScreenCompleteness {
+    fn complete_list(inventory_supported: bool) -> Self {
+        Self { inventory_supported, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+    }
+
+    fn has_listing(&self) -> bool {
+        self.inventory_supported || self.complete
+    }
+
+    fn verified_account(&self) -> bool {
+        self.inventory_supported && self.account_complete
+    }
+
+    fn source_unknown(&self, screen_id: &str) -> bool {
+        match screen_id.rsplit_once('@') {
+            Some((_, run)) => self.unknown_runs.as_ref().or(self.unavailable_runs.as_ref()).is_none_or(|runs| runs.iter().any(|id| id == run)),
+            None => self.account_unknown.unwrap_or(!self.account_complete),
+        }
+    }
+}
+
+impl Default for ScreenCompleteness {
+    fn default() -> Self {
+        Self::complete_list(false)
+    }
+}
+
+#[derive(Clone)]
+struct ScreenListing {
+    screens: Vec<RemoteScreenInfo>,
+    completeness: ScreenCompleteness,
+}
+
 #[derive(Clone, Default)]
 struct FullSnapshot {
     trees: Vec<TreeSummary>,
     agents: Vec<AgentView>,
     board: Vec<BoardEntry>,
     jobs: Vec<JobRecord>,
+    /// The host failed to list the project's jobs: `jobs` is empty and must not erase jobs
+    /// already loaded for the active project.
+    jobs_failed: bool,
+    /// `as_pushed_since` carried forward `self.jobs` from a newer applied listing; `apply_snapshot`
+    /// keeps `self.jobs` and held running job state untouched without re-running `jobs_listed()`.
+    jobs_kept: bool,
     slots: Vec<SlotInfo>,
+    /// The host failed to list slots in `fetch_snapshot`; never advance `Pushed`'s slot stamp.
+    slots_failed: bool,
     locks: Vec<LockInfo>,
+    /// The host failed to list locks in `fetch_snapshot`; never advance `Pushed`'s lock stamp.
+    locks_failed: bool,
     pool: PoolStatus,
     providers: Vec<ProviderConfigInfo>,
     agy_auth: AgyAuthStatus,
     vault: VaultSnapshot,
     screens: Vec<RemoteScreenInfo>,
+    screen_completeness: ScreenCompleteness,
+    screens_inventory_revision: Option<u64>,
+    screens_helper_revision: Option<u64>,
     presence: Vec<PresenceEntry>,
     pins: Vec<olo_armada_proto::PinInfo>,
     /// The host failed to list the project's pins: `pins` is empty, and says nothing of
@@ -944,6 +1029,9 @@ struct ArmadaApp {
     agy_auth: AgyAuthStatus,
     vault: VaultSnapshot,
     screens: Vec<RemoteScreenInfo>,
+    screen_completeness: ScreenCompleteness,
+    screens_inventory_revision: u64,
+    screens_helper_revision: u64,
     presence: Vec<PresenceEntry>,
     /// Who else is here, and where (`people`): from the daemon's pushes.
     people: people::People,
@@ -1037,6 +1125,8 @@ struct ArmadaApp {
     providers_scroll: olo_kit::ScrollHandle,
     /// The host's real screens, as the Agent Screens tab shows them.
     screens_pane: crate::screens_tab::ScreensPane,
+    /// Whether the main Armada window is currently visible (`window_shown`).
+    window_visible: bool,
     screen_name_field: Child<TextField>,
     board_pane: crate::board::BoardPane,
     ports: ports_view::Pane,
@@ -1152,14 +1242,14 @@ struct ArmadaApp {
     /// tree of 70 asked 70 times.)
     status_asking: bool,
     status_ask_again: bool,
+    /// Client-side deadline for dedicated follow-up RPCs (`ANSWER_WAIT` in production).
+    follow_up_wait: std::time::Duration,
     /// Whether the Olo session's `Heard` file exists on disk (false on standalone desktops).
     desktop_heard_exists: bool,
     /// Newer Olo release tag `Y` read from the Olo session's `Heard` file (`None` on standalone desktops).
     desktop_heard_newer: Option<String>,
     /// Zero-polling inotify watch on the Olo session's `Heard` file.
     _heard_watch: Option<olo_kit::watch::Watch>,
-    /// Set when Set Up Again finishes so the new connection pokes the daemon's host-sync worker once.
-    retry_host_sync_after_connect: bool,
 }
 
 /// Tells the window of the network. `tell` hears first what `online` says it is, as the
@@ -1394,6 +1484,9 @@ impl ArmadaApp {
             agy_auth: AgyAuthStatus::default(),
             vault: VaultSnapshot::default(),
             screens: Vec::new(),
+            screen_completeness: ScreenCompleteness::default(),
+            screens_inventory_revision: 0,
+            screens_helper_revision: 0,
             presence: Vec::new(),
             people: people::People::default(),
             presence_out: None,
@@ -1440,6 +1533,7 @@ impl ArmadaApp {
             skills_pane: crate::providers::SkillsPane::default(),
             providers_scroll: Default::default(),
             screens_pane,
+            window_visible: true,
             screen_name_field,
             board_pane: Default::default(),
             ports: Default::default(),
@@ -1447,7 +1541,7 @@ impl ArmadaApp {
             jobs_pane: crate::jobs_view::JobsPane::new(saved.as_ref().and_then(|s| s.jobs.as_ref()), jobs_look, cx),
             table_sorts: saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| !id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default(),
             signing: Default::default(),
-            vault_pane: crate::vault_tab::VaultPane::new(cx),
+            vault_pane: crate::vault_tab::VaultPane::new(cx, saved.as_ref().and_then(|s| s.vault_split)),
             integrations: integrations_tab::Pane::new(saved.as_ref().map(|s| s.integrations.clone()).unwrap_or_default(), cx),
             pins: Vec::new(),
             pictures: Default::default(),
@@ -1512,10 +1606,10 @@ impl ArmadaApp {
             ended_ptys: Default::default(),
             status_asking: false,
             status_ask_again: false,
+            follow_up_wait: transport::ANSWER_WAIT,
             desktop_heard_exists: false,
             desktop_heard_newer: None,
             _heard_watch,
-            retry_host_sync_after_connect: false,
         };
 
         let cli_args: Vec<String> = std::env::args().skip(1).collect();
@@ -1913,6 +2007,7 @@ impl ArmadaApp {
         match self.tab {
             MainTab::Board if crate::board::reading_view(self.board_pane.view) => Some(&self.status_split),
             MainTab::Activity if !self.activity.items.is_empty() && self.activity.reading.is_none() => Some(&self.activity.split),
+            MainTab::Vault => self.vault_split(),
             _ => None,
         }
     }
@@ -1970,13 +2065,17 @@ impl ArmadaApp {
         self.clear_message_history_asked();
         let Some(conn) = self.conn.clone() else { return false };
         let tree = self.active_tree.clone();
-        let asked = Some(self.pushed.count());
+        let asked = Some(self.pushed.ask());
         let from = Arc::downgrade(&conn);
         let watch = self.call_watch();
+        let helper_revision = self.screens_pane.account_revision();
         cx.work(
             move || {
                 let _watch = watch;
-                fetch_snapshot(&conn, tree, asked).map(Box::new)
+                fetch_snapshot(&conn, tree, asked).map(|mut snapshot| {
+                    snapshot.screens_inventory_revision = Some(helper_revision);
+                    Box::new(snapshot)
+                })
             },
             move |read| then(from, read),
         );
@@ -2108,9 +2207,79 @@ impl ArmadaApp {
         // since the window asked, the window keeps that news, which the answer could undo.)
         let asked = self.pushed.count();
         cx.work(
-            move || match (conn.call(Request::DaemonStatus), conn.call(Request::TreeList)) {
-                (Ok(ResponseData::DaemonStatus(status)), Ok(ResponseData::Trees(trees))) => Some(Box::new((status, trees))),
-                _ => None,
+            move || {
+                // Keep potentially cold `DaemonStatus` probes off both shared `NavigationLine`
+                // pipes while letting fast `TreeList` reuse the warm `lists` pipe.
+                match (conn.call(Request::DaemonStatus), conn.call(Request::TreeList)) {
+                    (Ok(ResponseData::DaemonStatus(status)), Ok(ResponseData::Trees(trees))) => Some(Box::new((status, trees))),
+                    _ => None,
+                }
+            },
+            move |loaded| Msg::StatusLoaded(from, asked, loaded),
+        );
+    }
+
+    /// Targeted status + trees + active tree agents refresh (batching fast
+    /// `TreeList` + `AgentList` on `NavigationLine` and keeping `DaemonStatus`
+    /// off the shared pipes) used after opening a terminal.
+    fn ask_status_and_agents(&mut self, tree_id: String, cx: &mut Cx<Self>) {
+        let Some(conn) = self.conn.clone() else { return };
+        let from = Arc::downgrade(&conn);
+        let messenger = cx.messenger();
+        let from_agents = from.clone();
+        let project_gen = self.project_generation;
+        let asked = self.pushed.count();
+        let wait = self.follow_up_wait;
+        if self.status_asking {
+            self.status_ask_again = true;
+            cx.work(
+                move || {
+                    if let Ok(ResponseData::Agents(agents)) = conn.call_within(Request::AgentList { tree_id: Some(tree_id.clone()), tag: None, include_screens: false }, wait) {
+                        Some(Box::new(ActionRefresh::Agents { tree_id, project_gen, asked, agents }))
+                    } else {
+                        None
+                    }
+                },
+                move |res| match res {
+                    Some(refresh) => Msg::ActionRefreshed(from_agents, refresh),
+                    None => Msg::ActionRefreshed(std::sync::Weak::new(), Box::new(ActionRefresh::NoOp)),
+                },
+            );
+            return;
+        }
+        self.status_asking = true;
+        cx.work(
+            move || {
+                let reqs = [
+                    Request::TreeList,
+                    Request::AgentList { tree_id: Some(tree_id.clone()), tag: None, include_screens: false },
+                ];
+                let trees = if let Some(line) = conn.navigation_line()
+                    && let Ok(replies) = line.batch(reqs, wait)
+                    && replies.len() == 2
+                {
+                    let mut it = replies.into_iter().map(|r| r.ok.then_some(r.data).flatten());
+                    let trees = it.next().flatten();
+                    if let Some(ResponseData::Agents(agents)) = it.next().flatten() {
+                        messenger.send(Msg::ActionRefreshed(from_agents, Box::new(ActionRefresh::Agents { tree_id, project_gen, asked, agents })));
+                    }
+                    match trees {
+                        Some(ResponseData::Trees(t)) => Some(t),
+                        _ => None,
+                    }
+                } else {
+                    if let Ok(ResponseData::Agents(agents)) = conn.call_within(Request::AgentList { tree_id: Some(tree_id.clone()), tag: None, include_screens: false }, wait) {
+                        messenger.send(Msg::ActionRefreshed(from_agents, Box::new(ActionRefresh::Agents { tree_id, project_gen, asked, agents })));
+                    }
+                    match conn.call_within(Request::TreeList, wait) {
+                        Ok(ResponseData::Trees(t)) => Some(t),
+                        _ => None,
+                    }
+                };
+                match (conn.call_within(Request::DaemonStatus, wait), trees) {
+                    (Ok(ResponseData::DaemonStatus(status)), Some(trees)) => Some(Box::new((status, trees))),
+                    _ => None,
+                }
             },
             move |loaded| Msg::StatusLoaded(from, asked, loaded),
         );
@@ -2184,8 +2353,8 @@ impl ArmadaApp {
         // (Before any project has loaded, keep an agent asked for at launch (`--agent`)
         // or restored from saved state so the first snapshot does not wipe it to `lead`.)
         let asked_agent = if let Some(was) = self.active_tree.take() {
-            if let Some(id) = &self.connected_host_id {
-                self.connections.remember_project(id, &was, &left);
+            if let (Some(id), Some(conn)) = (&self.connected_host_id, &self.conn) {
+                self.connections.remember_project(id, conn, &was, &left);
             }
             self.left_projects.insert((host.clone(), was), left);
             None
@@ -2222,7 +2391,7 @@ impl ArmadaApp {
         self.jobs = back.jobs;
         self.clear_vault_filter(cx);
         self.vault = back.vault;
-        self.selected_vault_items = back.selected_vault_items;
+        self.select_vault_items(back.selected_vault_items);
         self.vault_changed();
         // (As they were, not through `pins_came`: with the chosen project's pins not read
         // yet, it would take what is attached to them off as if each pin were removed.)
@@ -2269,7 +2438,7 @@ impl ArmadaApp {
             self.refresh_live(cx);
             return;
         };
-        let asked = Some(self.pushed.count());
+        let asked = Some(self.pushed.ask());
         let from = Arc::downgrade(&conn);
         let watch = self.call_watch();
         cx.work(
@@ -2628,6 +2797,7 @@ impl ArmadaApp {
                 self.refresh_project(cx);
             }
         }
+        self.flush_jobs_dirty(cx);
         cx.invalidate();
     }
 
@@ -2706,8 +2876,14 @@ impl ArmadaApp {
         // (Activity asked for again where its project is the one it lists; a project chosen
         // here has its own asked for as it is, `set_active_tree`.)
         let same = self.activity.tree_id == snap.active_tree && self.activity.host == self.host_key();
-        if snap.status.is_some() {
+        let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
+        let read_status = snap.status.is_some();
+        if read_status {
             self.status = snap.status;
+        }
+        if baseline {
+            self.screens_inventory_revision = 0;
+            self.screens_helper_revision = snap.screens_helper_revision.unwrap_or(0);
         }
         if host_too {
             self.set_host_projects(snap.trees, cx);
@@ -2765,11 +2941,29 @@ impl ArmadaApp {
         self.keep_counting(cx);
         self.other_live.clear();
         self.board = snap.board;
-        self.jobs = snap.jobs;
-        self.jobs_listed(cx);
+        if snap.jobs_kept {
+            // Already applied from a newer listing: keep `self.jobs`, held running job state,
+            // and dirty flags untouched without re-running `jobs_listed()` or starting a retry.
+        } else if !snap.jobs_failed {
+            self.jobs = snap.jobs;
+            self.jobs_listed(cx);
+            if let Some(asked) = snap.asked {
+                self.pushed.jobs_loaded(asked);
+            }
+        } else if self.active_tree.is_some() && !self.board_pane.fleet.is_reloading_project(self.project_generation) {
+            self.board_pane.fleet.jobs_dirty = true;
+        }
         if host_too {
             self.slots = snap.slots;
             self.locks = snap.locks;
+            if let Some(asked) = snap.asked {
+                if !snap.slots_failed {
+                    self.pushed.slots_loaded(asked);
+                }
+                if !snap.locks_failed {
+                    self.pushed.locks_loaded(asked);
+                }
+            }
             self.pool = snap.pool;
             self.providers = snap.providers;
             self.list_accounts(cx);
@@ -2781,9 +2975,9 @@ impl ArmadaApp {
         self.last_updated = Some(chrono::Local::now().time());
         self.close_gone_advanced();
         self.keep_board_selection();
-        if host_too {
-            self.screens = snap.screens;
-            self.screens_listed(cx);
+        if host_too && (baseline || snap.screen_completeness.has_listing()) {
+            let inventory_revision = if baseline { Some(snap.screens_inventory_revision.unwrap_or(0)) } else { snap.screens_inventory_revision };
+            self.apply_screen_inventory(snap.screens, snap.screen_completeness, inventory_revision, cx);
         }
         // (Not for a project's own listing, asked as it was chosen: its Activity was asked
         // for then.)
@@ -2820,6 +3014,9 @@ impl ArmadaApp {
         // (The listing may be the first to say that the run attached ended, or that the run
         // after it is running: the terminal stays attached, and its view is told here.)
         self.mark_run(cx);
+        if read_status && !baseline {
+            self.host_status_read(before.as_ref(), cx);
+        }
         cx.invalidate();
     }
 
@@ -3615,6 +3812,70 @@ impl ArmadaApp {
         })
         .detach();
     }
+}
+
+/// Small targeted follow-up fetched after a `run_daemon_actions` batch when
+/// the daemon does not broadcast a push for that request (or for older daemons).
+#[derive(Clone)]
+enum ActionRefresh {
+    NoOp,
+    PathLimits(Vec<String>),
+    Agents { tree_id: String, project_gen: u64, asked: u64, agents: Vec<AgentView> },
+    Pins { tree_id: String, project_gen: u64, asked: u64, pins: Vec<olo_armada_proto::PinInfo> },
+    Vault { project_gen: u64, asked: u64, vault: VaultSnapshot },
+    JobsDirty { project_gen: u64 },
+}
+
+/// Whether any field visible outside the selected agent's header (sidebar row,
+/// badges, provider faults, countdown, or Fleet state) changed between two
+/// snapshots of the same agent. Used to skip full-window repaints on volatile
+/// CPU/RSS/usage updates for unselected agents.
+fn agent_visible_elsewhere_changed(old: &AgentView, new: &AgentView) -> bool {
+    let ctx_pct = |a: &AgentView| (a.usage.context_pct > 0.0).then(|| a.usage.context_pct.round() as u32);
+    old.handle != new.handle
+        || old.parent_handle != new.parent_handle
+        || old.role != new.role
+        || old.cwd != new.cwd
+        || old.cli != new.cli
+        || old.model != new.model
+        || old.effort != new.effort
+        || old.state != new.state
+        || old.wait_state != new.wait_state
+        || old.status_note != new.status_note
+        || old.lineage != new.lineage
+        || ctx_pct(old) != ctx_pct(new)
+        || old.account_hold != new.account_hold
+        || old.elevation != new.elevation
+        || old.auto_answer != new.auto_answer
+        || old.start_waits != new.start_waits
+        || old.cut_off != new.cut_off
+        || old.waiting_on != new.waiting_on
+        || old.tags != new.tags
+        || old.has_pty != new.has_pty
+        || old.pty_id != new.pty_id
+        || old.restart_pending != new.restart_pending
+        || old.full_permissions != new.full_permissions
+        || old.provider_account != new.provider_account
+        || old.allow_token_pool != new.allow_token_pool
+        || old.refused != new.refused
+}
+
+impl ArmadaApp {
+    pub(crate) fn pin_badge_summary(&self) -> (usize, usize) {
+        (self.pins.iter().filter(|p| p.wants_person()).count(), self.pins.iter().filter(|p| p.waits.is_some()).count())
+    }
+
+    pub(crate) fn finish_actions_out(&mut self, n: usize, cx: &mut Cx<Self>) {
+        self.actions_out = self.actions_out.saturating_sub(n);
+        if self.actions_out == 0 {
+            if let Some(timer) = self.waiting_timer.take() {
+                cx.cancel(timer);
+            }
+            if std::mem::take(&mut self.waiting_said) {
+                cx.invalidate();
+            }
+        }
+    }
 
     fn run_daemon_action(&mut self, req: Request, ok_msg: impl Into<ActionSaid>, cx: &mut Cx<Self>) {
         self.run_daemon_actions(vec![req], ok_msg, cx);
@@ -3629,8 +3890,41 @@ impl ArmadaApp {
             cx.invalidate();
             return;
         };
-        let tree = self.active_tree.clone();
-        let asked = Some(self.pushed.count());
+        #[derive(Clone)]
+        enum FollowUp {
+            None,
+            Status,
+            Agents(String),
+            Pins(String),
+            Vault(String),
+            JobsDirty,
+        }
+        let active_tree = self.active_tree.clone();
+        let follow_up = {
+            let mut next = FollowUp::None;
+            for req in &reqs {
+                match req {
+                    Request::PathLimitsRemove => {
+                        next = FollowUp::Status;
+                        break;
+                    }
+                    Request::TreeAdopt { tree_id, from_fork: true, .. } | Request::VerbSetEffort { tree_id, .. } => {
+                        next = FollowUp::Agents(tree_id.clone());
+                    }
+                    Request::PinRemove { tree_id, .. } => {
+                        next = FollowUp::Pins(tree_id.clone());
+                    }
+                    Request::VaultActivate => {
+                        next = FollowUp::Vault(active_tree.clone().unwrap_or_default());
+                    }
+                    Request::JobArchiveEnded { .. } | Request::JobArchive { .. } | Request::JobCancel { .. } | Request::JobRerun { .. } => {
+                        next = FollowUp::JobsDirty;
+                    }
+                    _ => {}
+                }
+            }
+            next
+        };
         let messenger = cx.messenger();
         let from = Arc::downgrade(&conn);
         self.actions_out += 1;
@@ -3641,7 +3935,8 @@ impl ArmadaApp {
                 cx.invalidate();
             }));
         }
-        let (visit, project) = (self.connect_generation, self.project_generation);
+        let (visit, project, asked) = (self.connect_generation, self.project_generation, self.pushed.count());
+        let wait = self.follow_up_wait;
         cx.work(
             move || {
                 // (The daemon's refusal is said as it is, in its words; an answer that never
@@ -3660,8 +3955,34 @@ impl ArmadaApp {
                     }
                     answer = reply.data.unwrap_or(ResponseData::Ok);
                 }
-                if let Ok(snap) = fetch_snapshot(&conn, tree, asked) {
-                    messenger.send(Msg::Refreshed(from, Ok(Box::new(snap))));
+                // Live pushes keep Board, Agents, Vault, Pins, Providers, Screens, and Slots
+                // current without running a 14-RPC full snapshot after every action. Fetch
+                // only the single targeted object for the few commands that do not push.
+                match follow_up {
+                    FollowUp::None => {}
+                    FollowUp::Status => {
+                        if let Ok(ResponseData::DaemonStatus(status)) = conn.call_within(Request::DaemonStatus, wait) {
+                            messenger.send(Msg::ActionRefreshed(from, Box::new(ActionRefresh::PathLimits(status.path_limits_unkept))));
+                        }
+                    }
+                    FollowUp::Agents(tree_id) => {
+                        if let Ok(ResponseData::Agents(agents)) = conn.call_within(Request::AgentList { tree_id: Some(tree_id.clone()), tag: None, include_screens: false }, wait) {
+                            messenger.send(Msg::ActionRefreshed(from, Box::new(ActionRefresh::Agents { tree_id, project_gen: project, asked, agents })));
+                        }
+                    }
+                    FollowUp::Pins(tree_id) => {
+                        if let Ok(ResponseData::Pins(pins)) = conn.call_within(Request::PinList { tree_id: tree_id.clone() }, wait) {
+                            messenger.send(Msg::ActionRefreshed(from, Box::new(ActionRefresh::Pins { tree_id, project_gen: project, asked, pins })));
+                        }
+                    }
+                    FollowUp::Vault(tree_id) => {
+                        if let Ok(ResponseData::VaultSnapshot(vault)) = conn.call_within(Request::VaultList { tree_id, agent_handle: None, from_shell: false }, wait) {
+                            messenger.send(Msg::ActionRefreshed(from, Box::new(ActionRefresh::Vault { project_gen: project, asked, vault })));
+                        }
+                    }
+                    FollowUp::JobsDirty => {
+                        messenger.send(Msg::ActionRefreshed(from, Box::new(ActionRefresh::JobsDirty { project_gen: project })));
+                    }
                 }
                 Ok(match (ok_msg, answer) {
                     (ActionSaid::Ours(text), _) => text,
@@ -3737,6 +4058,7 @@ impl ArmadaApp {
             Some(target) => target.edit_state(cx),
             None if let Some(reader) = self.focused_reader(cx).map(|r| r.read(cx)) => (!reader.selected_text().is_empty(), false, !reader.text().is_empty()),
             None if self.focused_reference_agent(cx).is_some() => (true, false, false),
+            None if self.vault_details_copyable(cx).is_some() => (true, false, false),
             // (A file manager shown: its location's field takes Copy and Paste while it is
             // edited; Select All selects its items.)
             None if files_shown => {
@@ -3819,9 +4141,10 @@ impl ArmadaApp {
 
         let agent_menu = self.agent_menu();
 
+        let (hide, show) = if self.tab == MainTab::Vault { ("Hide Details", "Show Details") } else { ("Hide Preview", "Show Preview") };
         let (preview_label, preview_enabled) = match self.active_split() {
-            Some(split) => (if !split.collapsed() && !split.gave_way() { "Hide Preview" } else { "Show Preview" }, !split.gave_way()),
-            None => ("Show Preview", false),
+            Some(split) => (if !split.collapsed() && !split.gave_way() { hide } else { show }, !split.gave_way()),
+            None => (show, false),
         };
         let mut view_menu = Menu::new("View").item(sidebar_label, "sidebar").key("s").item(preview_label, "preview").enabled(preview_enabled).separator();
         view_menu = self
@@ -5362,6 +5685,7 @@ impl View for ArmadaApp {
             status_drafts: self.status_message.drafts(cx),
             pins_drafts: self.pins_message.drafts(cx),
             status_split: Some((self.status_split.height(), self.status_split.collapsed())),
+            vault_split: Some((self.vault_pane.details.split.height(), self.vault_pane.details.split.collapsed())),
             unlocked_terminals: self.unlocked_terminals.iter().cloned().collect(),
             file_managers: self.file_managers.iter().filter_map(crate::file_manager::FileManager::kept).collect(),
             file_manager_shown: self.selected_files.and_then(|id| self.file_managers.iter().filter(|f| f.kept().is_some()).position(|f| f.id == id)),
@@ -5451,6 +5775,7 @@ impl View for ArmadaApp {
                 self.copy_agent_reference(self.reference_text(agent), &handle, cx);
             }
             "terminal.copy" if let Some(target) = self.edit_field(cx) => target.copy(cx),
+            "terminal.copy" if let Some(copy) = self.vault_details_copyable(cx) => self.message(copy, cx),
             "terminal.copy" if let Some(reader) = self.focused_reader(cx) => {
                 let text = reader.read(cx).selected_text().to_owned();
                 if !text.is_empty() {
@@ -5641,6 +5966,7 @@ impl View for ArmadaApp {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         self.note_place(cx, false);
+        self.vault_details_keep();
         if self.helm.active {
             return self.helm_body(cx);
         }
@@ -5725,6 +6051,7 @@ impl View for ArmadaApp {
         if self.tab != MainTab::Board || self.is_disconnected() {
             self.jobs_pane.let_go();
         }
+        self.sync_screens_visibility(cx);
         self.jobs_pane.output_drawn = false;
         let active_page = if self.is_disconnected() {
             // (The notice stands in the page's place: Activity's preview, drawn before the
@@ -5878,10 +6205,21 @@ impl View for ArmadaApp {
     }
 
     fn window_shown(&mut self, shown: bool, cx: &mut Cx<Self>) {
+        self.window_visible = shown;
         if !shown {
             self.helm.deck.hide(cx);
-        } else if self.helm.active {
-            cx.invalidate();
+            self.hide_preview();
+            // Let `set_visible(false, cx)` pause immediately and release after
+            // its 5 s grace timer so brief minimize/workspace switches resume
+            // without re-establishing the remote stream.
+            self.sync_screens_visibility(cx);
+        } else {
+            self.sync_screens_visibility(cx);
+            if self.helm.active {
+                cx.invalidate();
+            } else if let Some(id) = self.connected_host_id.clone() {
+                self.sync_previews(&id, cx);
+            }
         }
     }
 
@@ -6020,16 +6358,6 @@ impl ArmadaApp {
         for push in heard {
             self.message(Msg::Push(Box::new(push)), cx);
         }
-        if std::mem::take(&mut self.retry_host_sync_after_connect)
-            && let Some(conn) = self.conn.clone()
-        {
-            cx.work(
-                move || {
-                    let _ = conn.call(Request::HostSyncRetry);
-                },
-                |()| Msg::HostSyncRetried,
-            );
-        }
     }
 
     fn connection_said(&self) -> crate::host_dialog::HostsConnection {
@@ -6084,6 +6412,7 @@ impl ArmadaApp {
                     self.set_active_tree(Some(tree_id), cx);
                     self.persist_profile();
                     self.refresh_project(cx);
+                    self.flush_jobs_dirty(cx);
                 }
             }
             Msg::SelectAgentRow => {
@@ -6238,6 +6567,7 @@ impl ArmadaApp {
                 if let Some(tab) = came_to {
                     self.handle(Msg::SelectTab(tab.index()), cx);
                 }
+                self.flush_jobs_dirty(cx);
                 self.keep_agent_row();
                 // (Coming to Agent shows the terminal, `SelectTab`: asked for again here, it
                 // was attached twice.)
@@ -6270,12 +6600,16 @@ impl ArmadaApp {
                 if was == MainTab::Screens && self.tab != MainTab::Screens {
                     self.screens_left(cx);
                 }
+                self.sync_screens_visibility(cx);
                 self.activity_looked(cx);
                 self.pins_looked(cx);
                 self.close_fill_sheet();
                 self.sheet = InlineSheet::None;
                 self.pending_confirm = None;
                 self.give_tab_keyboard(cx);
+                if self.tab == MainTab::Board {
+                    self.flush_jobs_dirty(cx);
+                }
                 if self.tab == MainTab::TokenPool {
                     if !self.accounts_loaded() { self.list_accounts(cx); }
                     self.show_first_fault(cx);
@@ -6451,10 +6785,12 @@ impl ArmadaApp {
             Msg::UpdateHost => {
                 let Some(host) = self.config.active_host_id.as_deref().and_then(|id| self.config.hosts.iter().find(|h| h.id == id)).cloned() else { return };
                 let messenger = cx.messenger();
-                HostSetupWizard::open_for(
+                let project = self.active_tree.clone().filter(|_| self.connected_host_id.as_ref() == Some(&host.id));
+                HostSetupWizard::open_update_for(
                     host,
                     self.config.user.clone(),
                     self.settings_unread.is_some(),
+                    project,
                     Arc::new(move |h, u| {
                         messenger.send(Msg::HostSaved(h, u));
                     }),
@@ -6490,7 +6826,7 @@ impl ArmadaApp {
                 self.reconcile_hosts(cx);
                 if let Some(id) = active_id {
                     if matches!(change, Change::Connect) {
-                        self.reconnect_host(&id, cx);
+                        self.reconnect_host(&id, false, cx);
                     } else {
                         self.connect_host(&id, cx);
                     }
@@ -6510,8 +6846,7 @@ impl ArmadaApp {
                 }
                 self.keys_channel_still_allowed();
                 self.reconcile_hosts(cx);
-                self.retry_host_sync_after_connect = true;
-                self.reconnect_host(&host.id, cx);
+                self.reconnect_host(&host.id, true, cx);
                 self.keep_settings(cx);
                 cx.invalidate();
             }
@@ -6588,9 +6923,6 @@ impl ArmadaApp {
                     p.direct_detail = status.detail;
                 }
                 self.say(olo_kit::tr!("{} host account updated ({}) — live agents restarting with verified resume.", cli_short(cli), email), false, cx);
-                {
-                    self.refresh_live(cx);
-                }
             }
             Msg::SetProviderPool(cli, enabled) => {
                 if self.uses_account_page(cli) { return }
@@ -6660,11 +6992,12 @@ impl ArmadaApp {
                 if !listed {
                     return;
                 }
+                self.flush_jobs_dirty(cx);
                 let handle = &view.handle;
                 let said = if view.full_permissions { olo_kit::tr!("Launched lead agent {} (full permissions).", handle) } else { olo_kit::tr!("Launched lead agent {}.", handle) };
                 self.say(said, false, cx);
                 self.show_launched(*view);
-                self.refresh_live(cx);
+                self.ask_status(cx);
             }
             Msg::NewTerminalIn(from, tree, folder) => {
                 // (On the host and in the project it was chosen in, as they are now: in
@@ -6809,8 +7142,9 @@ impl ArmadaApp {
                 // project's listing, as `select_launch` leaves it.)
                 if self.question_open() {
                     if self.active_tree.as_deref() == Some(view.tree_id.as_str()) {
+                        let tree_id = view.tree_id.clone();
                         self.show_launched(*view);
-                        self.refresh_live(cx);
+                        self.ask_status_and_agents(tree_id, cx);
                     }
                     return;
                 }
@@ -6823,9 +7157,10 @@ impl ArmadaApp {
                 // keyboard. With the page set here, a key typed reached the screen out of
                 // sight, and nothing on screen had the keyboard.)
                 let handle = view.handle.clone();
+                let tree_id = view.tree_id.clone();
                 self.show_launched(*view);
                 self.handle(Msg::ShowAgent(handle), cx);
-                self.refresh_live(cx);
+                self.ask_status_and_agents(tree_id, cx);
             }
             Msg::TerminalOpened(_, Err(e)) => {
                 self.say(olo_kit::tr!("The terminal didn’t open: {}", e), true, cx);
@@ -6884,12 +7219,15 @@ impl ArmadaApp {
                 let messenger = cx.messenger();
                 let imported = matches!(which, Msg::OpenVaultImportDialog);
                 let project = self.project_generation;
-                let landed = Arc::new(move |item| {
-                    messenger.send(Msg::VaultItemLanded(project, item, imported));
-                });
                 if imported {
-                    VaultImportDialog::open(conn, tree_id, crate::vault_tab::VaultReach::of(&self.vault), landed);
+                    let landed = Arc::new(move |item, left_out| {
+                        messenger.send(Msg::VaultItemLanded(project, item, true, left_out));
+                    });
+                    self.open_vault_import(conn, tree_id, landed);
                 } else {
+                    let landed = Arc::new(move |item| {
+                        messenger.send(Msg::VaultItemLanded(project, item, false, None));
+                    });
                     crate::vault_add_dialog::VaultAddDialog::open(Arc::new(move |request| conn.call(request)), tree_id, crate::vault_tab::VaultReach::of(&self.vault), landed);
                 }
             }
@@ -6900,7 +7238,7 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
-            Msg::VaultItemLanded(project, item, imported) => {
+            Msg::VaultItemLanded(project, item, imported, left_out) => {
                 if project != self.project_generation {
                     return;
                 }
@@ -6909,10 +7247,13 @@ impl ArmadaApp {
                 if self.active_tree.as_deref() != Some(item.tree_id.as_str()) {
                     return;
                 }
-                let said = crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported);
+                let said = match left_out {
+                    Some(left_out) => olo_kit::tr!("Imported “{}” into the Vault without its {}.", item.title, left_out),
+                    None => crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported),
+                };
                 self.say(said, false, cx);
                 self.clear_vault_filter(cx);
-                self.selected_vault_items = vec![item.item_id.clone()];
+                self.select_vault_items(vec![item.item_id.clone()]);
                 self.keep_vault_question();
                 self.vault.items.retain(|i| i.item_id != item.item_id);
                 self.vault.items.push(item);
@@ -7114,6 +7455,7 @@ impl ArmadaApp {
             }
             Msg::Connected(id, generation, result) => self.dialed(id, generation, result, cx),
             Msg::HostPush(..) => unreachable!(),
+            Msg::ScreenInventoryRechecked(id, generation, asked, result) => self.screen_inventory_rechecked(&id, generation, asked, result, cx),
             Msg::Preloaded(id, generation, tree, snap) => self.preloaded(&id, generation, tree, snap, cx),
             Msg::KeysChannelEnded(number, again) => {
                 // (Another connection's, or one let go of: nothing to do.)
@@ -7225,11 +7567,14 @@ impl ArmadaApp {
                     self.call_trouble = None;
                     let capable = self.account_capable();
                     self.scrollback_as_pushed(&mut status, asked);
+                    let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
+                    self.keep_newer_host_pieces(&mut status, asked);
                     self.status = Some(status);
                     // (The status line shows the new live count whether or not its list is taken.)
                     cx.invalidate();
                     if self.account_capable() != capable { self.list_accounts(cx); }
                     self.project_reply(trees, asked, cx);
+                    self.host_status_read(before.as_ref(), cx);
                 }
                 if std::mem::take(&mut self.status_ask_again) {
                     self.ask_status(cx);
@@ -7252,6 +7597,7 @@ impl ArmadaApp {
                     self.call_trouble = None;
                     if snap.asked.is_none_or(|asked| self.as_pushed_since(&mut snap, asked)) {
                         self.apply_snapshot(*snap, false, cx);
+                        self.flush_jobs_dirty(cx);
                     }
                 }
                 // (Of the connection, not of anything the person did: said while it is so.)
@@ -7277,20 +7623,62 @@ impl ArmadaApp {
                     self.read_for_chosen(cx);
                 } else {
                     self.refresh_project(cx);
+                    self.flush_jobs_dirty(cx);
                 }
                 cx.invalidate();
+            }
+            Msg::ActionRefreshed(from, refresh) => {
+                if !self.still_connected_by(&from) {
+                    return;
+                }
+                match *refresh {
+                    ActionRefresh::PathLimits(unkept) => {
+                        if let Some(st) = &mut self.status {
+                            st.path_limits_unkept = unkept;
+                            cx.invalidate();
+                        }
+                    }
+                    ActionRefresh::Agents { tree_id, project_gen, asked, agents } => {
+                        if project_gen == self.project_generation && self.active_tree.as_deref() == Some(tree_id.as_str()) {
+                            self.agents = self.merge_listed_agents(agents, asked);
+                            self.keep_agent_row();
+                            if !self.helm.active {
+                                cx.invalidate();
+                            }
+                        }
+                    }
+                    ActionRefresh::Pins { tree_id, project_gen, asked, pins } => {
+                        if project_gen == self.project_generation && self.active_tree.as_deref() == Some(tree_id.as_str()) && !self.pushed.pins_since(asked) {
+                            let old_pins_badge = self.pin_badge_summary();
+                            self.pins_came(pins, cx);
+                            if !self.helm.active && (self.tab == MainTab::Pins || self.pin_badge_summary() != old_pins_badge) {
+                                cx.invalidate();
+                            }
+                        }
+                    }
+                    ActionRefresh::Vault { project_gen, asked, vault } => {
+                        if project_gen == self.project_generation && self.active_tree.as_deref().unwrap_or_default() == vault.tree_id && !self.pushed.vault_since(asked) {
+                            let old_vault_items = self.vault.items.len();
+                            self.vault = vault;
+                            self.vault_changed();
+                            if !self.helm.active && (self.tab == MainTab::Vault || (self.viewing_fleet() && self.vault.items.len() != old_vault_items)) {
+                                cx.invalidate();
+                            }
+                        }
+                    }
+                    ActionRefresh::NoOp => {}
+                    ActionRefresh::JobsDirty { project_gen } => {
+                        if project_gen == self.project_generation {
+                            self.mark_jobs_dirty_for_action(cx);
+                        }
+                    }
+                }
             }
             Msg::ActionDone(visit, project, res) => {
                 if visit != self.connect_generation {
                     return;
                 }
-                self.actions_out = self.actions_out.saturating_sub(1);
-                if self.actions_out == 0 {
-                    if let Some(timer) = self.waiting_timer.take() {
-                        cx.cancel(timer);
-                    }
-                    self.waiting_said = false;
-                }
+                self.finish_actions_out(1, cx);
                 self.message(Msg::ActionResult(visit, project, res), cx);
                 cx.invalidate();
             }
@@ -7363,15 +7751,21 @@ impl ArmadaApp {
                     if self.shown_newer(&view) {
                         return;
                     }
-                    if let Some(status) = self.status.as_mut() {
+                    let elevation_changed = if let Some(status) = self.status.as_mut() {
+                        let before = status.elevation_holder.clone();
                         if view.elevation.is_some() {
                             status.elevation_holder = Some(olo_armada_proto::ElevationHolder { tree_id: view.tree_id.clone(), handle: view.handle.clone() });
                         } else if status.elevation_holder.as_ref().is_some_and(|holder| holder.tree_id == view.tree_id && holder.handle == view.handle) {
                             status.elevation_holder = None;
                         }
-                    }
+                        status.elevation_holder != before
+                    } else {
+                        false
+                    };
                     self.note_countdown(&view);
-                    self.keep_counting(cx);
+                    if !self.helm.active {
+                        self.keep_counting(cx);
+                    }
                     // (An agent no longer asking, or a top-level one no longer waiting for
                     // the person: its item, as it stands.)
                     if let Some(was) = self.agents.iter().find(|a| a.agent_id == view.agent_id)
@@ -7406,6 +7800,7 @@ impl ArmadaApp {
                     {
                         self.say(olo_kit::tr!("{} failed as it started (exit {}).", view.handle, code), true, cx);
                     }
+                    let mut should_invalidate = !self.helm.active;
                     if view.role.as_deref() == Some(TERMINAL_ROLE) && !view.state.is_live() && !failed_at_once {
                         // (By its tree too: every tree's first terminal is "term-1", and one
                         // ending in another tree put "No agent selected." in place of this one.)
@@ -7426,14 +7821,11 @@ impl ArmadaApp {
                         let waited = existing.start_waits.is_some();
                         let ran = waited && view.start_waits.is_none() && view.state.is_live();
                         let new_pty = view.pty_id.is_some() && existing.pty_id != view.pty_id;
-                        let started_shown = (was_live == Some(false) || ran || new_pty)
-                            && view.state.is_live()
-                            && self.selected_agent.as_deref() == Some(view.handle.as_str())
-                            && self.active_tree.as_deref() == Some(view.tree_id.as_str());
-                        let ended_shown = was_live == Some(true)
-                            && !view.state.is_live()
-                            && self.selected_agent.as_deref() == Some(view.handle.as_str())
-                            && self.active_tree.as_deref() == Some(view.tree_id.as_str());
+                        let is_selected = self.selected_agent.as_deref() == Some(view.handle.as_str()) && self.active_tree.as_deref() == Some(view.tree_id.as_str());
+                        let started_shown = (was_live == Some(false) || ran || new_pty) && view.state.is_live() && is_selected;
+                        let ended_shown = was_live == Some(true) && !view.state.is_live() && is_selected;
+                        let visible_elsewhere = agent_visible_elsewhere_changed(existing, &view);
+                        let selected_showing = is_selected && self.tab == MainTab::Agent;
                         *existing = view;
                         // (One stopped while its start waited had no terminal: said so again.)
                         if started_shown || (ended_shown && waited) {
@@ -7448,14 +7840,17 @@ impl ArmadaApp {
                         // (Its news may say the run shown has ended before the host's push does,
                         // or where an older host sends none.)
                         self.mark_run(cx);
+                        should_invalidate = !self.helm.active && (selected_showing || visible_elsewhere || elevation_changed);
+                        if is_selected && !should_invalidate && self.details_window.is_some() {
+                            self.refresh_details();
+                        }
                     } else if self.active_tree.as_deref() == Some(view.tree_id.as_str()) {
                         self.agents.push(view);
                     } else {
-                        // (One of a tree this window doesn't list yet: the trees are asked
-                        // for again. An agent of another tree was put in the list shown:
-                        // agents started elsewhere sailed in this tree's fleet.)
+                        // (One of a tree this window doesn't list yet: ask status + trees in
+                        // one batched round trip instead of a 14-RPC full snapshot.)
                         if !self.trees.iter().any(|t| t.tree_id == view.tree_id) {
-                            self.refresh_live(cx);
+                            self.ask_status(cx);
                         }
                         // (Nothing drawn is another tree's: its counts come with the status,
                         // which redraws. Drawn again, the window was built anew each look of
@@ -7463,7 +7858,9 @@ impl ArmadaApp {
                         return;
                     }
                     self.keep_agent_row();
-                    cx.invalidate();
+                    if should_invalidate {
+                        cx.invalidate();
+                    }
                 }
                 ServerPush::BoardUpdated { tree_id, entries } => {
                     // (A decision moved off the board is answered.)
@@ -7471,19 +7868,26 @@ impl ArmadaApp {
                         self.activity_poke(&tree_id, cx);
                     }
                     if self.active_tree.as_deref() == Some(tree_id.as_str()) {
+                        let old_deciding = self.board.iter().filter(|e| e.section == BoardSection::DecisionsForOwner).count();
+                        let unchanged = self.board == entries;
                         self.board = entries;
                         // (As a refresh leaves it: an entry another person dismissed stayed
                         // in a question that still counted it.)
                         self.keep_board_selection();
-                        cx.invalidate();
+                        let new_deciding = self.board.iter().filter(|e| e.section == BoardSection::DecisionsForOwner).count();
+                        if !self.helm.active && (!unchanged && self.tab == MainTab::Board || new_deciding != old_deciding) {
+                            cx.invalidate();
+                        }
                     }
                 }
                 ServerPush::Quick(notice) => {
-                    self.quick_notice(notice);
-                    cx.invalidate();
+                    if self.quick_notice(notice) && !self.helm.active && self.tab == MainTab::Agent {
+                        cx.invalidate();
+                    }
                 }
                 ServerPush::Ports { ticket, forwards } => self.ports_changed(ticket, forwards, cx),
                 ServerPush::Present { conn } => {
+                    let prev = self.people.channel();
                     self.people.present(conn);
                     // (A job's terminal shown live is attached again on this channel.)
                     self.jobs_pane.channel_changed();
@@ -7498,35 +7902,58 @@ impl ArmadaApp {
                         self.sync_terminal_for_selected(cx);
                     }
                     self.people_changed();
-                    cx.invalidate();
+                    if !self.helm.active && (prev != Some(conn) || !self.presence.is_empty()) {
+                        cx.invalidate();
+                    }
                 }
                 ServerPush::PresenceUpdated(p) => {
+                    if self.presence == p {
+                        return;
+                    }
                     self.people.told(p.clone());
                     self.presence = p;
                     self.people_changed();
-                    cx.invalidate();
+                    if !self.helm.active {
+                        cx.invalidate();
+                    }
                 }
                 ServerPush::PoolUpdated(pool) => {
+                    let old_faults = self.provider_faults();
+                    let old_fleet = (self.pool.running, self.pool.accounts.len());
                     self.pool = pool;
                     self.pool_told();
-                    cx.invalidate();
+                    let fleet_changed = self.viewing_fleet() && (self.pool.running, self.pool.accounts.len()) != old_fleet;
+                    if !self.helm.active && (self.tab == MainTab::TokenPool || self.provider_faults() != old_faults || fleet_changed) {
+                        cx.invalidate();
+                    }
                 }
                 ServerPush::ProvidersUpdated(providers) => {
+                    let old_faults = self.provider_faults();
                     self.providers = providers;
-                    self.list_accounts(cx);
+                    if self.helm.active {
+                        if self.accounts_loaded() {
+                            self.note_accounts_refresh_due();
+                        }
+                    } else if self.tab == MainTab::TokenPool || self.accounts_loaded() {
+                        self.list_accounts(cx);
+                    }
                     self.pool_told();
-                    cx.invalidate();
+                    if !self.helm.active && (self.tab == MainTab::TokenPool || self.provider_faults() != old_faults) {
+                        cx.invalidate();
+                    }
                 }
-                ServerPush::ScreensUpdated(screens) => {
-                    self.screens = screens;
-                    self.screens_listed(cx);
-                }
+                ServerPush::ScreensUpdated(screens) => self.screens_told(screens, cx),
+                ServerPush::ScreenInventoryUpdated(inventory) => self.screens_inventory_told(inventory, cx),
                 ServerPush::VaultUpdated(vault) => {
                     let tree = vault.tree_id.clone();
                     if self.active_tree.as_deref().unwrap_or_default() == tree {
+                        let old_vault_items = self.vault.items.len();
                         self.vault = vault;
                         self.vault_changed();
-                        cx.invalidate();
+                        let fleet_changed = self.viewing_fleet() && self.vault.items.len() != old_vault_items;
+                        if !self.helm.active && (self.tab == MainTab::Vault || self.sheet == InlineSheet::FillScreenVault || fleet_changed) {
+                            cx.invalidate();
+                        }
                     }
                     // (The fill sheet's list is the daemon's answer for its screen: asked again
                     // as the vault changes under it. Asked only as it opened, a login removed
@@ -7545,8 +7972,11 @@ impl ArmadaApp {
                 }
                 ServerPush::PinsUpdated { tree_id, pins } => {
                     if self.active_tree.as_deref() == Some(tree_id.as_str()) {
+                        let old_pins_badge = self.pin_badge_summary();
                         self.pins_came(pins, cx);
-                        cx.invalidate();
+                        if !self.helm.active && (self.tab == MainTab::Pins || self.pin_badge_summary() != old_pins_badge) {
+                            cx.invalidate();
+                        }
                     }
                 }
                 ServerPush::RemindersChanged { tree_id, handle } => self.tell_advanced(&tree_id, &handle, advanced::AdvancedMsg::RemindersChanged),
@@ -7570,13 +8000,24 @@ impl ArmadaApp {
                 ServerPush::PinDraw { ask, pin } => self.pin_draw_asked(ask, pin, cx),
                 ServerPush::ActivityRead { read, of } => self.activity_read(read, of, cx),
                 // (A place or a lock taken or given back, a hold's as well as a job's, which
-                // writes no event: the Slots table asked for again.)
-                ServerPush::SlotsChanged => self.reload_jobs(cx),
+                // writes no event: the Slots table asked for again when visible, or marked
+                // host-wide dirty when off Jobs/Fleet so same-host project switches keep it.)
+                ServerPush::SlotsChanged => self.mark_slots_dirty(cx),
                 ServerPush::HostPiecesUpdated(hp) => {
-                    if let Some(st) = &mut self.status {
-                        st.host_pieces = Some(hp);
+                    let mut unchanged = false;
+                    let previous = self
+                        .status
+                        .as_mut()
+                        .and_then(|st| {
+                            let merged = pushed::merge_host_pieces(st.host_pieces.as_ref(), hp, false);
+                            unchanged = st.host_pieces.as_ref() == Some(&merged);
+                            st.host_pieces.replace(merged)
+                        })
+                        .and_then(|pieces| pieces.screens_update);
+                    self.screens_update_changed(previous.as_ref(), cx);
+                    if !unchanged {
+                        cx.invalidate();
                     }
-                    cx.invalidate();
                 }
                 ServerPush::ScrollbackChanged { lines } => self.scrollback_changed(lines, cx),
             },
@@ -7872,6 +8313,8 @@ impl ArmadaApp {
             Msg::ArrivalsDue => self.arrivals_due(cx),
             Msg::Arrival(event) => self.arrival_event(event, cx),
             Msg::VaultPicked => self.vault_picked(cx),
+            Msg::VaultReference => self.copy_vault_references(cx),
+            Msg::VaultDetails(msg) => self.vault_details_message(msg, cx),
             Msg::VaultFilter => self.vault_filter(cx),
             Msg::VaultEdit => self.edit_vault(cx),
             Msg::VaultApply(generation, item, options) => self.apply_vault(generation, *item, options, cx),
@@ -7904,20 +8347,51 @@ impl ArmadaApp {
                 if visit != self.connect_generation {
                     return;
                 }
-                self.jobs_answered(cx);
-                if self.active_tree.as_deref() == Some(tree_id.as_str()) {
+                let asked_gen = self.board_pane.fleet.jobs_asking_gen;
+                let asked = self.board_pane.fleet.jobs_asking_seq.unwrap_or_else(|| self.pushed.ask());
+                let same_project = self.active_tree.as_deref() == Some(tree_id.as_str()) && asked_gen.is_none_or(|g| g == self.project_generation);
+                let jobs_ok = jobs.is_some();
+                let jobs_stale = self.pushed.jobs_since(asked);
+                if same_project && !jobs_stale {
                     if let Some(jobs) = jobs {
                         self.jobs = jobs;
                         self.jobs_listed(cx);
+                        self.pushed.jobs_loaded(asked);
+                    } else {
+                        self.board_pane.fleet.jobs_dirty = true;
                     }
+                }
+                // Slots and locks are host-wide: apply them or preserve `slots_dirty` across
+                // same-host project switches when a partial batch fails, unless a newer read
+                // issued after `asked` has already applied.
+                let slots_ok = slots.is_some();
+                let locks_ok = locks.is_some();
+                let slots_stale = self.pushed.slots_since(asked);
+                let locks_stale = self.pushed.locks_since(asked);
+                if !slots_stale {
                     if let Some(slots) = slots {
                         self.slots = slots;
+                        self.pushed.slots_loaded(asked);
+                    } else {
+                        self.board_pane.fleet.slots_dirty = true;
                     }
+                }
+                if !locks_stale {
                     if let Some(locks) = locks {
                         self.locks = locks;
+                        self.pushed.locks_loaded(asked);
+                    } else {
+                        self.board_pane.fleet.slots_dirty = true;
                     }
+                }
+                let batch_failed = (same_project && !jobs_ok && !jobs_stale) || (!slots_ok && !slots_stale) || (!locks_ok && !locks_stale);
+                if !batch_failed {
+                    self.board_pane.fleet.jobs_retry_used = false;
+                }
+                if self.viewing_jobs_or_fleet() {
                     cx.invalidate();
                 }
+                self.jobs_answered(batch_failed, cx);
             }
             Msg::Ports(action) => self.port_action(action, cx),
             Msg::Jobs(msg) => self.jobs_message(msg, cx),
@@ -8005,7 +8479,7 @@ impl ArmadaApp {
             },
             Msg::RetryConnect => {
                 if let Some(hid) = self.config.active_host_id.clone().or_else(|| self.config.hosts.first().map(|h| h.id.clone())) {
-                    self.reconnect_host(&hid, cx);
+                    self.reconnect_host(&hid, false, cx);
                 }
             }
             Msg::ToggleStandaloneTheme(mode) => {
@@ -9805,8 +10279,15 @@ fn host_requests() -> [Request; 9] {
     // Only the project choice depends on the trees and the daemon's
     // capabilities. Send the other host reads in the same round trip.
     [
-        Request::TreeList, Request::DaemonStatus, Request::SlotList, Request::LockList,
-        Request::PoolStatus, Request::ProviderList, Request::AgyAuthStatus, Request::ScreenList, Request::PresenceList,
+        Request::TreeList,
+        Request::DaemonStatus,
+        Request::SlotList,
+        Request::LockList,
+        Request::PoolStatus,
+        Request::ProviderList,
+        Request::AgyAuthStatus,
+        Request::ScreenInventory,
+        Request::PresenceList,
     ]
 }
 
@@ -9822,7 +10303,104 @@ fn fetch_snapshot(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked:
     snapshot_from_host(conn, requested_tree, asked, deadline, None, replies)
 }
 
-fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked: Option<u64>, deadline: std::time::Instant, dial: Option<&transport::SignIn>, replies: Vec<olo_armada_proto::RpcReply>) -> Result<FullSnapshot, String> {
+fn unknown_screen_inventory(reply: &olo_armada_proto::RpcReply) -> bool {
+    !reply.ok && reply.error_code.as_deref() == Some("invalid_json") && reply.error.as_deref().is_some_and(|why| why.contains("unknown variant") && why.contains("`screen_inventory`"))
+}
+
+fn decode_screen_inventory(link: &mut transport::OrderedLink, reply: olo_armada_proto::RpcReply, deadline: std::time::Instant, dial: Option<&transport::SignIn>) -> Result<ScreenListing, String> {
+    let (inventory, inventory_supported) = if unknown_screen_inventory(&reply) {
+        let wait = transport::remaining(deadline)?.min(transport::ANSWER_WAIT);
+        let old = link.ask(Request::ScreenList, wait, dial)?;
+        if !old.ok {
+            return Err(old.error.unwrap_or_else(|| olo_kit::en!("daemon error").to_owned()));
+        }
+        let inventory = match old.data {
+            Some(ResponseData::Screens(screens)) => {
+                olo_armada_proto::ScreenInventory { screens, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+            }
+            _ => olo_armada_proto::ScreenInventory::default(),
+        };
+        (inventory, false)
+    } else if reply.ok {
+        match reply.data {
+            Some(ResponseData::ScreenInventory(inventory)) => (inventory, true),
+            _ => (olo_armada_proto::ScreenInventory::default(), false),
+        }
+    } else {
+        return Err(reply.error.unwrap_or_else(|| olo_kit::en!("daemon error").to_owned()));
+    };
+    let mut completeness = ScreenCompleteness::from(&inventory);
+    completeness.inventory_supported = inventory_supported;
+    Ok(ScreenListing { screens: inventory.screens, completeness })
+}
+
+fn recheck_screen_inventory(conn: &Arc<ArmadaConn>) -> Result<Box<ScreenListing>, String> {
+    let deadline = std::time::Instant::now() + transport::CONNECT_WAIT;
+    let mut link = conn.ordered();
+    let reply = link.ask(Request::ScreenInventory, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), None)?;
+    let listing = decode_screen_inventory(&mut link, reply, deadline, None)?;
+    transport::remaining(deadline)?;
+    if !listing.completeness.has_listing() {
+        return Err(olo_kit::en!("daemon error").into());
+    }
+    Ok(Box::new(listing))
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn issue209_screen_inventory_falls_back_only_on_an_old_daemons_rejection() {
+    use olo_armada_proto::ScreenInventory;
+    for mode in ["old", "partial", "untyped", "refused"] {
+        let dir = crate::test_dir::TestDir::new("screen-inventory");
+        let sock = dir.join("d.sock");
+        let asked = crate::projects::test_host::serve(&sock, move |request| {
+            let row = RemoteScreenInfo { screen_id: "qa".into(), name: "qa".into(), running: true, ..Default::default() };
+            match request {
+                Request::TreeList => Ok(ResponseData::Trees(Vec::new())),
+                Request::ScreenInventory if mode == "old" => Err(("invalid_json".into(), "malformed RPC envelope: unknown variant `screen_inventory`".into())),
+                Request::ScreenInventory if mode == "refused" => Err(("forbidden".into(), "screen list refused".into())),
+                Request::ScreenInventory if mode == "untyped" => Ok(ResponseData::Ok),
+                Request::ScreenInventory => Ok(ResponseData::ScreenInventory(ScreenInventory {
+                    screens: vec![row],
+                    complete: false,
+                    account_complete: true,
+                    unavailable_runs: Some(vec!["r1".into()]),
+                    unknown_runs: Some(vec!["r1".into()]),
+                    account_unknown: Some(false),
+                })),
+                Request::ScreenList => Ok(ResponseData::Screens(vec![row])),
+                _ => Ok(ResponseData::Ok),
+            }
+        });
+        let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let result = fetch_snapshot(&conn, None, None);
+        if mode == "refused" {
+            assert_eq!(result.err().as_deref(), Some("screen list refused"));
+        } else {
+            let snapshot = result.unwrap();
+            assert_eq!(snapshot.screen_completeness.complete, mode == "old");
+            assert_eq!(snapshot.screen_completeness.account_complete, mode != "untyped");
+            assert_eq!(snapshot.screen_completeness.inventory_supported, mode == "partial");
+            assert_eq!(snapshot.screen_completeness.verified_account(), mode == "partial");
+            if mode == "untyped" {
+                assert!(snapshot.screens.is_empty());
+            } else {
+                assert_eq!(snapshot.screens[0].screen_id, "qa");
+            }
+        }
+        assert_eq!(asked.try_iter().any(|req| matches!(req, Request::ScreenList)), mode == "old");
+    }
+}
+
+fn snapshot_from_host(
+    conn: &Arc<ArmadaConn>,
+    requested_tree: Option<String>,
+    asked: Option<u64>,
+    deadline: std::time::Instant,
+    dial: Option<&transport::SignIn>,
+    replies: Vec<olo_armada_proto::RpcReply>,
+) -> Result<FullSnapshot, String> {
     let mut link = conn.ordered();
     let mut replies = replies.into_iter();
     let first = replies.next().unwrap();
@@ -9852,7 +10430,7 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
         .filter(|id| projects::is_shown(&trees, id, makes_projects))
         .or_else(|| projects::shown(&trees, makes_projects).next().map(|t| t.tree_id.clone()));
 
-    let FullSnapshot { agents, board, jobs, vault, pins, pins_failed, .. } = match active_tree.clone() {
+    let FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pins_failed, .. } = match active_tree.clone() {
         Some(tree) => fetch_project_until(conn, tree, asked, deadline, dial)?,
         None => {
             let vault = match call(Request::VaultList { tree_id: String::new(), agent_handle: None, from_shell: false }) {
@@ -9862,13 +10440,13 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
             FullSnapshot { vault, ..Default::default() }
         }
     };
-    let slots = match next() {
-        Some(ResponseData::Slots(s)) => s,
-        _ => Vec::new(),
+    let (slots, slots_failed) = match next() {
+        Some(ResponseData::Slots(s)) => (s, false),
+        _ => (Vec::new(), true),
     };
-    let locks = match next() {
-        Some(ResponseData::Locks(l)) => l,
-        _ => Vec::new(),
+    let (locks, locks_failed) = match next() {
+        Some(ResponseData::Locks(l)) => (l, false),
+        _ => (Vec::new(), true),
     };
     let pool = match next() {
         Some(ResponseData::PoolStatus(p)) => p,
@@ -9898,11 +10476,9 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
         Some(ResponseData::AgyAuthStatus(a)) => a,
         _ => AgyAuthStatus::default(),
     };
-    let screens = match next() {
-        Some(ResponseData::Screens(s)) => s,
-        _ => Vec::new(),
-    };
-    let presence = match next() {
+    let reply = replies.next().ok_or_else(|| olo_kit::en!("daemon error").to_owned())?;
+    let ScreenListing { screens, completeness: screen_completeness } = decode_screen_inventory(&mut link, reply, deadline, dial)?;
+    let presence = match replies.next().filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::Presence(p)) => p,
         _ => Vec::new(),
     };
@@ -9914,13 +10490,20 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
         agents,
         board,
         jobs,
+        jobs_failed,
+        jobs_kept: false,
         slots,
+        slots_failed,
         locks,
+        locks_failed,
         pool,
         providers,
         agy_auth,
         vault,
         screens,
+        screen_completeness,
+        screens_inventory_revision: None,
+        screens_helper_revision: None,
         presence,
         pins,
         pins_failed,
@@ -9961,13 +10544,16 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
     let mut next = || answers.next().filter(|r| r.ok).and_then(|r| r.data);
     let agents = match first.data { Some(ResponseData::Agents(a)) => a, _ => Vec::new() };
     let board = match next() { Some(ResponseData::Board(b)) => b, _ => Vec::new() };
-    let jobs = match next() { Some(ResponseData::Jobs(j)) => j, _ => Vec::new() };
+    let (jobs, jobs_failed) = match next() {
+        Some(ResponseData::Jobs(j)) => (j, false),
+        _ => (Vec::new(), true),
+    };
     let vault = match next() { Some(ResponseData::VaultSnapshot(v)) => v, _ => VaultSnapshot::default() };
     let (pins, pins_failed) = match next() {
         Some(ResponseData::Pins(p)) => (p, false),
         _ => (Vec::new(), true),
     };
-    Ok(FullSnapshot { agents, board, jobs, vault, pins, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
+    Ok(FullSnapshot { agents, board, jobs, jobs_failed, vault, pins, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
 }
 
 /// The program key used by the sidebar filter. A terminal has its own key.
@@ -13203,7 +13789,7 @@ mod tree_rows {
     /// The size of [`sidebar_with_a_host`]'s window.
     const SIDEBAR_WINDOW: (f32, f32) = (1060.0, 680.0);
 
-    /// The app connected to a host (a socket nothing answers on), with its status read.
+    /// The app connected to a current host (a socket nothing answers on), with its status read.
     pub(super) fn sidebar_with_a_host() -> WindowHandle<ArmadaApp> {
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", SIDEBAR_WINDOW.0, SIDEBAR_WINDOW.1), move |cx| ArmadaApp::with_config(None, config, cx));
@@ -13214,6 +13800,7 @@ mod tree_rows {
             app.connecting = false;
             app.conn = Some(conn);
             app.status = Some(ordered_status());
+            app.screen_completeness = ScreenCompleteness::complete_list(true);
             cx.invalidate();
         });
         window
@@ -16740,6 +17327,7 @@ mod projects_shown {
                         | Request::ProviderList
                         | Request::AgyAuthStatus
                         | Request::ScreenList
+                        | Request::ScreenInventory
                         | Request::PresenceList
                 )
             })
@@ -17096,6 +17684,1222 @@ mod projects_shown {
         assert!(!shows(&window, failed) && !shows(&window, olo_kit::words::tr("Reading Project…")), "Jade's read is still said to be under way or failed");
         window.close();
     }
+
+    #[test]
+    fn deferred_jobs_and_slots_survive_host_switch_via_select_host() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("deferred-host-switch");
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let trees_a = Arc::new(Mutex::new(vec![project("p1", "One", 1)]));
+        let trees_b = Arc::new(Mutex::new(vec![project("p2", "Two", 1)]));
+        let slots_a = Arc::new(Mutex::new(Vec::<olo_armada_proto::SlotInfo>::new()));
+        let jobs_a = Arc::new(Mutex::new(Vec::<olo_armada_proto::JobRecord>::new()));
+        let base_a = host_answers(trees_a.clone(), Vec::new(), true, None);
+        let slots_a_srv = slots_a.clone();
+        let jobs_a_srv = jobs_a.clone();
+        let _a = serve(&sock_a, move |req| match req {
+            Request::SlotList => Ok(ResponseData::Slots(slots_a_srv.lock().unwrap().clone())),
+            Request::JobList { .. } => Ok(ResponseData::Jobs(jobs_a_srv.lock().unwrap().clone())),
+            _ => base_a(req),
+        });
+        let _b = host(&sock_b, trees_b, true, None);
+
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", Some("p1")));
+        // Update host A's server state and mark jobs + slots dirty while on Agent tab (off Jobs/Fleet).
+        *slots_a.lock().unwrap() = vec![olo_armada_proto::SlotInfo {
+            name: "build".into(),
+            capacity: 4,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        }];
+        *jobs_a.lock().unwrap() = vec![serde_json::from_value(serde_json::json!({
+            "job_id": "j1", "tree_id": "p1", "name": "test", "command": ["true"],
+            "cwd": "/tmp", "status": "running", "created_at": 1
+        })).unwrap()];
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Agent;
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::SlotsChanged)), cx);
+            let ev = olo_armada_proto::ArmadaEvent {
+                seq: 10, ts: 10, tree_id: "p1".into(), agent_id: None, handle: None,
+                kind: olo_armada_proto::EventKind::JobStarted, summary: "started".into(),
+                payload: serde_json::json!({ "name": "test" }), last_message: None,
+            };
+            app.message(Msg::Heard(from, Box::new(ServerPush::Event(ev))), cx);
+        });
+
+        // Switch A -> B -> A via SelectHost.
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        assert!(comes_to(&window, "b", Some("p2")));
+        ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+        assert!(comes_to(&window, "a", Some("p1")));
+
+        // Open Board > Jobs on A with NO further pushes: deferred reload must flush both jobs and slots.
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.flush_jobs_dirty(cx);
+        });
+        let deadline = std::time::Instant::now() + crate::projects::test_host::WAIT;
+        while ask(&window, |app, _| app.slots.is_empty() || app.jobs.is_empty()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (slots_len, jobs_len) = ask(&window, |app, _| (app.slots.len(), app.jobs.len()));
+        window.close();
+        assert_eq!((slots_len, jobs_len), (1, 1), "deferred jobs_dirty and slots_dirty must survive A -> B -> A SelectHost");
+    }
+
+    #[test]
+    fn parked_job_archived_event_reloads_jobs_on_return() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("parked-job-archived");
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let trees_a = Arc::new(Mutex::new(vec![project("p1", "One", 1)]));
+        let trees_b = Arc::new(Mutex::new(vec![project("p2", "Two", 1)]));
+        let jobs_a = Arc::new(Mutex::new(vec![serde_json::from_value::<olo_armada_proto::JobRecord>(serde_json::json!({
+            "job_id": "j1", "tree_id": "p1", "name": "build", "command": ["true"],
+            "cwd": "/tmp", "status": "succeeded", "created_at": 1, "archived": false
+        })).unwrap()]));
+        let base_a = host_answers(trees_a, Vec::new(), true, None);
+        let jobs_a_srv = jobs_a.clone();
+        let _a = serve(&sock_a, move |req| match req {
+            Request::JobList { .. } => Ok(ResponseData::Jobs(jobs_a_srv.lock().unwrap().clone())),
+            _ => base_a(req),
+        });
+        let _b = host(&sock_b, trees_b, true, None);
+
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", Some("p1")));
+        // Switch to host B so host A is parked.
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Agent;
+            app.message(Msg::SelectHost(1), cx);
+        });
+        assert!(comes_to(&window, "b", Some("p2")));
+
+        // Archive j1 on parked host A and deliver JobArchived via HostPush.
+        jobs_a.lock().unwrap()[0].archived_at = Some(12345);
+        ask(&window, |app, cx| {
+            let gen_a = app.connections.generation("a").unwrap();
+            let ev = olo_armada_proto::ArmadaEvent {
+                seq: 20, ts: 20, tree_id: "p1".into(), agent_id: None, handle: None,
+                kind: olo_armada_proto::EventKind::JobArchived, summary: "archived".into(),
+                payload: serde_json::json!({}), last_message: None,
+            };
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::Event(ev))), cx);
+        });
+
+        // Return to host A and open Board > Jobs.
+        ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+        assert!(comes_to(&window, "a", Some("p1")));
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.flush_jobs_dirty(cx);
+        });
+        let deadline = std::time::Instant::now() + crate::projects::test_host::WAIT;
+        while ask(&window, |app, _| app.jobs.first().is_none_or(|j| j.archived_at.is_none())) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let archived = ask(&window, |app, _| app.jobs.first().and_then(|j| j.archived_at));
+        window.close();
+        assert_eq!(archived, Some(12345), "parked JobArchived event on host A must reload JobList on return");
+    }
+
+    #[test]
+    fn parked_slots_dirty_survives_no_project_return_until_first_project_loads() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("parked-slots-no-project");
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let trees_a = Arc::new(Mutex::new(Vec::<TreeSummary>::new()));
+        let trees_b = Arc::new(Mutex::new(vec![project("p2", "Two", 1)]));
+        let slots_a = Arc::new(Mutex::new(Vec::<olo_armada_proto::SlotInfo>::new()));
+        let base_a = host_answers(trees_a.clone(), Vec::new(), true, None);
+        let slots_a_srv = slots_a.clone();
+        let _a = serve(&sock_a, move |req| match req {
+            Request::SlotList => Ok(ResponseData::Slots(slots_a_srv.lock().unwrap().clone())),
+            _ => base_a(req),
+        });
+        let _b = host(&sock_b, trees_b, true, None);
+
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", None));
+        // Switch to Board > Jobs and park host A by switching to host B.
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.message(Msg::SelectHost(1), cx);
+        });
+        assert!(comes_to(&window, "b", Some("p2")));
+
+        // While host A is parked with active_tree == None, both SlotConfigure (SlotsChanged)
+        // and its first project ("first") arrive.
+        let first = project("first", "First", 0);
+        *trees_a.lock().unwrap() = vec![first.clone()];
+        *slots_a.lock().unwrap() = vec![olo_armada_proto::SlotInfo {
+            name: "build".into(),
+            capacity: 3,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        }];
+        ask(&window, move |app, cx| {
+            let gen_a = app.connections.generation("a").unwrap();
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::SlotsChanged)), cx);
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::TreesUpdated(vec![first]))), cx);
+        });
+
+        // Return to host A while already viewing Board > Jobs.
+        ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+        assert!(comes_to(&window, "a", Some("first")), "StatusLoaded must acquire the new first project");
+        let deadline = std::time::Instant::now() + crate::projects::test_host::WAIT;
+        while ask(&window, |app, _| app.slots.is_empty()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let slots_len = ask(&window, |app, _| app.slots.len());
+        window.close();
+        assert_eq!(slots_len, 1, "parked slots_dirty must survive return with active_tree=None and flush once StatusLoaded acquires the first project");
+    }
+
+    #[test]
+    fn select_tree_before_status_loaded_flushes_parked_slots_dirty() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("select-tree-before-status");
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let trees_a = Arc::new(Mutex::new(Vec::<TreeSummary>::new()));
+        let trees_b = Arc::new(Mutex::new(vec![project("p2", "Two", 1)]));
+        let slots_a = Arc::new(Mutex::new(Vec::<olo_armada_proto::SlotInfo>::new()));
+        let hold_status = Arc::new(AtomicBool::new(false));
+        let status_timed_out = Arc::new(AtomicBool::new(false));
+        let (status_held_tx, status_held_rx) = std::sync::mpsc::channel();
+        let status_held_tx = Arc::new(Mutex::new(Some(status_held_tx)));
+        let (status_rel_tx, status_rel_rx) = std::sync::mpsc::channel::<()>();
+        let status_rel_rx = Arc::new(Mutex::new(status_rel_rx));
+
+        let base_a = host_answers(trees_a.clone(), Vec::new(), true, None);
+        let slots_a_srv = slots_a.clone();
+        let hold_status_srv = hold_status.clone();
+        let status_timed_out_srv = status_timed_out.clone();
+        let _a = serve(&sock_a, move |req| match req {
+            Request::SlotList => Ok(ResponseData::Slots(slots_a_srv.lock().unwrap().clone())),
+            // Refuse project-only AgentList while DaemonStatus is held (without blocking the
+            // shared lists pipe) so `Msg::Refreshed` cannot mask SelectTree's direct flush.
+            Request::AgentList { tree_id: Some(t), .. } if t == "first" && hold_status_srv.load(Ordering::SeqCst) => {
+                Err(("busy".into(), "project read refused".into()))
+            }
+            Request::DaemonStatus if hold_status_srv.load(Ordering::SeqCst) => {
+                if let Some(tx) = status_held_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if status_rel_rx.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT).is_err() {
+                    status_timed_out_srv.store(true, Ordering::SeqCst);
+                }
+                base_a(req)
+            }
+            _ => base_a(req),
+        });
+        let _b = host(&sock_b, trees_b, true, None);
+
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", None));
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.message(Msg::SelectHost(1), cx);
+        });
+        assert!(comes_to(&window, "b", Some("p2")));
+
+        // While host A is parked with active_tree == None, both SlotsChanged and TreesUpdated([first])
+        // arrive; arm the DaemonStatus hold so StatusLoaded stays in flight when we return.
+        let first = project("first", "First", 0);
+        *trees_a.lock().unwrap() = vec![first.clone()];
+        *slots_a.lock().unwrap() = vec![olo_armada_proto::SlotInfo {
+            name: "build".into(),
+            capacity: 3,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        }];
+        hold_status.store(true, Ordering::SeqCst);
+        ask(&window, move |app, cx| {
+            let gen_a = app.connections.generation("a").unwrap();
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::SlotsChanged)), cx);
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::TreesUpdated(vec![first]))), cx);
+        });
+
+        // Return to host A on Board > Jobs; StatusLoaded is held in flight while TreesUpdated's
+        // project is already listed and active_tree is still None.
+        ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+        status_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("StatusLoaded ask_status reached server");
+        // User picks project 0 via Msg::SelectTree(0) BEFORE StatusLoaded finishes!
+        ask(&window, |app, cx| app.message(Msg::SelectTree(0), cx));
+        assert!(comes_to(&window, "a", Some("first")), "SelectTree(0) must pick first project");
+        // Keep DaemonStatus held until SlotList finishes and the refused AgentList lands,
+        // proving neither `trees_told` nor `Msg::Refreshed` masked SelectTree's direct flush.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while ask(&window, |app, _| app.slots.is_empty() || app.project_unread.is_none()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (slots_before_status, project_unread) = ask(&window, |app, _| (app.slots.len(), app.project_unread.clone()));
+        let timed_out = status_timed_out.load(Ordering::SeqCst);
+        let _ = status_rel_tx.send(());
+        window.close();
+        assert!(!timed_out, "DaemonStatus hold must not time out before slots flush");
+        assert!(project_unread.is_some(), "AgentList refusal must land as project_unread so Refreshed cannot mask SelectTree");
+        assert_eq!(slots_before_status, 1, "selecting project 0 via Msg::SelectTree(0) before StatusLoaded must flush parked slots_dirty");
+    }
+
+    #[test]
+    fn go_to_person_on_board_before_status_loaded_flushes_parked_slots_dirty() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("go-person-parked-slots");
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let trees_a = Arc::new(Mutex::new(Vec::<TreeSummary>::new()));
+        let trees_b = Arc::new(Mutex::new(vec![project("p2", "Two", 1)]));
+        let slots_a = Arc::new(Mutex::new(Vec::<olo_armada_proto::SlotInfo>::new()));
+        let hold_status = Arc::new(AtomicBool::new(false));
+        let status_timed_out = Arc::new(AtomicBool::new(false));
+        let (status_held_tx, status_held_rx) = std::sync::mpsc::channel::<()>();
+        let status_held_tx = Arc::new(Mutex::new(Some(status_held_tx)));
+        let (status_rel_tx, status_rel_rx) = std::sync::mpsc::channel::<()>();
+        let status_rel_rx = Arc::new(Mutex::new(status_rel_rx));
+
+        let base_a = host_answers(trees_a.clone(), Vec::new(), true, None);
+        let slots_a_srv = slots_a.clone();
+        let hold_status_srv = hold_status.clone();
+        let status_timed_out_srv = status_timed_out.clone();
+        let _a = serve(&sock_a, move |req| match req {
+            Request::SlotList => Ok(ResponseData::Slots(slots_a_srv.lock().unwrap().clone())),
+            // Refuse project-only AgentList while DaemonStatus is held (without blocking the
+            // shared lists pipe) so `Msg::Refreshed` cannot mask GoToPerson's direct flush.
+            Request::AgentList { tree_id: Some(t), .. } if t == "first" && hold_status_srv.load(Ordering::SeqCst) => {
+                Err(("busy".into(), "project read refused".into()))
+            }
+            Request::DaemonStatus if hold_status_srv.load(Ordering::SeqCst) => {
+                if let Some(tx) = status_held_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if status_rel_rx.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT).is_err() {
+                    status_timed_out_srv.store(true, Ordering::SeqCst);
+                }
+                base_a(req)
+            }
+            _ => base_a(req),
+        });
+        let _b = host(&sock_b, trees_b, true, None);
+
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", None));
+        ask(&window, |app, cx| {
+            app.status.as_mut().expect("host A status loaded").presence_channel = true;
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.message(Msg::SelectHost(1), cx);
+        });
+        assert!(comes_to(&window, "b", Some("p2")));
+
+        // While host A is parked with active_tree == None, SlotsChanged, TreesUpdated([first]),
+        // and PresenceUpdated(sam on first/Board) arrive; keep DaemonStatus held on return.
+        let first = project("first", "First", 0);
+        *trees_a.lock().unwrap() = vec![first.clone()];
+        *slots_a.lock().unwrap() = vec![olo_armada_proto::SlotInfo {
+            name: "build".into(),
+            capacity: 3,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        }];
+        hold_status.store(true, Ordering::SeqCst);
+        ask(&window, move |app, cx| {
+            let gen_a = app.connections.generation("a").unwrap();
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::SlotsChanged)), cx);
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::TreesUpdated(vec![first]))), cx);
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::PresenceUpdated(vec![someone_in("sam", "first")]))), cx);
+        });
+
+        // Return to host A on Board > Jobs; DaemonStatus stays held while active_tree is None.
+        ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+        status_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("StatusLoaded ask_status reached server");
+        // Choose Sam (on Board in project `first`) via Who's Here BEFORE StatusLoaded finishes!
+        ask(&window, |app, cx| app.message(Msg::GoToPerson("sam".into()), cx));
+        assert!(comes_to(&window, "a", Some("first")), "GoToPerson must pick Sam's project");
+
+        // Slots MUST load while DaemonStatus is held and AgentList is refused (never masked).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while ask(&window, |app, _| app.slots.is_empty() || app.project_unread.is_none()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (slots_before_status, project_unread) = ask(&window, |app, _| (app.slots.len(), app.project_unread.clone()));
+        let timed_out = status_timed_out.load(Ordering::SeqCst);
+        let _ = status_rel_tx.send(());
+        window.close();
+        assert!(!timed_out, "DaemonStatus hold must not time out before slots flush");
+        assert!(project_unread.is_some(), "AgentList refusal must land as project_unread so Refreshed cannot mask GoToPerson");
+        assert_eq!(slots_before_status, 1, "GoToPerson on Board before StatusLoaded must flush parked slots_dirty");
+    }
+
+    #[test]
+    fn refresh_project_failed_job_list_preserves_jobs_in_both_orders() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+
+        let make_job = |id: &str| -> olo_armada_proto::JobRecord {
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "tree_id": "first", "name": id, "command": ["true"],
+                "cwd": "/tmp", "status": "running", "created_at": 1
+            }))
+            .unwrap()
+        };
+        let make_agent = |handle: &str| -> AgentView {
+            serde_json::from_value(serde_json::json!({
+                "agent_id": handle, "handle": handle, "tree_id": "first",
+                "cli": CliKind::Claude, "cwd": "/tmp", "state": AgentState::Working, "updated_at": 1
+            }))
+            .unwrap()
+        };
+        let make_slot = |name: &str| olo_armada_proto::SlotInfo {
+            name: name.into(),
+            capacity: 3,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        };
+
+        let dir = crate::test_dir::TestDir::new("refresh-job-fail");
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let trees_a = Arc::new(Mutex::new(vec![project("first", "First", 1)]));
+        let trees_b = Arc::new(Mutex::new(vec![project("p2", "Two", 1)]));
+        let agents_a = Arc::new(Mutex::new(vec![make_agent("lead-0")]));
+        let current_job = Arc::new(Mutex::new(make_job("j1")));
+        let current_slot = Arc::new(Mutex::new(make_slot("build")));
+        let fail_jobs = Arc::new(AtomicBool::new(false));
+        let fail_first_job_call = Arc::new(AtomicUsize::new(0));
+        let job_list_calls = Arc::new(AtomicUsize::new(0));
+        let hold_slot = Arc::new(AtomicBool::new(false));
+        let (slot_held_tx, slot_held_rx) = std::sync::mpsc::channel::<()>();
+        let slot_held_tx = Arc::new(Mutex::new(Some(slot_held_tx)));
+        let (slot_rel_tx, slot_rel_rx) = std::sync::mpsc::channel::<()>();
+        let slot_rel_rx = Arc::new(Mutex::new(slot_rel_rx));
+
+        let base_a = host_answers(trees_a.clone(), Vec::new(), true, None);
+        let agents_a_srv = agents_a.clone();
+        let current_job_srv = current_job.clone();
+        let current_slot_srv = current_slot.clone();
+        let fail_jobs_srv = fail_jobs.clone();
+        let fail_first_srv = fail_first_job_call.clone();
+        let job_list_calls_srv = job_list_calls.clone();
+        let hold_slot_srv = hold_slot.clone();
+        let _a = serve(&sock_a, move |req| match req {
+            Request::AgentList { tree_id: Some(t), .. } if t == "first" => Ok(ResponseData::Agents(agents_a_srv.lock().unwrap().clone())),
+            Request::JobList { tree_id, .. } if tree_id == "first" => {
+                job_list_calls_srv.fetch_add(1, Ordering::SeqCst);
+                if fail_jobs_srv.load(Ordering::SeqCst) || fail_first_srv.fetch_sub(1, Ordering::SeqCst) > 0 {
+                    // Saturate back to 0 if fetch_sub underflowed when disabled.
+                    if !fail_jobs_srv.load(Ordering::SeqCst) {
+                        let _ = fail_first_srv.compare_exchange(usize::MAX, 0, Ordering::SeqCst, Ordering::SeqCst);
+                    }
+                    Err(("busy".into(), "jobs store busy".into()))
+                } else {
+                    let _ = fail_first_srv.compare_exchange(usize::MAX, 0, Ordering::SeqCst, Ordering::SeqCst);
+                    Ok(ResponseData::Jobs(vec![current_job_srv.lock().unwrap().clone()]))
+                }
+            }
+            Request::SlotList if hold_slot_srv.load(Ordering::SeqCst) => {
+                hold_slot_srv.store(false, Ordering::SeqCst);
+                if let Some(tx) = slot_held_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let _ = slot_rel_rx.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT);
+                Ok(ResponseData::Slots(vec![current_slot_srv.lock().unwrap().clone()]))
+            }
+            Request::SlotList => Ok(ResponseData::Slots(vec![current_slot_srv.lock().unwrap().clone()])),
+            Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+            _ => base_a(req),
+        });
+        let _b = host(&sock_b, trees_b, true, None);
+
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", Some("first")));
+        let conn = ask(&window, |app, _| app.conn.clone().unwrap());
+
+        // Order A: refresh_project and reload_jobs start at the exact same push count;
+        // JobsLoaded returns valid [j1] first, then late refresh_project (real fetch_project
+        // with AgentList ok + JobList Err) arrives second. Must preserve [j1] with zero
+        // redundant retry (no pending reload in the same callback and no extra JobList RPC).
+        fail_jobs.store(true, Ordering::SeqCst);
+        *agents_a.lock().unwrap() = vec![make_agent("lead-a")];
+        let (visit, asked) = ask(&window, |app, _| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.jobs.clear();
+            app.slots.clear();
+            (app.connect_generation, app.pushed.count())
+        });
+        let snap_a = fetch_project(&conn, "first".into(), Some(asked)).expect("fetch_project succeeds when AgentList succeeds and JobList fails");
+        let calls_before_a = job_list_calls.load(Ordering::SeqCst);
+        let j1_a = make_job("j1");
+        let s1_a = make_slot("build");
+        let (jobs_a, slots_a, agents_a_seen, dirty_a, pending_a) = ask(&window, move |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::JobsLoaded(visit, "first".into(), Some(vec![j1_a]), Some(vec![s1_a]), Some(Vec::new())), cx);
+            app.message(Msg::Refreshed(from, Ok(Box::new(snap_a))), cx);
+            (
+                app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>(),
+                app.slots.len(),
+                app.agents.iter().any(|a| a.handle == "lead-a"),
+                app.board_pane.fleet.jobs_dirty,
+                app.board_pane.fleet.has_pending_reload(),
+            )
+        });
+        assert!(agents_a_seen, "Order A: Refreshed snapshot must still apply AgentList");
+        assert_eq!(jobs_a, vec!["j1".to_owned()], "Order A: late refresh_project with failed JobList must not erase valid jobs from JobsLoaded");
+        assert_eq!(slots_a, 1);
+        assert!(!dirty_a, "Order A: already-loaded jobs from JobsLoaded must not leave jobs_dirty set");
+        assert!(!pending_a, "Order A: late refresh_project must not queue a redundant reload_jobs batch");
+        assert_eq!(job_list_calls.load(Ordering::SeqCst), calls_before_a, "Order A: late refresh_project must issue zero extra JobList RPCs");
+
+        // Order B: refresh_project with failed JobList finishes FIRST while a real reload_jobs
+        // is in flight (held at SlotList), then JobsLoaded finishes second.
+        *agents_a.lock().unwrap() = vec![make_agent("lead-b")];
+        let asked_b = ask(&window, |app, _| app.pushed.count());
+        let snap_b = fetch_project(&conn, "first".into(), Some(asked_b)).expect("Order B fetch_project succeeds");
+        fail_jobs.store(false, Ordering::SeqCst);
+        hold_slot.store(true, Ordering::SeqCst);
+        ask(&window, |app, cx| {
+            app.slots.clear();
+            app.reload_jobs(cx);
+        });
+        slot_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("Order B: reload_jobs reached SlotList");
+        let (mid_jobs, agents_b_seen) = ask(&window, move |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::Refreshed(from, Ok(Box::new(snap_b))), cx);
+            (
+                app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>(),
+                app.agents.iter().any(|a| a.handle == "lead-b"),
+            )
+        });
+        let _ = slot_rel_tx.send(());
+        let deadline = std::time::Instant::now() + crate::projects::test_host::WAIT;
+        while ask(&window, |app, _| app.slots.is_empty() || app.board_pane.fleet.has_pending_reload()) {
+            assert!(std::time::Instant::now() < deadline, "Order B: JobsLoaded did not finish after SlotList released");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (jobs_b, slots_b, dirty_b) = ask(&window, |app, _| {
+            (app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>(), app.slots.len(), app.board_pane.fleet.jobs_dirty)
+        });
+        assert!(agents_b_seen, "Order B: Refreshed snapshot must apply AgentList");
+        assert_eq!(mid_jobs, vec!["j1".to_owned()], "Order B: Refreshed with failed JobList must preserve known jobs before JobsLoaded arrives");
+        assert_eq!(jobs_b, vec!["j1".to_owned()]);
+        assert_eq!(slots_b, 1);
+        assert!(!dirty_b);
+
+        // Standalone refresh_project with failed JobList while off Board > Jobs (no reload_jobs
+        // in flight): must preserve known jobs and mark jobs_dirty so Jobs reloads when opened.
+        hold_slot.store(false, Ordering::SeqCst);
+        fail_jobs.store(true, Ordering::SeqCst);
+        *agents_a.lock().unwrap() = vec![make_agent("lead-c")];
+        let asked = ask(&window, |app, _| {
+            app.tab = MainTab::Agent;
+            app.board_pane.fleet.jobs_dirty = false;
+            app.pushed.count()
+        });
+        let snap_c = fetch_project(&conn, "first".into(), Some(asked)).expect("standalone fetch_project succeeds");
+        let (jobs_c, agents_c_seen, dirty_c) = ask(&window, move |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::Refreshed(from, Ok(Box::new(snap_c))), cx);
+            (
+                app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>(),
+                app.agents.iter().any(|a| a.handle == "lead-c"),
+                app.board_pane.fleet.jobs_dirty,
+            )
+        });
+        assert!(agents_c_seen);
+        assert_eq!(jobs_c, vec!["j1".to_owned()], "standalone refresh_project with failed JobList must preserve known jobs");
+        assert!(dirty_c, "standalone refresh_project with failed JobList must mark jobs_dirty");
+
+        // End-to-end GoToPerson on Board with parked slots_dirty where the first JobList fails
+        // and the second succeeds with a distinct job ID (j2) and slot (release) so cached rows
+        // from Order B cannot mask a missed update.
+        fail_jobs.store(false, Ordering::SeqCst);
+        *trees_a.lock().unwrap() = Vec::new();
+        ask(&window, |app, cx| {
+            app.status.as_mut().expect("host A status loaded").presence_channel = true;
+            app.set_active_tree(None, cx);
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.message(Msg::SelectHost(1), cx);
+        });
+        assert!(comes_to(&window, "b", Some("p2")));
+        let first = project("first", "First", 1);
+        *trees_a.lock().unwrap() = vec![first.clone()];
+        *agents_a.lock().unwrap() = vec![make_agent("lead-d")];
+        *current_job.lock().unwrap() = make_job("j2");
+        *current_slot.lock().unwrap() = make_slot("release");
+        fail_first_job_call.store(1, Ordering::SeqCst);
+        let calls_before_d = job_list_calls.load(Ordering::SeqCst);
+        ask(&window, move |app, cx| {
+            let gen_a = app.connections.generation("a").unwrap();
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::SlotsChanged)), cx);
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::TreesUpdated(vec![first]))), cx);
+            app.message(Msg::HostPush("a".into(), gen_a, Box::new(ServerPush::PresenceUpdated(vec![someone_in("sam", "first")]))), cx);
+        });
+        ask(&window, |app, cx| {
+            app.message(Msg::SelectHost(0), cx);
+            app.message(Msg::GoToPerson("sam".into()), cx);
+        });
+        assert!(comes_to(&window, "a", Some("first")));
+        let deadline = std::time::Instant::now() + crate::projects::test_host::WAIT;
+        while job_list_calls.load(Ordering::SeqCst) < calls_before_d + 2
+            || ask(&window, |app, _| {
+                app.board_pane.fleet.has_pending_reload()
+                    || !app.agents.iter().any(|a| a.handle == "lead-d")
+                    || !app.jobs.iter().any(|j| j.job_id == "j2")
+                    || !app.slots.iter().any(|s| s.name == "release")
+            })
+        {
+            assert!(std::time::Instant::now() < deadline, "end-to-end GoToPerson timed out waiting for lead-d, j2, release, and both batches to finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (final_jobs, final_slots, saw_lead_d) = ask(&window, |app, _| {
+            (
+                app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>(),
+                app.slots.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+                app.agents.iter().any(|a| a.handle == "lead-d"),
+            )
+        });
+        window.close();
+        assert!(saw_lead_d, "end-to-end GoToPerson must apply lead-d");
+        assert_eq!(final_jobs, vec!["j2".to_owned()], "end-to-end GoToPerson must load fresh j2 when one JobList fails");
+        assert_eq!(final_slots, vec!["release".to_owned()], "end-to-end GoToPerson must load fresh release slot");
+    }
+
+    #[test]
+    fn reconnect_failed_job_list_retries_on_visible_jobs_page() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("reconnect-job-fail");
+        let sock = dir.join("a.sock");
+        let trees = Arc::new(Mutex::new(vec![project("first", "First", 1)]));
+        let phase = Arc::new(AtomicUsize::new(0));
+        let make_job = |id: &str| -> olo_armada_proto::JobRecord {
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "tree_id": "first", "name": id, "command": ["true"],
+                "cwd": "/tmp", "status": "running", "created_at": 1
+            }))
+            .unwrap()
+        };
+        let base = host_answers(trees, Vec::new(), true, None);
+        let phase_srv = phase.clone();
+        let _a = serve(&sock, move |req| match req {
+            Request::JobList { tree_id, .. } if tree_id == "first" => match phase_srv.load(Ordering::SeqCst) {
+                0 => Ok(ResponseData::Jobs(vec![make_job("j-old")])),
+                1 => {
+                    phase_srv.store(2, Ordering::SeqCst);
+                    Err(("busy".into(), "jobs store busy".into()))
+                }
+                _ => Ok(ResponseData::Jobs(vec![make_job("j-new")])),
+            },
+            Request::SlotList => Ok(ResponseData::Slots(Vec::new())),
+            Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+            _ => base(req),
+        });
+
+        let window = window_on(vec![local_host("a", &sock)], None);
+        assert!(comes_to(&window, "a", Some("first")));
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            cx.invalidate();
+        });
+        assert_eq!(ask(&window, |app, _| app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>()), vec!["j-old".to_owned()]);
+
+        // Reconnect with no saved visit and no pushes; reconnect's snapshot JobList returns
+        // busy once, and the visible Jobs page must retry and load j-new automatically.
+        phase.store(1, Ordering::SeqCst);
+        ask(&window, |app, cx| app.reconnect_host("a", false, cx));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ask(&window, |app, _| !app.jobs.iter().any(|j| j.job_id == "j-new")) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let jobs_after = ask(&window, |app, _| app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>());
+        window.close();
+        assert_eq!(jobs_after, vec!["j-new".to_owned()], "visible Jobs page must retry when reconnect snapshot JobList fails once");
+    }
+
+    #[test]
+    fn restored_gen_zero_jobs_reload_does_not_mask_b_or_overwrite_aba() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let make_job = |id: &str, tree: &str| -> olo_armada_proto::JobRecord {
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "tree_id": tree, "name": id, "command": ["true"],
+                "cwd": "/tmp", "status": "running", "created_at": 1
+            }))
+            .unwrap()
+        };
+        let make_slot = |name: &str| olo_armada_proto::SlotInfo {
+            name: name.into(),
+            capacity: 2,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        };
+
+        // Part A: Restored window on project A keeps project_generation == 0. Start reload_jobs
+        // on A (gen 0, held in SlotList), switch to B (gen 1) where B's refresh_project JobList
+        // is refused once, then release A's reload; B must still get retried and load j-b.
+        {
+            let dir = crate::test_dir::TestDir::new("restored-gen0-ab");
+            let sock = dir.join("a.sock");
+            let trees = Arc::new(Mutex::new(vec![project("a", "A", 1), project("b", "B", 1)]));
+            let b_fail_once = Arc::new(AtomicUsize::new(0));
+            let hold_slot = Arc::new(AtomicBool::new(false));
+            let (slot_held_tx, slot_held_rx) = std::sync::mpsc::channel::<()>();
+            let slot_held_tx = Arc::new(Mutex::new(Some(slot_held_tx)));
+            let (slot_rel_tx, slot_rel_rx) = std::sync::mpsc::channel::<()>();
+            let slot_rel_rx = Arc::new(Mutex::new(slot_rel_rx));
+
+            let base = host_answers(trees, Vec::new(), true, None);
+            let b_fail_srv = b_fail_once.clone();
+            let hold_slot_srv = hold_slot.clone();
+            let _a = serve(&sock, move |req| match req {
+                Request::JobList { tree_id, .. } if tree_id == "a" => Ok(ResponseData::Jobs(vec![make_job("j-a", "a")])),
+                Request::JobList { tree_id, .. } if tree_id == "b" => {
+                    if b_fail_srv.fetch_sub(1, Ordering::SeqCst) > 0 {
+                        Err(("busy".into(), "b jobs busy".into()))
+                    } else {
+                        let _ = b_fail_srv.compare_exchange(usize::MAX, 0, Ordering::SeqCst, Ordering::SeqCst);
+                        Ok(ResponseData::Jobs(vec![make_job("j-b", "b")]))
+                    }
+                }
+                Request::SlotList if hold_slot_srv.load(Ordering::SeqCst) => {
+                    hold_slot_srv.store(false, Ordering::SeqCst);
+                    if let Some(tx) = slot_held_tx.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    let _ = slot_rel_rx.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT);
+                    Ok(ResponseData::Slots(vec![make_slot("s1")]))
+                }
+                Request::SlotList => Ok(ResponseData::Slots(vec![make_slot("s1")])),
+                Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+                _ => base(req),
+            });
+
+            let saved = SavedWindowState { host_id: Some("h".into()), tree_id: Some("a".into()), ..Default::default() };
+            let window = window_on(vec![local_host("h", &sock)], Some(saved));
+            assert!(comes_to(&window, "h", Some("a")));
+            let (gen0, conn) = ask(&window, |app, cx| {
+                app.tab = MainTab::Board;
+                app.board_pane.view = crate::board::BoardView::Jobs;
+                cx.invalidate();
+                (app.project_generation, app.conn.clone().unwrap())
+            });
+            assert_eq!(gen0, 0, "restored window confirming saved project A must stay at project_generation 0");
+
+            // Prepare B's failed-JobList snapshot via real fetch_project BEFORE holding lists pipe.
+            b_fail_once.store(1, Ordering::SeqCst);
+            let snap_b = fetch_project(&conn, "b".into(), None).expect("fetch_project for B succeeds with failed JobList");
+
+            // Hold A's gen-0 reload_jobs in flight, then switch to B (gen 1) and deliver B's failed snapshot.
+            hold_slot.store(true, Ordering::SeqCst);
+            ask(&window, |app, cx| app.reload_jobs(cx));
+            slot_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("A gen-0 reload_jobs reached SlotList");
+            ask(&window, move |app, cx| {
+                let from = Arc::downgrade(app.conn.as_ref().unwrap());
+                app.set_active_tree(Some("b".into()), cx);
+                app.message(Msg::Refreshed(from, Ok(Box::new(snap_b))), cx);
+            });
+            let _ = slot_rel_tx.send(());
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while ask(&window, |app, _| !app.jobs.iter().any(|j| j.job_id == "j-b")) {
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let b_jobs = ask(&window, |app, _| app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>());
+            window.close();
+            assert_eq!(b_jobs, vec!["j-b".to_owned()], "in-flight gen-0 reload for A must not suppress B's retry after B's JobList refused");
+        }
+
+        // Part B: Restored window on A (gen 0) starts reload_jobs returning j-old (held in SlotList),
+        // switches A -> B (gen 1) -> A (gen 2) with newer j-new loaded, then A's stale gen-0
+        // JobsLoaded arrives and must NOT overwrite j-new.
+        {
+            let dir = crate::test_dir::TestDir::new("restored-gen0-aba");
+            let sock = dir.join("a.sock");
+            let trees = Arc::new(Mutex::new(vec![project("a", "A", 1), project("b", "B", 1)]));
+            let a_job = Arc::new(Mutex::new("j-old".to_owned()));
+            let hold_slot = Arc::new(AtomicBool::new(false));
+            let (slot_held_tx, slot_held_rx) = std::sync::mpsc::channel::<()>();
+            let slot_held_tx = Arc::new(Mutex::new(Some(slot_held_tx)));
+            let (slot_rel_tx, slot_rel_rx) = std::sync::mpsc::channel::<()>();
+            let slot_rel_rx = Arc::new(Mutex::new(slot_rel_rx));
+
+            let base = host_answers(trees, Vec::new(), true, None);
+            let a_job_srv = a_job.clone();
+            let hold_slot_srv = hold_slot.clone();
+            let _a = serve(&sock, move |req| match req {
+                Request::JobList { tree_id, .. } if tree_id == "a" => {
+                    let id = a_job_srv.lock().unwrap().clone();
+                    Ok(ResponseData::Jobs(vec![make_job(&id, "a")]))
+                }
+                Request::SlotList if hold_slot_srv.load(Ordering::SeqCst) => {
+                    hold_slot_srv.store(false, Ordering::SeqCst);
+                    if let Some(tx) = slot_held_tx.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    let _ = slot_rel_rx.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT);
+                    Ok(ResponseData::Slots(vec![make_slot("s1")]))
+                }
+                Request::SlotList => Ok(ResponseData::Slots(vec![make_slot("s1")])),
+                Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+                _ => base(req),
+            });
+
+            let saved = SavedWindowState { host_id: Some("h".into()), tree_id: Some("a".into()), ..Default::default() };
+            let window = window_on(vec![local_host("h", &sock)], Some(saved));
+            assert!(comes_to(&window, "h", Some("a")));
+            let gen0 = ask(&window, |app, cx| {
+                app.tab = MainTab::Board;
+                app.board_pane.view = crate::board::BoardView::Jobs;
+                cx.invalidate();
+                app.project_generation
+            });
+            assert_eq!(gen0, 0);
+
+            hold_slot.store(true, Ordering::SeqCst);
+            ask(&window, |app, cx| app.reload_jobs(cx));
+            slot_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("A gen-0 reload_jobs reached SlotList");
+
+            // Switch A (gen 0) -> B (gen 1) -> A (gen 2) and install newer j-new on A (gen 2).
+            *a_job.lock().unwrap() = "j-new".into();
+            let j_new = make_job("j-new", "a");
+            let gen2 = ask(&window, move |app, cx| {
+                app.set_active_tree(Some("b".into()), cx);
+                app.set_active_tree(Some("a".into()), cx);
+                app.jobs = vec![j_new];
+                app.project_generation
+            });
+            assert_eq!(gen2, 2);
+
+            // Release stale gen-0 JobsLoaded ([j-old]) and wait until no reload is pending.
+            let _ = slot_rel_tx.send(());
+            let deadline = std::time::Instant::now() + crate::projects::test_host::WAIT;
+            while ask(&window, |app, _| app.board_pane.fleet.has_pending_reload()) {
+                assert!(std::time::Instant::now() < deadline, "stale gen-0 reload never finished");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let jobs_after = ask(&window, |app, _| app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>());
+            window.close();
+            assert_eq!(jobs_after, vec!["j-new".to_owned()], "stale gen-0 JobsLoaded for A must not overwrite newer gen-2 jobs on A -> B -> A");
+        }
+    }
+
+    #[test]
+    fn slots_changed_during_refresh_does_not_drop_valid_jobs_on_failed_reload() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let make_job = |id: &str| -> olo_armada_proto::JobRecord {
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "tree_id": "first", "name": id, "command": ["true"],
+                "cwd": "/tmp", "status": "running", "created_at": 1
+            }))
+            .unwrap()
+        };
+        let make_slot = |name: &str| olo_armada_proto::SlotInfo {
+            name: name.into(),
+            capacity: 2,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        };
+
+        let dir = crate::test_dir::TestDir::new("slots-push-during-refresh");
+        let sock = dir.join("a.sock");
+        let trees = Arc::new(Mutex::new(vec![project("first", "First", 1)]));
+        let job_mode = Arc::new(AtomicUsize::new(0)); // 0=ok [j1], 1=busy once then [j1,j2], 2=always busy
+        let job_calls = Arc::new(AtomicUsize::new(0));
+        let hold_slot = Arc::new(AtomicBool::new(false));
+        let (slot_held_tx, slot_held_rx) = std::sync::mpsc::channel::<()>();
+        let slot_held_tx = Arc::new(Mutex::new(Some(slot_held_tx)));
+        let (slot_rel_tx, slot_rel_rx) = std::sync::mpsc::channel::<()>();
+        let slot_rel_rx = Arc::new(Mutex::new(slot_rel_rx));
+
+        let base = host_answers(trees, Vec::new(), true, None);
+        let job_mode_srv = job_mode.clone();
+        let job_calls_srv = job_calls.clone();
+        let hold_slot_srv = hold_slot.clone();
+        let _a = serve(&sock, move |req| match req {
+            Request::JobList { tree_id, .. } if tree_id == "first" => {
+                job_calls_srv.fetch_add(1, Ordering::SeqCst);
+                match job_mode_srv.load(Ordering::SeqCst) {
+                    0 => Ok(ResponseData::Jobs(vec![make_job("j1")])),
+                    1 => {
+                        job_mode_srv.store(3, Ordering::SeqCst);
+                        Err(("busy".into(), "reload busy once".into()))
+                    }
+                    2 => Err(("busy".into(), "reload always busy".into())),
+                    _ => Ok(ResponseData::Jobs(vec![make_job("j1"), make_job("j2")])),
+                }
+            }
+            Request::SlotList if hold_slot_srv.load(Ordering::SeqCst) => {
+                hold_slot_srv.store(false, Ordering::SeqCst);
+                if let Some(tx) = slot_held_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let _ = slot_rel_rx.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT);
+                Ok(ResponseData::Slots(vec![make_slot("s2")]))
+            }
+            Request::SlotList => Ok(ResponseData::Slots(vec![make_slot("s2")])),
+            Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+            _ => base(req),
+        });
+
+        let window = window_on(vec![local_host("a", &sock)], None);
+        assert!(comes_to(&window, "a", Some("first")));
+        let (conn, asked_n) = ask(&window, |app, cx| {
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.jobs.clear();
+            app.slots.clear();
+            cx.invalidate();
+            (app.conn.clone().unwrap(), app.pushed.count())
+        });
+
+        // 1. Project refresh asked at count N brings valid [j1] while self.jobs is empty.
+        job_mode.store(0, Ordering::SeqCst);
+        let snap = fetch_project(&conn, "first".into(), Some(asked_n)).expect("fetch_project brings valid [j1]");
+
+        // 2. Real SlotsChanged push arrives at N+1 BEFORE Refreshed lands, starting reload_jobs
+        // whose JobList returns busy once (then [j1, j2] on recovery retry).
+        job_mode.store(1, Ordering::SeqCst);
+        hold_slot.store(true, Ordering::SeqCst);
+        ask(&window, |app, cx| {
+            app.message(Msg::Push(Box::new(ServerPush::SlotsChanged)), cx);
+        });
+        slot_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("SlotsChanged reload_jobs reached SlotList");
+
+        // 3. Refreshed([j1]) arrives FIRST while reload_jobs is in flight: must NOT drop [j1]!
+        let jobs_on_refresh = ask(&window, move |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::Refreshed(from, Ok(Box::new(snap))), cx);
+            app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>()
+        });
+        assert_eq!(jobs_on_refresh, vec!["j1".to_owned()], "in-flight SlotsChanged reload must not discard valid [j1] from Refreshed");
+
+        // 4. Release the failing reload_jobs batch; bounded recovery retry must bring [j1, j2].
+        let _ = slot_rel_tx.send(());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ask(&window, |app, _| app.jobs.len() < 2 || app.board_pane.fleet.has_pending_reload()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (recovered_jobs, recovered_slots, dirty_after) = ask(&window, |app, _| {
+            (
+                app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>(),
+                app.slots.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+                app.board_pane.fleet.jobs_dirty,
+            )
+        });
+        assert_eq!(recovered_jobs, vec!["j1".to_owned(), "j2".to_owned()], "visible Jobs page must recover after transient JobList refusal in SlotsChanged reload");
+        assert_eq!(recovered_slots, vec!["s2".to_owned()]);
+        assert!(!dirty_after);
+
+        // 5. Persistent busy on SlotsChanged reload must preserve [j1, j2] and stop after 1 bounded retry (no spin).
+        job_mode.store(2, Ordering::SeqCst);
+        let calls_before_persistent = job_calls.load(Ordering::SeqCst);
+        ask(&window, |app, cx| {
+            app.message(Msg::Push(Box::new(ServerPush::SlotsChanged)), cx);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while job_calls.load(Ordering::SeqCst) < calls_before_persistent + 2 || ask(&window, |app, _| app.board_pane.fleet.has_pending_reload()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let persistent_calls = job_calls.load(Ordering::SeqCst) - calls_before_persistent;
+        let (kept_jobs, dirty_persistent) = ask(&window, |app, _| (app.jobs.iter().map(|j| j.job_id.clone()).collect::<Vec<_>>(), app.board_pane.fleet.jobs_dirty));
+        window.close();
+        assert_eq!(persistent_calls, 2, "persistent JobList busy must execute initial batch + exactly 1 bounded retry, not spin");
+        assert_eq!(kept_jobs, vec!["j1".to_owned(), "j2".to_owned()], "persistent JobList busy must preserve existing jobs");
+        assert!(dirty_persistent);
+    }
+
+    #[test]
+    fn older_reload_jobs_does_not_overwrite_newer_successful_refresh() {
+        use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+
+        let make_job = |id: &str, status: &str| -> olo_armada_proto::JobRecord {
+            serde_json::from_value(serde_json::json!({
+                "job_id": id,
+                "tree_id": "first",
+                "requested_by": "lead",
+                "name": id,
+                "command": ["echo", id],
+                "cwd": "/var/tmp",
+                "status": status,
+                "created_at": 1
+            }))
+            .unwrap()
+        };
+        let make_slot = |name: &str| olo_armada_proto::SlotInfo {
+            name: name.into(),
+            capacity: 1,
+            held_by: Vec::new(),
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        };
+        let make_lock = |name: &str| olo_armada_proto::LockInfo {
+            name: name.into(),
+            held_by: None,
+            queued: Vec::new(),
+            holders: Vec::new(),
+            waiting: Vec::new(),
+        };
+        let make_presence = |handle: &str| olo_armada_proto::PresenceEntry {
+            handle: handle.into(),
+            display_name: handle.into(),
+            focused_agent: None,
+            auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 },
+            connected_at: 1,
+            places: Vec::new(),
+        };
+
+        let dir = crate::test_dir::TestDir::new("older-reload-vs-newer-refresh");
+        let sock = dir.join("a.sock");
+        let trees = Arc::new(Mutex::new(vec![project("first", "First", 1)]));
+        // phase: 0 = initial connect, 1 = old reload_jobs running/s-old/l-old (holds at SlotList),
+        // 2 = newer refresh_live succeeded/s-new/l-new (optionally holds at PresenceList).
+        let phase = Arc::new(AtomicU8::new(0));
+        // 0 = none, 1 = hold Part A reload_jobs at SlotList, 2 = hold Part B reload_jobs at SlotList.
+        let hold_old_slot_part = Arc::new(AtomicU8::new(0));
+        // 0 = none, 1 = Part A LockList returns l-old, 2 = Part B LockList returns l-old and acks.
+        let next_lock_old_part = Arc::new(AtomicU8::new(0));
+        let hold_refresh_presence = Arc::new(AtomicBool::new(false));
+        let presence_marker = Arc::new(Mutex::new(String::from("init")));
+
+        let (part_a_slot_held_tx, part_a_slot_held_rx) = std::sync::mpsc::channel::<()>();
+        let (part_a_slot_rel_tx, part_a_slot_rel_rx) = std::sync::mpsc::channel::<()>();
+        let part_a_slot_rel_rx = Arc::new(Mutex::new(part_a_slot_rel_rx));
+
+        let (part_b_slot_held_tx, part_b_slot_held_rx) = std::sync::mpsc::channel::<()>();
+        let (part_b_slot_rel_tx, part_b_slot_rel_rx) = std::sync::mpsc::channel::<()>();
+        let part_b_slot_rel_rx = Arc::new(Mutex::new(part_b_slot_rel_rx));
+        let (part_b_slot_ack_tx, part_b_slot_ack_rx) = std::sync::mpsc::channel::<()>();
+        let (part_b_lock_ack_tx, part_b_lock_ack_rx) = std::sync::mpsc::channel::<()>();
+
+        let (pres_held_tx, pres_held_rx) = std::sync::mpsc::channel::<()>();
+        let (pres_rel_tx, pres_rel_rx) = std::sync::mpsc::channel::<()>();
+        let pres_rel_rx = Arc::new(Mutex::new(pres_rel_rx));
+
+        let base = host_answers(trees, Vec::new(), true, None);
+        let phase_srv = phase.clone();
+        let hold_old_slot_srv = hold_old_slot_part.clone();
+        let next_lock_old_srv = next_lock_old_part.clone();
+        let hold_refresh_presence_srv = hold_refresh_presence.clone();
+        let presence_marker_srv = presence_marker.clone();
+        let part_a_slot_rel_srv = part_a_slot_rel_rx.clone();
+        let part_b_slot_rel_srv = part_b_slot_rel_rx.clone();
+        let pres_rel_srv = pres_rel_rx.clone();
+
+        let _srv = serve(&sock, move |req| match req {
+            Request::JobList { .. } => match phase_srv.load(Ordering::SeqCst) {
+                0 => Ok(ResponseData::Jobs(Vec::new())),
+                1 => Ok(ResponseData::Jobs(vec![make_job("j1", "running")])),
+                _ => Ok(ResponseData::Jobs(vec![make_job("j1", "succeeded")])),
+            },
+            Request::SlotList => match hold_old_slot_srv.swap(0, Ordering::SeqCst) {
+                1 => {
+                    let _ = part_a_slot_held_tx.send(());
+                    if part_a_slot_rel_srv.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT).is_err() {
+                        return Err(("timeout".into(), "Part A: SlotList hold timed out before release".into()));
+                    }
+                    next_lock_old_srv.store(1, Ordering::SeqCst);
+                    Ok(ResponseData::Slots(vec![make_slot("s-old")]))
+                }
+                2 => {
+                    let _ = part_b_slot_held_tx.send(());
+                    if part_b_slot_rel_srv.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT).is_err() {
+                        return Err(("timeout".into(), "Part B: SlotList hold timed out before release".into()));
+                    }
+                    next_lock_old_srv.store(2, Ordering::SeqCst);
+                    let _ = part_b_slot_ack_tx.send(());
+                    Ok(ResponseData::Slots(vec![make_slot("s-old")]))
+                }
+                _ if phase_srv.load(Ordering::SeqCst) >= 2 => Ok(ResponseData::Slots(vec![make_slot("s-new")])),
+                _ => Ok(ResponseData::Slots(Vec::new())),
+            },
+            Request::LockList => match next_lock_old_srv.swap(0, Ordering::SeqCst) {
+                1 => Ok(ResponseData::Locks(vec![make_lock("l-old")])),
+                2 => {
+                    let _ = part_b_lock_ack_tx.send(());
+                    Ok(ResponseData::Locks(vec![make_lock("l-old")]))
+                }
+                _ if phase_srv.load(Ordering::SeqCst) >= 2 => Ok(ResponseData::Locks(vec![make_lock("l-new")])),
+                _ => Ok(ResponseData::Locks(Vec::new())),
+            },
+            Request::PresenceList => {
+                if hold_refresh_presence_srv.swap(false, Ordering::SeqCst) {
+                    let _ = pres_held_tx.send(());
+                    if pres_rel_srv.lock().unwrap().recv_timeout(crate::projects::test_host::WAIT).is_err() {
+                        return Err(("timeout".into(), "Part A: PresenceList hold timed out before release".into()));
+                    }
+                }
+                let marker = presence_marker_srv.lock().unwrap().clone();
+                Ok(ResponseData::Presence(vec![make_presence(&marker)]))
+            }
+            _ => base(req),
+        });
+
+        let user = olo_armada_proto::UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        // Use a direct LocalUnix connection (no shared NavigationLine lists pipe) so reload_jobs
+        // paused in SlotList and concurrent refresh_live genuinely overlap on separate connections.
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, move |app, _| {
+            app.connecting = false;
+            app.conn = Some(conn);
+            app.trees = vec![project("first", "First", 1)];
+            app.active_tree = Some("first".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.jobs.clear();
+            app.slots.clear();
+            app.locks.clear();
+        });
+
+        // Part A: older reload_jobs starts first (reads j1=running, pauses at SlotList),
+        // then newer refresh_live starts second (reads j1=succeeded, s-new, l-new, pauses at
+        // PresenceList). Release reload_jobs FIRST so JobsLoaded applies before Refreshed lands.
+        phase.store(1, Ordering::SeqCst);
+        hold_old_slot_part.store(1, Ordering::SeqCst);
+        ask(&window, |app, cx| app.reload_jobs(cx));
+        part_a_slot_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("Part A: reload_jobs reached SlotList");
+
+        // Switch server to newer state (J ended) and issue full refresh_live while reload_jobs is held.
+        phase.store(2, Ordering::SeqCst);
+        *presence_marker.lock().unwrap() = "refresh-a".into();
+        hold_refresh_presence.store(true, Ordering::SeqCst);
+        ask(&window, |app, cx| app.refresh_live(cx));
+        pres_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("Part A: refresh_live reached PresenceList");
+
+        // Release older reload_jobs FIRST so its running job, s-old, and l-old apply before
+        // releasing refresh_live.
+        let _ = part_a_slot_rel_tx.send(());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ask(&window, |app, _| app.board_pane.fleet.has_pending_reload()) {
+            assert!(std::time::Instant::now() < deadline, "Part A: older reload_jobs did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            ask(&window, |app, _| app.jobs.first().map(|j| j.status)),
+            Some(olo_armada_proto::JobStatus::Running),
+            "Part A precondition: older reload_jobs applied running job first"
+        );
+        assert_eq!(
+            ask(&window, |app, _| app.slots.iter().map(|s| s.name.clone()).collect::<Vec<_>>()),
+            vec!["s-old".to_owned()],
+            "Part A precondition: older reload_jobs applied s-old first"
+        );
+
+        // Now release newer refresh_live SECOND: it MUST overwrite running/s-old with succeeded/s-new/l-new!
+        let _ = pres_rel_tx.send(());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ask(&window, |app, _| !app.presence.iter().any(|p| p.handle == "refresh-a")) {
+            assert!(std::time::Instant::now() < deadline, "Part A: newer refresh_live did not land");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (job_status_a, slots_a, locks_a) = ask(&window, |app, _| {
+            (
+                app.jobs.first().map(|j| j.status),
+                app.slots.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+                app.locks.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+            )
+        });
+        assert_eq!(job_status_a, Some(olo_armada_proto::JobStatus::Succeeded), "Part A: older reload_jobs must not overwrite newer refresh_live jobs");
+        assert_eq!(slots_a, vec!["s-new".to_owned()], "Part A: older reload_jobs must not overwrite newer refresh_live slots");
+        assert_eq!(locks_a, vec!["l-new".to_owned()], "Part A: older reload_jobs must not overwrite newer refresh_live locks");
+
+        // Part B (reverse arrival): older reload_jobs starts first (reads j1=running, pauses at
+        // SlotList), newer refresh_live starts second and lands FIRST (j1=succeeded, s-new, l-new),
+        // then older reload_jobs lands SECOND and must NOT revert succeeded/s-new back to running/s-old.
+        phase.store(1, Ordering::SeqCst);
+        hold_old_slot_part.store(2, Ordering::SeqCst);
+        ask(&window, |app, cx| app.reload_jobs(cx));
+        part_b_slot_held_rx.recv_timeout(crate::projects::test_host::WAIT).expect("Part B: reload_jobs reached SlotList");
+
+        phase.store(2, Ordering::SeqCst);
+        *presence_marker.lock().unwrap() = "refresh-b".into();
+        ask(&window, |app, cx| app.refresh_live(cx));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ask(&window, |app, _| !app.presence.iter().any(|p| p.handle == "refresh-b")) {
+            assert!(std::time::Instant::now() < deadline, "Part B: newer refresh_live did not land");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            ask(&window, |app, _| app.board_pane.fleet.has_pending_reload()),
+            "Part B: older reload_jobs must still be pending when refresh-b lands"
+        );
+        assert!(part_b_slot_ack_rx.try_recv().is_err(), "Part B: s-old must not be returned before release");
+        assert!(part_b_lock_ack_rx.try_recv().is_err(), "Part B: l-old must not be returned before release");
+        part_b_slot_rel_tx.send(()).expect("Part B: release channel must stay open");
+        part_b_slot_ack_rx.recv_timeout(crate::projects::test_host::WAIT).expect("Part B: server did not receive release and return s-old");
+        part_b_lock_ack_rx.recv_timeout(crate::projects::test_host::WAIT).expect("Part B: server did not return l-old after release");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ask(&window, |app, _| app.board_pane.fleet.has_pending_reload()) {
+            assert!(std::time::Instant::now() < deadline, "Part B: older reload_jobs did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (job_status_b, slots_b, locks_b) = ask(&window, |app, _| {
+            (
+                app.jobs.first().map(|j| j.status),
+                app.slots.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+                app.locks.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+            )
+        });
+        window.close();
+        assert_eq!(job_status_b, Some(olo_armada_proto::JobStatus::Succeeded), "Part B: late older reload_jobs must not revert newer refresh_live jobs");
+        assert_eq!(slots_b, vec!["s-new".to_owned()], "Part B: late older reload_jobs must not revert newer refresh_live slots");
+        assert_eq!(locks_b, vec!["l-new".to_owned()], "Part B: late older reload_jobs must not revert newer refresh_live locks");
+    }
 }
 
 #[cfg(test)]
@@ -17126,13 +18930,14 @@ mod heard_while_listed {
     /// What it gives back pushes more. Its jobs, `migrate` and `seed`, run on terminals it
     /// shows to whoever attaches (on older hosts, only their logs). A `job_asking` event
     /// marks `migrate` as asking before the window hears it.
-    fn host(sock: &std::path::Path, today: bool, first: Vec<ServerPush>, then: Vec<ServerPush>, again: Vec<ServerPush>) -> impl Fn(ServerPush) + use<> {
+    pub(super) fn host(sock: &std::path::Path, today: bool, first: Vec<ServerPush>, then: Vec<ServerPush>, again: Vec<ServerPush>) -> impl Fn(ServerPush) + use<> {
         observed_host(sock, today, first, then, again, None)
     }
 
     #[derive(Debug, PartialEq)]
-    enum Seen {
+    pub(super) enum Seen {
         Hello,
+        HostSyncRetry,
         Profile,
         Hearing,
         Viewing(bool),
@@ -17140,13 +18945,56 @@ mod heard_while_listed {
         Closed,
     }
 
-    fn observed_host(
+    pub(super) fn observed_host(
         sock: &std::path::Path,
         today: bool,
         first: Vec<ServerPush>,
         then: Vec<ServerPush>,
         again: Vec<ServerPush>,
         watch: Option<std::sync::mpsc::Sender<Seen>>,
+    ) -> impl Fn(ServerPush) + use<> {
+        observed_host_with_screens(sock, today, first, then, again, watch, None)
+    }
+
+    type ScreenReadReply = Result<ResponseData, (String, String)>;
+
+    #[derive(Default)]
+    pub(super) struct DialScreens {
+        before_dial: Mutex<Vec<ServerPush>>,
+        inventory: Mutex<olo_armada_proto::ScreenInventory>,
+        reads: std::sync::atomic::AtomicUsize,
+        after_list: Mutex<Option<(ServerPush, olo_armada_proto::ScreenInventory)>>,
+        gate: Mutex<Option<ScreenReadGate>>,
+        presence_gate: Mutex<Option<ScreenReadGate>>,
+        replies: Mutex<BTreeMap<usize, ScreenReadReply>>,
+    }
+
+    impl DialScreens {
+        pub(super) fn set_inventory(&self, inventory: olo_armada_proto::ScreenInventory) {
+            *self.inventory.lock().unwrap() = inventory;
+        }
+    }
+
+    pub(super) fn inventory_host(sock: &std::path::Path, inventory: olo_armada_proto::ScreenInventory) -> (Arc<DialScreens>, impl Fn(ServerPush) + use<>) {
+        let screens = Arc::new(DialScreens { inventory: Mutex::new(inventory), ..Default::default() });
+        let push = observed_host_with_screens(sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        (screens, push)
+    }
+
+    struct ScreenReadGate {
+        number: usize,
+        began: std::sync::mpsc::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+    }
+
+    fn observed_host_with_screens(
+        sock: &std::path::Path,
+        today: bool,
+        first: Vec<ServerPush>,
+        then: Vec<ServerPush>,
+        again: Vec<ServerPush>,
+        watch: Option<std::sync::mpsc::Sender<Seen>>,
+        screens: Option<Arc<DialScreens>>,
     ) -> impl Fn(ServerPush) + use<> {
         let streams: Arc<Mutex<Vec<std::os::unix::net::UnixStream>>> = Arc::default();
         let asking = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -17170,6 +19018,7 @@ mod heard_while_listed {
         .unwrap();
         let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
         let taken_at = sock.with_extension("taken");
+        let pause_hello = sock.with_extension("pause-hello");
         let (served, first) = (push.clone(), Arc::new(Mutex::new(Some(first))));
         // (What it pushes as its board is read, each time: the first, the next.)
         let boards = Arc::new(Mutex::new(vec![again, then]));
@@ -17179,6 +19028,8 @@ mod heard_while_listed {
                 let (streams, push, first, boards, listings, status, asking, taken_at) =
                     (streams.clone(), served.clone(), first.clone(), boards.clone(), listings.clone(), status.clone(), asking.clone(), taken_at.clone());
                 let watch = watch.clone();
+                let pause_hello = pause_hello.clone();
+                let screens = screens.clone();
                 std::thread::spawn(move || {
                     let mut out = stream.try_clone().unwrap();
                     let mut lines = std::io::BufReader::new(stream).lines();
@@ -17189,6 +19040,13 @@ mod heard_while_listed {
                         if line.starts_with("PRESENT ") || line == "SUBSCRIBE_PUSH" {
                             let mut streams = streams.lock().unwrap();
                             if line.starts_with("PRESENT ") {
+                                // The dial fixture supplies its older screen updates as the first
+                                // buffered words. hear_until receives one before the request batch.
+                                if let Some(screens) = &screens {
+                                    for push in std::mem::take(&mut *screens.before_dial.lock().unwrap()) {
+                                        writeln!(out, "{}", serde_json::to_string(&push).unwrap()).unwrap();
+                                    }
+                                }
                                 let present = serde_json::to_string(&ServerPush::Present { conn: 1 }).unwrap();
                                 let _ = out.write_all(format!("{present}\n").as_bytes());
                             }
@@ -17235,7 +19093,17 @@ mod heard_while_listed {
                                 if let Some(watch) = &watch {
                                     let _ = watch.send(Seen::Hello);
                                 }
+                                let by = std::time::Instant::now() + WAIT;
+                                while pause_hello.is_file() && std::time::Instant::now() < by {
+                                    std::thread::sleep(Duration::from_millis(10));
+                                }
                                 ResponseData::Hello { status: status.clone(), profile: Default::default(), trees: listed(), presence: Vec::new(), queued_notifications: Vec::new() }
+                            }
+                            Request::HostSyncRetry => {
+                                if let Some(watch) = &watch {
+                                    let _ = watch.send(Seen::HostSyncRetry);
+                                }
+                                ResponseData::HostPieces(Default::default())
                             }
                             Request::DaemonStatus => ResponseData::DaemonStatus(status.clone()),
                             Request::TreeList => {
@@ -17243,12 +19111,55 @@ mod heard_while_listed {
                                 push(first.lock().unwrap().take().unwrap_or_default());
                                 ResponseData::Trees(listed())
                             }
+                            Request::ScreenInventory if screens.is_some() => {
+                                let screens = screens.as_ref().unwrap();
+                                let rows = screens.inventory.lock().unwrap().clone();
+                                let read = screens.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                let gate = {
+                                    let mut gate = screens.gate.lock().unwrap();
+                                    if gate.as_ref().is_some_and(|gate| gate.number == read) { gate.take() } else { None }
+                                };
+                                if let Some(gate) = gate {
+                                    let _ = gate.began.send(());
+                                    let _ = gate.resume.recv_timeout(WAIT);
+                                }
+                                match screens.replies.lock().unwrap().remove(&read) {
+                                    Some(Ok(data)) => data,
+                                    Some(Err((code, why))) => {
+                                        let reply = RpcReply::err(env.id, code, why);
+                                        if writeln!(out, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                                            return;
+                                        }
+                                        continue;
+                                    }
+                                    None => ResponseData::ScreenInventory(rows),
+                                }
+                            }
+                            Request::PresenceList if screens.is_some() => {
+                                let screens = screens.as_ref().unwrap();
+                                let read = screens.reads.load(std::sync::atomic::Ordering::SeqCst);
+                                let gate = {
+                                    let mut gate = screens.presence_gate.lock().unwrap();
+                                    if gate.as_ref().is_some_and(|gate| gate.number == read) { gate.take() } else { None }
+                                };
+                                if let Some(gate) = gate {
+                                    let _ = gate.began.send(());
+                                    let _ = gate.resume.recv_timeout(WAIT);
+                                }
+                                ResponseData::Ok
+                            }
                             Request::AgentList { .. } => {
                                 let note = if listings.load(std::sync::atomic::Ordering::SeqCst) > 1 { "listed again" } else { "as listed" };
                                 ResponseData::Agents(vec![working("a", note, 2), working("c", note, 2)])
                             }
                             Request::BoardGet { .. } => {
                                 push(boards.lock().unwrap().pop().unwrap_or_default());
+                                if let Some(screens) = &screens
+                                    && let Some((change, rows)) = screens.after_list.lock().unwrap().take()
+                                {
+                                    *screens.inventory.lock().unwrap() = rows;
+                                    push(vec![change]);
+                                }
                                 ResponseData::Board(Vec::new())
                             }
                             Request::JobList { .. } => {
@@ -17274,12 +19185,12 @@ mod heard_while_listed {
         move |p| push(vec![p])
     }
 
-    fn local(id: &str, sock: &std::path::Path) -> HostEntry {
+    pub(super) fn local(id: &str, sock: &std::path::Path) -> HostEntry {
         serde_json::from_value(serde_json::json!({ "id": id, "label": id, "address": "local", "socket_path": sock })).unwrap()
     }
 
     /// A window of person dana's on `hosts`, connecting to the first.
-    fn window_of(hosts: Vec<HostEntry>) -> WindowHandle<ArmadaApp> {
+    pub(super) fn window_of(hosts: Vec<HostEntry>) -> WindowHandle<ArmadaApp> {
         let mut config = ClientConfig { active_host_id: hosts.first().map(|h| h.id.clone()), hosts, ..Default::default() };
         config.user.handle = "dana".into();
         olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx))
@@ -17927,6 +19838,659 @@ mod heard_while_listed {
         window.close();
     }
 
+    fn running_screen_inventory(name: &str) -> olo_armada_proto::ScreenInventory {
+        olo_armada_proto::ScreenInventory {
+            screens: vec![RemoteScreenInfo { screen_id: name.into(), name: name.into(), running: true, width: 1280, height: 800, ..Default::default() }],
+            complete: true,
+            account_complete: true,
+            ..Default::default()
+        }
+    }
+
+    fn await_host(window: &WindowHandle<ArmadaApp>, id: &'static str, foreground: bool) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while !ask(window, move |app, _| matches!(app.connections.states().get(id), Some(host_dialog::HostState::Connected)) && (!foreground || app.connected_host_id.as_deref() == Some(id))) {
+            assert!(std::time::Instant::now() < deadline, "host {id} did not connect");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn await_screen_recheck(window: &WindowHandle<ArmadaApp>, id: &'static str) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while ask(window, move |app, _| app.connections.completed_screen_rechecks(id)) == 0 {
+            assert!(std::time::Instant::now() < deadline, "host {id} did not finish its inventory recheck");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn issue209_dial_buffered_screen_push_preserves_foreground_inventory() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("dial-screen-foreground");
+        let sock = dir.join("a.sock");
+        let screens = Arc::new(DialScreens { inventory: Mutex::new(running_screen_inventory("web")), ..Default::default() });
+        let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        let fixture = screens.clone();
+        ask(&window, move |app, cx| {
+            let web = serde_json::from_value(serde_json::json!({"name":"web", "title":"Carried browser", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+            app.screens_pane.seed_ready_for_test(vec![web]);
+            *fixture.before_dial.lock().unwrap() = vec![ServerPush::ScreensUpdated(Vec::new())];
+            let lost = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::PushEnded(lost), cx);
+        });
+        await_host(&window, "box", true);
+        await_screen_recheck(&window, "box");
+        let (names, carried) = ask(&window, |app, _| (app.running_screen_names_for_hold(), app.screens_for_hold().iter().any(|row| row.screen_id == "web" && row.name == "Carried browser")));
+        assert_eq!(screens.reads.load(std::sync::atomic::Ordering::SeqCst), 3, "only the dial with an overlapping screen push should recheck its inventory");
+        assert_eq!(names, ["web"], "an older buffered screen push superseded the foreground dial inventory");
+        assert!(carried, "the buffered push discarded the carried helper row");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_dial_buffered_screen_push_preserves_parked_inventory() {
+        let _lint = olo_kit::lint::Lint::new();
+        for typed in [false, true] {
+            let dir = crate::test_dir::TestDir::new("dial-screen-parked");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let _a = host(&a, true, Vec::new(), Vec::new(), Vec::new());
+            let old = if typed {
+                ServerPush::ScreenInventoryUpdated(olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() })
+            } else {
+                ServerPush::ScreensUpdated(Vec::new())
+            };
+            let screens = Arc::new(DialScreens { before_dial: Mutex::new(vec![old]), inventory: Mutex::new(running_screen_inventory("web")), ..Default::default() });
+            let _b = observed_host_with_screens(&b, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let window = window_of(vec![local("front", &a), local("back", &b)]);
+            await_host(&window, "front", true);
+            await_host(&window, "back", false);
+            await_screen_recheck(&window, "back");
+            ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+            await_host(&window, "back", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["web"], "an older buffered push superseded the parked dial inventory (typed={typed})");
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_dial_recheck_reads_a_newer_buffered_screen_change() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("dial-screen-newer");
+        let sock = dir.join("a.sock");
+        let newer = running_screen_inventory("review");
+        let screens = Arc::new(DialScreens {
+            before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+            inventory: Mutex::new(running_screen_inventory("web")),
+            after_list: Mutex::new(Some((ServerPush::ScreensUpdated(newer.screens.clone()), newer))),
+            ..Default::default()
+        });
+        let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        await_screen_recheck(&window, "box");
+        assert_eq!(screens.reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review"], "the recheck did not recover the screen change that followed the dial's inventory reply");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_leaving_a_lost_helm_visit_preserves_the_redial_inventory() {
+        carried_account_redial(false);
+    }
+
+    #[test]
+    fn issue209_parked_redial_preserves_helper_only_account_rows() {
+        carried_account_redial(true);
+    }
+
+    fn carried_account_redial(parked: bool) {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("carried-account-redial");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let _other = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+        let run_inventory = |id: &str, complete: bool| {
+            let mut inventory = running_screen_inventory(id);
+            inventory.screens[0].tree_id = Some("t".into());
+            inventory.screens[0].runtime = Some("/fixture/run".into());
+            inventory.complete = complete;
+            inventory.account_complete = complete;
+            inventory.account_unknown = Some(!complete);
+            inventory
+        };
+        let screens = Arc::new(DialScreens { inventory: Mutex::new(run_inventory("qa@r6", true)), ..Default::default() });
+        let _host = observed_host_with_screens(&a, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+        let window = window_of(vec![local("box", &a), local("other", &b)]);
+        await_host(&window, "box", true);
+        await_host(&window, "other", false);
+        // The account helper has a row that the daemon has never listed.
+        ask(&window, |app, cx| {
+            let notes = serde_json::from_value(serde_json::json!({"name":"notes", "title":"Carried notes", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+            app.screens_pane.hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus { installed: Some("0.1.0".into()), ..Default::default() }, screens: vec![notes] }, cx);
+            app.screens_listed(cx);
+        });
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["notes", "qa@r6"]);
+        // The replacement helper cannot start on either redial.
+        crate::transport::test_roads::shell_answers(&a, |_| (false, String::new()));
+        if parked {
+            ask(&window, |app, cx| app.connect_host("other", cx));
+            await_host(&window, "other", true);
+        }
+        let (began, started) = std::sync::mpsc::channel();
+        let (resume, resume_read) = std::sync::mpsc::channel();
+        screens.set_inventory(run_inventory("qa@r6", false));
+        *screens.before_dial.lock().unwrap() = vec![ServerPush::ScreensUpdated(Vec::new())];
+        *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 2, began, resume: resume_read });
+        ask(&window, move |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.lost("box", generation, "a test lost its connection", cx);
+            if !parked {
+                assert!(app.conn.is_none() && app.connected_host_id.as_deref() == Some("box"));
+                app.switch_helm(true, cx);
+                assert!(app.helm.active);
+            }
+        });
+        started.recv_timeout(WAIT).expect("the parked redial did not read its inventory");
+        screens.set_inventory(run_inventory("review@r7", false));
+        resume.send(()).unwrap();
+        await_host(&window, "box", false);
+        await_screen_recheck(&window, "box");
+        let revision = ask(&window, |app, _| {
+            let listing = app.connections.listing("box").unwrap();
+            assert_eq!(listing.screens.iter().map(|s| s.screen_id.as_str()).collect::<Vec<_>>(), ["review@r7"]);
+            assert!(!app.connections.screen_recheck_pending("box"));
+            listing.screens_inventory_revision
+        });
+        if !parked {
+            ask(&window, |app, cx| app.connect_host("other", cx));
+            ask(&window, move |app, _| {
+                let listing = app.connections.listing("box").unwrap();
+                assert_eq!(listing.screens.iter().map(|s| s.screen_id.as_str()).collect::<Vec<_>>(), ["review@r7"], "leaving the disconnected Helm visit overwrote the repaired list");
+                assert_eq!(listing.screens_inventory_revision, revision);
+                assert!(!app.connections.screen_recheck_pending("box"));
+            });
+            ask(&window, |app, cx| {
+                app.helm.active = false;
+                app.connect_host("other", cx);
+            });
+        }
+        ask(&window, |app, cx| app.connect_host("box", cx));
+        await_host(&window, "box", true);
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["notes", "review@r7"], "an involuntary redial lost the helper-only running account row (parked={parked})");
+        assert!(ask(&window, |app, _| app.screens_for_hold().iter().any(|s| s.screen_id == "notes" && s.name == "Carried notes")), "the carried account metadata is missing");
+        screens.set_inventory(run_inventory("review@r7", true));
+        ask(&window, |app, cx| {
+            let generation = app.connections.generation("box").unwrap();
+            app.lost("box", generation, "a test lost its connection", cx);
+        });
+        await_host(&window, "box", true);
+        assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review@r7"], "the complete redial inventory did not retire the absent carried row");
+        assert!(!ask(&window, |app, _| app.screens_for_hold().iter().any(|s| s.screen_id == "notes")));
+        window.close();
+    }
+
+    #[test]
+    fn issue209_gone_after_loss_supersedes_carried_account() {
+        late_account_event_on_redial(true);
+    }
+
+    #[test]
+    fn issue209_stopped_after_loss_supersedes_carried_account() {
+        late_account_event_on_redial(false);
+    }
+
+    fn late_account_event_on_redial(gone: bool) {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        for (switch_before, helm) in [(false, false), (true, false), (false, true)] {
+            let dir = crate::test_dir::TestDir::new("helper-event-after-loss");
+            let (sock, spare) = (dir.join("d.sock"), dir.join("b.sock"));
+            let _other = host(&spare, true, Vec::new(), Vec::new(), Vec::new());
+            let mut partial = running_screen_inventory("review@r7");
+            partial.screens[0].runtime = Some("/fixture/run".into());
+            partial.screens[0].tree_id = Some("t".into());
+            let (fixture, _host) = inventory_host(&sock, partial.clone());
+            let window = window_of(vec![local("box", &sock), local("other", &spare)]);
+            await_host(&window, "box", true);
+            await_host(&window, "other", false);
+            ask(&window, |app, cx| {
+                let screen = serde_json::from_value(serde_json::json!({"name":"notes", "title":"Carried notes", "state":"running", "width":1280, "height":800, "scale":1.0})).unwrap();
+                app.screens_pane
+                    .hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus { installed: Some("0.1.0".into()), ..Default::default() }, screens: vec![screen] }, cx);
+                app.screens_listed(cx);
+            });
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["notes", "review@r7"]);
+            crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+            partial.complete = false;
+            partial.account_complete = false;
+            partial.account_unknown = Some(true);
+            fixture.set_inventory(partial);
+            ask(&window, move |app, cx| {
+                let generation = app.connections.generation("box").unwrap();
+                app.lost("box", generation, "a test lost its connection", cx);
+                assert!(app.conn.is_none() && app.connected_host_id.as_deref() == Some("box"));
+                let event = if gone {
+                    FollowEvent::Gone { name: "notes".into() }
+                } else {
+                    let screen = serde_json::from_value(serde_json::json!({"name":"notes", "title":"Stopped notes", "state":"stopped", "width":1280, "height":800, "scale":1.0})).unwrap();
+                    FollowEvent::Screen { screen: Box::new(screen) }
+                };
+                app.screens_pane.hear_account_for_test(event, cx);
+                app.screens_listed(cx);
+                assert_eq!(app.running_screen_names_for_hold(), ["review@r7"]);
+                if switch_before {
+                    app.connect_host("other", cx);
+                } else if helm {
+                    app.switch_helm(true, cx);
+                    assert!(app.helm.active);
+                }
+            });
+            await_host(&window, "box", !switch_before && !helm);
+            if helm {
+                ask(&window, |app, cx| {
+                    app.connect_host("other", cx);
+                    app.helm.active = false;
+                    app.connect_host("other", cx);
+                });
+            }
+            if switch_before || helm {
+                await_host(&window, "other", true);
+                ask(&window, |app, cx| app.connect_host("box", cx));
+                await_host(&window, "box", true);
+            }
+            assert_eq!(
+                ask(&window, |app, _| app.running_screen_names_for_hold()),
+                ["review@r7"],
+                "the disconnect snapshot overrode newer helper evidence (gone={gone}, switch_before={switch_before}, helm={helm})"
+            );
+            ask(&window, move |app, _| {
+                let rows = app.screens_for_hold();
+                let notes = rows.iter().find(|s| s.screen_id == "notes");
+                if gone {
+                    assert!(notes.is_none());
+                } else {
+                    assert!(notes.is_some_and(|s| !s.running && s.name == "Stopped notes"));
+                }
+            });
+            window.close();
+        }
+    }
+
+    fn account_notes() -> olo_rex_link::screen_wire::HostScreen {
+        serde_json::from_value(serde_json::json!({"name":"notes", "title":"Helper notes", "state":"running", "width":1280, "height":800, "scale":1.0, "last_used":10, "actions":1})).unwrap()
+    }
+
+    #[test]
+    fn issue209_redial_inventory_precedes_helper_event_during_batch() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("redial-inventory-order");
+        let sock = dir.join("d.sock");
+        let (fixture, _host) = inventory_host(&sock, running_screen_inventory("notes"));
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        ask(&window, |app, cx| {
+            app.screens_pane.hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: vec![account_notes()] }, cx);
+            app.screens_listed(cx);
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let (began, started) = std::sync::mpsc::channel();
+        let (resume, resume_read) = std::sync::mpsc::channel();
+        *fixture.presence_gate.lock().unwrap() = Some(ScreenReadGate { number: 2, began, resume: resume_read });
+        ask(&window, |app, cx| app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx));
+        started.recv_timeout(WAIT).expect("redial did not reach PresenceList after its screen read");
+        ask(&window, |app, cx| {
+            app.screens_pane.hear_account_for_test(FollowEvent::Gone { name: "notes".into() }, cx);
+            app.screens_listed(cx);
+        });
+        resume.send(()).unwrap();
+        await_host(&window, "box", true);
+        assert!(ask(&window, |app, _| app.running_screen_names_for_hold()).is_empty(), "the older batch brought back a screen removed while PresenceList waited");
+        window.close();
+    }
+
+    #[test]
+    fn issue209_second_loss_in_helm_preserves_parked_helper_evidence() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("second-helm-loss");
+        let (sock, spare) = (dir.join("d.sock"), dir.join("b.sock"));
+        let _other = host(&spare, true, Vec::new(), Vec::new(), Vec::new());
+        let partial = olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() };
+        let (_fixture, _host) = inventory_host(&sock, partial);
+        let window = window_of(vec![local("box", &sock), local("other", &spare)]);
+        await_host(&window, "box", true);
+        await_host(&window, "other", false);
+        ask(&window, |app, cx| {
+            app.screens_pane.hear_account_for_test(FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: vec![account_notes()] }, cx);
+            app.screens_listed(cx);
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        ask(&window, |app, cx| {
+            app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx);
+            app.switch_helm(true, cx);
+        });
+        await_host(&window, "box", false);
+        ask(&window, |app, cx| {
+            assert!(app.helm.active && app.conn.is_none());
+            app.connections.hear_parked_account_for_test("box", FollowEvent::Gone { name: "notes".into() }, cx);
+            app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx);
+            app.connect_host("other", cx);
+            app.helm.active = false;
+            app.connect_host("other", cx);
+        });
+        await_host(&window, "box", false);
+        ask(&window, |app, cx| app.connect_host("box", cx));
+        await_host(&window, "box", true);
+        assert!(ask(&window, |app, _| app.running_screen_names_for_hold()).is_empty(), "the second loss reinstated the older foreground account row");
+        window.close();
+    }
+
+    fn redial_after_helper_events(
+        initial: olo_rex_link::screen_wire::FollowEvent,
+        inventory: olo_armada_proto::ScreenInventory,
+        late: Vec<olo_rex_link::screen_wire::FollowEvent>,
+        check: impl FnOnce(&WindowHandle<ArmadaApp>),
+    ) {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("account-before-redial");
+        let sock = dir.join("d.sock");
+        let (fixture, _host) = inventory_host(&sock, olo_armada_proto::ScreenInventory { account_complete: true, complete: true, ..Default::default() });
+        let window = window_of(vec![local("box", &sock)]);
+        await_host(&window, "box", true);
+        ask(&window, move |app, cx| {
+            app.screens_pane.hear_account_for_test(initial, cx);
+            app.screens_listed(cx);
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        fixture.set_inventory(inventory);
+        ask(&window, move |app, cx| {
+            app.lost("box", app.connections.generation("box").unwrap(), "a test lost its connection", cx);
+            for event in late {
+                app.screens_pane.hear_account_for_test(event, cx);
+            }
+            app.screens_listed(cx);
+        });
+        await_host(&window, "box", true);
+        check(&window);
+        window.close();
+    }
+
+    #[test]
+    fn issue209_complete_redial_preserves_helper_row_confirmed_by_inventory() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        redial_after_helper_events(
+            FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: Vec::new() },
+            running_screen_inventory("notes"),
+            vec![FollowEvent::Screen { screen: Box::new(account_notes()) }],
+            |window| {
+                assert_eq!(ask(window, |app, _| app.running_screen_names_for_hold()), ["notes"]);
+                assert!(
+                    ask(window, |app, _| app.screens_pane.account_evidence_for_test().1.iter().any(|row| row.title.as_deref() == Some("Helper notes"))),
+                    "the complete inventory confirmed the row but lost its metadata"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn issue209_redial_preserves_newer_helper_status() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        redial_after_helper_events(
+            FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: Vec::new() },
+            olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() },
+            vec![FollowEvent::Status { status: HostScreenStatus { installed: Some("0.2.0".into()), ..Default::default() } }],
+            |window| assert_eq!(ask(window, |app, _| app.screens_pane.account_evidence_for_test().0), Some("0.2.0".into())),
+        );
+    }
+
+    #[test]
+    fn issue209_redial_preserves_newer_helper_activity() {
+        use olo_rex_link::screen_wire::{FollowEvent, HostScreenStatus};
+        redial_after_helper_events(
+            FollowEvent::Snapshot { proto: 1, status: HostScreenStatus::default(), screens: vec![account_notes()] },
+            olo_armada_proto::ScreenInventory { account_unknown: Some(true), ..Default::default() },
+            vec![FollowEvent::LastUsed { name: "notes".into(), last_used: 20, actions: Some(2) }],
+            |window| {
+                assert_eq!(
+                    ask(window, |app, _| {
+                        let row = app.screens_pane.account_evidence_for_test().1.into_iter().find(|row| row.name == "notes").unwrap();
+                        (row.last_used, row.actions)
+                    }),
+                    (Some(20), Some(2))
+                )
+            },
+        );
+    }
+
+    #[test]
+    fn issue209_warm_untyped_inventory_preserves_the_rechecked_rows() {
+        let _lint = olo_kit::lint::Lint::new();
+        for old in [false, true] {
+            let dir = crate::test_dir::TestDir::new("warm-untyped-inventory");
+            let sock = dir.join("d.sock");
+            let other = dir.join("b.sock");
+            let _other = host(&other, true, Vec::new(), Vec::new(), Vec::new());
+            let reply = if old { Err(("invalid_json".into(), "unknown variant `screen_inventory`".into())) } else { Ok(ResponseData::Ok) };
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(running_screen_inventory("web")),
+                replies: Mutex::new(BTreeMap::from([(3, reply.clone()), (4, reply)])),
+                ..Default::default()
+            });
+            let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let window = window_of(vec![local("box", &sock), local("other", &other)]);
+            await_host(&window, "box", true);
+            await_host(&window, "other", false);
+            await_screen_recheck(&window, "box");
+            let before = ask(&window, |app, cx| {
+                assert_eq!(app.running_screen_names_for_hold(), ["web"]);
+                assert!(!app.connections.screen_recheck_pending("box"));
+                let before = (app.screens_inventory_revision, app.screens_helper_revision, app.last_updated);
+                app.refresh_live(cx);
+                before
+            });
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.last_updated) == before.2 {
+                assert!(std::time::Instant::now() < deadline, "the warm refresh did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            ask(&window, move |app, _| {
+                assert_eq!(app.running_screen_names_for_hold(), ["web"], "a warm untyped reply discarded the rechecked screen (old={old})");
+                assert_eq!((app.screens_inventory_revision, app.screens_helper_revision), (before.0, before.1));
+                assert!(app.screen_completeness.inventory_supported && app.screen_completeness.complete);
+                assert!(!app.connections.screen_recheck_pending("box"));
+            });
+
+            // A refresh belongs to its foreground visit. Park that visit while its RPC is held.
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let (done, replied) = std::sync::mpsc::channel();
+            *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 4, began, resume: resume_read });
+            ask(&window, move |app, cx| {
+                app.read_host(
+                    move |from, snap| {
+                        let _ = done.send((from, snap));
+                        Msg::HostSyncRetried
+                    },
+                    cx,
+                );
+            });
+            started.recv_timeout(WAIT).expect("the second warm read did not start");
+            ask(&window, |app, cx| app.connect_host("other", cx));
+            await_host(&window, "other", true);
+            resume.send(()).unwrap();
+            let (from, snap) = replied.recv_timeout(WAIT).expect("the parked visit's read did not answer");
+            assert!(snap.as_ref().is_ok_and(|snap| !snap.screen_completeness.has_listing()));
+            ask(&window, move |app, cx| {
+                app.message(Msg::Refreshed(from, snap), cx);
+                let listing = app.connections.listing("box").unwrap();
+                assert_eq!(listing.screens.iter().map(|s| s.screen_id.as_str()).collect::<Vec<_>>(), ["web"]);
+                assert_eq!(listing.screens_inventory_revision, Some(before.0));
+                app.connect_host("box", cx);
+            });
+            await_host(&window, "box", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["web"]);
+            screens.set_inventory(olo_armada_proto::ScreenInventory { complete: true, account_complete: true, ..Default::default() });
+            let before = ask(&window, |app, cx| {
+                let before = app.screens_inventory_revision;
+                app.refresh_live(cx);
+                before
+            });
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.screens_inventory_revision) == before {
+                assert!(std::time::Instant::now() < deadline, "the verified empty refresh did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(ask(&window, |app, _| app.running_screen_names_for_hold().is_empty()), "a verified empty inventory did not remove the stopped screen");
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_failed_screen_recheck_retries_after_switching_hosts() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (parked, switch) in [(false, true), (true, true), (false, false), (true, false)] {
+            let dir = crate::test_dir::TestDir::new("dial-screen-retry");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let _other = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(olo_armada_proto::ScreenInventory { complete: true, account_complete: true, ..Default::default() }),
+                replies: Mutex::new(BTreeMap::from([(2, Err(("fixture_busy".into(), "cannot list now".into())))])),
+                gate: Mutex::new(Some(ScreenReadGate { number: 2, began, resume: resume_read })),
+                ..Default::default()
+            });
+            let push = observed_host_with_screens(&a, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let entries = if parked { vec![local("other", &b), local("box", &a)] } else { vec![local("box", &a), local("other", &b)] };
+            let window = window_of(entries);
+            await_host(&window, "box", !parked);
+            await_host(&window, "other", parked);
+            started.recv_timeout(WAIT).expect("the post-dial recheck did not start");
+            screens.set_inventory(running_screen_inventory("review"));
+            let (retry_began, retry_started) = std::sync::mpsc::channel();
+            let (retry_resume, retry_read) = std::sync::mpsc::channel();
+            *screens.gate.lock().unwrap() = Some(ScreenReadGate { number: 3, began: retry_began, resume: retry_read });
+            resume.send(()).unwrap();
+            await_screen_recheck(&window, "box");
+            if switch {
+                push(ServerPush::PoolUpdated(Default::default()));
+                let selected = if parked { "box" } else { "other" };
+                ask(&window, move |app, cx| app.connect_host(selected, cx));
+                await_host(&window, selected, true);
+            }
+            retry_started.recv_timeout(Duration::from_secs(5)).expect("the failed recheck did not retry across the host switch");
+            retry_resume.send(()).unwrap();
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.connections.completed_screen_rechecks("box")) < 2 {
+                assert!(std::time::Instant::now() < deadline, "the retry did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            ask(&window, |app, cx| app.connect_host("box", cx));
+            await_host(&window, "box", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review"]);
+            assert!(!ask(&window, |app, _| app.connections.screen_recheck_pending("box")), "the successful recheck did not settle the retry");
+            assert!(ask(&window, |app, _| app.call_trouble.is_none()), "the recovered inventory left the recheck error visible");
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_untyped_screen_recheck_preserves_dial_rows() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (old, parked) in [(false, false), (true, false), (false, true), (true, true)] {
+            let dir = crate::test_dir::TestDir::new("dial-untyped-recheck");
+            let sock = dir.join("d.sock");
+            let spare = dir.join("b.sock");
+            let _other = host(&spare, true, Vec::new(), Vec::new(), Vec::new());
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let reply = if old { Err(("invalid_json".into(), "unknown variant `screen_inventory`".into())) } else { Ok(ResponseData::Ok) };
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(running_screen_inventory("web")),
+                replies: Mutex::new(BTreeMap::from([(2, reply)])),
+                gate: Mutex::new(Some(ScreenReadGate { number: 3, began, resume: resume_read })),
+                ..Default::default()
+            });
+            let _host = observed_host_with_screens(&sock, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens));
+            let entries = if parked { vec![local("other", &spare), local("box", &sock)] } else { vec![local("box", &sock), local("other", &spare)] };
+            let window = window_of(entries);
+            await_host(&window, "box", !parked);
+            await_screen_recheck(&window, "box");
+            if parked {
+                await_host(&window, "other", true);
+                ask(&window, |app, cx| app.connect_host("box", cx));
+                await_host(&window, "box", true);
+            }
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["web"], "an untyped recheck replaced the valid dial rows (old={old})");
+            started.recv_timeout(WAIT).expect("the untyped recheck did not retry");
+            resume.send(()).unwrap();
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.connections.completed_screen_rechecks("box")) < 2 {
+                assert!(std::time::Instant::now() < deadline, "the retry did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!ask(&window, |app, _| app.connections.screen_recheck_pending("box")));
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_live_screen_push_supersedes_the_dial_recheck_across_host_switches() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (parked, switch) in [(false, false), (true, false), (false, true), (true, true)] {
+            let dir = crate::test_dir::TestDir::new("dial-screen-recheck-race");
+            let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+            let _other = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+            let (began, started) = std::sync::mpsc::channel();
+            let (resume, resume_read) = std::sync::mpsc::channel();
+            let screens = Arc::new(DialScreens {
+                before_dial: Mutex::new(vec![ServerPush::ScreensUpdated(Vec::new())]),
+                inventory: Mutex::new(running_screen_inventory("web")),
+                gate: Mutex::new(Some(ScreenReadGate { number: 2, began, resume: resume_read })),
+                ..Default::default()
+            });
+            let push = observed_host_with_screens(&a, true, Vec::new(), Vec::new(), Vec::new(), None, Some(screens.clone()));
+            let entries = if parked { vec![local("other", &b), local("box", &a)] } else { vec![local("box", &a), local("other", &b)] };
+            let window = window_of(entries);
+            await_host(&window, "box", !parked);
+            await_host(&window, "other", parked);
+            started.recv_timeout(WAIT).expect("the post-dial screen recheck did not start");
+            let revision = |app: &ArmadaApp| {
+                if app.connected_host_id.as_deref() == Some("box") { app.screens_inventory_revision } else { app.connections.parked_screen_revision("box").unwrap() }
+            };
+            let before = ask(&window, move |app, _| revision(app));
+            let newer = running_screen_inventory("review");
+            if parked {
+                push(ServerPush::ScreenInventoryUpdated(newer));
+            } else {
+                push(ServerPush::ScreensUpdated(newer.screens));
+            }
+            let deadline = std::time::Instant::now() + WAIT;
+            while ask(&window, move |app, _| revision(app)) <= before {
+                assert!(std::time::Instant::now() < deadline, "the live push did not advance the inventory revision");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if switch {
+                let selected = if parked { "box" } else { "other" };
+                ask(&window, move |app, cx| app.connect_host(selected, cx));
+                await_host(&window, selected, true);
+            }
+            resume.send(()).unwrap();
+            await_screen_recheck(&window, "box");
+            ask(&window, |app, cx| app.connect_host("box", cx));
+            await_host(&window, "box", true);
+            assert_eq!(ask(&window, |app, _| app.running_screen_names_for_hold()), ["review"], "the earlier recheck reply replaced a live push (parked={parked}, switch={switch})");
+            assert!(!ask(&window, |app, _| app.connections.screen_recheck_pending("box")), "a newer push left a recheck pending");
+            window.close();
+        }
+    }
+
     /// A job that comes to ask at its terminal is shown asking as its host tells of it: the
     /// window asks for its jobs again at the `job_asking` event. (Before, its row said
     /// "Running" till some other job started or ended, its asking never seen in the Jobs
@@ -18159,6 +20723,76 @@ mod heard_while_listed {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(row(&window, "c").is_some_and(|r| listed(&r)), "a push the host left posted as the window connected was applied over the next host's listing: {:?}", row(&window, "c"));
+        window.close();
+    }
+
+    #[test]
+    fn issue209_saved_host_retries_host_sync_on_the_new_connection() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("saved-host-retries-sync");
+        let sock = dir.join("d.sock");
+        let (seen, events) = std::sync::mpsc::channel();
+        let _host = observed_host(&sock, true, Vec::new(), Vec::new(), Vec::new(), Some(seen));
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, "none\n".into()));
+        let window = window_of(vec![local("box", &sock)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        ask(&window, |app, cx| {
+            let host = app.connected_host.clone().expect("the saved host is connected");
+            app.message(Msg::HostSaved(host, app.config.user.clone()), cx);
+        });
+        assert!(comes_saying(&window, "a", "listed again", || ()), "the saved host did not reconnect");
+        let until = std::time::Instant::now() + WAIT;
+        while let Ok(seen) = events.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            if seen == Seen::HostSyncRetry {
+                window.close();
+                return;
+            }
+        }
+        window.close();
+        panic!("the new connection never asked for HostSyncRetry");
+    }
+
+    #[test]
+    fn issue209_saved_host_retries_when_it_connects_in_the_background() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("saved-host-background-sync");
+        let a = dir.join("a.sock");
+        let b = dir.join("b.sock");
+        let (seen_a, events_a) = std::sync::mpsc::channel();
+        let (seen_b, events_b) = std::sync::mpsc::channel();
+        let _a = observed_host(&a, true, Vec::new(), Vec::new(), Vec::new(), Some(seen_a));
+        let _b = observed_host(&b, true, Vec::new(), Vec::new(), Vec::new(), Some(seen_b));
+        for sock in [&a, &b] {
+            crate::transport::test_roads::shell_answers(sock, |_| (true, "none\n".into()));
+        }
+        let window = window_of(vec![local("box", &a), local("spare", &b)]);
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        while events_a.try_recv().is_ok() {}
+        let pause = a.with_extension("pause-hello");
+        std::fs::write(&pause, "").unwrap();
+        ask(&window, |app, cx| {
+            let host = app.connected_host.clone().expect("host A is connected");
+            app.message(Msg::HostSaved(host, app.config.user.clone()), cx);
+            app.message(Msg::SelectHost(1), cx);
+        });
+        let by = std::time::Instant::now() + WAIT;
+        while !ask(&window, |app, _| app.connected_host_id.as_deref() == Some("spare")) {
+            assert!(std::time::Instant::now() < by, "host B never reached the foreground");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(pause).unwrap();
+        let retried = || {
+            let by = std::time::Instant::now() + WAIT;
+            std::iter::from_fn(|| events_a.recv_timeout(by.saturating_duration_since(std::time::Instant::now())).ok()).any(|event| event == Seen::HostSyncRetry)
+        };
+        assert!(retried(), "the saved host connected in the background without retrying HostSync");
+        assert_eq!(ask(&window, |app, _| app.connections.states().get("box").cloned()), Some(host_dialog::HostState::Connected));
+        assert!(!events_b.try_iter().any(|event| event == Seen::HostSyncRetry));
+        ask(&window, |app, cx| {
+            let host = app.config.hosts.iter().find(|h| h.id == "box").unwrap().clone();
+            app.message(Msg::HostSaved(host, app.config.user.clone()), cx);
+        });
+        assert!(retried(), "saving a host already connected in the background did not retry HostSync");
         window.close();
     }
 
@@ -19314,5 +21948,714 @@ mod terminal_typing_and_status_tests {
         let turning = turn_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
         assert_eq!(turning, vec!["builder-1".to_owned()], "live terminals must not appear in Fleet turning list");
         window.close();
+    }
+
+    #[test]
+    fn off_tab_volatile_agent_push_and_jobs_dirty_defer_work() {
+        let base: AgentView = serde_json::from_value(serde_json::json!({
+            "agent_id": "id-a",
+            "handle": "builder-1",
+            "tree_id": "site",
+            "cli": CliKind::Claude,
+            "cwd": "/home/dana/src/site",
+            "state": AgentState::Working,
+            "resources": { "cpu_pct": 1.0, "rss_bytes": 1000, "proc_count": 1 },
+            "updated_at": 100,
+            "pid": 42
+        }))
+        .unwrap();
+
+        // Volatile-only telemetry changes must not mark sidebar/badges/Fleet dirty.
+        let mut volatile = base.clone();
+        volatile.resources.cpu_pct = 87.5;
+        volatile.resources.rss_bytes = 256 * 1024 * 1024;
+        volatile.resources.proc_count = 4;
+        volatile.updated_at = 200;
+        volatile.pid = Some(99);
+        assert!(!agent_visible_elsewhere_changed(&base, &volatile), "volatile CPU/RSS/timestamp update must not trigger off-tab invalidation");
+        let mut pct_base = base.clone();
+        pct_base.usage.context_pct = 42.1;
+        let mut sub_pct = pct_base.clone();
+        sub_pct.usage.context_pct = 42.4;
+        assert!(!agent_visible_elsewhere_changed(&pct_base, &sub_pct), "sub-percent context jitter must not trigger off-tab invalidation");
+
+        // Any visible status/note/wait/pty/context%/cwd change must still invalidate.
+        let mut pct_changed = pct_base.clone();
+        pct_changed.usage.context_pct = 43.2;
+        assert!(agent_visible_elsewhere_changed(&pct_base, &pct_changed), "rounded context_pct change must invalidate sidebar");
+        let mut cwd_changed = base.clone();
+        cwd_changed.cwd = "/home/dana/src/site/docs".into();
+        assert!(agent_visible_elsewhere_changed(&base, &cwd_changed), "cwd change must invalidate live terminal sidebar subtitle");
+        let mut state_changed = base.clone();
+        state_changed.state = AgentState::Idle;
+        assert!(agent_visible_elsewhere_changed(&base, &state_changed));
+        let mut note_changed = base.clone();
+        note_changed.status_note = Some("running tests".into());
+        assert!(agent_visible_elsewhere_changed(&base, &note_changed));
+        let mut pty_changed = base.clone();
+        pty_changed.pty_id = Some("pty-2".into());
+        assert!(agent_visible_elsewhere_changed(&base, &pty_changed));
+
+        // Off-tab jobs dirty flag defers JobList/SlotList/LockList until entering Jobs/Fleet
+        // with an active connection and project (and preserves slots_dirty while active_tree is None).
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("jobs-dirty-defer");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Jobs dirty test", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (done_tx, done_rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn);
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.mark_slots_dirty(cx);
+            assert!(app.board_pane.fleet.slots_dirty, "slots_dirty must stay set when active_tree is None");
+            app.active_tree = Some("site".into());
+            app.tab = MainTab::Agent;
+            app.board_pane.view = crate::board::BoardView::List;
+            app.mark_jobs_dirty(cx);
+            assert!(app.board_pane.fleet.jobs_dirty, "off-tab mark_jobs_dirty must defer reload");
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.flush_jobs_dirty(cx);
+            assert!(!app.board_pane.fleet.jobs_dirty && !app.board_pane.fleet.slots_dirty, "flush_jobs_dirty must clear flags when reload_jobs starts");
+            let _ = done_tx.send(());
+        });
+        done_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        window.close();
+    }
+
+    #[test]
+    fn action_refreshed_preserves_newer_pushed_agent_exit_removal_pins_and_vault() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("action-refreshed-order");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("ActionRefreshed Order", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            app.conn = Some(conn);
+            app.active_tree = Some("site".into());
+            let mut live_a: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-a", "handle": "a", "tree_id": "site", "cli": CliKind::Claude,
+                "cwd": "/tmp/site", "state": AgentState::Working, "updated_at": 100, "view_order": 1, "pty_id": "p1", "has_pty": true
+            })).unwrap();
+            let live_b: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-b", "handle": "b", "tree_id": "site", "cli": CliKind::Claude,
+                "cwd": "/tmp/site", "state": AgentState::Working, "updated_at": 100, "view_order": 1, "pty_id": "p2", "has_pty": true
+            })).unwrap();
+            app.agents = vec![live_a.clone(), live_b.clone()];
+            let stale_agents = vec![live_a.clone(), live_b.clone()];
+            let old_pin: olo_armada_proto::PinInfo = serde_json::from_value(serde_json::json!({
+                "name": "p", "tree_id": "site", "title": "Old", "owner": "a", "created_at": 1, "updated_at": 1, "data_updated_at": 1
+            })).unwrap();
+            let new_pin: olo_armada_proto::PinInfo = serde_json::from_value(serde_json::json!({
+                "name": "p", "tree_id": "site", "title": "New", "owner": "a", "created_at": 1, "updated_at": 2, "data_updated_at": 2
+            })).unwrap();
+            let new_item: olo_armada_proto::VaultItemSummary = serde_json::from_value(serde_json::json!({
+                "item_id": "v1", "tree_id": "site", "title": "Prod", "category": "login", "created_by": "dana", "created_at": 1, "updated_at": 2
+            })).unwrap();
+            let old_vault = VaultSnapshot { tree_id: "site".into(), items: Vec::new(), ..Default::default() };
+            let new_vault = VaultSnapshot { tree_id: "site".into(), items: vec![new_item], ..Default::default() };
+
+            // Capture project_generation and pushed count BEFORE newer pushes arrive.
+            let project_gen = app.project_generation;
+            let asked = app.pushed.count();
+            // Newer live pushes arrive AFTER the targeted refresh was initiated.
+            live_a.state = AgentState::Exited { code: 0 };
+            live_a.view_order = 2;
+            live_a.updated_at = 200;
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::AgentUpdated(live_a.clone()))), cx);
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::AgentRemoved { tree_id: "site".into(), handle: "b".into(), agent_id: "id-b".into() })), cx);
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::PinsUpdated { tree_id: "site".into(), pins: vec![new_pin.clone()] })), cx);
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::VaultUpdated(new_vault.clone()))), cx);
+
+            // Late targeted ActionRefreshed arrives with pre-push snapshots.
+            app.message(Msg::ActionRefreshed(from.clone(), Box::new(ActionRefresh::Agents { tree_id: "site".into(), project_gen, asked, agents: stale_agents })), cx);
+            app.message(Msg::ActionRefreshed(from.clone(), Box::new(ActionRefresh::Pins { tree_id: "site".into(), project_gen, asked, pins: vec![old_pin] })), cx);
+            app.message(Msg::ActionRefreshed(from, Box::new(ActionRefresh::Vault { project_gen, asked, vault: old_vault })), cx);
+
+            let res = (
+                app.agents.iter().map(|a| (a.agent_id.clone(), a.state.clone())).collect::<Vec<_>>(),
+                app.pins.iter().map(|p| p.title.clone()).collect::<Vec<_>>(),
+                app.vault.items.len(),
+            );
+            let _ = tx.send(res);
+        });
+        let (agents, pins, vault_items) = rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(agents, vec![("id-a".to_owned(), AgentState::Exited { code: 0 })], "late ActionRefreshed::Agents must preserve pushed exit and removal");
+        assert_eq!(pins, vec!["New".to_owned()], "late ActionRefreshed::Pins must preserve newer pushed pins");
+        assert_eq!(vault_items, 1, "late ActionRefreshed::Vault must preserve newer pushed vault");
+    }
+
+    #[test]
+    fn late_or_failed_job_refresh_preserves_jobs_dirty_across_projects() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("jobs-dirty-late");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Jobs Dirty Late", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn);
+            app.active_tree = Some("site-b".into());
+            app.tab = MainTab::Agent;
+            app.board_pane.fleet.jobs_dirty = true;
+            // Late job reply for previous project must NOT clear site-b's jobs_dirty.
+            let visit = app.connect_generation;
+            app.message(Msg::JobsLoaded(visit, "site-a".into(), Some(Vec::new()), None, None), cx);
+            let after_other = app.board_pane.fleet.jobs_dirty;
+            // Failed job read on active project must preserve/re-mark jobs_dirty.
+            app.board_pane.fleet.jobs_dirty = false;
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), None, None, None), cx);
+            let after_failed = app.board_pane.fleet.jobs_dirty;
+            let _ = tx.send((after_other, after_failed));
+        });
+        let (after_other, after_failed) = rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        window.close();
+        assert!(after_other, "late job reply for another project must not clear jobs_dirty");
+        assert!(after_failed, "failed job read on active project must preserve jobs_dirty");
+    }
+
+    #[test]
+    fn fleet_shore_updates_invalidate_on_pool_and_vault_changes() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("fleet-shore-inv");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Fleet Shore", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let conn_a = conn.clone();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn_a);
+            app.status = Some(crate::projects::test_host::status(true));
+            app.trees = vec![crate::projects::test_host::project("site", "Site", 1)];
+            app.active_tree = Some("site".into());
+            let ag: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-a", "handle": "lead", "tree_id": "site", "cli": CliKind::Claude,
+                "cwd": "/tmp/site", "state": AgentState::Idle, "updated_at": 100
+            })).unwrap();
+            app.agents = vec![ag];
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Fleet;
+            app.pool = olo_armada_proto::PoolStatus { running: false, ..Default::default() };
+            app.vault = VaultSnapshot { tree_id: "site".into(), ..Default::default() };
+            cx.invalidate();
+            cx.after_flush(move |_| { let _ = ready_tx.send(()); });
+        });
+        ready_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+
+        let (done_tx, done_rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            let mut pool = olo_armada_proto::PoolStatus { running: true, ..Default::default() };
+            let acct: olo_armada_proto::PoolAccountInfo = serde_json::from_value(serde_json::json!({
+                "id": "a1", "provider": "anthropic", "label": "Work", "enabled": true, "priority": 1, "status": "active", "requests_hour": 0
+            })).unwrap();
+            pool.accounts.push(acct);
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::PoolUpdated(pool))), cx);
+            let item: olo_armada_proto::VaultItemSummary = serde_json::from_value(serde_json::json!({
+                "item_id": "v1", "tree_id": "site", "title": "Prod", "category": "login", "created_by": "dana", "created_at": 1, "updated_at": 2
+            })).unwrap();
+            app.message(Msg::Heard(from, Box::new(ServerPush::VaultUpdated(VaultSnapshot { tree_id: "site".into(), items: vec![item], ..Default::default() }))), cx);
+            cx.after_flush(move |_| {
+                let _ = done_tx.send(());
+            });
+        });
+        done_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        let unders = crate::projects::test_host::ask(&window, |app, _| app.fleet_placed_unders());
+        window.close();
+        assert!(unders.iter().any(|u| u.contains("1 account")), "Fleet shore must redraw on PoolUpdated, got {unders:?}");
+        assert!(unders.iter().any(|u| u.contains("1 item")), "Fleet shore must redraw on VaultUpdated, got {unders:?}");
+    }
+
+    #[test]
+    fn open_agent_details_updates_on_cpu_only_push_while_on_board() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("details-cpu-board");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Details CPU", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            app.conn = Some(conn);
+            app.active_tree = Some("site".into());
+            let mut ag: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-a", "handle": "builder-1", "tree_id": "site", "cli": CliKind::Claude,
+                "cwd": "/tmp/site", "state": AgentState::Working, "has_pty": true, "pty_id": "p1",
+                "resources": { "cpu_pct": 5.0, "rss_bytes": 1000, "proc_count": 1 }, "updated_at": 100
+            })).unwrap();
+            app.agents = vec![ag.clone()];
+            app.selected_agent = Some("builder-1".into());
+            app.open_details();
+            app.tab = MainTab::Board;
+            // Push CPU-only update for selected agent while on Board.
+            ag.resources.cpu_pct = 87.0;
+            ag.updated_at = 200;
+            app.message(Msg::Heard(from, Box::new(ServerPush::AgentUpdated(ag))), cx);
+            let cpu_fact = app.details_window.as_ref().and_then(|(_, d)| d.fact("CPU").map(str::to_owned));
+            if let Some((w, _)) = app.details_window.take() {
+                w.close();
+            }
+            let _ = tx.send(cpu_fact);
+        });
+        let cpu_fact = rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(cpu_fact.as_deref(), Some("87%"), "open Agent Details must update on CPU-only push while on Board");
+    }
+
+    #[test]
+    fn partial_jobs_batch_failure_preserves_jobs_dirty() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("jobs-partial-dirty");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Jobs Partial Dirty", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn);
+            app.active_tree = Some("site-b".into());
+            app.tab = MainTab::Agent;
+            let visit = app.connect_generation;
+            // Missing slots in a JobsLoaded batch must re-mark host-wide slots_dirty.
+            app.board_pane.fleet.jobs_dirty = false;
+            app.board_pane.fleet.slots_dirty = false;
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), Some(Vec::new()), None, Some(Vec::new())), cx);
+            let missing_slots = app.board_pane.fleet.slots_dirty;
+            // Missing locks in a JobsLoaded batch must also re-mark host-wide slots_dirty.
+            app.board_pane.fleet.jobs_dirty = false;
+            app.board_pane.fleet.slots_dirty = false;
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), Some(Vec::new()), Some(Vec::new()), None), cx);
+            let missing_locks = app.board_pane.fleet.slots_dirty;
+            // Switching projects on the same host must preserve host-wide slots_dirty.
+            app.set_active_tree(Some("site-a".into()), cx);
+            let kept_across_switch = app.board_pane.fleet.slots_dirty;
+            let _ = tx.send((missing_slots, missing_locks, kept_across_switch));
+        });
+        let (missing_slots, missing_locks, kept_across_switch) = rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        window.close();
+        assert!(missing_slots, "missing slots in JobsLoaded must preserve slots_dirty");
+        assert!(missing_locks, "missing locks in JobsLoaded must preserve slots_dirty");
+        assert!(kept_across_switch, "host-wide slots_dirty from partial JobsLoaded must survive project switch");
+    }
+
+    #[test]
+    fn slots_changed_during_action_job_reload_does_not_hold_actions_out() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("jobs-action-slots");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Jobs Action Slots", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            app.conn = Some(conn);
+            app.active_tree = Some("site-b".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            let visit = app.connect_generation;
+            // Start an action follow-up job reload (holds actions_out = 1).
+            app.mark_jobs_dirty_for_action(cx);
+            let out_during = app.actions_out;
+            // Unrelated SlotsChanged arrives while batch 1 is in flight (sets jobs_again = true).
+            app.message(Msg::Heard(from, Box::new(ServerPush::SlotsChanged)), cx);
+            // Batch 1 completes: actions_out must drop to 0 even though batch 2 starts for SlotsChanged.
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), Some(Vec::new()), Some(Vec::new()), Some(Vec::new())), cx);
+            let out_after_batch1 = app.actions_out;
+            let _ = tx.send((out_during, out_after_batch1));
+        });
+        let (out_during, out_after_batch1) = rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(out_during, 1);
+        assert_eq!(out_after_batch1, 0, "unrelated SlotsChanged setting jobs_again must not keep completed action's actions_out held");
+    }
+
+    #[test]
+    fn failed_action_job_reload_coalesced_with_slots_changed_keeps_actions_out() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("jobs-action-failed-coalesced");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Failed Action Coalesced", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            app.conn = Some(conn);
+            app.active_tree = Some("site-b".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            let visit = app.connect_generation;
+
+            // Case 1: Action follow-up batch 1 fails on JobList while SlotsChanged set jobs_again;
+            // recovery batch 2 succeeds -> actions_out stays 1 across batch 1 and drops to 0 on batch 2.
+            app.mark_jobs_dirty_for_action(cx);
+            let out_during = app.actions_out;
+            app.message(Msg::Heard(from.clone(), Box::new(ServerPush::SlotsChanged)), cx);
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), None, Some(Vec::new()), Some(Vec::new())), cx);
+            let out_after_failed_batch1 = app.actions_out;
+            let pending_after_failed_batch1 = app.board_pane.fleet.has_pending_reload();
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), Some(Vec::new()), Some(Vec::new()), Some(Vec::new())), cx);
+            let out_after_ok_recovery = app.actions_out;
+
+            // Case 2: Recovery batch 2 also fails -> actions_out still releases after the first
+            // recovery attempt (never stuck held indefinitely).
+            app.mark_jobs_dirty_for_action(cx);
+            app.message(Msg::Heard(from, Box::new(ServerPush::SlotsChanged)), cx);
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), None, Some(Vec::new()), Some(Vec::new())), cx);
+            let out_case2_after_b1 = app.actions_out;
+            app.message(Msg::JobsLoaded(visit, "site-b".into(), None, Some(Vec::new()), Some(Vec::new())), cx);
+            let out_case2_after_b2 = app.actions_out;
+
+            let _ = tx.send((out_during, out_after_failed_batch1, pending_after_failed_batch1, out_after_ok_recovery, out_case2_after_b1, out_case2_after_b2));
+        });
+        let (out_during, out_after_failed_batch1, pending_after_failed_batch1, out_after_ok_recovery, out_case2_after_b1, out_case2_after_b2) = rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(out_during, 1);
+        assert!(pending_after_failed_batch1, "failed action follow-up coalesced with SlotsChanged must start recovery batch 2");
+        assert_eq!(out_after_failed_batch1, 1, "failed action follow-up coalesced with jobs_again must keep actions_out held through its first recovery");
+        assert_eq!(out_after_ok_recovery, 0, "actions_out must drop to 0 once recovery batch 2 completes");
+        assert_eq!(out_case2_after_b1, 1);
+        assert_eq!(out_case2_after_b2, 0, "actions_out must release after the first recovery even if batch 2 also fails");
+    }
+
+    #[test]
+    fn path_limits_refresh_preserves_newer_host_pieces_and_elevation() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("path-limits-merge");
+        let sock = dir.join("host.sock");
+        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+            let mut st = crate::projects::test_host::status(true);
+            st.path_limits_unkept.clear();
+            st.host_pieces = None;
+            st.system_elevation = false;
+            st.elevation_holder = None;
+            Ok(match req {
+                Request::PathLimitsRemove => ResponseData::PathLimitsRemoved { named: vec!["old".into()] },
+                Request::DaemonStatus => ResponseData::DaemonStatus(st),
+                _ => ResponseData::Ok,
+            })
+        });
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Path Limits Merge", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let newer_hp = olo_armada_proto::HostPiecesStatus { daemon_release: Some("v2026.12.22".into()), ..Default::default() };
+        let hp_set = newer_hp.clone();
+        crate::projects::test_host::ask(&window, move |app, cx| {
+            app.conn = Some(conn);
+            let mut st = crate::projects::test_host::status(true);
+            st.path_limits_unkept = vec!["old".into()];
+            st.host_pieces = Some(hp_set);
+            st.system_elevation = true;
+            st.elevation_holder = Some(olo_armada_proto::ElevationHolder { tree_id: "site".into(), handle: "lead".into() });
+            app.status = Some(st);
+            app.run_daemon_action(Request::PathLimitsRemove, "Folder limits taken out.", cx);
+        });
+        let deadline = std::time::Instant::now() + TEST_HANG_GUARD;
+        while crate::projects::test_host::ask(&window, |app, _| app.actions_out) > 0 {
+            assert!(std::time::Instant::now() < deadline, "PathLimitsRemove never finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let st = crate::projects::test_host::ask(&window, |app, _| app.status.clone().unwrap());
+        window.close();
+        assert!(st.path_limits_unkept.is_empty(), "path_limits_unkept must be cleared");
+        assert_eq!(st.host_pieces.as_ref(), Some(&newer_hp), "ActionRefresh after PathLimitsRemove must not overwrite newer host_pieces");
+        assert!(st.system_elevation && st.elevation_holder.as_ref().map(|h| h.handle.as_str()) == Some("lead"), "ActionRefresh after PathLimitsRemove must not overwrite newer elevation state");
+    }
+
+    #[test]
+    fn off_tab_provider_fault_replacement_invalidates_at_same_count() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("provider-fault-same-count");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Provider Fault Tip", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let mk_prov = |cli: CliKind, avail: bool| olo_armada_proto::ProviderConfigInfo {
+            cli,
+            display_name: cli.display_name().to_owned(),
+            supports_pool: true,
+            use_token_pool: false,
+            cli_available: avail,
+            direct_signed_in: avail,
+            direct_email: None,
+            direct_detail: None,
+            program: None,
+            quota_issue: None,
+            skills: None,
+        };
+        let conn_a = conn.clone();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn_a);
+            app.connecting = false;
+            app.ever_connected = true;
+            app.status = Some(crate::projects::test_host::status(true));
+            app.trees = vec![crate::projects::test_host::project("site", "Site", 2)];
+            app.active_tree = Some("site".into());
+            app.tab = MainTab::Agent;
+            let a1: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-1", "handle": "c1", "tree_id": "site", "cli": CliKind::Claude,
+                "cwd": "/tmp/site", "state": AgentState::Idle, "updated_at": 100
+            })).unwrap();
+            let a2: AgentView = serde_json::from_value(serde_json::json!({
+                "agent_id": "id-2", "handle": "x1", "tree_id": "site", "cli": CliKind::Codex,
+                "cwd": "/tmp/site", "state": AgentState::Idle, "updated_at": 100
+            })).unwrap();
+            app.agents = vec![a1, a2];
+            app.providers = vec![mk_prov(CliKind::Claude, false), mk_prov(CliKind::Codex, true)];
+            cx.invalidate();
+            cx.after_flush(move |_| { let _ = ready_tx.send(()); });
+        });
+        ready_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        let providers_label = olo_kit::words::tr("Providers");
+        let tip_before = olo_kit::lint::nodes(&window)
+            .into_iter()
+            .find(|n| n.name.as_deref().is_some_and(|s| s.contains(providers_label)) && n.value.as_deref().is_some_and(|v| !v.is_empty()))
+            .and_then(|n| n.value)
+            .unwrap_or_default();
+        assert!(tip_before.contains("Claude"), "initial Providers tab tip must name Claude fault, got: {tip_before:?}");
+
+        let (done_tx, done_rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            // Replace the single Claude fault with a single Codex fault (count stays 1 -> 1!).
+            app.message(Msg::Heard(from, Box::new(ServerPush::ProvidersUpdated(vec![mk_prov(CliKind::Claude, true), mk_prov(CliKind::Codex, false)]))), cx);
+            cx.after_flush(move |_| { let _ = done_tx.send(()); });
+        });
+        done_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        let tip = olo_kit::lint::nodes(&window)
+            .into_iter()
+            .find(|n| n.name.as_deref().is_some_and(|s| s.contains(providers_label)) && n.value.as_deref().is_some_and(|v| !v.is_empty()))
+            .and_then(|n| n.value)
+            .unwrap_or_default();
+        window.close();
+        assert!(tip.contains("Codex"), "off-tab same-count provider fault replacement must invalidate and update Providers tab tip, got: {tip:?}");
+    }
+
+    #[test]
+    fn off_tab_pin_attention_to_waits_invalidates_at_same_count() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-waits-same-count");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Pin Waits Tip", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let mut pin_attn: olo_armada_proto::PinInfo = serde_json::from_value(serde_json::json!({
+            "tree_id": "site", "name": "p1", "title": "Plan", "owner": "lead",
+            "view": {}, "data": {}, "created_at": 1, "updated_at": 1, "data_updated_at": 1
+        })).unwrap();
+        pin_attn.attention = Some(olo_armada_proto::PinAttention { why: "look".into(), by: "lead".into(), since: 1, ask_id: "a1".into() });
+        let mut pin_wait = pin_attn.clone();
+        pin_wait.attention = None;
+        pin_wait.waits = Some(serde_json::from_value(serde_json::json!({ "on": "answer", "open": 1 })).unwrap());
+
+        let conn_a = conn.clone();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn_a);
+            app.connecting = false;
+            app.ever_connected = true;
+            app.status = Some(crate::projects::test_host::status(true));
+            app.trees = vec![crate::projects::test_host::project("site", "Site", 1)];
+            app.active_tree = Some("site".into());
+            app.tab = MainTab::Agent;
+            app.pins = vec![pin_attn];
+            cx.invalidate();
+            cx.after_flush(move |_| { let _ = ready_tx.send(()); });
+        });
+        ready_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        let pins_label = olo_kit::words::tr("Pins");
+        let expected_attn = olo_kit::words::count(1, "1 pin asks you to look at it", "{n} pins ask you to look at them");
+        let expected_wait = olo_kit::words::count(1, "1 pin waits for your answer", "{n} pins wait for your answer");
+        let tip_before = olo_kit::lint::nodes(&window)
+            .into_iter()
+            .find(|n| n.name.as_deref().is_some_and(|s| s.contains(pins_label)) && n.value.as_deref().is_some_and(|v| !v.is_empty()))
+            .and_then(|n| n.value)
+            .unwrap_or_default();
+        assert_eq!(tip_before, expected_attn, "initial Pins tab tip must name attention, got: {tip_before:?}");
+
+        let (done_tx, done_rx) = mpsc::channel();
+        window.update(move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            // Same wants_person() count (1 -> 1), but transitions from attention to waits.
+            app.message(Msg::Heard(from, Box::new(ServerPush::PinsUpdated { tree_id: "site".into(), pins: vec![pin_wait] })), cx);
+            cx.after_flush(move |_| { let _ = done_tx.send(()); });
+        });
+        done_rx.recv_timeout(TEST_HANG_GUARD).unwrap();
+        let tip = olo_kit::lint::nodes(&window)
+            .into_iter()
+            .find(|n| n.name.as_deref().is_some_and(|s| s.contains(pins_label)) && n.value.as_deref().is_some_and(|v| !v.is_empty()))
+            .and_then(|n| n.value)
+            .unwrap_or_default();
+        window.close();
+        assert_eq!(tip, expected_wait, "off-tab same-count pin attention->waits change must invalidate and update Pins tab tip, got: {tip:?}");
+    }
+
+    #[test]
+    fn slots_changed_survives_same_host_project_switch_and_reloads_on_board_jobs() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("slots-project-switch");
+        let sock = dir.join("host.sock");
+        let slot_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let slot_calls_s = slot_calls.clone();
+        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+            Ok(match req {
+                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                Request::SlotList => {
+                    slot_calls_s.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    ResponseData::Slots(vec![olo_armada_proto::SlotInfo {
+                        name: "build".into(),
+                        capacity: 2,
+                        held_by: vec!["j1".into()],
+                        queued: Vec::new(),
+                        holders: Vec::new(),
+                        waiting: Vec::new(),
+                    }])
+                }
+                Request::LockList => ResponseData::Locks(Vec::new()),
+                _ => ResponseData::Ok,
+            })
+        });
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Slots Project Switch", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        crate::projects::test_host::ask(&window, move |app, cx| {
+            let from = Arc::downgrade(&conn);
+            app.conn = Some(conn);
+            app.trees = vec![crate::projects::test_host::project("site-a", "Site A", 1), crate::projects::test_host::project("site-b", "Site B", 1)];
+            app.active_tree = Some("site-a".into());
+            app.tab = MainTab::Agent;
+            // 1. Host-wide SlotsChanged arrives while off Jobs/Fleet on project A.
+            app.message(Msg::Heard(from, Box::new(ServerPush::SlotsChanged)), cx);
+            // 2. Switch to project B on the same host (project-only snapshot does NOT refresh slots/locks).
+            app.set_active_tree(Some("site-b".into()), cx);
+            app.apply_snapshot(FullSnapshot { active_tree: Some("site-b".into()), project_only: true, ..Default::default() }, false, cx);
+            // 3. Open Board > Jobs on project B with NO further pushes: flush_jobs_dirty must reload slots/locks!
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.flush_jobs_dirty(cx);
+        });
+        let deadline = std::time::Instant::now() + TEST_HANG_GUARD;
+        while crate::projects::test_host::ask(&window, |app, _| app.slots.is_empty()) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (slots_len, calls) = (crate::projects::test_host::ask(&window, |app, _| app.slots.len()), slot_calls.load(std::sync::atomic::Ordering::SeqCst));
+        window.close();
+        assert_eq!(slots_len, 1, "host-wide SlotsChanged must survive same-host project switch and reload when opening Board > Jobs (SlotList calls={calls})");
+    }
+
+    #[test]
+    fn dedicated_quic_follow_up_reads_honor_deadline_and_never_wedge() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::AsyncBufReadExt as _;
+        let _lint = olo_kit::lint::Lint::new();
+        let (rel_tx, rel_rx) = tokio::sync::watch::channel(false);
+        let status_arrivals = Arc::new(AtomicUsize::new(0));
+        let vault_arrivals = Arc::new(AtomicUsize::new(0));
+        let status_arrivals_s = status_arrivals.clone();
+        let vault_arrivals_s = vault_arrivals.clone();
+        let qconn = crate::transport::test_rpc::quic_files_conn(move |mut send, recv| {
+            let mut rel_rx = rel_rx.clone();
+            let status_arrivals_s = status_arrivals_s.clone();
+            let vault_arrivals_s = vault_arrivals_s.clone();
+            async move {
+                let mut reader = tokio::io::BufReader::new(recv);
+                let mut first = String::new();
+                if reader.read_line(&mut first).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let Ok(env) = serde_json::from_str::<olo_armada_proto::RpcEnvelope>(line.trim()) else { continue };
+                    let data = match &env.request {
+                        Request::PathLimitsRemove => ResponseData::PathLimitsRemoved { named: vec!["old".into()] },
+                        Request::VaultActivate => ResponseData::Ok,
+                        Request::TreeList => ResponseData::Trees(Vec::new()),
+                        Request::AgentList { .. } => ResponseData::Agents(Vec::new()),
+                        Request::DaemonStatus => {
+                            status_arrivals_s.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let _ = rel_rx.wait_for(|v| *v).await;
+                            break;
+                        }
+                        Request::VaultList { .. } => {
+                            vault_arrivals_s.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let _ = rel_rx.wait_for(|v| *v).await;
+                            break;
+                        }
+                        _ => ResponseData::Ok,
+                    };
+                    let reply = olo_armada_proto::RpcReply::ok(env.id, data);
+                    let out = serde_json::to_string(&reply).unwrap();
+                    if send.write_all(format!("{out}\n").as_bytes()).await.is_err() {
+                        break;
+                    }
+                }
+                let _ = send.finish();
+            }
+        });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("QUIC Followup Deadline", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let qconn_a = qconn.clone();
+        let started = std::time::Instant::now();
+        crate::projects::test_host::ask(&window, move |app, cx| {
+            app.conn = Some(qconn_a);
+            app.active_tree = Some("site".into());
+            app.status = Some(crate::projects::test_host::status(true));
+            app.follow_up_wait = Duration::from_millis(120);
+            app.run_daemon_action(Request::PathLimitsRemove, "Removed.", cx);
+            app.run_daemon_action(Request::VaultActivate, "Activated.", cx);
+            app.ask_status_and_agents("site".into(), cx);
+        });
+        let deadline = std::time::Instant::now() + TEST_HANG_GUARD;
+        while crate::projects::test_host::ask(&window, |app, _| app.actions_out > 0 || app.status_asking) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let elapsed = started.elapsed();
+        let (actions_out, status_asking) = crate::projects::test_host::ask(&window, |app, _| (app.actions_out, app.status_asking));
+        let got_status = status_arrivals.load(std::sync::atomic::Ordering::SeqCst);
+        let got_vault = vault_arrivals.load(std::sync::atomic::Ordering::SeqCst);
+        // Prove the QUIC connection is still alive while all 3 stalled follow-up streams remain held.
+        let alive_reply = qconn.call_within(Request::TreeList, TEST_HANG_GUARD);
+        let _ = rel_tx.send(true);
+        window.close();
+        drop(qconn);
+        assert_eq!(actions_out, 0, "stalled QUIC follow-up DaemonStatus/VaultList must time out instead of wedging actions_out");
+        assert!(!status_asking, "stalled QUIC follow-up DaemonStatus in ask_status_and_agents must time out instead of wedging status_asking");
+        assert_eq!((got_status, got_vault), (2, 1), "must observe 2 DaemonStatus and 1 VaultList arrivals before release");
+        assert!(elapsed < Duration::from_secs(5), "follow-up deadlines must complete well below ANSWER_WAIT, elapsed={elapsed:?}");
+        assert!(matches!(alive_reply, Ok(ResponseData::Trees(_))), "QUIC connection must remain alive while stalled follow-up streams stay held: {alive_reply:?}");
     }
 }

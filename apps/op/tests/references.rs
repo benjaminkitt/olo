@@ -68,7 +68,8 @@ fn exchanges(dir: &Path) -> bool {
 type Hold = Option<(Sender<()>, Receiver<()>)>;
 
 /// Passwords as op meets it. It answers each reference from `secrets`,
-/// else with the reference in brackets, any document with `DOCUMENT`,
+/// else with the reference in brackets (an error for the fields of
+/// `op://dev/files`, which has attachments alone), any document with `DOCUMENT`,
 /// and the lists and gets of one account, three vaults, one item, one
 /// document and a template, and keeps the references and documents it
 /// was asked for. Its socket listens
@@ -100,11 +101,21 @@ impl Passwords {
                     continue;
                 }
                 let reply = match serde_json::from_str(&line) {
+                    Ok(Request::Cli { query: CliQuery::Resolve { ref references } }) if references.iter().any(|r| r.starts_with("op://dev/files/")) => {
+                        Response::Error { message: format!("{}: no field of that name", references[0]) }
+                    }
                     Ok(Request::Cli { query: CliQuery::Resolve { ref references } }) => {
                         log.lock().unwrap().extend(references.iter().cloned());
                         let values = references.iter().map(|r| serde_json::Value::String(secrets.get(r).cloned().unwrap_or_else(|| format!("[{r}]")))).collect();
                         Response::Cli { json: serde_json::Value::Array(values) }
                     }
+                    Ok(Request::Cli { query: CliQuery::FileGet { ref reference } }) if reference.ends_with("/late.pem") => {
+                        Response::Cli { json: serde_json::json!({ "pending": "“late.pem” isn’t here yet" }) }
+                    }
+                    Ok(Request::Cli { query: CliQuery::FileGet { ref reference } }) if reference.contains("/here.pem") => {
+                        Response::Cli { json: serde_json::json!({ "content": base64::engine::general_purpose::STANDARD.encode(DOCUMENT) }) }
+                    }
+                    Ok(Request::Cli { query: CliQuery::FileGet { ref reference } }) if reference.contains("/gone.pem") => Response::Error { message: "gone.pem: no file of that name".into() },
                     Ok(Request::Cli { query: CliQuery::DocumentGet { ref item, .. } }) => {
                         log.lock().unwrap().push(format!("document {item}"));
                         Response::Cli { json: serde_json::json!({ "content": base64::engine::general_purpose::STANDARD.encode(DOCUMENT) }) }
@@ -420,6 +431,35 @@ o: {{{{ "text
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(passwords.asked(), ["op://dev/app/password"]);
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "[op://dev/app/password]\n");
+}
+
+/// An attachment is read by its reference as a field is, a field of the same name first;
+/// asked for as a file's content, it is the file or nothing. (Fault: a field titled with an
+/// attachment's ID was read in its place, and imported as the attachment.)
+#[test]
+fn op_read_of_a_files_content_never_gives_a_field() {
+    let dir = scratch();
+    let passwords = Passwords::start(dir.path(), &[("op://dev/db/here.pem", "a field"), ("op://dev/db/here.pem?attribute=content", "a field")]);
+    let read = |reference: &str| op(&passwords, dir.path(), &[], &["read", "--no-newline", reference], "");
+    assert_eq!(read("op://dev/files/here.pem").stdout, DOCUMENT.as_bytes(), "a file, where no field has its name");
+    assert_eq!(read("op://dev/db/here.pem").stdout, b"a field", "a field, where one has the name");
+    assert_eq!(read("op://dev/db/here.pem?attribute=content").stdout, DOCUMENT.as_bytes());
+    let gone = read("op://dev/db/gone.pem?attribute=content");
+    assert!(!gone.status.success() && gone.stdout.is_empty() && stderr(&gone).contains("no file of that name"), "{}", stderr(&gone));
+}
+
+/// `op read` of an attachment Passwords knows and doesn't have yet says so. A reference to
+/// nothing is still said as before. (Fault: it said that no field had the attachment's name,
+/// and a person looked for a mistake in the reference.)
+#[test]
+fn op_read_says_an_attachment_has_not_come_yet() {
+    let dir = scratch();
+    let passwords = Passwords::start(dir.path(), &[]);
+    for (name, says) in [("late.pem", "“late.pem” isn’t here yet"), ("none.pem", "no field of that name")] {
+        let output = op(&passwords, dir.path(), &[], &["read", &format!("op://dev/files/{name}")], "");
+        assert!(!output.status.success() && output.stdout.is_empty(), "{name}");
+        assert!(stderr(&output).contains(says), "{name}: {}", stderr(&output));
+    }
 }
 
 /// What op can't do as asked stops it with an error that says why,

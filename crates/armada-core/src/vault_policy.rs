@@ -95,6 +95,56 @@ impl VaultStore {
         Ok(())
     }
 
+    /// A username that is one of its item's secrets taken out of the item's summary, which
+    /// is kept unsealed and listed: an import by an earlier release put it there. Each item
+    /// is looked at once as it is, and `username_checked` keeps what was looked at
+    /// ([`username_stamp`]). The insert of this release sets it. An earlier release's service
+    /// knows nothing of it: an item it adds has none, and one it writes again no longer fits
+    /// what is kept. So what that service wrote, put back for a while, is looked at when this
+    /// one opens the store again. An item that can't be opened to see loses its username too.
+    /// Only the summary is written here: what the older service left out of it is
+    /// `keep_policy`'s to put back.
+    pub(super) fn withhold_usernames(&self) -> Result<(), VaultError> {
+        let db = self.db.lock().unwrap();
+        let tx = write_tx(&db)?;
+        if !tx.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'username_checked')", [], |row| row.get::<_, bool>(0))? {
+            tx.execute_batch("ALTER TABLE items ADD COLUMN username_checked BLOB")?;
+        }
+        let listed = tx
+            .prepare("SELECT tree, id, json_extract(summary, '$.username') AS username, sealed, username_checked FROM items WHERE username IS NOT NULL")?
+            .query_map([], |row| {
+                let stamp = username_stamp(&row.get::<_, String>(2)?, &row.get::<_, Vec<u8>>(3)?);
+                let looked_at = matches!(row.get_ref(4)?, rusqlite::types::ValueRef::Blob(kept) if kept == stamp);
+                Ok((!looked_at).then_some((row.get::<_, String>(0)?, row.get::<_, String>(1)?, stamp)))
+            })?
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut withheld = false;
+        for (tree, id, stamp) in listed {
+            let mut item = Self::summary(&tx, &tree, &id)?;
+            let username = match self.fields(&tx, &tree, &id) {
+                Ok((_, fields)) => olo_armada_proto::vault_listed_username(item.username.clone(), &fields),
+                Err(VaultError::Crypto) => None,
+                Err(error) => return Err(error),
+            };
+            if username == item.username {
+                tx.execute("UPDATE items SET username_checked = ?1 WHERE tree = ?2 AND id = ?3", params![stamp, tree, id])?;
+                continue;
+            }
+            item.username = username;
+            tx.execute("UPDATE items SET summary = ?1 WHERE tree = ?2 AND id = ?3", params![serde_json::to_string(&item)?, tree, id])?;
+            audit(&tx, "username_withheld", &tree, &id, "", "Vault service")?;
+            withheld = true;
+        }
+        tx.commit()?;
+        if withheld {
+            // (Out of the database file now, where it is overwritten, not at some later
+            // checkpoint. One that can't be made now is made when the store closes.)
+            let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn edit(&self, tree: &str, ids: &[String], options: &VaultOptions, access: &VaultAccess, at: i64) -> Result<(), VaultError> {
         if access.agent || ids.is_empty() || (ids.len() != 1 && (options.key_use.is_some() || options.tags.is_some())) {
             return Err(VaultError::Invalid("Only a person can change Key Use or tags, one item at a time."));

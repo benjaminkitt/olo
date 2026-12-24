@@ -313,6 +313,10 @@ pub(crate) struct JobsPane {
     saving: Option<Saving>,
     /// The jobs listed, as indexes of the app's, in the list's order: made once a drawing.
     rows: Vec<usize>,
+    /// O(1) lookup from `job_id` to `name` for holder/lock cell painting.
+    job_names: std::collections::HashMap<String, String>,
+    /// Cached filter facets keyed by `(listed, jobs_sig, people_sig)`.
+    facets_cache: Option<(u8, u64, Rc<Vec<Facet>>)>,
     kept_width: Option<f32>,
     /// Whether the list's width is one fitted beside a job (or kept from before): made in a
     /// window too narrow for both, it is fitted again the first time both show.
@@ -401,6 +405,8 @@ impl JobsPane {
             shown: Output::None,
             saving: None,
             rows: Vec::new(),
+            job_names: std::collections::HashMap::new(),
+            facets_cache: None,
             kept_width: kept.list_width,
             width_fitted: kept.list_width.is_some(),
             asked: None,
@@ -538,7 +544,7 @@ impl JobsPane {
     }
 
     /// Ask `n` for the terminal shown live (attach), on a worker: its answer comes as
-    /// [`JobsMsg::Attached`].
+    /// [`JobsMsg::Attached`]. Decodes the snapshot off the UI thread via `self.sync.decoder()`.
     fn attach(&mut self, n: u64, cx: &mut Cx<ArmadaApp>) {
         let Output::Live { job_id, tree_id, present, conn, .. } = &self.shown else {
             let _ = self.sync.answered(n, term_sync::Answer::Failed, false);
@@ -779,23 +785,34 @@ fn matches(q: &Query, job: &JobRecord) -> bool {
 /// ago", "23 h ago"); each no narrower than its title ("Asked By", 92 points, read
 /// "Angefordert…" in German).
 fn set_column(title: &'static str) -> Column {
-    let width = |said: String| f32::from(style::text_width(said, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
+    thread_local! {
+        static WIDTHS: std::cell::RefCell<Option<(&'static str, f32, f32)>> = const { std::cell::RefCell::new(None) };
+    }
+    let lang = olo_kit::words::current().code;
+    let (started_w, status_w) = WIDTHS.with(|cache| {
+        if let Some((cached_lang, s, st)) = *cache.borrow()
+            && cached_lang == lang
+        {
+            return (s, st);
+        }
+        let width = |said: String| f32::from(style::text_width(said, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
+        let widest_started = [olo_kit::tr!("{} min ago", 59), olo_kit::tr!("{} h ago", 23), olo_kit::tr!("{} d ago", 30), olo_kit::words::tr("just now").to_owned()].into_iter().map(width).fold(0.0, f32::max);
+        let started_w = (2.0 * m::CELL_INSET + widest_started + 2.0).ceil().max(72.0);
+        let widest_status = [JobStatus::Running, JobStatus::Queued, JobStatus::Succeeded, JobStatus::Failed, JobStatus::Cancelled]
+            .into_iter()
+            .map(|s| status_said(s).1)
+            .chain(["Asking"])
+            .map(|said| width(olo_kit::words::tr(said).to_owned()))
+            .fold(0.0, f32::max);
+        let status_w = 100.0_f32.max((m::CELL_INSET + 12.0 + widest_status + 4.0).ceil() + 1.0);
+        *cache.borrow_mut() = Some((lang, started_w, status_w));
+        (started_w, status_w)
+    });
     let fixed = match title {
         "Asked By" => 92.0,
-        "Started" => {
-            let widest = [olo_kit::tr!("{} min ago", 59), olo_kit::tr!("{} h ago", 23), olo_kit::tr!("{} d ago", 30), olo_kit::words::tr("just now").to_owned()].into_iter().map(width).fold(0.0, f32::max);
-            (2.0 * m::CELL_INSET + widest + 2.0).ceil().max(72.0)
-        }
+        "Started" => started_w,
         "Took" => 64.0,
-        "Status" => {
-            let widest = [JobStatus::Running, JobStatus::Queued, JobStatus::Succeeded, JobStatus::Failed, JobStatus::Cancelled]
-                .into_iter()
-                .map(|s| status_said(s).1)
-                .chain(["Asking"])
-                .map(|said| width(olo_kit::words::tr(said).to_owned()))
-                .fold(0.0, f32::max);
-            100.0_f32.max((m::CELL_INSET + 12.0 + widest + 4.0).ceil() + 1.0)
-        }
+        "Status" => status_w,
         _ => 0.0,
     };
     let column = Column::new(title, fixed).fits_title();
@@ -1247,6 +1264,10 @@ impl ArmadaApp {
         // (Before the rows: a search may ask for a status.)
         held_in_step(&mut pane.held, &mut self.jobs);
         pane.rows = job_order(&self.jobs, &pane.query, pane.sort.as_ref().map(|(c, up)| (c.as_str(), *up)), now);
+        pane.job_names.clear();
+        for j in &self.jobs {
+            pane.job_names.insert(j.job_id.clone(), j.name.clone());
+        }
         // (A job looked up is held while it is the one chosen, of the project in front. Kept
         // past a change of project, it stood chosen there, Run Again and Save Log on it.)
         if pane.held.as_ref().is_some_and(|h| pane.chosen.as_deref() != Some(h.job_id.as_str()) || self.active_tree.as_deref() != Some(h.tree_id.as_str())) {
@@ -1982,9 +2003,15 @@ impl ArmadaApp {
         [&p.holders, &p.waiters, &p.slots, &p.locks].into_iter().find(|m| m.is_focused(cx)).or_else(|| (p.side.as_ref().is_some_and(SidePane::showing) && !self.jobs.is_empty()).then_some(&p.list))
     }
 
+    /// Whether the Jobs page shows its whole-page empty state ("No Jobs Yet"):
+    /// no listed jobs, no chosen slot/lock hold, and no held job opened by ID.
+    pub(super) fn jobs_page_empty(&self) -> bool {
+        self.jobs.is_empty() && self.jobs_pane.hold.is_none() && self.jobs_pane.held.is_none()
+    }
+
     pub(super) fn job_bar(&self, cx: &Cx<Self>) -> Menu {
         let p = &self.jobs_pane;
-        let menu = Menu::new("Job").item("Jobs List", "job.list").enabled(!self.jobs.is_empty()).item("Show Output", "job.output").enabled(self.chosen_job().is_some());
+        let menu = Menu::new("Job").item("Jobs List", "job.list").enabled(!self.jobs_page_empty()).item("Show Output", "job.output").enabled(self.chosen_job().is_some());
         let menu = if self.job_lock_visible() { p.output_lock.borrow().menu_item(menu, "job.toggle_lock") } else { menu.item("Unlock Terminal…", "job.toggle_lock").enabled(false) };
         let menu = menu
             .keyed_as("terminal.lock")
@@ -2073,7 +2100,17 @@ impl ArmadaApp {
         // insets take some. Told that, the list's columns and the tables under it were laid
         // out 16 points wider than shown, each with a scroll bar across, in a quarter.)
         let avail_w = avail_w - self.page_insets();
-        let side = self.jobs_pane.side.get_or_insert_with(|| SidePane::new(list_first_width(avail_w), LIST_MIN).restored(self.jobs_pane.kept_width, false)).clone();
+        let side = self
+            .jobs_pane
+            .side
+            .get_or_insert_with(|| {
+                let pane = SidePane::new(list_first_width(avail_w), LIST_MIN).restored(self.jobs_pane.kept_width, false);
+                if self.jobs_pane.held.is_some() || self.jobs_pane.hold.is_some() || self.jobs_pane.reveal {
+                    pane.show_rest();
+                }
+                pane
+            })
+            .clone();
         // (First made in a window too narrow for the list and a job, the list was 260 points
         // wide, and kept so when the window grew: in Russian, a list of names and how each went
         // and no time. Fitted the first time both show; the person's width kept after.)
@@ -2093,8 +2130,8 @@ impl ArmadaApp {
         }
         self.want_output(cx);
         // (No jobs: one empty state, the host's slots and locks under it where it has any;
-        // one of them chosen, shown beside the list as when there are jobs.)
-        if self.jobs.is_empty() && self.jobs_pane.hold.is_none() {
+        // a chosen slot/lock or held job opened by ID shows beside the list instead.)
+        if self.jobs_page_empty() {
             let holds = (!self.slots.is_empty() || !self.locks.is_empty()) && avail_h >= 420.0;
             let well_h = if holds { avail_h - 160.0 } else { avail_h };
             let well = armada_empty_well_for("process", olo_kit::words::tr("No Jobs Yet"), olo_kit::words::tr("A job is a command the host runs for an agent or for you, which outlives a turn. Agents start them with oa job run."), well_h);
@@ -2154,9 +2191,40 @@ impl ArmadaApp {
             all if capped => olo_kit::tr!("the newest {}", all),
             all => all,
         };
-        let asker = |by: &str| self.asker_said(by);
-        let facets = facets(&self.jobs, listed, &asker);
-        self.jobs_pane.search.update(cx, |s, cx| s.set_facets(facets.clone(), cx));
+        let listed_tag: u8 = match listed {
+            JobsListed::NotArchived => 0,
+            JobsListed::Archived => 1,
+            JobsListed::Both => 2,
+        };
+        let facets_sig = {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            olo_kit::words::current().code.hash(&mut h);
+            self.jobs.len().hash(&mut h);
+            for j in &self.jobs {
+                (
+                    std::mem::discriminant(&j.status),
+                    j.asking,
+                    j.archived_at.is_some(),
+                    &j.requested_by,
+                    j.requested_by.as_deref().map(|by| self.asker_said(by)),
+                    &j.slot_name,
+                    &j.lock_name,
+                )
+                    .hash(&mut h);
+            }
+            h.finish()
+        };
+        let facets = match &self.jobs_pane.facets_cache {
+            Some((tag, sig, cached)) if *tag == listed_tag && *sig == facets_sig => cached.clone(),
+            _ => {
+                let asker = |by: &str| self.asker_said(by);
+                let built = facets(&self.jobs, listed, &asker);
+                self.jobs_pane.facets_cache = Some((listed_tag, facets_sig, built.clone()));
+                self.jobs_pane.search.update(cx, |s, cx| s.set_facets(built.clone(), cx));
+                built
+            }
+        };
         let filters = FilterBar::new("jobs-filters", self.jobs_pane.query.clone(), facets)
             .focus_first(&self.jobs_pane.first_filter)
             .no_clear()
@@ -2186,6 +2254,7 @@ impl ArmadaApp {
         let rest = table_w - set_w(&titles);
         let cols: Vec<Column> = titles.iter().map(|t| if *t == "Job" { Column::new("Job", rest.max(80.0)) } else { set(t) }).collect();
         self.lay_columns(titles.clone());
+        let key_titles = titles.clone();
         let list = ColumnListView::new(cx, "jobs-list", &self.jobs_pane.list, cols, shown, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
             let Some(job) = this.jobs_pane.rows.get(cell.row).and_then(|i| this.jobs.get(*i)) else { return };
             let p = theme::palette();
@@ -2224,6 +2293,17 @@ impl ArmadaApp {
                 }
             }
         })
+        .row_key(move |this: &Self, row: usize| {
+            let Some(job) = this.jobs_pane.rows.get(row).and_then(|i| this.jobs.get(*i)) else {
+                return style::key(("jobs-missing", row));
+            };
+            let now = olo_armada_proto::now_ms();
+            let started = job.started_at.map(|at| crate::board::said_of_age(std::time::Duration::from_millis((now - at).max(0) as u64)));
+            let took = format_elapsed_ms(job.started_at, job.finished_at, now);
+            let by = job.requested_by.as_deref().map(|b| this.asker_said(b));
+            let (mark, said) = job_said(job);
+            style::key(("jobs-row", &key_titles, &job.job_id, &job.name, by, started, took, mark, said))
+        })
         .type_select(|this: &Self, row| this.jobs_pane.rows.get(row).and_then(|i| this.jobs.get(*i)).map(|j| SharedString::from(j.name.clone())).unwrap_or_default())
         .on_select(cx.msg(Msg::Jobs(JobsMsg::Selected)))
         .on_sort(cx.msg(Msg::Jobs(JobsMsg::Sorted)))
@@ -2236,6 +2316,7 @@ impl ArmadaApp {
             false
         }))
         .empty_text(match listed {
+            _ if self.jobs.is_empty() && self.jobs_pane.held.is_some() => olo_kit::words::tr("Nothing Here").to_owned(),
             _ if self.jobs.is_empty() => olo_kit::words::tr("No Jobs Yet").to_owned(),
             JobsListed::Archived if self.jobs_pane.query.trim() == "status:archived" => olo_kit::words::tr("Nothing Archived").to_owned(),
             // (A job older than those the host lists is in no search: said, as "No jobs
@@ -2319,6 +2400,7 @@ impl ArmadaApp {
             } else {
                 vec![Column::new("Slots", (table_w - in_use_w).max(56.0)), Column::new("In Use", in_use_w)]
             };
+            let cols_len = cols.len();
             let slots = ColumnListView::new(cx, "slots-list", &self.jobs_pane.slots, cols, self.slots.len(), move |this: &Self, cell: &mut Cell, g: &mut Painter| {
                 let Some(slot) = this.jobs_pane.slot_order.get(cell.row).and_then(|i| this.slots.get(*i)) else { return };
                 let p = theme::palette();
@@ -2350,6 +2432,12 @@ impl ArmadaApp {
                     ),
                 }
             })
+            .row_key(move |this: &Self, row: usize| {
+                let Some(slot) = this.jobs_pane.slot_order.get(row).and_then(|i| this.slots.get(*i)) else {
+                    return style::key(("slots-missing", row));
+                };
+                style::key(("slots-row", cols_len, figure_w.to_bits(), &slot.name, slot.held_by.len(), slot.capacity, slot.queued.len()))
+            })
             // (Chosen, who holds it and who waits is shown beside the list; pressed again, where
             // one at a time is, shown again.)
             .on_select(cx.msg(Msg::Jobs(JobsMsg::HoldChosen(false))))
@@ -2377,6 +2465,7 @@ impl ArmadaApp {
             } else {
                 vec![named, Column::new("Held By", (table_w - names_w).max(80.0))]
             };
+            let lock_cols_len = cols.len();
             let locks = ColumnListView::new(cx, "locks-list", &self.jobs_pane.locks, cols, self.locks.len(), move |this: &Self, cell: &mut Cell, g: &mut Painter| {
                 let Some(lock) = this.jobs_pane.lock_order.get(cell.row).and_then(|i| this.locks.get(*i)) else { return };
                 let p = theme::palette();
@@ -2395,6 +2484,13 @@ impl ArmadaApp {
                         if lock.queued.is_empty() { quiet } else { cell.text_color },
                     ),
                 }
+            })
+            .row_key(move |this: &Self, row: usize| {
+                let Some(lock) = this.jobs_pane.lock_order.get(row).and_then(|i| this.locks.get(*i)) else {
+                    return style::key(("locks-missing", row));
+                };
+                let said = lock.holders.first().map(|h| this.holder_line(h)).or_else(|| lock.held_by.as_deref().map(|h| this.holder_said(h)));
+                style::key(("locks-row", lock_cols_len, &lock.name, lock.held_by.is_some(), said, lock.queued.len()))
             })
             .on_select(cx.msg(Msg::Jobs(JobsMsg::HoldChosen(true))))
             .on_sort(cx.msg(Msg::Jobs(JobsMsg::HoldsSorted)))
@@ -2754,6 +2850,7 @@ impl ArmadaApp {
                 let rest = (table_w - who.width).max(80.0);
                 vec![who, Column::new("Command", rest)]
             };
+            let hold_cols_len = cols.len();
             ColumnListView::new(cx, id, model, cols, rows, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
                 let rows = if waiters { &this.jobs_pane.wait_rows } else { &this.jobs_pane.hold_rows };
                 let Some(h) = rows.get(cell.row) else { return };
@@ -2784,6 +2881,15 @@ impl ArmadaApp {
                         None => cell.text_with(g, "—", font, quiet),
                     },
                 }
+            })
+            .row_key(move |this: &Self, row: usize| {
+                let rows = if waiters { &this.jobs_pane.wait_rows } else { &this.jobs_pane.hold_rows };
+                let Some(h) = rows.get(row) else {
+                    return style::key(("hold-missing", waiters, row));
+                };
+                let now = olo_armada_proto::now_ms();
+                let since = h.since.map(|at| crate::board::said_of_age(std::time::Duration::from_millis((now - at).max(0) as u64)));
+                style::key(("hold-row", waiters, hold_cols_len, this.holder_line(h), &h.command, &h.cwd, since))
             })
             .on_press(cx.asks(move |this: &mut Self, (row, _): &(usize, Point<Pixels>), cx| this.holder_pressed(waiters, *row, cx)))
             .on_open({
@@ -2871,8 +2977,11 @@ impl ArmadaApp {
     /// Who holds (or waits for) a slot or lock, in a line: a job by its name, someone's own
     /// command said to be no job, and the places held where more than one.
     fn holder_line(&self, h: &Holder) -> String {
-        let job = h.job_id.as_deref().and_then(|id| self.jobs.iter().find(|j| j.job_id == id));
-        let who = match (h.job_name.as_deref().or(job.map(|j| j.name.as_str())), h.job_id.as_deref(), h.who.as_deref()) {
+        let job_name = h
+            .job_name
+            .as_deref()
+            .or_else(|| h.job_id.as_deref().and_then(|id| self.jobs_pane.job_names.get(id).map(String::as_str).or_else(|| self.jobs.iter().find(|j| j.job_id == id).map(|j| j.name.as_str()))));
+        let who = match (job_name, h.job_id.as_deref(), h.who.as_deref()) {
             (Some(name), _, _) => olo_kit::tr!("Job {}", name),
             (None, Some(id), _) => olo_kit::tr!("Job {}", id),
             (None, None, Some(who)) => olo_kit::tr!("{}’s command, not a job", self.holder_who(who)),
@@ -2937,7 +3046,12 @@ impl ArmadaApp {
     /// Who holds a lock, as a person knows it: a job of the list by its name (the
     /// daemon holds it in the job's id), anyone else as the daemon says.
     fn holder_said(&self, holder: &str) -> String {
-        self.jobs.iter().find(|j| j.job_id == holder).map_or_else(|| holder.to_owned(), |j| j.name.clone())
+        self.jobs_pane
+            .job_names
+            .get(holder)
+            .cloned()
+            .or_else(|| self.jobs.iter().find(|j| j.job_id == holder).map(|j| j.name.clone()))
+            .unwrap_or_else(|| holder.to_owned())
     }
 }
 
@@ -3407,6 +3521,335 @@ mod tests {
         };
         assert_eq!((wrong, heard.as_str()), (Vec::new(), "lint"));
         window.close();
+    }
+
+    #[test]
+    fn failed_job_list_preserves_held_running_job_and_output() {
+        use super::*;
+        use crate::projects::test_host::{WAIT, ask, serve};
+        use asking::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("held-job-failed-refresh");
+        let sock = dir.join("d.sock");
+        let fail_jobs = Arc::new(AtomicBool::new(true));
+        let running = job("j_run", "running", 9);
+        let fail_jobs_srv = fail_jobs.clone();
+        let running_srv = running.clone();
+        let _asked = serve(&sock, move |req| match req {
+            Request::AgentList { .. } => Ok(ResponseData::Agents(Vec::new())),
+            Request::BoardGet { .. } => Ok(ResponseData::Board(Vec::new())),
+            Request::VaultList { .. } => Ok(ResponseData::VaultSnapshot(VaultSnapshot::default())),
+            Request::PinList { .. } => Ok(ResponseData::Pins(Vec::new())),
+            Request::SlotList => Ok(ResponseData::Slots(Vec::new())),
+            Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+            Request::JobList { tree_id, .. } if tree_id == "t" => {
+                if fail_jobs_srv.load(Ordering::SeqCst) {
+                    Err(("busy".into(), "jobs store busy".into()))
+                } else {
+                    Ok(ResponseData::Jobs(vec![running_srv.clone()]))
+                }
+            }
+            _ => Ok(ResponseData::Ok),
+        });
+
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let conn_ref = conn.clone();
+        let running_for_ui = running.clone();
+        ask(&window, move |app, cx| {
+            app.connecting = false;
+            app.conn = Some(conn_ref);
+            app.trees = vec![crate::projects::test_host::project("t", "T", 0)];
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.jobs.clear();
+            // Open a running job by ID (via JobShow / Looked) before it appears in self.jobs.
+            app.message(Msg::Jobs(JobsMsg::Looked("j_run".into(), Ok(Some(Box::new(running_for_ui))))), cx);
+        });
+        let (held_before, chosen_before, shown_before) = ask(&window, |app, _| {
+            (
+                app.jobs_pane.held.as_ref().map(|j| j.job_id.clone()),
+                app.jobs_pane.chosen.clone(),
+                app.jobs_pane.shown.job().map(str::to_owned),
+            )
+        });
+        assert_eq!(held_before.as_deref(), Some("j_run"));
+        assert_eq!(chosen_before.as_deref(), Some("j_run"));
+        assert_eq!(shown_before.as_deref(), Some("j_run"));
+
+        // Same-project refresh whose JobList fails: held running job, chosen row, and output
+        // view must stay intact (not dropped by `jobs_listed()`).
+        let snap = crate::fetch_project(&conn, "t".into(), None).expect("fetch_project succeeds with failed JobList");
+        let (held_after_fail, chosen_after_fail, shown_after_fail) = ask(&window, move |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            // Keep jobs_dirty from triggering an immediate retry before we inspect state.
+            app.tab = MainTab::Agent;
+            app.message(Msg::Refreshed(from, Ok(Box::new(snap))), cx);
+            app.tab = MainTab::Board;
+            app.want_output(cx);
+            (
+                app.jobs_pane.held.as_ref().map(|j| j.job_id.clone()),
+                app.jobs_pane.chosen.clone(),
+                app.jobs_pane.shown.job().map(str::to_owned),
+            )
+        });
+        assert_eq!(held_after_fail.as_deref(), Some("j_run"), "failed JobList refresh must not clear held running job");
+        assert_eq!(chosen_after_fail.as_deref(), Some("j_run"), "failed JobList refresh must not deselect held running job");
+        assert_eq!(shown_after_fail.as_deref(), Some("j_run"), "failed JobList refresh must keep held running job output view attached");
+
+        // Drawing the window while `self.jobs` is empty and `j_run` is held must show the held
+        // job beside the empty list ("Nothing Here" / "0 jobs"), not the "No Jobs Yet" empty page.
+        ask(&window, |_, cx| cx.invalidate());
+        olo_kit::lint::settle(&window);
+        let mut drawn: Vec<String> = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines).into_iter().map(|(text, _, _)| text).collect();
+        drawn.extend(olo_kit::lint::nodes(&window).into_iter().filter_map(|n| n.name));
+        assert!(drawn.iter().any(|t| t == "j_run"), "rendered Jobs page must show held running job name, got: {drawn:?}");
+        assert!(drawn.iter().any(|t| t == "Nothing Here"), "rendered empty list beside held job must show 'Nothing Here', got: {drawn:?}");
+        assert!(drawn.iter().any(|t| t == "0 jobs"), "rendered empty list beside held job must keep '0 jobs' count, got: {drawn:?}");
+        assert!(!drawn.iter().any(|t| t == "No Jobs Yet"), "rendered Jobs page with held running job must not show 'No Jobs Yet', got: {drawn:?}");
+
+        // Now allow the retry JobList to succeed and verify the job is picked up cleanly.
+        fail_jobs.store(false, Ordering::SeqCst);
+        ask(&window, |app, cx| app.flush_jobs_dirty(cx));
+        let deadline = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| !app.jobs.iter().any(|j| j.job_id == "j_run")) {
+            assert!(std::time::Instant::now() < deadline, "successful retry JobList did not load j_run");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (chosen_after_ok, shown_after_ok) = ask(&window, |app, _| (app.jobs_pane.chosen.clone(), app.jobs_pane.shown.job().map(str::to_owned)));
+        window.close();
+        assert_eq!(chosen_after_ok.as_deref(), Some("j_run"));
+        assert_eq!(shown_after_ok.as_deref(), Some("j_run"));
+    }
+
+    #[test]
+    fn failed_refresh_merging_applied_empty_jobs_keeps_looked_running_job() {
+        use super::*;
+        use crate::projects::test_host::{ask, serve};
+        use asking::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("failed-refresh-applied-empty-jobs");
+        let sock = dir.join("d.sock");
+        let job_calls = Arc::new(AtomicUsize::new(0));
+        let job_calls_srv = job_calls.clone();
+        let _asked = serve(&sock, move |req| match req {
+            Request::AgentList { .. } => Ok(ResponseData::Agents(Vec::new())),
+            Request::BoardGet { .. } => Ok(ResponseData::Board(Vec::new())),
+            Request::VaultList { .. } => Ok(ResponseData::VaultSnapshot(VaultSnapshot::default())),
+            Request::PinList { .. } => Ok(ResponseData::Pins(Vec::new())),
+            Request::SlotList => Ok(ResponseData::Slots(Vec::new())),
+            Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+            Request::JobList { .. } => {
+                job_calls_srv.fetch_add(1, Ordering::SeqCst);
+                Err(("busy".into(), "jobs store busy".into()))
+            }
+            _ => Ok(ResponseData::Ok),
+        });
+
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let conn_ref = conn.clone();
+        let (visit, asked) = ask(&window, move |app, _| {
+            app.connecting = false;
+            app.conn = Some(conn_ref);
+            app.trees = vec![crate::projects::test_host::project("t", "T", 0)];
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.jobs.clear();
+            (app.connect_generation, app.pushed.count())
+        });
+
+        // Project refresh starts at `asked` with a refused JobList; pass the real `asked` stamp
+        // so `Msg::Refreshed` runs through `as_pushed_since`.
+        let snap = crate::fetch_project(&conn, "t".into(), Some(asked)).expect("fetch_project succeeds with failed JobList");
+        let calls_before = job_calls.load(Ordering::SeqCst);
+        let running = job("j_new", "running", 11);
+        let (held, chosen, shown, dirty, pending) = ask(&window, move |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            // A newer JobsLoaded applies an empty list after `asked`.
+            app.message(Msg::JobsLoaded(visit, "t".into(), Some(Vec::new()), Some(Vec::new()), Some(Vec::new())), cx);
+            // User then opens a newly running job by ID via Looked before the delayed refresh lands.
+            app.message(Msg::Jobs(JobsMsg::Looked("j_new".into(), Ok(Some(Box::new(running))))), cx);
+            assert_eq!(app.jobs_pane.held.as_ref().map(|j| j.job_id.as_str()), Some("j_new"));
+            assert_eq!(app.jobs_pane.chosen.as_deref(), Some("j_new"));
+            assert_eq!(app.jobs_pane.shown.job(), Some("j_new"));
+
+            // Delayed failed refresh lands and merges the already-applied empty list.
+            app.message(Msg::Refreshed(from, Ok(Box::new(snap))), cx);
+            app.want_output(cx);
+            cx.invalidate();
+            (
+                app.jobs_pane.held.as_ref().map(|j| j.job_id.clone()),
+                app.jobs_pane.chosen.clone(),
+                app.jobs_pane.shown.job().map(str::to_owned),
+                app.board_pane.fleet.jobs_dirty,
+                app.board_pane.fleet.has_pending_reload(),
+            )
+        });
+        olo_kit::lint::settle(&window);
+        let mut drawn: Vec<String> = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines).into_iter().map(|(text, _, _)| text).collect();
+        drawn.extend(olo_kit::lint::nodes(&window).into_iter().filter_map(|n| n.name));
+        assert_eq!(held.as_deref(), Some("j_new"), "merging an already-applied empty list must not drop held running job");
+        assert_eq!(chosen.as_deref(), Some("j_new"), "merging an already-applied empty list must not clear chosen job");
+        assert_eq!(shown.as_deref(), Some("j_new"), "merging an already-applied empty list must keep job output attached");
+        assert!(!dirty, "already-applied jobs must not mark jobs_dirty");
+        assert!(!pending, "already-applied jobs must not queue a redundant reload_jobs batch");
+        assert_eq!(job_calls.load(Ordering::SeqCst), calls_before, "already-applied jobs must issue zero extra JobList RPCs");
+        assert!(drawn.iter().any(|t| t == "j_new"), "rendered Jobs page must show held running job name, got: {drawn:?}");
+        assert!(drawn.iter().any(|t| t == "Nothing Here"), "rendered empty list beside held job must show 'Nothing Here', got: {drawn:?}");
+        assert!(drawn.iter().any(|t| t == "0 jobs"), "rendered empty list beside held job must keep '0 jobs' count, got: {drawn:?}");
+        assert!(!drawn.iter().any(|t| t == "No Jobs Yet"), "rendered Jobs page with held running job must not show 'No Jobs Yet', got: {drawn:?}");
+
+        // In a narrow quarter-tile window, the held running job shows alone with its back arrow
+        // to the Jobs list (not replaced by the empty list with no row to re-open it).
+        let (narrow_nodes, _) = crate::projects::test_host::drawn_sized(&window, 620.0, 360.0, |nodes| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Jobs")));
+        let mut narrow_drawn: Vec<String> = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines).into_iter().map(|(text, _, _)| text).collect();
+        narrow_drawn.extend(narrow_nodes.iter().filter_map(|n| n.name.clone()));
+        assert!(narrow_drawn.iter().any(|t| t == "j_new"), "narrow quarter-tile window must show held running job, got: {narrow_drawn:?}");
+        assert!(narrow_nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Jobs")), "narrow quarter-tile window must show back arrow to Jobs list");
+        assert!(!narrow_drawn.iter().any(|t| t == "No Jobs Yet"), "narrow quarter-tile window with held job must not show 'No Jobs Yet'");
+
+        // Job ▸ Jobs List must stay enabled while a held job is shown on an empty list; choosing
+        // it shows "Nothing Here", and Job ▸ Show Output returns to the held running job.
+        let (list_enabled, output_enabled) = ask(&window, |app, cx| {
+            let menu = app.job_bar(cx);
+            let enabled = |cmd: &str| {
+                menu.items
+                    .iter()
+                    .find_map(|item| match item {
+                        olo_kit::MenuItem::Action(a) if a.command == cmd => Some(a.enabled),
+                        _ => None,
+                    })
+                    .unwrap_or(false)
+            };
+            (enabled("job.list"), enabled("job.output"))
+        });
+        assert!(list_enabled, "Job ▸ Jobs List must be enabled while a held job is shown on an empty list");
+        assert!(output_enabled, "Job ▸ Show Output must be enabled while a held job is chosen");
+
+        ask(&window, |app, cx| {
+            assert!(app.job_command("job.list", cx));
+        });
+        olo_kit::lint::settle(&window);
+        let mut list_drawn: Vec<String> = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines).into_iter().map(|(text, _, _)| text).collect();
+        list_drawn.extend(olo_kit::lint::nodes(&window).into_iter().filter_map(|n| n.name));
+        assert!(list_drawn.iter().any(|t| t == "Nothing Here"), "Job ▸ Jobs List in quarter tile must show 'Nothing Here', got: {list_drawn:?}");
+        assert!(list_drawn.iter().any(|t| t == "0 jobs"), "Job ▸ Jobs List in quarter tile must keep '0 jobs' count, got: {list_drawn:?}");
+        assert!(!list_drawn.iter().any(|t| t == "No Jobs Yet"), "Job ▸ Jobs List in quarter tile must not show 'No Jobs Yet', got: {list_drawn:?}");
+
+        ask(&window, |app, cx| {
+            assert!(app.job_command("job.output", cx));
+        });
+        olo_kit::lint::settle(&window);
+        let mut back_drawn: Vec<String> = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines).into_iter().map(|(text, _, _)| text).collect();
+        let back_nodes = olo_kit::lint::nodes(&window);
+        back_drawn.extend(back_nodes.iter().filter_map(|n| n.name.clone()));
+        window.close();
+        assert!(back_drawn.iter().any(|t| t == "j_new"), "Job ▸ Show Output in quarter tile must show held running job again, got: {back_drawn:?}");
+        assert!(back_nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Jobs")), "Job ▸ Show Output in quarter tile must show back arrow to Jobs list again");
+    }
+
+    #[test]
+    fn run_again_gets_fresh_retry_budget_after_exhausted_push_retry() {
+        use super::*;
+        use crate::projects::test_host::{ask, serve};
+        use asking::*;
+        use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("run-again-fresh-retry-budget");
+        let sock = dir.join("d.sock");
+        // 0 = persistent busy, 1 = busy once then return succeeded j_rerun.
+        let mode = Arc::new(AtomicU8::new(0));
+        let job_calls = Arc::new(AtomicUsize::new(0));
+        let mode_srv = mode.clone();
+        let job_calls_srv = job_calls.clone();
+        let _asked = serve(&sock, move |req| match req {
+            Request::SlotList => Ok(ResponseData::Slots(Vec::new())),
+            Request::LockList => Ok(ResponseData::Locks(Vec::new())),
+            Request::JobList { tree_id, .. } if tree_id == "t" => {
+                job_calls_srv.fetch_add(1, Ordering::SeqCst);
+                if mode_srv.load(Ordering::SeqCst) == 0 {
+                    Err(("busy".into(), "jobs store busy".into()))
+                } else if mode_srv.compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                    Err(("busy".into(), "transient busy".into()))
+                } else {
+                    Ok(ResponseData::Jobs(vec![job("j_rerun", "succeeded", 12)]))
+                }
+            }
+            _ => Ok(ResponseData::Ok),
+        });
+
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let conn_ref = conn.clone();
+        ask(&window, move |app, _| {
+            app.connecting = false;
+            app.conn = Some(conn_ref);
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Jobs;
+            app.jobs.clear();
+        });
+
+        // 1. Exhaust the automatic retry budget on an earlier SlotsChanged push.
+        ask(&window, |app, cx| {
+            app.message(Msg::Push(Box::new(ServerPush::SlotsChanged)), cx);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while job_calls.load(Ordering::SeqCst) < 2 || ask(&window, |app, _| app.board_pane.fleet.has_pending_reload()) {
+            assert!(std::time::Instant::now() < deadline, "SlotsChanged retry did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(ask(&window, |app, _| app.board_pane.fleet.jobs_retry_used), "earlier push must have exhausted retry budget");
+
+        // 2. Fresh Run Again hits a single busy JobList and must get its own 1 retry to load the
+        // updated succeeded record.
+        mode.store(1, Ordering::SeqCst);
+        let calls_before_rerun = job_calls.load(Ordering::SeqCst);
+        ask(&window, |app, cx| {
+            app.message(Msg::Jobs(JobsMsg::Reran(Ok(Box::new(job("j_rerun", "running", 12))))), cx);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ask(&window, |app, _| {
+            app.board_pane.fleet.has_pending_reload() || !app.jobs.iter().any(|j| j.job_id == "j_rerun" && j.status == olo_armada_proto::JobStatus::Succeeded)
+        }) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let status_after = ask(&window, |app, _| app.jobs.iter().find(|j| j.job_id == "j_rerun").map(|j| j.status));
+        assert_eq!(status_after, Some(olo_armada_proto::JobStatus::Succeeded), "fresh Run Again must reset retry budget and recover from a single busy JobList");
+        assert_eq!(job_calls.load(Ordering::SeqCst) - calls_before_rerun, 2, "Run Again must run initial JobList + 1 retry");
+
+        // 3. Persistent busy on a second Run Again stays bounded to 1 retry (2 total calls).
+        mode.store(0, Ordering::SeqCst);
+        let calls_before_persist = job_calls.load(Ordering::SeqCst);
+        ask(&window, |app, cx| {
+            app.message(Msg::Jobs(JobsMsg::Reran(Ok(Box::new(job("j_rerun_2", "running", 13))))), cx);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while job_calls.load(Ordering::SeqCst) < calls_before_persist + 2 || ask(&window, |app, _| app.board_pane.fleet.has_pending_reload()) {
+            assert!(std::time::Instant::now() < deadline, "bounded Run Again persistent busy did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let persist_calls = job_calls.load(Ordering::SeqCst) - calls_before_persist;
+        window.close();
+        assert_eq!(persist_calls, 2, "Run Again persistent busy must stop after initial batch + 1 bounded retry");
     }
 
     /// A job's log reaches the view a read at a time, each once the view has taken the

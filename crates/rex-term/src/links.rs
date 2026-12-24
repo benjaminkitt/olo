@@ -138,21 +138,24 @@ pub fn hover_finding(rows: &[(Vec<char>, bool)], row: usize, col: usize, osc8: &
     if line.0.get(col).is_none_or(|c| *c == ' ' || *c == '\0') {
         return None;
     }
-    // A word a program broke over rows.
-    let chars: Vec<Vec<char>> = rows.iter().map(|r| r.0.clone()).collect();
+    // A word a program broke over rows: only clone rows if the word touches the row's
+    // start indent or right edge (where `olo_kit::links::broken` can join it).
     let cols = line.0.len();
-    if let Some((joined, at, cells)) = olo_kit::links::broken(&chars, row, col, cols)
-        && let Some((range, target)) = found(&joined, at, paths)
-        && cells[range.start].0 != cells[range.end - 1].0
-    {
-        // A refused joined address can't fall back to a fragment on one row.
-        return printed_hover(target, || cells[range].iter().map(|&(r, c)| (r as u32, c as u16)).collect());
+    if rows.len() > 1 && word_can_break(&line.0, col, cols) {
+        let chars: Vec<Vec<char>> = rows.iter().map(|r| r.0.clone()).collect();
+        if let Some((joined, at, cells)) = olo_kit::links::broken(&chars, row, col, cols)
+            && let Some((range, target)) = found(&joined, at, paths)
+            && cells[range.start].0 != cells[range.end - 1].0
+        {
+            // A refused joined address can't fall back to a fragment on one row.
+            return printed_hover(target, || cells[range].iter().map(|&(r, c)| (r as u32, c as u16)).collect());
+        }
     }
     // The line, over its rows (the second halves of wide characters
     // aren't text).
     let (mut text, mut cells, mut at) = (String::new(), Vec::new(), None);
-    for r in first..=last {
-        for (c, ch) in rows[r].0.iter().enumerate().filter(|(_, ch)| **ch != '\0') {
+    for (r, row_cells) in rows.iter().enumerate().take(last + 1).skip(first) {
+        for (c, ch) in row_cells.0.iter().enumerate().filter(|(_, ch)| **ch != '\0') {
             if (r, c) == (row, col) {
                 at = Some(cells.len());
             }
@@ -162,6 +165,21 @@ pub fn hover_finding(rows: &[(Vec<char>, bool)], row: usize, col: usize, osc8: &
     }
     let (range, target) = found(&text, at?, paths)?;
     printed_hover(target, || cells[range].to_vec())
+}
+
+/// Whether the word containing `col` on `line` can participate in `olo_kit::links::broken`
+/// (starts at the line's first non-blank within indent 8, or ends at the line's last
+/// non-blank within 4 columns of the right edge).
+fn word_can_break(line: &[char], col: usize, cols: usize) -> bool {
+    if col >= line.len() {
+        return false;
+    }
+    let blank = |c: char| c == ' ' || c == '\0';
+    let s = (0..=col).rev().take_while(|&i| !blank(line[i])).last().unwrap_or(col);
+    let e = (col..line.len()).take_while(|&i| !blank(line[i])).last().map_or(col, |i| i + 1);
+    let first = line.iter().position(|c| !blank(*c));
+    let end = line.iter().rposition(|c| !blank(*c)).map(|i| i + 1);
+    (first == Some(s) && s <= 8) || (end == Some(e) && e + 4 >= cols)
 }
 
 /// How many rows above and below the pointer a link may reach.
@@ -182,9 +200,121 @@ pub fn link_finding(term: &GhosttyTerminal, col: u16, row: u16, paths: Paths) ->
     if row > bottom {
         return None;
     }
-    let rows: Vec<(Vec<char>, bool)> = (top..=bottom).map(|r| term.viewport_row_cells(r)).collect();
-    let osc8 = |r: usize, c: usize| term.hyperlink_at_viewport(c as u16, top + r as u32);
-    hover_finding(&rows, (row - top) as usize, usize::from(col), &osc8, paths).map(|mut hover| {
+    // Check the hovered row alone first so blank cells skip reading 48 neighbor rows.
+    let center = term.viewport_row_cells(row);
+    let col_i = usize::from(col);
+    let center_blank = center.0.get(col_i).is_none_or(|c| *c == ' ' || *c == '\0');
+    let center_osc8 = term.hyperlink_at_viewport(col, row);
+    if center_blank && center_osc8.is_none() {
+        return None;
+    }
+    if center_osc8.is_none() && !center.1 && !word_can_break(&center.0, col_i, center.0.len()) {
+        let prev_wraps = row > 0 && term.viewport_row_cells(row - 1).1;
+        if !prev_wraps {
+            let rows = [center];
+            let osc8 = |_: usize, _: usize| None;
+            return hover_finding(&rows, 0, col_i, &osc8, paths).map(|mut hover| {
+                hover.cells.iter_mut().for_each(|cell| cell.0 += row);
+                hover
+            });
+        }
+    }
+    let mut rows: Vec<(Vec<char>, bool)> = Vec::with_capacity((bottom - top + 1) as usize);
+    let mut center_opt = Some(center);
+    for r in top..=bottom {
+        if r == row {
+            rows.push(center_opt.take().unwrap());
+        } else {
+            rows.push(term.viewport_row_cells(r));
+        }
+    }
+    let osc8 = |r: usize, c: usize| {
+        if r == (row - top) as usize && c == col_i {
+            center_osc8.clone()
+        } else {
+            term.hyperlink_at_viewport(c as u16, top + r as u32)
+        }
+    };
+    hover_finding(&rows, (row - top) as usize, col_i, &osc8, paths).map(|mut hover| {
+        hover.cells.iter_mut().for_each(|cell| cell.0 += top);
+        hover
+    })
+}
+
+/// [`link_finding`] backed by an already-extracted [`crate::frame::Frame`]: reads
+/// viewport characters from in-memory rows and calls Ghostty FFI only when a cell has
+/// an OSC 8 hyperlink flag set.
+pub fn link_finding_in_frame(frame: &crate::frame::Frame, term: &GhosttyTerminal, col: u16, row: u16, paths: Paths) -> Option<Hover> {
+    let row_i32 = i32::from(row);
+    let frame_row = |y: i32| -> Option<&olo_rex_vt::RenderRow> {
+        if let Ok(idx) = usize::try_from(y)
+            && let Some(id) = frame.order.get(idx)
+            && let Some(fr) = frame.rows.get(id)
+            && fr.row.viewport_y == y
+        {
+            return Some(&fr.row);
+        }
+        frame.order.iter().filter_map(|id| frame.rows.get(id)).map(|fr| &fr.row).find(|r| r.viewport_y == y)
+    };
+    let center_row = frame_row(row_i32)?;
+    let col_i = usize::from(col);
+    let cell = center_row.cells.get(col_i)?;
+    if !cell.hyperlink && (cell.codepoint == 0 || cell.codepoint == u32::from(' ')) {
+        return None;
+    }
+    let to_chars = |r: &olo_rex_vt::RenderRow| -> (Vec<char>, bool) {
+        let chars = r
+            .cells
+            .iter()
+            .map(|c| {
+                if c.wide == olo_rex_vt::CellWide::SpacerTail {
+                    '\0'
+                } else {
+                    char::from_u32(c.codepoint).filter(|ch| *ch != '\0').unwrap_or(' ')
+                }
+            })
+            .collect();
+        (chars, r.wrap)
+    };
+    let row_u32 = u32::from(row);
+    let center = to_chars(center_row);
+    if !cell.hyperlink && !center.1 && !word_can_break(&center.0, col_i, center.0.len()) {
+        let prev_wraps = row_i32 > 0 && frame_row(row_i32 - 1).is_some_and(|r| r.wrap);
+        if !prev_wraps {
+            let rows = [center];
+            let osc8 = |_: usize, _: usize| None;
+            return hover_finding(&rows, 0, col_i, &osc8, paths).map(|mut hover| {
+                hover.cells.iter_mut().for_each(|cell| cell.0 += row_u32);
+                hover
+            });
+        }
+    }
+    let count = frame.order.iter().filter_map(|id| frame.rows.get(id)).map(|fr| fr.row.viewport_y).max().unwrap_or(0).max(0) as u32 + 1;
+    let top = row_u32.saturating_sub(AROUND);
+    let bottom = (row_u32 + AROUND).min(count.saturating_sub(1));
+    if row_u32 > bottom {
+        return None;
+    }
+    let mut rows: Vec<(Vec<char>, bool)> = Vec::with_capacity((bottom - top + 1) as usize);
+    let mut center_opt = Some(center);
+    for r in top..=bottom {
+        if r == row_u32 {
+            rows.push(center_opt.take().unwrap());
+        } else if let Some(fr) = frame_row(r as i32) {
+            rows.push(to_chars(fr));
+        } else {
+            rows.push((Vec::new(), false));
+        }
+    }
+    let osc8 = |r: usize, c: usize| {
+        let vy = (top + r as u32) as i32;
+        if frame_row(vy).and_then(|fr| fr.cells.get(c)).is_some_and(|cell| cell.hyperlink) {
+            term.hyperlink_at_viewport(c as u16, top + r as u32)
+        } else {
+            None
+        }
+    };
+    hover_finding(&rows, (row_u32 - top) as usize, col_i, &osc8, paths).map(|mut hover| {
         hover.cells.iter_mut().for_each(|cell| cell.0 += top);
         hover
     })
@@ -194,18 +324,47 @@ pub fn link_finding(term: &GhosttyTerminal, col: u16, row: u16, paths: Paths) ->
 /// `None`: no link is looked for), kept for the pane to underline
 /// ([`PaneVisualState::hover`]). Whether it changed. `find` reads the link at a cell
 /// (its column and row, [`link_at`]), only when the pointer is over another cell than the
-/// link's it was on: a pointer moving along a link reads nothing.
+/// link's it was on: a pointer moving along a link or inside the same non-link cell reads
+/// nothing.
 pub fn hover_at(vis: &PaneVisualState, metrics: &Metrics, pad: (f32, f32), at: Option<Point<Pixels>>, find: impl FnOnce(u16, u16) -> Option<Hover>) -> bool {
-    let found = at.and_then(|at| {
-        let (col, row) = metrics.cell_at(vis.bounds.get(), pad, at, vis.shift.get());
-        // (Still on the link it was on: nothing to look for.)
-        if let Some(hover) = vis.hover.borrow().as_ref()
-            && hover.cells.contains(&(u32::from(row), col))
-        {
-            return Some(hover.clone());
+    hover_at_stamped(vis, metrics, pad, at, vis.frame_stamp.get(), find)
+}
+
+/// [`hover_at`] with an explicit `(frame.owner, frame.revision)` stamp for miss caching.
+pub fn hover_at_stamped(
+    vis: &PaneVisualState,
+    metrics: &Metrics,
+    pad: (f32, f32),
+    at: Option<Point<Pixels>>,
+    stamp: (u64, u64),
+    find: impl FnOnce(u16, u16) -> Option<Hover>,
+) -> bool {
+    let found = match at {
+        None => {
+            vis.hover_miss.set(None);
+            None
         }
-        find(col, row)
-    });
+        Some(at) => {
+            let (col, row) = metrics.cell_at(vis.bounds.get(), pad, at, vis.shift.get());
+            // (Still on the link it was on: nothing to look for.)
+            if let Some(hover) = vis.hover.borrow().as_ref()
+                && hover.cells.contains(&(u32::from(row), col))
+            {
+                return false;
+            }
+            // (Still on the same non-link cell in the same frame: nothing to look for.)
+            if vis.hover.borrow().is_none() && vis.hover_miss.get() == Some((col, row, stamp.0, stamp.1)) {
+                return false;
+            }
+            let hit = find(col, row);
+            if hit.is_none() {
+                vis.hover_miss.set(Some((col, row, stamp.0, stamp.1)));
+            } else {
+                vis.hover_miss.set(None);
+            }
+            hit
+        }
+    };
     let mut kept = vis.hover.borrow_mut();
     let changed = *kept != found;
     *kept = found;
@@ -775,5 +934,51 @@ mod tests {
         // Non-file links and local links keep their URL as-is.
         assert_eq!(pane_link_tip(false, Some("build-a"), &["build-a"], "https://example.com"), "https://example.com");
         assert_eq!(pane_link_tip(true, None, &[], "file:///tmp/a.png"), "file:///tmp/a.png");
+    }
+
+    #[test]
+    fn hover_at_caches_misses_per_frame_and_frame_backed_finder_matches_term() {
+        let mut term = GhosttyTerminal::new(80, 10).unwrap();
+        term.vt_write(b"\x1b[1;1Hplain word  https://example.com/path  src/main.rs:12  \x1b]8;;https://osc8.test\x1b\\named\x1b]8;;\x1b\\");
+        term.vt_write(b"\x1b[3;1H   ");
+        let mut rs = olo_rex_vt::RenderState::new().unwrap();
+        let mut frame = crate::frame::Frame::new();
+        frame.capture(&mut rs, &term).unwrap();
+
+        // 1. Frame-backed link_finding_in_frame matches term-backed link_finding across URL, path, OSC 8, word, and blank.
+        for (col, row) in [(1u16, 0u16), (15, 0), (42, 0), (56, 0), (1, 2)] {
+            for paths in [Paths::Named, Paths::Relative] {
+                assert_eq!(
+                    link_finding_in_frame(&frame, &term, col, row, paths),
+                    link_finding(&term, col, row, paths),
+                    "mismatch at ({col}, {row}) paths={paths:?}"
+                );
+            }
+        }
+
+        // 2. hover_at_stamped caches misses for the same (col, row, stamp) and re-checks on stamp change or clear.
+        let vis = PaneVisualState::default();
+        let metrics = Metrics::new(1.0, None, 12.0, 1.0, 0.0);
+        vis.bounds.set(Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(400.0))));
+        let mut calls = 0usize;
+        let at = point(px(12.0), px(12.0));
+        for _ in 0..5 {
+            assert!(!hover_at_stamped(&vis, &metrics, (6.0, 6.0), Some(at), (1, 1), |_, _| {
+                calls += 1;
+                None
+            }));
+        }
+        assert_eq!(calls, 1, "repeated moves inside the same non-link cell must reuse the cached miss");
+        assert!(!hover_at_stamped(&vis, &metrics, (6.0, 6.0), Some(at), (1, 2), |_, _| {
+            calls += 1;
+            None
+        }));
+        assert_eq!(calls, 2, "advancing frame revision must invalidate the miss cache");
+        vis.clear_hover_cache();
+        assert!(!hover_at_stamped(&vis, &metrics, (6.0, 6.0), Some(at), (1, 2), |_, _| {
+            calls += 1;
+            None
+        }));
+        assert_eq!(calls, 3, "clear_hover_cache must invalidate the miss cache");
     }
 }

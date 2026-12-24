@@ -40,6 +40,18 @@ impl Choice {
         Self { kind: None, sharing: Some(VaultSharing::On), ask: true, existing: false, shared: false, original_ask: true }
     }
 
+    /// [`Self::new`], shared or not as the person chose where the host offered no more.
+    pub(crate) fn from_shared(shared: bool) -> Self {
+        Self { sharing: Some(if shared { VaultSharing::On } else { VaultSharing::Off }), ..Self::new() }
+    }
+
+    /// Whether an item is still to be shared once the host offers nothing but that: only one
+    /// the person had shared with no end, and whose key had no use that is lost with the
+    /// menus (a key for signing would come to be used for SSH).
+    pub(crate) fn stays_shared(self) -> bool {
+        self.sharing == Some(VaultSharing::On) && matches!(self.kind, None | Some(VaultKeyUse::Ssh))
+    }
+
     pub(crate) fn change(&mut self, change: Change) {
         match change {
             Change::Use(i) => {

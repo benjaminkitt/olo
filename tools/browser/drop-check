@@ -182,6 +182,60 @@ requestAnimationFrame(() => parent.postMessage("ready", "*"));
         self.wfile.write(data)
 
 
+def open_by_drop(desk, site, folder):
+    """One HTML file opens on the Start Page and over a local page. A site still gets the upload panel."""
+    source = desk.directory / "home" / "Field notes"
+    source.mkdir()
+    for name, text in (("ridge.html", "<!doctype html><title>Ridge</title>"), ("south.html", "<!doctype html><title>South</title>"), ("notes.txt", "Clear")):
+        (source / name).write_text(text)
+    desk.launch()
+    until(lambda: any(n.get("name") == "Start Page" for n in desk.nodes()))
+
+    def tracker():
+        return next((w for w in desk.ipc("list_windows")["windows"] if w["app_id"] == "olo.tracker" and desk.mapped(w)), None)
+
+    desk.command("run", "olo-tracker", source)
+    files = until(tracker)
+    desk.ipc("place", id=files["id"], frame=dict(x=1341, y=60, width=570, height=411))
+    until(lambda: (tracker() or {}).get("output") == "HEADLESS-2")
+
+    def row(name):
+        tree = desk.measure["ask"](files["pid"], {"tree": True})
+        return next((n for w in tree for n in w["nodes"] if n["role"] == "ListItem" and n.get("name") == name), None)
+
+    def drag(name, every=False):
+        desk.ipc("activate", id=files["id"])
+        until(lambda: (tracker() or {}).get("focused"))
+        if every:
+            desk.key(125, 30)
+            until(lambda: all((row(n) or {}).get("selected") for n in ("ridge.html", "south.html", "notes.txt")))
+        else:
+            # Click below the last row to clear the selection.
+            content = tracker()["content"]
+            desk.click(content["x"] + 120, content["y"] + content["height"] - 60)
+            until(lambda: not any((row(n) or {}).get("selected") for n in ("ridge.html", "south.html", "notes.txt")))
+        at, content, page = until(lambda: row(name)), tracker()["content"], desk.windows()[0]["content"]
+        desk.drawn(tracker())
+        desk.command("drag", content["x"] + 66, content["y"] + round(at["y"] + at["height"] / 2), page["x"] + 400, page["y"] + 400)
+        desk.ask(tree_after_input=True)
+
+    drag("notes.txt")
+    drag("ridge.html", every=True)
+    drag("south.html")
+    desk.wait_title("South")
+    # Had either of the first two drops opened a file, Back would lead to it.
+    assert not desk.control("Back"), "An earlier drop opened a page"
+    drag("ridge.html")
+    desk.wait_title("Ridge")
+    until(lambda: desk.control("Back"))
+    print("A dropped HTML file opened on the Start Page and over a local page.")
+    desk.navigate(f"http://127.0.0.1:{site.server_port}/")
+    desk.wait_title("Field archive")
+    drag("ridge.html")
+    until(lambda: any(w["title"] == "Choose Files" for w in desk.windows()))
+    print("The site got the upload panel for the same file.")
+
+
 def exercise(desk, site, folder):
     origin = f"http://127.0.0.1:{site.server_port}"
     config = desk.directory / "upload-config"
@@ -334,6 +388,12 @@ def main():
         site.leave = threading.Event()
         threading.Thread(target=site.serve_forever, daemon=True).start()
         try:
+            with helpers["private"]("1280x800,1280x800") as desk:
+                try:
+                    open_by_drop(desk, site, args.destination)
+                except Exception:
+                    desk.command("shot", args.destination / "open-failure.png")
+                    raise
             with helpers["private"]("1280x800,1280x800") as desk:
                 try:
                     exercise(desk, site, args.destination)

@@ -120,7 +120,11 @@ impl TerminalView {
 
     pub(crate) fn abandon_attach(&mut self, cx: &mut Cx<Self>) -> bool {
         self.pastes.leave();
-        if self.held.take().is_none() || !self.blank {
+        if self.held.take().is_none() {
+            return false;
+        }
+        self.held_rev = self.held_rev.wrapping_add(1);
+        if !self.blank {
             return false;
         }
         self.empty(cx);
@@ -133,6 +137,7 @@ impl TerminalView {
                 self.end_visit();
             }
             self.held = Some(Held { pty: pty.unwrap_or_default().to_owned(), discarded: pty.is_none(), ..Default::default() });
+            self.held_rev = self.held_rev.wrapping_add(1);
         }
     }
 
@@ -145,6 +150,7 @@ impl TerminalView {
         self.drawn.get_mut().frame = frame;
         self.cols = picture.cols;
         self.rows = picture.rows;
+        self.held_rev = self.held_rev.wrapping_add(1);
         cx.invalidate();
     }
 
@@ -161,6 +167,7 @@ impl TerminalView {
         }
         let allowed = self.may_send(Sent::Typed);
         let held = self.held.take()?;
+        self.held_rev = self.held_rev.wrapping_add(1);
         if !loaded {
             if self.blank {
                 self.empty(cx);

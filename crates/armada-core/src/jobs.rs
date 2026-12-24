@@ -5,7 +5,8 @@
 //! they survive `/fork`, compaction, and agent restarts cleanly and emit
 //! `JobStarted` / `JobFinished` events directly into the tree's durable inbox.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::process::CommandExt;
@@ -14,9 +15,9 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::{EventKind, JobRecord, JobStatus, LockInfo, ServerPush, SlotInfo, new_id, now_ms};
-use olo_armada_pty::{JobHandoff, JobTerm, PtyEvent, PtyManager, PtySession};
 use olo_armada_proto::holds::{HOLD_WAIT_DEFAULT_SECS, HOLD_WAIT_MAX_SECS, HoldKind, RECLAIM_SECS};
+use olo_armada_proto::{EventKind, JobRecord, JobStatus, LockInfo, ServerPush, SlotInfo, new_id, now_ms};
+use olo_armada_pty::{JobHandoff, JobTerm, PtyError, PtyEvent, PtyManager, PtySession};
 
 use crate::db::Db;
 
@@ -1003,7 +1004,7 @@ impl JobRunner {
                         cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
                         let (spawned, made) = Gate::start(cmd, forker.as_deref(), save);
                         // (Waited for by its number, below: the `Child` waits for nothing.)
-                        (spawned.map(|child| Started::Child(child.id() as libc::pid_t)), made)
+                        (spawned.map(|child| Started::Child(child.id() as libc::pid_t)).map_err(PtyError::Io), made)
                     }
                 };
                 match spawned {
@@ -1095,6 +1096,8 @@ impl JobRunner {
                         break (exit_code, false);
                     }
                     Err(e) => {
+                        #[cfg(test)]
+                        hold_here(&coord, &job.name, Point::NotStarted);
                         // (Its start one the update went on without: its process ended at its
                         // gate, and its record, still to start, is left for the next build.
                         // Started again here where the update was let go instead. Known by
@@ -1117,7 +1120,8 @@ impl JobRunner {
                             job.pid = None;
                             job.pid_started = None;
                         }
-                        write_log(&log_path, &format!("spawn error: {e}\n"));
+                        let said = if let PtyError::Io(e) = &e { e.to_string() } else { e.to_string() };
+                        write_log(&log_path, &format!("spawn error: {said}\n"));
                         job.start_error = Some(start_failed(&job, &e));
                         break (-1, false);
                     }
@@ -1902,10 +1906,10 @@ fn on_a_terminal<T>(
     term: &OnTerminal,
     events: Option<std::sync::mpsc::Sender<PtyEvent>>,
     save: impl FnOnce(libc::pid_t, &dyn Fn()) -> T,
-) -> (std::io::Result<Started>, Option<(libc::pid_t, T)>) {
+) -> (Result<Started, PtyError>, Option<(libc::pid_t, T)>) {
     let (word_r, word_w) = match pipe() {
         Ok(ends) => ends,
-        Err(e) => return (Err(e), None),
+        Err(e) => return (Err(e.into()), None),
     };
     let (_, most, hold) = *asking.quiet.lock().unwrap_or_else(|e| e.into_inner());
     let woken = Arc::downgrade(asking);
@@ -1915,7 +1919,7 @@ fn on_a_terminal<T>(
         }
     });
     let kept = Arc::new(JobTerm::new(&job.job_id, log, most, hold, wake));
-    let mut env = agents.map(|a| a.env.clone()).unwrap_or_default();
+    let mut env: BTreeMap<OsString, OsString> = agents.into_iter().flat_map(|a| &a.env).map(|(k, v)| (k.into(), v.into())).collect();
     for pager in ["PAGER", "GIT_PAGER", "SYSTEMD_PAGER"] {
         env.insert(pager.into(), "cat".into());
     }
@@ -1937,8 +1941,7 @@ fn on_a_terminal<T>(
     };
     let sess = match ptys.job_spawn(&job.job_id, job.tree_id.clone(), &cfg, events) {
         Ok(sess) => sess,
-        Err(olo_armada_pty::PtyError::Io(e)) => return (Err(e), None),
-        Err(other) => return (Err(std::io::Error::other(other.to_string())), None),
+        Err(e) => return (Err(e), None),
     };
     drop(cfg);
     let pid = sess.pid as libc::pid_t;
@@ -1957,7 +1960,7 @@ fn on_a_terminal<T>(
         sess.wait_end();
         ptys.job_remove(&job.job_id, &sess.pty_id);
         let _ = wait_pid(pid);
-        return (Err(std::io::Error::from_raw_os_error(libc::ECANCELED)), Some((pid, saved)));
+        return (Err(std::io::Error::from_raw_os_error(libc::ECANCELED).into()), Some((pid, saved)));
     }
     let log = PathBuf::from(job.output_path.as_deref().unwrap_or_default());
     asking.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.job_id.clone(), Watched { sess: sess.clone(), log, spell: None, asking: false, answered: None });
@@ -2447,6 +2450,8 @@ fn save_with(st: &CoordState, db: &Db, job: &mut JobRecord) {
 pub(crate) enum Point {
     /// Its process made, held at its gate, its number not yet saved.
     Made,
+    /// Its start failed, why not yet said.
+    NotStarted,
     /// Its process ended, how not yet saved, and not waited for.
     Ended,
     /// A try of it ended, to be tried again (`--retry-on-capacity`): no process of it, and
@@ -2903,11 +2908,20 @@ pub(crate) fn job_command(command: &[String], cwd: &str, agents: Option<&AgentsJ
 }
 
 /// Why a job's process couldn't be started, in words: its folder or its program not there,
-/// or not to be run.
-fn start_failed(job: &JobRecord, e: &std::io::Error) -> String {
+/// or not to be run. (A terminal's start says when it is the folder, whatever is there by now:
+/// one made again since had its program called missing. A start with no terminal doesn't say
+/// which, so the folder is looked at.)
+fn start_failed(job: &JobRecord, e: &PtyError) -> String {
     let program = job.command.first().map(String::as_str).unwrap_or_default();
+    let missing = || format!("its folder `{}` isn't there", job.cwd);
+    let e = match e {
+        PtyError::Folder { error, .. } if error.kind() == std::io::ErrorKind::NotFound => return missing(),
+        PtyError::Folder { error, .. } => return format!("its folder `{}` can't be entered: {error}", job.cwd),
+        PtyError::Io(e) => e,
+        other => return format!("`{program}` couldn't be started: {other}"),
+    };
     match e.kind() {
-        std::io::ErrorKind::NotFound if !Path::new(&job.cwd).is_dir() => format!("its folder `{}` isn't there", job.cwd),
+        std::io::ErrorKind::NotFound if !Path::new(&job.cwd).is_dir() => missing(),
         std::io::ErrorKind::NotFound => format!("its program `{program}` isn't there (not found on its PATH)"),
         std::io::ErrorKind::PermissionDenied => format!("its program `{program}`, or its folder `{}`, may not be run or entered", job.cwd),
         _ => format!("`{program}` couldn't be started: {e}"),
@@ -3503,6 +3517,38 @@ mod tests {
         // SAFETY: one pollfd holding our pipe's read end.
         assert_eq!(unsafe { libc::poll(&mut fd, 1, (HANG_GUARD_SECS * 1000) as i32) }, 1);
         assert_ne!(fd.revents & libc::POLLHUP, 0);
+    }
+
+    /// A job whose folder has gone by the time its turn comes runs nowhere, and says so in the
+    /// same words on a terminal and off it. (On one it ran in the daemon's own folder.) On a
+    /// terminal it says so of a folder made again before its failure is told, too, and says
+    /// when what is there is no folder. (Both blamed its program.)
+    #[test]
+    fn a_job_whose_folder_has_gone_runs_nowhere_and_says_so() {
+        const HANG_GUARD_SECS: u64 = 75;
+        let dir = crate::engine::tests::short_test_dir("jobs-folder");
+        let runner = runner_on(&Arc::new(Db::open(dir.join("armada.db")).unwrap()), &dir);
+        let (gone, file, ran) = (dir.join("gone"), dir.join("file"), dir.join("ran"));
+        std::fs::write(&file, "").unwrap();
+        let missing = format!("its folder `{}` isn't there", gone.display());
+        let no_folder = format!("its folder `{}` can't be entered: Not a directory (os error 20)", file.display());
+        for (name, tty, folder, said) in [("plain", false, &gone, &missing), ("on a terminal", true, &gone, &missing), ("a file", true, &file, &no_folder), ("made again", true, &gone, &missing)] {
+            if name == "made again" {
+                runner.hold_at(name, Point::NotStarted);
+            }
+            let command = vec!["/usr/bin/touch".into(), ran.display().to_string()];
+            let term = tty.then_some(OnTerminal { init: None });
+            let job = runner.submit("t1".into(), Some("@olo-test".into()), name.into(), command, folder.display().to_string(), None, None, None, false, None, None, false, term).unwrap();
+            if name == "made again" {
+                assert!(runner.reached(name, Point::NotStarted, HANG_GUARD_SECS), "it started with its folder gone");
+                std::fs::create_dir(&gone).unwrap();
+                assert!(Path::new(&job.cwd).is_dir(), "another folder was made");
+                runner.let_go(name, Point::NotStarted);
+            }
+            let ended = runner.wait_job(&job.job_id, HANG_GUARD_SECS).unwrap();
+            assert!(!ran.exists(), "{name}: it ran in another folder");
+            assert_eq!(ended.start_error.as_ref(), Some(said), "{name}");
+        }
     }
 
     /// A runner of the daemon's jobs on `db`, as a build of it has.

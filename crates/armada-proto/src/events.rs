@@ -1757,6 +1757,32 @@ pub struct VaultFieldPayload {
     pub value: String,
     #[serde(default = "default_secret_true")]
     pub secret: bool,
+    /// The title of the section it was in where it came from (a password store's item).
+    /// None: none, or a store that has none. Left out of the record when None, so a field
+    /// sealed before sections were kept is the same bytes as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// What kind of field it was where it came from, in lower case (`concealed`, `string`,
+    /// `email`, `otp`, `date`, `phone`, `sshkey`…), or `website` for one of an item's web
+    /// addresses ([`VAULT_WEBSITE`]). None: not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+/// The kind of a field that holds one of an item's web addresses: every address an item
+/// has is a field of its own, in the order it came, the first also its `url`.
+pub const VAULT_WEBSITE: &str = "website";
+
+impl VaultFieldPayload {
+    /// A field with no section or kind said (one added by hand).
+    pub fn new(key: impl Into<String>, label: impl Into<String>, value: impl Into<String>, secret: bool) -> Self {
+        Self { key: key.into(), label: label.into(), value: value.into(), secret, section: None, kind: None }
+    }
+
+    /// Whether it is one of the item's web addresses.
+    pub fn is_website(&self) -> bool {
+        self.kind.as_deref() == Some(VAULT_WEBSITE)
+    }
 }
 
 fn default_secret_true() -> bool {
@@ -1776,8 +1802,164 @@ impl Drop for VaultFieldPayload {
 /// one, is all it says.)
 impl std::fmt::Debug for VaultFieldPayload {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VaultFieldPayload").field("key", &self.key).field("label", &self.label).field("value", &format_args!("<{} characters>", self.value.chars().count())).field("secret", &self.secret).finish()
+        f.debug_struct("VaultFieldPayload")
+            .field("key", &self.key)
+            .field("label", &self.label)
+            .field("value", &format_args!("<{} characters>", self.value.chars().count()))
+            .field("secret", &self.secret)
+            .field("section", &self.section)
+            .field("kind", &self.kind)
+            .finish()
     }
+}
+
+/// The most an attachment of a Vault item may hold: 8 MiB. Sealed and sent whole between
+/// the daemon and the Vault service, it is under that link's 20 MiB frame in base64.
+pub const VAULT_FILE_MOST: u64 = 8 << 20;
+
+/// The most of an attachment one request or reply carries: 2 MiB, which is under the
+/// daemon's 4 MiB request line in base64 with the rest of the request.
+pub const VAULT_FILE_PART: usize = 2 << 20;
+
+/// An attachment of a Vault item, as it is listed (never its content).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultFileSummary {
+    /// The Vault's own id for it (`vf-…`), unique in its item.
+    pub id: String,
+    pub name: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The title of the section it was in where it came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+}
+
+/// An attachment for an item being imported: its content sent before, in parts
+/// ([`crate::Request::VaultFilePart`]) under `upload`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultFileUpload {
+    /// The id the parts were sent under: the sender's own, random.
+    pub upload: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+}
+
+/// Which attachment of an item is asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultFileRef {
+    /// The one with this ID (`vf-…`). (An attachment can have another's ID for its name.)
+    Id(String),
+    /// As a person names it: by its ID, or by its name where no other attachment of the
+    /// item has it.
+    Named(String),
+}
+
+/// One field of an item as its outline says it: everything but a secret's value.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultFieldOutline {
+    /// What it is read by: no other field of the outline has it.
+    pub key: String,
+    pub label: String,
+    pub secret: bool,
+    /// It holds nothing.
+    pub empty: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Its value where it is not a secret (a username, a web address); None for a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The key of the private key this is the public key of, which it is given in place of.
+    /// None for a field the item has as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key_of: Option<String>,
+}
+
+impl VaultFieldOutline {
+    /// `field` as its outline says it: a secret's value left out.
+    pub fn of(field: &VaultFieldPayload) -> Self {
+        Self {
+            key: field.key.clone(),
+            label: field.label.clone(),
+            secret: field.secret,
+            empty: field.value.is_empty(),
+            section: field.section.clone(),
+            kind: field.kind.clone(),
+            value: (!field.secret).then(|| field.value.clone()),
+            public_key_of: None,
+        }
+    }
+}
+
+/// (A value is printed only where it is not a secret, as the outline carries it.)
+impl std::fmt::Debug for VaultFieldOutline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultFieldOutline")
+            .field("key", &self.key)
+            .field("label", &self.label)
+            .field("secret", &self.secret)
+            .field("empty", &self.empty)
+            .field("section", &self.section)
+            .field("kind", &self.kind)
+            .field("value", &self.value.as_ref().map(|v| format!("<{} characters>", v.chars().count())))
+            .field("public_key_of", &self.public_key_of)
+            .finish()
+    }
+}
+
+/// What an item holds without any secret: its fields' labels, sections and kinds, which
+/// are empty, the values that are not secrets, and its attachments. Asking for it reads no
+/// secret, so the Vault keeps no record of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultItemOutline {
+    pub item: VaultItemSummary,
+    pub fields: Vec<VaultFieldOutline>,
+    #[serde(default)]
+    pub files: Vec<VaultFileSummary>,
+}
+
+/// Some of an attachment's content in base64 (standard alphabet, with padding): never
+/// printed, and wiped from memory as it is let go of.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct VaultFileData(pub String);
+
+impl VaultFileData {
+    pub fn encode(bytes: &[u8]) -> Self {
+        use base64::Engine as _;
+        Self(base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    /// Its bytes, or None where it isn't base64.
+    pub fn decode(&self) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.decode(&self.0).ok().map(zeroize::Zeroizing::new)
+    }
+}
+
+impl std::fmt::Debug for VaultFileData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<{} base64 characters>", self.0.len())
+    }
+}
+
+impl Drop for VaultFileData {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+/// Part of an attachment's content, as read from the Vault.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultFileContent {
+    pub item_id: String,
+    pub file: VaultFileSummary,
+    /// Where in the file this part starts.
+    pub offset: u64,
+    pub data: VaultFileData,
 }
 
 /// The only use a person permits for this key. Reserving it grants nobody permission to sign.
@@ -1938,6 +2120,18 @@ pub struct VaultSnapshot {
     pub supports_key_use: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signing_questions: Vec<SigningQuestion>,
+    /// This Vault keeps an item whole: its fields' sections and kinds and its attachments,
+    /// and gives an item's outline and attachments (a current Vault service under a daemon
+    /// since they were kept). False from an older daemon, a legacy Vault and a Vault
+    /// service that waits for its update.
+    #[serde(default)]
+    pub keeps_whole_items: bool,
+    /// This Vault keeps the sections and kinds of an item's fields: a legacy Vault, or a
+    /// current Vault service, under a daemon since they were kept. False from an older
+    /// daemon, which keeps only an item's fields, and from a Vault service that waits for
+    /// its update.
+    #[serde(default)]
+    pub keeps_sections: bool,
 }
 
 /// What the update that made a project's Vault every agent's changed for it.
@@ -2005,6 +2199,9 @@ impl std::fmt::Debug for VaultSecretValue {
 pub struct VaultItemDetail {
     pub item: VaultItemSummary,
     pub fields: Vec<VaultFieldPayload>,
+    /// Its attachments (read one by one: `oa vault get TREE ITEM --file ID`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<VaultFileSummary>,
 }
 
 /// Lightweight overview of an item discovered via local `op` CLI (Olo Passwords or 1Password).

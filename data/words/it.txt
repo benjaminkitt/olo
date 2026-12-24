@@ -157,6 +157,9 @@ Impossibile leggere /etc/hosts: {}
 1 screen
 1 schermo
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+Su questo host è attivo 1 schermo: {}. Si ricaricherà quando Schermi agente verrà aggiornato. Le finestre torneranno, ma il lavoro in corso sullo schermo può andare perso e l’agente che lo usa verrà interrotto.
+
 1 second
 1 secondo
 
@@ -444,6 +447,12 @@ Una cassaforte appartiene a un progetto. Avvia un agente principale per creare i
 
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 Una cassaforte appartiene a un progetto: avvia un agente principale per creare il primo progetto di questo host.
+
+A Vault item can have up to 100 attachments.
+Un elemento della cassaforte può avere fino a 100 allegati.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+Gli allegati di un elemento della cassaforte possono occupare fino a 64 MB in totale.
 
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 Il file WireGuard del server o di wg-quick viene conservato con le sue chiavi. Durante la connessione vengono interrogati solo i suoi server DNS.
@@ -1595,6 +1604,12 @@ Un’app
 An application is keeping the display awake.
 Un’applicazione mantiene acceso lo schermo.
 
+An attachment can hold up to 8 MB.
+Un allegato può occupare fino a 8 MB.
+
+An attachment needs a name of one line, up to 255 characters.
+Un allegato deve avere un nome di una sola riga, di massimo 255 caratteri.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 Una configurazione precedente ha dato qui a olo-agent-armada sudo senza password, come dice il suo registro sull’host: finché lo ha, ogni agente su questo host può essere root, senza sandbox.
 
@@ -2301,6 +2316,12 @@ Collegamento al flusso del terminale…
 
 Attachments
 Allegati
+
+Attachments and sections
+Allegati e sezioni
+
+Attachments and tags
+Allegati ed etichette
 
 Attach…
 Allega…
@@ -3461,6 +3482,9 @@ Scegli aspetto e suoni in Notifiche.
 Choose one item alone to preview it.
 Seleziona un solo elemento per l’anteprima.
 
+Choose one item alone to see its fields.
+Seleziona un solo elemento per vederne i campi.
+
 Choose the accounts of this computer’s Token Manager to sync.
 Scegli gli account del Token Manager di questo computer da sincronizzare.
 
@@ -4200,9 +4224,19 @@ Copiato
 Copied a reference to {}.
 Riferimento a {} copiato.
 
+Copied a reference to “{}” of “{}”.
+Riferimento a «{}» di «{}» copiato.
+
+Copied a reference to “{}”.
+Riferimento a «{}» copiato.
+
 Copied from {0}’s terminal: {1} characters
 one: Copiato dal terminale di {0}: {1} carattere
 other: Copiato dal terminale di {0}: {1} caratteri
+
+Copied references to {n} items.
+one: Riferimento a {n} elemento copiato.
+other: Riferimenti a {n} elementi copiati.
 
 Copied the reference to “{}”’s {}.
 Copiato il riferimento al campo {1} di “{0}”.
@@ -4212,6 +4246,12 @@ Copia di {} completata.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} copiato. Verrà cancellato dagli appunti tra {} secondi.
+
+Copied “{}”.
+Copia di «{}» completata.
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+Copia di «{}» completata. Verrà tolto dagli appunti tra {} secondi.
 
 Copied!
 Copiato!
@@ -4549,8 +4589,14 @@ Impossibile leggere i file incollati in {}: {}.
 Couldn’t read the key: {}
 Impossibile leggere la chiave: {}
 
+Couldn’t read this item’s fields
+Impossibile leggere i campi di questo elemento
+
 Couldn’t read your password store: {}
 Impossibile leggere il tuo archivio di password: {}
+
+Couldn’t read “{}”: {}.
+Impossibile leggere «{}»: {}.
 
 Couldn’t remove
 Impossibile rimuovere
@@ -4578,6 +4624,12 @@ Impossibile salvare le impostazioni: {}
 
 Couldn’t save your passwords: {}
 Impossibile salvare le password: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+Impossibile salvare {} dalla cassaforte di {}: {}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+Impossibile salvare {} dalla cassaforte di questo computer: {}.
 
 Couldn’t save {}: {}.
 Impossibile salvare {}: {}.
@@ -6622,6 +6674,9 @@ Si adatta ai nuovi comandi un minuto dopo che li hai digitati
 Finger
 Dito
 
+Fingerprint
+Impronta
+
 Fingerprint:
 Impronta:
 
@@ -7534,6 +7589,9 @@ Nascondi elenco chat
 Hide Deskbar
 Nascondi Deskbar
 
+Hide Details
+Nascondi dettagli
+
 Hide List
 Nascondi elenco
 
@@ -7720,6 +7778,12 @@ IMAP su TLS usa la porta 993.
 INI
 INI
 
+Imported From
+Importato da
+
+Imported “{}” into the Vault without its {}.
+«{}» importato nella cassaforte senza {}.
+
 Its menu needs you: slow response
 Il suo menu ha bisogno di te: risposta lenta
 
@@ -7732,6 +7796,9 @@ Tenere meno cronologia del terminale su {}?
 Keep {n} Lines
 one: Tieni {n} riga
 other: Tieni {n} righe
+
+Key Type
+Tipo di chiave
 
 Leftovers
 Residui
@@ -7783,6 +7850,9 @@ Se il numero corrisponde, conferma qui e sul telefono.
 
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Se il touchpad non rileva nulla, la manica non lo tocca. Premi Spazio per saltare questo passaggio.
+
+If you wait, Agent Screens updates by itself when the screens have stopped.
+Se aspetti, Schermi agente si aggiornerà da solo quando gli schermi si fermeranno.
 
 Ignore
 Ignora
@@ -8178,6 +8248,9 @@ Installato, ma il suo servizio non è in esecuzione.
 Installing
 Installazione
 
+Installing Olo
+Installazione di Olo
+
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installando il servizio le ventole si attivano prima. Per impostazione predefinita Prestazioni adattive usa Fresco e Bassa latenza usa Più fresco. Risparmio batteria e le modalità impostate su Automatico usano le impostazioni del firmware.
 
@@ -8532,6 +8605,18 @@ Nessuna app può usarla
 No built-in camera
 Nessuna fotocamera integrata
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+Non mostrata. Gli agenti potranno usarla per accedere tramite SSH quando sarà condivisa.
+
+Not shown. Agents sign in through SSH with it.
+Non mostrata. Gli agenti la usano per accedere tramite SSH.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+Non mostrata. Niente la usa finché l’uso della chiave è disattivato.
+
+Not shown. Only release signing uses it.
+Non mostrata. La usa solo la firma delle versioni.
+
 Olo Doctor sets up this key
 Olo Doctor configura questo tasto
 
@@ -8580,6 +8665,15 @@ Apri la cartella Video
 Photo
 Foto
 
+Private Key
+Chiave privata
+
+Public Key
+Chiave pubblica
+
+Reading fields…
+Lettura dei campi…
+
 Recording {}
 Registrazione {}
 
@@ -8607,6 +8701,9 @@ Risposta trattenuta
 Reply withheld by the provider
 Risposta trattenuta dal fornitore
 
+Reveal
+Mostra
+
 Rotate automatically in tablet mode
 Ruota automaticamente in modalità tablet
 
@@ -8623,6 +8720,9 @@ other: La cronologia del terminale su questo computer ora è di {n} righe.
 Scrollback on {} is now {n} lines.
 one: La cronologia del terminale su {} ora è di {n} riga.
 other: La cronologia del terminale su {} ora è di {n} righe.
+
+Select an item above to see its fields here.
+Seleziona un elemento sopra per vederne qui i campi.
 
 Setting up the Vault service…
 Configurazione del servizio cassaforte…
@@ -8705,6 +8805,15 @@ Autoscatto
 Timer:
 Autoscatto:
 
+Update Olo on this computer to see this item’s other fields here.
+Aggiorna Olo su questo computer per vedere qui gli altri campi di questo elemento.
+
+Update Olo on {} to see this item’s other fields here.
+Aggiorna Olo su {} per vedere qui gli altri campi di questo elemento.
+
+Vault Details
+Dettagli della cassaforte
+
 Video
 Video
 
@@ -8715,8 +8824,23 @@ other: Viene rimosso ciò che hanno lasciato {n} download interrotti.
 Clean pacman’s package cache?
 Pulire la cache dei pacchetti di pacman?
 
+Websites
+Siti web
+
 Your account can’t read {}.
 Il tuo account non può leggere {}.
+
+attachments
+allegati
+
+attachments and sections
+allegati e sezioni
+
+attachments and tags
+allegati ed etichette
+
+attachments, sections and tags
+allegati, sezioni ed etichette
 
 can't reach the sound server
 impossibile raggiungere il server audio
@@ -8724,14 +8848,26 @@ impossibile raggiungere il server audio
 can't record
 impossibile registrare
 
+couldn’t read its attachment “{}”: {}
+impossibile leggere il suo allegato «{}»: {}
+
 no windows open
 nessuna finestra aperta
+
+sections
+sezioni
+
+sections and tags
+sezioni ed etichette
 
 the camera gave no picture before the video ended
 la fotocamera non ha dato nessuna immagine prima della fine del video
 
 the camera stopped before it gave the picture
 la fotocamera si è fermata prima di dare l’immagine
+
+the host answered something else
+l’host ha risposto altro
 
 the microphone the person agreed to couldn't be opened
 impossibile aprire il microfono approvato
@@ -9564,6 +9700,9 @@ Se lasciato vuoto, la scheda torna a mostrare ciò che vi è in esecuzione: il t
 
 Left Half
 Metà sinistra
+
+Left Out
+Non importato
 
 Left Third
 Terzo sinistro
@@ -12800,7 +12939,7 @@ One differs from the next by
 Differenza tra valori consecutivi
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-Un file potrebbe essere ancora nella cartella di {}: Agent ▸ Rimuovi file incollati… lo rimuove.
+Un file potrebbe essere ancora nella cartella di {}: Agente ▸ Rimuovi file incollati… lo rimuove.
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Se app, titolo e testo coincidono, la nuova notifica sostituisce quella ancora visibile o da leggere.
@@ -15525,6 +15664,12 @@ Cassaforte “{}” salvata.
 Saved to /etc/hosts.
 Salvato in /etc/hosts.
 
+Saved {} from the Vault on {}.
+{} salvato dalla cassaforte di {}.
+
+Saved {} from this computer’s Vault.
+{} salvato dalla cassaforte di questo computer.
+
 Saved “{}”.
 “{}” salvato.
 
@@ -15651,6 +15796,9 @@ Schermi su questo computer
 Screens on {}
 Schermi su {}
 
+Screens running on this host: {}. Update Now reloads them.
+Schermi attivi su questo host: {}. Aggiorna adesso li ricarica.
+
 Screenshot
 Istantanea dello schermo
 
@@ -15737,6 +15885,12 @@ Sezione:
 
 Section: {}
 Sezione: {}
+
+Sections
+Sezioni
+
+Sections and tags
+Sezioni ed etichette
 
 Secure Note
 Nota protetta
@@ -16807,6 +16961,9 @@ Non è stato possibile etichettare alcuni file per SELinux: {}
 Some items are left out…
 Alcuni elementi sono esclusi…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+Alcuni elementi potrebbero essere ancora in “{}”, ma Tracker non è riuscito a leggere quella cartella.
+
 Some of what changed takes effect only once the computer starts again.
 Alcune modifiche avranno effetto solo dopo il riavvio del computer.
 
@@ -17544,7 +17701,7 @@ Tabs on Agent Screens are never given a code.
 Le schede sugli schermi agente non ricevono mai un codice.
 
 Tag
-Tag
+Etichetta
 
 Tags:
 Etichette:
@@ -18159,6 +18316,9 @@ L’host non ha potuto completare il caricamento. {}
 The host couldn’t read an upload record. Start the upload again.
 L’host non ha potuto leggere una voce del caricamento. Avvia di nuovo il caricamento.
 
+The host did not list its Agent Screens.
+L’host non ha elencato i suoi Schermi agente.
+
 The host did not return a live run for elevation.
 L’host non ha restituito un’esecuzione attiva a cui concedere i privilegi.
 
@@ -18197,6 +18357,9 @@ L’host l’ha eseguito di nuovo, ma non ha detto con quale job.
 
 The host reads its history once after an update, to list it here: {}% read.
 L’host legge la sua cronologia una volta dopo un aggiornamento, per elencarla qui: {}% letto.
+
+The host release changed. Check Agent Screens again.
+La versione dell’host è cambiata. Controlla di nuovo Schermi agente.
 
 The host said nothing for {} seconds.
 L’host non ha risposto per {} secondi.
@@ -18925,6 +19088,12 @@ Sul computer è installato Fedora {}.
 This computer's sensor sees when someone is in front of it.
 Il sensore del computer rileva la presenza di una persona davanti allo schermo.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+L’Olo di questo computer è meno recente e conserva solo i campi e le etichette di ogni elemento. Per importare anche allegati e sezioni, aggiorna Olo su questo computer prima di importare.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+L’Olo di questo computer è meno recente e conserva solo i campi di ogni elemento. Per importare anche allegati, sezioni ed etichette, aggiorna Olo su questo computer prima di importare.
+
 This computer’s Token Manager
 Token Manager di questo computer
 
@@ -19026,6 +19195,9 @@ Contiene {}, che non si vede: non viene offerto da copiare.
 This holds {}, which don’t show: it isn’t offered to copy.
 Contiene {}, che non si vedono: non viene offerto da copiare.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+Ora questo host può conservare tutto. Per importare il resto, importa di nuovo. Verranno aggiunti nuovi elementi, quindi rimuovi quelli incompleti.
+
 This host isn’t connected.
 Questo host non è connesso.
 
@@ -19080,6 +19252,12 @@ L’Olo Agent Armada di questo host è più vecchio: aggiornalo per vederne i fi
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 L’Olo Agent Armada di questo host è più vecchio: aggiornalo con {} per installare le skill da qui.
 
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+La cassaforte di questo host non può ancora conservare allegati o etichette. Per importare anche quelli, configurala con «Configura…» prima di importare.
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+Il servizio della cassaforte di questo host è meno recente e conserva solo i campi di ogni elemento. Per importare anche allegati, sezioni ed etichette, aggiornalo con «Aggiorna…» prima di importare.
+
 This host’s daemon is older than Run Again: update Olo there.
 Il daemon di questo host è precedente a «Esegui di nuovo»: aggiorna Olo lì.
 
@@ -19133,6 +19311,9 @@ Questa build del kernel non è ancora stata verificata: il modulo di Olo resta f
 
 This keyboard has no backlight.
 La tastiera non è retroilluminata.
+
+The keyboard’s backlight can’t be changed while a remote device is connected.
+La retroilluminazione della tastiera non si può cambiare mentre è connesso un dispositivo remoto.
 
 This message had {n} files attached; only its words are filled in.
 one: Questo messaggio aveva {n} file allegato; viene inserito solo il testo.
@@ -19341,6 +19522,18 @@ Da fare
 
 To allow it, you can also {}.
 Per consentirlo, puoi anche {}.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+Per importare il resto, configura la cassaforte di questo host con «Configura…» e importa di nuovo. Verranno aggiunti nuovi elementi, quindi rimuovi quelli incompleti.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+Per importare il resto, aggiorna Olo su questo computer e importa di nuovo. Verranno aggiunti nuovi elementi, quindi rimuovi quelli incompleti.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+Per importare il resto, aggiorna Olo su {} e importa di nuovo. Verranno aggiunti nuovi elementi, quindi rimuovi quelli incompleti.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+Per importare il resto, aggiorna il servizio della cassaforte con «Aggiorna…» e importa di nuovo. Verranno aggiunti nuovi elementi, quindi rimuovi quelli incompleti.
 
 To do
 Da fare
@@ -20143,11 +20336,17 @@ Aggiorna Schermi agente ({} → {})
 Update Agent Screens (→ {})
 Aggiorna Schermi agente (→ {})
 
+Update Agent Screens now?
+Aggiornare Schermi agente adesso?
+
 Update Interval
 Intervallo di aggiornamento
 
 Update Now
 Aggiorna ora
+
+Update Now…
+Aggiorna adesso…
 
 Update Olo host helper
 Aggiorna helper host di Olo
@@ -20167,6 +20366,12 @@ Aggiorna Olo su questo computer per allegare file a una nota.
 Update Olo on this computer to change these here.
 Aggiorna Olo su questo computer per modificarle qui.
 
+Update Olo on this computer to manage servers for Antigravity.
+Aggiorna Olo su questo computer per gestire i server di Antigravity.
+
+Update Olo on this computer to manage servers for Pi.
+Aggiorna Olo su questo computer per gestire i server di Pi.
+
 Update Olo on this computer to place pins.
 Aggiorna Olo su questo computer per posizionare le note.
 
@@ -20181,6 +20386,12 @@ Aggiorna Olo su {} per allegare file a un pin.
 
 Update Olo on {} to change these here.
 Aggiorna Olo su {} per modificarle qui.
+
+Update Olo on {} to manage servers for Antigravity.
+Aggiorna Olo su {} per gestire i server di Antigravity.
+
+Update Olo on {} to manage servers for Pi.
+Aggiorna Olo su {} per gestire i server di Pi.
 
 Update Olo on {} to place pins.
 Aggiorna Olo su {} per posizionare i pin.
@@ -20214,6 +20425,9 @@ Aggiorna questi {}…
 
 Update Token Manager
 Aggiorna Token Manager
+
+Update and Reload
+Aggiorna e ricarica
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Aggiorna controlla se c’è una versione più recente nel repository di Rex e la installa.
@@ -20357,7 +20571,7 @@ Upload failed. {}
 Caricamento non riuscito. {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-Caricamento fermato, ma {} già nella cartella di {} non si sono potuti rimuovere: Agent ▸ Rimuovi file incollati… li rimuove.
+Caricamento fermato, ma {} già nella cartella di {} non si sono potuti rimuovere: Agente ▸ Rimuovi file incollati… li rimuove.
 
 Upload stopped.
 Caricamento interrotto.
@@ -20805,6 +21019,15 @@ In attesa…
 
 Waiting for power
 In attesa della corrente
+
+Waiting for running screens to stop: {}.
+In attesa che si fermino gli schermi attivi: {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+In attesa che si fermino gli schermi attivi: {}. Schermi agente si aggiornerà da solo quando si fermeranno.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+In attesa che si fermino gli schermi attivi: {}. Schermi agente si aggiornerà da solo quando si fermeranno. Aggiorna adesso li ricarica.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 In attesa della chiusura degli schermi attivi: {}. Arrestali per aggiornare senza interrompere le sessioni attive.
@@ -22985,7 +23208,7 @@ systemd is required on the target host
 systemd è necessario sull’host di destinazione
 
 tags
-tag
+etichette
 
 taken as at least {}% busy
 considerato occupato almeno al {}%
@@ -23470,6 +23693,10 @@ other: Priorità ridotta per {n} processi in background
 one: {n} evento trovato
 other: {n} eventi trovati
 
+{n} Items Are Incomplete
+one: {n} elemento è incompleto
+other: {n} elementi sono incompleti
+
 {n} Items Selected
 one: {n} elemento selezionato
 other: {n} elementi selezionati
@@ -23745,6 +23972,9 @@ other: {n} minuti
 one: {n} minuto fa
 other: {n} minuti fa
 
+{n} more
+other: altri {n}
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: {n} riga in più non è mostrata: non viene offerto da copiare.
 other: {n} righe in più non sono mostrate: non viene offerto da copiare.
@@ -23796,6 +24026,10 @@ other: {n} altre chiavi private in ~/.ssh
 {n} other projects need you
 one: {n} altro progetto ha bisogno di te
 other: {n} altri progetti hanno bisogno di te
+
+{n} other screens
+one: {n} altro schermo
+other: {n} altri schermi
 
 {n} overdue
 one: {n} scaduta
@@ -23900,6 +24134,14 @@ other: {n} schermi
 {n} screens are in other projects.
 one: {n} schermo è in un altro progetto.
 other: {n} schermi sono in altri progetti.
+
+{n} screens in other projects
+one: {n} schermo in un altro progetto
+other: {n} schermi in altri progetti
+
+{n} screens reloaded.
+one: {n} schermo ricaricato.
+other: {n} schermi ricaricati.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: {n} schermo visibile su AirPlay. Fai clic per sospendere o interrompere.
@@ -25111,6 +25353,9 @@ ancora {}
 {} said:
 {} ha risposto:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+Su questo host sono attivi {} schermi: {}. Si ricaricheranno tutti quando Schermi agente verrà aggiornato. Le finestre torneranno, ma il lavoro in corso può andare perso e gli agenti che usano gli schermi verranno interrotti.
+
 {} selected
 Selezione: {}
 
@@ -25246,6 +25491,9 @@ Rimasto nel cestino: {}.
 
 {} until about {}
 {} fino alle {} circa
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} ha aggiornato gli Schermi agente su questo host a {}. Schermi attivi ricaricati in questo progetto: {}.
 
 {} updated this pin at {}.
 {} ha aggiornato questo pin alle {}.
@@ -25684,6 +25932,12 @@ quota {1} di {0}
 
 {}–{}% performance range
 Intervallo di prestazioni {}–{}%
+
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+L’Olo di {} è meno recente e conserva solo i campi e le etichette di ogni elemento. Per importare anche allegati e sezioni, aggiorna Olo su {} prima di importare.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+L’Olo di {} è meno recente e conserva solo i campi di ogni elemento. Per importare anche allegati, sezioni ed etichette, aggiorna Olo su {} prima di importare.
 
 {}’s Screens Can’t Be Reached
 Gli schermi di {} non sono raggiungibili
@@ -27765,8 +28019,8 @@ Merging…
 Unione in corso…
 
 Merge {n} items into one. Passwords keeps each distinct field, website, tag and note.
-one: Unisci {n} elemento. Passwords conserva ogni campo, sito web, tag e nota senza duplicati.
-other: Unisci {n} elementi in uno. Passwords conserva ogni campo, sito web, tag e nota senza duplicati.
+one: Unisci {n} elemento. Passwords conserva ogni campo, sito web, etichetta e nota senza duplicati.
+other: Unisci {n} elementi in uno. Passwords conserva ogni campo, sito web, etichetta e nota senza duplicati.
 
 Primary item:
 Elemento principale:
@@ -27790,13 +28044,16 @@ Added websites:
 Siti web aggiunti:
 
 Added tags:
-Tag aggiunti:
+Etichette aggiunte:
 
 Notes appended from:
 Note aggiunte da:
 
 Attachments carried over:
 Allegati mantenuti:
+
+Attachments, sections and tags
+Allegati, sezioni ed etichette
 
 Kept differing “{}” from “{}” under {}
 Il valore diverso del campo “{}” di “{}” è stato conservato in {}
@@ -28298,6 +28555,12 @@ Il servizio di accesso non risponde ({})
 its connection ended
 connessione chiusa
 
+Connected from {}
+Connesso da {}
+
+Connected from {} over {}
+Connesso da {} tramite {}
+
 Can’t check passwords ({})
 Impossibile verificare la password ({})
 
@@ -28723,6 +28986,9 @@ Dopo l’aggiornamento a {} mancano gli Schermi agente. Scegli “Configura sche
 
 Agent Screens is newer than {}. Keep the installed release.
 La versione di Schermi agente è più recente di {}. Mantieni la versione installata.
+
+Agent Screens is waiting for running screens to stop.
+Schermi agente attende che si fermino gli schermi attivi.
 
 this release
 questa versione
@@ -29456,6 +29722,9 @@ nessuno risponde
 
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 Se un programma chiede di mostrare una cartella mentre Tracker non risponde ancora, ad esempio da Chrome dopo un aggiornamento, {}. La riparazione installa {} affinché D-Bus avvii sempre Tracker. Vale solo per il tuo account, anche su altri desktop. Elimina il file per annullare.
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+Se un programma chiede di mostrare una cartella mentre Tracker non risponde ancora, ad esempio da Chrome dopo un aggiornamento, {}. Doctor non può fare in modo che D-Bus avvii invece Tracker. I programmi di Olo si trovano in {} e Doctor non può scrivere questo percorso in un file di servizio D-Bus perché contiene una barra rovesciata, un a capo o un carattere che non è in UTF-8.
 
 Always Use Tracker
 Usa sempre Tracker
@@ -30931,6 +31200,9 @@ Browser usa la videocamera. Fai clic per disattivarla.
 Browser is using the microphone. Click to stop it.
 Browser usa il microfono. Fai clic per disattivarlo.
 
+Browser opens only HTML files from this computer.
+Browser apre solo i file HTML di questo computer.
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser ricarica queste pagine quando ci torni. Se la memoria scarseggia, può liberare prima le schede sospese.
 
@@ -31321,11 +31593,8 @@ Attivata per {}
 Open Link in New Tab
 Apri link in una nuova scheda
 
-Open Page
-Apri pagina
-
-Open Page…
-Apri pagina…
+Open File…
+Apri file…
 
 Open Passwords
 Apri Passwords
@@ -31920,6 +32189,12 @@ Nessun server MCP
 No skills
 Nessuna skill
 
+Couldn’t read the MCP servers
+Impossibile leggere i server MCP
+
+Couldn’t read the skills
+Impossibile leggere le skill
+
 Antigravity · Read only
 Antigravity · Sola lettura
 
@@ -31943,6 +32218,9 @@ Accesso richiesto
 
 No sign-in
 Accesso non disponibile
+
+Terminal sign-in
+Accesso dal terminale
 
 Timed out
 Tempo scaduto
@@ -32013,8 +32291,8 @@ Scegli un campo condiviso della cassaforte.
 Choose the folder on the host that contains SKILL.md.
 Scegli la cartella sull’host che contiene SKILL.md.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code non può accedere da qui. Prova OAuth nel programma connesso.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Solo Codex accede da qui. Gli altri programmi accedono dal terminale di ciascun agente.
 
 Enter arguments as a JSON array of strings.
 Inserisci gli argomenti come array JSON di stringhe.
@@ -33625,6 +33903,9 @@ La modifica si applica subito agli account esistenti su questo host. Le letture 
 This host cannot run the installer.
 Questo host non può eseguire il programma di installazione.
 
+This host cannot update Agent Screens through Armada.
+Su questo host Armada non può aggiornare Schermi agente.
+
 Trust local project files
 Considera attendibili i file locali del progetto
 
@@ -33944,6 +34225,9 @@ Qui puoi modificare solo le skill importate.
 Only a person can manage shared entries or sign in.
 Solo una persona può gestire le voci condivise o accedere.
 
+Only a person can update Agent Screens while screens run.
+Solo una persona può aggiornare Schermi agente mentre gli schermi sono attivi.
+
 Operator Identity
 Identità operatore
 
@@ -34039,6 +34323,15 @@ Conversazione registrata
 
 Agent Screens on this host run through it.
 Gli schermi degli agenti su questo host lo usano.
+
+Agent Screens updated to {}.
+Schermi agente aggiornato a {}.
+
+Agent Screens updates by itself when the screens have stopped.
+Schermi agente si aggiorna da solo quando gli schermi si fermano.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+Schermi agente si aggiorna da solo quando gli schermi si fermano. Puoi aggiornarlo subito dalla pagina Schermi agente.
 
 Always matches this Olo.
 Corrisponde sempre alla versione locale di Olo.
@@ -35321,6 +35614,9 @@ Filtra cronologia…
 Agent Screens isn’t installed.
 L’app Schermi agente non è installata.
 
+Agent Screens needs the matching host helper.
+Schermi agente richiede il programma di supporto corrispondente sull’host.
+
 Couldn’t move to an agent screen
 Impossibile spostare su uno schermo agente
 
@@ -35359,6 +35655,12 @@ Questa app
 
 Agent Screens couldn’t tell which app that window belongs to.
 Schermi agente non ha potuto determinare a quale app appartiene la finestra.
+
+Agent Screens has no update to confirm.
+Non c’è alcun aggiornamento di Schermi agente da confermare.
+
+Agent Screens is already updating.
+Schermi agente si sta già aggiornando.
 
 {} refused the move and gave no reason.
 {} ha rifiutato lo spostamento senza indicarne il motivo.
@@ -36405,3 +36707,234 @@ Si chiuderà appena il messaggio sarà partito.
 
 {} · Recorder
 {} · Registratore schermo
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} potrebbero essere ancora nella cartella di {}: Agente ▸ Rimuovi file incollati… li rimuove.
+
+{} is using this computer
+{} sta usando questo computer
+
+{} is signing in
+{} sta accedendo
+
+Connected over {} since {}.
+Connesso tramite {} dalle {}.
+
+Press Return to disconnect it and lock this computer.
+Premi Invio per disconnetterlo e bloccare questo computer.
+
+Press Return to disconnect it.
+Premi Invio per disconnetterlo.
+
+Remote Desktop
+Desktop remoto
+
+Lets another device use this computer when you turn it on.
+Permette a un altro dispositivo di usare questo computer quando lo attivi.
+
+Wi-Fi “{}”
+Wi-Fi “{}”
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Usa questo computer da un altro dispositivo con qualsiasi app di desktop remoto (RDP). Il server lo esegue Olo stesso.
+
+Allow Remote Desktop connections to this computer
+Consenti connessioni di desktop remoto a questo computer
+
+Turn off Remote Desktop?
+Disattivare il desktop remoto?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} è connesso e verrà disconnesso. Questo computer resta bloccato.
+
+Remote Desktop isn’t available on this screen.
+Il desktop remoto non è disponibile su questo schermo.
+
+Off. Nothing is listening.
+Disattivato. Niente è in ascolto.
+
+Can’t listen
+Impossibile mettersi in ascolto
+
+The Remote Desktop password could not be read.
+Impossibile leggere la password del desktop remoto.
+
+The Remote Desktop settings could not be read.
+Impossibile leggere le impostazioni del desktop remoto.
+
+The Remote Desktop certificate could not be read.
+Impossibile leggere il certificato del desktop remoto.
+
+Tick a network under Listen On. Nothing is listening.
+Seleziona una rete in “In ascolto su”. Niente è in ascolto.
+
+Waiting for {} to connect. Nothing is listening.
+In attesa che {} si connetta. Niente è in ascolto.
+
+Another program is using port {} on {}.
+Un altro programma sta usando la porta {} su {}.
+
+This computer refused port {} on {}.
+Questo computer ha rifiutato la porta {} su {}.
+
+In use by {} since {}.
+In uso da {} dalle {}.
+
+Ready. Listening on {}.
+Pronto. In ascolto su {}.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+Dalle {}, da {} tramite {}. Gli schermi di questo computer restano spenti e i suoi altoparlanti muti.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+Dalle {}, da {} tramite {}. Gli schermi di questo computer restano spenti.
+
+To Connect
+Per connettersi
+
+Port {}
+Porta {}
+
+New Password…
+Nuova password…
+
+Made when Remote Desktop is first turned on
+Creata alla prima attivazione del desktop remoto
+
+Made with the password
+Creata con la password
+
+Make a new Remote Desktop password?
+Creare una nuova password del desktop remoto?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+I dispositivi che hanno salvato quella vecchia avranno bisogno di quella nuova. Un dispositivo connesso adesso resta connesso.
+
+Make New Password
+Crea nuova password
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+L’app sull’altro dispositivo mostra un’impronta la prima volta che si connette. Verifica che corrisponda a questa.
+
+Listen On
+In ascolto su
+
+Remote Desktop answers only on the networks ticked here.
+Il desktop remoto risponde solo sulle reti selezionate qui.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+Chiunque su {} può raggiungere l’accesso del desktop remoto.
+
+Allow connections before sign-in
+Consenti connessioni prima dell’accesso
+
+Answer before sign-in for {} instead of {}?
+Rispondere prima dell’accesso per {} invece che per {}?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+Su questo computer può rispondere prima dell’accesso solo il desktop remoto di una persona. Quello di {} si fermerà.
+
+Switch
+Cambia
+
+Needs Olo’s login screen on this computer.
+Richiede la schermata di accesso di Olo su questo computer.
+
+Your home folder is locked until you sign in.
+La tua cartella home è bloccata finché non accedi.
+
+Play sound on the other device
+Riproduci l’audio sull’altro dispositivo
+
+The connected device didn’t ask for sound when it connected.
+Il dispositivo connesso non ha chiesto l’audio quando si è connesso.
+
+Share the clipboard’s text
+Condividi il testo degli appunti
+
+Keep this computer awake while Remote Desktop is on
+Tieni attivo questo computer finché il desktop remoto è attivo
+
+Every connection also needs your account password, at the lock screen or the login screen.
+Ogni connessione richiede anche la password del tuo account, nella schermata di blocco o in quella di accesso.
+
+A new password could not be made.
+Impossibile creare una nuova password.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+La nuova password è salvata, ma il desktop remoto accetta ancora solo quella vecchia.
+
+Connections before sign-in could not be allowed.
+Impossibile consentire le connessioni prima dell’accesso.
+
+The change could not be saved.
+Impossibile salvare la modifica.
+
+{n} failed sign-ins
+one: {n} accesso non riuscito
+other: {n} accessi non riusciti
+
+Refused: someone else is signed in
+Rifiutata: è connesso qualcun altro
+
+Did not sign in
+Accesso non effettuato
+
+Less than a minute
+Meno di un minuto
+
+Connected now
+Connesso ora
+
+Interrupted
+Interrotta
+
+Recent Connections
+Connessioni recenti
+
+{n} this week
+one: {n} questa settimana
+other: {n} questa settimana
+
+Lasted
+Durata
+
+No device has connected yet.
+Nessun dispositivo si è ancora connesso.
+
+{} is using this computer. Click to disconnect.
+{} sta usando questo computer. Fai clic per disconnettere.
+
+Remote Desktop Preferences…
+Preferenze del desktop remoto…
+
+{} connected
+{} connesso
+
+{}, over {}. This computer’s own screens stay dark.
+{}, tramite {}. Gli schermi di questo computer restano spenti.
+
+{} was connected
+{} era connesso
+
+{}, over {}.
+{}, tramite {}.
+
+{n} remote sessions since you locked
+one: {n} sessione remota dal blocco
+other: {n} sessioni remote dal blocco
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, da {}. È stato rifiutato per 10 minuti.
+
+{} was connected from {} to {}
+{} è stato connesso da {} a {}
+
+{}, {} to {}
+{}, dalle {} alle {}
+
+{}, {} to {}, {}
+{}, dalle {} a {}, {}

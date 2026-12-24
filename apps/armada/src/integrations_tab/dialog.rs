@@ -13,6 +13,8 @@ struct Target {
     projects: Vec<(String, String)>,
     scope: Scope,
     skills: bool,
+    /// The programs whose servers the host's daemon doesn't manage (an older daemon's).
+    unmanaged: Unmanaged,
     entry: Option<Entry>,
     items: Vec<VaultItemSummary>,
     on_done: Box<dyn Fn(bool) + Send>,
@@ -30,7 +32,7 @@ impl ArmadaApp {
     pub(super) fn open_integration(&mut self, task: Task, cx: &mut Cx<Self>) {
         let pane = &self.integrations;
         let Some(conn) = pane.from.upgrade() else { return };
-        if pane.reading || pane.dialog.as_ref().is_some_and(|w| w.is_open()) {
+        if pane.reading || (task == Task::Add && !pane.can_add()) || pane.dialog.as_ref().is_some_and(|w| w.is_open()) {
             return;
         }
         let entry = if task == Task::Add {
@@ -54,6 +56,7 @@ impl ArmadaApp {
             scope,
             entry,
             skills: pane.skills(),
+            unmanaged: if pane.skills() { Unmanaged::default() } else { pane.catalog.unmanaged },
             items: if self.vault.tree_id == tree { self.vault.items.iter().filter(|i| !vault_tab::is_ssh_key(i)).cloned().collect() } else { vec![] },
             tree,
             on_done: Box::new(move |vault| {
@@ -176,8 +179,8 @@ fn edit(cx: &mut Cx<Editor>, label: &'static str, text: &str) -> Child<TextField
     cx.new_view(|_| TextField::new().name(label).with_text(text.to_owned()))
 }
 
-fn programs(clients: [bool; 4], skills: bool) -> Vec<CliKind> {
-    CLIENTS.iter().copied().zip(clients).take(if skills { 4 } else { 2 }).filter_map(|(cli, on)| on.then_some(cli)).collect()
+fn programs(clients: [bool; 4], unmanaged: &Unmanaged) -> Vec<CliKind> {
+    CLIENTS.iter().copied().zip(clients).zip(unmanaged).filter_map(|((cli, on), said)| (on && said.is_none()).then_some(cli)).collect()
 }
 
 fn scoped(server: &Server, req: Request) -> Request {
@@ -274,8 +277,8 @@ impl Editor {
     fn skill(&self, preview: bool, cx: &Cx<Self>) -> Skill {
         let name = self.name.read(cx).text().trim().to_owned();
         match self.task {
-            Task::Add => Skill::Import { name, source: self.command.read(cx).text().trim().to_owned(), harnesses: programs(self.clients, true), preview },
-            Task::Edit => Skill::Assign { name, harnesses: programs(self.clients, true) },
+            Task::Add => Skill::Import { name, source: self.command.read(cx).text().trim().to_owned(), harnesses: programs(self.clients, &self.target.unmanaged), preview },
+            Task::Edit => Skill::Assign { name, harnesses: programs(self.clients, &self.target.unmanaged) },
             Task::Update => Skill::Update { name, preview },
             Task::Remove => Skill::Remove { name },
             Task::Reload => Skill::Reload { name },
@@ -408,7 +411,7 @@ impl Editor {
 
     fn server_change(&self, cx: &Cx<Self>) -> Result<Mcp, &'static str> {
         let name = self.name.read(cx).text().trim().to_owned();
-        let harnesses = programs(self.clients, false);
+        let harnesses = programs(self.clients, &self.target.unmanaged);
         Ok(match self.task {
             Task::Remove => Mcp::Remove { name },
             Task::Toggle(cli) => {
@@ -758,14 +761,17 @@ impl View for Editor {
             } else if !skills {
                 page = page.child(self.server_fields(cx, divider));
             }
-            let mut checks = bar().flex_wrap();
-            for (i, label) in CLIENTS.iter().take(if skills { 4 } else { 2 }).map(|cli| cli.display_name()).enumerate() {
-                checks = checks.child(CheckBox::new(label.to_string(), self.clients[i]).on_toggle(cx.msg_with(move |on: &bool| Event::Client(i, *on))));
-            }
-            page = page.child(checks);
+            let checks = CLIENTS.iter().enumerate().map(|(i, cli)| {
+                let label = cli.display_name();
+                let check = CheckBox::new(label, self.clients[i] && target.unmanaged[i].is_none());
+                let check =
+                    if target.unmanaged[i].is_some() { check.enabled(false).tip(update_to_manage(&target.host, *cli)) } else { check.on_toggle(cx.msg_with(move |on: &bool| Event::Client(i, *on))) };
+                (label, check)
+            });
+            page = page.child(program_boxes(checks.collect(), f32::from(cx.viewport_size().width) - 2.0 * m::WINDOW_INSET));
             if !skills {
                 page = page.child(
-                    StringView::new(if self.http && self.auth == 1 { "Claude Code can’t sign in here. Test OAuth in the signed-in program." } else { "Changes apply when agents next start." })
+                    StringView::new(if self.http && self.auth == 1 { "Only Codex signs in here. Other programs sign in at each agent’s terminal." } else { "Changes apply when agents next start." })
                         .dim(true)
                         .small(true)
                         .wrap(true),
@@ -778,15 +784,16 @@ impl View for Editor {
             } else {
                 "Save"
             };
+            let ticked = !programs(self.clients, &target.unmanaged).is_empty();
             let valid = if skills {
-                self.clients.contains(&true)
+                ticked
             } else {
                 let available = |b: &Binding| self.available(b);
                 if self.http { self.auth != 2 || available(&self.binding) } else { self.variables.iter().all(|(_, b)| available(b)) }
             };
             buttons = buttons.child(close("Cancel")).child(
                 Button::new(label)
-                    .enabled(valid && (target.scope == Scope::Host || !self.selected.is_empty()) && (self.task == Task::Edit || self.clients[..2].contains(&true) || skills))
+                    .enabled(valid && (target.scope == Scope::Host || !self.selected.is_empty()) && (self.task == Task::Edit || ticked))
                     .default(true)
                     .on_click(cx.msg(if skills && self.task == Task::Add { Event::Preview } else { Event::Apply })),
             );
@@ -797,7 +804,7 @@ impl View for Editor {
             let (label, text) = match self.task {
                 Task::Test => ("Test Connection", tr("Armada will ask for the tool list without running any tools.").to_owned()),
                 Task::Toggle(cli) => {
-                    let enabled = programs(self.clients, false).contains(&cli);
+                    let enabled = programs(self.clients, &target.unmanaged).contains(&cli);
                     (if enabled { "Disable" } else { "Enable" }, format!("{} · {}", cli.display_name(), tr("Next start")))
                 }
                 _ if target.skills => ("Remove Skill", tr("Remove this skill from Armada and keep its source folder?").into()),
@@ -911,7 +918,19 @@ mod tests {
     fn target(sock: std::path::PathBuf, skills: bool) -> Target {
         let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
-        Target { conn, host: HostName::Here, tree: "t".into(), project: "Orchard".into(), projects: vec![], scope: Scope::Project, skills, entry: None, items: vec![], on_done: Box::new(|_| {}) }
+        Target {
+            conn,
+            host: HostName::Here,
+            tree: "t".into(),
+            project: "Orchard".into(),
+            projects: vec![],
+            scope: Scope::Project,
+            skills,
+            unmanaged: Default::default(),
+            entry: None,
+            items: vec![],
+            on_done: Box::new(|_| {}),
+        }
     }
 
     #[test]
@@ -1050,5 +1069,34 @@ mod tests {
             assert_eq!((tree_id.as_str(), name.as_str(), harnesses, preview), ("t", "pear", vec![CliKind::Claude], expected));
         }
         window.close();
+    }
+
+    /// A new server goes to every program its daemon manages: all four on a current daemon.
+    /// A daemon from before Antigravity and Pi could be ticked refuses them, so it is never
+    /// sent them, whatever the boxes said.
+    #[test]
+    fn a_new_server_goes_to_every_program_its_daemon_manages() {
+        use olo_armada_proto::integrations::Support;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("programs");
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, |_| Ok(ResponseData::Ok));
+        let managed = Support::Managed { browser_sign_in: false };
+        let older = BTreeMap::from([("claude".into(), managed.clone()), ("codex".into(), managed.clone()), ("agy".into(), Support::HostReadOnly), ("pi".into(), Support::Unsupported)]);
+        let current = BTreeMap::from(["claude", "codex", "agy", "pi"].map(|key| (key.to_owned(), managed.clone())));
+        let all = vec![CliKind::Claude, CliKind::Codex, CliKind::Antigravity, CliKind::Pi];
+        for (support, expected) in [(older, all[..2].to_vec()), (current, all.clone())] {
+            let mut target = target(sock.clone(), false);
+            target.unmanaged = unmanaged(&support);
+            let window = open_window(WindowOptions::new("Add MCP Server", 606.0, 1.0).dialog().fits_content(), move |cx| Editor::new(target, Task::Add, cx));
+            ask(&window, |editor, cx| {
+                editor.name.update(cx, |f, cx| f.set_text("issues", cx));
+                editor.url.update(cx, |f, cx| f.set_text("https://issues.example/mcp", cx));
+                editor.message(Event::Apply, cx);
+            });
+            let Request::Mcp { change: Mcp::Add { harnesses, .. }, .. } = asked.recv_timeout(WAIT).unwrap() else { panic!("expected an add") };
+            assert_eq!(harnesses, expected);
+            window.close();
+        }
     }
 }

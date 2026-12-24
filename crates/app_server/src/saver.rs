@@ -216,11 +216,71 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Every power tick: forget a saver that went away by itself.
     pub fn saver_tick(&mut self) {
-        if self.saver.client.as_ref().is_some_and(|(_, gone)| gone.load(Ordering::SeqCst)) {
+        if self.saver.client.as_ref().is_some_and(|client| self.private_ended(client)) {
             self.saver.client = None;
             self.lock.over = None;
             self.drop_desktop_picture();
             self.power_changed();
         }
+    }
+}
+
+#[cfg(all(test, feature = "udev"))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use wayland_client::{
+        Connection, Dispatch, QueueHandle, delegate_noop,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::{wl_compositor::WlCompositor, wl_registry::WlRegistry, wl_surface::WlSurface},
+    };
+
+    /// Ends only a broken test: the saver's requests take milliseconds.
+    const HANG_GUARD: Duration = Duration::from_secs(30);
+
+    struct StandIn;
+
+    impl Dispatch<WlRegistry, GlobalListContents> for StandIn {
+        fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as wayland_client::Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    }
+    delegate_noop!(StandIn: ignore WlCompositor);
+    delegate_noop!(StandIn: ignore WlSurface);
+
+    /// A screen saver that a protocol error ended is no longer running,
+    /// as the lock screen isn't (the same check, `private_ended`). With
+    /// the system libwayland its flag was never set: the pointer stayed
+    /// hidden for a saver that had gone, and a lock screen ended that way
+    /// was never started again, the session locked with nothing on screen
+    /// (2026-12-22).
+    #[test]
+    fn a_saver_a_protocol_error_ended_is_no_longer_running() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("saver::tests::a_saver_a_protocol_error_ended_is_no_longer_running", || {
+            let mut rig = Rig::start();
+            rig.state.saver.use_test_launches();
+            rig.state.start_screen_saver(true);
+            assert!(rig.state.saver.running(), "the saver didn't start");
+            let end = rig.state.saver.launches.as_mut().and_then(|l| l.ends.pop()).expect("the saver's connection");
+            // The saver, on a thread of its own while app_server runs
+            // here: a buffer scale of 0 is a protocol error, which
+            // Smithay posts from Rust.
+            let saver = std::thread::spawn(move || {
+                let conn = Connection::from_socket(end).unwrap();
+                let (globals, mut queue) = registry_queue_init::<StandIn>(&conn).unwrap();
+                let compositor: WlCompositor = globals.bind(&queue.handle(), 4..=6, ()).unwrap();
+                let surface = compositor.create_surface(&queue.handle(), ());
+                surface.set_buffer_scale(0);
+                queue.roundtrip(&mut StandIn).is_err()
+            });
+            let start = Instant::now();
+            while !saver.is_finished() {
+                assert!(start.elapsed() < HANG_GUARD, "hang guard: the stand-in saver never heard back");
+                rig.step();
+            }
+            assert!(saver.join().unwrap(), "app_server took a buffer scale of 0");
+            rig.step();
+            rig.state.saver_tick();
+            assert!(!rig.state.saver.running(), "a saver a protocol error ended still counts as running");
+        });
     }
 }

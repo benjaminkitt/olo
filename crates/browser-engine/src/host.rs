@@ -26,6 +26,7 @@ struct Options {
     spelling: u8,
     modifiers: *const u64,
     modifier_count: usize,
+    gpu_device: u64,
     memory_limit_mib: u32,
     event: Callback,
     context: *mut c_void,
@@ -68,7 +69,7 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
     let mut bytes = [0; wire::LIMIT];
     let (body, mut fds) = wire::receive(&socket, &mut bytes)?;
     let launch: Launch = serde_json::from_slice(body)?;
-    if fds.len() != usize::from(launch.private) || !launch.root.is_absolute() || !launch.profile.is_absolute() || launch.modifiers.len() > 256 {
+    if fds.len() != usize::from(launch.private) || !launch.root.is_absolute() || !launch.profile.is_absolute() || launch.modifiers.len() > crate::MAX_MODIFIERS {
         return Err("Invalid Browser launch".into());
     }
     let root = launch.root.canonicalize()?;
@@ -90,6 +91,7 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
         spelling: launch.spelling.into(),
         modifiers: launch.modifiers.as_ptr(),
         modifier_count: launch.modifiers.len(),
+        gpu_device: launch.gpu.unwrap_or(0),
         memory_limit_mib: launch.memory_limit_mib,
         event: forward,
         context: std::ptr::null_mut(),
@@ -110,7 +112,8 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
             || api.protocol.is_null()
             || CStr::from_ptr(api.revision).to_bytes() != REVISION.as_bytes()
             || CStr::from_ptr(api.protocol).to_bytes() != HUB_PROTOCOL.as_bytes()
-            || api.features & 1 == 0
+            // (4: it takes `gpu_device`.)
+            || api.features & 5 != 5
             || (!launch.modifiers.is_empty() && api.features & 2 == 0)
         {
             return Err("Browser and its engine have different versions or features".into());

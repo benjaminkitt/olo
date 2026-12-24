@@ -84,10 +84,10 @@ impl VaultAddDialog {
         let url = self.url.read(cx).text().trim().to_owned();
         let mut fields = Vec::new();
         if !username.is_empty() {
-            fields.push(VaultFieldPayload { key: "username".into(), label: "Username".into(), value: username.clone(), secret: false });
+            fields.push(VaultFieldPayload { key: "username".into(), label: "Username".into(), value: username.clone(), secret: false, section: None, kind: None });
         }
         if !password.is_empty() {
-            fields.push(VaultFieldPayload { key: "password".into(), label: "Password".into(), value: password, secret: true });
+            fields.push(VaultFieldPayload { key: "password".into(), label: "Password".into(), value: password, secret: true, section: None, kind: None });
         }
         if fields.is_empty() {
             return Err(olo_kit::words::tr("Enter a username, a password, or both."));

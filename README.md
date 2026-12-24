@@ -33,6 +33,35 @@ Olo is a Wayland window server and more than two dozen native Rust apps built on
 The last five releases, newest first. See [GitHub Releases](https://github.com/benmyles/olo/releases) for full notes and older builds.
 
 <!-- visual-changelog:start -->
+<!-- release:start {"tag": "v2026.12.23", "date": "2026-12-23", "title": "Save All expands to Viewer, Mail and Screenshot, and session end asks first"} -->
+### `v2026.12.23` (2026-12-23)
+
+Save All expands to Viewer, Mail and Screenshot, and session end asks first. Log Out, Restart and Shut Down now ask every open app about unsaved work, while Olo Agent Armada raises terminal scrollback to 10,000 lines by default (up to 50,000 per host), fixes reconnect loops after network changes, stabilizes its Agents sidebar and Helm colours, speeds up daemon and remote bridge traffic and makes Agent Screens more reliable. Voice recovers automatically from PipeWire restarts and Bluetooth headset profile switches, alongside reliability and security fixes across Backup, Passwords, StyledEdit, Viewer, Tracker and the desktop.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.23/helm-s-tiles-use-the-terminal-colours-you-chose.webp" alt="Helm&#x27;s tiles use the terminal colours you chose"><br>
+<sub><b>Helm's tiles use the terminal colours you chose</b>: Tiles in Helm now draw a lead's terminal in the scheme set in View ▸ Terminal, as the project view does. Here the desktop is light and terminals are Always Dark. Cedar Market's tile has the dark scheme's ground, text, ANSI colours and cursor. Dock Ledger is waiting for its first picture on the same ground. Billing is stopped, so its message stays in the window's colours. Before, the tiles took the desktop's colours, so terminals set to dark showed on white (issue 219).</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.23/agents-tree-one-grid-and-folds-that-say-what-the.webp" alt="Agents tree: one grid, and folds that say what they hide"><br>
+<sub><b>Agents tree: one grid, and folds that say what they hide</b>: Every row in the Agents sidebar now keeps a latch slot, so names line up at each depth and the guides run unbroken. Agents come before terminals and screens, the lead first, then the rows that need someone. A folded row keeps its own state and line, and adds how many rows it hides with the worst of their marks. Where a row would be too deep for the sidebar's width, it stops at the last level that leaves its words room, and its name's tip gives the way to it. A Codex agent at its slow-response menu, or with a reply the provider withheld, now has a line of its own in warning ink.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.23/agent-screen-logs.webp" alt="Agent Screen logs"><br>
+<sub><b>Agent Screen logs</b>: Log Viewer lists each screen's startup, program and recorder logs in its File menu. When names match, their paths distinguish the entries.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.23/armada-keeping-less-scrollback-asks-first.webp" alt="Armada: Keeping less scrollback asks first"><br>
+<sub><b>Armada: Keeping less scrollback asks first</b>: Fewer lines removes the older lines of every terminal on the host for everyone who uses it, so Armada asks first. Cancel is the default. More lines takes effect at once.</sub>
+</td>
+</tr>
+</table>
+<!-- release:end v2026.12.23 -->
+
 <!-- release:start {"tag": "v2026.12.20", "date": "2026-12-20", "title": "Armada sidebar, project colours and StyledEdit Save All"} -->
 ### `v2026.12.20` (2026-12-20)
 
@@ -63,7 +92,10 @@ In this release, Olo Agent Armada rebuilds its sidebar under a location field wi
 <!-- release:end v2026.12.20 -->
 
 <!-- release:start {"tag": "v2026.12.17", "date": "2026-12-17", "title": "Olo Browser, built on the Ladybird engine"} -->
-### `v2026.12.17` (2026-12-17)
+<details>
+<summary><strong><code>v2026.12.17</code></strong> (2026-12-17): Olo Browser, built on the Ladybird engine</summary>
+
+<br>
 
 This release adds Olo Browser, a web browser built on the Ladybird engine that fills logins from Olo Passwords. Preferences groups its panels and finds a setting as you type, Helm shows three lead terminals side by side and Deskbar gains a workspace pager.
 
@@ -89,6 +121,8 @@ This release adds Olo Browser, a web browser built on the Ladybird engine that f
 </td>
 </tr>
 </table>
+
+</details>
 <!-- release:end v2026.12.17 -->
 
 <!-- release:start {"tag": "v2026.12.16.2", "date": "2026-12-16", "title": "Approve Without Asking works again with Put the Desktop First"} -->
@@ -158,17 +192,6 @@ Armada’s Helm shows requests and live terminals across all your hosts. This re
 
 </details>
 <!-- release:end v2026.12.16 -->
-
-<!-- release:start {"tag": "v2026.12.14.2", "date": "2026-12-14", "title": "Keep child Token Pool eligibility independent of maker harness"} -->
-<details>
-<summary><strong><code>v2026.12.14.2</code></strong> (2026-12-14): Keep child Token Pool eligibility independent of maker harness</summary>
-
-<br>
-
-This release fixes a host daemon bug where a project lead running Antigravity, Pi, or another harness without Token Pool stripped Token Pool access from Codex and Claude Code agents it created or updated. Token Pool eligibility now follows each agent’s manifest and the host’s provider setting. Update each Armada host from the app after installing.
-
-</details>
-<!-- release:end v2026.12.14.2 -->
 <!-- visual-changelog:end -->
 
 ## Desktop and Windowing

@@ -1763,7 +1763,7 @@ mod tests {
 
         fn globals() -> &'static [(u32, &'static [u8], u32)] {
             &[(1, b"wl_compositor", 4), (2, b"wl_shm", 1), (3, b"xdg_wm_base", 2), (4, b"wl_seat", 7), (5, b"wl_subcompositor", 1),
-              (6, b"xdg_activation_v1", 1)]
+              (6, b"xdg_activation_v1", 1), (7, b"wl_data_device_manager", 3)]
         }
 
         /// Drain and validate all pending requests, replying to `get_registry`,
@@ -2372,5 +2372,71 @@ mod tests {
         for id in [10u32, 11, 12, 14, 15, 16] {
             assert!(down_evs.iter().any(|e| e.1 == "wl_display" && e.2 == "delete_id" && e.3.uint(0) == id), "reaped side must deliver delete_id for {id}");
         }
+    }
+
+    /// Input in a surface the program destroyed is forgotten with the
+    /// surface. When a window then moves to another app_server and the
+    /// pointer and the keyboard come into it there, the program hears no
+    /// leave of the destroyed surface first. Once that surface's
+    /// delete_id has come, a leave naming it is a fatal "unknown object"
+    /// to libwayland. A drag that was over the surface still waits for
+    /// its own leave, which names no surface. When the program gives the
+    /// surface's id to a new window and that window moves, the drag goes
+    /// on.
+    #[test]
+    fn moving_windows_tells_nothing_of_input_in_a_surface_the_program_destroyed() {
+        let mut rig = Rig::new(2);
+        let (reg, comp, wm, ptr, kbd) = (rig.kinds[&2], rig.kinds[&3], rig.kinds[&5], rig.kinds[&7], rig.kinds[&8]);
+        let (surf, xdg, tl) = (rig.kinds[&10], rig.kinds[&11], rig.kinds[&12]);
+        let ddm = ifs::global(b"wl_data_device_manager").unwrap();
+        let dd = ddm.requests[request(ddm, "get_data_device") as usize].child_interface.unwrap();
+        // Data device manager 18, data devices 19 and 20, surface X 21.
+        rig.kinds.extend([(18, ddm), (19, dd), (20, dd), (21, surf)]);
+        rig.down.send(Msg::new(2, request(reg, "bind"), vec![Arg::Uint(7), Arg::Str(Some(b"wl_data_device_manager".to_vec())), Arg::Uint(3), Arg::NewId(18)]));
+        rig.down.send(Msg::new(18, request(ddm, "get_data_device"), vec![Arg::NewId(19), Arg::Object(6)]));
+        rig.down.send(Msg::new(18, request(ddm, "get_data_device"), vec![Arg::NewId(20), Arg::Object(6)]));
+        rig.down.send(Msg::new(3, request(comp, "create_surface"), vec![Arg::NewId(21)]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+
+        // X has the pointer, the keyboard and a drag (19, with no offer),
+        // and the program destroys it. A second drag (20) comes into X
+        // while the destroy is on its way.
+        let drag = |dev: u32| Msg::new(dev, event(dd, "enter"), vec![Arg::Uint(3), Arg::Object(21), Arg::Fixed(0), Arg::Fixed(0), Arg::Object(0)]);
+        rig.srv1.send(Msg::new(7, event(ptr, "enter"), vec![Arg::Uint(1), Arg::Object(21), Arg::Fixed(0), Arg::Fixed(0)]));
+        rig.srv1.send(Msg::new(8, event(kbd, "enter"), vec![Arg::Uint(2), Arg::Object(21), Arg::Array(vec![])]));
+        rig.srv1.send(drag(19));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        rig.srv1.send(drag(20));
+        rig.down.send(Msg::new(21, request(surf, "destroy"), vec![]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1]);
+        let _ = drain_down(&mut rig.down, &rig.kinds);
+
+        // W0 moves, and there the pointer and the keyboard come into it.
+        rig.client.split(10, Some(PathBuf::from("/screen-b"))).unwrap();
+        let mut srv2 = rig.connect_side(0, 202);
+        for _ in 0..6 {
+            flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut srv2]);
+        }
+        let _ = drain_down(&mut rig.down, &rig.kinds);
+        let x = rig.client.sides[0].xlate.as_ref().unwrap();
+        let (side_ptr, side_kbd, side_w0) = (x.up_id(7).unwrap(), x.up_id(8).unwrap(), x.up_id(10).unwrap());
+        srv2.send(Msg::new(side_ptr, event(ptr, "enter"), vec![Arg::Uint(10), Arg::Object(side_w0), Arg::Fixed(0), Arg::Fixed(0)]));
+        srv2.send(Msg::new(side_kbd, event(kbd, "enter"), vec![Arg::Uint(11), Arg::Object(side_w0), Arg::Array(vec![])]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut srv2]);
+        let input: Vec<(u32, &str, u32)> = drain_down(&mut rig.down, &rig.kinds).iter().filter(|e| (e.0 == 7 || e.0 == 8) && e.2 != "frame").map(|e| (e.0, e.2, e.3.uint(1))).collect();
+        assert_eq!(input, [(7, "enter", 10), (8, "enter", 10)], "the pointer or the keyboard left X, which the program destroyed");
+
+        // The program gives X's id to a new window, W2, which moves too.
+        rig.kinds.extend([(22, xdg), (23, tl)]);
+        rig.down.send(Msg::new(3, request(comp, "create_surface"), vec![Arg::NewId(21)]));
+        rig.down.send(Msg::new(5, request(wm, "get_xdg_surface"), vec![Arg::NewId(22), Arg::Object(21)]));
+        rig.down.send(Msg::new(22, request(xdg, "get_toplevel"), vec![Arg::NewId(23)]));
+        rig.down.send(Msg::new(21, request(surf, "commit"), vec![]));
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut srv2]);
+        let _ = drain_down(&mut rig.down, &rig.kinds);
+        rig.client.split(21, Some(PathBuf::from("/screen-c"))).unwrap();
+        flush_and_read(&mut rig.client, &mut rig.down, &mut [&mut rig.srv1, &mut srv2]);
+        let to_drags: Vec<(u32, &str)> = drain_down(&mut rig.down, &rig.kinds).iter().filter(|e| e.0 == 19 || e.0 == 20).map(|e| (e.0, e.2)).collect();
+        assert_eq!(to_drags, [], "a drag over X ended when W2, given X's id, moved");
     }
 }

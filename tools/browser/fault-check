@@ -236,9 +236,9 @@ def exercise(desk, case, server, dest, stack):
         two = until(lambda: next((w for w in desk.windows() if w["id"] != one["id"] and w["focused"] and desk.mapped(w)), None))
         desk.navigate(address)
         desk.wait_title("Station 2")
-        # Open Page is up in the second window as the engine stops.
+        # Open File is up in the second window as the engine stops.
         action("open")
-        panel = until(lambda: next((w for w in desk.windows() if w["title"] == "Open Page" and desk.mapped(w)), None))
+        panel = until(lambda: next((w for w in desk.windows() if w["title"] == "Open File" and desk.mapped(w)), None))
 
         def offered(window):
             # A hint tree lists one window's controls by its surface, whichever window is in front.
@@ -253,14 +253,14 @@ def exercise(desk, case, server, dest, stack):
         victim = interrupt(desk, root, "olo-browser-eng")
         until(lambda: victim not in desk.sample(root)["tree"])
         until(lambda: offered(one) and offered(two), 10)
-        # Open Page belongs to no engine. The file chosen there opens on the next one.
-        assert any(w["id"] == panel["id"] and desk.mapped(w) for w in desk.windows()), "Open Page closed when the engine stopped"
+        # Open File belongs to no engine. The file chosen there opens on the next one.
+        assert any(w["id"] == panel["id"] and desk.mapped(w) for w in desk.windows()), "Open File closed when the engine stopped"
         # The panel is kept out of the tree an agent reads, so it is closed as a window.
         assert desk.ipc("close", id=panel["id"])["type"] == "ok"
         until(lambda: all(w["id"] != panel["id"] for w in desk.windows()))
         desk.ipc("activate", id=two["id"])
         until(lambda: (desk.window() or {}).get("id") == two["id"])
-        print("Open Page stayed open when the engine stopped.", flush=True)
+        print("Open File stayed open when the engine stopped.", flush=True)
         # The second window's reload starts the engine again. The first window's page
         # was lost with the engine before. It still says so.
         reload(two)

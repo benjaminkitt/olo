@@ -62,6 +62,8 @@ fn main() {
         "crates/pqc/Cargo.toml",
         "crates/sync/src",
         "crates/sync/Cargo.toml",
+        "crates/files/src",
+        "crates/files/Cargo.toml",
         "crates/rex-vt/src",
         "crates/rex-vt/build.rs",
         "crates/rex-vt/Cargo.toml",

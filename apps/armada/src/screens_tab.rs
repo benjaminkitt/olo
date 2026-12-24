@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use olo_rex_link::screen_wire::{FollowEvent, HostScreen, HostScreenState, HostScreenStatus};
@@ -20,6 +20,7 @@ use olo_kit::Point;
 
 use super::*;
 use crate::screens_host::{ArmadaScreens, HelperSays};
+use crate::transport::FollowStop;
 
 /// Where the app stands with the helper on the host.
 #[derive(Default)]
@@ -34,6 +35,7 @@ enum Helper {
 /// Olo being put on the host for its screens: the step it is at, in words, how far along
 /// that step is where the host says, and what went wrong on the way.
 struct Install {
+    id: u64,
     doing: String,
     fraction: Option<f32>,
     /// What the host said last that is no step of its own (Chrome's fetch says its own).
@@ -41,10 +43,17 @@ struct Install {
     errors: Vec<String>,
     /// Running screens that held the install (`"held": [...]`), if any.
     held: Vec<String>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<FollowStop>,
     /// What moves the bar of a step whose end isn't known, and where it is.
     tick: Option<olo_kit::TimerId>,
     phase: f32,
+}
+
+struct ScreensUpdateDialog {
+    serial: u64,
+    connection: std::sync::Weak<ArmadaConn>,
+    version: String,
+    window: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
 }
 
 impl Install {
@@ -106,8 +115,19 @@ pub(super) struct Feed {
     opener: Option<Arc<ArmadaScreens>>,
     /// What the host says of its Olo for screens; none until it has said.
     status: Option<HostScreenStatus>,
+    status_revision: u64,
     /// The account's screens, as the host tells of them.
     account: Vec<HostScreen>,
+    account_name_revisions: BTreeMap<String, u64>,
+    account_absence_revisions: BTreeMap<String, u64>,
+    account_metadata_revisions: BTreeMap<String, AccountMetadataRevision>,
+    /// The row last reported by this live helper, even if another feed supplied newer metadata.
+    account_helper_rows: BTreeMap<String, u64>,
+    replacements: ReplacementEvidence,
+    /// Rows retained for their metadata when the complete list contained only a run copy.
+    account_replaced_only: BTreeSet<String>,
+    account_reconciled_revision: u64,
+    account_reconciled_rows: BTreeMap<String, AccountListState>,
     /// The host's telling being followed, and which one it is (an earlier one's last
     /// words are not this one's).
     following: Option<Arc<crate::screens_host::Following>>,
@@ -118,6 +138,259 @@ pub(super) struct Feed {
     /// pane took an agent's screen to have done nothing, and every Stop was refused.
     agent_follows: BTreeMap<String, Arc<crate::screens_host::Following>>,
     agent_told: BTreeMap<String, HostScreen>,
+}
+
+static NEXT_ACCOUNT_REVISION: AtomicU64 = AtomicU64::new(1);
+static NEXT_INSTALL_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn next_account_revision() -> u64 {
+    NEXT_ACCOUNT_REVISION.fetch_add(1, Ordering::AcqRel)
+}
+
+/// Run screen IDs confirmed by a complete account list to replace a bare account name.
+#[derive(Clone, Default)]
+struct ReplacementEvidence {
+    runs: BTreeMap<String, BTreeSet<String>>,
+    revision: u64,
+}
+
+/// The last account evidence survives loss of a connection, without its helper or streams.
+#[derive(Default)]
+pub(super) struct CarriedAccount {
+    status: Option<HostScreenStatus>,
+    status_revision: u64,
+    account: Vec<HostScreen>,
+    account_name_revisions: BTreeMap<String, u64>,
+    account_absence_revisions: BTreeMap<String, u64>,
+    account_metadata_revisions: BTreeMap<String, AccountMetadataRevision>,
+    replacements: ReplacementEvidence,
+    account_replaced_only: BTreeSet<String>,
+    account_reconciled_revision: u64,
+    account_reconciled_rows: BTreeMap<String, AccountListState>,
+}
+
+/// A verified account list can confirm a screen before its helper metadata arrives.
+#[derive(Clone, Copy)]
+enum AccountListState {
+    Running,
+    Stopped,
+    Replaced,
+}
+
+impl AccountListState {
+    fn from_row(row: &HostScreen, hidden: &BTreeSet<String>) -> Self {
+        if hidden.contains(&row.name) {
+            Self::Replaced
+        } else if row.state == HostScreenState::Running {
+            Self::Running
+        } else {
+            Self::Stopped
+        }
+    }
+
+    fn apply(self, row: &mut HostScreen, hidden: &mut BTreeSet<String>) {
+        row.state = if matches!(self, Self::Running) { HostScreenState::Running } else { HostScreenState::Stopped };
+        if matches!(self, Self::Replaced) {
+            hidden.insert(row.name.clone());
+        } else {
+            hidden.remove(&row.name);
+        }
+    }
+}
+
+/// An activity value belongs to the helper row it was reported for.
+#[derive(Clone, Copy)]
+struct ActivityReading<T> {
+    source_row: u64,
+    revision: u64,
+    value: Option<T>,
+}
+
+#[derive(Clone)]
+struct ActivityEvidence<T>(Vec<ActivityReading<T>>);
+
+impl<T: Copy> ActivityEvidence<T> {
+    fn at(row: u64, value: Option<T>) -> Self {
+        Self(vec![ActivityReading { source_row: row, revision: row, value }])
+    }
+
+    fn record(&mut self, reading: ActivityReading<T>) {
+        // A value from a later row and a later observation dominates this one.
+        // Keep the other candidates so that an absence can invalidate one source
+        // without losing the freshest activity from a surviving row.
+        if self.0.iter().any(|old| old.source_row >= reading.source_row && old.revision >= reading.revision) {
+            return;
+        }
+        self.0.retain(|old| old.source_row > reading.source_row || old.revision > reading.revision);
+        self.0.push(reading);
+    }
+
+    fn merge(&mut self, other: Self) {
+        for reading in other.0 {
+            self.record(reading);
+        }
+    }
+
+    fn value_after(&mut self, absent: u64) -> Option<T> {
+        self.0.retain(|reading| reading.source_row >= absent);
+        self.0.iter().max_by_key(|reading| reading.revision).and_then(|reading| reading.value)
+    }
+}
+
+/// A complete list confirms lifecycle, while helper events supply the row's metadata.
+#[derive(Clone)]
+struct AccountMetadataRevision {
+    row: u64,
+    last_used: ActivityEvidence<u64>,
+    actions: ActivityEvidence<usize>,
+}
+
+impl AccountMetadataRevision {
+    fn at(revision: u64, screen: &HostScreen) -> Self {
+        Self { row: revision, last_used: ActivityEvidence::at(revision, screen.last_used), actions: ActivityEvidence::at(revision, screen.actions) }
+    }
+
+    fn note_activity(&mut self, source_row: u64, revision: u64, last_used: u64, actions: Option<usize>) {
+        self.last_used.record(ActivityReading { source_row, revision, value: Some(last_used) });
+        if actions.is_some() {
+            self.actions.record(ActivityReading { source_row, revision, value: actions });
+        }
+    }
+
+    fn merge_activity(&mut self, other: Self) {
+        self.last_used.merge(other.last_used);
+        self.actions.merge(other.actions);
+    }
+
+    fn apply_activity(&mut self, screen: &mut HostScreen, absent: u64) {
+        screen.last_used = self.last_used.value_after(absent);
+        screen.actions = self.actions.value_after(absent);
+    }
+}
+
+// Omission from the latest complete list establishes absence even for a name
+// this feed has never heard. Explicit boundaries survive later reappearance.
+fn account_absent_revision(name: &str, absences: &BTreeMap<String, u64>, rows: &BTreeMap<String, AccountListState>, revision: u64) -> u64 {
+    let absent = absences.get(name).copied().unwrap_or(0);
+    if rows.contains_key(name) { absent } else { absent.max(revision) }
+}
+
+impl CarriedAccount {
+    fn absent_revision(&self, name: &str) -> u64 {
+        account_absent_revision(name, &self.account_absence_revisions, &self.account_reconciled_rows, self.account_reconciled_revision)
+    }
+
+    fn state_of(&self, name: &str, row: Option<&HostScreen>) -> Option<(u64, Option<AccountListState>)> {
+        let helper = self.account_name_revisions.get(name).copied();
+        let row_state = || row.map(|row| AccountListState::from_row(row, &self.account_replaced_only));
+        if let Some(revision) = helper.filter(|revision| *revision > self.account_reconciled_revision || self.account_reconciled_revision == 0) {
+            Some((revision, row_state()))
+        } else if self.account_reconciled_revision != 0 {
+            Some((self.account_reconciled_revision, self.account_reconciled_rows.get(name).copied()))
+        } else {
+            row.map(|row| (0, Some(AccountListState::from_row(row, &self.account_replaced_only))))
+        }
+    }
+
+    pub(super) fn merge(&mut self, mut previous: Self) {
+        if previous.status_revision > self.status_revision || self.status.is_none() {
+            self.status = previous.status.take();
+            self.status_revision = previous.status_revision;
+        }
+        if self.replacements.revision < previous.replacements.revision {
+            self.replacements = std::mem::take(&mut previous.replacements);
+        }
+        let mut current: BTreeMap<_, _> = self.account.drain(..).map(|row| (row.name.clone(), row)).collect();
+        let mut carried: BTreeMap<_, _> = previous.account.drain(..).map(|row| (row.name.clone(), row)).collect();
+        let names: BTreeSet<_> = current
+            .keys()
+            .chain(carried.keys())
+            .chain(self.account_name_revisions.keys())
+            .chain(previous.account_name_revisions.keys())
+            .chain(self.account_absence_revisions.keys())
+            .chain(previous.account_absence_revisions.keys())
+            .chain(self.account_reconciled_rows.keys())
+            .chain(previous.account_reconciled_rows.keys())
+            .cloned()
+            .collect();
+        let newer_list = previous.account_reconciled_revision > self.account_reconciled_revision;
+        let reconciled = self.account_reconciled_revision.max(previous.account_reconciled_revision);
+        let reconciled_rows = if newer_list { &previous.account_reconciled_rows } else { &self.account_reconciled_rows };
+        let mut account = Vec::new();
+        let mut revisions = BTreeMap::new();
+        let mut absences = BTreeMap::new();
+        let mut metadata = BTreeMap::new();
+        let mut hidden = BTreeSet::new();
+        for name in names {
+            let absent = self.absent_revision(&name).max(previous.absent_revision(&name));
+            // The complete list already records the absence of every name it omits.
+            if absent > reconciled || (absent != 0 && reconciled_rows.contains_key(&name)) {
+                absences.insert(name.clone(), absent);
+            }
+            let local = current.remove(&name);
+            let prior = carried.remove(&name);
+            let state = match (self.state_of(&name, local.as_ref()), previous.state_of(&name, prior.as_ref())) {
+                (Some(local), Some(prior)) if prior.0 > local.0 => Some(prior),
+                (local, prior) => local.or(prior),
+            };
+            let Some((revision, state)) = state else { continue };
+            if revision > reconciled {
+                revisions.insert(name.clone(), revision);
+            }
+            let Some(state) = state else { continue };
+            let local = local
+                .map(|row| {
+                    let stamp = self.account_metadata_revisions.remove(&name).unwrap_or_else(|| AccountMetadataRevision::at(0, &row));
+                    (row, stamp)
+                })
+                .filter(|(_, stamp)| stamp.row >= absent);
+            let prior = prior
+                .map(|row| {
+                    let stamp = previous.account_metadata_revisions.remove(&name).unwrap_or_else(|| AccountMetadataRevision::at(0, &row));
+                    (row, stamp)
+                })
+                .filter(|(_, stamp)| stamp.row >= absent);
+            // Select the helper metadata independently of the latest lifecycle observation.
+            let prior_is_newer = match (&local, &prior) {
+                (Some((_, local)), Some((_, prior))) => prior.row > local.row,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            let (chosen, other) = if prior_is_newer { (prior, local) } else { (local, prior) };
+            if let Some((mut row, mut stamp)) = chosen {
+                if let Some((_, other_stamp)) = other {
+                    stamp.merge_activity(other_stamp);
+                }
+                stamp.apply_activity(&mut row, absent);
+                state.apply(&mut row, &mut hidden);
+                revisions.insert(name.clone(), revision);
+                metadata.insert(name, stamp);
+                account.push(row);
+            }
+        }
+        if newer_list {
+            self.account_reconciled_rows = previous.account_reconciled_rows;
+        }
+        self.account_reconciled_revision = reconciled;
+        self.account_name_revisions = revisions;
+        self.account_absence_revisions = absences;
+        self.account_metadata_revisions = metadata;
+        self.account_replaced_only = hidden;
+        self.account = account;
+    }
+}
+
+fn replacement_candidates(screens: &[RemoteScreenInfo]) -> BTreeMap<String, BTreeSet<String>> {
+    let account_ids: BTreeSet<_> = screens.iter().filter(|s| s.runtime.is_none()).map(|s| s.screen_id.as_str()).collect();
+    let mut candidates = BTreeMap::<String, BTreeSet<String>>::new();
+    for s in screens.iter().filter(|s| s.running && s.tree_id.is_some() && s.runtime.is_some()) {
+        if let Some((name, _)) = crate::screens_host::agent_screen(&s.screen_id)
+            && !account_ids.contains(name)
+        {
+            candidates.entry(name.to_owned()).or_default().insert(s.screen_id.clone());
+        }
+    }
+    candidates
 }
 
 impl Feed {
@@ -152,6 +425,17 @@ impl Feed {
         feed
     }
 
+    fn is_not_asked(&self) -> bool {
+        matches!(self.helper, Helper::NotAsked)
+    }
+
+    fn stop_agent_follows(&mut self) {
+        for following in self.agent_follows.values() {
+            following.stop();
+        }
+        self.agent_follows.clear();
+    }
+
     fn owns(&self, from: &std::sync::Weak<ArmadaScreens>) -> bool {
         self.opener.as_ref().is_some_and(|o| std::ptr::eq(from.as_ptr(), Arc::as_ptr(o)))
     }
@@ -165,6 +449,134 @@ impl Feed {
             Err(why) => Helper::Failed(why),
         };
         true
+    }
+
+    pub(super) fn carried_account(&self) -> CarriedAccount {
+        CarriedAccount {
+            status: self.status.clone(),
+            status_revision: self.status_revision,
+            account: self.account.clone(),
+            account_name_revisions: self.account_name_revisions.clone(),
+            account_absence_revisions: self.account_absence_revisions.clone(),
+            account_metadata_revisions: self.account_metadata_revisions.clone(),
+            replacements: self.replacements.clone(),
+            account_replaced_only: self.account_replaced_only.clone(),
+            account_reconciled_revision: self.account_reconciled_revision,
+            account_reconciled_rows: self.account_reconciled_rows.clone(),
+        }
+    }
+
+    fn take_account(&mut self) -> CarriedAccount {
+        CarriedAccount {
+            status: self.status.take(),
+            status_revision: std::mem::take(&mut self.status_revision),
+            account: std::mem::take(&mut self.account),
+            account_name_revisions: std::mem::take(&mut self.account_name_revisions),
+            account_absence_revisions: std::mem::take(&mut self.account_absence_revisions),
+            account_metadata_revisions: std::mem::take(&mut self.account_metadata_revisions),
+            replacements: std::mem::take(&mut self.replacements),
+            account_replaced_only: std::mem::take(&mut self.account_replaced_only),
+            account_reconciled_revision: std::mem::take(&mut self.account_reconciled_revision),
+            account_reconciled_rows: std::mem::take(&mut self.account_reconciled_rows),
+        }
+    }
+
+    pub(super) fn restore_account(&mut self, carried: CarriedAccount) {
+        self.status = carried.status;
+        self.status_revision = carried.status_revision;
+        self.account = carried.account;
+        self.account_name_revisions = carried.account_name_revisions;
+        self.account_absence_revisions = carried.account_absence_revisions;
+        self.account_metadata_revisions = carried.account_metadata_revisions;
+        self.replacements = carried.replacements;
+        self.account_replaced_only = carried.account_replaced_only;
+        self.account_reconciled_revision = carried.account_reconciled_revision;
+        self.account_reconciled_rows = carried.account_reconciled_rows;
+        self.account_helper_rows.retain(|name, source| *source >= account_absent_revision(name, &self.account_absence_revisions, &self.account_reconciled_rows, self.account_reconciled_revision));
+    }
+
+    fn remember_replacements(&mut self, screens: &[RemoteScreenInfo], completeness: &ScreenCompleteness, asked: u64) {
+        if asked < self.replacements.revision || !completeness.has_listing() {
+            return;
+        }
+        let candidates = replacement_candidates(screens);
+        if completeness.verified_account() {
+            self.replacements.runs = candidates;
+        } else {
+            // An unavailable account list cannot confirm a replacement by a different run.
+            self.replacements.runs.retain(|name, runs| {
+                runs.retain(|id| candidates.get(name).is_some_and(|ids| ids.contains(id)));
+                !runs.is_empty()
+            });
+        }
+        self.replacements.revision = asked;
+    }
+
+    /// A successful complete daemon account list includes every current bare ID.
+    /// Keep the hidden stopped account copy of a screen running in a personal run.
+    /// A newer helper event still takes precedence over the list for that name.
+    pub(super) fn account_inventory(&mut self, screens: &[RemoteScreenInfo], completeness: &ScreenCompleteness, asked: u64) {
+        self.remember_replacements(screens, completeness, asked);
+        if !completeness.verified_account() || asked < self.account_reconciled_revision {
+            return;
+        }
+        let mut states: BTreeMap<_, _> = screens
+            .iter()
+            .filter(|screen| screen.runtime.is_none())
+            .map(|screen| (screen.screen_id.clone(), if screen.running { AccountListState::Running } else { AccountListState::Stopped }))
+            .collect();
+        for name in self.replacements.runs.keys() {
+            states.entry(name.clone()).or_insert(AccountListState::Replaced);
+        }
+        for name in states.keys().filter(|name| !self.account_reconciled_rows.contains_key(*name)) {
+            if self.account_reconciled_revision != 0 {
+                let absent = self.account_absence_revisions.entry(name.clone()).or_default();
+                *absent = (*absent).max(self.account_reconciled_revision);
+            }
+        }
+        self.account_absence_revisions.retain(|name, revision| *revision > asked || states.contains_key(name));
+        let revisions = &self.account_name_revisions;
+        let hidden = &mut self.account_replaced_only;
+        let metadata = &mut self.account_metadata_revisions;
+        let absences = &self.account_absence_revisions;
+        self.account.retain_mut(|account| {
+            let absent = account_absent_revision(&account.name, absences, &states, asked);
+            let stamp = metadata.get_mut(&account.name);
+            if stamp.as_ref().map_or(0, |stamp| stamp.row) < absent {
+                hidden.remove(&account.name);
+                return false;
+            }
+            if let Some(stamp) = stamp {
+                stamp.apply_activity(account, absent);
+            }
+            if revisions.get(&account.name).is_some_and(|revision| *revision > asked) {
+                return true;
+            }
+            if let Some(state) = states.get(&account.name) {
+                state.apply(account, hidden);
+                true
+            } else {
+                hidden.remove(&account.name);
+                false
+            }
+        });
+        self.account_name_revisions.retain(|_, revision| *revision > asked);
+        // Bound retained evidence by the present rows and events newer than the list.
+        // Keep each present row's stamp for a later reconnect with an incomplete list.
+        for account in &self.account {
+            self.account_name_revisions.entry(account.name.clone()).or_insert(asked);
+        }
+        let kept: BTreeSet<_> = self.account.iter().map(|row| row.name.as_str()).collect();
+        self.account_metadata_revisions.retain(|name, _| kept.contains(name.as_str()));
+        self.account_helper_rows.retain(|name, source| *source >= account_absent_revision(name, &self.account_absence_revisions, &states, asked));
+        self.account_reconciled_revision = asked;
+        self.account_reconciled_rows = states;
+    }
+
+    fn carry_account_from(&mut self, previous: &mut Self) {
+        let mut account = self.take_account();
+        account.merge(previous.take_account());
+        self.restore_account(account);
     }
 
     fn ended(&mut self) {
@@ -186,32 +598,76 @@ impl Feed {
         true
     }
 
-    fn heard(&mut self, event: FollowEvent, installing: bool, cx: &mut Cx<ArmadaApp>) {
+    #[cfg(test)]
+    pub(super) fn account_revision(&self) -> u64 {
+        self.account_name_revisions.values().copied().max().unwrap_or(0)
+    }
+
+    fn account_changed_since(&self, name: &str, asked: u64) -> bool {
+        self.account_name_revisions.get(name).is_some_and(|revision| *revision > asked)
+    }
+
+    fn note_account_row(&mut self, screen: &HostScreen, revision: u64) {
+        self.account_name_revisions.insert(screen.name.clone(), revision);
+        self.account_replaced_only.remove(&screen.name);
+        if screen.state == HostScreenState::Archived {
+            self.account_absence_revisions.insert(screen.name.clone(), revision);
+            self.account_metadata_revisions.remove(&screen.name);
+            self.account_helper_rows.remove(&screen.name);
+        } else {
+            self.account_metadata_revisions.insert(screen.name.clone(), AccountMetadataRevision::at(revision, screen));
+            self.account_helper_rows.insert(screen.name.clone(), revision);
+        }
+    }
+
+    pub(super) fn heard(&mut self, event: FollowEvent, installing: bool, cx: &mut Cx<ArmadaApp>) {
         let changed = match (&self.status, &event) {
             (Some(old), FollowEvent::Snapshot { status, .. } | FollowEvent::Status { status }) => old.installed != status.installed,
             _ => false,
         };
         match event {
             FollowEvent::Snapshot { status, screens, .. } => {
+                let revision = next_account_revision();
                 self.status = Some(status);
-                self.account = screens.into_iter().filter(|s| s.state != HostScreenState::Archived).collect();
+                self.status_revision = revision;
+                // The helper may send only the head of the list here, then emit the rest
+                // as Screen events. An omitted name has no new state yet.
+                for screen in &screens {
+                    self.note_account_row(screen, revision);
+                }
+                self.account.retain(|screen| self.account_name_revisions.get(&screen.name).copied() != Some(revision));
+                self.account.extend(screens.into_iter().filter(|s| s.state != HostScreenState::Archived));
             }
             FollowEvent::Screen { screen } => {
+                self.note_account_row(&screen, next_account_revision());
                 self.account.retain(|s| s.name != screen.name);
                 if screen.state != HostScreenState::Archived {
                     self.account.push(*screen);
                 }
             }
             FollowEvent::LastUsed { name, last_used, actions } => {
-                if let Some(screen) = self.account.iter_mut().find(|s| s.name == name) {
-                    screen.last_used = Some(last_used);
-                    if actions.is_some() {
-                        screen.actions = actions;
-                    }
+                let absent = account_absent_revision(&name, &self.account_absence_revisions, &self.account_reconciled_rows, self.account_reconciled_revision);
+                if let Some(source) = self.account_helper_rows.get(&name).copied().filter(|source| *source >= absent)
+                    && let Some(screen) = self.account.iter_mut().find(|s| s.name == name)
+                    && let Some(activity) = self.account_metadata_revisions.get_mut(&name)
+                {
+                    activity.note_activity(source, next_account_revision(), last_used, actions);
+                    activity.apply_activity(screen, absent);
                 }
             }
-            FollowEvent::Gone { name } => self.account.retain(|s| s.name != name),
-            FollowEvent::Status { status } => self.status = Some(status),
+            FollowEvent::Gone { name } => {
+                let revision = next_account_revision();
+                self.account_name_revisions.insert(name.clone(), revision);
+                self.account_absence_revisions.insert(name.clone(), revision);
+                self.account_metadata_revisions.remove(&name);
+                self.account_helper_rows.remove(&name);
+                self.account_replaced_only.remove(&name);
+                self.account.retain(|s| s.name != name);
+            }
+            FollowEvent::Status { status } => {
+                self.status = Some(status);
+                self.status_revision = next_account_revision();
+            }
         }
         if changed && !installing {
             self.probe(cx);
@@ -224,8 +680,6 @@ pub struct ScreensPane {
     /// The host all of this is of (its id among the app's hosts).
     host: Option<String>,
     feed: Feed,
-    /// The daemon lists these account screens as running in an owner's run.
-    replaced_account: BTreeSet<String>,
     /// The project's screens before the tab's filters, by their qualified IDs.
     project_screens: BTreeMap<String, HostScreen>,
     /// What the list shows: the chosen project's agents' screens (each in its sandbox, as
@@ -251,6 +705,12 @@ pub struct ScreensPane {
     /// an agent's screen lists them again.)
     pick_first: bool,
     pane: Option<Child<ScreenPane>>,
+    /// Last visibility state propagated to `pane` via `ScreenPane::set_visible`.
+    pane_visible: bool,
+    /// True when `LastUsed` metadata arrived for the shown screen while hidden.
+    shown_info_stale: bool,
+    /// True when the compact screens list is hiding the preview pane in a narrow tile.
+    compact_list_hiding_pane: bool,
     /// The screen the pane shows: its name, and when it was started; and its source.
     shown: Option<(String, Option<u64>)>,
     shown_source: Option<Arc<StreamScreenSource>>,
@@ -261,6 +721,8 @@ pub struct ScreensPane {
     /// knew as it was shown: one shown before the set-up was refused its Stop for good.)
     caps: Arc<HostProtocolCache>,
     install: Option<Install>,
+    update_dialog: Option<ScreensUpdateDialog>,
+    requesting_update: bool,
     failed: Option<String>,
     /// Running screens that held the last `screen install` attempt (cleared when resolved).
     held_by: Vec<String>,
@@ -320,7 +782,6 @@ impl ScreensPane {
             restore_screen: saved.and_then(|s| Some((s.host_id.clone()?, s.tree_id.clone(), s.screen.clone()?))),
             host: None,
             feed: Feed::default(),
-            replaced_account: BTreeSet::new(),
             project_screens: BTreeMap::new(),
             screens: Vec::new(),
             rows: Vec::new(),
@@ -332,10 +793,15 @@ impl ScreensPane {
             before: (Vec::new(), None, None),
             pick_first: true,
             pane: None,
+            pane_visible: false,
+            shown_info_stale: false,
+            compact_list_hiding_pane: false,
             shown: None,
             shown_source: None,
             caps: Arc::new(HostProtocolCache::new()),
             install: None,
+            update_dialog: None,
+            requesting_update: false,
             failed: None,
             held_by: Vec::new(),
             busy: None,
@@ -359,10 +825,10 @@ impl ScreensPane {
 
     /// Reset host-specific state when switching hosts while preserving the person's
     /// `search` view and `show_stopped` preference.
-    fn reset_for_host(&mut self, host_id: String, cx: &mut Cx<ArmadaApp>) {
+    fn reset_for_host(&mut self, host_id: Option<String>, cx: &mut Cx<ArmadaApp>) {
+        self.close_update_dialog(cx);
         self.feed = Feed::default();
-        self.host = Some(host_id);
-        self.replaced_account.clear();
+        self.host = host_id;
         self.project_screens.clear();
         self.screens.clear();
         self.rows.clear();
@@ -372,14 +838,24 @@ impl ScreensPane {
         self.cursor = None;
         self.before = (Vec::new(), None, None);
         self.pick_first = true;
-        self.pane = None;
+        if let Some(pane) = self.pane.take() {
+            pane.update(cx, |p, cx| p.stop_all(cx));
+        }
+        self.pane_visible = false;
+        self.shown_info_stale = false;
+        self.compact_list_hiding_pane = false;
         self.shown = None;
         self.shown_source = None;
         self.caps = Arc::new(HostProtocolCache::new());
-        if let Some(tick) = self.install.take().and_then(|i| i.tick) {
-            cx.cancel(tick);
+        if let Some(install) = self.install.take() {
+            install.stop.cancel();
+            if let Some(tick) = install.tick {
+                cx.cancel(tick);
+            }
         }
         self.failed = None;
+        self.held_by.clear();
+        self.requesting_update = false;
         self.busy = None;
         self.want = None;
         self.clear_tree_open();
@@ -390,24 +866,82 @@ impl ScreensPane {
         self.stopped_total = 0;
     }
 
-    pub(super) fn park(&mut self) -> Feed {
-        std::mem::take(&mut self.feed)
+    pub(super) fn carried_account(&self, id: &str) -> Option<CarriedAccount> {
+        (self.host.as_deref() == Some(id)).then(|| self.feed.carried_account())
+    }
+
+    pub(super) fn carry_account_into(&mut self, id: &str, feed: &mut Feed) {
+        if self.host.as_deref() == Some(id) {
+            feed.carry_account_from(&mut self.feed);
+        }
+    }
+
+    pub(super) fn forget_host(&mut self, id: &str, cx: &mut Cx<ArmadaApp>) {
+        if self.host.as_deref() == Some(id) {
+            self.reset_for_host(None, cx);
+        }
+        if self.restore_screen.as_ref().is_some_and(|(host, _, _)| host == id) {
+            self.restore_screen = None;
+        }
+    }
+
+    pub(super) fn park(&mut self, cx: &mut Cx<ArmadaApp>) -> Feed {
+        if let Some(pane) = &self.pane {
+            self.pane_visible = false;
+            pane.update(cx, |p, cx| {
+                p.set_visible(false, cx);
+                p.release_live_now(cx);
+            });
+        }
+        let mut feed = std::mem::take(&mut self.feed);
+        // Parked background hosts must not hold per-agent screen-relay SSH channels.
+        feed.stop_agent_follows();
+        feed
+    }
+
+    pub(super) fn stop_all(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if let Some(pane) = self.pane.take() {
+            pane.update(cx, |p, cx| p.stop_all(cx));
+        }
+        self.pane_visible = false;
+        self.shown_info_stale = false;
+        self.shown = None;
+        self.shown_source = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn install_test_pane(&mut self, pane: Child<ScreenPane>) {
+        self.feed.helper = Helper::Ready(Default::default());
+        self.feed.status = Some(HostScreenStatus { installed: Some("0.1".into()), not_set_up_reason: None, ..Default::default() });
+        self.pane = Some(pane);
+        self.pane_visible = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_pane_visible(&self) -> bool {
+        self.pane_visible
+    }
+
+    pub(super) fn feed_is_not_asked(&self) -> bool {
+        self.feed.is_not_asked()
     }
 
     pub(super) fn resume(&mut self, id: String, mut feed: Feed, cx: &mut Cx<ArmadaApp>) {
         if self.host.as_ref() != Some(&id) {
-            self.reset_for_host(id, cx);
+            self.reset_for_host(Some(id), cx);
         } else {
             self.reconnected();
-            if feed.status.is_none() {
-                feed.status = self.feed.status.take();
-                feed.account = std::mem::take(&mut self.feed.account);
-            }
+            feed.carry_account_from(&mut self.feed);
         }
         if let Helper::Ready(says) = &feed.helper {
             self.caps.set_probed_caps(says.host.clone());
         }
         self.feed = feed;
+    }
+
+    /// Stamp an account inventory at dispatch (or a whole push at acceptance).
+    pub(super) fn account_revision(&self) -> u64 {
+        next_account_revision()
     }
 
     pub(crate) fn query(&self) -> &str {
@@ -443,6 +977,7 @@ impl ScreensPane {
     /// A project switch clears the screens search text and any kept-stopped screen while
     /// preserving the person's `show_stopped` preference.
     pub(crate) fn project_changed(&mut self, cx: &mut Cx<ArmadaApp>) {
+        self.close_update_dialog(cx);
         self.query.clear();
         self.search.update(cx, |s, cx| s.set_text("", cx));
         self.kept_stopped = None;
@@ -460,7 +995,15 @@ impl ScreensPane {
     }
 
     fn account_screen_in_scope(&self, screen: &HostScreen) -> bool {
-        screen.state == HostScreenState::Running || !self.replaced_account.contains(&screen.name)
+        !self.feed.account_replaced_only.contains(&screen.name) && (screen.state == HostScreenState::Running || !self.feed.replacements.runs.contains_key(&screen.name))
+    }
+
+    pub(crate) fn close_update_dialog(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if let Some(window) = self.update_dialog.take().and_then(|dialog| dialog.window)
+            && window.is_open(cx)
+        {
+            window.close(cx);
+        }
     }
 
     pub(crate) fn project_screen(&self, id: &str) -> Option<&HostScreen> {
@@ -468,10 +1011,21 @@ impl ScreensPane {
     }
 
     #[cfg(test)]
+    pub(super) fn hear_account_for_test(&mut self, event: FollowEvent, cx: &mut Cx<ArmadaApp>) {
+        self.feed.heard(event, false, cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn account_evidence_for_test(&self) -> (Option<String>, Vec<HostScreen>) {
+        (self.feed.status.as_ref().and_then(|status| status.installed.clone()), self.feed.account.clone())
+    }
+
+    #[cfg(test)]
     pub(crate) fn seed_ready_for_test(&mut self, account: Vec<HostScreen>) {
         self.feed.helper = Helper::Ready(HelperSays::default());
         self.feed.status = Some(HostScreenStatus { installed: Some("0.1.0".into()), ..Default::default() });
         self.feed.account = account;
+        self.feed.account_replaced_only.clear();
     }
 }
 
@@ -492,9 +1046,12 @@ pub(crate) enum ScreensMsg {
     /// Update an already-installed Agent Screens bundle to match the daemon's release (`--tag X --no-chrome`,
     /// never `--under-screens`).
     Update,
-    SetUpSaid(String, String),
-    SetUpEnded(String, Result<(), String>),
-    SetUpTick,
+    AskUpdateRunning,
+    AnswerUpdateRunning(u64, bool),
+    UpdateRunningReply(std::sync::Weak<ArmadaConn>, u64, Result<ResponseData, String>),
+    SetUpSaid(String, u64, String),
+    SetUpEnded(String, u64, Result<(), String>),
+    SetUpTick(u64),
     StopSetUp,
     TryAgain,
     New,
@@ -766,15 +1323,14 @@ impl ScreensPane {
     /// again over the new one (the helper, its telling, the pane's streams).
     pub fn reconnected(&mut self) {
         // Leave the last list in view until the new helper answers.
-        let status = self.feed.status.take();
-        let account = std::mem::take(&mut self.feed.account);
+        let carried = self.feed.take_account();
         self.feed = Feed::default();
-        self.feed.status = status;
-        self.feed.account = account;
+        self.feed.restore_account(carried);
         self.clear_tree_open();
         self.shown = None;
         self.shown_source = None;
         self.failed = None;
+        self.requesting_update = false;
         self.held_by.clear();
         self.busy = None;
     }
@@ -808,10 +1364,12 @@ impl ArmadaApp {
         let (Some(conn), Some(host_id)) = (self.conn.clone(), self.connected_host_id.clone()) else { return };
         if self.screens_pane.host.as_deref() != Some(host_id.as_str()) {
             // (Another host's: its telling stopped, and a count no earlier telling had.)
-            self.screens_pane.reset_for_host(host_id.clone(), cx);
+            self.screens_pane.reset_for_host(Some(host_id), cx);
         }
         if matches!(self.screens_pane.feed.helper, Helper::NotAsked) {
-            self.screens_pane.feed = Feed::start(&conn, cx);
+            let mut feed = Feed::start(&conn, cx);
+            feed.carry_account_from(&mut self.screens_pane.feed);
+            self.screens_pane.feed = feed;
         }
     }
 
@@ -930,6 +1488,57 @@ impl ArmadaApp {
         }
     }
 
+    /// Whether the Agent Screens preview pane is currently visible on screen.
+    pub(crate) fn screens_pane_visible(&self) -> bool {
+        self.window_visible
+            && !self.helm.active
+            && self.tab == MainTab::Screens
+            && !self.is_disconnected()
+            && self.screens_ready()
+            && self.screens_pane.install.is_none()
+            && !(self.side_pane.alone() && self.side_pane.showing())
+            && !self.screens_pane.compact_list_hiding_pane
+    }
+
+    /// Propagate current visibility to the embedded `ScreenPane` so off-screen
+    /// panes immediately pause (and tear down after grace) instead of streaming
+    /// live tiles off-tab or in Helm.
+    pub(crate) fn sync_screens_visibility(&mut self, cx: &mut Cx<Self>) {
+        let vis = self.screens_pane_visible();
+        if self.screens_pane.pane_visible == vis {
+            return;
+        }
+        self.screens_pane.pane_visible = vis;
+        if vis && std::mem::take(&mut self.screens_pane.shown_info_stale) {
+            self.screens_show_selected(cx);
+        }
+        if let Some(pane) = &self.screens_pane.pane {
+            pane.update(cx, |p, cx| p.set_visible(vis, cx));
+        }
+    }
+
+    /// Propagate host disconnect to the embedded `ScreenPane` so `sync_watch`
+    /// drops its dead live stream handle immediately instead of spinning retries.
+    pub(crate) fn screens_host_disconnected(&mut self, cx: &mut Cx<Self>) {
+        self.screens_pane.pane_visible = false;
+        if let Some(pane) = &self.screens_pane.pane {
+            if let Some((name, _)) = &self.screens_pane.shown
+                && let Some(screen) = self.screens_pane.screens.iter().find(|s| s.name == *name).cloned()
+            {
+                let info = self.screen_info(&screen);
+                pane.update(cx, |p, cx| {
+                    p.set_visible(false, cx);
+                    p.update_info(info, cx);
+                });
+            } else {
+                pane.update(cx, |p, cx| {
+                    p.set_visible(false, cx);
+                    p.release_live_now(cx);
+                });
+            }
+        }
+    }
+
     /// The pane shows the screen selected: given its source when that is another screen
     /// (or the same started again), told what changed of it otherwise.
     fn screens_show_selected(&mut self, cx: &mut Cx<Self>) {
@@ -945,16 +1554,25 @@ impl ArmadaApp {
         if !matches!(self.screens_pane.feed.helper, Helper::Ready(_)) {
             return;
         }
+        let visible = self.screens_pane_visible();
         if self.screens_pane.pane.is_none() {
             let pane = cx.new_view(|cx| {
                 let mut pane = ScreenPane::new(Tab::Live, cx);
+                pane.set_visible(visible, cx);
                 pane.set_raw_shortcuts(true);
                 pane.set_physical_command_check(shortcuts::command_held);
                 pane
             });
             self.screens_pane.pane = Some(pane);
+            self.screens_pane.pane_visible = visible;
+        } else if self.screens_pane.pane_visible != visible {
+            self.screens_pane.pane_visible = visible;
+            if let Some(pane) = &self.screens_pane.pane {
+                pane.update(cx, |p, cx| p.set_visible(visible, cx));
+            }
         }
         let Some(pane) = &self.screens_pane.pane else { return };
+        self.screens_pane.shown_info_stale = false;
         match selected {
             None => {
                 if self.screens_pane.shown.take().is_some() {
@@ -1080,6 +1698,7 @@ impl ArmadaApp {
         self.screens_pane.want = Some(target.id.clone());
         self.screens_pane.open_live = Some((target, control));
         self.screens_pane.compact_screen_open = true;
+        self.screens_pane.compact_list_hiding_pane = false;
         self.screens_listed(cx);
     }
 
@@ -1089,6 +1708,7 @@ impl ArmadaApp {
         if let Some(pane) = &self.screens_pane.pane {
             pane.update(cx, |p, cx| p.stop_controlling(cx));
         }
+        self.sync_screens_visibility(cx);
     }
 
     /// Whether the tab lists the host's screens (its helper there, and Olo on the host able
@@ -1364,6 +1984,37 @@ impl ArmadaApp {
         }
     }
 
+    /// A fresh host inventory, including the account's screens on current daemons.
+    pub(crate) fn screens_told(&mut self, screens: Vec<RemoteScreenInfo>, cx: &mut Cx<Self>) {
+        self.apply_screen_inventory(screens, crate::ScreenCompleteness::complete_list(self.screen_completeness.inventory_supported), None, cx);
+    }
+
+    pub(crate) fn screens_inventory_told(&mut self, inventory: olo_armada_proto::ScreenInventory, cx: &mut Cx<Self>) {
+        let completeness = crate::ScreenCompleteness::from(&inventory);
+        self.apply_screen_inventory(inventory.screens, completeness, None, cx);
+    }
+
+    pub(crate) fn apply_screen_inventory(&mut self, screens: Vec<RemoteScreenInfo>, completeness: crate::ScreenCompleteness, inventory_revision: Option<u64>, cx: &mut Cx<Self>) {
+        let asked = inventory_revision.unwrap_or_else(|| self.screens_pane.account_revision());
+        if asked < self.screens_inventory_revision {
+            return;
+        }
+        self.screens_inventory_revision = asked;
+        if completeness.has_listing()
+            && let Some(id) = &self.connected_host_id
+            && self.conn.is_some()
+        {
+            self.connections.screen_inventory_arrived(id, asked, cx);
+        }
+        if completeness.verified_account() {
+            self.screens_helper_revision = asked;
+        }
+        self.screens_pane.feed.account_inventory(&screens, &completeness, asked);
+        self.screen_completeness = completeness;
+        self.screens = screens;
+        self.screens_listed(cx);
+    }
+
     /// The list again: the project shown's agents' screens (an agent's, as the daemon lists
     /// it, named `NAME@RUN`: started in its sandbox, by it or for it), then, under a heading
     /// of their own, those in no project (the account's, and an older daemon's agents',
@@ -1372,6 +2023,7 @@ impl ArmadaApp {
     /// screens where they are listed still, or goes to one asked for from elsewhere once
     /// it is listed here (one of another project's never is).
     pub(crate) fn screens_listed(&mut self, cx: &mut Cx<Self>) {
+        self.refresh_screens_update_dialog(cx);
         self.screens_follow_agents(cx);
         let told = &self.screens_pane.feed.agent_told;
         let tree = self.active_tree.as_deref();
@@ -1403,18 +2055,6 @@ impl ArmadaApp {
             }
         }
         let pane = &mut self.screens_pane;
-        // The account helper can see the stopped copy of a screen that runs in a
-        // personal terminal. The daemon's complete list puts it under that terminal.
-        // A bare ID still in the daemon's list names a distinct account screen.
-        let account_ids: BTreeSet<_> = self.screens.iter().filter(|s| s.runtime.is_none()).map(|s| s.screen_id.as_str()).collect();
-        pane.replaced_account = self
-            .screens
-            .iter()
-            .filter(|s| s.running && s.tree_id.is_some() && s.runtime.is_some())
-            .filter_map(|s| crate::screens_host::agent_screen(&s.screen_id).map(|(name, _)| name))
-            .filter(|name| !account_ids.contains(name))
-            .map(str::to_owned)
-            .collect();
         none_all.extend(pane.feed.account.iter().filter(|s| pane.account_screen_in_scope(s)).cloned());
         let order = |a: &HostScreen, b: &HostScreen| (a.state != HostScreenState::Running).cmp(&(b.state != HostScreenState::Running)).then_with(|| olo_kit_base::files::natural_cmp(&a.name, &b.name));
         ours_all.sort_by(order);
@@ -1549,7 +2189,9 @@ impl ArmadaApp {
         }
         pane.mark_selection();
         self.screens_show_selected(cx);
-        cx.invalidate();
+        if !self.helm.active {
+            cx.invalidate();
+        }
     }
 
     pub(crate) fn screens_message(&mut self, msg: ScreensMsg, cx: &mut Cx<Self>) {
@@ -1594,6 +2236,31 @@ impl ArmadaApp {
                     }
                     return;
                 }
+                if let FollowEvent::LastUsed { name, last_used, actions } = *event {
+                    let pane = &mut self.screens_pane;
+                    pane.feed.heard(FollowEvent::LastUsed { name: name.clone(), last_used, actions }, pane.install.is_some(), cx);
+                    if let Some(screen) = pane.screens.iter_mut().find(|s| s.name == name) {
+                        screen.last_used = Some(last_used);
+                        if actions.is_some() {
+                            screen.actions = actions;
+                        }
+                    }
+                    if let Some(screen) = pane.project_screens.get_mut(&name) {
+                        screen.last_used = Some(last_used);
+                        if actions.is_some() {
+                            screen.actions = actions;
+                        }
+                    }
+                    if self.screens_pane.shown.as_ref().is_some_and(|(n, _)| n == &name) {
+                        if self.screens_pane_visible() {
+                            self.screens_show_selected(cx);
+                            cx.invalidate();
+                        } else {
+                            self.screens_pane.shown_info_stale = true;
+                        }
+                    }
+                    return;
+                }
                 let pane = &mut self.screens_pane;
                 pane.feed.heard(*event, pane.install.is_some(), cx);
                 self.screens_listed(cx);
@@ -1622,12 +2289,36 @@ impl ArmadaApp {
                         }
                     }
                     FollowEvent::LastUsed { name, last_used, actions } => {
-                        if let Some(screen) = told.get_mut(&id(&name)) {
+                        let key = id(&name);
+                        if let Some(screen) = told.get_mut(&key) {
                             screen.last_used = Some(last_used);
                             if actions.is_some() {
                                 screen.actions = actions;
                             }
                         }
+                        if front {
+                            if let Some(screen) = self.screens_pane.screens.iter_mut().find(|s| s.name == key) {
+                                screen.last_used = Some(last_used);
+                                if actions.is_some() {
+                                    screen.actions = actions;
+                                }
+                            }
+                            if let Some(screen) = self.screens_pane.project_screens.get_mut(&key) {
+                                screen.last_used = Some(last_used);
+                                if actions.is_some() {
+                                    screen.actions = actions;
+                                }
+                            }
+                            if self.screens_pane.shown.as_ref().is_some_and(|(n, _)| n == &key) {
+                                if self.screens_pane_visible() {
+                                    self.screens_show_selected(cx);
+                                    cx.invalidate();
+                                } else {
+                                    self.screens_pane.shown_info_stale = true;
+                                }
+                            }
+                        }
+                        return;
                     }
                     FollowEvent::Gone { name } => {
                         told.remove(&id(&name));
@@ -1670,6 +2361,7 @@ impl ArmadaApp {
             }
             ScreensMsg::ShowList => {
                 self.screens_pane.compact_screen_open = false;
+                self.screens_pane.compact_list_hiding_pane = true;
                 self.screens_left(cx);
                 self.screens_pane.main_list().focus(cx);
                 cx.invalidate();
@@ -1739,6 +2431,39 @@ impl ArmadaApp {
                 self.screens_begin(cx);
                 cx.invalidate();
             }
+            ScreensMsg::AskUpdateRunning => self.ask_update_running(cx),
+            ScreensMsg::AnswerUpdateRunning(serial, confirmed) => {
+                let Some(dialog) = self.screens_pane.update_dialog.take_if(|open| open.serial == serial) else { return };
+                let Some(conn) = self.conn.as_ref().filter(|conn| dialog.connection.ptr_eq(&Arc::downgrade(conn))).cloned() else { return };
+                if !confirmed {
+                    return;
+                }
+                self.screens_pane.requesting_update = true;
+                let from = Arc::downgrade(&conn);
+                let asked = self.pushed.count();
+                cx.work(move || conn.call(Request::HostScreensUpdate { expected_release_version: dialog.version }), move |reply| Msg::Screens(ScreensMsg::UpdateRunningReply(from, asked, reply)));
+                cx.invalidate();
+            }
+            ScreensMsg::UpdateRunningReply(from, asked, reply) => {
+                if !self.conn.as_ref().is_some_and(|conn| from.ptr_eq(&Arc::downgrade(conn))) {
+                    return;
+                }
+                self.screens_pane.requesting_update = false;
+                match reply {
+                    Ok(ResponseData::HostPieces(pieces)) => {
+                        if let Some(current) = self.status.as_mut().and_then(|status| status.host_pieces.as_mut()) {
+                            let previous = current.screens_update.clone();
+                            if crate::pushed::accept_screen_reply(current, &pieces, self.pushed.host_pieces_since(asked)) {
+                                self.pushed.host_pieces_replied();
+                            }
+                            self.screens_update_changed(previous.as_ref(), cx);
+                        }
+                    }
+                    Err(why) => self.say(failure_said(&why), true, cx),
+                    _ => {}
+                }
+                cx.invalidate();
+            }
             ScreensMsg::SetUp | ScreensMsg::Update => {
                 let is_update = matches!(msg, ScreensMsg::Update);
                 let (Some(conn), Some(host_id)) = (self.conn.clone(), self.screens_pane.host.clone()) else { return };
@@ -1762,7 +2487,8 @@ impl ArmadaApp {
                         return;
                     }
                 }
-                let stop = Arc::new(AtomicBool::new(false));
+                let id = NEXT_INSTALL_ID.fetch_add(1, Ordering::Relaxed);
+                let stop = Arc::new(FollowStop::default());
                 let (target_spec, target_repo) = self.target_screens_release().unzip();
                 let target_repo = target_repo.flatten();
                 let doing = match &target_spec {
@@ -1771,17 +2497,8 @@ impl ArmadaApp {
                 };
                 // (The bar of a step with no end known is moved four times a second, for as
                 // long as the setting up goes on and no longer.)
-                let tick = cx.every(std::time::Duration::from_millis(250), || Msg::Screens(ScreensMsg::SetUpTick));
-                self.screens_pane.install = Some(Install {
-                    doing,
-                    fraction: None,
-                    detail: String::new(),
-                    errors: Vec::new(),
-                    held: Vec::new(),
-                    stop: stop.clone(),
-                    tick: Some(tick),
-                    phase: 0.0,
-                });
+                let tick = cx.every(std::time::Duration::from_millis(250), move || Msg::Screens(ScreensMsg::SetUpTick(id)));
+                self.screens_pane.install = Some(Install { id, doing, fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: stop.clone(), tick: Some(tick), phase: 0.0 });
                 self.screens_pane.failed = None;
                 self.screens_pane.held_by.clear();
                 let shell = conn.shell();
@@ -1807,11 +2524,11 @@ impl ArmadaApp {
                         &shell,
                         &arg_refs,
                         move |line| {
-                            say.send(Msg::Screens(ScreensMsg::SetUpSaid(of.clone(), line.to_owned())));
+                            say.send(Msg::Screens(ScreensMsg::SetUpSaid(of.clone(), id, line.to_owned())));
                         },
                         &stop,
                     );
-                    let _ = messenger.send(Msg::Screens(ScreensMsg::SetUpEnded(host_id, ended)));
+                    let _ = messenger.send(Msg::Screens(ScreensMsg::SetUpEnded(host_id, id, ended)));
                 });
                 if let Err(e) = spawned {
                     if let Some(tick) = self.screens_pane.install.take().and_then(|i| i.tick) {
@@ -1821,29 +2538,32 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
-            ScreensMsg::SetUpTick => {
+            ScreensMsg::SetUpTick(id) => {
                 if let Some(install) = &mut self.screens_pane.install
+                    && install.id == id
                     && install.fraction.is_none()
                 {
                     install.phase += 0.25;
                     cx.invalidate();
                 }
             }
-            ScreensMsg::SetUpSaid(host, line) => {
+            ScreensMsg::SetUpSaid(host, id, line) => {
                 if of_this_host(&self.screens_pane, &host)
                     && let Some(install) = &mut self.screens_pane.install
+                    && install.id == id
                 {
                     install.said(&line);
                     cx.invalidate();
                 }
             }
-            ScreensMsg::SetUpEnded(host, ended) => {
-                if of_this_host(&self.screens_pane, &host) {
-                    let install = self.screens_pane.install.take();
-                    if let Some(tick) = install.as_ref().and_then(|i| i.tick) {
+            ScreensMsg::SetUpEnded(host, id, ended) => {
+                if of_this_host(&self.screens_pane, &host)
+                    && let Some(install) = self.screens_pane.install.take_if(|install| install.id == id)
+                {
+                    if let Some(tick) = install.tick {
                         cx.cancel(tick);
                     }
-                    let (errors, held) = install.map(|i| (i.errors, i.held)).unwrap_or_default();
+                    let (errors, held) = (install.errors, install.held);
                     if !held.is_empty() {
                         self.screens_pane.held_by = held;
                         self.screens_pane.failed = None;
@@ -1877,7 +2597,7 @@ impl ArmadaApp {
             }
             ScreensMsg::StopSetUp => {
                 if let Some(install) = &self.screens_pane.install {
-                    install.stop.store(true, Ordering::Release);
+                    install.stop.cancel();
                 }
             }
             ScreensMsg::NameTyped => cx.invalidate(),
@@ -1896,16 +2616,9 @@ impl ArmadaApp {
                 self.screens_pane.busy = Some("Starting".into());
                 self.screens_pane.failed = None;
                 self.screens_pane.want = Some(name.clone());
-                let tree = self.active_tree.clone();
-                let asked = Some(self.pushed.count());
-                let messenger = cx.messenger();
-                let from = std::sync::Arc::downgrade(&conn);
                 cx.work(
                     move || {
                         conn.call(Request::ScreenCreate { name, width: 1280, height: 800, assign_agent: None, initial_command: None })?;
-                        if let Ok(snap) = fetch_snapshot(&conn, tree, asked) {
-                            messenger.send(Msg::Refreshed(from, Ok(Box::new(snap))));
-                        }
                         Ok(())
                     },
                     |ran| Msg::Screens(ScreensMsg::Started(ran)),
@@ -2178,6 +2891,11 @@ impl ArmadaApp {
         let side_by_side = page_w >= 604.0 || short_beside;
         let compact_list = !side_by_side && !filling && !olo_screen_pane::pane::fits_tab_rows(page_w, stacked_pane_room);
         let compact_preview = compact_list && self.screens_pane.compact_screen_open && selected.is_some();
+        let compact_hiding = compact_list && !compact_preview && !filling && !self.screens_pane.screens.is_empty();
+        if self.screens_pane.compact_list_hiding_pane != compact_hiding {
+            self.screens_pane.compact_list_hiding_pane = compact_hiding;
+            self.sync_screens_visibility(cx);
+        }
         let section_back = compact_preview && self.tabs_folded && self.side_pane.alone();
         self.screens_pane.compact_back_in_section = section_back;
         let hide_preview_footer = compact_preview && self.screens_pane.busy.is_none() && self.screens_pane.failed.is_none();
@@ -2564,18 +3282,50 @@ impl ArmadaApp {
     /// Running screen names on the connected host (both agent screens reported by the daemon
     /// and account screens reported by the helper), in deterministic sorted order.
     pub(crate) fn running_screen_names_for_hold(&self) -> Vec<String> {
-        let mut names = BTreeSet::new();
-        for s in &self.screens {
-            if s.running {
-                names.insert(s.screen_id.clone());
+        let mut running = running_screen_names(&self.screens_for_hold());
+        if !self.screen_completeness.complete
+            && let Some(pieces) = self.status.as_ref().and_then(|status| status.host_pieces.as_ref())
+            && let olo_armada_proto::PieceSyncState::Held { screens } = &pieces.screens.sync
+        {
+            running.extend(
+                screens
+                    .iter()
+                    .filter(|id| {
+                        self.screen_completeness.source_unknown(id)
+                            && !self.screens.iter().any(|screen| screen.screen_id == **id)
+                            && (id.rsplit_once('@').is_some() || !self.screens_pane.feed.account_changed_since(id, self.screens_helper_revision))
+                    })
+                    .cloned(),
+            );
+            running.sort();
+            running.dedup();
+        }
+        running
+    }
+
+    pub(crate) fn screens_for_hold(&self) -> Vec<RemoteScreenInfo> {
+        let mut screens = self.screens.clone();
+        // The helper has newer account-screen state than this daemon inventory. Keep the
+        // daemon's run-scoped rows and use the helper's running set for account rows.
+        for screen in screens.iter_mut().filter(|screen| screen.runtime.is_none() && self.screens_pane.feed.account_changed_since(&screen.screen_id, self.screens_helper_revision)) {
+            screen.running = self.screens_pane.feed.account.iter().any(|account| account.name == screen.screen_id && account.state == HostScreenState::Running);
+        }
+        for account in &self.screens_pane.feed.account {
+            if let Some(screen) = screens.iter_mut().find(|s| s.runtime.is_none() && s.screen_id == account.name) {
+                if let Some(title) = &account.title {
+                    screen.name = title.clone();
+                }
+                screen.running |= account.state == HostScreenState::Running;
+            } else if crate::screens_host::agent_screen(&account.name).is_none() {
+                screens.push(RemoteScreenInfo {
+                    screen_id: account.name.clone(),
+                    name: account.title.clone().unwrap_or_else(|| account.name.clone()),
+                    running: account.state == HostScreenState::Running,
+                    ..Default::default()
+                });
             }
         }
-        for s in &self.screens_pane.feed.account {
-            if s.state == HostScreenState::Running {
-                names.insert(s.name.clone());
-            }
-        }
-        names.into_iter().collect()
+        screens
     }
 
     /// Use the same build for the tag and its publisher. Only daemons
@@ -2606,6 +3356,7 @@ impl ArmadaApp {
         let caps = self.screens_caps();
         let (target_tag, repo) = self.target_screens_release().unzip();
         let target_display = target_tag.as_deref().and_then(|t| olo_armada_proto::release::format_release_name(Some(t), None));
+        let screen_details = self.screens_for_hold();
         let running = self.running_screen_names_for_hold();
         compute_screens_update_prompt(&ScreensUpdateCheck {
             host_pieces: self.status.as_ref().and_then(|s| s.host_pieces.as_ref()),
@@ -2617,11 +3368,118 @@ impl ArmadaApp {
             target_repo: repo.flatten().as_deref(),
             live_held_by: &self.screens_pane.held_by,
             running_screens: &running,
+            screen_details: &screen_details,
+            project: self.active_tree.as_deref(),
         })
     }
 
+    fn ask_update_running(&mut self, cx: &mut Cx<Self>) {
+        if !self.screens_update_prompt().is_some_and(|prompt| prompt.can_update_running) {
+            return;
+        }
+        let Some(conn) = &self.conn else { return };
+        let Some(version) = self.status.as_ref().and_then(|s| s.host_pieces.as_ref()).and_then(|p| p.daemon_release_version.as_ref().or(p.daemon_release.as_ref())).cloned() else { return };
+        if self.screens_pane.requesting_update {
+            return;
+        }
+        let Some(message) = self.screens_update_dialog_text() else { return };
+        let connection = Arc::downgrade(conn);
+        self.screens_pane.close_update_dialog(cx);
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let messenger = cx.messenger();
+        let window = olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &message, &["Update and Reload", "Cancel"], move |choice, _| {
+            messenger.send(Msg::Screens(ScreensMsg::AnswerUpdateRunning(serial, *choice == Some(0))));
+        });
+        self.screens_pane.update_dialog = Some(ScreensUpdateDialog { serial, connection, version, window });
+    }
+
+    fn screens_update_dialog_text(&self) -> Option<String> {
+        let screens = self.screens_for_hold();
+        let running = self.running_screen_names_for_hold();
+        let count = running.len();
+        if count == 0 {
+            return None;
+        }
+        let names = held_screens_summary(&running, &screens, self.active_tree.as_deref(), |id| self.trees.iter().find(|tree| tree.tree_id == id).map(|tree| tree.name.clone()));
+        let detail = if count == 1 {
+            olo_kit::tr!(
+                "1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.",
+                names
+            )
+        } else {
+            olo_kit::tr!(
+                "{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.",
+                count,
+                names
+            )
+        };
+        let mut message = format!("{}\n\n{detail}", olo_kit::words::tr("Update Agent Screens now?"));
+        if self.status.as_ref().and_then(|status| status.host_pieces.as_ref()).is_some_and(|pieces| matches!(pieces.screens.sync, olo_armada_proto::PieceSyncState::Held { .. })) {
+            message.push_str("\n\n");
+            message.push_str(olo_kit::words::tr("If you wait, Agent Screens updates by itself when the screens have stopped."));
+        }
+        Some(message)
+    }
+
+    fn refresh_screens_update_dialog(&mut self, cx: &mut Cx<Self>) {
+        let Some(dialog) = self.screens_pane.update_dialog.as_ref() else { return };
+        if let Some(text) = self.screens_update_dialog_text() {
+            if let Some(window) = dialog.window {
+                window.update(cx, move |alert, cx| alert.set_message(text, cx));
+            }
+        } else {
+            self.screens_pane.close_update_dialog(cx);
+        }
+    }
+
+    pub(crate) fn host_status_read(&mut self, previous: Option<&olo_armada_proto::HostPiecesStatus>, cx: &mut Cx<Self>) {
+        use olo_armada_proto::HostScreensUpdatePhase::Updating;
+        let current = self.status.as_ref().and_then(|status| status.host_pieces.as_ref());
+        if current == previous {
+            return;
+        }
+        let previous = previous.and_then(|pieces| pieces.screens_update.as_ref());
+        let receipt = current.and_then(|pieces| pieces.screens_update.as_ref());
+        if receipt.is_some_and(|update| previous != Some(update) && (previous.is_none_or(|old| old.id != update.id) || !matches!(update.phase, Updating { .. }))) {
+            self.pushed.host_receipt_read();
+        }
+        self.screens_update_changed(previous, cx);
+    }
+
+    pub(crate) fn screens_update_changed(&mut self, previous: Option<&olo_armada_proto::HostScreensUpdate>, cx: &mut Cx<Self>) {
+        let Some(pieces) = self.status.as_ref().and_then(|status| status.host_pieces.as_ref()) else { return };
+        let held = matches!(pieces.screens.sync, olo_armada_proto::PieceSyncState::Held { .. });
+        let update = pieces.screens_update.clone();
+        let prompt = self.screens_update_prompt();
+        let has_card_failure = self.tab == MainTab::Screens && prompt.as_ref().is_some_and(|prompt| prompt.failed);
+        if self.screen_completeness.complete && !held && !prompt.is_some_and(|prompt| prompt.can_update_running) {
+            self.screens_pane.close_update_dialog(cx);
+        } else {
+            self.refresh_screens_update_dialog(cx);
+        }
+        let Some(update) = update.filter(|update| previous != Some(update)) else { return };
+        use olo_armada_proto::HostScreensUpdatePhase;
+        let reloaded = match update.phase {
+            HostScreensUpdatePhase::Finished { reloaded } => reloaded,
+            HostScreensUpdatePhase::Failed { reason } if reason == "The host did not list its Agent Screens." || !held && !has_card_failure => {
+                self.say(failure_said(&reason), true, cx);
+                return;
+            }
+            _ => return,
+        };
+        let mut line = olo_kit::tr!("Agent Screens updated to {}.", update.release);
+        if reloaded > 0 {
+            line.push(' ');
+            line.push_str(&olo_kit::words::count(reloaded as u64, "1 screen reloaded.", "{n} screens reloaded."));
+        }
+        self.screens_pane.held_by.clear();
+        self.screens_pane.failed = None;
+        self.say(line, false, cx);
+    }
+
     fn screens_update_card_height(&self, prompt: &ScreensUpdatePrompt, page_w: f32) -> f32 {
-        let side_btn = page_w >= 480.0;
+        let side_btn = page_w >= SCREENS_UPDATE_SIDE_WIDTH;
         let btn_w = olo_kit::widgets::button_width(&prompt.button_label, true);
         let text_w = if side_btn {
             (page_w - 2.0 * m::CARD_INSET - 32.0 - 2.0 * m::SPACING - btn_w).max(120.0)
@@ -2629,15 +3487,16 @@ impl ArmadaApp {
             (page_w - 2.0 * m::CARD_INSET - 32.0 - m::SPACING).max(120.0)
         };
         let title_lines = StringView::new(prompt.title.clone()).bold(true).small(true).lines_at(text_w) as f32;
-        let detail_lines = StringView::new(prompt.detail.clone()).small(true).lines_at(text_w) as f32;
+        let detail_lines = StringView::new(prompt.detail_at(page_w).to_owned()).small(true).lines_at(text_w) as f32;
         let line_h = (style::SMALL_SIZE * style::LINE_HEIGHT).ceil();
-        let text_h = (title_lines + detail_lines) * line_h + 2.0;
+        let text_h = (title_lines + detail_lines) * line_h + m::TIGHT;
         let body_h = if side_btn {
             text_h.max(32.0).max(olo_kit::widgets::SMALL_BUTTON_HEIGHT)
         } else {
             text_h.max(32.0) + m::TIGHT + olo_kit::widgets::SMALL_BUTTON_HEIGHT
         };
-        (body_h + 2.0 * m::TIGHT + 4.0).ceil()
+        let progress_h = if prompt.permille.is_some() { m::LABEL_ROW + m::TIGHT } else { 0.0 };
+        (body_h + progress_h + 2.0 * m::TIGHT + 4.0).ceil()
     }
 
     fn build_screens_update_card(&self, prompt: &ScreensUpdatePrompt, page_w: f32, idle: bool, cx: &mut Cx<Self>) -> Element {
@@ -2652,12 +3511,14 @@ impl ArmadaApp {
         .h(px(32.0))
         .flex_shrink_0();
 
-        let can_click = idle && prompt.held_by.is_empty() && !prompt.updating;
+        let can_click = idle && !self.screens_pane.requesting_update && !prompt.updating && (prompt.held_by.is_empty() || prompt.can_update_running || prompt.needs_wizard);
         let mut btn = Button::new(prompt.button_label.clone()).small().enabled(can_click);
-        if !prompt.held_by.is_empty() {
-            btn = btn.tip(olo_kit::tr!("Stop {} before updating Agent Screens.", prompt.held_by.join(", ")));
-        } else if prompt.needs_wizard {
+        if prompt.needs_wizard {
             btn = btn.on_click(cx.msg(Msg::UpdateHost));
+        } else if prompt.can_update_running {
+            btn = btn.tip(prompt.detail.clone()).on_click(cx.msg(Msg::Screens(ScreensMsg::AskUpdateRunning)));
+        } else if !prompt.held_by.is_empty() {
+            btn = btn.tip(prompt.detail.clone());
         } else {
             btn = btn.on_click(cx.msg(Msg::Screens(ScreensMsg::Update)));
         }
@@ -2667,11 +3528,11 @@ impl ArmadaApp {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(m::TIGHT))
             .child(StringView::new(prompt.title.clone()).bold(true).small(true).wrap(true))
-            .child(StringView::new(prompt.detail.clone()).small(true).dim(true).wrap(true));
+            .child(StringView::new(prompt.detail_at(page_w).to_owned()).small(true).dim(true).wrap(true));
 
-        let side_btn = page_w >= 480.0;
+        let side_btn = page_w >= SCREENS_UPDATE_SIDE_WIDTH;
         let content: Element = if side_btn {
             div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(icon_el).child(text_col).child(div().flex_shrink_0().child(btn)).into_element()
         } else {
@@ -2683,6 +3544,12 @@ impl ArmadaApp {
                 .child(div().flex().flex_row().items_start().gap(px(m::SPACING)).w_full().child(icon_el).child(text_col))
                 .child(button_row().child(btn))
                 .into_element()
+        };
+        let content = if let Some(permille) = prompt.permille {
+            let bar = olo_kit::widgets::StatusBar::new(f32::from(permille) / 1000.0).trailing(format!("{}%", permille / 10)).color(crate::host_wizard::neutral_bar_color());
+            div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(content).child(bar).into_element()
+        } else {
+            content
         };
         olo_card_inner("screens-update-prompt", false, None, Some(accent), m::TIGHT, content).agent("Alert", prompt.title.clone())
     }
@@ -2729,6 +3596,8 @@ pub(crate) struct ScreensUpdateCheck<'a> {
     pub target_repo: Option<&'a str>,
     pub live_held_by: &'a [String],
     pub running_screens: &'a [String],
+    pub screen_details: &'a [RemoteScreenInfo],
+    pub project: Option<&'a str>,
 }
 
 /// Computed prompt banner for the Agent Screens tab when the host's Olo bundle is behind.
@@ -2736,11 +3605,88 @@ pub(crate) struct ScreensUpdateCheck<'a> {
 pub(crate) struct ScreensUpdatePrompt {
     pub title: String,
     pub detail: String,
+    stacked_detail: Option<String>,
     pub button_label: String,
     pub held_by: Vec<String>,
     pub needs_wizard: bool,
     pub updating: bool,
     pub warning: bool,
+    failed: bool,
+    can_update_running: bool,
+    permille: Option<u16>,
+}
+
+pub(crate) fn running_screen_names(screens: &[RemoteScreenInfo]) -> Vec<String> {
+    screens.iter().filter(|screen| screen.running).map(|screen| screen.screen_id.clone()).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+/// Names and counts safe to show for the screens holding an update.
+pub(crate) fn held_screens_summary(ids: &[String], screens: &[RemoteScreenInfo], project: Option<&str>, project_name: impl Fn(&str) -> Option<String>) -> String {
+    let mut own = Vec::new();
+    let mut foreign = 0;
+    let mut unknown = 0;
+    let mut projects = BTreeSet::new();
+    for id in ids.iter().collect::<BTreeSet<_>>() {
+        let Some(screen) = screens.iter().find(|screen| &screen.screen_id == id) else {
+            unknown += 1;
+            continue;
+        };
+        if let Some(tree) = screen.tree_id.as_deref().filter(|tree| Some(*tree) != project) {
+            foreign += 1;
+            projects.extend(project_name(tree));
+        } else if screen.tree_id.is_none() && screen.assigned_agent.is_some() {
+            unknown += 1;
+        } else {
+            own.push(screen);
+        }
+    }
+    own.sort_by(|a, b| a.tree_id.is_none().cmp(&b.tree_id.is_none()).then_with(|| olo_kit_base::files::natural_cmp(&a.screen_id, &b.screen_id)));
+    let mut names: Vec<_> =
+        own.iter()
+            .take(3)
+            .map(|screen| {
+                if screen.name == screen.screen_id {
+                    crate::screens_host::agent_screen(&screen.screen_id).map_or_else(|| screen.name.clone(), |(name, _)| name.to_owned())
+                } else {
+                    screen.name.clone()
+                }
+            })
+            .collect();
+    if own.len() > 3 {
+        names.push(olo_kit::words::count((own.len() - 3) as u64, "1 more", "{n} more"));
+    }
+    if foreign > 0 {
+        let mut others = if names.is_empty() {
+            olo_kit::words::count(foreign, "1 screen in another project", "{n} screens in other projects")
+        } else {
+            olo_kit::words::count(foreign, "1 in another project", "{n} in other projects")
+        };
+        if !projects.is_empty() {
+            others = olo_kit::tr!("{} ({})", others, projects.into_iter().collect::<Vec<_>>().join(", "));
+        }
+        names.push(others);
+    }
+    if unknown > 0 {
+        names.push(olo_kit::words::count(unknown, "1 other screen", "{n} other screens"));
+    }
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => olo_kit::tr!("{} and {}", rest.join(", "), last),
+        None => String::new(),
+    }
+}
+
+const SCREENS_UPDATE_SIDE_WIDTH: f32 = 480.0;
+
+impl ScreensUpdatePrompt {
+    fn detail_at(&self, page_w: f32) -> &str {
+        if page_w < SCREENS_UPDATE_SIDE_WIDTH
+            && let Some(detail) = &self.stacked_detail
+        {
+            return detail;
+        }
+        &self.detail
+    }
 }
 
 /// Pure decision function for the Agent Screens tab's update prompt.
@@ -2753,6 +3699,11 @@ pub(crate) fn compute_screens_update_prompt(check: &ScreensUpdateCheck<'_>) -> O
     let mut failed_reason: Option<String> = None;
     let mut held_by: Vec<String> = Vec::new();
     let mut from_release: Option<String> = None;
+    let progress = check.host_pieces.and_then(|pieces| pieces.screens_update.as_ref()).and_then(|update| match &update.phase {
+        olo_armada_proto::HostScreensUpdatePhase::Updating { step, permille } => Some((step.as_deref(), *permille)),
+        _ => None,
+    });
+    updating |= progress.is_some();
 
     if let Some(hp) = check.host_pieces {
         if hp.screens.installed {
@@ -2771,6 +3722,11 @@ pub(crate) fn compute_screens_update_prompt(check: &ScreensUpdateCheck<'_>) -> O
                 olo_armada_proto::PieceSyncState::NeedsHelper => {
                     needed = true;
                     needs_wizard = true;
+                    if let Some(update) = &hp.screens_update
+                        && let olo_armada_proto::HostScreensUpdatePhase::Failed { reason } = &update.phase
+                    {
+                        failed_reason = Some(reason.clone());
+                    }
                 }
                 olo_armada_proto::PieceSyncState::Failed { reason } => {
                     if !screens_is_newer {
@@ -2788,6 +3744,9 @@ pub(crate) fn compute_screens_update_prompt(check: &ScreensUpdateCheck<'_>) -> O
                     updating = true;
                 }
                 olo_armada_proto::PieceSyncState::Current | olo_armada_proto::PieceSyncState::NotInstalled | olo_armada_proto::PieceSyncState::Unknown => {
+                    if screens_is_newer {
+                        return None;
+                    }
                     if lacks_isolation || lacks_caps {
                         needed = true;
                     } else if let Some(target) = check.target_release
@@ -2811,12 +3770,15 @@ pub(crate) fn compute_screens_update_prompt(check: &ScreensUpdateCheck<'_>) -> O
         from_release = olo_armada_proto::release::format_release_name(None, check.installed_version);
     }
 
-    if held_by.is_empty() && !check.live_held_by.is_empty() {
+    if check.host_pieces.is_some_and(|pieces| pieces.can_update_running_screens) {
+        held_by = check.running_screens.to_vec();
+    } else if held_by.is_empty() && !check.live_held_by.is_empty() {
         held_by = check.live_held_by.to_vec();
     }
     if held_by.is_empty() && !check.running_screens.is_empty() && !updating && !needs_wizard {
         held_by = check.running_screens.to_vec();
     }
+    let can_update_running = !held_by.is_empty() && !updating && !needs_wizard && check.host_pieces.is_some_and(|hp| hp.can_update_running_screens);
 
     let mut title = match (from_release.as_deref(), check.target_release) {
         (Some(from), Some(to)) if from != to => olo_kit::tr!("Update Agent Screens ({} → {})", from, to),
@@ -2862,34 +3824,58 @@ pub(crate) fn compute_screens_update_prompt(check: &ScreensUpdateCheck<'_>) -> O
         }
     }
 
-    if !held_by.is_empty() {
-        let names = held_by.join(", ");
-        sentences.push(olo_kit::tr!("Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.", names));
+    if let Some(why) = failed_reason.as_deref() {
+        sentences.push(olo_kit::tr!("Last update failed: {}.", failure_said(why).trim_end_matches('.')));
+    }
+    if !held_by.is_empty() && !updating && !needs_wizard {
+        let names = held_screens_summary(&held_by, check.screen_details, check.project, |_| None);
+        let held =
+            check.host_pieces.is_some_and(|pieces| matches!(pieces.screens.sync, olo_armada_proto::PieceSyncState::Held { .. })) || (check.host_pieces.is_none() && !check.live_held_by.is_empty());
+        if !held {
+            if can_update_running {
+                sentences.push(olo_kit::tr!("Screens running on this host: {}. Update Now reloads them.", names));
+            }
+        } else if can_update_running {
+            sentences.push(olo_kit::tr!("Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.", names));
+        } else {
+            sentences.push(olo_kit::tr!("Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.", names));
+        }
     } else if needs_wizard {
         sentences.push(olo_kit::words::tr("Set Up Again installs the matching host helper and updates Agent Screens.").to_owned());
     } else if updating {
-        sentences.push(olo_kit::words::tr("Updating Agent Screens in the background…").to_owned());
-    } else if let Some(why) = failed_reason.as_deref() {
-        sentences.push(olo_kit::tr!("Last update failed: {}.", why));
+        let step = match progress.and_then(|(step, _)| step) {
+            Some("downloading") => olo_kit::words::tr("Fetching Olo’s release"),
+            Some("unpacking") => olo_kit::words::tr("Unpacking Olo"),
+            Some("installing") => olo_kit::words::tr("Installing Olo"),
+            _ => olo_kit::words::tr("Updating Agent Screens in the background…"),
+        };
+        sentences.push(step.to_owned());
     }
 
     let button_label = if needs_wizard {
         olo_kit::words::tr("Set Up Again…").to_owned()
     } else if updating {
         olo_kit::words::tr("Updating…").to_owned()
+    } else if can_update_running {
+        olo_kit::words::tr("Update Now…").to_owned()
     } else {
         olo_kit::words::tr("Update Agent Screens").to_owned()
     };
-    let warning = lacks_isolation || !held_by.is_empty() || failed_reason.is_some() || needs_wizard;
+    let warning = !updating && (lacks_isolation || !held_by.is_empty() || failed_reason.is_some() || needs_wizard);
 
+    let stacked_detail = (!lacks_isolation && !lacks_caps && sentences.len() > 1).then(|| sentences[1..].join(" "));
     Some(ScreensUpdatePrompt {
         title,
         detail: sentences.join(" "),
+        stacked_detail,
         button_label,
         held_by,
         needs_wizard,
         updating,
         warning,
+        failed: failed_reason.is_some(),
+        can_update_running,
+        permille: progress.and_then(|(_, permille)| permille),
     })
 }
 
@@ -2984,7 +3970,7 @@ fn failure_said(why: &str) -> String {
             None => olo_kit::words::tr("Chrome couldn’t be put on the host. Screens work without it.").to_owned(),
         };
     }
-    plain
+    olo_kit::words::of_said(&plain)
 }
 
 #[cfg(test)]
@@ -3013,7 +3999,8 @@ mod tests {
     /// writes, and would have shown its JSON.)
     #[test]
     fn the_setting_up_is_said_from_what_the_helper_writes() {
-        let mut install = Install { doing: String::new(), fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: Arc::new(AtomicBool::new(false)), tick: None, phase: 0.0 };
+        let mut install =
+            Install { id: 0, doing: String::new(), fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: Arc::new(FollowStop::default()), tick: None, phase: 0.0 };
         install.said(r#"{"doing":"downloading","fraction":0.412}"#);
         assert_eq!((install.doing.as_str(), install.fraction), ("Fetching Olo’s release", Some(0.412)));
         install.said(r#"{"installed":"0.9.141","changed":212}"#);
@@ -4065,7 +5052,12 @@ mod tests {
                     screens.push(kept("proofs"));
                 }
                 app.screens_pane.feed.account = vec![accounts_screen("proofs", false), accounts_screen("archive", false)];
-                app.handle(Msg::Push(Box::new(ServerPush::ScreensUpdated(screens))), cx);
+                let push = if account_has_same_name {
+                    ServerPush::ScreensUpdated(screens)
+                } else {
+                    ServerPush::ScreenInventoryUpdated(olo_armada_proto::ScreenInventory { screens, complete: true, account_complete: true, ..Default::default() })
+                };
+                app.handle(Msg::Push(Box::new(push)), cx);
             })
         };
         tell(false);
@@ -4132,7 +5124,7 @@ mod tests {
         });
         for installed in [false, true] {
             screen_tree_ask(&window, move |app, cx| {
-                let mut feed = app.screens_pane.park();
+                let mut feed = app.screens_pane.park(cx);
                 let status = HostScreenStatus { installed: installed.then(|| "0.2.0".into()), ..Default::default() };
                 feed.heard(FollowEvent::Status { status }, false, cx);
                 app.screens_pane.resume("work".into(), feed, cx);
@@ -4153,7 +5145,7 @@ mod tests {
             let (window, _, _dir) = screens_on_a_host(|_| (true, "{}".into()));
             screen_tree_ask(&window, move |app, cx| {
                 let from = Arc::downgrade(app.screens_pane.feed.opener.as_ref().unwrap());
-                let mut away = parked.then(|| app.screens_pane.park());
+                let mut away = parked.then(|| app.screens_pane.park(cx));
                 let change = |feed: &mut Feed, v: &str, cx: &mut Cx<ArmadaApp>| {
                     let status = HostScreenStatus { installed: Some(v.into()), ..Default::default() };
                     feed.heard(FollowEvent::Status { status }, false, cx);
@@ -4181,7 +5173,7 @@ mod tests {
                 assert!(matches!(&app.screens_pane.feed.helper, Helper::Ready(s) if s.host.control_lock));
                 assert!(app.screens_caps().can_control);
                 let last = change(&mut app.screens_pane.feed, "4", cx);
-                away = parked.then(|| app.screens_pane.park());
+                away = parked.then(|| app.screens_pane.park(cx));
                 away.as_mut().unwrap_or(&mut app.screens_pane.feed).ended();
                 answer(app, &mut away, last, Ok(current_helper_says()), cx);
                 if let Some(feed) = away {
@@ -4713,7 +5705,7 @@ mod tests {
     /// - a current bundle with per-agent screen state and control/stop capabilities hides it;
     /// - running screens holding the update are named explicitly and never reloaded.
     #[test]
-    fn screens_tab_update_prompt_boundary_and_hold() {
+    fn issue209_screens_tab_update_prompt_boundary_and_hold() {
         // 1. Current Olo with per-agent state and matching release: prompt hidden.
         let mut hp_cur = olo_armada_proto::HostPiecesStatus {
             daemon_release: Some("v2026.12.10.3".into()),
@@ -4732,18 +5724,23 @@ mod tests {
             helper: olo_armada_proto::HostPieceInfo::default(),
             skills: olo_armada_proto::HostPieceInfo::default(),
             pending_updates: Vec::new(),
+            can_update_running_screens: true,
+            screens_update: None,
         };
-        let prompt_for = |pieces: &olo_armada_proto::HostPiecesStatus| compute_screens_update_prompt(&ScreensUpdateCheck {
-            host_pieces: Some(pieces),
-            installed_version: Some("2026.12.10.3"),
-            helper_screens_state: true,
-            helper_can_control: true,
-            helper_stop_expected: true,
-            target_release: Some("v2026.12.10.3"),
-            target_repo: Some("benmyles/olo"),
-            live_held_by: &[],
-            running_screens: &[],
-        });
+        let prompt_for = |pieces: &olo_armada_proto::HostPiecesStatus| {
+            compute_screens_update_prompt(&ScreensUpdateCheck {
+                host_pieces: Some(pieces),
+                installed_version: Some("2026.12.10.3"),
+                helper_screens_state: true,
+                helper_can_control: true,
+                helper_stop_expected: true,
+                target_release: Some("v2026.12.10.3"),
+                target_repo: Some("benmyles/olo"),
+                live_held_by: &[],
+                running_screens: &[],
+                ..Default::default()
+            })
+        };
         assert!(prompt_for(&hp_cur).is_none());
         hp_cur.screens.sync = olo_armada_proto::PieceSyncState::Pending { reason: "different publisher".into() };
         assert_eq!(prompt_for(&hp_cur).unwrap().title, "Update Agent Screens from benmyles/olo");
@@ -4763,6 +5760,7 @@ mod tests {
             target_repo: Some("benmyles/olo"),
             live_held_by: &[],
             running_screens: &[],
+            ..Default::default()
         })
         .expect("stale screens bundle without per-run state must be offered update");
         assert_eq!(prompt.title, "Update Agent Screens (v2026.12.07 → v2026.12.10.3)");
@@ -4771,7 +5769,7 @@ mod tests {
         assert!(!prompt.detail.contains("9951366e"), "must not expose raw hash: {}", prompt.detail);
         assert!(prompt.held_by.is_empty());
 
-        // 3. Running screen holds update: named explicitly and never reloads running screens.
+        // 3. A held installation offers a confirmation and hides raw screen IDs.
         hp_cur.screens.release = Some("v2026.12.07".into());
         hp_cur.screens.sync = olo_armada_proto::PieceSyncState::Held { screens: vec!["qa@r1".into(), "web".into()] };
         hp_cur.screens_isolate = false;
@@ -4785,10 +5783,1994 @@ mod tests {
             target_repo: Some("benmyles/olo"),
             live_held_by: &[],
             running_screens: &["qa@r1".into(), "web".into()],
+            ..Default::default()
         })
         .expect("held update must still be shown");
-        assert_eq!(held.held_by, vec!["qa@r1", "web"]);
-        assert!(held.detail.contains("qa@r1, web"), "{}", held.detail);
-        assert!(!held.detail.contains("under-screens"), "must never offer reloading running screens");
+        assert_eq!((held.button_label.as_str(), held.detail.contains("qa@r1")), ("Update Now…", false), "{}", held.detail);
+    }
+
+    #[test]
+    fn issue209_failed_card_offers_confirmation_without_an_automatic_retry_promise() {
+        let _lint = olo_kit::lint::Lint::new();
+        if std::env::var("OLO_LANGUAGE").as_deref() == Ok("de") {
+            assert_ne!(olo_kit::words::tr("Section"), "Section");
+        }
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        let pieces = HostPiecesStatus {
+            screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Failed { reason: "test failure".into() }, ..Default::default() },
+            screens_isolate: true,
+            can_update_running_screens: true,
+            ..Default::default()
+        };
+        let prompt = compute_screens_update_prompt(&ScreensUpdateCheck {
+            host_pieces: Some(&pieces),
+            target_release: Some("v2026.12.10.3"),
+            helper_screens_state: true,
+            helper_can_control: true,
+            helper_stop_expected: true,
+            running_screens: &["qa".into()],
+            ..Default::default()
+        })
+        .expect("the failed update should stay visible");
+        assert!(prompt.can_update_running);
+        let failure = olo_kit::tr!("Last update failed: {}.", "test failure");
+        let names = held_screens_summary(&["qa".into()], &[], None, |_| None);
+        let waiting = olo_kit::tr!("Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.", names);
+        assert!(prompt.detail.contains(&failure), "{}", prompt.detail);
+        assert!(!prompt.detail.contains(&waiting), "{}", prompt.detail);
+    }
+
+    #[test]
+    fn issue209_confirmation_and_card_share_the_current_running_inventory() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let mut account = accounts_screen("helper-only", true);
+            account.title = Some("Helper review".into());
+            app.screens_pane.seed_ready_for_test(vec![account]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(olo_armada_proto::HostPiecesStatus {
+                can_update_running_screens: true,
+                screens: olo_armada_proto::HostPieceInfo {
+                    installed: true,
+                    release: Some("v2026.12.07".into()),
+                    sync: olo_armada_proto::PieceSyncState::Held { screens: vec!["helper-only".into()] },
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            app.screens.clear();
+            assert_eq!(app.running_screen_names_for_hold(), ["helper-only"]);
+            assert_eq!(app.screens_update_prompt().unwrap().held_by, ["helper-only"]);
+            let one = app.screens_update_dialog_text().expect("helper-only screen must be confirmed");
+            assert!(one.contains("Helper review"), "{one}");
+            app.screens.push(agents_screen("private", "billing", true));
+            assert_eq!(app.screens_update_prompt().unwrap().held_by.len(), 2);
+            let both = app.screens_update_dialog_text().unwrap();
+            assert!(both.contains("Helper review") && !both.contains("private"), "{both}");
+            assert!(both.contains(&olo_kit::words::count(1, "1 in another project", "{n} in other projects")), "{both}");
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(Vec::new()))), cx);
+            assert!(app.running_screen_names_for_hold().is_empty(), "stopped screens still hold the update");
+            assert!(app.screens_update_dialog_text().is_none());
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_partial_inventory_preserves_held_names_and_open_confirmation() {
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PieceSyncState, ScreenInventory};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let mut account = accounts_screen("helper-only", true);
+            account.title = Some("Helper review".into());
+            app.screens_pane.seed_ready_for_test(vec![account]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo {
+                    installed: true,
+                    release: Some("v2026.12.07".into()),
+                    sync: PieceSyncState::Held { screens: vec!["helper-only".into(), "private@oldrun".into()] },
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            app.screens.clear();
+            app.ask_update_running(cx);
+            let serial = app.screens_pane.update_dialog.as_ref().unwrap().serial;
+            app.message(
+                Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                    screens: vec![agents_screen("healthy", "billing", true)],
+                    complete: false,
+                    account_complete: false,
+                    unavailable_runs: None,
+                    ..Default::default()
+                }))),
+                cx,
+            );
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            let prompt = app.screens_update_prompt().unwrap();
+            assert!(prompt.can_update_running);
+            assert_eq!(prompt.held_by, ["healthy@r7", "helper-only", "private@oldrun"]);
+            assert_eq!(app.host_update_banner().unwrap().held_by, prompt.held_by);
+            let summary = app.screens_update_dialog_text().unwrap();
+            assert!(summary.contains("Helper review") && !summary.contains("private@oldrun") && !summary.contains("healthy"), "{summary}");
+            assert!(summary.contains(&olo_kit::words::count(1, "1 other screen", "{n} other screens")), "{summary}");
+            assert!(app.screens_pane.feed.account[0].state == HostScreenState::Running);
+            // A failed confirmation is reported even when the prior hold is preserved.
+            let mut pieces = app.status.as_ref().unwrap().host_pieces.clone().unwrap();
+            let reason = "The host did not list its Agent Screens.";
+            pieces.screens_update = Some(HostScreensUpdate { id: olo_armada_proto::new_id(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Failed { reason: reason.into() } });
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pieces))), cx);
+            assert_eq!(app.toast, Some((failure_said(reason), true)));
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            let mut pieces = app.status.as_ref().unwrap().host_pieces.clone().unwrap();
+            pieces.screens.sync = PieceSyncState::Held { screens: vec!["helper-only".into(), "gone".into(), "stopped@r7".into(), "private@oldrun".into()] };
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pieces))), cx);
+            app.message(
+                Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                    screens: vec![RemoteScreenInfo { screen_id: "helper-only".into(), name: "Helper review".into(), running: false, ..Default::default() }, agents_screen("stopped", "billing", false)],
+                    complete: false,
+                    account_complete: true,
+                    unavailable_runs: Some(vec!["oldrun".into()]),
+                    unknown_runs: Some(vec!["oldrun".into()]),
+                    account_unknown: Some(false),
+                }))),
+                cx,
+            );
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            let prompt = app.screens_update_prompt().unwrap();
+            assert!(prompt.can_update_running);
+            assert_eq!(prompt.held_by, ["private@oldrun"]);
+            assert_eq!(app.host_update_banner().unwrap().held_by, prompt.held_by);
+            let summary = app.screens_update_dialog_text().unwrap();
+            let unknown = olo_kit::words::count(1, "1 other screen", "{n} other screens");
+            let singular = olo_kit::tr!(
+                "1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.",
+                unknown
+            );
+            assert!(summary.contains(&singular) && !summary.contains("Helper review"), "{summary}");
+            assert_eq!(app.screens_pane.feed.account[0].state, HostScreenState::Stopped);
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(Vec::new()))), cx);
+            assert!(app.running_screen_names_for_hold().is_empty());
+            assert!(app.screens_pane.update_dialog.is_none());
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_partial_inventory_does_not_resurrect_replaced_run_screens() {
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState, ScreenInventory};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(Vec::new());
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo {
+                    installed: true,
+                    release: Some("v2026.12.07".into()),
+                    sync: PieceSyncState::Held { screens: vec!["qa@r1".into(), "private@r2".into()] },
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let mut qa = agents_screen("qa", "billing", true);
+            qa.screen_id = "qa@r1".into();
+            app.screens = vec![qa];
+            app.ask_update_running(cx);
+            let serial = app.screens_pane.update_dialog.as_ref().unwrap().serial;
+            let mut review = agents_screen("review", "billing", true);
+            review.screen_id = "review@r1".into();
+            app.message(
+                Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                    screens: vec![review.clone()],
+                    complete: false,
+                    account_complete: true,
+                    unavailable_runs: Some(vec!["r2".into()]),
+                    unknown_runs: Some(vec!["r2".into()]),
+                    account_unknown: Some(false),
+                }))),
+                cx,
+            );
+            let expected = ["private@r2".to_owned(), "review@r1".to_owned()];
+            let prompt = app.screens_update_prompt().unwrap();
+            assert_eq!(prompt.held_by, expected);
+            assert!(prompt.can_update_running);
+            assert_eq!(app.host_update_banner().unwrap().held_by, expected);
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            let summary = app.screens_update_dialog_text().unwrap();
+            let names = held_screens_summary(&expected, &app.screens_for_hold(), app.active_tree.as_deref(), |id| app.trees.iter().find(|tree| tree.tree_id == id).map(|tree| tree.name.clone()));
+            let detail = olo_kit::tr!(
+                "{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.",
+                2,
+                names
+            );
+            assert!(summary.contains(&detail), "{summary}");
+            // The run has now become unavailable, but its newest verified rows still replace qa.
+            app.message(
+                Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                    screens: vec![review],
+                    complete: false,
+                    account_complete: true,
+                    unavailable_runs: Some(vec!["r1".into(), "r2".into()]),
+                    unknown_runs: Some(vec!["r2".into()]),
+                    account_unknown: Some(false),
+                }))),
+                cx,
+            );
+            assert_eq!(app.screens_update_prompt().unwrap().held_by, expected);
+            assert_eq!(app.host_update_banner().unwrap().held_by, expected);
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            assert!(app.screens_update_dialog_text().unwrap().contains(&detail));
+            // A verified empty answer from r1 remains empty through its next failed read.
+            for unavailable_runs in [vec!["r2".into()], vec!["r1".into(), "r2".into()]] {
+                app.message(
+                    Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                        screens: Vec::new(),
+                        complete: false,
+                        account_complete: true,
+                        unavailable_runs: Some(unavailable_runs),
+                        unknown_runs: Some(vec!["r2".into()]),
+                        account_unknown: Some(false),
+                    }))),
+                    cx,
+                );
+                assert_eq!(app.screens_update_prompt().unwrap().held_by, ["private@r2"]);
+                assert_eq!(app.host_update_banner().unwrap().held_by, ["private@r2"]);
+                assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_partial_inventory_closes_the_empty_confirmation() {
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState, ScreenInventory};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                ..Default::default()
+            });
+            app.ask_update_running(cx);
+            assert!(app.screens_pane.update_dialog.is_some());
+            app.message(
+                Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                    screens: vec![RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() }],
+                    complete: false,
+                    account_complete: true,
+                    unavailable_runs: Some(vec!["unrelated".into()]),
+                    unknown_runs: Some(vec!["unrelated".into()]),
+                    account_unknown: Some(false),
+                }))),
+                cx,
+            );
+            assert!(app.running_screen_names_for_hold().is_empty());
+            assert!(app.screens_update_dialog_text().is_none());
+            assert!(!app.screens_update_prompt().unwrap().can_update_running);
+            assert!(app.screens_pane.update_dialog.is_none(), "the old confirmation stayed open after the last known screen stopped");
+            for account_complete in [true, false] {
+                app.message(
+                    Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                        screens: Vec::new(),
+                        complete: false,
+                        account_complete,
+                        unavailable_runs: Some(vec!["unrelated".into()]),
+                        unknown_runs: Some(vec!["unrelated".into()]),
+                        account_unknown: Some(false),
+                    }))),
+                    cx,
+                );
+                assert!(app.running_screen_names_for_hold().is_empty(), "a warm empty account list resurrected web");
+                assert!(app.screens_pane.update_dialog.is_none());
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_refreshed_preserves_newer_helper_screen_state() {
+        use crate::FullSnapshot;
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let dir = crate::test_dir::TestDir::new("helper-revision");
+        let sock = dir.join("d.sock");
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, String::new()));
+        let shell = crate::transport::test_roads::shell(&sock);
+        screen_tree_ask(&window, move |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                ..Default::default()
+            });
+            let conn = app.conn.clone().unwrap();
+            let opener = Arc::new(ArmadaScreens::new(shell));
+            app.screens_pane.feed.opener = Some(opener.clone());
+            app.ask_update_running(cx);
+            let serial = app.screens_pane.update_dialog.as_ref().unwrap().serial;
+            let stopped = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() };
+            let mut refreshed = FullSnapshot {
+                active_tree: app.active_tree.clone(),
+                asked_for: app.active_tree.clone(),
+                status: app.status.clone(),
+                trees: app.trees.clone(),
+                screens: vec![stopped.clone(), agents_screen("review", "billing", true)],
+                screen_completeness: ScreenCompleteness::complete_list(true),
+                asked: Some(app.pushed.count()),
+                screens_inventory_revision: Some(app.screens_pane.account_revision()),
+                ..Default::default()
+            };
+            app.message(Msg::Screens(ScreensMsg::Told(Arc::downgrade(&opener), Box::new(FollowEvent::Screen { screen: Box::new(accounts_screen("web", true)) }))), cx);
+            app.message(Msg::Refreshed(Arc::downgrade(&conn), Ok(Box::new(refreshed.clone()))), cx);
+            assert_eq!(app.screens_pane.feed.account[0].state, HostScreenState::Running, "the older refresh overwrote the helper's running row");
+            assert!(app.screens.iter().any(|s| s.screen_id == "review@r6" && s.running));
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            assert_eq!(app.running_screen_names_for_hold(), ["review@r6", "web"]);
+            refreshed.screens = vec![stopped];
+            refreshed.asked = Some(app.pushed.count());
+            refreshed.screens_inventory_revision = Some(app.screens_pane.account_revision());
+            app.message(Msg::Refreshed(Arc::downgrade(&conn), Ok(Box::new(refreshed))), cx);
+            assert_eq!(app.screens_pane.feed.account[0].state, HostScreenState::Stopped);
+            assert!(app.running_screen_names_for_hold().is_empty());
+            assert!(app.screens_pane.update_dialog.is_none());
+
+            // A newer daemon push must still supply its run rows when a later helper
+            // event stops an account screen before the earlier refresh returns.
+            app.message(Msg::Screens(ScreensMsg::Told(Arc::downgrade(&opener), Box::new(FollowEvent::Screen { screen: Box::new(accounts_screen("web", true)) }))), cx);
+            app.ask_update_running(cx);
+            let serial = app.screens_pane.update_dialog.as_ref().unwrap().serial;
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            let late = FullSnapshot {
+                active_tree: app.active_tree.clone(),
+                asked_for: app.active_tree.clone(),
+                status: app.status.clone(),
+                trees: app.trees.clone(),
+                screens: vec![web.clone()],
+                screen_completeness: ScreenCompleteness::complete_list(true),
+                asked: Some(app.pushed.count()),
+                screens_inventory_revision: Some(app.screens_pane.account_revision()),
+                ..Default::default()
+            };
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![web, agents_screen("review", "billing", true)]))), cx);
+            app.message(Msg::Screens(ScreensMsg::Told(Arc::downgrade(&opener), Box::new(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }))), cx);
+            app.message(Msg::Refreshed(Arc::downgrade(&conn), Ok(Box::new(late))), cx);
+            assert_eq!(app.screens_pane.feed.account[0].state, HostScreenState::Stopped);
+            assert_eq!(app.running_screen_names_for_hold(), ["review@r6"]);
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_queued_progress_push_cannot_repeat_terminal_notice() {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            for phase in [HostScreensUpdatePhase::Finished { reloaded: 1 }, HostScreensUpdatePhase::Failed { reason: "fixture failed".into() }] {
+                let previous_id = olo_armada_proto::new_id();
+                let mut progress = HostPiecesStatus {
+                    screens_update: Some(HostScreensUpdate { id: olo_armada_proto::new_id(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } }),
+                    ..Default::default()
+                };
+                progress.screens.sync = PieceSyncState::Updating;
+                app.status.as_mut().unwrap().host_pieces = Some(progress.clone());
+                let mut terminal = progress.clone();
+                terminal.screens_update.as_mut().unwrap().phase = phase;
+                terminal.screens.sync = PieceSyncState::Current;
+                let mut status = app.status.clone().unwrap();
+                status.host_pieces = Some(terminal.clone());
+                app.toast = None;
+                app.message(Msg::StatusLoaded(conn.clone(), app.pushed.count(), Some(Box::new((status, app.trees.clone())))), cx);
+                assert!(app.toast.is_some());
+                app.toast = None;
+                let mut previous = progress.clone();
+                previous.screens_update.as_mut().unwrap().id = previous_id;
+                previous.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Failed { reason: "earlier failure".into() };
+                app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(previous.clone()))), cx);
+                assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&terminal), "a queued failure for the previous update ID replaced the terminal receipt");
+                assert!(app.toast.is_none());
+                let mut status = app.status.clone().unwrap();
+                status.host_pieces = Some(previous.clone());
+                app.message(Msg::StatusLoaded(conn.clone(), app.pushed.count(), Some(Box::new((status, app.trees.clone())))), cx);
+                app.message(Msg::Screens(ScreensMsg::UpdateRunningReply(conn.clone(), app.pushed.count(), Ok(ResponseData::HostPieces(previous)))), cx);
+                assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&terminal), "an older-ID read or reply replaced the terminal receipt");
+                assert!(app.toast.is_none());
+                let mut pool = progress.clone();
+                pool.screens_update = None;
+                pool.pool.release = Some("new pool".into());
+                app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pool.clone()))), cx);
+                terminal.pool = pool.pool;
+                assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&terminal), "a queued pool push erased the terminal receipt");
+                app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(progress))), cx);
+                assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&terminal), "queued progress regressed a terminal receipt");
+                app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(terminal))), cx);
+                assert!(app.toast.is_none(), "a following terminal push repeated the notice");
+            }
+            let mut restarted = app.status.clone().unwrap();
+            restarted.host_pieces.as_mut().unwrap().screens_update = None;
+            let baseline = crate::FullSnapshot { active_tree: app.active_tree.clone(), status: Some(restarted), trees: app.trees.clone(), ..Default::default() };
+            app.apply_snapshot(baseline, true, cx);
+            assert!(app.status.as_ref().unwrap().host_pieces.as_ref().unwrap().screens_update.is_none(), "a restarted daemon retained the old connection receipt");
+            assert!(app.toast.is_none());
+        });
+        window.close();
+    }
+
+    fn first_receipt_after_pool_push(via_reply: bool) {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, move |app, cx| {
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            let mut first = HostPiecesStatus {
+                screens_update: Some(HostScreensUpdate { id: olo_armada_proto::new_id(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } }),
+                ..Default::default()
+            };
+            first.screens.sync = PieceSyncState::Updating;
+            first.pool.release = Some("earlier pool".into());
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus::default());
+            let asked = app.pushed.count();
+            let mut pool = HostPiecesStatus::default();
+            pool.pool.release = Some("later pool".into());
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pool.clone()))), cx);
+            if via_reply {
+                app.screens_pane.requesting_update = true;
+                app.message(Msg::Screens(ScreensMsg::UpdateRunningReply(conn, asked, Ok(ResponseData::HostPieces(first.clone())))), cx);
+                assert!(!app.screens_pane.requesting_update);
+            } else {
+                let mut status = app.status.clone().unwrap();
+                status.host_pieces = Some(first.clone());
+                app.message(Msg::StatusLoaded(conn, asked, Some(Box::new((status, app.trees.clone())))), cx);
+            }
+            first.pool = pool.pool;
+            assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&first), "the first screen update receipt was lost after a pool push (via_reply={via_reply})");
+            first.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Finished { reloaded: 1 };
+            first.screens.sync = PieceSyncState::Current;
+            app.toast = None;
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(first.clone()))), cx);
+            assert!(app.toast.is_some());
+            app.toast = None;
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(first))), cx);
+            assert!(app.toast.is_none());
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_first_receipt_survives_pool_push_before_reply() {
+        first_receipt_after_pool_push(true);
+    }
+
+    #[test]
+    fn issue209_first_receipt_survives_pool_push_before_read() {
+        first_receipt_after_pool_push(false);
+    }
+
+    #[test]
+    fn issue209_newer_update_id_advances_read_despite_earlier_progress() {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            let first = HostPiecesStatus {
+                screens_update: Some(HostScreensUpdate { id: olo_armada_proto::new_id(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } }),
+                ..Default::default()
+            };
+            let mut later = first.clone();
+            later.screens_update.as_mut().unwrap().id = olo_armada_proto::new_id();
+            later.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Finished { reloaded: 1 };
+            later.screens.sync = PieceSyncState::Current;
+            later.pool.release = Some("older pool answer".into());
+            app.status.as_mut().unwrap().host_pieces = Some(first.clone());
+            let asked = app.pushed.count();
+            let mut interim = first;
+            interim.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Failed { reason: "previous failure".into() };
+            interim.pool.release = Some("newer pool answer".into());
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(interim.clone()))), cx);
+            app.toast = None;
+            let mut status = app.status.clone().unwrap();
+            status.host_pieces = Some(later.clone());
+            app.message(Msg::StatusLoaded(conn, asked, Some(Box::new((status, app.trees.clone())))), cx);
+            later.pool = interim.pool;
+            assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&later), "a read with a newer update ID was discarded");
+            assert!(app.toast.is_some());
+            app.toast = None;
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(later))), cx);
+            assert!(app.toast.is_none(), "the matching push repeated the notice");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_terminal_read_advances_same_id_after_push_or_reply() {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PendingPieceUpdate, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            let pool_pending = |release: &str| PendingPieceUpdate {
+                piece: "pool".into(),
+                name: "Token Manager".into(),
+                from: None,
+                to: Some(release.into()),
+                reason: "fixture".into(),
+                held_by: Vec::new(),
+                failed: false,
+                needs_app: false,
+            };
+            for via_reply in [false, true] {
+                for phase in [HostScreensUpdatePhase::Finished { reloaded: 1 }, HostScreensUpdatePhase::Failed { reason: "fixture failed".into() }] {
+                    let mut progress = HostPiecesStatus {
+                        screens_update: Some(HostScreensUpdate {
+                            id: olo_armada_proto::new_id(),
+                            release: "v2026.12.10".into(),
+                            phase: HostScreensUpdatePhase::Updating { step: None, permille: None },
+                        }),
+                        ..Default::default()
+                    };
+                    progress.screens.sync = PieceSyncState::Updating;
+                    progress.pool.release = Some("new pool".into());
+                    progress.pending_updates = vec![pool_pending("new pool")];
+                    let mut old = progress.clone();
+                    old.screens_update = None;
+                    app.status.as_mut().unwrap().host_pieces = Some(old);
+                    let asked = app.pushed.count();
+                    if via_reply {
+                        app.message(Msg::Screens(ScreensMsg::UpdateRunningReply(conn.clone(), asked, Ok(ResponseData::HostPieces(progress.clone())))), cx);
+                    } else {
+                        app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(progress.clone()))), cx);
+                    }
+                    let mut terminal = progress.clone();
+                    terminal.screens.sync = match &phase {
+                        HostScreensUpdatePhase::Failed { reason } => PieceSyncState::Failed { reason: reason.clone() },
+                        _ => PieceSyncState::Current,
+                    };
+                    terminal.screens_update.as_mut().unwrap().phase = phase;
+                    terminal.pool.release = Some("old pool".into());
+                    terminal.pending_updates = vec![pool_pending("old pool")];
+                    if matches!(terminal.screens.sync, PieceSyncState::Failed { .. }) {
+                        terminal.pending_updates.insert(
+                            0,
+                            PendingPieceUpdate {
+                                piece: "screens".into(),
+                                name: "Agent Screens".into(),
+                                from: None,
+                                to: None,
+                                reason: "fixture failed".into(),
+                                held_by: Vec::new(),
+                                failed: true,
+                                needs_app: false,
+                            },
+                        );
+                    }
+                    let mut status = app.status.clone().unwrap();
+                    status.host_pieces = Some(terminal.clone());
+                    app.toast = None;
+                    app.message(Msg::StatusLoaded(conn.clone(), asked, Some(Box::new((status, app.trees.clone())))), cx);
+                    let current = app.status.as_ref().unwrap().host_pieces.as_ref().unwrap();
+                    assert_eq!(current.screens_update, terminal.screens_update, "a same-ID terminal read was discarded");
+                    assert_eq!(current.screens, terminal.screens);
+                    assert_eq!(current.pool, progress.pool, "the older read rolled back Token Manager");
+                    assert_eq!(current.pending_updates.iter().find(|pending| pending.piece == "pool"), progress.pending_updates.first());
+                    assert_eq!(current.pending_updates.iter().find(|pending| pending.piece == "screens"), terminal.pending_updates.iter().find(|pending| pending.piece == "screens"));
+                    assert!(app.toast.is_some());
+                }
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_same_id_terminal_confirmation_reply_announces_once() {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            for phase in [HostScreensUpdatePhase::Finished { reloaded: 1 }, HostScreensUpdatePhase::Failed { reason: "fixture failed".into() }] {
+                let mut progress = HostPiecesStatus {
+                    screens_update: Some(HostScreensUpdate { id: olo_armada_proto::new_id(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } }),
+                    ..Default::default()
+                };
+                progress.screens.sync = PieceSyncState::Updating;
+                app.status.as_mut().unwrap().host_pieces = Some(progress.clone());
+                let asked = app.pushed.count();
+                progress.pool.release = Some("new pool".into());
+                app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(progress.clone()))), cx);
+                let mut terminal = progress.clone();
+                terminal.screens_update.as_mut().unwrap().phase = phase;
+                terminal.screens.sync = PieceSyncState::Current;
+                terminal.pool.release = Some("old pool".into());
+                app.toast = None;
+                app.message(Msg::Screens(ScreensMsg::UpdateRunningReply(conn.clone(), asked, Ok(ResponseData::HostPieces(terminal.clone())))), cx);
+                let current = app.status.as_ref().unwrap().host_pieces.as_ref().unwrap();
+                assert_eq!(current.screens_update, terminal.screens_update, "the same-ID terminal reply was ignored");
+                assert_eq!(current.screens, terminal.screens);
+                assert_eq!(current.pool, progress.pool);
+                assert!(app.toast.is_some());
+                app.toast = None;
+                terminal.pool = progress.pool;
+                app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(terminal))), cx);
+                assert!(app.toast.is_none(), "the matching push repeated the reply notice");
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_partial_helper_snapshot_does_not_stop_omitted_screen() {
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                ..Default::default()
+            });
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![web]))), cx);
+            app.ask_update_running(cx);
+            let serial = app.screens_pane.update_dialog.as_ref().unwrap().serial;
+            let status = app.screens_pane.feed.status.clone().unwrap();
+            app.screens_pane.feed.heard(FollowEvent::Snapshot { proto: 1, status, screens: vec![accounts_screen("archive", false)] }, false, cx);
+            app.screens_listed(cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["web"], "the partial helper snapshot stopped its omitted screen");
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", true)) }, false, cx);
+            app.screens_listed(cx);
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            app.screens_pane.feed.heard(FollowEvent::Gone { name: "web".into() }, false, cx);
+            app.screens_listed(cx);
+            assert!(app.screens_pane.update_dialog.is_none());
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_complete_list_keeps_newer_metadata_from_the_other_feed() {
+        let mut first = Feed::default();
+        let mut older = accounts_screen("notes", true);
+        older.title = Some("Title A".into());
+        older.controlled = false;
+        older.started = Some(10);
+        first.note_account_row(&older, 1);
+        first.account.push(older);
+        let mut second = Feed::default();
+        let mut newer = accounts_screen("notes", true);
+        newer.title = Some("Title B".into());
+        newer.controlled = true;
+        newer.started = Some(20);
+        second.note_account_row(&newer, 2);
+        second.account.push(newer);
+        first.account_inventory(&[RemoteScreenInfo { screen_id: "notes".into(), name: "notes".into(), running: false, ..Default::default() }], &ScreenCompleteness::complete_list(true), 3);
+        for (mut destination, source) in [(first.carried_account(), second.carried_account()), (second.carried_account(), first.carried_account())] {
+            destination.merge(source);
+            assert_eq!(destination.account.len(), 1);
+            let row = &destination.account[0];
+            assert_eq!(row.state, HostScreenState::Stopped);
+            assert_eq!((row.title.as_deref(), row.controlled, row.started), (Some("Title B"), true, Some(20)));
+        }
+    }
+
+    #[test]
+    fn issue209_recreated_account_screen_rejects_metadata_from_before_absence() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |_, cx| {
+            for cause in 0..3 {
+                let mut older = Feed::default();
+                let mut row = accounts_screen("notes", true);
+                row.title = Some("Deleted notes".into());
+                row.controlled = true;
+                row.started = Some(10);
+                row.last_used = Some(15);
+                row.actions = Some(9);
+                older.heard(FollowEvent::Screen { screen: Box::new(row) }, false, cx);
+
+                let mut newer = Feed::default();
+                match cause {
+                    0 => newer.heard(FollowEvent::Gone { name: "notes".into() }, false, cx),
+                    1 => {
+                        let mut archived = accounts_screen("notes", false);
+                        archived.state = HostScreenState::Archived;
+                        newer.heard(FollowEvent::Screen { screen: Box::new(archived) }, false, cx);
+                    }
+                    _ => newer.account_inventory(&[], &ScreenCompleteness::complete_list(true), next_account_revision()),
+                }
+                newer.account_inventory(
+                    &[RemoteScreenInfo { screen_id: "notes".into(), name: "notes".into(), running: true, ..Default::default() }],
+                    &ScreenCompleteness::complete_list(true),
+                    next_account_revision(),
+                );
+                for (mut destination, source) in [(older.carried_account(), newer.carried_account()), (newer.carried_account(), older.carried_account())] {
+                    destination.merge(source);
+                    assert!(destination.account.is_empty(), "a recreated screen acquired its old helper metadata (absence case {cause})");
+                    destination.merge(older.carried_account());
+                    assert!(destination.account.is_empty(), "a repeated merge lost the absence boundary");
+                }
+
+                let mut fresh = accounts_screen("notes", true);
+                fresh.title = Some("New notes".into());
+                fresh.started = Some(30);
+                fresh.actions = Some(0);
+                newer.heard(FollowEvent::Screen { screen: Box::new(fresh) }, false, cx);
+                older.heard(FollowEvent::LastUsed { name: "notes".into(), last_used: 99, actions: Some(99) }, false, cx);
+                for (mut destination, source) in [(older.carried_account(), newer.carried_account()), (newer.carried_account(), older.carried_account())] {
+                    destination.merge(source);
+                    assert_eq!(destination.account.len(), 1);
+                    let row = &destination.account[0];
+                    assert_eq!((row.title.as_deref(), row.controlled, row.started, row.last_used, row.actions), (Some("New notes"), false, Some(30), None, Some(0)));
+                }
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_complete_inventory_preserves_confirmed_metadata_during_late_merge() {
+        let mut helper = Feed::default();
+        for name in ["notes", "removed"] {
+            let mut row = accounts_screen(name, true);
+            row.title = Some(format!("Helper {name}"));
+            helper.note_account_row(&row, 1);
+            helper.account.push(row);
+        }
+        let mut listed = Feed::default();
+        listed.account_inventory(&[RemoteScreenInfo { screen_id: "notes".into(), name: "notes".into(), running: false, ..Default::default() }], &ScreenCompleteness::complete_list(true), 2);
+        // Either feed may be the destination when a lost visit and its redial are combined.
+        for (mut first, second) in [(helper.carried_account(), listed.carried_account()), (listed.carried_account(), helper.carried_account())] {
+            first.merge(second);
+            assert_eq!(first.account.len(), 1);
+            assert_eq!(first.account[0].title.as_deref(), Some("Helper notes"));
+            assert_eq!(first.account[0].state, HostScreenState::Stopped);
+            assert_eq!(first.account_name_revisions["notes"], 2);
+        }
+    }
+
+    #[test]
+    fn issue209_delayed_omission_discards_activity_from_the_previous_screen() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |_, cx| {
+            for new_activity in [false, true] {
+                let mut older = Feed::default();
+                let mut old = accounts_screen("notes", true);
+                old.title = Some("Deleted notes".into());
+                older.heard(FollowEvent::Screen { screen: Box::new(old) }, false, cx);
+                let asked = next_account_revision();
+
+                let mut newer = Feed::default();
+                let mut fresh = accounts_screen("notes", true);
+                fresh.title = Some("New notes".into());
+                fresh.actions = Some(0);
+                newer.heard(FollowEvent::Screen { screen: Box::new(fresh) }, false, cx);
+                if new_activity {
+                    newer.heard(FollowEvent::LastUsed { name: "notes".into(), last_used: 42, actions: Some(3) }, false, cx);
+                }
+                older.heard(FollowEvent::LastUsed { name: "notes".into(), last_used: 99, actions: Some(99) }, false, cx);
+                let expected = if new_activity { (Some(42), Some(3)) } else { (None, Some(0)) };
+                for (mut destination, source) in [(older.carried_account(), newer.carried_account()), (newer.carried_account(), older.carried_account())] {
+                    destination.merge(source);
+                    assert_eq!(destination.account[0].title.as_deref(), Some("New notes"));
+                    let mut merged = Feed::default();
+                    merged.restore_account(destination);
+                    // The complete omission was requested before the new helper row but
+                    // returned after the two feeds had already been merged.
+                    merged.account_inventory(&[], &ScreenCompleteness::complete_list(true), asked);
+                    assert_eq!(merged.account.len(), 1);
+                    let row = &merged.account[0];
+                    assert_eq!(row.title.as_deref(), Some("New notes"));
+                    assert_eq!((row.last_used, row.actions), expected, "activity from the omitted incarnation survived the delayed list");
+                }
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_delayed_omission_keeps_valid_activity_after_repeated_merges() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |_, cx| {
+            let mut older = Feed::default();
+            older.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("notes", true)) }, false, cx);
+            let asked = next_account_revision();
+
+            let mut first = Feed::default();
+            let mut row = accounts_screen("notes", true);
+            row.actions = Some(0);
+            first.heard(FollowEvent::Screen { screen: Box::new(row.clone()) }, false, cx);
+            let mut latest = Feed::default();
+            row.title = Some("Latest notes".into());
+            latest.heard(FollowEvent::Screen { screen: Box::new(row) }, false, cx);
+            first.heard(FollowEvent::LastUsed { name: "notes".into(), last_used: 42, actions: Some(3) }, false, cx);
+
+            older.carry_account_from(&mut first);
+            older.carry_account_from(&mut latest);
+            assert_eq!(older.account[0].title.as_deref(), Some("Latest notes"));
+            assert_eq!((older.account[0].last_used, older.account[0].actions), (Some(42), Some(3)));
+            // This feed still follows the old helper, even though its passive metadata came from the new one.
+            older.heard(FollowEvent::LastUsed { name: "notes".into(), last_used: 99, actions: Some(99) }, false, cx);
+            assert_eq!((older.account[0].last_used, older.account[0].actions), (Some(99), Some(99)));
+            older.account_inventory(&[], &ScreenCompleteness::complete_list(true), asked);
+            assert_eq!(older.account[0].title.as_deref(), Some("Latest notes"));
+            assert_eq!((older.account[0].last_used, older.account[0].actions), (Some(42), Some(3)));
+            older.heard(FollowEvent::LastUsed { name: "notes".into(), last_used: 100, actions: Some(100) }, false, cx);
+            assert_eq!((older.account[0].last_used, older.account[0].actions), (Some(42), Some(3)));
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_activity_merge_preserves_newer_state_and_removals() {
+        let row = |running, last_used, actions| {
+            let mut row = accounts_screen("notes", running);
+            row.last_used = Some(last_used);
+            row.actions = Some(actions);
+            row
+        };
+        let mut old = Feed::default();
+        let active = row(true, 60, 2);
+        old.note_account_row(&active, 2);
+        old.account_metadata_revisions.get_mut("notes").unwrap().note_activity(2, 6, 60, None);
+        old.account.push(active);
+        let mut stopped = Feed::default();
+        let stopped_row = row(false, 50, 5);
+        stopped.note_account_row(&stopped_row, 5);
+        stopped.account.push(stopped_row);
+        let mut gone = CarriedAccount::default();
+        gone.account_name_revisions.insert("notes".into(), 7);
+
+        let mut both = stopped.carried_account();
+        both.merge(old.carried_account());
+        assert_eq!((both.account[0].state, both.account[0].last_used, both.account[0].actions), (HostScreenState::Stopped, Some(60), Some(5)));
+        both.merge(gone);
+        both.merge(old.carried_account());
+        assert!(both.account.is_empty(), "old activity revived a removed row");
+    }
+
+    #[test]
+    fn issue209_complete_inventory_retires_old_helper_tombstones() {
+        use crate::ScreenCompleteness;
+        use olo_armada_proto::HostPiecesStatus;
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: true, ..Default::default() });
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            let old = app.screens_pane.account_revision();
+            for n in 0..100 {
+                app.screens_pane.feed.heard(FollowEvent::Gone { name: format!("gone-{n}") }, false, cx);
+            }
+            app.screens_pane.feed.heard(FollowEvent::Gone { name: "web".into() }, false, cx);
+            let current = app.screens_pane.account_revision();
+            app.apply_screen_inventory(Vec::new(), ScreenCompleteness::complete_list(true), Some(current), cx);
+            assert!(app.screens_pane.feed.account_name_revisions.is_empty(), "reconciled helper tombstones were kept");
+            assert!(app.screens_pane.feed.account_absence_revisions.is_empty(), "the complete empty list already records those absences");
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("new", true)) }, false, cx);
+            app.apply_screen_inventory(vec![web, agents_screen("review", "billing", true)], ScreenCompleteness::complete_list(true), Some(old), cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["new"], "the delayed older inventory resurrected pruned account or run rows");
+            assert!(app.screens_pane.feed.account_name_revisions.contains_key("new"));
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_status_loaded_preserves_newer_host_piece_receipts() {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let mut pieces = HostPiecesStatus {
+                screens_update: Some(HostScreensUpdate { id: "first".into(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } }),
+                ..Default::default()
+            };
+            app.status.as_mut().unwrap().host_pieces = Some(pieces.clone());
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            let asked = app.pushed.count();
+            let stale = app.status.clone().unwrap();
+            pieces.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Finished { reloaded: 1 };
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pieces.clone()))), cx);
+            app.message(Msg::StatusLoaded(conn.clone(), asked, Some(Box::new((stale, app.trees.clone())))), cx);
+            assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&pieces), "StatusLoaded reinstated a stale receipt");
+            let asked = app.pushed.count();
+            let stale = app.status.clone().unwrap();
+            pieces.screens_update.as_mut().unwrap().id = "next".into();
+            pieces.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Updating { step: None, permille: None };
+            app.message(Msg::Screens(ScreensMsg::UpdateRunningReply(conn.clone(), asked, Ok(ResponseData::HostPieces(pieces.clone())))), cx);
+            app.message(Msg::StatusLoaded(conn, asked, Some(Box::new((stale, app.trees.clone())))), cx);
+            assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&pieces), "StatusLoaded reinstated the previous local receipt");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_live_reads_announce_screen_receipts_once() {
+        use crate::FullSnapshot;
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            for via_status in [false, true] {
+                for phase in [HostScreensUpdatePhase::Finished { reloaded: 1 }, HostScreensUpdatePhase::Failed { reason: "fixture install failed".into() }] {
+                    let mut pieces = HostPiecesStatus {
+                        screens_update: Some(HostScreensUpdate {
+                            id: olo_armada_proto::new_id(),
+                            release: "v2026.12.10".into(),
+                            phase: HostScreensUpdatePhase::Updating { step: None, permille: None },
+                        }),
+                        ..Default::default()
+                    };
+                    app.status.as_mut().unwrap().host_pieces = Some(pieces.clone());
+                    let asked = app.pushed.count();
+                    let stale = app.status.clone().unwrap();
+                    app.message(Msg::StatusLoaded(conn.clone(), asked, Some(Box::new((stale.clone(), app.trees.clone())))), cx);
+                    assert_eq!(app.pushed.count(), asked, "an unchanged read advanced the receipt watermark");
+                    pieces.screens_update.as_mut().unwrap().phase = phase.clone();
+                    let mut status = stale.clone();
+                    status.host_pieces = Some(pieces.clone());
+                    let expected = match phase {
+                        HostScreensUpdatePhase::Failed { ref reason } => (failure_said(reason), true),
+                        _ => (format!("{} {}", olo_kit::tr!("Agent Screens updated to {}.", "v2026.12.10"), olo_kit::words::count(1, "1 screen reloaded.", "{n} screens reloaded.")), false),
+                    };
+                    app.toast = None;
+                    if via_status {
+                        app.message(Msg::StatusLoaded(conn.clone(), asked, Some(Box::new((status, app.trees.clone())))), cx);
+                    } else {
+                        let snap = FullSnapshot {
+                            active_tree: app.active_tree.clone(),
+                            asked_for: app.active_tree.clone(),
+                            status: Some(status),
+                            trees: app.trees.clone(),
+                            asked: Some(asked),
+                            ..Default::default()
+                        };
+                        app.message(Msg::Refreshed(conn.clone(), Ok(Box::new(snap))), cx);
+                    }
+                    assert_eq!(app.toast, Some(expected), "a live read silently consumed the receipt");
+                    app.toast = None;
+                    app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pieces.clone()))), cx);
+                    assert!(app.toast.is_none(), "the matching push repeated the receipt");
+                    app.message(Msg::StatusLoaded(conn.clone(), app.pushed.count(), Some(Box::new((stale, app.trees.clone())))), cx);
+                    assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&pieces), "a read regressed a terminal same-ID receipt");
+                }
+            }
+            // Two reads were dispatched before the new update was visible. The first
+            // discovers Updating and the second discovers that same update has finished.
+            let mut status = app.status.clone().unwrap();
+            status.host_pieces.as_mut().unwrap().screens_update =
+                Some(HostScreensUpdate { id: "next".into(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } });
+            let asked = app.pushed.count();
+            app.message(Msg::StatusLoaded(conn.clone(), asked, Some(Box::new((status.clone(), app.trees.clone())))), cx);
+            status.host_pieces.as_mut().unwrap().screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Finished { reloaded: 1 };
+            let snap = FullSnapshot {
+                active_tree: app.active_tree.clone(),
+                asked_for: app.active_tree.clone(),
+                status: Some(status.clone()),
+                trees: app.trees.clone(),
+                asked: Some(asked),
+                ..Default::default()
+            };
+            app.message(Msg::Refreshed(conn, Ok(Box::new(snap))), cx);
+            assert_eq!(app.status.as_ref().unwrap().host_pieces, status.host_pieces);
+            assert!(app.toast.as_ref().is_some_and(|(_, failed)| !failed));
+            // A receipt from before the connection is history.
+            status.host_pieces.as_mut().unwrap().screens_update.as_mut().unwrap().id = "history".into();
+            let baseline = FullSnapshot { active_tree: app.active_tree.clone(), status: Some(status), trees: app.trees.clone(), ..Default::default() };
+            app.toast = None;
+            app.apply_snapshot(baseline, true, cx);
+            assert!(app.toast.is_none(), "an initial listing announced an old receipt");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_late_confirmation_reply_cannot_replace_a_newer_receipt() {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let mut first = HostPiecesStatus {
+                screens_update: Some(HostScreensUpdate { id: "first".into(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } }),
+                ..Default::default()
+            };
+            app.status.as_mut().unwrap().host_pieces = Some(first.clone());
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            let late = ScreensMsg::UpdateRunningReply(conn.clone(), app.pushed.count(), Ok(ResponseData::HostPieces(first.clone())));
+            first.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Failed { reason: "first failed".into() };
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(first.clone()))), cx);
+            first.screens_update.as_mut().unwrap().id = "second".into();
+            first.screens_update.as_mut().unwrap().phase = HostScreensUpdatePhase::Finished { reloaded: 1 };
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(first.clone()))), cx);
+            app.message(Msg::Screens(late), cx);
+            assert_eq!(app.status.as_ref().unwrap().host_pieces.as_ref(), Some(&first), "the late confirmation replaced the newer receipt");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_helper_delta_only_supersedes_its_own_screen() {
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("old", false)]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                ..Default::default()
+            });
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![web]))), cx);
+            app.ask_update_running(cx);
+            let serial = app.screens_pane.update_dialog.as_ref().unwrap().serial;
+            app.screens_pane.feed.heard(FollowEvent::Gone { name: "old".into() }, false, cx);
+            app.screens_listed(cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["web"], "an unrelated helper delta stopped web");
+            assert_eq!(app.screens_pane.update_dialog.as_ref().map(|dialog| dialog.serial), Some(serial));
+            app.screens_pane.feed.heard(FollowEvent::Gone { name: "web".into() }, false, cx);
+            app.screens_listed(cx);
+            assert!(app.running_screen_names_for_hold().is_empty());
+            assert!(app.screens_pane.update_dialog.is_none());
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![web]))), cx);
+            app.screens_pane.feed.heard(FollowEvent::Snapshot { proto: 1, status: app.screens_pane.feed.status.clone().unwrap(), screens: Vec::new() }, false, cx);
+            app.screens_listed(cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["web"], "a snapshot without web does not establish that it stopped");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_partial_account_read_does_not_supersede_helper() {
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState, ScreenInventory};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                ..Default::default()
+            });
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![web.clone()]))), cx);
+            app.screens_pane.feed.heard(FollowEvent::Gone { name: "web".into() }, false, cx);
+            app.screens_listed(cx);
+            app.message(
+                Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory {
+                    screens: vec![web, agents_screen("review", "billing", true)],
+                    complete: false,
+                    account_complete: false,
+                    account_unknown: Some(false),
+                    ..Default::default()
+                }))),
+                cx,
+            );
+            assert_eq!(app.running_screen_names_for_hold(), ["review@r6"], "the partial account read revived web");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_incomplete_reconnect_retains_carried_account_evidence() {
+        use crate::{FullSnapshot, ScreenCompleteness};
+        use olo_armada_proto::HostPiecesStatus;
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            for gone in [true, false] {
+                app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+                app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: true, ..Default::default() });
+                if gone {
+                    app.screens_pane.feed.heard(FollowEvent::Gone { name: "web".into() }, false, cx);
+                } else {
+                    app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+                    let stopped = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() };
+                    app.apply_screen_inventory(vec![stopped], ScreenCompleteness::complete_list(true), None, cx);
+                }
+                let host = app.screens_pane.host.clone().unwrap_or_else(|| "fixture".into());
+                app.screens_pane.host = Some(host.clone());
+                let dial_revision = next_account_revision();
+                let mut incoming = Feed::default();
+                let status = app.screens_pane.feed.status.clone().unwrap();
+                incoming.heard(FollowEvent::Snapshot { proto: 1, status, screens: Vec::new() }, false, cx);
+                app.screens_pane.resume(host, incoming, cx);
+                let stale = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+                let initial = FullSnapshot {
+                    active_tree: app.active_tree.clone(),
+                    status: app.status.clone(),
+                    trees: app.trees.clone(),
+                    screens: vec![stale],
+                    screens_inventory_revision: Some(dial_revision),
+                    screen_completeness: ScreenCompleteness { inventory_supported: true, complete: false, account_complete: false, account_unknown: Some(false), ..Default::default() },
+                    ..Default::default()
+                };
+                app.apply_snapshot(initial, true, cx);
+                assert!(app.running_screen_names_for_hold().is_empty(), "an incomplete reconnect revived a carried account screen (gone={gone})");
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_complete_account_list_retires_absent_helper_rows() {
+        use olo_armada_proto::HostPiecesStatus;
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let dir = crate::test_dir::TestDir::new("account-reconcile");
+        let sock = dir.join("d.sock");
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, String::new()));
+        screen_tree_ask(&window, move |app, cx| {
+            let user = app.conn.as_ref().unwrap().user().clone();
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: true, ..Default::default() });
+            let sibling = agents_screen("review", "billing", true);
+            for was_listed in [true, false] {
+                app.screens_pane.seed_ready_for_test(Vec::new());
+                app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", true)) }, false, cx);
+                app.screens = if was_listed { vec![RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() }] } else { Vec::new() };
+                if was_listed {
+                    use crate::FullSnapshot;
+                    let revision = next_account_revision();
+                    let host = app.screens_pane.host.clone().unwrap_or_else(|| "fixture".into());
+                    app.screens_pane.host = Some(host.clone());
+                    app.screens_pane.resume(host, Feed::default(), cx);
+                    let initial = FullSnapshot {
+                        active_tree: app.active_tree.clone(),
+                        status: app.status.clone(),
+                        trees: app.trees.clone(),
+                        screens: vec![sibling.clone()],
+                        screen_completeness: ScreenCompleteness::complete_list(true),
+                        screens_inventory_revision: Some(revision),
+                        screens_helper_revision: Some(revision),
+                        ..Default::default()
+                    };
+                    app.apply_snapshot(initial, true, cx);
+                } else {
+                    app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![sibling.clone()]))), cx);
+                }
+                assert!(app.screens_pane.feed.account.iter().all(|screen| screen.name != "web"), "a complete account list retained an absent helper row (was_listed={was_listed})");
+                assert_eq!(app.running_screen_names_for_hold(), ["review@r6"]);
+            }
+            // A stopped account screen is hidden while the personal run's copy runs.
+            let mut account = accounts_screen("web", false);
+            account.title = Some("Account notes".into());
+            account.actions = Some(7);
+            app.screens_pane.seed_ready_for_test(Vec::new());
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(account) }, false, cx);
+            app.message(Msg::Screens(ScreensMsg::ShowStopped(true)), cx);
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![agents_screen("web", "billing", true)]))), cx);
+            assert!(!app.screens_pane.screens.iter().any(|screen| screen.name == "web"));
+            assert_eq!(app.running_screen_names_for_hold(), ["web@r3"]);
+            let stopped = RemoteScreenInfo { screen_id: "web".into(), name: "Account notes".into(), running: false, ..Default::default() };
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![stopped]))), cx);
+            let returned = app.screens_pane.screens.iter().find(|screen| screen.name == "web").expect("the stopped account screen did not return after the run stopped");
+            assert_eq!(returned.state, HostScreenState::Stopped);
+            assert_eq!(returned.title.as_deref(), Some("Account notes"));
+            assert_eq!(returned.actions, Some(7));
+            assert!(app.running_screen_names_for_hold().is_empty());
+            // The list was requested before the helper reported a new account screen.
+            let asked = app.screens_pane.account_revision();
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("new", true)) }, false, cx);
+            app.apply_screen_inventory(vec![sibling], crate::ScreenCompleteness::complete_list(true), Some(asked), cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["new", "review@r6"]);
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_hidden_account_row_stays_hidden_after_partial_run_retirement() {
+        use olo_armada_proto::{HostPiecesStatus, ScreenInventory};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let dir = crate::test_dir::TestDir::new("hidden-account-copy");
+        let sock = dir.join("d.sock");
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, String::new()));
+        screen_tree_ask(&window, move |app, cx| {
+            let user = app.conn.as_ref().unwrap().user().clone();
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: true, ..Default::default() });
+            app.message(Msg::Screens(ScreensMsg::ShowStopped(true)), cx);
+            let partial =
+                ScreenInventory { complete: false, account_complete: false, account_unknown: Some(false), unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), ..Default::default() };
+            let visible = |app: &ArmadaApp| app.screens_pane.screens.iter().any(|screen| screen.name == "web");
+            for (helper_confirms, returns_on_complete) in [(false, false), (false, true), (true, false)] {
+                app.screens_pane.seed_ready_for_test(Vec::new());
+                app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+                app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![agents_screen("web", "billing", true)]))), cx);
+                assert!(!visible(app));
+                app.message(Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(partial.clone()))), cx);
+                assert!(!visible(app), "a deleted carried screen resurfaced when its namesake run retired during an unavailable account list");
+                let host = app.screens_pane.host.clone().unwrap_or_else(|| "fixture".into());
+                app.screens_pane.host = Some(host.clone());
+                app.screens_pane.resume(host, Feed::default(), cx);
+                app.screens_listed(cx);
+                assert!(!visible(app), "an incomplete reconnect revealed the hidden account row");
+                if helper_confirms {
+                    app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+                    app.screens_listed(cx);
+                    assert!(visible(app), "new helper evidence did not reveal its account screen");
+                } else if returns_on_complete {
+                    let stopped = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() };
+                    app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![stopped]))), cx);
+                    assert!(visible(app), "the bare ID on a fresh complete list did not reveal its stopped account row");
+                } else {
+                    app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(Vec::new()))), cx);
+                    assert!(!app.screens_pane.feed.account.iter().any(|screen| screen.name == "web"), "a complete empty account list did not retire the hidden row");
+                    assert!(!visible(app));
+                }
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_dev_inventory_reconciles_account_rows_without_update_capability() {
+        use crate::{FullSnapshot, ScreenCompleteness};
+        use olo_armada_proto::{HostPiecesStatus, ScreenInventory};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let dir = crate::test_dir::TestDir::new("dev-account-inventory");
+        let sock = dir.join("d.sock");
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, String::new()));
+        screen_tree_ask(&window, move |app, cx| {
+            let user = app.conn.as_ref().unwrap().user().clone();
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.message(Msg::Screens(ScreensMsg::ShowStopped(true)), cx);
+            let complete = |screens| ScreenInventory { screens, complete: true, account_complete: true, ..Default::default() };
+            let partial = ScreenInventory { complete: false, account_complete: false, account_unknown: Some(false), ..Default::default() };
+            let visible = |app: &ArmadaApp| app.screens_pane.screens.iter().any(|screen| screen.name == "web");
+            let mut observations = Vec::new();
+            for was_release in [false, true] {
+                app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", false)]);
+                app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: was_release, ..Default::default() });
+                app.message(Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(complete(vec![agents_screen("web", "billing", true)])))), cx);
+                assert!(!visible(app));
+                app.message(Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(partial.clone()))), cx);
+                let hidden = !visible(app);
+                let host = app.screens_pane.host.clone().unwrap_or_else(|| "fixture".into());
+                app.screens_pane.host = Some(host.clone());
+                let revision = next_account_revision();
+                app.screens_pane.resume(host, Feed::default(), cx);
+                app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus::default());
+                let mut returned = complete(vec![RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), ..Default::default() }]);
+                app.apply_snapshot(
+                    FullSnapshot {
+                        active_tree: app.active_tree.clone(),
+                        trees: app.trees.clone(),
+                        status: app.status.clone(),
+                        screen_completeness: ScreenCompleteness::from(&returned),
+                        screens: std::mem::take(&mut returned.screens),
+                        screens_inventory_revision: Some(revision),
+                        ..Default::default()
+                    },
+                    true,
+                    cx,
+                );
+                observations.push((was_release, hidden, visible(app)));
+            }
+            assert_eq!(observations, [(false, true, true), (true, true, true)], "dev inventory lost the hidden marker or failed to clear it on a complete bare-ID reconnect");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_restarting_the_helper_keeps_account_rows_and_replacements() {
+        use olo_armada_proto::ScreenInventory;
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let dir = crate::test_dir::TestDir::new("restart-screen-helper");
+        let sock = dir.join("d.sock");
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, String::new()));
+        screen_tree_ask(&window, move |app, cx| {
+            let user = app.conn.as_ref().unwrap().user().clone();
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.connected_host_id = Some("fixture".into());
+            app.screens_pane.host = app.connected_host_id.clone();
+            app.active_tree = Some("billing".into());
+            app.trees = vec![crate::projects::test_host::project("billing", "Billing", 1)];
+            app.screens_pane.show_stopped = true;
+            let mut run = agents_screen("web", "billing", true);
+            run.screen_id = "web@r6".into();
+            let notes = RemoteScreenInfo { screen_id: "notes".into(), name: "notes".into(), running: true, ..Default::default() };
+            let mut observations = Vec::new();
+            for try_again in [true, false] {
+                app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", false), accounts_screen("notes", true)]);
+                app.screens_inventory_told(ScreenInventory { screens: vec![run.clone(), notes.clone()], complete: true, account_complete: true, ..Default::default() }, cx);
+                let status = app.screens_pane.feed.status.clone().unwrap();
+                app.screens_pane.feed.ended();
+                if try_again {
+                    app.screens_message(ScreensMsg::TryAgain, cx);
+                } else {
+                    app.screens_ask_again(cx);
+                }
+                let carried = app.screens_pane.feed.account.iter().any(|s| s.name == "notes");
+                app.screens_pane.feed.heard(FollowEvent::Snapshot { proto: 1, status, screens: vec![accounts_screen("web", false)] }, false, cx);
+                app.screens_listed(cx);
+                let notes = app.screens_pane.feed.account.iter().any(|s| s.name == "notes" && s.state == HostScreenState::Running);
+                let hidden = !app.screens_pane.screens.iter().any(|s| s.name == "web");
+                observations.push((try_again, carried, notes, hidden));
+            }
+            assert_eq!(observations, [(true, true, true, true), (false, true, true, true)], "a restarted helper discarded the carried rows or confirmed replacement");
+            app.screens_inventory_told(
+                ScreenInventory {
+                    screens: vec![run, RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), ..Default::default() }],
+                    complete: true,
+                    account_complete: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert!(app.screens_pane.screens.iter().any(|s| s.name == "web" && s.state == HostScreenState::Stopped), "the fresh complete account list did not reveal the distinct stopped screen");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_stopped_setup_never_dispatches_the_helper() {
+        let dir = crate::test_dir::TestDir::new("stopped-setup");
+        let sock = dir.join("d.sock");
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        crate::transport::test_roads::shell_answers(&sock, move |_| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            (true, "olo-ended:0\n".into())
+        });
+        let shell = crate::transport::test_roads::shell(&sock);
+        let stopped = FollowStop::default();
+        stopped.cancel();
+        let result = crate::screens_host::run_saying(&shell, &["install"], |_| (), &stopped);
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "a setup cancelled before dispatch still invoked the helper");
+        assert_eq!(result, Err("Stopped.".into()));
+    }
+
+    #[test]
+    fn issue209_disconnect_retires_setup_and_ignores_old_completion() {
+        use crate::heard_while_listed::{Seen, local, observed_host, window_of};
+        use crate::projects::test_host::WAIT;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("screen-setup-reconnect");
+        let sock = dir.join("d.sock");
+        let (events, heard) = std::sync::mpsc::channel();
+        let _host = observed_host(&sock, true, Vec::new(), Vec::new(), Vec::new(), Some(events));
+        let (started, starts) = std::sync::mpsc::channel();
+        let (release_first, first) = tokio::sync::oneshot::channel();
+        let (release_second, second) = tokio::sync::oneshot::channel();
+        let gates = std::sync::Mutex::new(std::collections::VecDeque::from([first, second]));
+        crate::transport::test_roads::shell_follow_answers(
+            &sock,
+            |_| (false, String::new()),
+            move |command| {
+                let gate = command.contains(" screen 'install'").then(|| {
+                    let gate = gates.lock().unwrap().pop_front().expect("only two installs should start");
+                    let _ = started.send(());
+                    gate
+                });
+                async move {
+                    if let Some(gate) = gate {
+                        let _ = gate.await;
+                        return (true, "olo-ended:0\n".into());
+                    }
+                    (false, String::new())
+                }
+            },
+        );
+        let window = window_of(vec![local("box", &sock)]);
+        let await_connected = || {
+            let deadline = Instant::now() + WAIT;
+            while !screen_tree_ask(&window, |app, _| app.conn.is_some() && app.connected_host_id.as_deref() == Some("box")) {
+                assert!(Instant::now() < deadline, "the host did not connect");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        await_connected();
+        let (first_id, old_stop) = screen_tree_ask(&window, |app, cx| {
+            app.screens_message(ScreensMsg::SetUp, cx);
+            let install = app.screens_pane.install.as_ref().unwrap();
+            (install.id, install.stop.clone())
+        });
+        starts.recv_timeout(WAIT).expect("the first setup did not start");
+        screen_tree_ask(&window, |app, cx| {
+            app.disconnect_host("box", cx);
+            app.reconnect_host("box", false, cx);
+        });
+        await_connected();
+        let stopped = old_stop.is_stopped();
+        let deadline = Instant::now() + WAIT;
+        while (!release_first.is_closed() || Arc::strong_count(&old_stop) != 1) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let retired = release_first.is_closed() && Arc::strong_count(&old_stop) == 1;
+        screen_tree_ask(&window, |app, cx| app.screens_message(ScreensMsg::SetUp, cx));
+        starts.recv_timeout(WAIT).expect("the second setup did not start");
+        let (progress_unchanged, install_kept) = screen_tree_ask(&window, move |app, cx| {
+            let install = app.screens_pane.install.as_ref().unwrap();
+            let id = install.id;
+            assert!(id > first_id, "a new install reused the old identity");
+            let stop = install.stop.clone();
+            let tick = install.tick;
+            let doing = install.doing.clone();
+            let phase = install.phase;
+            app.screens_message(ScreensMsg::SetUpTick(first_id), cx);
+            app.screens_message(ScreensMsg::SetUpSaid("box".into(), first_id, r#"{"doing":"old progress","fraction":0.25}"#.into()), cx);
+            app.screens_message(ScreensMsg::SetUpSaid("box".into(), first_id, r#"{"held":["old"]}"#.into()), cx);
+            app.screens_message(ScreensMsg::SetUpSaid("box".into(), first_id, r#"{"error":"old failure"}"#.into()), cx);
+            let progress_unchanged = app.screens_pane.install.as_ref().is_some_and(|i| i.doing == doing && i.phase == phase && i.fraction.is_none() && i.held.is_empty() && i.errors.is_empty());
+            app.screens_message(ScreensMsg::SetUpEnded("box".into(), first_id, Ok(())), cx);
+            let install_kept = app.screens_pane.install.as_ref().is_some_and(|i| i.id == id && Arc::ptr_eq(&i.stop, &stop) && i.tick == tick && !i.stop.is_stopped());
+            (progress_unchanged, install_kept && app.screens_pane.failed.is_none() && app.screens_pane.held_by.is_empty())
+        });
+        assert_eq!(
+            (stopped, retired, progress_unchanged, install_kept),
+            (true, true, true, true),
+            "the silent setup worker did not retire on disconnect or its old messages changed the second install"
+        );
+        let deadline = Instant::now() + Duration::from_millis(200);
+        assert!(
+            !std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry),
+            "the first install triggered HostSyncRetry"
+        );
+        drop(release_first);
+        release_second.send(()).unwrap();
+        let deadline = Instant::now() + WAIT;
+        assert!(
+            std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry),
+            "the second install did not finish and retry HostSync"
+        );
+        screen_tree_ask(&window, |app, _| assert!(app.screens_pane.install.is_none() && app.screens_pane.failed.is_none() && app.screens_pane.held_by.is_empty()));
+        let deadline = Instant::now() + Duration::from_millis(200);
+        assert!(
+            !std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry),
+            "a retired install also requested HostSyncRetry"
+        );
+        window.close();
+    }
+
+    #[test]
+    fn issue209_disconnecting_a_waiting_host_discards_its_old_account_feed() {
+        use crate::heard_while_listed::{inventory_host, local, window_of};
+        use crate::projects::test_host::WAIT;
+        use olo_armada_proto::ScreenInventory;
+        let _lint = olo_kit::lint::Lint::new();
+        for endpoint_change in [true, false] {
+            let dir = crate::test_dir::TestDir::new("waiting-host-feed");
+            let (old, new) = (dir.join("a.sock"), dir.join("b.sock"));
+            let listed = RemoteScreenInfo { screen_id: "old".into(), name: "old".into(), running: true, ..Default::default() };
+            let unknown = ScreenInventory { account_unknown: Some(true), ..Default::default() };
+            let (fixture, _old) = inventory_host(&old, ScreenInventory { screens: vec![listed], complete: true, account_complete: true, ..Default::default() });
+            let (_new_fixture, _new) = inventory_host(&new, unknown.clone());
+            let window = window_of(vec![local("box", &old)]);
+            let wait_for = || {
+                let deadline = std::time::Instant::now() + WAIT;
+                while !screen_tree_ask(&window, |app, _| app.connected_host_id.as_deref() == Some("box") && app.conn.is_some()) {
+                    assert!(std::time::Instant::now() < deadline, "host did not connect");
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+            wait_for();
+            screen_tree_ask(&window, move |app, cx| {
+                app.screens_pane.seed_ready_for_test(vec![accounts_screen("old", true)]);
+                app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("carried", true)) }, false, cx);
+                app.screens_listed(cx);
+                let generation = app.connections.generation("box").unwrap();
+                app.lost("box", generation, "a test lost its connection", cx);
+                assert!(app.conn.is_none() && matches!(app.connections.states().get("box"), Some(crate::host_dialog::HostState::Unreachable(_))));
+                if endpoint_change {
+                    app.config.hosts[0] = local("box", &new);
+                    app.reconcile_hosts(cx);
+                } else {
+                    fixture.set_inventory(unknown);
+                    app.disconnect_host("box", cx);
+                    app.reconnect_host("box", false, cx);
+                }
+            });
+            wait_for();
+            screen_tree_ask(&window, move |app, cx| {
+                assert!(
+                    app.screens_pane.feed.account.is_empty() && app.screens_pane.feed.status.is_none(),
+                    "the old account feed survived a waiting-host disconnect (endpoint_change={endpoint_change})"
+                );
+                assert!(!app.running_screen_names_for_hold().iter().any(|name| name == "old" || name == "carried"));
+                app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("fresh", true)) }, false, cx);
+                app.screens_listed(cx);
+                assert_eq!(app.running_screen_names_for_hold(), ["fresh"]);
+            });
+            window.close();
+        }
+    }
+
+    #[test]
+    fn issue209_unknown_account_inventory_keeps_a_distinct_stopped_screen() {
+        use olo_armada_proto::ScreenInventory;
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let dir = crate::test_dir::TestDir::new("unknown-account");
+        let sock = dir.join("d.sock");
+        crate::transport::test_roads::shell_answers(&sock, |_| (true, String::new()));
+        screen_tree_ask(&window, move |app, cx| {
+            let user = app.conn.as_ref().unwrap().user().clone();
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.active_tree = Some("billing".to_owned());
+            app.trees = vec![crate::projects::test_host::project("billing", "Billing", 1)];
+            app.message(Msg::Screens(ScreensMsg::ShowStopped(true)), cx);
+            let mut run = agents_screen("web", "billing", true);
+            run.screen_id = "web@r6".into();
+            let bare = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() };
+            let partial = ScreenInventory { screens: vec![run.clone()], complete: false, account_complete: false, account_unknown: Some(true), ..Default::default() };
+            let visible = |app: &ArmadaApp| {
+                app.screens_pane.screens.iter().any(|screen| screen.name == "web" && screen.state == HostScreenState::Stopped)
+                    && app.screens_pane.screens.iter().any(|screen| screen.name == "web@r6" && screen.state == HostScreenState::Running)
+            };
+            let mut kept = Vec::new();
+            for reconnect in [false, true] {
+                app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", false)]);
+                if reconnect {
+                    app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![bare.clone(), run.clone()]))), cx);
+                    assert!(visible(app), "the complete list contains two distinct screens");
+                    let host = app.screens_pane.host.clone().unwrap_or_else(|| "fixture".into());
+                    app.screens_pane.host = Some(host.clone());
+                    let revision = next_account_revision();
+                    app.screens_pane.resume(host, Feed::default(), cx);
+                    app.apply_snapshot(
+                        FullSnapshot {
+                            active_tree: app.active_tree.clone(),
+                            trees: app.trees.clone(),
+                            status: app.status.clone(),
+                            screens: partial.screens.clone(),
+                            screen_completeness: ScreenCompleteness::from(&partial),
+                            screens_inventory_revision: Some(revision),
+                            ..Default::default()
+                        },
+                        true,
+                        cx,
+                    );
+                } else {
+                    app.message(Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(partial.clone()))), cx);
+                }
+                let initial = visible(app);
+                app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+                app.screens_listed(cx);
+                kept.push((reconnect, initial, visible(app)));
+            }
+            assert_eq!(kept, [(false, true, true), (true, true, true)], "an unknown account source hid the distinct stopped account screen");
+
+            // A verified replacement remains hidden even if the helper first reports
+            // its stopped copy after the complete list, and the next account read fails.
+            app.screens_pane.seed_ready_for_test(Vec::new());
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![run]))), cx);
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+            app.screens_listed(cx);
+            assert!(!visible(app));
+            app.message(Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(partial.clone()))), cx);
+            assert!(!visible(app), "a confirmed replacement became visible after an unavailable account read");
+            let host = app.screens_pane.host.clone().unwrap();
+            app.screens_pane.resume(host, Feed::default(), cx);
+            app.screens_listed(cx);
+            assert!(!visible(app), "a same-host reconnect lost confirmed replacement evidence");
+
+            let host = app.screens_pane.host.clone().unwrap();
+            let revision = next_account_revision();
+            let mut changed_run = partial.clone();
+            changed_run.screens[0].screen_id = "web@r7".into();
+            app.screens_pane.resume(host, Feed::default(), cx);
+            app.apply_snapshot(
+                FullSnapshot {
+                    active_tree: app.active_tree.clone(),
+                    trees: app.trees.clone(),
+                    status: app.status.clone(),
+                    screens: changed_run.screens.clone(),
+                    screen_completeness: ScreenCompleteness::from(&changed_run),
+                    screens_inventory_revision: Some(revision),
+                    ..Default::default()
+                },
+                true,
+                cx,
+            );
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+            app.screens_listed(cx);
+            assert!(
+                app.screens_pane.screens.iter().any(|screen| screen.name == "web" && screen.state == HostScreenState::Stopped)
+                    && app.screens_pane.screens.iter().any(|screen| screen.name == "web@r7" && screen.state == HostScreenState::Running),
+                "replacement evidence from r6 hid the distinct account screen alongside r7"
+            );
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![bare]))), cx);
+            assert!(
+                app.screens_pane.screens.iter().any(|screen| screen.name == "web" && screen.state == HostScreenState::Stopped),
+                "the stopped account screen did not return after a complete bare-ID list"
+            );
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_unproven_screen_lists_do_not_reconcile_the_helper() {
+        use olo_armada_proto::{HostPiecesStatus, ScreenInventory};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screen_completeness = ScreenCompleteness::default();
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: true, ..Default::default() });
+            let stamp = app.screens_helper_revision;
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(Vec::new()))), cx);
+            let preserved = app.running_screen_names_for_hold() == ["web"] && app.screens_helper_revision == stamp;
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus::default());
+            app.message(Msg::Push(Box::new(ServerPush::ScreenInventoryUpdated(ScreenInventory { complete: true, account_complete: true, ..Default::default() }))), cx);
+            let reconciled = app.screens_pane.feed.account.is_empty() && app.screens_helper_revision > stamp;
+            assert!(preserved && reconciled, "unproven list preserved helper={preserved}, modern dev evidence reconciled helper={reconciled}");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_older_inventory_cannot_replace_newer_run_rows() {
+        use crate::{FullSnapshot, ScreenCompleteness};
+        use olo_armada_proto::HostPiecesStatus;
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: true, ..Default::default() });
+            let conn = Arc::downgrade(app.conn.as_ref().unwrap());
+            for distinct in [false, true] {
+                let old_rows = vec![agents_screen("qa", "billing", false)];
+                let asked = app.pushed.count();
+                let old = FullSnapshot {
+                    active_tree: app.active_tree.clone(),
+                    asked_for: app.active_tree.clone(),
+                    status: app.status.clone(),
+                    trees: app.trees.clone(),
+                    screens: old_rows,
+                    screen_completeness: ScreenCompleteness::complete_list(true),
+                    screens_inventory_revision: Some(app.screens_pane.account_revision()),
+                    asked: Some(asked),
+                    ..Default::default()
+                };
+                let rows = if distinct { vec![agents_screen("review", "billing", true)] } else { vec![agents_screen("qa", "billing", true)] };
+                let completeness = if distinct {
+                    ScreenCompleteness {
+                        inventory_supported: true,
+                        complete: false,
+                        account_complete: false,
+                        unavailable_runs: Some(vec!["other".into()]),
+                        unknown_runs: Some(vec!["other".into()]),
+                        account_unknown: Some(false),
+                    }
+                } else {
+                    ScreenCompleteness::complete_list(true)
+                };
+                let newer = FullSnapshot {
+                    active_tree: app.active_tree.clone(),
+                    asked_for: app.active_tree.clone(),
+                    status: app.status.clone(),
+                    trees: app.trees.clone(),
+                    screens: rows.clone(),
+                    screens_inventory_revision: Some(app.screens_pane.account_revision()),
+                    screen_completeness: completeness.clone(),
+                    asked: Some(asked),
+                    ..Default::default()
+                };
+                app.message(Msg::Refreshed(conn.clone(), Ok(Box::new(newer))), cx);
+                app.message(Msg::Refreshed(conn.clone(), Ok(Box::new(old))), cx);
+                assert_eq!(app.screens, rows, "an older read replaced the newer run rows (distinct={distinct})");
+                assert_eq!(app.screen_completeness.complete, completeness.complete);
+                assert_eq!(app.screen_completeness.account_complete, completeness.account_complete);
+                assert_eq!(app.screen_completeness.unavailable_runs, completeness.unavailable_runs);
+                assert_eq!(app.screen_completeness.unknown_runs, completeness.unknown_runs);
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_reconnect_listing_supersedes_only_carried_helper_rows() {
+        use crate::FullSnapshot;
+        use olo_armada_proto::HostPiecesStatus;
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(Vec::new());
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+            let host = app.screens_pane.host.clone().unwrap_or_else(|| "fixture".into());
+            app.screens_pane.host = Some(host.clone());
+            let dial_revision = next_account_revision();
+            app.screens_pane.resume(host, Feed::default(), cx);
+            app.status.as_mut().unwrap().host_pieces = Some(HostPiecesStatus { can_update_running_screens: true, ..Default::default() });
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() };
+            let initial = FullSnapshot {
+                active_tree: app.active_tree.clone(),
+                status: app.status.clone(),
+                trees: app.trees.clone(),
+                screens: vec![web],
+                screen_completeness: ScreenCompleteness::complete_list(true),
+                screens_inventory_revision: Some(dial_revision),
+                ..Default::default()
+            };
+            app.apply_snapshot(initial.clone(), true, cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["web"], "carried helper evidence superseded the new connection");
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", false)) }, false, cx);
+            app.apply_snapshot(initial, true, cx);
+            assert!(app.running_screen_names_for_hold().is_empty(), "new helper evidence was lost on foregrounding");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_initial_listing_does_not_supersede_background_helper() {
+        use crate::FullSnapshot;
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(Vec::new());
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                ..Default::default()
+            });
+            let web = RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() };
+            let initial = FullSnapshot {
+                active_tree: app.active_tree.clone(),
+                asked_for: app.active_tree.clone(),
+                status: app.status.clone(),
+                trees: app.trees.clone(),
+                screens: vec![web],
+                screen_completeness: ScreenCompleteness::complete_list(true),
+                ..Default::default()
+            };
+            app.screens_pane.feed.heard(FollowEvent::Screen { screen: Box::new(accounts_screen("web", true)) }, false, cx);
+            app.apply_snapshot(initial, true, cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["web"], "the initial listing overwrote the background helper");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_refreshed_preserves_newer_host_piece_receipts() {
+        use crate::FullSnapshot;
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(Vec::new());
+            let receipt = HostScreensUpdate { id: "first".into(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } };
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Updating, ..Default::default() },
+                screens_update: Some(receipt.clone()),
+                ..Default::default()
+            });
+            let conn = app.conn.clone().unwrap();
+            let snapshot = |app: &ArmadaApp| FullSnapshot {
+                active_tree: app.active_tree.clone(),
+                asked_for: app.active_tree.clone(),
+                status: app.status.clone(),
+                trees: app.trees.clone(),
+                asked: Some(app.pushed.count()),
+                ..Default::default()
+            };
+            let late = snapshot(app);
+            let mut finished = app.status.as_ref().unwrap().host_pieces.clone().unwrap();
+            finished.screens.sync = PieceSyncState::Current;
+            finished.screens_update = Some(HostScreensUpdate { phase: HostScreensUpdatePhase::Finished { reloaded: 1 }, ..receipt });
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(finished.clone()))), cx);
+            app.message(Msg::Refreshed(Arc::downgrade(&conn), Ok(Box::new(late))), cx);
+            let retained_final = app.status.as_ref().unwrap().host_pieces == Some(finished.clone());
+
+            let late = snapshot(app);
+            let next = HostScreensUpdate { id: "second".into(), release: "v2026.12.11".into(), phase: HostScreensUpdatePhase::Updating { step: None, permille: None } };
+            let mut reply = finished;
+            reply.screens_update = Some(next.clone());
+            app.message(Msg::Screens(ScreensMsg::UpdateRunningReply(Arc::downgrade(&conn), app.pushed.count(), Ok(ResponseData::HostPieces(reply)))), cx);
+            app.message(Msg::Refreshed(Arc::downgrade(&conn), Ok(Box::new(late))), cx);
+            let retained_local = app.status.as_ref().unwrap().host_pieces.as_ref().and_then(|pieces| pieces.screens_update.as_ref()) == Some(&next);
+            assert!(retained_final && retained_local, "refresh retained final push={retained_final}, local update receipt={retained_local}");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_refreshed_inventory_reconciles_account_helper() {
+        use crate::{FullSnapshot, ScreenCompleteness};
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.seed_ready_for_test(vec![accounts_screen("web", true)]);
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.10".into());
+            status.host_pieces = Some(HostPiecesStatus {
+                can_update_running_screens: true,
+                daemon_release: Some("v2026.12.10".into()),
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.07".into()), sync: PieceSyncState::Held { screens: vec!["web".into()] }, ..Default::default() },
+                ..Default::default()
+            });
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.screens = vec![RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: true, ..Default::default() }];
+            for (screen_completeness, screens) in [
+                (
+                    ScreenCompleteness {
+                        inventory_supported: true,
+                        complete: false,
+                        account_complete: false,
+                        unavailable_runs: Some(Vec::new()),
+                        unknown_runs: Some(Vec::new()),
+                        account_unknown: Some(true),
+                    },
+                    Vec::new(),
+                ),
+                (ScreenCompleteness::complete_list(true), vec![RemoteScreenInfo { screen_id: "web".into(), name: "web".into(), running: false, ..Default::default() }]),
+            ] {
+                let account_complete = screen_completeness.account_complete;
+                let snap = FullSnapshot {
+                    asked_for: app.active_tree.clone(),
+                    active_tree: app.active_tree.clone(),
+                    status: app.status.clone(),
+                    trees: app.trees.clone(),
+                    screens,
+                    screen_completeness,
+                    ..Default::default()
+                };
+                app.message(Msg::Refreshed(from.clone(), Ok(Box::new(snap))), cx);
+                assert_eq!(app.screens_pane.feed.account[0].state == HostScreenState::Running, !account_complete);
+            }
+            assert!(app.running_screen_names_for_hold().is_empty());
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_missing_or_newer_install_receipt_reports_the_failure() {
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            for (installed, release) in [(false, None), (true, Some("v2026.12.11"))] {
+                let reason = "the requested release was not installed";
+                let status = HostPiecesStatus {
+                    daemon_release: Some("v2026.12.10".into()),
+                    screens: HostPieceInfo { installed, release: release.map(str::to_owned), sync: PieceSyncState::Failed { reason: reason.into() }, ..Default::default() },
+                    screens_isolate: true,
+                    screens_update: Some(HostScreensUpdate { id: olo_armada_proto::new_id(), release: "v2026.12.10".into(), phase: HostScreensUpdatePhase::Failed { reason: reason.into() } }),
+                    ..Default::default()
+                };
+                app.toast = None;
+                app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(status))), cx);
+                assert_eq!(app.toast, Some((failure_said(reason), true)), "the failure receipt disappeared");
+            }
+        });
+        window.close();
+    }
+
+    #[test]
+    fn issue209_pool_push_does_not_repeat_an_existing_screens_receipt() {
+        use olo_armada_proto::{HostPiecesStatus, HostScreensUpdate, HostScreensUpdatePhase};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            let mut snapshot = HostPiecesStatus {
+                screens_update: Some(HostScreensUpdate { id: "old".into(), release: "v2026.12.10.3".into(), phase: HostScreensUpdatePhase::Finished { reloaded: 1 } }),
+                ..Default::default()
+            };
+            app.status.as_mut().unwrap().host_pieces = Some(snapshot.clone());
+            app.screens_pane.failed = Some("current failure".into());
+            snapshot.pool.installed = true;
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(snapshot.clone()))), cx);
+            assert_eq!(app.screens_pane.failed.as_deref(), Some("current failure"), "the old success erased the current failure");
+            assert!(app.toast.is_none(), "the old success appeared again");
+
+            snapshot.screens_update.as_mut().unwrap().id = "new".into();
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(snapshot))), cx);
+            let expected = format!("{} {}", olo_kit::tr!("Agent Screens updated to {}.", "v2026.12.10.3"), olo_kit::words::count(1, "1 screen reloaded.", "{n} screens reloaded."));
+            assert_eq!(app.toast, Some((expected, false)));
+        });
+        window.close();
+    }
+
+    #[test]
+    fn hidden_last_used_refreshes_screen_pane_metadata_on_reveal() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("hidden-last-used");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Hidden LastUsed", 960., 640.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn.clone());
+            app.window_visible = true;
+            app.tab = MainTab::Screens;
+            let opener = Arc::new(ArmadaScreens::new(crate::transport::HostShell::Test(crate::transport::test_roads::ShellAnswers::command_only(|_| (true, String::new())))));
+            let from = Arc::downgrade(&opener);
+            app.screens_pane.feed.opener = Some(opener);
+            app.screens_pane.feed.helper = Helper::Ready(Default::default());
+            app.screens_pane.feed.status = Some(HostScreenStatus { installed: Some("0.1".into()), not_set_up_reason: None, ..Default::default() });
+            let initial = HostScreen {
+                name: "web".into(),
+                title: Some("Web".into()),
+                state: HostScreenState::Running,
+                width: 1280,
+                height: 800,
+                scale: 1.0,
+                sound: false,
+                pid: Some(42),
+                started: Some(10),
+                last_used: Some(100),
+                actions: Some(3),
+                controlled: false,
+                started_by: None,
+                owner: None,
+            };
+            app.screens_pane.screens = vec![initial.clone()];
+            app.screens_pane.picked = vec!["web".into()];
+            app.screens_show_selected(cx);
+            let before = app.screens_pane.pane.as_ref().and_then(|p| p.read(cx).info().map(|i| (i.actions, i.last_used_ms)));
+            // Hide the window, deliver LastUsed advancing actions from 3 to 4, then reveal.
+            app.window_shown(false, cx);
+            app.screens_message(
+                ScreensMsg::Told(from, Box::new(FollowEvent::LastUsed { name: "web".into(), last_used: 250, actions: Some(4) })),
+                cx,
+            );
+            app.window_shown(true, cx);
+            let after = app.screens_pane.pane.as_ref().and_then(|p| p.read(cx).info().map(|i| (i.actions, i.last_used_ms)));
+            let _ = tx.send((before, after));
+        });
+        let (before, after) = rx.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        window.close();
+        assert_eq!(before, Some((Some(3), Some(100))));
+        assert_eq!(after, Some((Some(4), Some(250))), "revealing window after hidden LastUsed must refresh ScreenPane info metadata");
     }
 }

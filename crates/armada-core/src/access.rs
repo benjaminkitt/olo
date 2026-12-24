@@ -405,7 +405,7 @@ impl ArmadaEngine {
         };
         match req {
             Request::ElevationPrepare { .. } | Request::ElevationFinish { .. } | Request::ElevationEnd { .. } => Err(("elevate_is_a_persons".into(), "Only a person can change an agent’s elevation.".into())),
-            Request::DaemonStatus | Request::TempUsage | Request::WhoAmI { .. } | Request::SlotList | Request::LockList | Request::TreeList | Request::ScreenList | Request::PinKinds => Ok(()),
+            Request::DaemonStatus | Request::TempUsage | Request::WhoAmI { .. } | Request::SlotList | Request::LockList | Request::TreeList | Request::ScreenList | Request::ScreenInventory | Request::PinKinds => Ok(()),
             // (Of itself alone: it names no agent, and is taken as the asker's.)
             Request::AgentHook { .. } | Request::AgentHookWait { .. } => Ok(()),
             Request::DaemonHold { .. } => lead_only("hold the daemon’s updates"),
@@ -734,6 +734,7 @@ impl ArmadaEngine {
             | Request::VaultRemove { tree_id, .. }
             | Request::VaultGrant { tree_id, .. }
             | Request::VaultRevoke { tree_id, .. } => own(tree_id),
+            Request::VaultOutline { tree_id, .. } | Request::VaultReadFile { tree_id, .. } => own(tree_id),
             Request::VaultRead { tree_id, screen_id, .. } => {
                 own(tree_id)?;
                 // (A screen's program asks through its agent's socket: as that agent.)
@@ -756,6 +757,7 @@ impl ArmadaEngine {
             | Request::FsList { .. }
             | Request::PathLimitsRemove
             | Request::HostSyncRetry
+            | Request::HostScreensUpdate { .. }
             | Request::VaultAllowSsh { .. }
             | Request::VaultSigningGrant { .. }
             | Request::VaultPublicKey { .. }
@@ -766,6 +768,11 @@ impl ArmadaEngine {
             | Request::VaultAnswer { .. }
             | Request::VaultActivate
             | Request::VaultImportPrivate(_)
+            // (Only people import from a password store, and only they send an attachment's
+            // parts, which the daemon holds in memory until the import.)
+            | Request::VaultImportWhole { .. }
+            | Request::VaultFilePart { .. }
+            | Request::VaultUploadsDrop { .. }
             | Request::VaultRemoveMany { .. }
             | Request::TempClean { .. }
             | Request::MessageHistory { .. }
@@ -922,6 +929,15 @@ impl ArmadaEngine {
             }
             ResponseData::Agents(agents) => agents.retain(|a| a.tree_id == tree),
             ResponseData::Screens(screens) => screens.retain(|s| self.screen_is_for(me, &s.screen_id).is_ok()),
+            ResponseData::ScreenInventory(inventory) => {
+                inventory.screens.retain(|s| self.screen_is_for(me, &s.screen_id).is_ok());
+                if inventory.unavailable_runs.is_some() || inventory.unknown_runs.is_some() {
+                    let visible = self.endpoints.all().into_iter().filter(|ep| ep.tree_id == tree && self.may_act_on(me, &ep.handle)).collect::<Vec<_>>();
+                    for runs in [&mut inventory.unavailable_runs, &mut inventory.unknown_runs].into_iter().flatten() {
+                        runs.retain(|run| visible.iter().any(|ep| ep.run.file_name().is_some_and(|name| name == run.as_str())));
+                    }
+                }
+            }
             // (An event as the agent may read it: a job's command, folder and log blanked where
             // the job isn't its own, above it, or its tree's lead's; who did what without how
             // the host knew them, a person's to read, as in its Activity below. One arm for

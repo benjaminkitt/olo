@@ -1721,12 +1721,14 @@ pub(crate) fn damaged_backup(r: &mut Report, problems: &[String], fix: Option<Fi
 const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
 
 /// The user's D-Bus activation file for [`FILE_MANAGER`] that starts
-/// Tracker (`olo-tracker --file-manager`, at `tracker`).
-fn file_manager_service(tracker: &Path) -> String {
-    format!(
-        "# Olo Doctor's \"Always Use Tracker\": D-Bus starts Tracker when a program asks for\n# the file manager and no Tracker has the name yet. Removing this file undoes it.\n[D-BUS Service]\nName={FILE_MANAGER}\nExec={} --file-manager\n",
-        tracker.display()
-    )
+/// Tracker (`olo-tracker --file-manager`, in `bin`). None: the folder's
+/// name can't be written in one.
+fn file_manager_service(bin: &Path) -> Option<String> {
+    let service = olo_xdg::dbus_service::Service { name: FILE_MANAGER, program: "olo-tracker", args: &["--file-manager"] };
+    Some(format!(
+        "# Olo Doctor's \"Always Use Tracker\": D-Bus starts Tracker when a program asks for\n# the file manager and no Tracker has the name yet. Removing this file undoes it.\n{}",
+        service.text(bin).ok()?
+    ))
 }
 
 /// Whether programs' "show in folder" always reaches Tracker (Ben,
@@ -1743,24 +1745,22 @@ fn file_manager_service(tracker: &Path) -> String {
 /// folder's services (which the bus reads first, gone with the login:
 /// olo-session's graphical.rs), so there it's fine with nothing to do.
 fn file_manager(roots: &Roots, r: &mut Report) {
-    let tracker = roots.bin.join("olo-tracker");
-    if !tracker.is_file() {
+    if !roots.bin.join("olo-tracker").is_file() {
         return;
     }
     let mine = roots.temp.data.join("dbus-1/services").join(format!("{FILE_MANAGER}.service"));
     let session = roots.temp.runtime.join("dbus-1/services").join(format!("{FILE_MANAGER}.service"));
-    let starts_tracker =
-        |text: &str| text.lines().any(|l| l.trim().strip_prefix("Exec=").and_then(|e| e.split_whitespace().next()).is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "olo-tracker")));
-    if read(&session).is_some_and(|t| starts_tracker(&t)) {
+    let starts = |text: String| olo_xdg::dbus_service::program(&text);
+    if read(&session).and_then(starts).as_deref() == Some("olo-tracker") {
         r.fine.push(Fine {
             title: en!("Programs' “Show in folder” opens Tracker").into(),
             detail: en!("While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).", session.display()),
         });
         return;
     }
-    let content = file_manager_service(&tracker);
+    let content = file_manager_service(&roots.bin);
     // (Read whole: `read` trims.)
-    if std::fs::read_to_string(&mine).is_ok_and(|t| t == content) {
+    if content.is_some() && std::fs::read_to_string(&mine).ok() == content {
         r.fine.push(Fine {
             title: en!("Programs' “Show in folder” opens Tracker").into(),
             detail: en!("D-Bus starts Tracker when a program asks for the file manager and none is running yet ({}).", mine.display()),
@@ -1768,11 +1768,10 @@ fn file_manager(roots: &Roots, r: &mut Report) {
         return;
     }
     // What D-Bus would start now: the user's own file, else the system's.
-    let exec = |text: String| text.lines().find_map(|l| l.trim().strip_prefix("Exec=").map(|e| e.split_whitespace().next().unwrap_or("").to_owned()));
     let theirs = read(&mine)
-        .and_then(exec)
-        .or_else(|| ["usr/local/share/dbus-1/services", "usr/share/dbus-1/services"].iter().find_map(|d| read(&roots.fs.join(d).join(format!("{FILE_MANAGER}.service"))).and_then(exec)));
-    let (title, now) = match theirs.as_deref().map(|p| Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p)) {
+        .and_then(starts)
+        .or_else(|| ["usr/local/share/dbus-1/services", "usr/share/dbus-1/services"].iter().find_map(|d| read(&roots.fs.join(d).join(format!("{FILE_MANAGER}.service"))).and_then(starts)));
+    let (title, now) = match theirs.as_deref() {
         Some("nautilus") => (
             en!("Programs may open GNOME's Files instead of Tracker").to_owned(),
             Phrase(en!("D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out"), vec![]),
@@ -1780,16 +1779,23 @@ fn file_manager(roots: &Roots, r: &mut Report) {
         Some(program) => (en!("Programs may open {} instead of Tracker", program), Phrase(en!("D-Bus starts {} for it"), vec![Data(program.into())])),
         None => (en!("Programs' “Show in folder” can go nowhere").to_owned(), Phrase(en!("nothing answers it"), vec![])),
     };
-    let detail = r.describe("dbus:file-manager", Phrase(
-        en!("When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it."),
-        vec![now, Data(mine.display().to_string())],
-    ));
+    let detail = r.describe("dbus:file-manager", if content.is_some() {
+        Phrase(
+            en!("When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it."),
+            vec![now, Data(mine.display().to_string())],
+        )
+    } else {
+        Phrase(
+            en!("When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8."),
+            vec![now, Data(roots.bin.display().to_string().replace(['\n', '\r'], "\u{FFFD}"))],
+        )
+    });
     r.findings.push(Finding {
         id: "dbus:file-manager".into(),
         severity: Severity::Advice,
         title,
         detail,
-        fix: Some(Fix { label: en!("Always Use Tracker").into(), root: false, steps: vec![Step::WriteFile { path: mine, content, mode: 0o644 }, Step::SessionBusReload] }),
+        fix: content.map(|content| Fix { label: en!("Always Use Tracker").into(), root: false, steps: vec![Step::WriteFile { path: mine, content, mode: 0o644 }, Step::SessionBusReload] }),
     });
 }
 
@@ -9515,12 +9521,24 @@ WantedBy=multi-user.target
     fn programs_show_in_folder_with_tracker() {
         let (fs, mut roots) = machine("filemanager");
         roots.temp.data = fs.join("home/me/.local/share");
-        std::fs::write(roots.bin.join("olo-tracker"), "").unwrap();
         let w = |p: &str, c: &str| {
             let path = fs.join(p);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, c).unwrap();
         };
+        // Nothing can be offered where Olo's folder is one no D-Bus service
+        // file can name: it says why, on one line.
+        roots.bin = fs.join("odd\\\nfolder");
+        w("odd\\\nfolder/olo-tracker", "");
+        let r = scan(&roots);
+        let f = r.findings.iter().find(|f| f.id == "dbus:file-manager").expect("said");
+        assert!(f.fix.is_none() && f.detail.contains("odd\\\u{FFFD}folder, and Doctor can't write that path in a D-Bus service file"), "{}", f.detail);
+        // (A folder that one can, whatever `TMPDIR` is.)
+        let base = crate::test_dir::root();
+        let base = if base.to_str().is_some_and(|b| !b.contains(['\\', '\n', '\r'])) { &*base } else { Path::new("/var/tmp") };
+        let programs = crate::test_dir::create(base, "olo-doctor-programs-", 6);
+        roots.bin = programs.path().to_owned();
+        std::fs::write(roots.bin.join("olo-tracker"), "").unwrap();
         w("usr/share/dbus-1/services/org.freedesktop.FileManager1.service", "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/bin/nautilus --gapplication-service\n");
         let r = scan(&roots);
         let f = r.findings.iter().find(|f| f.id == "dbus:file-manager").expect("offered");
@@ -9529,7 +9547,8 @@ WantedBy=multi-user.target
         assert!(!fix.root, "the user's own file");
         let Step::WriteFile { path, content, .. } = &fix.steps[0] else { panic!("{:?}", fix.steps) };
         assert_eq!(*path, fs.join("home/me/.local/share/dbus-1/services/org.freedesktop.FileManager1.service"));
-        assert!(content.contains(&format!("\nName=org.freedesktop.FileManager1\nExec={} --file-manager\n", roots.bin.join("olo-tracker").display())), "{content}");
+        assert!(content.contains("\nName=org.freedesktop.FileManager1\n") && content.ends_with(" --file-manager\n"), "{content}");
+        assert_eq!(olo_xdg::dbus_service::program(content).as_deref(), Some("olo-tracker"));
         assert_eq!(fix.steps[1], Step::SessionBusReload);
         // Done (the bus left alone: a test), it's fine.
         fix.steps[0].run().unwrap();
@@ -9543,10 +9562,14 @@ WantedBy=multi-user.target
         // In an Olo session, which names Tracker for it in the runtime
         // folder (read before the user's own): fine, whatever the user's.
         roots.temp.runtime = fs.join("run/user/1000");
-        w("run/user/1000/dbus-1/services/org.freedesktop.FileManager1.service", "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/home/me/.local/bin/olo-tracker --file-manager\n");
+        w("run/user/1000/dbus-1/services/org.freedesktop.FileManager1.service", "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec='/home/me/My Programs/olo-tracker' --file-manager\n");
         let r = scan(&roots);
         assert!(!r.findings.iter().any(|f| f.id == "dbus:file-manager"));
         assert!(r.fine.iter().any(|f| f.title == "Programs' “Show in folder” opens Tracker" && f.detail.contains("While Olo runs")));
+        // What is left of that file once the session has ended names nothing.
+        w("run/user/1000/dbus-1/services/org.freedesktop.FileManager1.service", "# Written by olo-session 4242 1234567\n");
+        let r = scan(&roots);
+        assert_eq!(r.findings.iter().find(|f| f.id == "dbus:file-manager").map(|f| f.title.as_str()), Some("Programs may open dolphin instead of Tracker"));
         let _ = std::fs::remove_dir_all(&fs);
     }
 

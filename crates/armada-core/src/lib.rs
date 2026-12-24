@@ -30,6 +30,7 @@ pub mod vault;
 mod vault_backend;
 mod vault_release;
 pub mod vault_store;
+mod vault_uploads;
 pub mod vault_wire;
 
 pub use agy_auth::AgyAuthManager;

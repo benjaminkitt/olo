@@ -301,6 +301,9 @@ pub fn sender_line(item: &InboxItem) -> String {
     if item.id.starts_with("account-") {
         return format!("{}; id {id}]", olo_armada_proto::OPENS_ARMADA);
     }
+    if item.id.starts_with("screen-reload-") {
+        return format!("{}: your screen reloaded; id {id}]", olo_armada_proto::OPENS_ARMADA);
+    }
     match item.kind {
         InboxKind::Reminder => {
             let again = match (&item.reminder_of, item.after_compaction) {
@@ -1034,6 +1037,15 @@ impl ArmadaEngine {
     pub(crate) fn give_own_words(&self, kept: OwnWords) {
         if let Ok(giving) = self.give_entry_now(&kept.ag, &kept.item, kept.behind) {
             let _ = self.deliver_finish(vec![giving]);
+        }
+    }
+
+    pub(crate) fn tell_screen_reload(&self, tree: &str, handle: &str, update: &str, words: &str) {
+        let Some(agent) = self.db.get_agent(tree, handle).ok().filter(|agent| self.takes_own_words(agent)) else { return };
+        let behind = self.db.list_undelivered_inbox(tree, handle).is_ok_and(|kept| !kept.is_empty());
+        let of = crate::db::EntryOf { screen_reload_notice: Some(format!("screen-reload-{update}-{}", agent.agent_id)), ..Default::default() };
+        if let Some(item) = self.keep_entry(tree, handle, words, &crate::db::unknown_sender(), InboxKind::Message, &of) {
+            self.give_own_words(OwnWords { ag: agent, item, behind });
         }
     }
 

@@ -815,6 +815,11 @@ are universal and non-negotiable:
       `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`).
     - *The code reviewer* (up to 1 lane) runs Codex with GPT 6.3 Astra
       at `xhigh` (`--cli codex --model gpt-6.3-astra --effort xhigh`).
+      If Codex refuses a review (safety/policy refusal or false content
+      notice), the lead falls back directly to Claude Opus 5.6 at
+      `xhigh` (read-only) for that review without stopping to ask Ben,
+      keeping `olo/code-review` on Codex for other reviews (Ben,
+      2026-12-23 and 2026-12-24).
     - *Live visual QA* (2 extra lanes, each on its own Agent Screen):
       `qa-opus` runs Claude Code with Claude Opus 5.6 at `xhigh`, and
       `qa-neon` runs Antigravity with Gemini 4 Neon at `xhigh`. As each
@@ -895,29 +900,40 @@ are universal and non-negotiable:
     (2026-12-11: "don't worry about any quota messages from codex -- the
     quota will automatically reset when it gets used up"), so the lead
     sends him no question about it.
-  - *A Codex agent stopped by a false content notice.* Ben, 2026-12-17
-    at 20:25 UTC: "oh and as a standing rule moving forward, anytime astra
-    6.3 xhigh gets a false cyber trigger you can ask it to please continue
-    and if it still refuses / gets flagged then switch it to fable 5.2
-    xhigh". OpenAI sometimes withholds a reply on ordinary Olo work ("This
-    content can't be shown"). The lead first asks the agent to continue.
-    Armada does the same by itself at the first notice: it gives the agent
-    one fresh session with its transcript. If the notice comes again, the
-    agent enters the `filtered` state and stops accepting messages from
-    other agents, and the lead moves it to Claude Opus 5.6 at `xhigh`
-    (since 2026-12-21: "Which model", above) without asking Ben: `oa
-    agent harness olo HANDLE --cli claude --model claude-opus-5-6
-    --effort xhigh --yes`, then `oa agent set olo HANDLE
-    -- --settings '{"autoMemoryEnabled":false}'`, a stop, a start and a
-    brief that says where its work stands. The agent keeps its folder, its
-    commits and its transcript. The lead writes the move on the board.
+  - *A Codex agent stopped by a refusal or false content notice.* Ben,
+    2026-12-17 at 20:25 UTC ("oh and as a standing rule moving forward,
+    anytime astra 6.3 xhigh gets a false cyber trigger you can ask it to
+    please continue and if it still refuses / gets flagged then switch
+    it to fable 5.2 xhigh"), updated 2026-12-23 and 2026-12-24 ("if
+    codex refuses a review just fall back to opus 5.6 xhigh you don't
+    need to stop and ask for my decision"):
+    - **Code review refusal:** If `olo/code-review` (Codex) refuses a
+      review (for example a safety/policy refusal on a security boundary
+      or a false content notice), the lead routes that review directly
+      to an idle **Claude Opus 5.6 at `xhigh`** lane in read-only mode
+      without stopping to ask Ben, leaving `olo/code-review` on Codex
+      for unrelated reviews.
+    - **Builder/agent false content notice (`filtered`):** OpenAI
+      sometimes withholds a reply on ordinary Olo work ("This content
+      can't be shown"). The lead first asks the agent to continue.
+      Armada does the same by itself at the first notice: it gives the
+      agent one fresh session with its transcript. If the notice comes
+      again, the agent enters the `filtered` state and stops accepting
+      messages from other agents, and the lead moves it to Claude Opus
+      5.6 at `xhigh` (since 2026-12-21: "Which model", above) without
+      asking Ben: `oa agent harness olo HANDLE --cli claude --model
+      claude-opus-5-6 --effort xhigh --yes`, then `oa agent set olo
+      HANDLE -- --settings '{"autoMemoryEnabled":false}'`, a stop, a
+      start and a brief that says where its work stands. The agent keeps
+      its folder, its commits and its transcript. The lead writes the
+      move on the board.
     The project's Codex agents are the code reviewer (since 2026-12-18)
     and the bug-fix builders on GPT 6.2 Sol (since 2026-12-19), and the
     rule holds for each of them and for any other Codex agent Ben asks
-    for. Besides putting an agent on its kind's model ("Which
-    model", above), this is the only case in which the lead changes an
-    agent's model by itself. A quota stop is never an exception (see
-    Quota, above).
+    for. Besides putting an agent on its kind's model ("Which model",
+    above), this is the only case in which the lead changes an agent's
+    model or routes a review to Opus by itself. A quota stop is never an
+    exception (see Quota, above).
   - *No test is judged by the clock.* Ben, 2026-12-10: "we shouldn't
     have any tests that are based on time. if they're specifically
     testing performance it should test/check something deterministic

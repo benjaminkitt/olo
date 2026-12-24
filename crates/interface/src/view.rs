@@ -295,6 +295,15 @@ impl<V: View> Child<V> {
         cx.focus_view(self.id);
     }
 
+    /// [`Child::focus`], unless something in the window was given the keyboard: what has it
+    /// for want of that ([`FocusHandle::focus_if_none`](crate::FocusHandle::focus_if_none))
+    /// gives it up.
+    pub fn focus_if_none(&self, cx: &mut WindowCx) {
+        if cx.keyboard_free() {
+            self.focus(cx);
+        }
+    }
+
     /// Whether it, or something in it, has the keyboard.
     pub fn is_focused(&self, cx: &WindowCx) -> bool {
         cx.view_has_focus(self.id)

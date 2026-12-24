@@ -224,6 +224,11 @@ pub struct BoardPane {
     list: ListModel,
     /// The board view's columns, as [`SECTIONS`] has them.
     columns: [ListModel; 4],
+    /// Cached sorted indices into `ArmadaApp::board` for O(1) cell painting without per-cell sorting.
+    list_order: Vec<usize>,
+    col_orders: [Vec<usize>; 4],
+    /// Signature of `ArmadaApp::board`'s `(id, section, updated_at)` used to skip re-sorting.
+    order_sig: Option<(usize, u64)>,
     /// The entry being dragged to another column (its id), and where the pointer is.
     drag: Option<(String, Point<Pixels>)>,
     /// The fleet view's own ([`crate::fleet`]).
@@ -239,7 +244,16 @@ impl BoardPane {
 
 impl Default for BoardPane {
     fn default() -> Self {
-        BoardPane { view: BoardView::default(), list: ListModel::new(true), columns: std::array::from_fn(|_| ListModel::new(true)), drag: None, fleet: Default::default() }
+        BoardPane {
+            view: BoardView::default(),
+            list: ListModel::new(true),
+            columns: std::array::from_fn(|_| ListModel::new(true)),
+            list_order: Vec::new(),
+            col_orders: std::array::from_fn(|_| Vec::new()),
+            order_sig: None,
+            drag: None,
+            fleet: Default::default(),
+        }
     }
 }
 
@@ -264,6 +278,36 @@ pub enum BoardMsg {
 }
 
 impl ArmadaApp {
+    /// Recompute cached sorted row indices for the List view and all 4 Board columns
+    /// only when `self.board`'s ordering key `(id, section, updated_at)` changed.
+    pub(crate) fn sync_board_orders(&mut self) {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for e in &self.board {
+            e.id.hash(&mut h);
+            e.section.hash(&mut h);
+            e.updated_at.hash(&mut h);
+        }
+        let sig = (self.board.len(), h.finish());
+        if self.board_pane.order_sig == Some(sig) {
+            return;
+        }
+        self.board_pane.order_sig = Some(sig);
+        let mut list_order: Vec<usize> = (0..self.board.len()).collect();
+        list_order.sort_by_key(|&i| {
+            let e = &self.board[i];
+            (SECTIONS.iter().position(|s| *s == e.section).unwrap_or(SECTIONS.len()), std::cmp::Reverse(e.updated_at))
+        });
+        let mut col_orders: [Vec<usize>; 4] = std::array::from_fn(|_| Vec::new());
+        for &i in &list_order {
+            if let Some(col) = SECTIONS.iter().position(|s| *s == self.board[i].section) {
+                col_orders[col].push(i);
+            }
+        }
+        self.board_pane.list_order = list_order;
+        self.board_pane.col_orders = col_orders;
+    }
+
     /// The board's entries as the list view has them: by section, the latest first in each.
     fn board_rows(&self) -> Vec<&BoardEntry> {
         let mut rows: Vec<&BoardEntry> = self.board.iter().collect();
@@ -272,6 +316,7 @@ impl ArmadaApp {
     }
 
     /// A section's entries as its column has them.
+    #[cfg(test)]
     fn board_column(&self, section: BoardSection) -> Vec<&BoardEntry> {
         let mut rows: Vec<&BoardEntry> = self.board.iter().filter(|e| e.section == section).collect();
         rows.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
@@ -306,6 +351,7 @@ impl ArmadaApp {
     /// refresh, or by the host's news of it. Nothing is selected for the person: what is
     /// selected is what a message from Status's bar is said to be about.
     pub(crate) fn keep_board_selection(&mut self) {
+        self.sync_board_orders();
         let still = self.selected_board_entries.iter().filter(|id| self.board.iter().any(|e| &e.id == *id)).cloned().collect();
         self.select_board_entries(still);
     }
@@ -354,11 +400,18 @@ impl ArmadaApp {
 
     /// The tables' selections are made to say what is selected (the entries, by id), as
     /// each is ordered now: a table's own selection that says so already is left as it is,
-    /// where ⇧ extends from.
-    fn sync_board_selection(&self) {
+    /// where ⇧ extends from. Refreshes cached board orders first so callers cannot read
+    /// stale indices after `self.board` mutates.
+    fn sync_board_selection(&mut self) {
+        self.sync_board_orders();
         let selected = &self.selected_board_entries;
-        let at = |model: &ListModel, rows: &[&BoardEntry]| {
-            rows.iter().enumerate().filter(|(_, e)| selected.contains(&e.id)).filter_map(|(i, _)| model.shown_row(i)).collect::<std::collections::BTreeSet<usize>>()
+        let at_order = |model: &ListModel, order: &[usize]| {
+            order
+                .iter()
+                .enumerate()
+                .filter(|(_, idx)| self.board.get(**idx).is_some_and(|e| selected.contains(&e.id)))
+                .filter_map(|(i, _)| model.shown_row(i))
+                .collect::<std::collections::BTreeSet<usize>>()
         };
         let set = |model: &ListModel, rows: std::collections::BTreeSet<usize>| {
             let mut state = model.state_mut();
@@ -368,15 +421,10 @@ impl ArmadaApp {
                 state.selected = rows;
             }
         };
-        set(&self.board_pane.list, at(&self.board_pane.list, &self.board_rows()));
-        for (i, section) in SECTIONS.iter().enumerate() {
-            set(&self.board_pane.columns[i], at(&self.board_pane.columns[i], &self.board_column(*section)));
+        set(&self.board_pane.list, at_order(&self.board_pane.list, &self.board_pane.list_order));
+        for i in 0..SECTIONS.len() {
+            set(&self.board_pane.columns[i], at_order(&self.board_pane.columns[i], &self.board_pane.col_orders[i]));
         }
-    }
-
-    /// What a table's selection says, as the entries' ids.
-    fn selected_in(model: &ListModel, rows: &[&BoardEntry]) -> Vec<String> {
-        model.selected_rows().into_iter().filter_map(|r| rows.get(r)).map(|e| e.id.clone()).collect()
     }
 
     pub(crate) fn board_message(&mut self, msg: BoardMsg, cx: &mut Cx<Self>) {
@@ -390,23 +438,41 @@ impl ArmadaApp {
                 }
                 self.board_pane.view = view;
                 self.board_pane.drag = None;
+                self.flush_jobs_dirty(cx);
                 self.give_tab_keyboard(cx);
                 cx.invalidate();
             }
             BoardMsg::Selected => {
-                self.select_board_entries(Self::selected_in(&self.board_pane.list, &self.board_rows()));
+                self.sync_board_orders();
+                let ids: Vec<String> = self
+                    .board_pane
+                    .list
+                    .selected_rows()
+                    .into_iter()
+                    .filter_map(|r| self.board_pane.list_order.get(r).and_then(|&i| self.board.get(i)))
+                    .map(|e| e.id.clone())
+                    .collect();
+                self.select_board_entries(ids);
                 cx.invalidate();
             }
             BoardMsg::SelectedIn(col) => {
                 // (Within one column: a column's selection is all that is selected, and the
                 // others' go.)
-                self.select_board_entries(Self::selected_in(&self.board_pane.columns[col], &self.board_column(SECTIONS[col])));
+                self.sync_board_orders();
+                let ids: Vec<String> = self.board_pane.columns[col]
+                    .selected_rows()
+                    .into_iter()
+                    .filter_map(|r| self.board_pane.col_orders[col].get(r).and_then(|&i| self.board.get(i)))
+                    .map(|e| e.id.clone())
+                    .collect();
+                self.select_board_entries(ids);
                 cx.invalidate();
             }
             BoardMsg::Context(col, row, at) => {
+                self.sync_board_orders();
                 let entry = match col {
-                    Some(col) => self.board_column(SECTIONS[col]).get(row).map(|e| (e.id.clone(), e.section)),
-                    None => self.board_rows().get(self.board_pane.list.app_row(row)).map(|e| (e.id.clone(), e.section)),
+                    Some(col) => self.board_pane.col_orders[col].get(row).and_then(|&i| self.board.get(i)).map(|e| (e.id.clone(), e.section)),
+                    None => self.board_pane.list_order.get(self.board_pane.list.app_row(row)).and_then(|&i| self.board.get(i)).map(|e| (e.id.clone(), e.section)),
                 };
                 let Some((id, section)) = entry else { return };
                 // (Its menu is of what is selected where the row is among it; else of the row
@@ -447,7 +513,8 @@ impl ArmadaApp {
             }
             BoardMsg::Reader => cx.invalidate(),
             BoardMsg::Drag(col, row) => {
-                if let Some(id) = self.board_column(SECTIONS[col]).get(row).map(|e| e.id.clone()) {
+                self.sync_board_orders();
+                if let Some(id) = self.board_pane.col_orders[col].get(row).and_then(|&i| self.board.get(i)).map(|e| e.id.clone()) {
                     self.select_board_entries(vec![id.clone()]);
                     self.board_pane.drag = Some((id, cx.mouse_position()));
                     cx.invalidate();
@@ -478,8 +545,11 @@ impl ArmadaApp {
     }
 
     pub(crate) fn build_board_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
-        self.sync_board_selection();
+        self.sync_board_orders();
         let view = self.board_pane.view;
+        if view != BoardView::List {
+            self.sync_board_selection();
+        }
         let blocked = self.board.iter().filter(|e| e.section == BoardSection::BlockedOn).count();
         let waiting = self.board.iter().filter(|e| e.section == BoardSection::DecisionsForOwner).count();
         // (The page's own width, what each of its parts is laid out by: by the width it is
@@ -603,6 +673,7 @@ impl ArmadaApp {
                 model.mark_drop(here.then_some(None));
             }
             let text: SharedString = self.board.iter().find(|e| e.id == id).map(|e| e.text.clone()).unwrap_or_default().into();
+            let chip_key = style::key(("board-drag-chip", text.as_ref(), f32::from(at.x).to_bits(), f32::from(at.y).to_bits()));
             let chip = canvas(move |g, _| {
                 let p = theme::palette();
                 let font = style::ui_font(FontWeight::NORMAL);
@@ -611,6 +682,7 @@ impl ArmadaApp {
                 g.paint_quad(fill(r, style::c(p.list_selected_background).opacity(0.92)));
                 style::label_fit(g, r.left() + px(8.0), r.center().y, style::Align::Left, text.clone(), style::PLAIN_SIZE, font, style::c(p.list_selected_item_text), r.size.width - px(16.0));
             })
+            .paint_key(chip_key)
             .absolute()
             .left(px(0.0))
             .top(px(0.0))
@@ -767,9 +839,10 @@ impl ArmadaApp {
         // (Sorted by any of its columns: a section in the board's order, what waits on the
         // person first; then the selection, kept by the entries' ids, said in that order.)
         let titles = &["Item", "Section", "Owner", "Updated"][..n_cols];
-        let entries = self.board_rows();
+        self.sync_board_orders();
+        let list_order = &self.board_pane.list_order;
         self.sorted(cx, "board-list", &self.board_pane.list, titles, rows, |row, title| {
-            let entry = entries[row];
+            let entry = &self.board[list_order[row]];
             match title {
                 "Item" => sort_text(&entry.text),
                 "Section" => SortKey::Rank(SECTIONS.iter().position(|s| *s == entry.section).unwrap_or(SECTIONS.len()) as u32),
@@ -779,9 +852,9 @@ impl ArmadaApp {
         });
         self.sync_board_selection();
         let (headed, titled) = Self::table_headings(avail_h, false);
+        let now_ms = olo_armada_proto::now_ms();
         let table = ColumnListView::new(cx, "board-list", &self.board_pane.list, cols, rows, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
-            let rows = this.board_rows();
-            let Some(entry) = rows.get(this.board_pane.list.app_row(cell.row)) else { return };
+            let Some(entry) = this.board_pane.list_order.get(this.board_pane.list.app_row(cell.row)).and_then(|&i| this.board.get(i)) else { return };
             if !titled {
                 cell.say(olo_kit::words::tr(titles[cell.column]));
             }
@@ -792,10 +865,24 @@ impl ArmadaApp {
                 0 => cell.text(g, entry.text.clone()),
                 1 => paint_section(cell, g, entry.section, row_bg, &p, false),
                 2 if n_cols >= 3 => cell.text_with(g, entry.owner.clone().unwrap_or_else(|| "—".into()), style::ui_font(FontWeight::NORMAL), quiet),
-                _ => cell.text_with(g, said_when(entry.updated_at), style::ui_font(FontWeight::NORMAL), quiet),
+                _ => cell.text_with(g, said_of_age(std::time::Duration::from_millis((now_ms - entry.updated_at).max(0) as u64)), style::ui_font(FontWeight::NORMAL), quiet),
             }
         })
-        .type_select(|this: &Self, row| this.board_rows().get(this.board_pane.list.app_row(row)).map(|e| SharedString::from(e.text.clone())).unwrap_or_default())
+        .row_key(move |this: &Self, row: usize| {
+            let Some(entry) = this.board_pane.list_order.get(this.board_pane.list.app_row(row)).and_then(|&i| this.board.get(i)) else {
+                return style::key(("board-list-missing", row));
+            };
+            let when = (n_cols >= 4).then(|| said_of_age(std::time::Duration::from_millis((now_ms - entry.updated_at).max(0) as u64)));
+            style::key(("board-list-row", n_cols, titled, &entry.id, &entry.text, entry.section, &entry.owner, when))
+        })
+        .type_select(|this: &Self, row| {
+            this.board_pane
+                .list_order
+                .get(this.board_pane.list.app_row(row))
+                .and_then(|&i| this.board.get(i))
+                .map(|e| SharedString::from(e.text.clone()))
+                .unwrap_or_default()
+        })
         .on_select(cx.msg(Msg::Board(BoardMsg::Selected)))
         .on_context(cx.msg_with(|(row, at): &(usize, Point<Pixels>)| Msg::Board(BoardMsg::Context(None, *row, *at))));
         let table = sorts(table, cx, "board-list", &self.board_pane.list, titles);
@@ -832,12 +919,13 @@ impl ArmadaApp {
         let dragging = self.board_pane.drag.is_some();
 
         let mut columns: Vec<Element> = Vec::with_capacity(4);
+        let now_ms = olo_armada_proto::now_ms();
         for (col, section) in SECTIONS.iter().copied().enumerate() {
-            let rows = self.board_column(section).len();
+            let rows = self.board_pane.col_orders[col].len();
             let cols = vec![Column::new(short_label(section), col_w - 4.0 - olo_kit::widgets::SCROLL_BAR)];
             let list = ColumnListView::new(cx, format!("board-col-{}", section.as_str()), &self.board_pane.columns[col], cols, rows, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
-                let rows = this.board_column(section);
-                let Some(entry) = rows.get(cell.row) else { return };
+                let order = &this.board_pane.col_orders[col];
+                let Some(entry) = order.get(cell.row).and_then(|&i| this.board.get(i)) else { return };
                 let p = theme::palette();
                 let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
                 let left = cell.bounds.left() + px(m::CELL_INSET);
@@ -869,7 +957,7 @@ impl ArmadaApp {
                 // host knew them. Short of room, the time goes first, then the mark (the name
                 // said in words): whole parts, never a name cut while the time is shown. Read
                 // whole, however narrow.)
-                let when = said_when(entry.updated_at);
+                let when = said_of_age(std::time::Duration::from_millis((now_ms - entry.updated_at).max(0) as u64));
                 let y = next - px(1.0);
                 let someone = entry.updated_by_person.filter(|p| *p).map(|_| this.people.named(&entry.updated_by, entry.updated_by_known));
                 let said = |t: &str| f32::from(style::text_width(t.to_owned(), style::SMALL_SIZE, font.clone()));
@@ -901,16 +989,31 @@ impl ArmadaApp {
                         style::label_fit(g, left, y, style::Align::Left, line, style::SMALL_SIZE, font, quiet, width);
                     }
                 }
-                if cell.row + 1 < rows.len() && !cell.selected {
+                if cell.row + 1 < order.len() && !cell.selected {
                     let hair = style::c(olo_theme::mix(p.document_text, p.document_background, 0.88));
                     style::hline(g, cell.bounds.left() + px(m::CELL_INSET), cell.bounds.right() - px(m::CELL_INSET), cell.bounds.bottom() - px(1.0), hair);
                 }
                 cell.say(format!("{} ({under})", entry.text));
             })
+            .row_key(move |this: &Self, row: usize| {
+                let order = &this.board_pane.col_orders[col];
+                let Some(entry) = order.get(row).and_then(|&i| this.board.get(i)) else {
+                    return style::key(("board-col-missing", col, row));
+                };
+                let is_last = row + 1 >= order.len();
+                let when = said_of_age(std::time::Duration::from_millis((now_ms - entry.updated_at).max(0) as u64));
+                let someone = entry.updated_by_person.filter(|p| *p).map(|_| {
+                    let s = this.people.named(&entry.updated_by, entry.updated_by_known);
+                    (s.handle, s.name, s.tip)
+                });
+                style::key(("board-col-row", col, col_w.to_bits(), is_last, &entry.id, &entry.text, &entry.owner, someone, when))
+            })
             .no_header()
             .row_height(row_h)
             .empty_text(if dragging { "Drop here" } else { "Nothing here" })
-            .type_select(move |this: &Self, row| this.board_column(section).get(row).map(|e| SharedString::from(e.text.clone())).unwrap_or_default())
+            .type_select(move |this: &Self, row| {
+                this.board_pane.col_orders[col].get(row).and_then(|&i| this.board.get(i)).map(|e| SharedString::from(e.text.clone())).unwrap_or_default()
+            })
             .on_select(cx.msg(Msg::Board(BoardMsg::SelectedIn(col))))
             .on_drag(cx.msg_with(move |row: &usize| Msg::Board(BoardMsg::Drag(col, *row))))
             .on_context(cx.msg_with(move |(row, at): &(usize, Point<Pixels>)| Msg::Board(BoardMsg::Context(Some(col), *row, *at))));
@@ -1853,6 +1956,71 @@ mod tests {
             nodes.iter().any(|n| n.name.as_deref() == Some(olo_kit::words::tr("Nothing has passed since this project was shown. Messages, jobs and questions show here as they happen.")))
         };
         folded_shows(&window, 680.0, &[(608.0, "Fleet's words in full", &said)]);
+        window.close();
+    }
+
+    #[test]
+    fn sync_board_orders_matches_sorted_list_and_columns() {
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Board order test", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, _| {
+            app.board = vec![
+                entry("n1", BoardSection::Next, "a", "Next old", 100),
+                entry("d1", BoardSection::Doing, "a", "Doing new", 500),
+                entry("b1", BoardSection::BlockedOn, "a", "Blocked", 300),
+                entry("q1", BoardSection::DecisionsForOwner, "a", "Decide old", 200),
+                entry("q2", BoardSection::DecisionsForOwner, "a", "Decide new", 600),
+                entry("d2", BoardSection::Doing, "a", "Doing old", 400),
+            ];
+            app.sync_board_orders();
+            let cached_list: Vec<&str> = app.board_pane.list_order.iter().map(|&i| app.board[i].id.as_str()).collect();
+            let direct_list: Vec<&str> = app.board_rows().into_iter().map(|e| e.id.as_str()).collect();
+            assert_eq!(cached_list, direct_list);
+            for (col, section) in SECTIONS.iter().copied().enumerate() {
+                let cached_col: Vec<&str> = app.board_pane.col_orders[col].iter().map(|&i| app.board[i].id.as_str()).collect();
+                let direct_col: Vec<&str> = app.board_column(section).into_iter().map(|e| e.id.as_str()).collect();
+                assert_eq!(cached_col, direct_col, "column {col} ({section:?}) order mismatch");
+            }
+            // Mutate board (move n1 into Decisions with newest timestamp) and verify cache invalidates.
+            app.board[0].section = BoardSection::DecisionsForOwner;
+            app.board[0].updated_at = 999;
+            app.sync_board_orders();
+            let cached_first = app.board[app.board_pane.list_order[0]].id.as_str();
+            assert_eq!(cached_first, "n1");
+            assert_eq!(app.board[app.board_pane.col_orders[0][0]].id.as_str(), "n1");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn keep_board_selection_refreshes_cached_orders_before_sync_selection() {
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Board stale order test", 960.0, 640.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, _| {
+            app.board = vec![
+                entry("a", BoardSection::Doing, "w", "A", 100),
+                entry("b", BoardSection::Doing, "w", "B", 200),
+                entry("c", BoardSection::Doing, "w", "C", 300),
+            ];
+            app.sync_board_orders();
+            app.select_board_entries(vec!["a".into()]);
+            app.sync_board_selection();
+
+            // Replace board (remove "c", insert newer "d" at index 0) and call keep_board_selection
+            // + sync_board_selection directly without running build_board_tab.
+            app.board = vec![
+                entry("d", BoardSection::DecisionsForOwner, "w", "D", 500),
+                entry("a", BoardSection::Doing, "w", "A", 100),
+            ];
+            app.keep_board_selection();
+            app.sync_board_selection();
+
+            let ordered_ids: Vec<&str> = app.board_pane.list_order.iter().map(|&i| app.board[i].id.as_str()).collect();
+            assert_eq!(ordered_ids, vec!["d", "a"], "keep_board_selection must refresh stale cached orders");
+            assert_eq!(app.board_pane.list.selected_rows(), vec![1], "selection must track entry 'a' at its new row index");
+        });
         window.close();
     }
 }

@@ -121,6 +121,10 @@ fn run_until_closed(steps: &[Step], progress: &mut dyn FnMut(String), closed: &d
     Ran { results, undo, kept }
 }
 
+/// What [`run_as_root`] says when no administrator's password was given
+/// (polkit's dialog dismissed).
+pub const PASSWORD_NOT_GIVEN: &str = "an administrator's password is needed.";
+
 /// Run `steps` as root and wait for them: here if this is root already
 /// (under sudo), else through a helper of our own, asked for now and
 /// gone when they're done (pkexec asks for the password, in the
@@ -137,15 +141,21 @@ pub fn run_as_root_keeping(steps: &[Step], progress: &mut dyn FnMut(String)) -> 
         return Ok(run_steps_keeping(steps, progress));
     }
     // (Never asked for from a test session or an agent's screen: `way`.)
-    let way = way();
+    run_through(way(), steps, progress)
+}
+
+/// [`run_as_root_keeping`] through a helper started `way`.
+fn run_through(way: Way, steps: &[Step], progress: &mut dyn FnMut(String)) -> Result<Ran, String> {
     if way == Way::Off {
         return Err("this is set in the person's own session, where the administrator's password is asked.".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    let helper = Helper::start(way, move |m| _ = tx.send(m)).map_err(|e| format!("can't run as the administrator: {e}"))?;
+    let mut helper = Helper::start(way, move |m| _ = tx.send(m)).map_err(|e| format!("can't run as the administrator: {e}"))?;
     // Ready once the password is given.
-    if !matches!(rx.recv(), Ok(Some(FromHelper::Ready))) {
-        return Err("an administrator's password is needed.".into());
+    match rx.recv() {
+        Ok(Some(FromHelper::Ready)) => {}
+        Ok(Some(_)) => return Err("the administrator's helper didn't start: it said something else first.".into()),
+        Ok(None) | Err(_) => return Err(helper.why_gone(way)),
     }
     helper.send(&ToHelper::Run { id: 1, steps: steps.to_vec() });
     loop {
@@ -263,6 +273,21 @@ impl Helper {
         Ok(Helper { child: Some(child), input })
     }
 
+    /// Why a helper that ended before it was ready ended, once it has:
+    /// no password given only where pkexec says its dialog was dismissed
+    /// (126). Anything else is no choice of the person's and is said as it
+    /// is: a helper that couldn't start (pkexec's 127: not authorized, or
+    /// an error) was taken for a cancelled password, and Preferences said
+    /// nothing. Waits for it, which its output's closing has begun.
+    fn why_gone(&mut self, way: Way) -> String {
+        let status = self.child.take().and_then(|mut c| c.wait().ok());
+        match status {
+            Some(s) if way == Way::Pkexec && s.code() == Some(126) => PASSWORD_NOT_GIVEN.into(),
+            Some(s) => format!("the administrator's helper didn't start ({s})."),
+            None => "the administrator's helper didn't start.".into(),
+        }
+    }
+
     pub fn send(&self, m: &ToHelper) {
         let Ok(mut line) = serde_json::to_string(m) else { return };
         line.push('\n');
@@ -308,6 +333,18 @@ mod tests {
     #[ignore]
     fn way_here() {
         println!("way: {:?}; at the computer: {}", way(), olo_system::env::at_the_computer());
+    }
+
+    /// A helper that ends before it is ready, and not because pkexec's
+    /// dialog was dismissed, is a failure, said as one. It was taken for a
+    /// cancelled password (`PASSWORD_NOT_GIVEN`), which Preferences shows
+    /// as nothing at all. (This test's own program is the helper here: it
+    /// refuses `--helper` and exits 101.)
+    #[test]
+    fn a_helper_that_cant_start_is_no_cancelled_password() {
+        let e = run_through(Way::Direct, &[], &mut |_| {}).map(|_| ()).unwrap_err();
+        assert_ne!(e, PASSWORD_NOT_GIVEN);
+        assert!(e.contains("exit status: 101"), "{e}");
     }
 
     #[test]

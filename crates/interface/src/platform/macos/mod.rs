@@ -93,8 +93,8 @@ pub trait LinuxClient {
     fn linger_for_clipboard(&self) -> bool {
         false
     }
-    fn external_modifiers(&self, _fourcc: u32) -> Vec<u64> {
-        Vec::new()
+    fn external_layouts(&self, _fourcc: u32) -> crate::ExternalLayouts {
+        crate::ExternalLayouts::default()
     }
 }
 

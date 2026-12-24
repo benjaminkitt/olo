@@ -14,6 +14,34 @@ the other site is still responding, Reload returns to the page you kept.
 The address bar also follows a page that updates its own address as
 you read. Cancelling “Leave this page?” keeps the draft and its address.
 
+To open an HTML file from this computer, choose File > Open File… or
+type its path in the address bar. Browser takes a full path, a path from
+your home folder such as `~/Field notes/ridge.html`, or a `file:`
+address. A `#section` or `?query` after the name goes to the page. You
+can also drop one HTML file on the Start Page, on another local page or
+on a page that failed to open. On a website, a dropped file is offered
+to the site as an upload.
+
+Browser opens files whose names end in `.html`, `.htm` or `.xhtml`. For
+any other local path the address bar says so. It offers no search,
+because a search would send the path to the search provider. It lists no
+website either, even if you have been to one whose address has the same
+words. A `file:` address that names another computer does not open.
+
+The address bar shows a local file's name as Tracker does, from your home
+folder down if the file is in there. It keeps the encoded address if the
+name is not valid text, or has a line break, an invisible character or a
+mark that changes the direction it reads in, since that could pass for
+another name. The joiners in Persian and Hindi names and the variation
+selectors in emoji (U+200C, U+200D and U+FE00 to U+FE0F) are allowed.
+
+A website cannot open a local file. The Hub refuses its links, scripts,
+forms, redirects, frames and new windows. The app also ignores a `file:`
+address that a page supplies. Reload can reopen a local page after its
+process stops. It also looks again for a file that was missing, unless the
+address has a `#` section. History, Bookmarks and saved tabs leave local
+pages out.
+
 Browser is optional. Installing it leaves the current handler for links
 alone. A missing engine still lets you read your list of tabs. For an
 ordinary web address you can choose Open in Chrome… on the error page.
@@ -284,6 +312,21 @@ inline frames still work. The second check tries a profile that used to
 offer certificate exceptions. Browser must keep the rejected site's
 address on its warning.
 
+### Check pages from this computer
+
+```sh
+/usr/bin/python3 tools/browser/open-check "$TMPDIR/open"
+```
+
+The check opens local pages from the command line, the address bar and
+the Open File panel. Its page needs a stylesheet, a script and a picture
+from the same folder. It ends the page's process and presses Reload. It
+types paths Browser cannot open, chooses Go > Search and checks that the
+address stays put. Then a website tries to reach the file through a link,
+a new tab, a script, a new window, a form, a redirect, a timed refresh, a
+frame and `fetch()`. The file asks the site for an address whenever it
+runs. That request must not come until the check opens the file itself.
+
 ### Check a failed request in a short tile
 
 ```sh
@@ -491,7 +534,11 @@ sure escaping them does not lose a record.
 
 Run `/usr/bin/python3 -I tools/browser/drop-check "$TMPDIR/drop"` with
 `olo-tracker` built in the same profile. The test moves Tracker to the
-second headless display and drags two files to a site on the first.
+second headless display. It drops a text file, three files at once and
+one HTML file on the Start Page. Only the last one opens. A second HTML
+file opens over that page, and on a site the same file brings up the
+upload panel. The test then drags two files to a site on the first
+display.
 The site keeps the files it copied during the drop. The transfer's
 [FileList](https://html.spec.whatwg.org/multipage/dnd.html#dom-datatransfer-files)
 must be empty after that event. The site also builds an attachment list
@@ -775,8 +822,8 @@ chooses Wait and resumes the Hub. The server must see one reload.
 
 An engine can stop while two windows of a profile show its pages. To
 check that, run `tools/browser/fault-check "$TMPDIR/windows" windows`.
-The check opens Open Page in the second window, ends its own engine
-and waits for both windows to say so. Open Page must still be up. The
+The check opens Open File in the second window, ends its own engine
+and waits for both windows to say so. Open File must still be up. The
 check cancels it and reloads the second window, which starts the
 engine again, and the first window must still show its notice. Then it
 reloads the first window and presses a key in its page.
@@ -813,12 +860,24 @@ check that reopening the window loads only its selected page. Keep
 2. The engine worker loads [the C adapter](../tools/browser/adapter/Engine.h).
    Hub routes requests to the page. Ladybird composites the web content,
    including video, before Browser presents it.
+   Browser tells the worker which GPU the desktop draws with, by its
+   DRM device number, and the layouts that GPU reads. The adapter looks
+   the number up in Vulkan and gives Ladybird the device's UUIDs. A child
+   process does the lookup and has ten seconds. If a driver crashes or
+   hangs there, Browser starts without the answer. Hub's helpers load
+   the drivers for themselves later, and a broken one can still stop
+   them. Hub starts `ladybird-gpu` with the UUIDs, and the video decoder
+   follows the GPU that `ladybird-gpu` paints on. If the desktop names
+   no GPU, or the lookup finds none, Ladybird chooses one and prefers a
+   discrete GPU.
 3. [The page view](../apps/browser/src/page.rs) gives Stage a frame for
    the page rectangle. Stage can import a dma-buf or use a shared
-   bitmap. A rejected import requests the bitmap path. The kit still
-   draws the toolbar, tabs and panels. When a new page surface takes the
-   same space, Stage draws a pixel of the parent so Wayland can apply
-   the placement even if the toolbar and tabs stayed the same.
+   bitmap. A rejected import requests the bitmap path. The kit rejects
+   one itself if the desktop has since moved to a GPU that doesn't take
+   its layout. The kit still draws the toolbar, tabs and panels. When a
+   new page surface takes the same space, Stage draws a pixel of the
+   parent so Wayland can apply the placement even if the toolbar and
+   tabs stayed the same.
 4. The compositor may keep reading a submitted buffer. Return the
    credit when it releases the buffer, including after a tab switch or
    window close. A compositor can also copy a picture, release its buffer
@@ -900,6 +959,42 @@ that window to transfer another port. Once the document is gone, the
 port alone must not keep the old page alive. The check reloads ten
 times with a fresh 12 MiB chart on each load and follows the same
 renderer to another page on the site.
+
+### Check which GPU paints a page
+
+[The GPU check](../tools/browser/gpu-check) needs no GPU and no display.
+It gives the worker a Vulkan driver that stands in for a laptop with two
+GPUs, then reads the GPU that `ladybird-gpu` and the system probe were
+given. It also covers a computer with no Vulkan driver and one whose
+drivers don't list the desktop's GPU. In the other cases the adapter's
+lookup goes wrong, as when the driver crashes or hangs. The driver works
+again once Hub's helpers load it, so the check says nothing about a
+helper with a broken one. Use a signed development set.
+
+```sh
+tools/browser/gpu-check "$OLO_BROWSER_ENGINE"
+```
+
+It can't show that frames reach the desktop as GPU buffers. For that,
+use a computer with two GPUs and a release build. Open a long page, run
+the report and scroll the page while it counts. Do the same with the
+release before the change, on the same page and display.
+
+```sh
+/usr/bin/python3 tools/browser/gpu-report --seconds 30
+```
+
+The report says "at least" when part of the time isn't known, as when a
+program opened or closed the GPU while it counted.
+`tools/tests/test_browser_gpu_report.py` tests the arithmetic with a
+made-up `/proc`.
+
+With the desktop on Intel's GPU, `ladybird-gpu` should name a GPU and its
+Intel engines should be busy during the scroll. Before the change they
+stayed at 0. Browser's log should no longer say "falling back to shareable
+bitmaps". Play a video as well and check that `ladybird-video` uses the
+same GPU. NVIDIA's device can still be open in both programs, because
+Vulkan opens each GPU to list it.
 
 ## Release a matched set
 
@@ -1033,6 +1128,7 @@ measurements and the owner of each failure.
 | What stays resident, and why? | `launch-check`, `memory-check`, `pressure-check`, `lifecycle-check`, `reclaim-check` |
 | Does a quiet window wake the desktop? | `tools/dev/rest-check --browser` and a scheduler trace |
 | Can the display keep up? | `scroll-check` and timestamps from the physical display |
+| Does a page paint on the desktop's GPU? | `gpu-check`, and `gpu-report` on a computer with two GPUs |
 | Do audio, video and sharing survive switches? | `fullscreen-check`, `captions-check`, `player-check`, `playback-check`, `grid-check`, `permission-check`, `display-check`, `tools/dev/share-check` |
 | Does a download resume from the last saved byte? | `download-check` |
 | Can Browser complete a sign-in, card form and authenticator setup? | `account-check`, `wallet-check`, `otp-check` |

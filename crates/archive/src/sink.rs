@@ -414,13 +414,11 @@ fn put(stage: &Stage, into: &Path, things: &[(PathBuf, OsString)]) -> Result<Vec
 }
 
 /// `from` (in the stage) moved to `wanted`, or to the next free numbered
-/// name beside it, never over what is there: the name is tried, not looked
-/// for (`renameat2`'s `RENAME_NOREPLACE`), and one taken meanwhile gets
-/// the next. A name found free and then renamed over replaced whatever
-/// took it between: another extraction, a download, a save (BUG-16).
-/// Where the file system can't rename without replacing, the look and
-/// the rename, as before. (Its own few lines: Olo's `rename_new` is in
-/// olo-xdg, too much for this crate to bring in.)
+/// name beside it. `renameat2(RENAME_NOREPLACE)` refuses a name taken
+/// meanwhile, so the next is tried. A name found free and then renamed over
+/// replaced whatever took it between: another extraction, a download, a save (BUG-16).
+/// If the file system cannot perform a no-replace rename, its error is
+/// returned without another move.
 fn place(from: &Path, wanted: &Path) -> Result<PathBuf> {
     use std::os::unix::ffi::OsStrExt as _;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::other("a name with a NUL in it"));
@@ -428,20 +426,24 @@ fn place(from: &Path, wanted: &Path) -> Result<PathBuf> {
     loop {
         let to = unique(wanted);
         let to_c = c(&to)?;
-        // SAFETY: two NUL-terminated paths of our own.
-        if unsafe { libc::renameat2(libc::AT_FDCWD, from_c.as_ptr(), libc::AT_FDCWD, to_c.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
-            return Ok(to);
-        }
-        let e = std::io::Error::last_os_error();
-        match e.raw_os_error() {
-            Some(libc::EEXIST) => {}
-            Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => {
-                fs::rename(from, &to)?;
-                return Ok(to);
-            }
-            _ => return Err(e.into()),
+        match rename_noreplace(&from_c, &to_c) {
+            Ok(()) => return Ok(to),
+            Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {}
+            Err(e) => return Err(e.into()),
         }
     }
+}
+
+fn rename_noreplace(from: &std::ffi::CStr, to: &std::ffi::CStr) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some((error, contender)) = tests::RENAME_ERROR.get() {
+        if contender {
+            fs::write(Path::new(OsStr::from_bytes(to.to_bytes())), b"theirs")?;
+        }
+        return Err(io::Error::from_raw_os_error(error));
+    }
+    // SAFETY: two NUL-terminated paths of our own.
+    if unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 /// What goes into an archive.
@@ -532,6 +534,39 @@ fn walk_one(path: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBoo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static RENAME_ERROR: std::cell::Cell<Option<(i32, bool)>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn unsupported_no_replace_placement_keeps_source_and_target() {
+        let scratch = crate::test_dir::new("archive-no-replace-");
+        let mut failures = Vec::new();
+        for errno in [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP] {
+            for contender in [false, true] {
+                let case = scratch.path().join(format!("{errno}-{contender}"));
+                fs::create_dir(&case).unwrap();
+                let source = case.join("stage");
+                let target = case.join("target");
+                fs::write(&source, b"ours").unwrap();
+                RENAME_ERROR.set(Some((errno, contender)));
+                let result = place(&source, &target);
+                RENAME_ERROR.set(None);
+                let actual_errno = match &result {
+                    Err(Error::Io(error)) => error.raw_os_error(),
+                    _ => None,
+                };
+                let source_bytes = fs::read(&source).ok();
+                let target_bytes = fs::read(&target).ok();
+                let expected = contender.then_some(b"theirs".to_vec());
+                if actual_errno != Some(errno) || source_bytes.as_deref() != Some(b"ours") || target_bytes != expected {
+                    failures.push(format!("{case:?}: {result:?}; source {source_bytes:?}, target {target_bytes:?}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 
     /// Several extractions that come out as one name, at one moment, each
     /// land under a name of their own with what they held: none is renamed

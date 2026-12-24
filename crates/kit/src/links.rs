@@ -57,7 +57,7 @@ impl Policy {
 }
 
 /// Characters that can hide or reorder part of the address as it is shown.
-fn hidden_in_link(c: char) -> bool {
+pub fn hidden_in_link(c: char) -> bool {
     c.is_control()
         || matches!(
             c,

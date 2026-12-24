@@ -20,6 +20,7 @@ mod test_dir;
 pub mod apps;
 pub mod chrome;
 pub mod cursors;
+pub mod dbus_service;
 pub mod desktop_entry;
 pub mod electron;
 pub mod launcher;
@@ -855,6 +856,77 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// [`replace_file`], with `after_write` run once the bytes are written,
 /// before the old file's mode is looked at again (a test's way in).
 fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> std::io::Result<()> {
+    write_whole(path, bytes, after_write, rustix::fs::RenameFlags::empty())
+}
+
+/// [`replace_file`], where nothing is at `path` yet: what is there, or comes
+/// before the new file does, stays and is an `AlreadyExists` error.
+pub(crate) fn new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_whole(path, bytes, || (), rustix::fs::RenameFlags::NOREPLACE)
+}
+
+/// Moves `from` to `to`, where nothing is yet (else `AlreadyExists`).
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+}
+
+/// Has the files at `a` and `b` change places, in one step.
+pub(crate) fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE)?)
+}
+
+/// A name nothing has in `path`'s folder, once `make` has put something
+/// there (it says `AlreadyExists` where something is).
+pub(crate) fn beside(path: &Path, mut make: impl FnMut(&Path) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
+    use std::{io::ErrorKind, sync::atomic};
+    static NEXT: atomic::AtomicU32 = atomic::AtomicU32::new(0);
+    for _ in 0..100 {
+        let aside = path.with_file_name(format!(".olo-aside.{}.{}", std::process::id(), NEXT.fetch_add(1, atomic::Ordering::Relaxed)));
+        match make(&aside) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            made => return made.map(|()| aside),
+        }
+    }
+    Err(ErrorKind::AlreadyExists.into())
+}
+
+/// A file held open, whatever takes its name meanwhile.
+pub(crate) struct Held(std::fs::File);
+
+/// The file at `path` and the text in it. None: nothing is there, or no plain
+/// text file. A link is none, wherever it leads, and nor is a FIFO, which
+/// isn't waited for.
+pub(crate) fn hold(path: &Path) -> std::io::Result<Option<(Held, String)>> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let held = match std::fs::File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        held => Held(held?),
+    };
+    Ok(reference::read_text(&held.itself(), desktop_entry::LARGEST).map(|text| (held, text)))
+}
+
+impl Held {
+    fn itself(&self) -> PathBuf {
+        use std::os::fd::AsRawFd as _;
+        PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
+    }
+
+    /// To change this file in place. One that has taken its name isn't
+    /// touched, and has the name all along: no system call removes a name only
+    /// while it is still a certain file's.
+    pub(crate) fn to_write(&self) -> std::io::Result<std::fs::File> {
+        std::fs::File::options().write(true).open(self.itself())
+    }
+}
+
+/// Someone else's file stays at `aside`, because of `e`.
+pub(crate) fn kept(aside: &Path, e: std::io::Error) -> std::io::Error {
+    std::io::Error::other(format!("another program's file is kept as {}: {e}", aside.display()))
+}
+
+fn write_whole(path: &Path, bytes: &[u8], after_write: impl FnOnce(), rename: rustix::fs::RenameFlags) -> std::io::Result<()> {
     let (dir, name) = leaf(path)?;
     let dir = if dir.as_os_str().is_empty() {
         Path::new(".")
@@ -862,7 +934,7 @@ fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> s
         std::fs::create_dir_all(dir)?;
         dir
     };
-    replace_in(&open_folder(dir)?, name, bytes, after_write, || Ok(()))
+    replace_in(&open_folder(dir)?, name, bytes, after_write, || Ok(()), rename)
 }
 
 /// The folder `path` is in and its name there, for a file to be replaced.
@@ -890,8 +962,16 @@ fn open_folder(dir: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
 /// [`replace_file`] of `name` in the folder `folder` is a handle on: a new
 /// file made beside it, then renamed over it, all through that handle.
 /// `before_rename` runs once the new file is written, right before it is
-/// renamed: if it fails, the new file is removed and nothing is replaced.
-fn replace_in(folder: &rustix::fd::OwnedFd, name: &std::ffi::OsStr, bytes: &[u8], after_write: impl FnOnce(), before_rename: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+/// renamed, as `rename` says: if either fails, the new file is removed and
+/// nothing is replaced.
+fn replace_in(
+    folder: &rustix::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    bytes: &[u8],
+    after_write: impl FnOnce(),
+    before_rename: impl FnOnce() -> std::io::Result<()>,
+    rename: rustix::fs::RenameFlags,
+) -> std::io::Result<()> {
     use rustix::fs::{AtFlags, FileType, Mode, OFlags};
     use std::io::{ErrorKind, Write};
     use std::os::unix::fs::PermissionsExt;
@@ -928,7 +1008,7 @@ fn replace_in(folder: &rustix::fd::OwnedFd, name: &std::ffi::OsStr, bytes: &[u8]
             mode_of()?.or(mode).map_or(Ok(()), |m| file.set_permissions(std::fs::Permissions::from_mode(m)))
         });
         drop(file);
-        let replaced = written.and_then(|()| before_rename.take().map_or(Ok(()), |check| check())).and_then(|()| Ok(rustix::fs::renameat(folder, temporary.as_os_str(), folder, name)?));
+        let replaced = written.and_then(|()| before_rename.take().map_or(Ok(()), |check| check())).and_then(|()| Ok(rustix::fs::renameat_with(folder, temporary.as_os_str(), folder, name, rename)?));
         if replaced.is_err() {
             let _ = rustix::fs::unlinkat(folder, temporary.as_os_str(), AtFlags::empty());
         }
@@ -1080,7 +1160,7 @@ fn replace_listed_file_with(path: &Path, bytes: &[u8], place: &ListPlace, after_
         Ok(())
     };
     still_there()?;
-    replace_in(&folder, name, bytes, after_write, || check().and_then(|()| still_there()))?;
+    replace_in(&folder, name, bytes, after_write, || check().and_then(|()| still_there()), rustix::fs::RenameFlags::empty())?;
     Ok(ListPlace { path: place.path.clone(), folder: parent.to_owned(), id })
 }
 

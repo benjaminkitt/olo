@@ -16,7 +16,7 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
 };
-use olo_armada_proto::VaultFieldPayload;
+use olo_armada_proto::{VaultFieldOutline, VaultFieldPayload};
 use zeroize::Zeroizing;
 
 pub(crate) const KEY_FILE: &str = "vault.key";
@@ -25,6 +25,9 @@ const NONCE_LEN: usize = 24;
 /// AEAD sealer backed by a `0600` 32-byte key in `$STATE_DIR/vault.key`.
 pub struct VaultCrypto {
     key: Zeroizing<[u8; 32]>,
+    /// How many times fields were opened with it.
+    #[cfg(test)]
+    pub(crate) opened: std::sync::atomic::AtomicUsize,
 }
 
 impl VaultCrypto {
@@ -70,36 +73,59 @@ impl VaultCrypto {
     }
 
     pub(crate) fn from_key(key: Zeroizing<[u8; 32]>) -> Self {
-        Self { key }
+        Self {
+            key,
+            #[cfg(test)]
+            opened: Default::default(),
+        }
     }
 
     /// Seal credential fields with fresh random 192-bit nonce and `(tree_id, item_id)` AAD.
     pub fn seal_fields(&self, tree_id: &str, item_id: &str, fields: &[VaultFieldPayload]) -> Result<Vec<u8>, String> {
         let plain = Zeroizing::new(serde_json::to_vec(fields).map_err(|e| format!("serialize vault fields: {e}"))?);
+        self.seal(&format!("olo-armada-vault:v1:{tree_id}:{item_id}"), &plain)
+    }
+
+    /// Unseal credential fields, verifying `(tree_id, item_id)` AAD.
+    pub fn unseal_fields(&self, tree_id: &str, item_id: &str, sealed: &[u8]) -> Result<Vec<VaultFieldPayload>, String> {
+        #[cfg(test)]
+        self.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let plain = self.unseal(&format!("olo-armada-vault:v1:{tree_id}:{item_id}"), sealed)?;
+        serde_json::from_slice(&plain).map_err(|e| format!("parse decrypted vault fields: {e}"))
+    }
+
+    /// Seal an attachment's content, its AAD naming the item and the attachment, so a sealed
+    /// file can't be passed off as another item's or another attachment's.
+    pub fn seal_file(&self, tree_id: &str, item_id: &str, file_id: &str, content: &[u8]) -> Result<Vec<u8>, String> {
+        self.seal(&format!("olo-armada-vault:v1:file:{tree_id}:{item_id}:{file_id}"), content)
+    }
+
+    pub fn unseal_file(&self, tree_id: &str, item_id: &str, file_id: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+        self.unseal(&format!("olo-armada-vault:v1:file:{tree_id}:{item_id}:{file_id}"), sealed)
+    }
+
+    fn seal(&self, aad: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
         let mut nonce_bytes = [0u8; NONCE_LEN];
         getrandom::fill(&mut nonce_bytes).map_err(|e| format!("generate vault nonce: {e}"))?;
-        let aad = format!("olo-armada-vault:v1:{tree_id}:{item_id}");
         let cipher = XChaCha20Poly1305::new((&*self.key).into());
-        let ct = cipher.encrypt(&XNonce::from(nonce_bytes), Payload { msg: plain.as_slice(), aad: aad.as_bytes() }).map_err(|_| "vault encryption failed".to_owned())?;
+        let ct = cipher.encrypt(&XNonce::from(nonce_bytes), Payload { msg: plain, aad: aad.as_bytes() }).map_err(|_| "vault encryption failed".to_owned())?;
         let mut out = Vec::with_capacity(NONCE_LEN + ct.len());
         out.extend_from_slice(&nonce_bytes);
         out.extend_from_slice(&ct);
         Ok(out)
     }
 
-    /// Unseal credential fields, verifying `(tree_id, item_id)` AAD.
-    pub fn unseal_fields(&self, tree_id: &str, item_id: &str, sealed: &[u8]) -> Result<Vec<VaultFieldPayload>, String> {
+    fn unseal(&self, aad: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         if sealed.len() <= NONCE_LEN {
             return Err("corrupt vault ciphertext".into());
         }
         let mut nonce_bytes = [0u8; NONCE_LEN];
         nonce_bytes.copy_from_slice(&sealed[..NONCE_LEN]);
-        let aad = format!("olo-armada-vault:v1:{tree_id}:{item_id}");
         let cipher = XChaCha20Poly1305::new((&*self.key).into());
-        let plain = Zeroizing::new(
-            cipher.decrypt(&XNonce::from(nonce_bytes), Payload { msg: &sealed[NONCE_LEN..], aad: aad.as_bytes() }).map_err(|_| "vault decryption failed (wrong key or tampered item)".to_owned())?,
-        );
-        serde_json::from_slice(&plain).map_err(|e| format!("parse decrypted vault fields: {e}"))
+        cipher
+            .decrypt(&XNonce::from(nonce_bytes), Payload { msg: &sealed[NONCE_LEN..], aad: aad.as_bytes() })
+            .map(Zeroizing::new)
+            .map_err(|_| "vault decryption failed (wrong key or tampered item)".to_owned())
     }
 }
 
@@ -114,14 +140,32 @@ pub(crate) fn field_named(mut fields: Vec<VaultFieldPayload>, name: &str) -> Opt
 }
 
 /// Replace each private key with its public key, if the format has an SSH public key.
-pub(crate) fn without_private_keys(mut fields: Vec<VaultFieldPayload>) -> Vec<VaultFieldPayload> {
-    for field in fields.iter_mut().filter(|f| olo_ssh_sign::looks_like_private_key(&f.value)) {
+pub(crate) fn without_private_keys(fields: Vec<VaultFieldPayload>) -> Vec<VaultFieldPayload> {
+    public_in_place(fields).into_iter().map(|(field, _)| field).collect()
+}
+
+/// An item's `fields` as its outline says them: no secret's value, and each private key as
+/// its public key, which says so.
+pub(crate) fn outlined(fields: Vec<VaultFieldPayload>) -> Vec<VaultFieldOutline> {
+    public_in_place(fields).into_iter().map(|(field, public_key_of)| VaultFieldOutline { public_key_of, ..VaultFieldOutline::of(&field) }).collect()
+}
+
+/// `fields`, each under the key it is read by ([`olo_armada_proto::vault_read_keys`]), and each
+/// private key's public key in its place, with the private key's.
+fn public_in_place(fields: Vec<VaultFieldPayload>) -> Vec<(VaultFieldPayload, Option<String>)> {
+    let private: Vec<bool> = fields.iter().map(|f| olo_ssh_sign::looks_like_private_key(&f.value)).collect();
+    let keys = olo_armada_proto::vault_read_keys(&fields, &private);
+    let read = |((mut field, key), private): ((VaultFieldPayload, String), bool)| {
+        let kept = std::mem::replace(&mut field.key, key);
+        if !private {
+            return (field, None);
+        }
         let public = olo_ssh_sign::derived(&field.value).map(|d| d.public).unwrap_or_default();
-        field.key = format!("{}_public", field.key);
-        field.label = format!("{} (public)", field.label);
         zeroize::Zeroize::zeroize(&mut field.value);
+        field.label = format!("{} (public)", field.label);
         field.value = public;
         field.secret = false;
-    }
-    fields
+        (field, Some(kept))
+    };
+    fields.into_iter().zip(keys).zip(private).map(read).collect()
 }

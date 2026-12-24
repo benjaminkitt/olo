@@ -261,6 +261,124 @@ pub fn watch(display: Option<&str>, now: bool, mut copied: impl FnMut(Clip) + Se
     Ok(Watch { _stop: stop_w })
 }
 
+/// The forms text is read in, the first offered taken.
+const TEXT_FORMS: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+/// How long a program that copied text has to hand it over
+/// ([`receive_text`]): one that neither writes nor closes its end would
+/// otherwise keep the watch from hearing anything copied after it.
+const HAND_OVER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What's copied, as text: `offer` read in the first text form it has
+/// (None: it has none, the text isn't UTF-8, or it's longer than `most`
+/// bytes). None outside when `stop` says to stop first: a program slow
+/// to hand its text over doesn't hold the watch past its end.
+fn receive_text(conn: &Connection, offer: &ExtDataControlOfferV1, types: &[String], most: usize, stop: &mut Option<std::io::PipeReader>) -> Option<Option<String>> {
+    let Some(mime) = TEXT_FORMS.iter().find(|t| types.iter().any(|o| o == *t)) else { return Some(None) };
+    let Ok((mut r, w)) = std::io::pipe() else { return Some(None) };
+    offer.receive((*mime).to_owned(), w.as_fd());
+    if conn.flush().is_err() {
+        return Some(None);
+    }
+    drop(w);
+    let mut data = Vec::new();
+    let mut buf = vec![0u8; 64 << 10];
+    let until = std::time::Instant::now() + HAND_OVER;
+    loop {
+        let mut fds = vec![libc::pollfd { fd: r.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+        if let Some(s) = stop {
+            fds.push(libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+        }
+        // (Not handed over in time: as if it had no text.)
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Some(None);
+        }
+        let ms = libc::c_int::try_from(left.as_millis().max(1)).unwrap_or(libc::c_int::MAX);
+        // SAFETY: `fds` is a valid array of `fds.len()` pollfds.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+        if ready < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Some(None);
+        }
+        if ready == 0 {
+            continue;
+        }
+        // (A byte, or the watch dropped.)
+        if fds.get(1).is_some_and(|f| f.revents != 0) {
+            return None;
+        }
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) if data.len() + n > most => return Some(None),
+            Ok(n) => data.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Some(None),
+        }
+    }
+    Some(String::from_utf8(data).ok())
+}
+
+/// [`watch`] for text alone: `copied` is handed what's copied, as text
+/// (the first of its text forms), or None when it has no text, its text
+/// is longer than `most` bytes, or nothing is copied (the clipboard
+/// cleared, or the program that copied it gone), on a thread of its own;
+/// what's there already too if `now`. Pictures and files are never read.
+pub fn watch_text(display: Option<&str>, now: bool, most: usize, mut copied: impl FnMut(Option<String>) + Send + 'static) -> Result<Watch, String> {
+    let conn = connect(display)?;
+    let (globals, queue) = registry_queue_init::<Reader>(&conn).map_err(|e| e.to_string())?;
+    let qh = queue.handle();
+    let manager: ExtDataControlManagerV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| "the display has no clipboard for programs without a window".to_string())?;
+    let seat: WlSeat = globals.bind(&qh, 1..=1, ()).map_err(|_| "the display has no seat".to_string())?;
+    let (stop_r, stop_w) = std::io::pipe().map_err(|e| e.to_string())?;
+    std::thread::Builder::new()
+        .name("clipboard-text".into())
+        .spawn(move || {
+            let mut queue = queue;
+            let device = manager.get_data_device(&seat, &qh, ());
+            let mut reader = Reader::default();
+            // (What's on it now comes first.)
+            if queue.roundtrip(&mut reader).is_err() {
+                return;
+            }
+            let mut first = true;
+            let mut stop = Some(stop_r);
+            loop {
+                if std::mem::take(&mut reader.changed) {
+                    let offer = reader.selection.take();
+                    let types = offer.as_ref().and_then(|o| reader.types.remove(&wayland_client::Proxy::id(o))).unwrap_or_default();
+                    // (Read only when it's to be handed over.)
+                    let text = match &offer {
+                        Some(o) if now || !first => receive_text(&conn, o, &types, most, &mut stop),
+                        _ => Some(None),
+                    };
+                    if let Some(o) = offer {
+                        o.destroy();
+                    }
+                    // (Stopped while it read.)
+                    let Some(text) = text else { break };
+                    if now || !first {
+                        copied(text);
+                    }
+                }
+                first = false;
+                match wait(&conn, &mut queue, &mut stop) {
+                    Ok(true) | Err(_) => break,
+                    Ok(false) if stop.is_none() => break,
+                    Ok(false) => {}
+                }
+                if queue.dispatch_pending(&mut reader).is_err() {
+                    break;
+                }
+            }
+            device.destroy();
+            let _ = conn.flush();
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(Watch { _stop: stop_w })
+}
+
 /// Something put on a display's clipboard by [`hold_on`], served until
 /// something else is copied there; dropped, it's taken off again (if
 /// it's still what's copied), unless [`Held::keep`] said to leave it.
@@ -287,11 +405,20 @@ impl Drop for Held {
 /// [`hold`] on display `display` (None: the environment's), from a
 /// thread of its own; returns once the display has it.
 pub fn hold_on(display: Option<&str>, clip: Clip) -> Result<Held, String> {
+    hold_on_while(display, clip, || true)?.ok_or_else(|| "not wanted".to_string())
+}
+
+/// [`hold_on`], if `wanted` still says so once the display has been
+/// reached (which waits on it): None, with nothing copied, if it doesn't.
+pub fn hold_on_while(display: Option<&str>, clip: Clip, wanted: impl Fn() -> bool) -> Result<Option<Held>, String> {
     let conn = connect(display)?;
     let (globals, queue) = registry_queue_init::<Holder>(&conn).map_err(|e| e.to_string())?;
     let qh = queue.handle();
     let manager: ExtDataControlManagerV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| "the display has no clipboard for programs without a window".to_string())?;
     let seat: WlSeat = globals.bind(&qh, 1..=1, ()).map_err(|_| "the display has no seat".to_string())?;
+    if !wanted() {
+        return Ok(None);
+    }
     let device = manager.get_data_device(&seat, &qh, ());
     let source = manager.create_data_source(&qh, ());
     for (mime, _) in &clip {
@@ -332,13 +459,16 @@ pub fn hold_on(display: Option<&str>, clip: Clip) -> Result<Held, String> {
             }
         })
         .map_err(|e| e.to_string())?;
-    Ok(Held { stop: Some(stop_w) })
+    Ok(Some(Held { stop: Some(stop_w) }))
 }
 
 #[derive(Default)]
 struct Reader {
     types: std::collections::HashMap<wayland_client::backend::ObjectId, Vec<String>>,
     selection: Option<ExtDataControlOfferV1>,
+    /// The selection has changed since this was last cleared (to nothing
+    /// too: the clipboard cleared, or the program that copied it gone).
+    changed: bool,
 }
 
 impl Dispatch<ExtDataControlDeviceV1, ()> for Reader {
@@ -351,6 +481,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Reader {
         };
         match event {
             ext_data_control_device_v1::Event::Selection { id } => {
+                reader.changed = true;
                 if let Some(old) = std::mem::replace(&mut reader.selection, id) {
                     gone(reader, old);
                 }

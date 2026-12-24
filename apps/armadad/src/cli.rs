@@ -449,7 +449,8 @@ A PROJECT'S VAULT (AGENTS CAN USE SHARED ITEMS):
   oa vault add TREE TITLE [--username U] [--password-stdin] [--url URL] [--notes TEXT] [--category C]
                                                  People can also use --private, --use USE and --tag TAG
   oa vault import TREE op://VAULT/ITEM [--private] [--use USE]
-                                                 People can import from Passwords or 1Password with item tags
+                                                 People can import from Passwords or 1Password: every field,
+                                                 section, website, attachment (up to 8 MB each) and tag
   oa vault edit TREE ITEM [--use USE] [--tag TAG… | --clear-tags] [--ask | --no-ask]
                                                  USE is inactive, ssh, crx, ed25519 or ml-dsa-87
                                                  New signing keys start unshared. Stop sharing before changing use.
@@ -469,8 +470,16 @@ A PROJECT'S VAULT (AGENTS CAN USE SHARED ITEMS):
   oa vault allow-ssh SHA256:…                    Clear an SSH fingerprint after removing all reservations
   oa vault share TREE ITEM… [--for 1h | --off] [--ask | --no-ask]
                                                  Signing needs a grant. Ask defaults on except with --for 1h.
-  oa vault get TREE ITEM_ID [--field KEY]        Read a field, or the item (an SSH key isn't read: ssh and
-                                                 git sign with it through the agent's SSH agent)
+  oa vault get TREE ITEM_ID [--field KEY]        Read a field, or with no option every field of the item,
+                                                 its secrets too (an SSH key isn't read: ssh and git sign
+                                                 with it through the agent's SSH agent). An option it
+                                                 doesn't know is refused and nothing is read.
+  oa vault get TREE ITEM_ID --outline            List the fields, sections and attachments with no secret
+                                                 values (nothing is read, so nothing is logged as read)
+  oa vault get TREE ITEM_ID --file ID|NAME [--out PATH]
+                                                 Write an attachment's bytes to PATH (a new file only you
+                                                 can read) or to a pipe. Two attachments can share a
+                                                 name: give the ID that --outline lists.
   oa vault rm TREE ITEM_ID                       Remove an item: a person, or the agent that added it
 
 PROVIDERS, SKILLS, TOKEN MANAGER & DIRECT ACCOUNT SIGN-IN:
@@ -484,12 +493,14 @@ PROVIDERS, SKILLS, TOKEN MANAGER & DIRECT ACCOUNT SIGN-IN:
                                                  On edit or assign, TREE selects the current entry.
                                                  For shared fields use PROJECT=ITEM_ID:FIELD,PROJECT=ITEM_ID:FIELD.
   oa mcp show|remove|test TREE NAME [--host]     Test reads the tool list without calling a tool.
-  oa mcp add|edit TREE NAME --harnesses claude,codex [--host]
+  oa mcp add|edit TREE NAME --harnesses LIST [--host]
+                                                 LIST is any of claude,codex,agy,pi.
                                                  Give --url URL [--auth none|oauth | --header NAME=ITEM_ID:FIELD]
                                                  or --command PROGRAM [--env KEY=ITEM_ID:FIELD]... [-- ARGS...].
                                                  Edit replaces the settings. Never put secrets in arguments or URLs.
   oa mcp enable|disable TREE NAME --harnesses LIST [--host]
   oa mcp sign-in TREE NAME --harness codex [--host]
+                                                 Only Codex signs in here. Other programs sign in at each agent's terminal.
   oa mcp finish|cancel TREE NAME [--host]        Finish reads the callback URL from standard input.
   oa skill list TREE [--host]                    List imported skills for the project or globally.
   oa skill show|remove|reload TREE NAME [--host] Reload reports when agents can use the installed files.
@@ -683,6 +694,26 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     }
     if clean[0] == "file" && clean.get(1).map(String::as_str) == Some("send") {
         return crate::file_cmd::send(&clean[2..], json_out);
+    }
+    // (An item imported whole, its attachments in parts; an attachment read in parts.)
+    if clean[0] == "vault" && clean.get(1).map(String::as_str) == Some("import") {
+        return match vault_options("import", clean.get(4..).unwrap_or_default()) {
+            Ok(options) => crate::vault_cmd::import(&clean[2..], options, json_out),
+            Err(why) => {
+                eprintln!("error: {why}");
+                2
+            }
+        };
+    }
+    if clean[0] == "vault" && clean.get(1).map(String::as_str) == Some("get") {
+        match crate::vault_cmd::Get::parse(&clean[2..]) {
+            Ok(get) if get.is_file() => return crate::vault_cmd::get_file(get, json_out),
+            Ok(_) => {}
+            Err(why) => {
+                eprintln!("error: {why}");
+                return 2;
+            }
+        }
     }
     if crate::pin_cmd::asks_more(&clean) {
         return crate::pin_cmd::set(&clean, json_out);
@@ -2593,24 +2624,6 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 }
                 Ok(Request::VaultList { tree_id: a(2).ok_or("missing TREE")?.into(), agent_handle: None, from_shell: true })
             }
-            Some("import") => {
-                let tree_id = a(2).ok_or("missing TREE")?.to_owned();
-                let op_ref = a(3).ok_or("missing op://VAULT/ITEM")?.to_owned();
-                let mut options = vault_options("import", &args[4..])?;
-                let imported = olo_armada_proto::op_cli::fetch_item(&op_ref, None).map_err(|e| format!("import from `op`: {e}"))?;
-                if !imported.tags.is_empty() {
-                    options.tags = Some(imported.tags);
-                }
-                Ok(vault_add_request(olo_armada_proto::VaultPrivateImport {
-                    tree_id,
-                    title: imported.title,
-                    category: imported.category,
-                    url: imported.url,
-                    username: imported.username,
-                    source_op_ref: Some(imported.source_op_ref),
-                    fields: imported.fields,
-                }, options))
-            }
             Some("add") => {
                 let tree_id = a(2).ok_or("missing TREE")?.to_owned();
                 let title = a(3).ok_or("missing TITLE")?.to_owned();
@@ -2630,13 +2643,13 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 let category = flag_val(args, "--category").unwrap_or_else(|| "LOGIN".into());
                 let mut fields = Vec::new();
                 if let Some(ref u) = username {
-                    fields.push(VaultFieldPayload { key: "username".into(), label: "Username".into(), value: u.clone(), secret: false });
+                    fields.push(VaultFieldPayload { key: "username".into(), label: "Username".into(), value: u.clone(), secret: false, section: None, kind: None });
                 }
                 if let Some(ref p) = password {
-                    fields.push(VaultFieldPayload { key: "password".into(), label: "Password".into(), value: p.clone(), secret: true });
+                    fields.push(VaultFieldPayload { key: "password".into(), label: "Password".into(), value: p.clone(), secret: true, section: None, kind: None });
                 }
                 if let Some(ref n) = notes {
-                    fields.push(VaultFieldPayload { key: "notes".into(), label: "Notes".into(), value: n.clone(), secret: true });
+                    fields.push(VaultFieldPayload { key: "notes".into(), label: "Notes".into(), value: n.clone(), secret: true, section: None, kind: None });
                 }
                 Ok(vault_add_request(olo_armada_proto::VaultPrivateImport { tree_id, title, category, url, username, source_op_ref: None, fields }, options))
             }
@@ -2715,13 +2728,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             }
             Some("share") => parse_vault_share(args, olo_armada_proto::now_ms()),
             Some("grant" | "revoke") => Err("Use `oa vault share TREE ITEM` to share with the whole project's agents.".into()),
-            Some("get") => Ok(Request::VaultRead {
-                tree_id: a(2).ok_or("missing TREE")?.into(),
-                item_id: a(3).ok_or("missing ITEM_ID")?.into(),
-                field: flag_val(args, "--field"),
-                screen_id: flag_val(args, "--screen"),
-                screen_token: std::env::var("OLO_ARMADA_SCREEN_TOKEN").ok().filter(|s| !s.is_empty()),
-            }),
+            Some("get") => crate::vault_cmd::Get::parse(&args[2..])?.request(),
             _ => Err("usage: oa vault list|add|import|edit|answer|reserve|allow-ssh|public|grant-signing|revoke-signing|check-signing|sign|share|get|rm".into()),
         },
         Some("agy") => match a(1) {

@@ -1,10 +1,11 @@
 //! `nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise
 //! SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter]
-//! [--dump FILE]`: a stand-in NetworkManager for tests, so nothing touches
-//! the real one (its saved networks and their passwords, this computer's
-//! links). It takes the name org.freedesktop.NetworkManager on the bus at
-//! ADDRESS (default: the session bus, `DBUS_SESSION_BUS_ADDRESS`) and
-//! answers what `olo_system::network` asks:
+//! [--external IFACE]… [--dump FILE]`: a stand-in NetworkManager for
+//! tests, so nothing touches the real one (its saved networks and their
+//! passwords, this computer's links). It takes the name
+//! org.freedesktop.NetworkManager on the bus at ADDRESS (default: the
+//! session bus, `DBUS_SESSION_BUS_ADDRESS`) and answers what
+//! `olo_system::network` asks:
 //!
 //! - the saved connections (`ListConnections`, each one's `GetSettings`,
 //!   `GetSecrets`, `Update`, `Update2` and `Delete`), and saving another
@@ -16,7 +17,11 @@
 //!   Wi-Fi networks are in range (strongest first), and each `--ap` too.
 //!   Each has its addresses, router and DNS (from "DHCP", or its
 //!   connection's own), Activate, Deactivate, Disconnect, Reapply and
-//!   `GetAppliedConnection`, and the default route goes where the lowest
+//!   `GetAppliedConnection`. Each `--external IFACE` is a tunnel another
+//!   program set up (a VPN's, such as Tailscale's), shown connected with
+//!   a connection NetworkManager made up for it, its activation flagged
+//!   external (`StateFlags`), as NetworkManager shows such links. The
+//!   default route goes where the lowest
 //!   route metric is (NetworkManager's: Ethernet 100, Wi-Fi 600, unless a
 //!   connection says), as `PrimaryConnection` and its type. What changes
 //!   is signalled as NetworkManager does (`StateChanged`,
@@ -32,8 +37,9 @@
 //! `portal [URL]` (the link carrying the default route is behind a
 //! captive portal: its connectivity and the computer's "portal", URL the
 //! page its DHCP names, option 114, if given), `portal off` (signed in),
-//! `state` (prints the links, the default route and the connectivity
-//! checks asked for as JSON).
+//! `state` (prints the links, each with how many times it was
+//! reapplied, the default route and the connectivity checks asked for
+//! as JSON).
 //!
 //! Connectivity as NetworkManager's check finds it: `Connectivity`,
 //! `ConnectivityCheckUri` (`--check-uri URI`, Fedora's by default) and
@@ -65,6 +71,12 @@ const PORTAL: u32 = 2;
 const FULL: u32 = 4;
 const TYPE_ETHERNET: u32 = 1;
 const TYPE_WIFI: u32 = 2;
+const TYPE_TUN: u32 = 16;
+/// NM_ACTIVATION_STATE_FLAG_*: layer 2 and IPv4 ready, and set up by
+/// another program.
+const LAYER2_READY: u32 = 0x4;
+const IP4_READY: u32 = 0x8;
+const EXTERNAL: u32 = 0x80;
 /// NM_DEVICE_STATE_*.
 const UNAVAILABLE: u32 = 20;
 const DISCONNECTED: u32 = 30;
@@ -143,6 +155,7 @@ impl Saved {
         match self.text("connection", "type").as_str() {
             "802-3-ethernet" => TYPE_ETHERNET,
             "802-11-wireless" => TYPE_WIFI,
+            "tun" => TYPE_TUN,
             _ => 0,
         }
     }
@@ -212,6 +225,10 @@ struct Dev {
     /// The route metric its kind had by default when it was connected
     /// or reapplied (NetworkManager's configuration, as last read).
     default_metric: i64,
+    /// Set up by another program (`--external`).
+    external: bool,
+    /// How many times `Reapply` was asked.
+    reapplied: u32,
 }
 
 #[derive(Debug)]
@@ -415,7 +432,7 @@ impl Model {
                 let d = &self.devices[i];
                 let (addresses, gateway, dns) = self.ip(i);
                 serde_json::json!({
-                    "interface": d.iface, "state": d.state, "metric": self.metric(i),
+                    "interface": d.iface, "state": d.state, "metric": self.metric(i), "reapplied": d.reapplied,
                     "connection": d.active.and_then(|n| self.saved(n)).map(|s| s.text("connection", "id")),
                     "addresses": addresses.iter().map(|(a, p)| format!("{a}/{p}")).collect::<Vec<_>>(), "gateway": gateway, "dns": dns,
                 })
@@ -813,6 +830,7 @@ impl DeviceObj {
             let default_metric = m.default_for(m.devices[self.i].kind);
             m.devices[self.i].applied = settings;
             m.devices[self.i].default_metric = default_metric;
+            m.devices[self.i].reapplied += 1;
             before
         };
         announce(conn, &self.model, before).await;
@@ -987,6 +1005,13 @@ impl ActiveObj {
     #[zbus(property)]
     fn default(&self) -> bool {
         self.model.lock().unwrap().primary() == Some(self.i)
+    }
+
+    #[zbus(property)]
+    fn state_flags(&self) -> u32 {
+        let m = self.model.lock().unwrap();
+        let ready = if m.connected(self.i) { LAYER2_READY | IP4_READY } else { 0 };
+        if m.devices[self.i].external { ready | EXTERNAL } else { ready }
     }
 }
 
@@ -1261,6 +1286,24 @@ fn wifi_settings(n: usize, ssid: &str, key_mgmt: &str, enterprise: bool) -> Sett
     s
 }
 
+/// The connection NetworkManager makes up for a link another program
+/// set up: its address as it found it.
+fn tun_settings(n: usize, iface: &str, address: &str) -> Settings {
+    let mut s: Settings = HashMap::new();
+    s.insert(
+        "connection".into(),
+        HashMap::from([
+            ("id".into(), value(Value::from(iface))),
+            ("uuid".into(), value(Value::from(uuid(n)))),
+            ("type".into(), value(Value::from("tun"))),
+            ("interface-name".into(), value(Value::from(iface))),
+        ]),
+    );
+    let address: HashMap<&str, Value> = HashMap::from([("address", Value::from(address)), ("prefix", Value::from(32u32))]);
+    s.insert("ipv4".into(), HashMap::from([("method".into(), value(Value::from("manual"))), ("address-data".into(), value(Value::from(vec![address])))]));
+    s
+}
+
 fn wired_settings(n: usize) -> Settings {
     let mut s: Settings = HashMap::new();
     s.insert(
@@ -1294,10 +1337,11 @@ fn main() {
         checks: 0,
     };
     let (mut wired, mut wifi, mut adapter, mut tell, mut in_range) = (false, None::<String>, false, None::<String>, Vec::new());
+    let mut external = Vec::new();
     let mut args = std::env::args().skip(1);
     let usage = || -> ! {
         eprintln!(
-            "usage: nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter] [--check-uri URI] [--dump FILE] | --tell WHAT"
+            "usage: nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter] [--external IFACE]… [--check-uri URI] [--dump FILE] | --tell WHAT"
         );
         std::process::exit(2)
     };
@@ -1326,6 +1370,7 @@ fn main() {
             "--wired" => wired = true,
             "--wifi" => wifi = Some(args.next().unwrap_or_else(|| usage())),
             "--wifi-adapter" => adapter = true,
+            "--external" => external.push(args.next().unwrap_or_else(|| usage())),
             "--dump" => model.dump = Some(PathBuf::from(args.next().unwrap_or_else(|| usage()))),
             "--check-uri" => model.check_uri = args.next().unwrap_or_else(|| usage()),
             "--tell" => tell = Some(args.next().unwrap_or_else(|| usage())),
@@ -1364,6 +1409,8 @@ fn main() {
             ap: None,
             lease: Lease { address: "192.168.1.20".into(), gateway: "192.168.1.1".into(), dns: vec!["192.168.1.1".into()] },
             default_metric: 100,
+            external: false,
+            reapplied: 0,
         });
         let i = model.devices.len() - 1;
         model.activate(n, i).expect("the wired connection");
@@ -1380,6 +1427,8 @@ fn main() {
             ap: None,
             lease: Lease { address: "10.0.0.42".into(), gateway: "10.0.0.1".into(), dns: vec!["10.0.0.1".into()] },
             default_metric: 600,
+            external: false,
+            reapplied: 0,
         });
         if let Some(ssid) = &wifi {
             if !model.aps.iter().any(|a| a.ssid == *ssid) {
@@ -1396,13 +1445,33 @@ fn main() {
             model.activate(n, i).expect("the Wi-Fi network");
         }
     }
+    for (k, iface) in external.into_iter().enumerate() {
+        let n = model.next + 1;
+        model.add(tun_settings(n, &iface, &format!("100.64.0.{}", k + 1)), String::new());
+        model.devices.push(Dev {
+            iface,
+            kind: TYPE_TUN,
+            hw: String::new(),
+            state: DISCONNECTED,
+            reason: 0,
+            active: None,
+            applied: Settings::new(),
+            ap: None,
+            lease: Lease { address: String::new(), gateway: String::new(), dns: Vec::new() },
+            default_metric: 0,
+            external: true,
+            reapplied: 0,
+        });
+        let i = model.devices.len() - 1;
+        model.activate(n, i).expect("the tunnel");
+    }
     let (saved, devices, aps) = (model.saved.iter().map(|s| s.n).collect::<Vec<_>>(), model.devices.iter().map(|d| d.kind).collect::<Vec<_>>(), model.aps.len());
     model.write_dump();
     let model: Shared = Arc::new(Mutex::new(model));
-    let conn = match zbus::blocking::connection::Builder::address(address.as_str()).and_then(|b| b.name(NM)).and_then(|b| b.build()) {
+    let conn = match zbus::blocking::connection::Builder::address(address.as_str()).and_then(|b| b.build()) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("nm-fake: can't take {NM} on {address}: {e}");
+            eprintln!("nm-fake: can't connect on {address}: {e}");
             std::process::exit(1);
         }
     };
@@ -1417,10 +1486,10 @@ fn main() {
     for (i, kind) in devices.iter().enumerate() {
         let p = dev_path(i);
         server.at(p.as_str(), DeviceObj { model: m(), i }).expect("a device");
-        if *kind == TYPE_ETHERNET {
-            server.at(p.as_str(), WiredObj { model: m(), i }).expect("a wired device");
-        } else {
-            server.at(p.as_str(), WirelessObj { model: m(), i }).expect("a Wi-Fi device");
+        match *kind {
+            TYPE_ETHERNET => _ = server.at(p.as_str(), WiredObj { model: m(), i }).expect("a wired device"),
+            TYPE_WIFI => _ = server.at(p.as_str(), WirelessObj { model: m(), i }).expect("a Wi-Fi device"),
+            _ => {}
         }
         server.at(active_path(i).as_str(), ActiveObj { model: m(), i }).expect("an active connection");
         server.at(ip4_path(i).as_str(), Ip4Obj { model: m(), i }).expect("an IPv4 configuration");
@@ -1428,6 +1497,10 @@ fn main() {
     }
     for i in 0..aps {
         server.at(ap_path(i).as_str(), ApObj { model: m(), i }).expect("an access point");
+    }
+    if let Err(e) = conn.request_name(NM) {
+        eprintln!("nm-fake: can't take {NM} on {address}: {e}");
+        std::process::exit(1);
     }
     eprintln!("nm-fake: serving {} saved connections and {} links on {address}", saved.len(), devices.len());
     loop {

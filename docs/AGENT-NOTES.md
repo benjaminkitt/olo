@@ -49,6 +49,38 @@ Each note: what to do, then why (what happened), then how to apply it.
   To see them on a private desktop, set
   `RUST_LOG=info,app_server::headless=debug` before starting
   `tsession`. Keep that setting out of performance runs.
+- **Test a change to Browser's window with the released engine.** A
+  change that touches only `apps/browser` needs no Ladybird build. Check
+  `git log TAG..HEAD -- crates/browser-engine tools/browser/adapter
+  tools/browser/patches` first: it must list nothing. Unpack the
+  release and copy its set from `share/olo/Browser/Engine/Versions/`
+  into `$TMPDIR`. Replace `bin/olo-browser` and `bin/olo-browser-engine`
+  with your dev builds, copy `data/words/*.txt` over
+  `share/olo/words/` (the set reads its own catalogs, so new words stay
+  English without this) and delete `Browser.json` and `Browser.sig`.
+  Link the worker to the adapter as `stage-engine` does (`patchelf
+  --set-rpath '$ORIGIN/../lib' --add-needed libolo-ladybird.so`), or it
+  stops at once with exit status 1. `target/debug/olo-browser-package
+  develop DIR` signs the set and prints the key for
+  `OLO_BROWSER_ENGINE_DEV_KEY`. Sign again after each rebuild. A second
+  set with the old window gives the failing run of the same check.
+- **Give each page of a Browser check its own title.** A check that waits
+  for a title can be satisfied by the page before it, and its click then
+  lands there (`tools/browser/open-check`).
+- **Wait for a page's own text before taking its picture.** A page's
+  title can arrive before the finished page. The first frame can be blank,
+  and three of twelve pictures for #221 showed only that. On a busy computer
+  the finished frame came up to 1.5 seconds after the first. Wait until
+  the page's area has text on its own background, then until two pictures
+  in a row are the same.
+- **Prove that a Browser page ran again.** A tab keeps its title after its
+  page's process ends, and a duplicated tab has the title before it loads.
+  Waiting for the title passed at once for #221. Wait for a request the
+  page makes to the check's own site, then for the Reload button.
+- **Reload by its command in a Browser check.** The kit ignores a second
+  click in one place within half a second if the control there has changed
+  (`guards_clicks`). Stop becomes Reload in the same place, so the click
+  can do nothing. Use `desk.ask(invoke="reload")`.
 - **Keep the Browser window with the engine you staged.** A rebuild
   can replace `target/debug/olo-browser` while a long check is running.
   Browser compares its own executable to the signed manifest before
@@ -423,6 +455,15 @@ old time between showing the submitted text and reading the stored copy.
   your screen with `olo-screen run NAME env
   PULSE_SERVER=unix:/var/tmp/me/pw/run/pulse/native PROGRAM`. Chrome on
   Linux reads its devices when it starts: restart it to see new ones.
+- **Run a live sound test's binary under pw-sandbox's environment, not
+  Cargo.** The sandbox's `env` sets `HOME` to a folder of its own, so a
+  `cargo test` run under it finds no toolchain or registry: rustup
+  installs the pinned nightly again in the sandbox's home and Cargo
+  fetches every crate again (2.6 GB, 2026-12-23), then builds the whole
+  workspace with them. Build the tests outside the sandbox (`cargo test
+  -p PKG --no-run`, which prints each test binary's path), then run
+  that binary with `--ignored --test-threads=1` under `eval
+  "$(tools/dev/pw-sandbox DIR env)"`.
 - **tsession's clicks and crops are logical; its shots are device
   pixels** (divide by the scale). Anything that talks over a bus needs a
   private bus.
@@ -767,9 +808,13 @@ old time between showing the submitted text and reading the stored copy.
   `__tcp_transmit_skb` are there. A FIN takes a sequence number and no
   packet when it rides on data. A packet's timestamp is set even when
   its sending then fails. `tcp_bbr_info` can't grow from a module (the
-  kernel copies a fixed union). The reference kernel with Google's
-  patches is five minutes to build (kernel/bbr3/README.md); its source
-  and build were in /var/tmp/claude-bbr/ref, which is scratch.
+  kernel copies a fixed union). `cong_control` runs once before `init` on
+  every outgoing connection, for the ACK of its SYN, and `release` is
+  called only where `icsk_ca_initialized` is set: anything allocated
+  before `init` leaks (256 bytes a connection until 2026-12-23). The
+  reference kernel with Google's patches is five minutes to build
+  (kernel/bbr3/README.md); its source and build were in
+  /var/tmp/claude-bbr/ref, which is scratch.
 - **What a test session's app was sent and what it holds.**
   `tsession run NAME WAYLAND_DEBUG=1 olo-APP` writes every Wayland
   message the app gets to `/var/tmp/olo-dev/NAME/olo-APP.log`
@@ -1015,6 +1060,21 @@ this reason. Keep the client's id in the object's data at bind
 (`SessionEndManager { client }` in `crates/app_server/src/session_end.rs`)
 and use that one in `destroyed`.
 
+### A client a protocol error ended never calls `disconnected` (2026-12-22)
+
+app_server runs wayland-backend 0.3.17 on the system libwayland (Smithay's
+`use_system_lib`, from the `egl` feature). When app_server posts a
+protocol error to a client (`post_error`, as Smithay does when a lock
+screen asks to cover one output twice), wayland-backend marks the client
+dead at once. When libwayland destroys the client afterwards, the
+destroy listener finds it already dead and skips
+`ClientData::disconnected`, so the `gone` flag `spawn_private` hands out
+stays false. A lock screen ended this way was never started again, and
+the session stayed locked with nothing on screen. To tell whether such a
+program has ended, ask for its client data as well:
+`get_client_data(id)` on the backend handle fails for a client that is
+gone either way (`private_ended` in `crates/app_server/src/lock.rs`).
+
 ### libwayland's server drops what a client sent just before it closed (2026-12-22, #162)
 
 `libwayland-server` ends a client as soon as its socket hangs up and
@@ -1032,6 +1092,91 @@ when something else wakes the loop. A request that must get there goes
 through `send_all` in the same file, which wakes the loop once there's
 room. A program with no file descriptor left can't watch for that, so
 `send_all` tries again every 20 ms there.
+
+### A failing `pam_exec` is a system error, not a wrong password (2026-12-23, #152)
+
+When the command `pam_exec` runs exits non-zero, the module returns
+`PAM_SYSTEM_ERR` (4), not `PAM_AUTH_ERR`. A stand-in stack that must
+look like a wrong password to the code under test (olo-login counts only
+`PAM_AUTH_ERR` and `PAM_MAXTRIES` from the authentication step) needs
+the script to skip a deny on success:
+
+```text
+auth [success=1 default=ignore] pam_exec.so quiet /path/to/script
+auth requisite pam_deny.so
+auth required pam_permit.so
+```
+
+`auth required pam_exec.so` alone fails every refusal as a system error.
+`pam_deny` in the account step returns `PAM_AUTH_ERR` too, so a check of
+"wrong password" has to ask which step refused (`Pam::wrong_answer`).
+
+### rustls 0.23.48 wants AES-128 in every QUIC provider (2026-12-22, #152)
+
+From rustls 0.23.48, `quic::ClientConnection::new` and
+`quic::ServerConnection::new` fail unless the config's provider has a
+QUIC-capable `TLS13_AES_128_GCM_SHA256`, the suite RFC 9001 uses for
+Initial packets ("a QUIC-compatible TLS13_AES_128_GCM_SHA256 is required
+for initial packets"). Passing the suite to quinn's `with_initial` no
+longer satisfies it, and quinn panics in `start_session` on the error.
+quinn 0.11 doesn't say which suite a connection negotiated (its
+`HandshakeData` has the ALPN and the server name alone), and no provider
+hook that rustls calls in a handshake can fail. So `olo_pqc::quic`
+wraps quinn's crypto session and reads the suite from the ServerHello.
+To make a server send a HelloRetryRequest in a test, give the client a
+`kx_selector` that selects no key share: listing X25519 first isn't
+enough, since rustls's default selector also sends a share for the
+first post-quantum group.
+Build a strict QUIC config with `olo_pqc::tls::strict_quic_provider()`
+and `olo_pqc::quic::server` or `client`, never with `strict_provider()`.
+
+### A new default output takes a moment in PipeWire (2026-12-22, #152)
+
+`audio::set_default_output_for_now` is acknowledged before the output is
+the default. PipeWire's PulseAudio server only records the choice
+(`default.configured.audio.sink`), and WirePlumber makes it the default
+a moment later. `Streams::default_output` read straight after it still
+names the old output. A test that needs the new default waits for the
+server's event (`Streams::wait`, which is subscribed to server changes)
+and reads again, as `sound_comes_back_after_a_crash` in
+`crates/remote-desktop/src/tests.rs` does.
+
+### IronRDP: what the documentation doesn't say (2026-12-22, #152)
+
+Found while building Remote Desktop's service on `ironrdp-server`
+0.15.0:
+
+- `RdpServer` is not `Send`. The service runs it on a current-thread
+  runtime inside a `LocalSet` (`spawn_local`).
+- The credential check's `on_authenticated` says only "CredSSP". A wrong
+  password shows only in the handshake's error: walk its `source()`
+  chain to an `sspi::Error` whose kind is `LogonDenied` or
+  `NoCredentials` (`service::wrong_password`). That works because each
+  connection has a server of its own.
+- The client's `ironrdp_connector::Config` has no `Default` and 47
+  fields. The connector's own tests have a whole one (`test_config` in
+  its `connection.rs`), and `crates/remote-desktop/src/tests.rs` builds
+  its client from it.
+- Microsoft's Windows App on a Mac drops the connection (error 0x200d)
+  when a graphics surface changes codec mid-session. Keep one codec per
+  surface and make a new surface to change it.
+- The pointer image IronRDP sends is BGRA with the bottom row first.
+  The capture's cursor is premultiplied, so divide the colour by alpha
+  before sending it.
+- To turn a device away after NLA, send
+  `ServerEvent::Disconnect(ErrorInfo::ProtocolIndependentCode(ServerDeniedConnection))`
+  and give the display an updates stream that never yields. The
+  server's `select!` is unbiased, so a stream that ends at once can end
+  the session before the reason goes out (`display::Denied`).
+
+### A listening Unix socket in /proc/net/unix (2026-12-22, #152)
+
+Remote Desktop's unit finds the person's running session by its
+app_server's socket (`service::live_socket`). A socket file left by an
+app_server that has gone still exists, and connecting to it only to
+check would count as a connection. `/proc/net/unix` lists every bound
+Unix socket with its flags; `00010000` (`__SO_ACCEPTCON`) marks one
+that is listening, and the last column is its path.
 
 ### Who sent a note, by its pidfd (2026-12-21, #162)
 
@@ -1347,6 +1492,15 @@ finds its daemon by `OLO_ARMADA_SOCK` (else `~/.local/state/olo-armada`)
 and reads `XDG_RUNTIME_DIR` only in a remote host's setup scripts
 (2026-12-10, jobs-view).
 
+Every session of one tsession shares that runtime folder (with
+`TSESSION_DIR` set, `$TSESSION_DIR/run`), so a service's state file
+there (`olo-remote-desktop.json`, `olo-real-session`) is read by every
+session's programs. Remote Desktop's service, run in one test desktop,
+wrote this computer's own Tailscale name and Wi-Fi over the fake state
+another desktop's Preferences was showing (2026-12-22, #152). Fake a
+service's files where no copy of that service runs, or give the faking
+session a `TSESSION_DIR` of its own.
+
 ### A session's name used before brings back its apps' settings (2026-12-09)
 
 `tsession stop` keeps the session's folder (its logs and `config/`, the
@@ -1394,6 +1548,32 @@ either way, so each side waits for the other), then a loop that starts
 it a thousand times at once with a deadline (1.3% hung), then the same
 under `strace -f -e trace=sendmsg,recvmsg`: the bytes were the same in
 a good start and a stuck one up to the `Hello` read and never answered.
+
+The same loss hits a callback. `conn.object_server().at(…)` on a
+connection already running starts the object server in a task and
+returns before that task listens, so a call the other side makes at once
+can be dropped. The caller waits forever and this side sees nothing.
+Give the object to the builder (`Builder::serve_at`), whose `build()`
+waits for the object server first. `keyring_prompt::ask_password` lost a
+`PromptReady` this way in the first runs of its test (2026-12-22).
+
+A blocking signal iterator dropped after its connection was closed logs
+`Failed to remove match rule: Broken pipe` as a warning. To watch a
+signal until the connection closes, spawn the async stream on
+`conn.executor()`. It ends with the connection and logs nothing.
+
+`Connection::release_name` sends nothing for a name that was taken with
+`DBusProxy::request_name`: it returns `Ok(false)`, and the name stays.
+Release it through the proxy too, and check for
+`ReleaseNameReply::Released`. A test that dropped a name the other way
+passed on the code it was meant to catch (2026-12-22).
+
+zbus 5.19 escapes a socket's path as it writes a bus address
+(`Address::to_string`: `%ff` for a byte that isn't UTF-8, `%2b` for a
+`+`), but doesn't undo that as it reads one. A program given that
+address looks for a file with the `%` in its name. A test that puts a
+bus in `TMPDIR` needs a folder whose path has only letters, digits and
+`-_/.*\` (2026-12-22).
 
 ### Two builds compared need the same data, and a timing its own program
 
@@ -1826,6 +2006,13 @@ that counts, once, when the editing is done.
 FILE…`, 2026-12-08): without it a `#[cfg(test)]` module, or a file of
 `tests/`, is read as the build sees it, and an error in it says nothing
 until `jato test` builds it.
+
+**`jato diag` over several packages can turn into a full check**
+(2026-12-22, "Cargo feature selection changed before", then `cargo check`
+of every package named). It runs outside the build slot and holds the
+folder, so a test queued in the same folder shows nothing but its first
+line until the check ends. Look for a `jato __diag-learn` of your own
+before you take the test for hung.
 
 **Since Jato 0.20.14 (2026-12-02) it asks the compiler itself when the
 analyzer is slow** ("Jato waited five seconds for analyzer diagnostics.
@@ -5139,6 +5326,12 @@ Learned on the second pass (2026-11-20):
   app draws with: `cat /proc/PID/task/*/comm | grep -c llvmpipe`, or
   `LD_DEBUG=files` on a kit test (`libvulkan_radeon.so` against
   `libvulkan_lvp.so`).
+- **An open NVIDIA device doesn't mean a program paints there.** Every
+  Vulkan program that lists the GPUs loads each driver, and NVIDIA's
+  opens `/dev/nvidia0` then. Ladybird's helpers do this even when they
+  paint on Intel's GPU. Compare each GPU's engine time over a few seconds
+  (`drm-engine-*` in `/proc/PID/fdinfo/*`, or `drm-cycles-*` with `xe`).
+  `tools/browser/gpu-report` does it for Browser.
 - **Who wakes a sleeping GPU**: watch its `power/runtime_status` (a
   sysfs attribute: reading it doesn't wake it) every 50 ms and, the
   moment it leaves `suspended`, list the processes that have
@@ -6171,6 +6364,14 @@ entries. Reading their targets, fdinfo, the executable link, environ,
 maps, smaps_rollup and io was denied. The reported wchan was 0.
 A same-UID reader could still open the crash JSON written by the
 capable process's own panic and signal handlers.
+
+The desktop's command line doesn't always say `--tty-udev`. The login
+entry is `Exec=olo-session` with no arguments, and the session takes
+the seat by itself. The argument appears once the session has replaced
+itself for an upgrade (`start_args`). A check that went by the argument
+alone would pass after an upgrade and fail again at the next login
+(2026-12-24, Agent Screens' check for old settings files). Try such a
+check on a session started both ways.
 
 ### Files swapped for a measurement: save in one step, restore from it (2026-11-24)
 
@@ -8473,6 +8674,25 @@ above is of the days before). What met:
   `one:`/`other:` lines, a blank line after). A script that treats
   `en.txt` as blocks appends the new keys at its end; put each at its
   place in byte order instead, and check the order held.
+- **`en.txt` is out of byte order on `main`** (2026-12-21, at
+  `c49b85928`): 1,095 keys sit before a key that sorts ahead of them, and
+  one line is blank.
+  `words gather --write` sorts the whole file as it adds, so the diff
+  grows to about 1,100 lines in `en.txt` and 21,000 in each catalog that
+  `words merge` writes after it. To add words without that churn, insert
+  each new key before the first key that sorts after it, keep the blank
+  line, then run `words merge` for each language.
+- **The text system keeps the words it shapes** (2026-12-22, issue #177):
+  `State::words` in `crates/interface/src/platform/linux/text_system.rs`
+  holds each plain ASCII word until the program ends, whichever call laid
+  it out (`shape_line` and `layout_line_now` too), and the window's line
+  cache holds whole lines. Lay out a password with
+  `TextSystem::layout_secret_line` and paint its glyphs with
+  `paint_glyphs`. `keeps_text` (feature `test-support`) says in a test
+  whether either cache holds a text.
+- **`shape_line` stops a debug build at a line end in its text.** An
+  imported item's label, file name or note can hold one: pass it through
+  `style::one_line` first.
 - **`words gather --write` puts every word a draft's lint saw back in
   `en.txt`** (2026-12-08, B's rebase): on main's `en.txt` it added 648
   lines, not the branch's 8. To put a branch's words back after taking
@@ -8852,6 +9072,12 @@ above is of the days before). What met:
   socket in `/tmp`, where none of its programs looked ("no compositor
   to connect to" on a screen that ran). Give the folder once, to
   everything you start.
+- **An `oa` job has no `XDG_RUNTIME_DIR` (2026-12-24).** An agent's own
+  shell has one, and `tools/dev/stay-home` sets one for the tests it
+  runs. A test that needs the variable can pass in both and fail in
+  every job. #238's upgrade test did, because `olo-capture` ignored the
+  display it was given. Run a new test once with `env -u
+  XDG_RUNTIME_DIR` too.
 - **A unit's `TasksMax` counts everything under it (2026-12-04).**
   systemd's default for a service is 15% of the system's tasks. A
   daemon whose agents, their builds and their screens' programs all run
@@ -9799,6 +10025,36 @@ above is of the days before). What met:
   `~/.gemini/config/mcp_config.json` and plugins' folders, which
   nothing here writes. `agy mcp add` under a `HOME` of your own is how
   to try one.
+- **Antigravity 1.6.1 loads a workspace's MCP plugins only when signed
+  in and trusted (2026-12-21).** A plugin is a folder
+  `.agents/plugins/NAME/` with `plugin.json` (`{"name":"NAME"}`, the
+  folder's name) and `mcp_config.json`, under a workspace folder
+  (`--add-dir` counts) or `~/.gemini/config/plugins/`. Before sign-in
+  only the account's own `mcp_config.json` servers start; its log says
+  "Reloading plugin MCP servers to evict prior user after UserID
+  failed". "untrusted workspace source" means the folder isn't in
+  `trustedWorkspaces`. A remote server's address may be `url` or
+  `serverUrl` (both were called under a scratch `HOME`); its own hint
+  says `url`. With two `--add-dir` folders it loads the plugin of the
+  one that is trusted, and a conversation resumes with a new folder in
+  place of one that was deleted (1.6.2, 2026-12-22). Signed-in checks
+  belong in a scratch project, never this account's shared history.
+- **Pi 1.10.0 runs MCP servers itself (since 0.99, 2026-12-21).** It
+  reads `~/.pi/agent/mcp.json` (`PI_CODING_AGENT_DIR` moves it) always,
+  and a project's `.pi/mcp.json` once the project is trusted. An
+  extension's `pi.registerMcpServer(name, {command,args}|{url})` adds a
+  server for that session alone, saved nowhere, and `-e FILE` loads one
+  even with `--no-extensions`, but then Pi's own MCP extension isn't
+  loaded and no server connects ("registered, but no loaded extension
+  connects MCP servers"). `--no-mcp` turns all of them off. A
+  file's server of the same name wins over a registered one. `pi -p`
+  exits before servers start with no API key, so try one with `--mode
+  rpc --offline` and its standard input held open, under a
+  `PI_CODING_AGENT_DIR` of your own. `pi mcp login` sees only file
+  servers: a registered one signs in with `/mcp login NAME` in the
+  session, its tokens in `~/.pi/agent/mcp-auth.json`. Its folder is its
+  last `--agent-dir`, else `PI_CODING_AGENT_DIR`, else `~/.pi/agent`,
+  with a leading `~` expanded.
 - **`str::lines()` drops a last empty row.** A screen's text joined
   with `\n` whose bottom row is blank ends in `\n`, and `lines()`
   counts one row fewer than it holds: rows read again by that count

@@ -1261,6 +1261,10 @@ fn ui_lint_settings_index() {
                     || (panel == Panel::Rex && name == "All Hosts")
                     || (matches!(name.as_str(), "Close" | "Reset") && n.role == "Button")
                     || (panel == Panel::Deskbar && name == "Find a widget…")
+                    // (Remote Desktop's Disconnect, there only while a
+                    // device is connected, and a Wi-Fi network by its own
+                    // name, the made-up one's.)
+                    || (panel == Panel::RemoteDesktop && (name == "Disconnect" || name.starts_with("Wi-Fi “")))
                     || this_machines(&name)
                 {
                     continue;
@@ -1290,6 +1294,9 @@ fn ui_lint_settings_index() {
                 if group == "Drawing" && panel.arg() == "performance" && !olo_system::kernel_tuning::GRAPHICS_PAGES_OFFERED {
                     continue;
                 }
+                // (Remote Desktop's password is drawn shown, so the lint
+                // measures it beside Hide; the panel opens with Show.)
+                let name = if panel == Panel::RemoteDesktop && n.role == "Button" && name == "Hide" { "Show".to_owned() } else { name };
                 let name = if group == "One-Time Codes" && name.starts_with("Text messages to ") {
                     "Text Messages".to_owned()
                 } else if group == "One-Time Codes" && name.starts_with("Mail to ") {

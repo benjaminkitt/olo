@@ -452,6 +452,12 @@ impl Db {
         })
     }
 
+    /// Every connection of the reader pool, kept busy for as long as this is held.
+    #[cfg(test)]
+    pub(crate) fn hold_readers(&self) -> Vec<olo_sync::MutexGuard<'_, Connection>> {
+        self.readers.conns.iter().map(|conn| conn.lock().unwrap()).collect()
+    }
+
     /// Acquires a read-only WAL connection from the reader pool when available, falling back
     /// to the writer connection (or always using the writer after `with_conn` in tests so
     /// SQLite hooks installed on `self.conn` remain observable).
@@ -1313,8 +1319,9 @@ impl Db {
             restart_pending: pid.is_some() && a.lineage.started_with.as_ref().is_some_and(|s| s.model != a.manifest.model || s.allow_token_pool != a.manifest.policy.allow_token_pool || s.entry_changed),
             // (The engine's word: it knows how its agents are started.)
             delivers_natively: false,
-            account_mcp: a.manifest.policy.account_mcp,
-            account_mcp_always: !crate::harness::account_mcp_switch(a.manifest.cli),
+            // (Neither where its own flags keep it from every MCP server.)
+            account_mcp: a.manifest.policy.account_mcp && crate::harness::mcp_kept_off_by(&a.manifest).is_none(),
+            account_mcp_always: crate::harness::account_mcp_always(&a.manifest),
             // (The engine's word: it holds the starts that wait.)
             start_waits: None,
             // (Said while the run they were refused in runs: its end, however it ends, ends
@@ -1911,7 +1918,7 @@ impl Db {
     fn add_entry_in(c: &Connection, tree_id: &str, handle: &str, body: &str, envelope: &MessageEnvelope, pinned: bool, kind: InboxKind, given: Option<DeliveryRoad>, of: &EntryOf) -> Result<InboxItem, DbError> {
         let created_at = now_ms();
         let item = InboxItem {
-            id: of.account_notice.clone().unwrap_or_else(new_id),
+            id: of.account_notice.as_ref().or(of.screen_reload_notice.as_ref()).cloned().unwrap_or_else(new_id),
             tree_id: tree_id.to_owned(),
             agent_handle: handle.to_owned(),
             pinned,
@@ -3558,6 +3565,7 @@ pub struct EntryOf {
     /// The daemon asked for a safe point. A caller's own --message stays an ordinary message.
     pub drain_notice: bool,
     pub account_notice: Option<String>,
+    pub screen_reload_notice: Option<String>,
     /// A person's files sent with it.
     pub files: Vec<olo_armada_proto::EntryFile>,
     /// A person's message: the daemon's line of what was selected where they sent it from

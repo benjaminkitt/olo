@@ -84,6 +84,8 @@ pub struct UpdateCheck<'a> {
     pub screens_helper: Option<(Option<&'a str>, bool)>,
     /// Live screens holding a UI-triggered `screen install`, if any.
     pub screens_held_live: &'a [String],
+    pub screen_details: &'a [olo_armada_proto::RemoteScreenInfo],
+    pub project: Option<&'a str>,
     /// Human-readable release name of this desktop app (`v2026.12.10.3`), or `None` in dev builds.
     pub app_release: Option<&'a str>,
     /// Whether this Olo desktop has a session `Heard` file (false on standalone desktops).
@@ -170,7 +172,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             match &hp.screens.sync {
                 PieceSyncState::Held { screens } => {
                     screens_behind = true;
-                    held_by = screens.clone();
+                    held_by = if hp.can_update_running_screens { check.screens_held_live.to_vec() } else { screens.clone() };
                     warn = true;
                 }
                 PieceSyncState::NeedsHelper => {
@@ -198,10 +200,11 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
                     screens_updating = true;
                 }
                 PieceSyncState::Current | PieceSyncState::NotInstalled | PieceSyncState::Unknown => {
-                    if !hp.screens_isolate {
+                    if !screens_is_newer && !hp.screens_isolate {
                         screens_behind = true;
                         warn = true;
-                    } else if let Some(d_rel) = daemon_rel
+                    } else if !screens_is_newer
+                        && let Some(d_rel) = daemon_rel
                         && let Some(sc_rel) = hp.screens.release.as_deref()
                         && compare_release_tags(sc_rel, d_rel) == std::cmp::Ordering::Less
                     {
@@ -217,7 +220,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         warn = true;
         screens_from = ver.and_then(|v| format_release_name(None, Some(v)));
     }
-    if screens_behind && held_by.is_empty() && !check.screens_held_live.is_empty() {
+    if screens_behind && !screens_updating && held_by.is_empty() && !check.screens_held_live.is_empty() {
         held_by = check.screens_held_live.to_vec();
         warn = true;
     }
@@ -233,23 +236,22 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         && hp.pool.installed
     {
         pool_from = hp.pool.release.clone();
-        if matches!(hp.pool.sync, PieceSyncState::Pending { .. } | PieceSyncState::Failed { .. }) {
-            let pool_newer_or_same = match (pool_from.as_deref(), target_for_host) {
-                (Some(p), Some(t)) => compare_release_tags(p, t) != std::cmp::Ordering::Less,
-                _ => false,
-            };
-            if !pool_newer_or_same {
-                pool_behind = true;
+        let order = pool_from.as_deref().zip(target_for_host).map(|(from, to)| compare_release_tags(from, to));
+        pool_behind = match &hp.pool.sync {
+            PieceSyncState::Pending { .. } | PieceSyncState::Failed { .. } => order.is_none_or(|order| order.is_lt()),
+            PieceSyncState::Current => {
+                let updating_to_dev = daemon_behind_eff && app_rel.is_none();
+                let same_pool = check.pool_stands.filter(|probe| probe.release.as_deref() == pool_from.as_deref());
+                let use_build_id = updating_to_dev || (order.is_none() && (app_rel.is_none() || pool_from.is_none()));
+                check.pool_carried && (order.is_some_and(|order| order.is_lt()) || use_build_id && same_pool.is_some_and(|probe| probe.behind_for(true, app_rel)))
             }
-        }
-    }
-    if let Some(ps) = check.pool_stands
+            _ => check.pool_stands.is_some_and(|pool| pool.behind_for(check.pool_carried, app_rel)),
+        };
+    } else if let Some(ps) = check.pool_stands
         && ps.behind_for(check.pool_carried, app_rel)
     {
         pool_behind = true;
-        if pool_from.is_none() {
-            pool_from = ps.release.clone();
-        }
+        pool_from = ps.release.clone();
     }
     if pool_behind {
         needs_wizard = true;
@@ -283,10 +285,15 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
     if !pieces.is_empty() {
         let joined = pieces.join(", ");
         // Only Agent Screens behind and held by running screens: offer View Screens, never reload.
-        if !needs_wizard && screens_only_behind && !skills_only_behind && !held_by.is_empty() {
-            let names = held_by.join(", ");
+        let auto_held = host_pieces.is_none_or(|hp| matches!(hp.screens.sync, PieceSyncState::Held { .. }));
+        if !needs_wizard && screens_only_behind && !skills_only_behind && !held_by.is_empty() && auto_held {
+            let names = crate::screens_tab::held_screens_summary(&held_by, check.screen_details, check.project, |_| None);
             let summary = olo_kit::tr!("Update waiting for running screens to stop ({}): {}", names, joined);
-            let detail = olo_kit::tr!("Stop {} to update Agent Screens without interrupting running sessions.", names);
+            let detail = if host_pieces.is_some_and(|pieces| pieces.can_update_running_screens) {
+                olo_kit::words::tr("Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.").to_owned()
+            } else {
+                olo_kit::words::tr("Agent Screens updates by itself when the screens have stopped.").to_owned()
+            };
             return Some(HostUpdateBanner {
                 components: None,
                 summary,
@@ -312,28 +319,29 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         }
         // Only Agent Screens failed.
         if !needs_wizard && screens_only_behind && !skills_only_behind
-            && let Some(why) = failed_reason
+            && let Some(why) = failed_reason.as_deref()
         {
             let summary = olo_kit::tr!("Update failed: {} ({})", joined, why);
-            let detail = olo_kit::tr!("{} failed: {}. Press Update to try again.", joined, why);
-            return Some(HostUpdateBanner {
-                components: None,
-                summary,
-                detail,
-                button_label: Some(olo_kit::words::tr("Update").to_owned()),
-                // A failed install can leave different files behind. Have
-                // the daemon inspect them again before retrying.
-                action: Some(UpdateAction::RetryHostSync),
-                tone: UpdateTone::Warning,
-                held_by: Vec::new(),
-            });
+            let can_confirm = !held_by.is_empty() && host_pieces.is_some_and(|pieces| pieces.can_update_running_screens);
+            let (detail, label, action) = if can_confirm {
+                (summary.clone(), "View Screens", UpdateAction::ShowScreensTab)
+            } else {
+                (olo_kit::tr!("{} failed: {}. Press Update to try again.", joined, why), "Update", UpdateAction::RetryHostSync)
+            };
+            return Some(HostUpdateBanner { components: None, summary, detail, button_label: Some(olo_kit::words::tr(label).to_owned()), action: Some(action), tone: UpdateTone::Warning, held_by });
         }
 
-        let summary = olo_kit::tr!("Update this host: {}", joined);
-        let mut detail = summary.clone();
-        if !held_by.is_empty() {
+        let mut detail = olo_kit::tr!("Update this host: {}", joined);
+        let mut summary = detail.clone();
+        if let Some(why) = failed_reason {
+            let piece = format_piece(olo_kit::words::tr("Agent Screens"), screens_from.as_deref(), screens_target.or(target_for_host));
+            summary = olo_kit::tr!("Update failed: {} ({})", piece, why);
             detail.push(' ');
-            detail.push_str(&olo_kit::tr!("Agent Screens waits for running screens to stop: {}.", held_by.join(", ")));
+            detail.push_str(&olo_kit::tr!("Last update failed: {}.", why.trim_end_matches('.')));
+        } else if !held_by.is_empty() {
+            detail.push(' ');
+            let names = crate::screens_tab::held_screens_summary(&held_by, check.screen_details, check.project, |_| None);
+            detail.push_str(&olo_kit::tr!("Agent Screens waits for running screens to stop: {}.", names));
         }
         let (action, button_label) = if needs_wizard {
             (UpdateAction::OpenSetupWizard, olo_kit::words::tr("Update…").to_owned())
@@ -477,9 +485,11 @@ impl ArmadaApp {
         let app_release = self.app_release_display();
         let pool_stands = self.pool_pane.stands.as_ref().and_then(|r| r.as_ref().ok());
         let screens_helper = self.screens_update_helper_state();
-        let mut live_held = self.screens_pane.held_by().to_vec();
-        if live_held.is_empty() {
-            live_held = self.running_screen_names_for_hold();
+        let screen_details = self.screens_for_hold();
+        let mut live_held = self.running_screen_names_for_hold();
+        let modern = self.status.as_ref().and_then(|status| status.host_pieces.as_ref()).is_some_and(|pieces| pieces.can_update_running_screens);
+        if !modern && !self.screens_pane.held_by().is_empty() {
+            live_held = self.screens_pane.held_by().to_vec();
         }
         compute_host_update(&UpdateCheck {
             connected: self.conn.is_some(),
@@ -490,6 +500,8 @@ impl ArmadaApp {
             pool_carried: olo_pool_ui::remote::carried(),
             screens_helper,
             screens_held_live: &live_held,
+            screen_details: &screen_details,
+            project: self.active_tree.as_deref(),
             app_release: app_release.as_deref(),
             has_heard_file: !self.standalone && self.desktop_heard_exists,
             desktop_newer: self.desktop_heard_newer.as_deref(),
@@ -668,7 +680,73 @@ mod tests {
             helper: HostPieceInfo { name: "Helper".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
             skills: HostPieceInfo { name: "Skills".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
             pending_updates: Vec::new(),
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn issue209_current_host_pool_supersedes_stale_provider_status() {
+        let rel = "v2026.12.10.3";
+        let status = status_with(Some(rel), Some(current_pieces(rel)));
+        let old = olo_pool_ui::remote::PoolStands { installed: true, running: true, speaks: true, release: Some("v2026.12.07".into()), ..Default::default() };
+        let banner = compute_host_update(&UpdateCheck { connected: true, status: Some(&status), app_release: Some(rel), pool_stands: Some(&old), pool_carried: true, ..Default::default() });
+        assert!(banner.is_none(), "the old provider snapshot put Token Manager back in the update bar: {banner:?}");
+        let dev = compute_host_update(&UpdateCheck { connected: true, status: Some(&status), daemon_behind: true, pool_stands: Some(&old), pool_carried: true, ..Default::default() }).unwrap();
+        assert!(!dev.summary.contains("Token Manager"), "a dev app also saw the old provider probe: {}", dev.summary);
+    }
+
+    #[test]
+    fn issue209_current_dev_daemon_offers_a_pool_only_update() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut pieces = current_pieces("v2026.12.10.3");
+        pieces.is_release = false;
+        pieces.daemon_release = None;
+        pieces.pool.release = None;
+        let status = status_with(None, Some(pieces));
+        let pool = olo_pool_ui::remote::PoolStands { installed: true, running: true, speaks: true, current: false, ..Default::default() };
+        let different = olo_pool_ui::remote::PoolStands { release: Some("v2026.12.07".into()), ..pool.clone() };
+        for app_release in [None, Some("v2026.12.11")] {
+            let check = |probe| compute_host_update(&UpdateCheck { connected: true, status: Some(&status), app_release, pool_stands: Some(probe), pool_carried: true, ..Default::default() });
+            let banner = check(&pool).expect("an old unversioned Token Manager is an available update");
+            assert!(banner.summary.contains(olo_kit::words::tr("Token Manager")), "{}", banner.summary);
+            assert!(check(&different).is_none_or(|banner| !banner.summary.contains(olo_kit::words::tr("Token Manager"))), "the provider probe is for another installation");
+        }
+    }
+
+    #[test]
+    fn issue209_current_dev_daemon_offers_an_old_tagged_pool() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut pieces = current_pieces("v2026.12.10.3");
+        pieces.is_release = false;
+        pieces.daemon_release = None;
+        let status = status_with(None, Some(pieces));
+        let pool = olo_pool_ui::remote::PoolStands { installed: true, running: true, speaks: true, current: false, release: Some("v2026.12.10.3".into()), ..Default::default() };
+        let old = olo_pool_ui::remote::PoolStands { release: Some("v2026.12.07".into()), ..pool.clone() };
+        let check = |probe| compute_host_update(&UpdateCheck { connected: true, status: Some(&status), pool_stands: Some(probe), pool_carried: true, ..Default::default() });
+        let banner = check(&pool).expect("the tagged pool is older than this dev build");
+        assert!(banner.summary.contains(olo_kit::words::tr("Token Manager")), "{}", banner.summary);
+        assert!(check(&old).is_none(), "the provider probe is for another installed release");
+    }
+
+    #[test]
+    fn issue209_banner_reports_a_failed_install_while_screens_run() {
+        let _lint = olo_kit::lint::Lint::new();
+        let rel = "v2026.12.10.3";
+        let mut pieces = current_pieces(rel);
+        pieces.can_update_running_screens = true;
+        pieces.screens.release = Some("v2026.12.07".into());
+        pieces.screens.sync = PieceSyncState::Failed { reason: "private fixture could not download".into() };
+        let status = status_with(Some(rel), Some(pieces));
+        let banner = compute_host_update(&UpdateCheck { connected: true, status: Some(&status), app_release: Some(rel), screens_held_live: &["qa".into()], ..Default::default() })
+            .expect("a failed install should stay visible");
+        assert!(banner.detail.contains("private fixture could not download"), "{}", banner.detail);
+        assert_ne!(banner.detail, olo_kit::words::tr("Agent Screens updates by itself when the screens have stopped."));
+        assert_ne!(banner.detail, olo_kit::words::tr("Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page."));
+        assert!(matches!(banner.action, Some(UpdateAction::ShowScreensTab)));
+        let mixed = compute_host_update(&UpdateCheck { connected: true, status: Some(&status), app_release: Some("v2026.12.11"), screens_held_live: &["qa".into()], ..Default::default() })
+            .expect("the failed install and daemon update are both pending");
+        assert!(mixed.summary.contains("private fixture could not download"), "{}", mixed.summary);
+        assert!(matches!(mixed.action, Some(UpdateAction::OpenSetupWizard)));
     }
 
     #[test]
@@ -753,7 +831,7 @@ mod tests {
         let b = compute_host_update(&UpdateCheck { connected: true, status: Some(&st_held), app_release: Some("v2026.12.10.3"), ..Default::default() }).unwrap();
         assert_eq!(b.action, Some(UpdateAction::ShowScreensTab));
         assert_eq!(b.button_label.as_deref(), Some("View Screens"));
-        assert!(b.summary.contains("qa@r1"), "{}", b.summary);
+        assert!(!b.summary.contains("qa@r1"), "{}", b.summary);
 
         // 6. Token Manager + Agent Screens both behind: lists both from → to, opens Set Up Again….
         let mut hp_both = current_pieces("v2026.12.10.3");

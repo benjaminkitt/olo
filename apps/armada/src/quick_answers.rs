@@ -156,17 +156,18 @@ impl Answers {
         }
     }
 
-    fn current(&mut self, offer: Option<Offer>) {
+    fn current(&mut self, offer: Option<Offer>) -> bool {
         // Withdrawal can precede either reply. It never settles a request.
         let Some(offer) = offer else {
             if self.offer.take().is_some() {
                 self.drawn_next = None;
                 self.panel.retire();
+                return true;
             }
-            return;
+            return false;
         };
         if self.sent.as_ref().is_some_and(|s| s.token == offer.token) || self.offer.as_ref().is_some_and(|o| o.token == offer.token) {
-            return;
+            return false;
         }
         self.retire();
         // A saved kit node index can focus its replacement. Keep the
@@ -175,6 +176,7 @@ impl Answers {
         self.needs_next |= self.exposed.as_ref().is_some_and(|old| old != &offer.token);
         self.generation += 1;
         self.offer = Some(offer);
+        true
     }
 
     pub(super) fn action(&self, row: usize) -> Option<Action> {
@@ -280,16 +282,18 @@ impl ArmadaApp {
         Some((self.quick.visit, showing))
     }
 
-    pub(super) fn quick_notice(&mut self, notice: Notice) {
+    pub(super) fn quick_notice(&mut self, notice: Notice) -> bool {
         if !self.quick_enabled() {
-            return;
+            return false;
         }
         let state = &mut self.quick;
         match notice {
             Notice::Ready { version: quick::VERSION, conn, ticket } if self.people.channel() == Some(conn) && state.channel.is_none() => {
                 if let Some(from) = &self.conn {
                     state.channel = Some(Channel { from: Arc::downgrade(from), conn, ticket });
+                    return true;
                 }
+                false
             }
             Notice::Current { visit, showing, offer } if state.visit == visit && state.showing.as_ref() == Some(&showing) => state.current(offer),
             Notice::Result { visit, token, number, status } if state.visit == visit => {
@@ -297,10 +301,13 @@ impl ArmadaApp {
                     && number == sent.number
                     && token == sent.token
                 {
+                    let before = sent.status;
                     sent.update(status);
+                    return sent.status != before;
                 }
+                false
             }
-            _ => {}
+            _ => false,
         }
     }
 

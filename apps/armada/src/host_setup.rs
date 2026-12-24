@@ -1146,6 +1146,7 @@ pub struct SetupSuccess {
     pub limits: Option<LimitsDone>,
     /// Running screens that held the Agent Screens update (never interrupted; auto-updates when they stop).
     pub screens_held: Vec<String>,
+    pub screen_details: Vec<olo_armada_proto::RemoteScreenInfo>,
     /// Non-fatal deferred notes for pieces left running (for example Token Manager with in-flight requests).
     pub deferred_notes: Vec<String>,
 }
@@ -3308,10 +3309,14 @@ pub fn execute_setup(
         on_progress(SetupProgress::StepStarted { index: idx });
         let containers = matches!(step.action, StepAction::LetRunContainers { .. });
         let limits = matches!(step.action, StepAction::RaiseLimits { .. });
+        let screens_step = matches!(step.action, StepAction::UpdateAgentScreens { .. });
         if let StepAction::RaiseLimits { files, .. } = step.action {
             limits_did.borrow_mut().files = files;
         }
         let emit = |line: &str| {
+            if screens_step && !parse_held_screens_from_output(line).is_empty() {
+                return;
+            }
             if containers {
                 did.borrow_mut().read(line);
             }
@@ -3336,12 +3341,8 @@ pub fn execute_setup(
         // reason once on the Done page so the user knows what waits.
         let ran = match ran {
             Err((_, ref output)) if matches!(step.action, StepAction::UpdateAgentScreens { .. }) && !parse_held_screens_from_output(output).is_empty() => {
-                let held = parse_held_screens_from_output(output);
-                let names = held.join(", ");
-                on_progress(SetupProgress::OutputLine {
-                    line: olo_kit::tr!("Agent Screens waiting for running screens to stop: {}. Running screens were not interrupted.", names),
-                });
-                screens_held = held;
+                on_progress(SetupProgress::OutputLine { line: olo_kit::words::tr("Agent Screens updates by itself when the screens have stopped.").to_owned() });
+                screens_held = parse_held_screens_from_output(output);
                 Ok(())
             }
             Err((ref reason, ref output)) if matches!(step.action, StepAction::UpdateTokenPool { .. }) && (output.contains("Deferred:") || reason.contains("status 6")) => {
@@ -3450,7 +3451,14 @@ pub fn execute_setup(
     } else {
         probe.limits_unraised_line().map(|_| LimitsDone::NotRaised)
     };
-    Ok(SetupSuccess { host_entry, daemon_version, transport_label: conn.transport_label().to_owned(), rex_untouched: probe.rex_detected, limits, screens_held, deferred_notes })
+    let screen_details = if !screens_held.is_empty()
+        && let Ok(olo_armada_proto::ResponseData::Screens(screens)) = conn.call(olo_armada_proto::Request::ScreenList)
+    {
+        screens
+    } else {
+        Vec::new()
+    };
+    Ok(SetupSuccess { host_entry, daemon_version, transport_label: conn.transport_label().to_owned(), rex_untouched: probe.rex_detected, limits, screens_held, screen_details, deferred_notes })
 }
 
 /// Extract screen names from `olo-rex-link screen install`'s `{"held":[...]}` JSON line.
@@ -8922,7 +8930,7 @@ esac
                 url: None,
                 username: None,
                 source_op_ref: None,
-                fields: vec![VaultFieldPayload { key: "private_key".into(), label: "private key".into(), value: private, secret: true }],
+                fields: vec![VaultFieldPayload { key: "private_key".into(), label: "private key".into(), value: private, secret: true, section: None, kind: None }],
             });
             match imported {
                 Ok(ResponseData::VaultItem(summary)) => summary.item_id.clone(),

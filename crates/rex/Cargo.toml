@@ -44,7 +44,7 @@ tar = "0.4"
 flate2 = "1"
 rusqlite = { version = "0.39", features = ["bundled"] }
 toml_edit = "0.25"
-olo-pqc = { workspace = true, features = ["tls"] }
+olo-pqc = { workspace = true, features = ["tls", "quic"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 rustls-platform-verifier = "0.6"

@@ -9,7 +9,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
-use olo_armada_proto::{VaultFieldPayload, VaultItemDetail, VaultItemSummary, VaultKeyUse, VaultOptions, VaultReleaseRole, VaultShare, VaultSharing, now_ms};
+use olo_armada_proto::{
+    VAULT_FILE_PART, VaultFieldPayload, VaultFileContent, VaultFileData, VaultFileRef, VaultFileSummary, VaultItemDetail, VaultItemOutline, VaultItemSummary, VaultKeyUse, VaultOptions,
+    VaultReleaseRole, VaultShare, VaultSharing, now_ms,
+};
 use olo_ssh_sign::{looks_like_private_key, private_key, public_blob};
 use olo_sync::Mutex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -23,7 +26,7 @@ pub mod signing;
 mod policy;
 
 use crate::db::{DbError, StoredVaultItem, write_tx};
-use crate::vault::{VaultCrypto, field_named, without_private_keys};
+use crate::vault::{VaultCrypto, field_named, outlined, without_private_keys};
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -35,6 +38,8 @@ pub enum VaultError {
     NotCreator,
     #[error("The Vault item has no readable field with that name.")]
     Field,
+    #[error("The Vault item has no attachment with that name.")]
+    File,
     #[error("The Vault item has no such SSH key.")]
     SshKey,
     #[error("{0}")]
@@ -67,6 +72,25 @@ impl FieldUse {
             Self::Read => "read",
             Self::Fill => "fill",
         }
+    }
+}
+
+/// An attachment of an item being put in the Vault: its name, section and size. Its content
+/// follows the call, a frame of its own.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NewFile {
+    pub name: String,
+    pub section: Option<String>,
+    pub size: u64,
+}
+
+impl NewFile {
+    /// Why attachments `files` can't be put in an item, if they can't.
+    pub fn refusal(files: &[NewFile]) -> Option<&'static str> {
+        if let Some(why) = olo_armada_proto::vault_files_refusal(files.iter().map(|f| f.size)) {
+            return Some(why);
+        }
+        olo_armada_proto::vault_file_names_refusal(files.iter().map(|f| f.name.as_str()))
     }
 }
 
@@ -134,6 +158,10 @@ impl VaultStore {
                 ask INTEGER, share TEXT NOT NULL, share_seen INTEGER NOT NULL, PRIMARY KEY (tree, id)
             );
             CREATE TABLE IF NOT EXISTS moves (snapshot BLOB PRIMARY KEY, receipt TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS files (
+                tree TEXT NOT NULL, item TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
+                section TEXT, size INTEGER NOT NULL, sealed BLOB NOT NULL, PRIMARY KEY (tree, item, id)
+            );
             CREATE TABLE IF NOT EXISTS moved_rows (origin BLOB PRIMARY KEY);
             CREATE INDEX IF NOT EXISTS items_expiring
                 ON items (CAST(json_extract(summary, '$.share.until') AS INTEGER))
@@ -144,6 +172,7 @@ impl VaultStore {
         File::open(dir)?.sync_all()?;
         let store = Self { db: Mutex::new(db), crypto };
         store.migrate_key_use()?;
+        store.withhold_usernames()?;
         store.keep_policy()?;
         Ok(store)
     }
@@ -167,21 +196,49 @@ impl VaultStore {
     }
 
     pub fn add(&self, item: VaultItemSummary, creator: Option<&str>, fields: &[VaultFieldPayload]) -> Result<VaultItemSummary, VaultError> {
-        self.put(item, creator, fields, VaultOptions::default(), now_ms())
+        self.put(item, creator, fields, &[], VaultOptions::default(), now_ms())
     }
 
-    pub(crate) fn put(&self, mut item: VaultItemSummary, creator: Option<&str>, fields: &[VaultFieldPayload], options: VaultOptions, at: i64) -> Result<VaultItemSummary, VaultError> {
+    /// `item` put in the Vault with its fields and attachments, in one transaction: all of it
+    /// or none.
+    pub(crate) fn put(
+        &self,
+        mut item: VaultItemSummary,
+        creator: Option<&str>,
+        fields: &[VaultFieldPayload],
+        files: &[(NewFile, Zeroizing<Vec<u8>>)],
+        options: VaultOptions,
+        at: i64,
+    ) -> Result<VaultItemSummary, VaultError> {
         if creator.is_some() && (options != VaultOptions::default() || item.share != VaultShare::On) {
             return Err(VaultError::Invalid("Only people can choose how to share an item."));
         }
+        let headers: Vec<NewFile> = files.iter().map(|(file, _)| file.clone()).collect();
+        if let Some(why) = NewFile::refusal(&headers) {
+            return Err(VaultError::Invalid(why));
+        }
         item.tags.clear();
+        item.username = olo_armada_proto::vault_listed_username(item.username.take(), fields);
         item.key_use = Self::initial_use(fields);
         item.ask_before_signing = None;
         item.field_keys = fields.iter().map(|field| field.key.clone()).collect();
         let sealed = self.crypto.seal_fields(&item.tree_id, &item.item_id, fields).map_err(|_| VaultError::Crypto)?;
+        let mut sealed_files = Vec::with_capacity(files.len());
+        for (file, content) in files {
+            if content.len() as u64 != file.size {
+                return Err(VaultError::Invalid("An attachment’s content could not be read."));
+            }
+            let id = olo_armada_proto::short_id("vf");
+            let sealed = self.crypto.seal_file(&item.tree_id, &item.item_id, &id, content).map_err(|_| VaultError::Crypto)?;
+            let section = file.section.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+            sealed_files.push((id, file.name.trim().to_owned(), section, content.len() as i64, sealed));
+        }
         let db = self.db.lock().unwrap();
         let tx = write_tx(&db)?;
         insert(&tx, &item, creator, &sealed)?;
+        for (id, name, section, size, sealed) in &sealed_files {
+            tx.execute("INSERT INTO files (tree, item, id, name, section, size, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![item.tree_id, item.item_id, id, name, section, size, sealed])?;
+        }
         if options != VaultOptions::default() {
             let actor = item.created_by.clone();
             self.configure(&tx, &mut item, &options, &actor, at)?;
@@ -205,6 +262,7 @@ impl VaultStore {
             tx.execute("DELETE FROM release_keys WHERE tree = ?1 AND item = ?2", [tree, id])?;
             tx.execute("DELETE FROM items WHERE tree = ?1 AND id = ?2", [tree, id])?;
             tx.execute("DELETE FROM item_policy WHERE tree = ?1 AND id = ?2", [tree, id])?;
+            tx.execute("DELETE FROM files WHERE tree = ?1 AND item = ?2", [tree, id])?;
         }
         tx.commit()?;
         Ok(())
@@ -347,12 +405,62 @@ impl VaultStore {
             None => fields,
         };
         summary.field_keys = fields.iter().map(|f| f.key.clone()).collect();
+        let files = Self::files_of(&db, tree, item)?;
         let tx = write_tx(&db)?;
         for field in &fields {
             audit(&tx, use_for.audit(), tree, item, &field.key, &access.reported_actor)?;
         }
         tx.commit()?;
-        Ok(VaultItemDetail { item: summary, fields })
+        Ok(VaultItemDetail { item: summary, fields, files })
+    }
+
+    /// How many times an item's fields were unsealed since it was opened.
+    #[cfg(test)]
+    pub(crate) fn opened(&self) -> usize {
+        self.crypto.opened.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// What `item` holds without its secrets: no secret is read out, so nothing is audited.
+    /// An agent is refused an item not shared with it, as a read is. A private key is
+    /// outlined as its public key, as a read gives it.
+    pub fn outline(&self, tree: &str, item: &str, access: &VaultAccess, at: i64) -> Result<VaultItemOutline, VaultError> {
+        let db = self.db.lock().unwrap();
+        Self::check_share(&db, tree, item, access, at)?;
+        let (summary, fields) = self.fields(&db, tree, item)?;
+        Ok(VaultItemOutline { item: summary, fields: outlined(fields), files: Self::files_of(&db, tree, item)? })
+    }
+
+    /// Part of attachment `file` from `offset`, at most [`VAULT_FILE_PART`]. Audited as read
+    /// once, at its start.
+    pub fn read_file(&self, tree: &str, item: &str, file: &VaultFileRef, offset: u64, access: &VaultAccess, at: i64) -> Result<VaultFileContent, VaultError> {
+        let db = self.db.lock().unwrap();
+        Self::check_share(&db, tree, item, access, at)?;
+        let files = Self::files_of(&db, tree, item)?;
+        let by_id = |id: &String| files.iter().find(|f| f.id == *id);
+        let found = match file {
+            VaultFileRef::Id(id) => by_id(id),
+            VaultFileRef::Named(name) => by_id(name).or_else(|| {
+                let mut named = files.iter().filter(|f| f.name == *name);
+                named.next().filter(|_| named.next().is_none())
+            }),
+        };
+        let found = found.ok_or(VaultError::File)?.clone();
+        let sealed: Vec<u8> = db.query_row("SELECT sealed FROM files WHERE tree = ?1 AND item = ?2 AND id = ?3", [tree, item, &found.id], |row| row.get(0))?;
+        let content = self.crypto.unseal_file(tree, item, &found.id, &sealed).map_err(|_| VaultError::Crypto)?;
+        let start = usize::try_from(offset).ok().filter(|&start| start <= content.len()).ok_or(VaultError::Invalid("The attachment is shorter than that."))?;
+        let end = content.len().min(start + VAULT_FILE_PART);
+        if offset == 0 {
+            audit(&db, "read_file", tree, item, &found.id, &access.reported_actor)?;
+        }
+        Ok(VaultFileContent { item_id: item.to_owned(), offset, data: VaultFileData::encode(&content[start..end]), file: found })
+    }
+
+    fn files_of(db: &Connection, tree: &str, item: &str) -> Result<Vec<VaultFileSummary>, VaultError> {
+        let mut statement = db.prepare("SELECT id, name, section, size FROM files WHERE tree = ?1 AND item = ?2 ORDER BY rowid")?;
+        let files = statement
+            .query_map([tree, item], |row| Ok(VaultFileSummary { id: row.get(0)?, name: row.get(1)?, section: row.get(2)?, size: row.get::<_, i64>(3)?.max(0) as u64 }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(files)
     }
 
     pub fn ssh_sign(&self, (tree, item): (&str, &str), blob: &[u8], data: &[u8], flags: u32, reported_actor: &str, at: i64) -> Result<Vec<u8>, VaultError> {
@@ -424,6 +532,7 @@ impl VaultStore {
                 while tx.query_row("SELECT EXISTS (SELECT 1 FROM items WHERE tree = ?1 AND id = ?2)", [&item.tree_id, &item.item_id], |r| r.get(0))? {
                     item.item_id = olo_armada_proto::short_id("vi");
                 }
+                item.username = olo_armada_proto::vault_listed_username(item.username.take(), &fields);
                 item.key_use = Self::initial_use(&fields);
                 item.ask_before_signing = None;
                 let sealed = self.crypto.seal_fields(&item.tree_id, &item.item_id, &fields).map_err(|_| VaultError::Crypto)?;
@@ -456,8 +565,20 @@ fn save_summary(db: &Connection, item: &VaultItemSummary) -> Result<(), VaultErr
     save_policy(db, item)
 }
 
+/// What `items.username_checked` keeps of an item whose username was found to be none of its
+/// secrets: a hash of that username and of the item's sealed fields. It fits as long as both
+/// are what they were.
+fn username_stamp(username: &str, sealed: &[u8]) -> [u8; 32] {
+    Sha256::new().chain_update((username.len() as u64).to_le_bytes()).chain_update(username).chain_update(sealed).finalize().into()
+}
+
 fn insert(db: &Connection, item: &VaultItemSummary, creator: Option<&str>, sealed: &[u8]) -> Result<(), VaultError> {
-    db.execute("INSERT INTO items (tree, id, summary, creator, sealed) VALUES (?1, ?2, ?3, ?4, ?5)", params![item.tree_id, item.item_id, serde_json::to_string(item)?, creator, sealed])?;
+    // (Its username has been looked at: `withhold_usernames`.)
+    let looked_at = item.username.as_deref().map(|username| username_stamp(username, sealed));
+    db.execute(
+        "INSERT INTO items (tree, id, summary, creator, sealed, username_checked) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![item.tree_id, item.item_id, serde_json::to_string(item)?, creator, sealed, looked_at],
+    )?;
     save_policy(db, item)
 }
 

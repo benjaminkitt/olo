@@ -283,6 +283,14 @@ impl Capture {
         Self::on_connection(conn, source, cursor)
     }
 
+    /// The same over `stream`, a Wayland connection app_server made for
+    /// the caller and handed over (the login screen's, for Remote
+    /// Desktop: `olo_protocol::remote_desktop::Said::Capture`).
+    pub fn on_socket(stream: std::os::unix::net::UnixStream, source: &Source, cursor: bool) -> Result<Capture, String> {
+        let conn = Connection::from_socket(stream).map_err(|e| format!("can't reach app_server: {e}"))?;
+        Self::on_connection(conn, source, cursor)
+    }
+
     fn on_connection(conn: Connection, source: &Source, cursor: bool) -> Result<Capture, String> {
         let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| e.to_string())?;
         let qh = queue.handle();
@@ -981,23 +989,28 @@ fn shm(shm: &wl_shm::WlShm, qh: &QueueHandle<State>, w: u32, h: u32, format: wl_
 /// session's socket is olo-wlproxy's, which hides capture from outside
 /// programs.
 /// app_server's direct socket for `display` (where its capture is), else
-/// the display's own socket.
+/// the display's own socket. The environment chooses a display only when
+/// `display` is None. One that is named and can't be found is an error,
+/// so a program never captures another display in its place.
 fn connect(display: Option<&str>) -> Result<Connection, wayland_client::ConnectError> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR");
+    // (A runtime folder is a whole path. An empty or relative one would find
+    // sockets in the current folder.)
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| std::path::Path::new(d).is_absolute());
     if let (Some(dir), Some(display)) = (&dir, display)
         && !display.contains('/')
         && let Ok(stream) = std::os::unix::net::UnixStream::connect(olo_xdg::legacy::runtime_file(std::path::Path::new(dir), &format!("olo-{display}-direct")))
     {
         return Connection::from_socket(stream);
     }
-    match (display, dir) {
-        (Some(display), Some(dir)) => {
-            let path = if display.starts_with('/') { std::path::PathBuf::from(display) } else { std::path::Path::new(&dir).join(display) };
-            let stream = std::os::unix::net::UnixStream::connect(path).map_err(|_| wayland_client::ConnectError::NoCompositor)?;
-            Connection::from_socket(stream)
-        }
-        _ => Connection::connect_to_env(),
-    }
+    let path = match (display, dir) {
+        // (A whole path needs no runtime folder.)
+        (Some(display), _) if display.starts_with('/') => std::path::PathBuf::from(display),
+        (Some(display), Some(dir)) => std::path::Path::new(&dir).join(display),
+        (Some(_), None) => return Err(wayland_client::ConnectError::NoCompositor),
+        (None, _) => return Connection::connect_to_env(),
+    };
+    let stream = std::os::unix::net::UnixStream::connect(path).map_err(|_| wayland_client::ConnectError::NoCompositor)?;
+    Connection::from_socket(stream)
 }
 
 /// The render node whose device number is `dev`.
@@ -1158,3 +1171,107 @@ ignore!(
     wl_seat::WlSeat,
     wl_pointer::WlPointer
 );
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
+mod tests {
+    use std::{io::ErrorKind, os::unix::net::UnixListener, path::Path, process::Command};
+
+    use super::test_dir;
+
+    /// The display [`asks_for_a_display`] asks for.
+    const ASKED: &str = "OLO_CAPTURE_TEST_DISPLAY";
+
+    /// The sockets of two displays: "display", and "other", which
+    /// `WAYLAND_DISPLAY` names.
+    struct Displays {
+        dir: tempfile::TempDir,
+        display: UnixListener,
+        other: UnixListener,
+    }
+
+    impl Displays {
+        fn new() -> Displays {
+            let dir = match test_dir::root().to_str() {
+                // (A socket's path has 107 bytes at most, "/display" included.)
+                Some(_) => test_dir::with_limit("olo-capture-", 107 - "/display".len()),
+                // (`connect` takes a display's path as UTF-8.)
+                None => test_dir::create(Path::new("/var/tmp"), "olo-capture-", 6),
+            };
+            let bind = |name| {
+                let socket = UnixListener::bind(dir.path().join(name)).unwrap();
+                socket.set_nonblocking(true).unwrap();
+                socket
+            };
+            let (display, other) = (bind("display"), bind("other"));
+            Displays { dir, display, other }
+        }
+
+        /// What [`super::connect`] gives a program that asks for `asked`,
+        /// with `runtime` its `XDG_RUNTIME_DIR` and the sockets in its
+        /// current folder. (The program is a process of its own, since all
+        /// the tests here share one environment.)
+        fn ask(&self, asked: &str, runtime: Option<&str>) -> String {
+            let program = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::asks_for_a_display", "--ignored", "--nocapture", "--test-threads=1"])
+                .current_dir(self.dir.path())
+                .env_clear()
+                .envs(runtime.map(|r| ("XDG_RUNTIME_DIR", r)))
+                .env("WAYLAND_DISPLAY", self.dir.path().join("other"))
+                .env(ASKED, asked)
+                .output()
+                .unwrap();
+            assert!(program.status.success(), "{}", String::from_utf8_lossy(&program.stderr));
+            String::from_utf8_lossy(&program.stdout).into_owned()
+        }
+    }
+
+    /// Whether a program connected to the display at `socket`.
+    fn reached(socket: &UnixListener) -> bool {
+        match socket.accept() {
+            Ok(_) => true,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => false,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[test]
+    fn a_display_named_by_its_whole_path_needs_no_runtime_folder() {
+        let displays = Displays::new();
+        let path = displays.dir.path().join("display");
+        let given = displays.ask(path.to_str().unwrap(), None);
+        assert!(!reached(&displays.other), "connected to WAYLAND_DISPLAY's display instead: {given}");
+        assert!(reached(&displays.display), "never connected to the display named: {given}");
+        assert!(given.contains("Ok(())"), "{given}");
+    }
+
+    #[test]
+    fn a_display_that_cant_be_found_is_not_replaced_by_another() {
+        let displays = Displays::new();
+        let given = displays.ask("wayland-9", None);
+        assert!(!reached(&displays.other), "connected to WAYLAND_DISPLAY's display instead: {given}");
+        assert!(given.contains("Err(NoCompositor)"), "{given}");
+    }
+
+    #[test]
+    fn a_display_is_not_looked_for_in_the_current_folder() {
+        let displays = Displays::new();
+        for runtime in ["", "."] {
+            let given = displays.ask("display", Some(runtime));
+            assert!(!reached(&displays.display), "XDG_RUNTIME_DIR={runtime:?}: connected to a socket in the current folder: {given}");
+            assert!(!reached(&displays.other), "XDG_RUNTIME_DIR={runtime:?}: connected to WAYLAND_DISPLAY's display instead: {given}");
+            assert!(given.contains("Err(NoCompositor)"), "XDG_RUNTIME_DIR={runtime:?}: {given}");
+        }
+    }
+
+    #[test]
+    #[ignore = "the program that Displays::ask starts, with the environment it gives"]
+    fn asks_for_a_display() {
+        let Ok(asked) = std::env::var(ASKED) else { return };
+        println!("{:?}", super::connect(Some(&asked)).map(drop));
+    }
+}

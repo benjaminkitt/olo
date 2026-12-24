@@ -49,6 +49,7 @@
 1 request running
 1 request today
 1 screen
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
 1 second
 1 session
 1 session with {} is back on {}.
@@ -145,6 +146,8 @@ A Rex host can have a Token Manager of its own, with these accounts: Claude Code
 A Token Manager of the host’s own: agents there use its accounts, with this computer off.
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 A Vault is a project’s: launch a lead agent to make this host’s first project.
+A Vault item can have up to 100 attachments.
+A Vault item’s attachments can hold up to 64 MB in all.
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 A backup reads one file at a time, and leaves what it read out of memory: it never takes much of either.
 A battery kept full wears faster: for a computer that's mostly plugged in.
@@ -527,6 +530,8 @@ An agent starts a screen with olo-screen start, or name one below.
 An agent’s screens are filled from its project’s Vault.
 An app
 An application is keeping the display awake.
+An attachment can hold up to 8 MB.
+An attachment needs a name of one line, up to 255 characters.
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 An error occurred while {}: {}
 An etched line
@@ -762,6 +767,8 @@ Attach what's on the clipboard
 Attached files: {}
 Attaching terminal stream…
 Attachments
+Attachments and sections
+Attachments and tags
 Attach…
 Aug
 Auth Code:
@@ -1145,6 +1152,7 @@ Choose every update
 Choose how these alerts look and sound in Notifications.
 Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
+Choose one item alone to see its fields.
 Choose the accounts of this computer’s Token Manager to sync.
 Choose the files or folders to upload.
 Choose what to scan:
@@ -1389,10 +1397,15 @@ Coolest
 Cooling
 Copied
 Copied a reference to {}.
+Copied a reference to “{}” of “{}”.
+Copied a reference to “{}”.
 Copied from {0}’s terminal: {1} characters
+Copied references to {n} items.
 Copied the reference to “{}”’s {}.
 Copied the {}.
 Copied {}. It leaves the clipboard in {} seconds.
+Copied “{}”.
+Copied “{}”. It leaves the clipboard in {} seconds.
 Copied!
 Copies the olo-armadad this app carries into a new folder of root’s, checks the copy against its SHA-256 checksum, installs /usr/local/bin/olo-armadad from it, and links /usr/local/bin/oa.
 Copr project
@@ -1505,7 +1518,9 @@ Couldn’t reach {}
 Couldn’t read 1Password’s copy to compare, so yours wasn’t sent. {}
 Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
+Couldn’t read this item’s fields
 Couldn’t read your password store: {}
+Couldn’t read “{}”: {}.
 Couldn’t remove
 Couldn’t remove the account: {}
 Couldn’t remove the files pasted into {}: {}.
@@ -1515,6 +1530,8 @@ Couldn’t reset: {}
 Couldn’t restore: {}.
 Couldn’t save the settings: {}
 Couldn’t save your passwords: {}
+Couldn’t save {} from the Vault on {}: {}.
+Couldn’t save {} from this computer’s Vault: {}.
 Couldn’t save {}: {}.
 Couldn’t save “{}”: {}
 Couldn’t send it. {}
@@ -2190,6 +2207,7 @@ Finding what its agent may type…
 Find…
 Fine-tuned on your newest commands a minute after you type them
 Finger
+Fingerprint
 Fingerprint:
 Fingerprints can only be changed from a session logged in at this computer.
 Fingers moving
@@ -2494,6 +2512,7 @@ Hide
 Hide All
 Hide Chat List
 Hide Deskbar
+Hide Details
 Hide List
 Hide Others
 Hide Preview
@@ -2556,10 +2575,13 @@ ID
 IMAP
 IMAP over TLS is on port 993.
 INI
+Imported From
+Imported “{}” into the Vault without its {}.
 Its menu needs you: slow response
 Keep less scrollback on this computer?
 Keep less scrollback on {}?
 Keep {n} Lines
+Key Type
 Leftovers
 IP Address: {}
 IP address:
@@ -2577,6 +2599,7 @@ If Chrome is open, quit it to switch copies.
 If Passwords asks, allow it there.
 If it does, confirm here, and on the phone too.
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If you wait, Agent Screens updates by itself when the screens have stopped.
 Ignore
 Ignore Spelling
 Ignore This Process
@@ -2707,6 +2730,7 @@ Installed in your home folder there, as you; git alone needs root.
 Installed in your home folder there, as you; nothing runs as root.
 Installed, but its service isn’t running.
 Installing
+Installing Olo
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installing {} ({}, {}%). Click to open Software Update.
 Installing {}: {} ({}%)…
@@ -2825,6 +2849,10 @@ Next Camera
 No Camera
 No app can use it
 No built-in camera
+Not shown. Agents can sign in through SSH with it once it is shared.
+Not shown. Agents sign in through SSH with it.
+Not shown. Nothing uses it while Key Use is Disabled.
+Not shown. Only release signing uses it.
 Olo Doctor sets up this key
 Olo can’t verify the fan record
 Olo couldn’t confirm it’s the same camera
@@ -2841,6 +2869,9 @@ Olo’s fan curve
 Open Pictures Folder
 Open Videos Folder
 Photo
+Private Key
+Public Key
+Reading fields…
 Recording {}
 Remove Items
 Remove Items…
@@ -2850,11 +2881,13 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Reply withheld
 Reply withheld by the provider
+Reveal
 Rotate automatically in tablet mode
 Saving which Chrome to start…
 Scrollback on This Host
 Scrollback on this computer is now {n} lines.
 Scrollback on {} is now {n} lines.
+Select an item above to see its fields here.
 Setting up the Vault service…
 Share For
 Share with project’s agents
@@ -2882,15 +2915,27 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 Timer
 Timer:
+Update Olo on this computer to see this item’s other fields here.
+Update Olo on {} to see this item’s other fields here.
+Vault Details
 Video
 Remove the partial files from {n} interrupted downloads.
 Clean pacman’s package cache?
+Websites
 Your account can’t read {}.
+attachments
+attachments and sections
+attachments and tags
+attachments, sections and tags
 can't reach the sound server
 can't record
+couldn’t read its attachment “{}”: {}
 no windows open
+sections
+sections and tags
 the camera gave no picture before the video ended
 the camera stopped before it gave the picture
+the host answered something else
 the microphone the person agreed to couldn't be opened
 the microphone the person agreed to isn't connected any more
 the microphone was disconnected
@@ -3167,6 +3212,7 @@ Left Alt
 Left Arrow
 Left empty, the tab shows what runs in it again: its program’s or coding agent’s title.
 Left Half
+Left Out
 Left Third
 Left Two Thirds
 Left as a person chose another {}
@@ -5151,6 +5197,8 @@ Saved in {}.
 Saved the log as {}.
 Saved the vault “{}”.
 Saved to /etc/hosts.
+Saved {} from the Vault on {}.
+Saved {} from this computer’s Vault.
 Saved “{}”.
 Saved, but it can't be reopened: {}
 Saved: given to {} again at its next compaction.
@@ -5193,6 +5241,7 @@ Screen name is too long (at most {} bytes).
 Screens
 Screens on this computer
 Screens on {}
+Screens running on this host: {}. Update Now reloads them.
 Screenshot
 Screenshot app
 Screenshot of an area
@@ -5222,6 +5271,8 @@ Secondary click (three: middle)
 Section
 Section:
 Section: {}
+Sections
+Sections and tags
 Secure Note
 Security
 Security Keys
@@ -5578,6 +5629,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 Some files couldn’t be labelled for SELinux: {}
 Some items are left out…
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
 Some of what changed takes effect only once the computer starts again.
 Some of what was inside was removed.
 Some room
@@ -6026,6 +6078,7 @@ The host closed the line it tells this app what happens on.
 The host couldn’t be asked: {}
 The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
+The host did not list its Agent Screens.
 The host did not return a live run for elevation.
 The host didn’t answer
 The host didn’t open the line it tells this app what happens on.
@@ -6039,6 +6092,7 @@ The host expected the list of files to upload. Start the upload again.
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 The host ran it again but didn’t say as what.
 The host reads its history once after an update, to list it here: {}% read.
+The host release changed. Check Agent Screens again.
 The host said nothing for {} seconds.
 The host sent an unexpected upload answer. Start the upload again.
 The host stopped telling of its screens.
@@ -6281,6 +6335,8 @@ This computer is “{}” to AirPlay receivers.
 This computer is “{}”.
 This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
 This computer’s Token Manager
 This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
 This computer’s account: the name is their own word
@@ -6311,6 +6367,7 @@ This harness takes the new model at the next start.
 This holds words written right to left, which aren’t drawn here in the order they’d be copied: it isn’t offered to copy.
 This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
 This host isn’t connected.
 This host isn’t reached over SSH.
 This host isn’t reached over SSH: its account can’t be asked how it stands, or changed, from here.
@@ -6329,6 +6386,8 @@ This host’s Olo Agent Armada is older: only files are shown. To update it, cho
 This host’s Olo Agent Armada is older: to send files with a message, update it with {}.
 This host’s Olo Agent Armada is older: update it to see its files.
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
 This host’s daemon is older than Run Again: update Olo there.
 This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
@@ -6347,6 +6406,7 @@ This kernel doesn’t offer the kyber I/O scheduler on this computer’s NVMe dr
 This kernel has one way of preempting only: it wasn’t built to be told another.
 This kernel’s build hasn’t been checked yet: Olo’s module stays out until an Olo update checks it.
 This keyboard has no backlight.
+The keyboard’s backlight can’t be changed while a remote device is connected.
 This message had {n} files attached; only its words are filled in.
 This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
 This page shows a one-time code for {}. Add it to which login?
@@ -6416,6 +6476,10 @@ Title:
 To
 To Do
 To allow it, you can also {}.
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
 To do
 To the next display
 To the previous display
@@ -6683,19 +6747,25 @@ Update
 Update Agent Screens
 Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
+Update Agent Screens now?
 Update Interval
 Update Now
+Update Now…
 Update Olo host helper
 Update Olo on the host to attach files to a pin.
 Update Olo on the host to place pins.
 Update Olo on this computer
 Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
+Update Olo on this computer to manage servers for Antigravity.
+Update Olo on this computer to manage servers for Pi.
 Update Olo on this computer to place pins.
 Update Olo on this host to export non-adjacent actions.
 Update Olo on {}
 Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
+Update Olo on {} to manage servers for Antigravity.
+Update Olo on {} to manage servers for Pi.
 Update Olo on {} to place pins.
 Update Olo on “{}” to clear a screen’s history from here.
 Update Olo on “{}” to delete a screen from here.
@@ -6707,6 +6777,7 @@ Update Selected Only…
 Update Skills
 Update These {}…
 Update Token Manager
+Update and Reload
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Update available
 Update every:
@@ -6904,6 +6975,9 @@ Waiting for approval
 Waiting for host
 Waiting for it…
 Waiting for power
+Waiting for running screens to stop: {}.
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 Waiting for the administrator’s password…
 Waiting for the host
@@ -7783,6 +7857,7 @@ your own picture
 {1} columns don’t fit: {0}
 {n} Background Processes Lowered
 {n} Events Found
+{n} Items Are Incomplete
 {n} Items Selected
 {n} Jobs Selected
 {n} More in Calendar…
@@ -7852,6 +7927,7 @@ your own picture
 {n} messages were held behind an unknown screen.
 {n} minutes
 {n} minutes ago
+{n} more
 {n} more lines aren’t shown: it isn’t offered to copy.
 {n} more waiting
 {n} need you
@@ -7865,6 +7941,7 @@ your own picture
 {n} of them are being controlled: each can be stopped once it is handed back.
 {n} other private keys in ~/.ssh
 {n} other projects need you
+{n} other screens
 {n} overdue
 {n} packages
 {n} packs as sent, by their checksums
@@ -7891,6 +7968,8 @@ your own picture
 {n} screen shares. Click to stop them.
 {n} screens
 {n} screens are in other projects.
+{n} screens in other projects
+{n} screens reloaded.
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 {n} seconds
 {n} secrets
@@ -8286,6 +8365,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} s
 {} s ago
 {} said:
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
 {} selected
 {} selected, {}
 {} sent to {}.
@@ -8331,6 +8411,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} typically, {} at the 95th percentile, {} to {}
 {} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)
 {} until about {}
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
 {} updated this pin at {}.
 {} updates selected
 {} upload names are already taken.
@@ -8477,6 +8558,8 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {}{} · {} so far
 {}{}, plugged in: {}.
 {}–{}% performance range
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
 {}’s Screens Can’t Be Reached
 {}’s Token Manager is from an older Olo. Update it to see and manage it here.
 {}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
@@ -9172,6 +9255,7 @@ Added websites:
 Added tags:
 Notes appended from:
 Attachments carried over:
+Attachments, sections and tags
 Kept differing “{}” from “{}” under {}
 Deleting other items with attached files can’t be undone.
 {n} identical fields kept once.
@@ -9338,6 +9422,8 @@ Welcome
 There's no session to start
 The login service isn't answering ({})
 its connection ended
+Connected from {}
+Connected from {} over {}
 Can’t check passwords ({})
 Swipe your finger or enter your password
 Touch ID or enter your password
@@ -9480,6 +9566,7 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
 Agent Screens is newer than {}. Keep the installed release.
+Agent Screens is waiting for running screens to stop.
 this release
 {} started · {}
 Olo settings before an import ({})
@@ -9720,6 +9807,7 @@ D-Bus starts {} for it
 Programs' “Show in folder” can go nowhere
 nothing answers it
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
 Always Use Tracker
 Temporary files are kept on disk
 Programs keep them in {} (TMPDIR), not in memory.
@@ -10210,6 +10298,7 @@ Browser doesn’t trust the issuer of this certificate.
 Browser is using the camera and microphone. Click to stop both.
 Browser is using the camera. Click to stop it.
 Browser is using the microphone. Click to stop it.
+Browser opens only HTML files from this computer.
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser sends what you type to this provider only when you choose Search.
 Browser will forget your visits when you close the last private window. Files you save will stay.
@@ -10340,8 +10429,7 @@ Off for {}
 Offer saved logins and verification codes
 On for {}
 Open Link in New Tab
-Open Page
-Open Page…
+Open File…
 Open Passwords
 Open in Chrome
 Open in Chrome…
@@ -10538,6 +10626,8 @@ No projects
 No matches
 No MCP servers
 No skills
+Couldn’t read the MCP servers
+Couldn’t read the skills
 Antigravity · Read only
 Built in
 Missing
@@ -10546,6 +10636,7 @@ Disable
 Enable
 Needs Sign-In
 No sign-in
+Terminal sign-in
 Timed out
 Unavailable
 Unsupported
@@ -10569,7 +10660,7 @@ Armada will ask for the tool list without running any tools.
 Changes apply when agents next start.
 Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
 Enter arguments as a JSON array of strings.
 Give each variable a different name.
 Remove the installed copies and keep the source folder?
@@ -11104,6 +11195,7 @@ The publisher’s current release replaces version {} for this account.
 The service is stopping.
 This affects existing accounts on this host now. Earlier readings may be out of date.
 This host cannot run the installer.
+This host cannot update Agent Screens through Armada.
 Trust local project files
 Try Again…
 Updating Olo’s skills…
@@ -11210,6 +11302,7 @@ The saved skill has changed. Import it again.
 Choose programs that read skills.
 Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
+Only a person can update Agent Screens while screens run.
 Operator Identity
 This identity appears in activity and audit logs on every host.
 Find a host…
@@ -11242,6 +11335,9 @@ Changing these settings won’t restart {}.
 Recorded conversation
 (this computer) or
 Agent Screens on this host run through it.
+Agent Screens updated to {}.
+Agent Screens updates by itself when the screens have stopped.
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
 Always matches this Olo.
 An agent can say otherwise:
 Apply Selected…
@@ -11667,6 +11763,7 @@ Playback Speed…
 Search History…
 Filter History…
 Agent Screens isn’t installed.
+Agent Screens needs the matching host helper.
 Couldn’t move to an agent screen
 Group All Windows
 Ungroup All Windows
@@ -11680,6 +11777,8 @@ This app
 {} can’t move as it is running now. Quit it and open it again from Deskbar.
 {} didn’t answer. Try again, or quit it and open it again.
 Agent Screens couldn’t tell which app that window belongs to.
+Agent Screens has no update to confirm.
+Agent Screens is already updating.
 {} refused the move and gave no reason.
 {} needs a restart. After that you can move the window on its own.
 {} was sent to the agent screen but hasn’t opened a window there yet.
@@ -12019,3 +12118,79 @@ Viewer can’t write {n} pictures in their original format, so they are saved be
 The {n} edited videos are exported beside the originals as the MP4s shown.
 It closes once it’s sent.
 {} · Recorder
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} is using this computer
+{} is signing in
+Connected over {} since {}.
+Press Return to disconnect it and lock this computer.
+Press Return to disconnect it.
+Remote Desktop
+Lets another device use this computer when you turn it on.
+Wi-Fi “{}”
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Allow Remote Desktop connections to this computer
+Turn off Remote Desktop?
+{} is connected and will be disconnected. This computer stays locked.
+Remote Desktop isn’t available on this screen.
+Off. Nothing is listening.
+Can’t listen
+The Remote Desktop password could not be read.
+The Remote Desktop settings could not be read.
+The Remote Desktop certificate could not be read.
+Tick a network under Listen On. Nothing is listening.
+Waiting for {} to connect. Nothing is listening.
+Another program is using port {} on {}.
+This computer refused port {} on {}.
+In use by {} since {}.
+Ready. Listening on {}.
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+Since {}, from {} over {}. This computer’s own screens stay dark.
+To Connect
+Port {}
+New Password…
+Made when Remote Desktop is first turned on
+Made with the password
+Make a new Remote Desktop password?
+Devices that saved the old one will need the new one. A device connected now stays connected.
+Make New Password
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+Listen On
+Remote Desktop answers only on the networks ticked here.
+Anyone on {} can reach Remote Desktop’s sign-in.
+Allow connections before sign-in
+Answer before sign-in for {} instead of {}?
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+Switch
+Needs Olo’s login screen on this computer.
+Your home folder is locked until you sign in.
+Play sound on the other device
+The connected device didn’t ask for sound when it connected.
+Share the clipboard’s text
+Keep this computer awake while Remote Desktop is on
+Every connection also needs your account password, at the lock screen or the login screen.
+A new password could not be made.
+The new password is saved, but Remote Desktop still accepts only the old one.
+Connections before sign-in could not be allowed.
+The change could not be saved.
+{n} failed sign-ins
+Refused: someone else is signed in
+Did not sign in
+Less than a minute
+Connected now
+Interrupted
+Recent Connections
+{n} this week
+Lasted
+No device has connected yet.
+{} is using this computer. Click to disconnect.
+Remote Desktop Preferences…
+{} connected
+{}, over {}. This computer’s own screens stay dark.
+{} was connected
+{}, over {}.
+{n} remote sessions since you locked
+{}.
+{}, from {}. It was refused for 10 minutes.
+{} was connected from {} to {}
+{}, {} to {}
+{}, {} to {}, {}

@@ -47,7 +47,7 @@ control is given:
 | Each packet records, as it's sent, the packets in flight just after it and the packets lost so far (`tx.in_flight`, `tx.lost`, in its control block), and a rate sample carries its packet's (`rate_sample.tx_in_flight`, `.lost`). It is how BBRv3 knows what share of a flight was lost, and at how many packets in flight the loss set in. | Looked up. TCP calls a congestion control as each burst of sending begins (`min_tso_segs`), after each ACK (`cong_control`) and at a timeout (`set_state`), always with nothing sent since the last thing that changed what's in flight; the module takes a snapshot at each (the next new byte, packets in flight, lost and delivered so far) and keeps it if new data was sent from it. A packet of new data is then found by where it lies in the sequence space: its figures are its snapshot's, plus the packets sent from the snapshot to its own end. Each retransmission is noted by itself as it's sent (a probe on `__tcp_retransmit_skb`, as it returns), and found by its end and the delivered count it went at (`tx.delivered`, which the kernel does record). A snapshot is let go when everything sent from it is acknowledged; the log grows with the bursts in flight (16 entries, 384 bytes, at first; 2,048 at most, after which the oldest go and what was sent from them isn't known, which BBR takes as no information). A FIN riding on data takes a sequence number and no packet, and is counted so. One thing differs on purpose: where part of a packet is acknowledged selectively and joined to the packet before it, the patches take the joined segments off the rest's count (`tcp_shifted_skb`); here the rest keeps the count it was sent with, which is what was in flight when it went. |
 | A call when a packet is marked lost (`skb_marked_lost`, in `tcp_mark_skb_lost`). | A probe on `tcp_mark_skb_lost`'s entry (ftrace's fprobe), taking the same two branches that count a loss. |
 | An event when a tail loss probe repaired a loss (`CA_EVENT_TLP_RECOVERY`), the application-limited state of what it repaired (`tlp_orig_data_app_limited`), and `rate_sample.is_acking_tlp_retrans_seq`. | Told from how TCP leaves the probe: `in_ack_event` notes the probe an ACK finds open, and `set_state(CWR)` with that probe closed and the ACK above it is the recovery; the repaired data's snapshot says whether it was application-limited. |
-| A bigger room for the congestion control's state in the socket (144 bytes; this kernel's is 104). | The state is allocated, and the room holds its pointer: freed under RCU (`ss` reads it without the socket's lock), and tied to its socket (a copied socket's is none). Until there's memory for it, a connection runs Reno's window. |
+| A bigger room for the congestion control's state in the socket (144 bytes; this kernel's is 104). | The state is allocated, and the room holds its pointer: freed under RCU (`ss` reads it without the socket's lock), and tied to its socket (a copied socket's is none). Before TCP calls `init`, and until there's memory for the state, a connection runs Reno's window. |
 | `tcp_rate_check_app_limited` called as each ACK arrives and when a timer fires. | Called as each ACK arrives (`in_ack_event`); not at timers. |
 | The burst's size chosen by the congestion control (`tso_segs`). | The kernel's own `tcp_tso_autosize`, which has had BBR's allowance by round-trip time since 5.18; with the system's floor it computes what Google's `bbr_tso_segs` does. |
 | ECN for routes marked as shallow-marking (`RTAX_FEATURE_ECN_LOW`), CE events without requiring ECN, ECT kept on retransmissions. | Never used (`bbr_can_use_ecn` says no). No route on the Internet is so marked, so Google's BBRv3 doesn't use ECN there either. |
@@ -92,6 +92,18 @@ reading every socket meanwhile, no memory for the state):
 - the tail-probe recoveries it told were the kernel's own count
   (`TCPLossProbeRecovery`: 4 of 4);
 - the module unloaded at the end, and the kernel logged nothing.
+
+**Every state allocated is freed.** The same build counts the states it
+allocates and frees, and the check fails unless the two are equal. It
+was added for a leak seen on a running computer (fixed 2026-12-23). TCP
+puts the ACK of an outgoing connection's SYN through `cong_control`
+before it calls `init`. The module took the missing state for one there
+had been no memory for and allocated it, and `init` then stored another
+over it, so each outgoing connection lost 256 bytes until the computer
+restarted. The module now allocates nothing before `init`. On 7.3.10,
+400 outgoing connections allocate 400 states and free 400 (before the
+fix: 800 and 400). Those connections and the 25 links together allocate
+1,629 and free 1,629.
 
 **It behaves as Google's BBRv3 does.** A kernel built for the guest from
 the same source as this computer's (7.2.15) with XanMod's rebase of
@@ -183,7 +195,11 @@ a new Fedora kernel within two months):
 - `struct tcp_congestion_ops`, and when each is called: `min_tso_segs`
   before anything is sent by `tcp_write_xmit` and
   `tcp_xmit_retransmit_queue`; `cong_control` at the end of every ACK
-  that changed what's delivered, before what the ACK lets go is sent;
+  that changed what's delivered, before what the ACK lets go is sent,
+  the ACK of an outgoing connection's SYN included, which comes before
+  `init` (`tcp_rcv_synsent_state_process` calls `tcp_ack`, then
+  `tcp_finish_connect`); `release` only where `icsk_ca_initialized` says
+  `init` has run;
   `in_ack_event` before the ACK's losses are marked; `set_state` before
   a timeout's retransmission.
 - `struct rate_sample`: `prior_mstamp`, `prior_delivered`,

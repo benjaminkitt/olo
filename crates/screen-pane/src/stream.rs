@@ -68,10 +68,7 @@ use olo_rex_link::screen_wire::{
     MSG_HISTORY_INDEX, MSG_HISTORY_MISS, MSG_HISTORY_SNAPSHOT_DONE, MSG_SCREEN_GONE, MSG_STATUS, MSG_WARNING, max_export_payload_for, max_history_payload_for, max_server_payload_for,
     write_client_msg, write_history_request,
 };
-use olo_screen_codec::{
-    Frame, FrameIndex, FrameMark,
-    tiles::{EncodedDelta, apply_delta},
-};
+use olo_screen_codec::{Frame, FrameIndex, FrameMark, tiles::DeltaDecoder};
 use olo_sync::{Condvar, Mutex};
 use serde::Deserialize;
 
@@ -175,7 +172,7 @@ struct WireControlState {
 }
 
 enum DecodedServerMsg {
-    Frame { seq: u64, delta: EncodedDelta },
+    Frame { seq: u64, applied: bool },
     Status(WireStatus),
     ScreenGone { reason: String },
     Control { held: bool, seq: u64, reason: Option<String> },
@@ -183,9 +180,10 @@ enum DecodedServerMsg {
 }
 
 /// Prefix-first bounded reader for the live stream: validates tag, length, and
-/// `OLOT` header + canonical tile table *before* allocating pixel data, never
-/// pre-allocating 258 MiB or double-copying the delta buffer.
-fn read_server_msg_bounded<R: Read>(r: &mut R) -> io::Result<Option<DecodedServerMsg>> {
+/// `OLOT` header + canonical tile table *before* allocating pixel data, and
+/// applies tile deltas directly onto `canvas` via a reusable [`DeltaDecoder`]
+/// without intermediate per-frame allocations.
+fn read_server_msg_into_canvas<R: Read>(r: &mut R, decoder: &mut DeltaDecoder, canvas: &mut Frame, skip_unless_keyframe: bool) -> io::Result<Option<DecodedServerMsg>> {
     let mut tag = [0u8; 1];
     match r.read(&mut tag)? {
         0 => return Ok(None),
@@ -208,8 +206,8 @@ fn read_server_msg_bounded<R: Read>(r: &mut R) -> io::Result<Option<DecodedServe
             let mut seq_b = [0u8; 8];
             r.read_exact(&mut seq_b)?;
             let seq = u64::from_le_bytes(seq_b);
-            let delta = EncodedDelta::decode_from_reader(r, total - 8).map_err(map_delta_reader_err)?;
-            Ok(Some(DecodedServerMsg::Frame { seq, delta }))
+            let applied = decoder.decode_and_apply_reader(r, total - 8, canvas, skip_unless_keyframe).map_err(map_delta_reader_err)?;
+            Ok(Some(DecodedServerMsg::Frame { seq, applied }))
         }
         MSG_STATUS => {
             let payload = read_exact_chunked(r, len as usize)?;
@@ -235,10 +233,17 @@ fn read_server_msg_bounded<R: Read>(r: &mut R) -> io::Result<Option<DecodedServe
     }
 }
 
+#[cfg(test)]
+fn read_server_msg_bounded<R: Read>(r: &mut R) -> io::Result<Option<DecodedServerMsg>> {
+    let mut decoder = DeltaDecoder::new()?;
+    let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
+    read_server_msg_into_canvas(r, &mut decoder, &mut canvas, false)
+}
+
 enum DecodedHistoryMsg {
     Actions { reset: bool, actions: Vec<Action>, raw_bytes: usize },
     Index { reset: bool, last_size: Option<(usize, usize)>, frames: Vec<FrameMark> },
-    Frame { req: u64, frame_at: u64, delta: EncodedDelta },
+    Frame { req: u64, frame_at: u64 },
     Miss { req: u64 },
     Error { message: String },
     FrameError { req: u64, message: String },
@@ -247,9 +252,9 @@ enum DecodedHistoryMsg {
 
 /// Prefix-first bounded reader for the history stream: validates every header
 /// before allocating, validates monotonic frame marks and non-overflowing action
-/// end timestamps (`at + ms`), and streams `OLOT` frames directly into
-/// [`EncodedDelta::decode_from_reader`].
-fn read_history_msg_bounded<R: Read>(r: &mut R) -> io::Result<Option<DecodedHistoryMsg>> {
+/// end timestamps (`at + ms`), and streams `OLOT` frames directly onto `canvas`
+/// via a reusable [`DeltaDecoder`].
+fn read_history_msg_into_canvas<R: Read>(r: &mut R, decoder: &mut DeltaDecoder, canvas: &mut Frame) -> io::Result<Option<DecodedHistoryMsg>> {
     let mut tag = [0u8; 1];
     match r.read(&mut tag)? {
         0 => return Ok(None),
@@ -361,8 +366,8 @@ fn read_history_msg_bounded<R: Read>(r: &mut R) -> io::Result<Option<DecodedHist
             r.read_exact(&mut hdr)?;
             let req = u64::from_le_bytes(hdr[0..8].try_into().unwrap());
             let frame_at = u64::from_le_bytes(hdr[8..16].try_into().unwrap());
-            let delta = EncodedDelta::decode_from_reader(r, total - 16).map_err(map_delta_reader_err)?;
-            Ok(Some(DecodedHistoryMsg::Frame { req, frame_at, delta }))
+            decoder.decode_and_apply_reader(r, total - 16, canvas, false).map_err(map_delta_reader_err)?;
+            Ok(Some(DecodedHistoryMsg::Frame { req, frame_at }))
         }
         MSG_HISTORY_MISS => {
             if len != 8 {
@@ -1164,16 +1169,16 @@ impl StreamScreenSource {
         if let Err(e) = write_res {
             return if cancel.is_cancelled() { cancel_err() } else { Err(format!("request recorded frame: {e}")) };
         }
-        let mut buf_reader = BufReader::new(reader);
+        let mut buf_reader = BufReader::with_capacity(64 << 10, reader);
+        let mut decoder = DeltaDecoder::new().map_err(|e| format!("decoder init: {e}"))?;
         let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
         loop {
             if cancel.is_cancelled() {
                 return cancel_err();
             }
-            match read_history_msg_bounded(&mut buf_reader) {
+            match read_history_msg_into_canvas(&mut buf_reader, &mut decoder, &mut canvas) {
                 Ok(Some(DecodedHistoryMsg::Actions { .. } | DecodedHistoryMsg::Index { .. } | DecodedHistoryMsg::SnapshotDone { .. })) => continue,
-                Ok(Some(DecodedHistoryMsg::Frame { req, frame_at, delta })) => {
-                    apply_delta(&delta, &mut canvas)?;
+                Ok(Some(DecodedHistoryMsg::Frame { req, frame_at })) => {
                     if req == 1 {
                         return Ok(Some((frame_at, canvas)));
                     }
@@ -1761,6 +1766,14 @@ fn run_session(
         }
 
         // Activate write queue for this connection and spawn its writer thread.
+        let mut decoder = match DeltaDecoder::new() {
+            Ok(d) => d,
+            Err(e) => {
+                ctrl.push_event(LiveEvent::Failed(format!("decoder init: {e}")));
+                ctrl.fire_cancel();
+                break;
+            }
+        };
         {
             let mut wq = ctrl.write_q.lock().unwrap_or_else(|e| e.into_inner());
             wq.cmds.clear();
@@ -1780,8 +1793,12 @@ fn run_session(
         }
         let writer_join = spawn_writer(ctrl.clone(), info.clone(), writer);
 
-        let mut buf_reader = BufReader::new(reader);
+        let mut buf_reader = BufReader::with_capacity(64 << 10, reader);
         let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
+        // Small ring of `Arc<Shot>` buffers recycled via `Arc::get_mut` once
+        // the pane and resizer drop their reference, eliminating steady-state
+        // multi-megabyte heap allocations at 10-20 fps.
+        let mut shot_pool: Vec<Arc<Shot>> = Vec::with_capacity(3);
         let mut awaiting_keyframe = true;
         let mut screen_gone: Option<String> = None;
         let mut protocol_error: Option<String> = None;
@@ -1792,17 +1809,13 @@ fn run_session(
             if ctrl.stop.load(Ordering::Acquire) {
                 break;
             }
-            match read_server_msg_bounded(&mut buf_reader) {
-                Ok(Some(DecodedServerMsg::Frame { seq, delta })) => {
-                    if awaiting_keyframe && !delta.keyframe {
+            match read_server_msg_into_canvas(&mut buf_reader, &mut decoder, &mut canvas, awaiting_keyframe) {
+                Ok(Some(DecodedServerMsg::Frame { seq, applied })) => {
+                    if !applied {
                         // Await a full keyframe after connect/reconnect so a
                         // stray delta is never painted onto an empty canvas.
                         ctrl.enqueue_ack(seq);
                         continue;
-                    }
-                    if let Err(e) = apply_delta(&delta, &mut canvas) {
-                        protocol_error = Some(e);
-                        break;
                     }
                     awaiting_keyframe = false;
                     saw_error_status = None;
@@ -1826,7 +1839,33 @@ fn run_session(
                     // Hand the rebuilt picture to the latest-wins delivery slot
                     // BEFORE sending `Ack` so an acked frame is already visible
                     // to the pane and superseding older queued shots is ordered.
-                    let shot = Arc::new(Shot { size: [canvas.width, canvas.height], rgba: canvas.rgba.clone() });
+                    let mut reused_slot = None;
+                    for slot in &mut shot_pool {
+                        if Arc::get_mut(slot).is_some() {
+                            reused_slot = Some(slot);
+                            break;
+                        }
+                    }
+                    let shot = if let Some(slot) = reused_slot {
+                        let inner = Arc::get_mut(slot).unwrap();
+                        inner.size = [canvas.width, canvas.height];
+                        if inner.rgba.len() == canvas.rgba.len() {
+                            inner.rgba.copy_from_slice(&canvas.rgba);
+                        } else {
+                            inner.rgba.clear();
+                            inner.rgba.extend_from_slice(&canvas.rgba);
+                            if inner.rgba.capacity() > canvas.rgba.len().saturating_mul(2) && inner.rgba.capacity() > (16 << 20) {
+                                inner.rgba.shrink_to_fit();
+                            }
+                        }
+                        Arc::clone(slot)
+                    } else {
+                        let fresh = Arc::new(Shot { size: [canvas.width, canvas.height], rgba: canvas.rgba.clone() });
+                        if shot_pool.len() < 3 {
+                            shot_pool.push(Arc::clone(&fresh));
+                        }
+                        fresh
+                    };
                     ctrl.push_event(LiveEvent::Rgba(shot));
                     ctrl.enqueue_ack(seq);
                 }
@@ -2544,6 +2583,14 @@ fn run_history_session(
         }
 
         // Activate writer and clear previous terminal error ONLY now that a
+        let mut decoder = match DeltaDecoder::new() {
+            Ok(d) => d,
+            Err(e) => {
+                on_event(HistoryEvent::Failed(format!("decoder init: {e}")));
+                ctrl.fire_cancel();
+                break;
+            }
+        };
         // fresh connection is open and ready to service `FrameAt`.
         {
             let mut f = ctrl.frame.lock().unwrap_or_else(|e| e.into_inner());
@@ -2560,7 +2607,7 @@ fn run_history_session(
         }
         let writer_join = spawn_history_writer(ctrl.clone(), conn_cancel.clone(), writer);
 
-        let mut buf_reader = BufReader::new(reader);
+        let mut buf_reader = BufReader::with_capacity(64 << 10, reader);
         let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
         let mut in_snapshot = use_snapshot_done;
         let mut actions_sync = if loaded_once { ActionsSync::Matching { matched: 0, tail: Vec::new(), tail_bytes: Vec::new(), tail_total_bytes: 0 } } else { ActionsSync::Idle };
@@ -2577,7 +2624,7 @@ fn run_history_session(
             if ctrl.stop.load(Ordering::Acquire) || !ctrl.active.load(Ordering::Acquire) || conn_cancel.load(Ordering::Acquire) {
                 break;
             }
-            match read_history_msg_bounded(&mut buf_reader) {
+            match read_history_msg_into_canvas(&mut buf_reader, &mut decoder, &mut canvas) {
                 Ok(Some(DecodedHistoryMsg::Actions { reset, actions: parsed, raw_bytes })) => {
                     saw_initial_actions = true;
                     if !use_snapshot_done && saw_initial_actions && saw_initial_index {
@@ -2886,14 +2933,9 @@ fn run_history_session(
                         }
                     }
                 }
-                Ok(Some(DecodedHistoryMsg::Frame { req, frame_at, delta })) => {
-                    // Always decode and apply EVERY incoming frame onto `canvas`
-                    // even if `req` was already superseded locally, because the
-                    // host's next delta on this stream is encoded against it.
-                    if let Err(e) = apply_delta(&delta, &mut canvas) {
-                        protocol_error = Some(e);
-                        break;
-                    }
+                Ok(Some(DecodedHistoryMsg::Frame { req, frame_at })) => {
+                    // Every incoming frame has already been applied onto `canvas`
+                    // so the host's per-connection delta chain stays bit-exact.
                     let mut f = ctrl.frame.lock().unwrap_or_else(|e| e.into_inner());
                     if req == f.latest_req {
                         f.in_flight = None;
@@ -3748,7 +3790,7 @@ mod tests {
     };
 
     use olo_rex_link::screen_wire::{HistoryFrameMark, HistoryMsg, MSG_FRAME, ServerMsg, StreamStatus, read_client_msg, read_history_request, write_export_msg, write_history_msg, write_server_msg};
-    use olo_screen_codec::{TileEncoding, TileRect, tiles::encode_delta};
+    use olo_screen_codec::{EncodedDelta, TileEncoding, TileRect, tiles::encode_delta};
 
     use super::*;
     use crate::source::{PaneCapabilities, PasswordsMode};
@@ -3758,7 +3800,11 @@ mod tests {
         let mut wire = Vec::new();
         let rows = vec![r#"{"at":148,"kind":"click"}"#.into(), r#"[150,0,"click"]"#.into()];
         write_history_msg(&mut wire, &HistoryMsg::Actions { reset: true, lines: rows }).unwrap();
-        let Some(DecodedHistoryMsg::Actions { actions, .. }) = read_history_msg_bounded(&mut wire.as_slice()).unwrap() else { panic!("expected actions") };
+        let mut decoder = DeltaDecoder::new().unwrap();
+        let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
+        let Some(DecodedHistoryMsg::Actions { actions, .. }) = read_history_msg_into_canvas(&mut wire.as_slice(), &mut decoder, &mut canvas).unwrap() else {
+            panic!("expected actions");
+        };
         assert_eq!(actions.iter().map(|a| a.at).collect::<Vec<_>>(), [148]);
     }
 

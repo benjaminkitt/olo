@@ -451,10 +451,53 @@ pub(crate) mod tests {
         for (variable, folder) in [("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache")] {
             run.env(variable, home.join(folder));
         }
-        let out = run.output().unwrap();
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && said.contains("1 passed"), "{name}, in a home of its own:\n{said}");
+        const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        let (status, said) = run_to_its_end(run, HANG_GUARD);
+        let Some(status) = status else { panic!("hang guard: {name}, in a home of its own, didn't end within {HANG_GUARD:?}:\n{said}") };
+        assert!(status.success() && said.contains("1 passed"), "{name}, in a home of its own:\n{said}");
         None
+    }
+
+    /// How `run` ended, none where it was still going when `guard` was over and was killed; and
+    /// all it said by then. (Both of its outputs go to a file. Read from pipes, it was taken to
+    /// end when they did, which one that closes them and goes on, or leaves them to a process it
+    /// started, does at another time.)
+    fn run_to_its_end(mut run: std::process::Command, guard: std::time::Duration) -> (Option<std::process::ExitStatus>, String) {
+        let dir = crate::test_dir::TestDir::new("run-said");
+        let said = std::fs::File::create(dir.join("said")).unwrap();
+        run.stdin(std::process::Stdio::null()).stdout(said.try_clone().unwrap()).stderr(said);
+        let status = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let mut child = tokio::process::Command::from(run).spawn().unwrap();
+            match tokio::time::timeout(guard, child.wait()).await {
+                Ok(status) => Some(status.unwrap()),
+                Err(_) => {
+                    child.kill().await.unwrap();
+                    None
+                }
+            }
+        });
+        (status, String::from_utf8_lossy(&std::fs::read(dir.join("said")).unwrap()).into_owned())
+    }
+
+    /// A test run in a process of its own is waited for by its process, whatever becomes of
+    /// its outputs. (Faults: one that closed both and hung was waited for without end, past the
+    /// hang guard; and one that passed was failed as hung while a process it had started still
+    /// held them.)
+    #[test]
+    fn a_run_of_its_own_ends_with_its_process_and_not_its_outputs() {
+        let sh = |script: &str| {
+            let mut run = std::process::Command::new("/bin/sh");
+            run.args(["-c", script]);
+            run
+        };
+        // (Ends by itself long after: only the guard ends it now.)
+        let (status, _) = run_to_its_end(sh("exec >&- 2>&-; exec sleep 600"), std::time::Duration::from_secs(1));
+        assert!(status.is_none(), "it ended by itself: {status:?}");
+        let (status, said) = run_to_its_end(sh("sleep 600 & echo $!"), WAIT);
+        let left: i32 = said.trim().parse().expect("the process it left");
+        // SAFETY: a signal to the `sleep` started above, which nothing has waited for.
+        assert_eq!(unsafe { libc::kill(left, libc::SIGKILL) }, 0, "the process it left had ended");
+        assert!(status.is_some_and(|status| status.success()), "taken to hang: {status:?}");
     }
 
     fn choose_downloads(home: &Path, name: &str) -> PathBuf {

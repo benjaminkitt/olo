@@ -5,6 +5,7 @@ use crate::{conversations::Store, skills};
 use olo_armada_pty::{Inherit, PtySpawnConfig, pty::{PROVIDER_KEYS, TOKEN_POOL_ENV_VARS}};
 use serde_json::json;
 use std::{
+    ffi::OsStr,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     os::{fd::{AsRawFd, FromRawFd, OwnedFd}, unix::{ffi::OsStrExt, fs::MetadataExt, net::UnixStream}},
@@ -502,8 +503,10 @@ fn check_flags(cli: CliKind, args: &[String], mut resume: Option<&str>) -> Resul
 }
 
 pub(crate) fn bind(cli: CliKind, root: &Path, cfg: &mut PtySpawnConfig, personal_home: &Path, bucket: Option<&str>, resume: Option<&str>) -> Result<()> {
-    if cfg.env.keys().any(|k| override_key(k)) || cfg.personal || cfg.inherit == Inherit::Whole
-        || cfg.env.get("HOME").is_none_or(|home| Path::new(home) != personal_home)
+    if cfg.env.keys().any(|k| k.to_str().is_none_or(override_key))
+        || cfg.personal
+        || cfg.inherit == Inherit::Whole
+        || cfg.env.get(OsStr::new("HOME")).is_none_or(|home| Path::new(home) != personal_home)
     {
         return Err(Override);
     }
@@ -517,16 +520,17 @@ pub(crate) fn bind(cli: CliKind, root: &Path, cfg: &mut PtySpawnConfig, personal
     }
     cfg.allow_token_pool = false;
     let mut env = cfg.environment();
-    env.retain(|k, _| !override_key(k));
-    env.insert(variable(cli).into(), root.to_str().ok_or(Override)?.to_owned());
+    // (A name that can't be read can't be told from one of those: it isn't passed on.)
+    env.retain(|k, _| k.to_str().is_some_and(|k| !override_key(k)));
+    env.insert(variable(cli).into(), root.to_str().ok_or(Override)?.into());
     const BUCKET: &str = "OLO_ARMADA_QUOTA_BUCKET";
-    env.remove(BUCKET);
+    env.remove(OsStr::new(BUCKET));
     if cli == CliKind::Antigravity {
         if let Some(name) = bucket.filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)) {
             env.insert(BUCKET.into(), name.into());
         }
         for key in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] {
-            env.remove(key);
+            env.remove(OsStr::new(key));
         }
         // An empty address lets the client look for a real keyring.
         env.insert("DBUS_SESSION_BUS_ADDRESS".into(), "unix:path=/dev/null".into());

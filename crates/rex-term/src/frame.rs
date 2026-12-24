@@ -75,9 +75,23 @@ impl Frame {
     }
 
     fn extract(&mut self, state: &mut RenderState, retry: bool) -> Result<Vec<(u32, u64)>, VtError> {
-        let colors = state.colors();
-        let cursor = state.cursor();
         let dirty = state.dirty();
+        let cursor = state.cursor();
+        // Fast path: when Ghostty reports Clean and no retry is pending, palette/colors
+        // cannot have changed since the previous capture (palette/theme updates mark Full).
+        if !retry && dirty == DirtyState::Clean && self.header.is_some() {
+            let generation = state.image_placements_generation();
+            let placements = if self.generation != Some(generation) { Some(state.extract_image_placements()?) } else { None };
+            if placements.is_some() {
+                state.clean()?;
+            }
+            self.retry_full = false;
+            if let Some((_, old_cursor)) = &mut self.header {
+                *old_cursor = cursor;
+            }
+            return Ok(self.apply_placements(placements, generation));
+        }
+        let colors = state.colors();
         let recoloured = self.header.as_ref().is_none_or(|(old, _)| old != &colors);
         let full = retry || recoloured || dirty == DirtyState::Full;
         let changed = full || dirty != DirtyState::Clean;
@@ -130,6 +144,10 @@ impl Frame {
             }
             self.rows.retain(|_, r| r.seen == self.revision);
         }
+        Ok(self.apply_placements(placements, generation))
+    }
+
+    fn apply_placements(&mut self, placements: Option<Vec<ImagePlacement>>, generation: u64) -> Vec<(u32, u64)> {
         let mut missing = Vec::new();
         if let Some(placements) = placements {
             let mut previous = std::mem::take(&mut self.textures);
@@ -145,7 +163,11 @@ impl Frame {
             self.placements = placements;
             self.generation = Some(generation);
         }
-        Ok(missing)
+        missing
+    }
+
+    pub fn placements_generation(&self) -> Option<u64> {
+        self.generation
     }
 
     fn every_row(&self) -> bool {

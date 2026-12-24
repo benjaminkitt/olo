@@ -231,14 +231,14 @@ async fn serve(dial: Vec<String>) -> Result<i32, String> {
     let key = made.key;
     let print = made.sha256_hex;
     let pq_print = made.sha384_hex;
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_quic_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| e.to_string())?
         .with_no_client_auth()
         .with_single_cert(vec![certificate], key.into())
         .map_err(|e| e.to_string())?;
     tls.alpn_protocols = vec![wire::ALPN.to_vec()];
-    let mut config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::with_initial(Arc::new(tls), olo_pqc::tls::quic_initial_suite()).map_err(|e| e.to_string())?));
+    let mut config = quinn::ServerConfig::with_crypto(Arc::new(olo_pqc::quic::server(tls).map_err(|e| e.to_string())?));
     let mut transport = quinn::TransportConfig::default();
     transport.max_idle_timeout(Some(wire::IDLE.try_into().map_err(|_| "the idle time")?));
     transport.max_concurrent_bidi_streams(1024u32.into());

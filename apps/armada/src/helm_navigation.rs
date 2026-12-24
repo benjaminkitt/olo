@@ -29,6 +29,9 @@ impl ArmadaApp {
                 if let Some(id) = self.config.active_host_id.clone() {
                     self.connect_host(&id, cx);
                 }
+                self.sync_screens_visibility(cx);
+                self.flush_jobs_dirty(cx);
+                self.flush_accounts_refresh(cx);
                 cx.invalidate();
             }
         }
@@ -55,6 +58,8 @@ impl ArmadaApp {
             Self::menus_go_with_the_project(cx);
         }
         self.helm.restore(view, &self.config.hosts, cx);
+        // Sync after `restore` sets `self.helm.active = true` so live Agent Screens pause immediately.
+        self.sync_screens_visibility(cx);
         self.keep_counting(cx);
         self.say_where(cx);
     }
@@ -225,5 +230,36 @@ impl ArmadaApp {
             },
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entering_helm_from_screens_tab_pauses_screen_pane() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("helm-from-screens");
+        let sock = dir.join("unused.sock");
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Helm From Screens", 960., 640.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |app, cx| {
+            app.conn = Some(conn);
+            app.window_visible = true;
+            app.tab = MainTab::Screens;
+            let pane = cx.new_view(|cx| olo_screen_pane::ScreenPane::new(olo_screen_pane::Tab::Live, cx));
+            app.screens_pane.install_test_pane(pane);
+            let view = app.helm.saved(cx);
+            app.enter_helm(view, cx);
+            let _ = tx.send((app.helm.active, app.screens_pane.is_pane_visible()));
+        });
+        let (helm_active, pane_visible) = rx.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        window.close();
+        assert!(helm_active);
+        assert!(!pane_visible, "entering Helm from Screens tab must mark ScreenPane hidden");
     }
 }

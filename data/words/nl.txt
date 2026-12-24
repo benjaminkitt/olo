@@ -157,6 +157,9 @@ other: +{n}
 1 screen
 1 scherm
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+Op deze host is 1 scherm actief: {}. Het wordt opnieuw geladen bij het bijwerken van Agentschermen. De vensters keren terug, maar lopend werk kan verloren gaan en de agent die het scherm gebruikt, wordt onderbroken.
+
 1 second
 1 seconde
 
@@ -444,6 +447,12 @@ Een kluis hoort bij een project. Start een hoofdagent om het eerste project van 
 
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 Een kluis hoort bij een project: start een hoofdagent om het eerste project van deze host te maken.
+
+A Vault item can have up to 100 attachments.
+Een kluisonderdeel kan maximaal 100 bijlagen hebben.
+
+A Vault item’s attachments can hold up to 64 MB in all.
+De bijlagen van een kluisonderdeel kunnen samen maximaal 64 MB groot zijn.
 
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 Het WireGuard-bestand van de server of van wg-quick wordt met de sleutels bewaard. Zolang de verbinding actief is, worden alleen de bijbehorende DNS-servers gebruikt.
@@ -1595,6 +1604,12 @@ Een app
 An application is keeping the display awake.
 Een app houdt het scherm wakker.
 
+An attachment can hold up to 8 MB.
+Een bijlage kan maximaal 8 MB groot zijn.
+
+An attachment needs a name of one line, up to 255 characters.
+Een bijlage heeft een naam van één regel nodig, met maximaal 255 tekens.
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 Een eerdere instelling gaf olo-agent-armada hier sudo zonder wachtwoord, zoals haar verslag op de host zegt: zolang het dat heeft, kan elke agent op deze host root zijn, zonder sandbox.
 
@@ -2301,6 +2316,12 @@ Terminalstream koppelen…
 
 Attachments
 Bijlagen
+
+Attachments and sections
+Bijlagen en secties
+
+Attachments and tags
+Bijlagen en labels
 
 Attach…
 Bijvoegen…
@@ -3461,6 +3482,9 @@ Stel uiterlijk en geluid in bij Meldingen.
 Choose one item alone to preview it.
 Kies één onderdeel voor een voorbeeld.
 
+Choose one item alone to see its fields.
+Kies één onderdeel om de velden ervan te zien.
+
 Choose the accounts of this computer’s Token Manager to sync.
 Kies de accounts van de Token Manager van deze computer om te synchroniseren.
 
@@ -4200,9 +4224,19 @@ Gekopieerd
 Copied a reference to {}.
 Verwijzing naar {} gekopieerd.
 
+Copied a reference to “{}” of “{}”.
+Verwijzing naar ‘{}’ van ‘{}’ gekopieerd.
+
+Copied a reference to “{}”.
+Verwijzing naar ‘{}’ gekopieerd.
+
 Copied from {0}’s terminal: {1} characters
 one: Gekopieerd uit de terminal van {0}: {1} teken
 other: Gekopieerd uit de terminal van {0}: {1} tekens
+
+Copied references to {n} items.
+one: Verwijzing naar {n} onderdeel gekopieerd.
+other: Verwijzingen naar {n} onderdelen gekopieerd.
 
 Copied the reference to “{}”’s {}.
 Verwijzing naar het veld {1} van ‘{0}’ gekopieerd.
@@ -4212,6 +4246,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} gekopieerd. Wordt over {} seconden van het klembord gewist.
+
+Copied “{}”.
+‘{}’ gekopieerd.
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+‘{}’ gekopieerd. Over {} seconden verdwijnt het van het klembord.
 
 Copied!
 Gekopieerd!
@@ -4549,8 +4589,14 @@ De in {} geplakte bestanden konden niet worden gelezen: {}.
 Couldn’t read the key: {}
 Sleutel lezen mislukt: {}
 
+Couldn’t read this item’s fields
+De velden van dit onderdeel konden niet worden gelezen
+
 Couldn’t read your password store: {}
 Je wachtwoordopslag kon niet worden gelezen: {}
+
+Couldn’t read “{}”: {}.
+‘{}’ kon niet worden gelezen: {}.
 
 Couldn’t remove
 Verwijderen mislukt
@@ -4578,6 +4624,12 @@ Instellingen opslaan mislukt: {}
 
 Couldn’t save your passwords: {}
 Uw wachtwoorden opslaan mislukt: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+{} kon niet worden opgeslagen uit de kluis op {}: {}.
+
+Couldn’t save {} from this computer’s Vault: {}.
+{} kon niet worden opgeslagen uit de kluis van deze computer: {}.
 
 Couldn’t save {}: {}.
 {} kon niet worden opgeslagen: {}.
@@ -6622,6 +6674,9 @@ Leert van nieuwe opdrachten een minuut nadat u ze hebt getypt
 Finger
 Vinger
 
+Fingerprint
+Vingerafdruk
+
 Fingerprint:
 Vingerafdruk:
 
@@ -7534,6 +7589,9 @@ Chatlijst verbergen
 Hide Deskbar
 Deskbar verbergen
 
+Hide Details
+Details verbergen
+
 Hide List
 Lijst verbergen
 
@@ -7720,6 +7778,12 @@ IMAP over TLS gebruikt poort 993.
 INI
 INI
 
+Imported From
+Geïmporteerd uit
+
+Imported “{}” into the Vault without its {}.
+‘{}’ zonder {} in de kluis geïmporteerd.
+
 Its menu needs you: slow response
 Het menu heeft u nodig: trage reactie
 
@@ -7732,6 +7796,9 @@ Minder terugrolbuffer bewaren op {}?
 Keep {n} Lines
 one: {n} regel bewaren
 other: {n} regels bewaren
+
+Key Type
+Sleuteltype
 
 Leftovers
 Restanten
@@ -7783,6 +7850,9 @@ Komen de nummers overeen, bevestig dan hier en op de telefoon.
 
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 Registreert het touchpad niets, dan raakt uw mouw het niet. Druk op de spatiebalk om dit over te slaan.
+
+If you wait, Agent Screens updates by itself when the screens have stopped.
+Als je wacht, wordt Agentschermen automatisch bijgewerkt zodra de schermen zijn gestopt.
 
 Ignore
 Negeren
@@ -8178,6 +8248,9 @@ Geïnstalleerd, maar de dienst draait niet.
 Installing
 Installeren
 
+Installing Olo
+Olo installeren
+
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Na installatie van de dienst slaan de ventilatoren eerder aan. Standaard gebruikt Adaptieve prestaties het profiel Koel en Lage latentie het profiel Koeler. Accubesparing en standen op Automatisch gebruiken de firmware-instellingen.
 
@@ -8532,6 +8605,18 @@ Geen app kan hem gebruiken
 No built-in camera
 Geen ingebouwde camera
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+Niet getoond. Agents kunnen er via SSH mee inloggen zodra deze is gedeeld.
+
+Not shown. Agents sign in through SSH with it.
+Niet getoond. Agents loggen er via SSH mee in.
+
+Not shown. Nothing uses it while Key Use is Disabled.
+Niet getoond. Niets gebruikt deze zolang Sleutelgebruik is uitgeschakeld.
+
+Not shown. Only release signing uses it.
+Niet getoond. Alleen het ondertekenen van releases gebruikt deze.
+
 Olo Doctor sets up this key
 Olo Doctor stelt deze toets in
 
@@ -8580,6 +8665,15 @@ Map Video’s openen
 Photo
 Foto
 
+Private Key
+Privésleutel
+
+Public Key
+Openbare sleutel
+
+Reading fields…
+Velden lezen…
+
 Recording {}
 Opname {}
 
@@ -8607,6 +8701,9 @@ Antwoord tegengehouden
 Reply withheld by the provider
 Antwoord tegengehouden door de aanbieder
 
+Reveal
+Tonen
+
 Rotate automatically in tablet mode
 Automatisch draaien in tabletmodus
 
@@ -8623,6 +8720,9 @@ other: De terugrolbuffer op deze computer is nu {n} regels.
 Scrollback on {} is now {n} lines.
 one: De terugrolbuffer op {} is nu {n} regel.
 other: De terugrolbuffer op {} is nu {n} regels.
+
+Select an item above to see its fields here.
+Selecteer hierboven een onderdeel om de velden ervan hier te zien.
 
 Setting up the Vault service…
 Kluisdienst wordt ingesteld…
@@ -8705,6 +8805,15 @@ Zelfontspanner
 Timer:
 Zelfontspanner:
 
+Update Olo on this computer to see this item’s other fields here.
+Werk Olo op deze computer bij om hier de andere velden van dit onderdeel te zien.
+
+Update Olo on {} to see this item’s other fields here.
+Werk Olo op {} bij om hier de andere velden van dit onderdeel te zien.
+
+Vault Details
+Kluisdetails
+
 Video
 Video
 
@@ -8715,8 +8824,23 @@ other: Wat {n} onderbroken downloads achterlieten, wordt verwijderd.
 Clean pacman’s package cache?
 Pakketcache van pacman opschonen?
 
+Websites
+Websites
+
 Your account can’t read {}.
 Uw account kan {} niet lezen.
+
+attachments
+bijlagen
+
+attachments and sections
+bijlagen en secties
+
+attachments and tags
+bijlagen en labels
+
+attachments, sections and tags
+bijlagen, secties en labels
 
 can't reach the sound server
 de geluidsserver is niet bereikbaar
@@ -8724,14 +8848,26 @@ de geluidsserver is niet bereikbaar
 can't record
 opnemen lukt niet
 
+couldn’t read its attachment “{}”: {}
+de bijlage ‘{}’ kon niet worden gelezen: {}
+
 no windows open
 geen vensters open
+
+sections
+secties
+
+sections and tags
+secties en labels
 
 the camera gave no picture before the video ended
 de camera gaf geen beeld voordat de video eindigde
 
 the camera stopped before it gave the picture
 de camera stopte voordat hij het beeld gaf
+
+the host answered something else
+de host antwoordde iets anders
 
 the microphone the person agreed to couldn't be opened
 de goedgekeurde microfoon kon niet worden geopend
@@ -9564,6 +9700,9 @@ Leeg gelaten toont het tabblad weer wat erin draait: de titel van zijn programma
 
 Left Half
 Linkerhelft
+
+Left Out
+Weggelaten
 
 Left Third
 Linker derde
@@ -15525,6 +15664,12 @@ Kluis ‘{}’ opgeslagen.
 Saved to /etc/hosts.
 Opgeslagen in /etc/hosts.
 
+Saved {} from the Vault on {}.
+{} opgeslagen uit de kluis op {}.
+
+Saved {} from this computer’s Vault.
+{} opgeslagen uit de kluis van deze computer.
+
 Saved “{}”.
 ‘{}’ opgeslagen.
 
@@ -15651,6 +15796,9 @@ Schermen op deze computer
 Screens on {}
 Schermen op {}
 
+Screens running on this host: {}. Update Now reloads them.
+Actieve schermen op deze host: {}. Nu bijwerken laadt de schermen opnieuw.
+
 Screenshot
 Schermafdruk
 
@@ -15737,6 +15885,12 @@ Onderdeel:
 
 Section: {}
 Onderdeel: {}
+
+Sections
+Secties
+
+Sections and tags
+Secties en labels
 
 Secure Note
 Beveiligde notitie
@@ -16807,6 +16961,9 @@ Sommige bestanden konden niet voor SELinux worden gelabeld: {}
 Some items are left out…
 Sommige onderdelen worden overgeslagen…
 
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+Sommige onderdelen staan mogelijk nog in ‘{}’, maar Tracker kon die map niet lezen.
+
 Some of what changed takes effect only once the computer starts again.
 Een deel van de wijzigingen gaat pas in nadat de computer opnieuw is gestart.
 
@@ -17544,7 +17701,7 @@ Tabs on Agent Screens are never given a code.
 Tabbladen op agentschermen krijgen nooit een code.
 
 Tag
-Tag
+Label
 
 Tags:
 Labels:
@@ -18159,6 +18316,9 @@ De host kon de upload niet afronden. {}
 The host couldn’t read an upload record. Start the upload again.
 De host kon een uploadvermelding niet lezen. Start de upload opnieuw.
 
+The host did not list its Agent Screens.
+De host gaf geen lijst van zijn Agentschermen.
+
 The host did not return a live run for elevation.
 De host heeft geen actieve uitvoering teruggegeven om rechten aan te verlenen.
 
@@ -18197,6 +18357,9 @@ De host heeft hem opnieuw uitgevoerd, maar zei niet als welke job.
 
 The host reads its history once after an update, to list it here: {}% read.
 De host leest zijn geschiedenis één keer na een update, om die hier te tonen: {}% gelezen.
+
+The host release changed. Check Agent Screens again.
+De hostversie is gewijzigd. Controleer Agentschermen opnieuw.
 
 The host said nothing for {} seconds.
 De host zei {} seconden niets.
@@ -18925,6 +19088,12 @@ Deze computer draait Fedora {}.
 This computer's sensor sees when someone is in front of it.
 De sensor van deze computer detecteert of er iemand voor het scherm zit.
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+Olo op deze computer is ouder en bewaart van elk onderdeel alleen de velden en labels. Werk Olo op deze computer bij voordat je importeert om ook bijlagen en secties mee te nemen.
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+Olo op deze computer is ouder en bewaart van elk onderdeel alleen de velden. Werk Olo op deze computer bij voordat je importeert om ook bijlagen, secties en labels mee te nemen.
+
 This computer’s Token Manager
 Token Manager van deze computer
 
@@ -19026,6 +19195,9 @@ Dit bevat {}, dat niet zichtbaar is: het wordt niet aangeboden om te kopiëren.
 This holds {}, which don’t show: it isn’t offered to copy.
 Dit bevat {}, die niet zichtbaar zijn: het wordt niet aangeboden om te kopiëren.
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+Deze host kan nu alles bewaren. Importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
 This host isn’t connected.
 Deze host is niet verbonden.
 
@@ -19080,6 +19252,12 @@ Olo Agent Armada op deze host is ouder: werk het bij om de bestanden te zien.
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 De Olo Agent Armada van deze host is ouder: werk hem bij met {} om hier skills te installeren.
 
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+De kluis van deze host kan nog geen bijlagen of labels bewaren. Stel de kluis in met ‘Instellen…’ voordat je importeert om die ook mee te nemen.
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+De kluisdienst van deze host is ouder en bewaart van elk onderdeel alleen de velden. Werk de dienst bij met ‘Bijwerken…’ voordat je importeert om ook bijlagen, secties en labels mee te nemen.
+
 This host’s daemon is older than Run Again: update Olo there.
 De daemon van deze host is ouder dan ‘Opnieuw uitvoeren’: werk Olo daar bij.
 
@@ -19133,6 +19311,9 @@ Deze kernelbuild is nog niet gecontroleerd: Olo’s module blijft erbuiten tot e
 
 This keyboard has no backlight.
 Dit toetsenbord heeft geen achtergrondverlichting.
+
+The keyboard’s backlight can’t be changed while a remote device is connected.
+De achtergrondverlichting van het toetsenbord kan niet worden gewijzigd zolang er een extern apparaat verbonden is.
 
 This message had {n} files attached; only its words are filled in.
 one: Dit bericht had {n} bijgevoegd bestand; alleen de tekst wordt ingevuld.
@@ -19341,6 +19522,18 @@ Te doen
 
 To allow it, you can also {}.
 U kunt ook {} om dit toe te staan.
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+Stel de kluis van deze host in met ‘Instellen…’ en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+Werk Olo op deze computer bij en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+Werk Olo op {} bij en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+Werk de kluisdienst bij met ‘Bijwerken…’ en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
 
 To do
 Te doen
@@ -20143,11 +20336,17 @@ Agentschermen bijwerken ({} → {})
 Update Agent Screens (→ {})
 Agentschermen bijwerken (→ {})
 
+Update Agent Screens now?
+Agentschermen nu bijwerken?
+
 Update Interval
 Update-interval
 
 Update Now
 Nu bijwerken
+
+Update Now…
+Nu bijwerken…
 
 Update Olo host helper
 Olo-hosthulpprogramma bijwerken
@@ -20167,6 +20366,12 @@ Werk Olo op deze computer bij om bestanden aan een pin toe te voegen.
 Update Olo on this computer to change these here.
 Werk Olo bij op deze computer om dit hier te wijzigen.
 
+Update Olo on this computer to manage servers for Antigravity.
+Werk Olo bij op deze computer om servers voor Antigravity te beheren.
+
+Update Olo on this computer to manage servers for Pi.
+Werk Olo bij op deze computer om servers voor Pi te beheren.
+
 Update Olo on this computer to place pins.
 Werk Olo op deze computer bij om pins te plaatsen.
 
@@ -20181,6 +20386,12 @@ Werk Olo bij op {} om bestanden aan een pin toe te voegen.
 
 Update Olo on {} to change these here.
 Werk Olo bij op {} om dit hier te wijzigen.
+
+Update Olo on {} to manage servers for Antigravity.
+Werk Olo bij op {} om servers voor Antigravity te beheren.
+
+Update Olo on {} to manage servers for Pi.
+Werk Olo bij op {} om servers voor Pi te beheren.
 
 Update Olo on {} to place pins.
 Werk Olo bij op {} om pins te plaatsen.
@@ -20214,6 +20425,9 @@ Deze {} bijwerken…
 
 Update Token Manager
 Token Manager bijwerken
+
+Update and Reload
+Bijwerken en opnieuw laden
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Bijwerken vraagt bij de pakketbron van Rex om een nieuwere versie en installeert deze als die er is.
@@ -20805,6 +21019,15 @@ Wachten…
 
 Waiting for power
 Wachten op netvoeding
+
+Waiting for running screens to stop: {}.
+Wacht tot actieve schermen zijn gestopt: {}.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+Wacht tot actieve schermen zijn gestopt: {}. Agentschermen wordt dan automatisch bijgewerkt.
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+Wacht tot actieve schermen zijn gestopt: {}. Agentschermen wordt dan automatisch bijgewerkt. Nu bijwerken laadt de schermen opnieuw.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 Wacht tot actieve schermen stoppen: {}. Stop ze om bij te werken zonder actieve sessies te onderbreken.
@@ -22985,7 +23208,7 @@ systemd is required on the target host
 systemd is vereist op de doelhost
 
 tags
-tags
+labels
 
 taken as at least {}% busy
 geldt als minstens {}% bezet
@@ -23470,6 +23693,10 @@ other: {n} achtergrondprocessen hebben lagere prioriteit
 one: {n} afspraak gevonden
 other: {n} afspraken gevonden
 
+{n} Items Are Incomplete
+one: {n} onderdeel is onvolledig
+other: {n} onderdelen zijn onvolledig
+
 {n} Items Selected
 one: {n} onderdeel geselecteerd
 other: {n} onderdelen geselecteerd
@@ -23745,6 +23972,9 @@ other: {n} minuten
 one: {n} minuut geleden
 other: {n} minuten geleden
 
+{n} more
+other: nog {n}
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: Nog {n} regel wordt niet getoond: het wordt niet aangeboden om te kopiëren.
 other: Nog {n} regels worden niet getoond: het wordt niet aangeboden om te kopiëren.
@@ -23796,6 +24026,10 @@ other: {n} andere privésleutels in ~/.ssh
 {n} other projects need you
 one: {n} ander project heeft u nodig
 other: {n} andere projecten hebben u nodig
+
+{n} other screens
+one: {n} ander scherm
+other: {n} andere schermen
 
 {n} overdue
 one: {n} te laat
@@ -23900,6 +24134,14 @@ other: {n} schermen
 {n} screens are in other projects.
 one: {n} scherm staat in een ander project.
 other: {n} schermen staan in andere projecten.
+
+{n} screens in other projects
+one: {n} scherm in een ander project
+other: {n} schermen in andere projecten
+
+{n} screens reloaded.
+one: {n} scherm opnieuw geladen.
+other: {n} schermen opnieuw geladen.
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: {n} scherm op AirPlay. Klik om te pauzeren of te stoppen.
@@ -25111,6 +25353,9 @@ nog {}
 {} said:
 {} zei:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+Op deze host zijn {} schermen actief: {}. Ze worden allemaal opnieuw geladen bij het bijwerken van Agentschermen. De vensters keren terug, maar lopend werk kan verloren gaan en de agents die een scherm gebruiken, worden onderbroken.
+
 {} selected
 {} geselecteerd
 
@@ -25246,6 +25491,9 @@ meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen mi
 
 {} until about {}
 {} tot ongeveer {}
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} heeft Agentschermen op deze host bijgewerkt naar {}. Opnieuw geladen actieve schermen van dit project: {}.
 
 {} updated this pin at {}.
 {} heeft deze pin om {} bijgewerkt.
@@ -25684,6 +25932,12 @@ quotum {1} van {0}
 
 {}–{}% performance range
 Prestatiebereik {}–{}%
+
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+Olo op {} is ouder en bewaart van elk onderdeel alleen de velden en labels. Werk Olo op {} bij voordat je importeert om ook bijlagen en secties mee te nemen.
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+Olo op {} is ouder en bewaart van elk onderdeel alleen de velden. Werk Olo op {} bij voordat je importeert om ook bijlagen, secties en labels mee te nemen.
 
 {}’s Screens Can’t Be Reached
 De schermen van {} zijn onbereikbaar
@@ -27760,8 +28014,8 @@ Merging…
 Bezig met samenvoegen…
 
 Merge {n} items into one. Passwords keeps each distinct field, website, tag and note.
-one: {n} onderdeel samenvoegen. Passwords bewaart alle unieke velden, websites, tags en notities.
-other: {n} onderdelen samenvoegen tot één onderdeel. Passwords bewaart alle unieke velden, websites, tags en notities.
+one: {n} onderdeel samenvoegen. Passwords bewaart alle unieke velden, websites, labels en notities.
+other: {n} onderdelen samenvoegen tot één onderdeel. Passwords bewaart alle unieke velden, websites, labels en notities.
 
 Primary item:
 Hoofdonderdeel:
@@ -27785,13 +28039,16 @@ Added websites:
 Toegevoegde websites:
 
 Added tags:
-Toegevoegde tags:
+Toegevoegde labels:
 
 Notes appended from:
 Notities toegevoegd uit:
 
 Attachments carried over:
 Bewaarde bijlagen:
+
+Attachments, sections and tags
+Bijlagen, secties en labels
 
 Kept differing “{}” from “{}” under {}
 Afwijkende waarde voor ‘{}’ uit ‘{}’ bewaard onder {}
@@ -28293,6 +28550,12 @@ Aanmeldservice reageert niet ({})
 its connection ended
 verbinding verbroken
 
+Connected from {}
+Verbonden vanaf {}
+
+Connected from {} over {}
+Verbonden vanaf {} via {}
+
 Can’t check passwords ({})
 Kan wachtwoord niet controleren ({})
 
@@ -28718,6 +28981,9 @@ Na de update naar {} ontbreekt Agentschermen. Kies ‘Agentschermen instellen’
 
 Agent Screens is newer than {}. Keep the installed release.
 Agentschermen is nieuwer dan {}. Behoud de geïnstalleerde versie.
+
+Agent Screens is waiting for running screens to stop.
+Agentschermen wacht tot de actieve schermen zijn gestopt.
 
 this release
 deze versie
@@ -29451,6 +29717,9 @@ antwoordt er niets
 
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 Als een programma om een map vraagt terwijl Tracker nog niet reageert, bijvoorbeeld vanuit Chrome na een upgrade, {}. De reparatie installeert {} zodat D-Bus altijd Tracker start. Dit geldt alleen voor uw account, ook in andere bureaubladomgevingen. Verwijder het bestand om dit ongedaan te maken.
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+Als een programma om een map vraagt terwijl Tracker nog niet reageert, bijvoorbeeld vanuit Chrome na een upgrade, {}. Doctor kan D-Bus niet in plaats daarvan Tracker laten starten. De programma’s van Olo staan in {} en Doctor kan dat pad niet in een D-Bus-servicebestand schrijven, omdat er een backslash, een regeleinde of een teken in staat dat geen UTF-8 is.
 
 Always Use Tracker
 Altijd Tracker gebruiken
@@ -30926,6 +31195,9 @@ Browser gebruikt de camera. Klik om deze uit te schakelen.
 Browser is using the microphone. Click to stop it.
 Browser gebruikt de microfoon. Klik om deze uit te schakelen.
 
+Browser opens only HTML files from this computer.
+Browser opent alleen HTML-bestanden van deze computer.
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser laadt deze pagina’s opnieuw als u terugkeert. Als er weinig geheugen vrij is, kan Browser slapende tabbladen eerder uit het geheugen verwijderen.
 
@@ -31316,11 +31588,8 @@ Aan voor {}
 Open Link in New Tab
 Link openen in nieuw tabblad
 
-Open Page
-Pagina openen
-
-Open Page…
-Pagina openen…
+Open File…
+Bestand openen…
 
 Open Passwords
 Passwords openen
@@ -31915,6 +32184,12 @@ Geen MCP-servers
 No skills
 Geen skills
 
+Couldn’t read the MCP servers
+De MCP-servers konden niet worden gelezen
+
+Couldn’t read the skills
+De skills konden niet worden gelezen
+
 Antigravity · Read only
 Antigravity · Alleen-lezen
 
@@ -31938,6 +32213,9 @@ Aanmelden vereist
 
 No sign-in
 Geen aanmelding
+
+Terminal sign-in
+Aanmelden in terminal
 
 Timed out
 Time-out
@@ -32008,8 +32286,8 @@ Kies een gedeeld kluisveld.
 Choose the folder on the host that contains SKILL.md.
 Kies de map met SKILL.md op de host.
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code kan hier niet aanmelden. Test OAuth in het aangemelde programma.
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+Alleen Codex meldt zich hier aan. Andere programma’s melden zich aan in de terminal van elke agent.
 
 Enter arguments as a JSON array of strings.
 Voer argumenten in als een JSON-array met tekenreeksen.
@@ -33620,6 +33898,9 @@ Dit geldt direct voor bestaande accounts op deze host. Eerdere metingen kunnen v
 This host cannot run the installer.
 Deze host kan het installatieprogramma niet uitvoeren.
 
+This host cannot update Agent Screens through Armada.
+Op deze host kan Armada Agentschermen niet bijwerken.
+
 Trust local project files
 Lokale projectbestanden vertrouwen
 
@@ -33939,6 +34220,9 @@ Hier kun je alleen geïmporteerde Skills wijzigen.
 Only a person can manage shared entries or sign in.
 Alleen een persoon kan gedeelde items beheren of inloggen.
 
+Only a person can update Agent Screens while screens run.
+Alleen een persoon kan Agentschermen bijwerken terwijl er schermen actief zijn.
+
 Operator Identity
 Operatoridentiteit
 
@@ -34034,6 +34318,15 @@ Vastgelegd gesprek
 
 Agent Screens on this host run through it.
 De agentschermen op deze host gebruiken deze hulp.
+
+Agent Screens updated to {}.
+Agentschermen is bijgewerkt naar {}.
+
+Agent Screens updates by itself when the screens have stopped.
+Agentschermen wordt automatisch bijgewerkt zodra de schermen zijn gestopt.
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+Agentschermen wordt automatisch bijgewerkt zodra de schermen zijn gestopt. Je kunt het nu bijwerken op de pagina Agentschermen.
 
 Always matches this Olo.
 Past altijd bij deze versie van Olo.
@@ -35316,6 +35609,9 @@ Geschiedenis filteren…
 Agent Screens isn’t installed.
 Agentschermen is niet geïnstalleerd.
 
+Agent Screens needs the matching host helper.
+Agentschermen heeft de bijbehorende hosthelper nodig.
+
 Couldn’t move to an agent screen
 Verplaatsen naar een agentscherm is mislukt
 
@@ -35354,6 +35650,12 @@ Deze app
 
 Agent Screens couldn’t tell which app that window belongs to.
 Agentschermen kon niet vaststellen bij welke app dat venster hoort.
+
+Agent Screens has no update to confirm.
+Er is geen update van Agentschermen om te bevestigen.
+
+Agent Screens is already updating.
+Agentschermen wordt al bijgewerkt.
 
 {} refused the move and gave no reason.
 {} heeft de verplaatsing zonder opgave van reden geweigerd.
@@ -36400,3 +36702,234 @@ Het sluit zodra het bericht is verzonden.
 
 {} · Recorder
 {} · Schermrecorder
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+Misschien staan er nog {} in de map van {}: Agent ▸ Geplakte bestanden verwijderen… verwijdert ze.
+
+{} is using this computer
+{} gebruikt deze computer
+
+{} is signing in
+{} meldt zich aan
+
+Connected over {} since {}.
+Verbonden via {} sinds {}.
+
+Press Return to disconnect it and lock this computer.
+Druk op Enter om de verbinding te verbreken en deze computer te vergrendelen.
+
+Press Return to disconnect it.
+Druk op Enter om de verbinding te verbreken.
+
+Remote Desktop
+Extern bureaublad
+
+Lets another device use this computer when you turn it on.
+Laat een ander apparaat deze computer gebruiken als u het inschakelt.
+
+Wi-Fi “{}”
+Wifi ‘{}’
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+Gebruik deze computer vanaf een ander apparaat met elke app voor extern bureaublad (RDP). Olo draait de server zelf.
+
+Allow Remote Desktop connections to this computer
+Verbindingen via extern bureaublad met deze computer toestaan
+
+Turn off Remote Desktop?
+Extern bureaublad uitschakelen?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} is verbonden en wordt losgekoppeld. Deze computer blijft vergrendeld.
+
+Remote Desktop isn’t available on this screen.
+Extern bureaublad is niet beschikbaar op dit scherm.
+
+Off. Nothing is listening.
+Uit. Er luistert niets.
+
+Can’t listen
+Kan niet luisteren
+
+The Remote Desktop password could not be read.
+Het wachtwoord voor extern bureaublad kon niet worden gelezen.
+
+The Remote Desktop settings could not be read.
+De instellingen voor extern bureaublad konden niet worden gelezen.
+
+The Remote Desktop certificate could not be read.
+Het certificaat voor extern bureaublad kon niet worden gelezen.
+
+Tick a network under Listen On. Nothing is listening.
+Vink een netwerk aan onder ‘Luisteren op’. Er luistert niets.
+
+Waiting for {} to connect. Nothing is listening.
+Wachten tot {} verbinding maakt. Er luistert niets.
+
+Another program is using port {} on {}.
+Een ander programma gebruikt poort {} op {}.
+
+This computer refused port {} on {}.
+Deze computer heeft poort {} op {} geweigerd.
+
+In use by {} since {}.
+In gebruik door {} sinds {}.
+
+Ready. Listening on {}.
+Klaar. Luistert op {}.
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+Sinds {}, vanaf {} via {}. De eigen schermen van deze computer blijven donker en de luidsprekers stil.
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+Sinds {}, vanaf {} via {}. De eigen schermen van deze computer blijven donker.
+
+To Connect
+Verbinden
+
+Port {}
+Poort {}
+
+New Password…
+Nieuw wachtwoord…
+
+Made when Remote Desktop is first turned on
+Wordt gemaakt wanneer extern bureaublad voor het eerst wordt ingeschakeld
+
+Made with the password
+Wordt met het wachtwoord gemaakt
+
+Make a new Remote Desktop password?
+Een nieuw wachtwoord voor extern bureaublad maken?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+Apparaten die het oude hebben bewaard, hebben het nieuwe nodig. Een apparaat dat nu verbonden is, blijft verbonden.
+
+Make New Password
+Nieuw wachtwoord maken
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+De app op het andere apparaat toont de eerste keer dat hij verbinding maakt een vingerafdruk. Controleer of die overeenkomt met deze.
+
+Listen On
+Luisteren op
+
+Remote Desktop answers only on the networks ticked here.
+Extern bureaublad antwoordt alleen op de netwerken die hier zijn aangevinkt.
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+Iedereen op {} kan de aanmelding van extern bureaublad bereiken.
+
+Allow connections before sign-in
+Verbindingen vóór het aanmelden toestaan
+
+Answer before sign-in for {} instead of {}?
+Vóór het aanmelden antwoorden voor {} in plaats van {}?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+Op deze computer kan vóór het aanmelden maar het extern bureaublad van één persoon antwoorden. Dat van {} stopt.
+
+Switch
+Wisselen
+
+Needs Olo’s login screen on this computer.
+Vereist het aanmeldscherm van Olo op deze computer.
+
+Your home folder is locked until you sign in.
+Uw thuismap is vergrendeld totdat u zich aanmeldt.
+
+Play sound on the other device
+Geluid afspelen op het andere apparaat
+
+The connected device didn’t ask for sound when it connected.
+Het verbonden apparaat heeft bij het verbinden geen geluid gevraagd.
+
+Share the clipboard’s text
+Tekst van het klembord delen
+
+Keep this computer awake while Remote Desktop is on
+Deze computer wakker houden zolang extern bureaublad aan staat
+
+Every connection also needs your account password, at the lock screen or the login screen.
+Elke verbinding vraagt ook uw accountwachtwoord, op het vergrendelscherm of het aanmeldscherm.
+
+A new password could not be made.
+Er kon geen nieuw wachtwoord worden gemaakt.
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+Het nieuwe wachtwoord is bewaard, maar extern bureaublad accepteert nog alleen het oude.
+
+Connections before sign-in could not be allowed.
+Verbindingen vóór het aanmelden konden niet worden toegestaan.
+
+The change could not be saved.
+De wijziging kon niet worden opgeslagen.
+
+{n} failed sign-ins
+one: {n} mislukte aanmelding
+other: {n} mislukte aanmeldingen
+
+Refused: someone else is signed in
+Geweigerd: iemand anders is aangemeld
+
+Did not sign in
+Niet aangemeld
+
+Less than a minute
+Minder dan een minuut
+
+Connected now
+Nu verbonden
+
+Interrupted
+Onderbroken
+
+Recent Connections
+Recente verbindingen
+
+{n} this week
+one: {n} deze week
+other: {n} deze week
+
+Lasted
+Duur
+
+No device has connected yet.
+Er heeft nog geen apparaat verbinding gemaakt.
+
+{} is using this computer. Click to disconnect.
+{} gebruikt deze computer. Klik om de verbinding te verbreken.
+
+Remote Desktop Preferences…
+Voorkeuren voor extern bureaublad…
+
+{} connected
+{} verbonden
+
+{}, over {}. This computer’s own screens stay dark.
+{}, via {}. De eigen schermen van deze computer blijven donker.
+
+{} was connected
+{} was verbonden
+
+{}, over {}.
+{}, via {}.
+
+{n} remote sessions since you locked
+one: {n} externe sessie sinds het vergrendelen
+other: {n} externe sessies sinds het vergrendelen
+
+{}.
+{}.
+
+{}, from {}. It was refused for 10 minutes.
+{}, vanaf {}. Dit adres is 10 minuten geweigerd.
+
+{} was connected from {} to {}
+{} was verbonden van {} tot {}
+
+{}, {} to {}
+{}, {} tot {}
+
+{}, {} to {}, {}
+{}, {} tot {}, {}

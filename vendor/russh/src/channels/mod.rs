@@ -57,6 +57,10 @@ pub enum ChannelMsg {
     Signal {
         signal: Sig,
     },
+    /// (client only) Signal and abandon the channel in one driver step.
+    SignalAndClose {
+        signal: Sig,
+    },
     /// (client only)
     RequestSubsystem {
         want_reply: bool,
@@ -475,6 +479,20 @@ impl<S: From<(ChannelId, ChannelMsg)> + Send + Sync + 'static> ChannelWriteHalf<
             None => {
                 let _ = self.sender.try_send(msg);
             }
+        }
+    }
+
+    /// Olo: signal a process and give up its channel in one driver step,
+    /// using the priority queue even when a sibling channel is waiting for window.
+    ///
+    /// Like `close_ahead`, this can overtake this channel's queued data.
+    /// Channels without a priority queue send both requests in ordinary order.
+    pub async fn signal_and_close_ahead(self, signal: Sig) {
+        if let Some(ahead) = &self.close_sender {
+            let _ = ahead.send((self.id, ChannelMsg::SignalAndClose { signal }).into());
+        } else {
+            let _ = self.signal(signal).await;
+            let _ = self.close().await;
         }
     }
 

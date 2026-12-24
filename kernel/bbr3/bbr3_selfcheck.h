@@ -69,6 +69,29 @@ static int bbr3_fail_alloc_every;
 module_param_named(fail_alloc, bbr3_fail_alloc_every, int, 0644);
 static atomic_t bbr3_allocs;
 
+/* States allocated, handed to RCU to free, and freed, since the module was
+ * loaded. A write to `selfcheck` doesn't reset them, so a state that leaked
+ * on one link is still missing at the end.
+ */
+static atomic64_t bbr3_alloc_ok, bbr3_release_queued, bbr3_release_freed;
+
+static inline void bbr3_check_allocated(void)
+{
+	atomic64_inc(&bbr3_alloc_ok);
+}
+
+static void bbr3_check_rcu_free(struct rcu_head *rcu)
+{
+	kfree(container_of(rcu, struct bbr3_sock, rcu));
+	atomic64_inc(&bbr3_release_freed);
+}
+
+static inline void bbr3_free_state(struct bbr3_sock *state)
+{
+	atomic64_inc(&bbr3_release_queued);
+	call_rcu(&state->rcu, bbr3_check_rcu_free);
+}
+
 static int bbr3_timing;
 module_param_named(timing, bbr3_timing, int, 0644);
 static u64 bbr3_time_n[BBR3_T_COUNT], bbr3_time_cycles[BBR3_T_COUNT];
@@ -294,6 +317,11 @@ static int bbr3_selfcheck_show(char *buf, const struct kernel_param *kp)
 		bbr3_lost_true, bbr3_tlp_told);
 	raw_spin_unlock_irqrestore(&bbr3_truth_lock, flags);
 	len += sysfs_emit_at(buf, len,
+			     "alloc_ok %lld release_queued %lld release_freed %lld\n",
+			     (long long)atomic64_read(&bbr3_alloc_ok),
+			     (long long)atomic64_read(&bbr3_release_queued),
+			     (long long)atomic64_read(&bbr3_release_freed));
+	len += sysfs_emit_at(buf, len,
 			     "missed sends %lu lost %lu retransmissions %lu\n",
 			     bbr3_tx_probe.nmissed, bbr3_lost_probe.nmissed,
 			     bbr3_rtx_probe.nmissed);
@@ -347,4 +375,8 @@ static int bbr3_selfcheck_start(void)
 static void bbr3_selfcheck_stop(void)
 {
 	unregister_fprobe(&bbr3_tx_probe);
+	/* bbr3_check_rcu_free() is this module's: wait until the last one has
+	 * run, before the module goes.
+	 */
+	rcu_barrier();
 }

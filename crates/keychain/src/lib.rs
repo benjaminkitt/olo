@@ -304,6 +304,13 @@ pub enum CliQuery {
         vault: Option<String>,
         include_archive: bool,
     },
+    /// `op read` of an `op://` reference that names an attachment (or a
+    /// Document item's file) rather than a field: its content, base64, or
+    /// `pending`, why it isn't here yet (one its item lists and no sync has
+    /// brought).
+    FileGet {
+        reference: String,
+    },
 }
 
 impl CliQuery {

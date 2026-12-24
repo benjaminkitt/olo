@@ -100,6 +100,9 @@ pub(super) struct Helm {
     history: history::History,
     pub(super) deck: tiles::Deck,
     picker: leads::Picker,
+    /// Cached tile metrics keyed by `(scale.to_bits(), font_size.to_bits())` so
+    /// high-frequency `Message::Frames` repaints skip repeated font measurement.
+    pub(super) tile_metrics: Option<(u32, u32, olo_rex_term::terminal_pane::Metrics)>,
 }
 
 impl Helm {
@@ -120,6 +123,7 @@ impl Helm {
             table: Default::default(),
             deck: Default::default(),
             picker: Default::default(),
+            tile_metrics: None,
             view: ViewState { tiles, active_only, ..Default::default() },
         }
     }
@@ -178,6 +182,7 @@ impl ArmadaApp {
         match msg {
             Message::History(message) => return self.history_message(message, cx),
             Message::Received(id, generation) => {
+                let picker_before = (!self.helm.active).then(|| self.location_picker_fingerprint());
                 if let Some(changed) = self.connections.take_helm(&id, generation) {
                     if changed {
                         self.sync_previews(&id, cx);
@@ -190,7 +195,9 @@ impl ArmadaApp {
                     {
                         self.keep_settings(cx);
                     }
-                    cx.invalidate();
+                    if self.helm.active || picker_before != Some(self.location_picker_fingerprint()) {
+                        cx.invalidate();
+                    }
                 }
                 return;
             }

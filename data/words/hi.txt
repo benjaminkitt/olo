@@ -157,6 +157,9 @@ other: +{n} और
 1 screen
 1 स्क्रीन
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+इस होस्ट पर 1 स्क्रीन चल रही है: {}। एजेंट स्क्रीन अपडेट होने पर यह फिर से लोड होगी। इसकी विंडो वापस आएँगी, पर स्क्रीन पर चल रहा काम खो सकता है और इसे इस्तेमाल कर रहे एजेंट का काम रुकेगा।
+
 1 second
 1 सेकंड
 
@@ -444,6 +447,12 @@ A Vault is a project’s. Launch a lead agent to make this host’s first projec
 
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 तिजोरी किसी प्रोजेक्ट की होती है: इस होस्ट का पहला प्रोजेक्ट बनाने के लिए लीड एजेंट शुरू करें।
+
+A Vault item can have up to 100 attachments.
+तिजोरी के एक आइटम में 100 तक अटैचमेंट हो सकते हैं।
+
+A Vault item’s attachments can hold up to 64 MB in all.
+तिजोरी के एक आइटम के अटैचमेंट कुल मिलाकर 64 MB तक हो सकते हैं।
 
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 सर्वर या wg-quick की WireGuard फ़ाइल उसकी कुंजियों के साथ सहेजी जाती है। कनेक्ट होने पर सिर्फ़ उसी के DNS सर्वर इस्तेमाल होते हैं।
@@ -1595,6 +1604,12 @@ An app
 An application is keeping the display awake.
 एक ऐप डिस्प्ले को जागता रख रहा है।
 
+An attachment can hold up to 8 MB.
+एक अटैचमेंट 8 MB तक का हो सकता है।
+
+An attachment needs a name of one line, up to 255 characters.
+अटैचमेंट का नाम एक ही पंक्ति में और ज़्यादा से ज़्यादा 255 वर्णों का होना चाहिए।
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 पहले के एक सेट अप ने यहाँ olo-agent-armada को बिना पासवर्ड का sudo दिया, जैसा होस्ट पर उसका रिकॉर्ड कहता है: जब तक यह उसके पास है, इस होस्ट का हर एजेंट root बन सकता है, कोई सैंडबॉक्स नहीं है।
 
@@ -2301,6 +2316,12 @@ Attaching terminal stream…
 
 Attachments
 अटैचमेंट
+
+Attachments and sections
+अटैचमेंट और खंड
+
+Attachments and tags
+अटैचमेंट और टैग
 
 Attach…
 संलग्न करें…
@@ -3461,6 +3482,9 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 पूर्वावलोकन देखने के लिए केवल एक आइटम चुनें।
 
+Choose one item alone to see its fields.
+फ़ील्ड देखने के लिए केवल एक आइटम चुनें।
+
 Choose the accounts of this computer’s Token Manager to sync.
 सिंक करने के लिए इस कंप्यूटर के Token Manager के खाते चुनें।
 
@@ -4200,9 +4224,19 @@ Copied
 Copied a reference to {}.
 {} का संदर्भ कॉपी किया गया।
 
+Copied a reference to “{}” of “{}”.
+“{1}” के “{0}” का संदर्भ कॉपी किया गया।
+
+Copied a reference to “{}”.
+“{}” का संदर्भ कॉपी किया गया।
+
 Copied from {0}’s terminal: {1} characters
 one: {0} के टर्मिनल से कॉपी किया गया: {1} वर्ण
 other: {0} के टर्मिनल से कॉपी किया गया: {1} वर्ण
+
+Copied references to {n} items.
+one: {n} आइटम का संदर्भ कॉपी किया गया।
+other: {n} आइटम के संदर्भ कॉपी किए गए।
 
 Copied the reference to “{}”’s {}.
 “{}” के {} का संदर्भ कॉपी किया गया।
@@ -4212,6 +4246,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {} कॉपी किया गया। {} सेकंड में क्लिपबोर्ड से हट जाएगा।
+
+Copied “{}”.
+“{}” कॉपी किया गया।
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+“{}” कॉपी किया गया। यह {} सेकंड में क्लिपबोर्ड से हट जाएगा।
 
 Copied!
 कॉपी हुआ!
@@ -4549,8 +4589,14 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 कुंजी नहीं पढ़ सके: {}
 
+Couldn’t read this item’s fields
+इस आइटम के फ़ील्ड पढ़े नहीं जा सके
+
 Couldn’t read your password store: {}
 आपका पासवर्ड भंडार पढ़ा नहीं जा सका: {}
+
+Couldn’t read “{}”: {}.
+“{}” पढ़ा नहीं जा सका: {}।
 
 Couldn’t remove
 हटा नहीं सके
@@ -4578,6 +4624,12 @@ Couldn’t save the settings: {}
 
 Couldn’t save your passwords: {}
 आपके पासवर्ड नहीं सहेज सके: {}
+
+Couldn’t save {} from the Vault on {}: {}.
+{1} की तिजोरी से {0} सहेजी नहीं जा सकी: {2}।
+
+Couldn’t save {} from this computer’s Vault: {}.
+इस कंप्यूटर की तिजोरी से {} सहेजी नहीं जा सकी: {}।
 
 Couldn’t save {}: {}.
 {} सहेजी नहीं जा सकी: {}।
@@ -6622,6 +6674,9 @@ Fine-tuned on your newest commands a minute after you type them
 Finger
 उँगली
 
+Fingerprint
+फ़िंगरप्रिंट
+
 Fingerprint:
 फ़िंगरप्रिंट:
 
@@ -7534,6 +7589,9 @@ Hide Chat List
 Hide Deskbar
 Deskbar छिपाएँ
 
+Hide Details
+विवरण छिपाएँ
+
 Hide List
 सूची छिपाएँ
 
@@ -7720,6 +7778,12 @@ TLS पर IMAP पोर्ट 993 पर चलता है।
 INI
 INI
 
+Imported From
+कहाँ से आयात
+
+Imported “{}” into the Vault without its {}.
+“{}” तिजोरी में आयात किया गया, उसके {} के बिना।
+
 Its menu needs you: slow response
 इसके मेनू को आपकी ज़रूरत है: धीमा जवाब
 
@@ -7732,6 +7796,9 @@ Keep less scrollback on {}?
 Keep {n} Lines
 one: {n} पंक्ति रखें
 other: {n} पंक्तियाँ रखें
+
+Key Type
+कुंजी का प्रकार
 
 Leftovers
 बचा हुआ
@@ -7783,6 +7850,9 @@ If it does, confirm here, and on the phone too.
 
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 अगर टचपैड पर कुछ नहीं दिखता तो आपकी आस्तीन वहाँ नहीं पहुँचती। इसे छोड़ने के लिए स्पेस दबाएँ।
+
+If you wait, Agent Screens updates by itself when the screens have stopped.
+इंतज़ार करने पर स्क्रीन बंद होते ही एजेंट स्क्रीन अपने आप अपडेट होगी।
 
 Ignore
 अनदेखा करें
@@ -8178,6 +8248,9 @@ Installed, but its service isn’t running.
 Installing
 इंस्टॉल हो रहा है
 
+Installing Olo
+Olo इंस्टॉल हो रहा है
+
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 सेवा इंस्टॉल करने पर पंखे पहले चलने लगेंगे। डिफ़ॉल्ट रूप से अनुकूली प्रदर्शन मोड में ठंडा और कम विलंब मोड में और ठंडा प्रोफ़ाइल लागू होगी। बैटरी बचत और स्वतः पर सेट मोड फ़र्मवेयर की सेटिंग इस्तेमाल करते हैं।
 
@@ -8532,6 +8605,18 @@ No app can use it
 No built-in camera
 कोई बिल्ट-इन कैमरा नहीं
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+दिखाई नहीं जाती। साझा किए जाने पर एजेंट इससे SSH पर साइन इन कर सकेंगे।
+
+Not shown. Agents sign in through SSH with it.
+दिखाई नहीं जाती। एजेंट इससे SSH पर साइन इन करते हैं।
+
+Not shown. Nothing uses it while Key Use is Disabled.
+दिखाई नहीं जाती। जब तक “कुंजी का उपयोग” बंद है, इसका कोई उपयोग नहीं होता।
+
+Not shown. Only release signing uses it.
+दिखाई नहीं जाती। इसका उपयोग केवल रिलीज़ पर हस्ताक्षर के लिए होता है।
+
 Olo Doctor sets up this key
 Olo Doctor इस कुंजी को सेट करता है
 
@@ -8580,6 +8665,15 @@ Open Videos Folder
 Photo
 फ़ोटो
 
+Private Key
+निजी कुंजी
+
+Public Key
+सार्वजनिक कुंजी
+
+Reading fields…
+फ़ील्ड पढ़ रहे हैं…
+
 Recording {}
 रिकॉर्डिंग {}
 
@@ -8607,6 +8701,9 @@ Reply withheld
 Reply withheld by the provider
 प्रदाता ने जवाब रोक लिया
 
+Reveal
+दिखाएँ
+
 Rotate automatically in tablet mode
 टैबलेट मोड में अपने-आप घुमाएँ
 
@@ -8623,6 +8720,9 @@ other: इस कंप्यूटर पर स्क्रॉल इतिह
 Scrollback on {} is now {n} lines.
 one: {} पर स्क्रॉल इतिहास अब {n} पंक्ति का है।
 other: {} पर स्क्रॉल इतिहास अब {n} पंक्तियों का है।
+
+Select an item above to see its fields here.
+उसके फ़ील्ड यहाँ देखने के लिए ऊपर से कोई आइटम चुनें।
 
 Setting up the Vault service…
 तिजोरी सेवा सेट अप हो रही है…
@@ -8705,6 +8805,15 @@ Timer
 Timer:
 टाइमर:
 
+Update Olo on this computer to see this item’s other fields here.
+इस आइटम के बाकी फ़ील्ड यहाँ देखने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Update Olo on {} to see this item’s other fields here.
+इस आइटम के बाकी फ़ील्ड यहाँ देखने के लिए {} पर Olo अपडेट करें।
+
+Vault Details
+तिजोरी विवरण
+
 Video
 वीडियो
 
@@ -8715,8 +8824,23 @@ other: {n} रुकी हुई डाउनलोड ने जो छोड�
 Clean pacman’s package cache?
 pacman का पैकेज कैश साफ़ करें?
 
+Websites
+वेबसाइटें
+
 Your account can’t read {}.
 आपका खाता {} नहीं पढ़ सकता।
+
+attachments
+अटैचमेंट
+
+attachments and sections
+अटैचमेंट और खंड
+
+attachments and tags
+अटैचमेंट और टैग
+
+attachments, sections and tags
+अटैचमेंट, खंड और टैग
 
 can't reach the sound server
 साउंड सर्वर तक पहुँचा नहीं जा सकता
@@ -8724,14 +8848,26 @@ can't reach the sound server
 can't record
 रिकॉर्ड नहीं किया जा सकता
 
+couldn’t read its attachment “{}”: {}
+उसका अटैचमेंट “{}” पढ़ा नहीं जा सका: {}
+
 no windows open
 कोई विंडो खुली नहीं
+
+sections
+खंड
+
+sections and tags
+खंड और टैग
 
 the camera gave no picture before the video ended
 वीडियो ख़त्म होने से पहले कैमरे ने कोई तस्वीर नहीं दी
 
 the camera stopped before it gave the picture
 तस्वीर देने से पहले ही कैमरा रुक गया
+
+the host answered something else
+होस्ट ने कुछ और जवाब दिया
 
 the microphone the person agreed to couldn't be opened
 जिस माइक्रोफ़ोन की मंज़ूरी दी गई थी, वह खुल नहीं सका
@@ -9564,6 +9700,9 @@ Left empty, the tab shows what runs in it again: its program’s or coding agent
 
 Left Half
 बायाँ आधा
+
+Left Out
+छूटा हुआ
 
 Left Third
 बायाँ तिहाई
@@ -12800,7 +12939,7 @@ One differs from the next by
 अगले से अंतर
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-एक फ़ाइल शायद अब भी {} के फ़ोल्डर में है: Agent ▸ चिपकाई गई फ़ाइलें हटाएँ… उसे हटाता है।
+एक फ़ाइल शायद अब भी {} के फ़ोल्डर में है: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उसे हटाता है।
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 उसी ऐप की समान शीर्षक और टेक्स्ट वाली सूचना, पुरानी सूचना की जगह लेगी अगर वह अभी दिख रही है या अपठित है।
@@ -15525,6 +15664,12 @@ Saved the vault “{}”.
 Saved to /etc/hosts.
 /etc/hosts में सहेजा गया।
 
+Saved {} from the Vault on {}.
+{1} की तिजोरी से {0} सहेजी गई।
+
+Saved {} from this computer’s Vault.
+इस कंप्यूटर की तिजोरी से {} सहेजी गई।
+
 Saved “{}”.
 “{}” सहेजा गया।
 
@@ -15651,6 +15796,9 @@ Screens on this computer
 Screens on {}
 {} पर स्क्रीन
 
+Screens running on this host: {}. Update Now reloads them.
+इस होस्ट पर चल रही स्क्रीन: {}। अभी अपडेट करने पर ये फिर से लोड होंगी।
+
 Screenshot
 स्क्रीनशॉट
 
@@ -15737,6 +15885,12 @@ Section:
 
 Section: {}
 खंड: {}
+
+Sections
+खंड
+
+Sections and tags
+खंड और टैग
 
 Secure Note
 सुरक्षित नोट
@@ -16806,6 +16960,9 @@ Some files couldn’t be labelled for SELinux: {}
 
 Some items are left out…
 कुछ आइटम छोड़ दिए गए हैं…
+
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+कुछ आइटम अभी भी “{}” में हो सकते हैं, लेकिन Tracker उस फ़ोल्डर को पढ़ नहीं सका।
 
 Some of what changed takes effect only once the computer starts again.
 कुछ बदलाव कंप्यूटर रीस्टार्ट होने पर लागू होंगे।
@@ -18159,6 +18316,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 होस्ट अपलोड का एक रिकॉर्ड नहीं पढ़ सका। अपलोड फिर शुरू करें।
 
+The host did not list its Agent Screens.
+होस्ट ने अपनी एजेंट स्क्रीन की सूची नहीं दी।
+
 The host did not return a live run for elevation.
 होस्ट ने अतिरिक्त अनुमतियों के लिए कोई चालू रन नहीं लौटाया।
 
@@ -18197,6 +18357,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 होस्ट अपडेट के बाद एक बार अपना इतिहास पढ़ता है, ताकि उसे यहाँ दिखा सके: {}% पढ़ा गया।
+
+The host release changed. Check Agent Screens again.
+होस्ट का संस्करण बदल गया है। एजेंट स्क्रीन फिर से जाँचें।
 
 The host said nothing for {} seconds.
 होस्ट ने {} सेकंड तक कोई जवाब नहीं दिया।
@@ -18925,6 +19088,12 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 कंप्यूटर का सेंसर पहचानता है कि कोई इसके सामने है या नहीं।
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+इस कंप्यूटर का Olo पुराना है और हर आइटम के केवल फ़ील्ड और टैग रखता है। अटैचमेंट और खंड भी लाने के लिए, आयात करने से पहले इस कंप्यूटर पर Olo अपडेट करें।
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+इस कंप्यूटर का Olo पुराना है और हर आइटम के केवल फ़ील्ड रखता है। अटैचमेंट, खंड और टैग भी लाने के लिए, आयात करने से पहले इस कंप्यूटर पर Olo अपडेट करें।
+
 This computer’s Token Manager
 इस कंप्यूटर का Token Manager
 
@@ -19026,6 +19195,9 @@ This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
 इसमें {} हैं, जो दिखाई नहीं देते: इसे कॉपी करने के लिए नहीं दिया जाता।
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+यह होस्ट अब सब कुछ रख सकता है। बाकी लाने के लिए, फिर से आयात करें। इससे नए आइटम जुड़ते हैं, इसलिए अधूरे आइटम हटा दें।
+
 This host isn’t connected.
 यह होस्ट कनेक्ट नहीं है।
 
@@ -19080,6 +19252,12 @@ This host’s Olo Agent Armada is older: update it to see its files.
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 इस होस्ट का Olo Agent Armada पुराना है: यहाँ से कौशल इंस्टॉल करने के लिए इसे {} से अपडेट करें।
 
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+इस होस्ट की तिजोरी अभी अटैचमेंट या टैग नहीं रख सकती। उन्हें भी लाने के लिए, आयात करने से पहले “सेट अप करें…” से इसे सेट अप करें।
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+इस होस्ट की तिजोरी सेवा पुरानी है और हर आइटम के केवल फ़ील्ड रखती है। अटैचमेंट, खंड और टैग भी लाने के लिए, आयात करने से पहले इसे “अपडेट करें…” से अपडेट करें।
+
 This host’s daemon is older than Run Again: update Olo there.
 इस होस्ट का डेमन "फिर से चलाएँ" से पुराना है: वहाँ Olo अपडेट करें।
 
@@ -19133,6 +19311,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 
 This keyboard has no backlight.
 इस कीबोर्ड में बैकलाइट नहीं है।
+
+The keyboard’s backlight can’t be changed while a remote device is connected.
+जब तक कोई रिमोट डिवाइस कनेक्ट है, कीबोर्ड की बैकलाइट नहीं बदली जा सकती।
 
 This message had {n} files attached; only its words are filled in.
 one: इस संदेश के साथ {n} फ़ाइल जुड़ी थी; केवल इसके शब्द भरे गए हैं।
@@ -19341,6 +19522,18 @@ To Do
 
 To allow it, you can also {}.
 अनुमति देने के लिए {} भी कर सकते हैं।
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+बाकी लाने के लिए, इस होस्ट की तिजोरी को “सेट अप करें…” से सेट अप करें और फिर से आयात करें। इससे नए आइटम जुड़ते हैं, इसलिए अधूरे आइटम हटा दें।
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+बाकी लाने के लिए, इस कंप्यूटर पर Olo अपडेट करें और फिर से आयात करें। इससे नए आइटम जुड़ते हैं, इसलिए अधूरे आइटम हटा दें।
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+बाकी लाने के लिए, {} पर Olo अपडेट करें और फिर से आयात करें। इससे नए आइटम जुड़ते हैं, इसलिए अधूरे आइटम हटा दें।
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+बाकी लाने के लिए, तिजोरी सेवा को “अपडेट करें…” से अपडेट करें और फिर से आयात करें। इससे नए आइटम जुड़ते हैं, इसलिए अधूरे आइटम हटा दें।
 
 To do
 करना है
@@ -20143,11 +20336,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 एजेंट स्क्रीन अपडेट करें (→ {})
 
+Update Agent Screens now?
+एजेंट स्क्रीन अभी अपडेट करें?
+
 Update Interval
 अपडेट का अंतराल
 
 Update Now
 अभी अपडेट करें
+
+Update Now…
+अभी अपडेट करें…
 
 Update Olo host helper
 Olo होस्ट सहायक अपडेट करें
@@ -20167,6 +20366,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 इन्हें यहाँ बदलने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
+Update Olo on this computer to manage servers for Antigravity.
+Antigravity के सर्वर प्रबंधित करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Update Olo on this computer to manage servers for Pi.
+Pi के सर्वर प्रबंधित करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
 Update Olo on this computer to place pins.
 पिन रखने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
@@ -20181,6 +20386,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 इन्हें यहाँ बदलने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on {} to manage servers for Antigravity.
+Antigravity के सर्वर प्रबंधित करने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on {} to manage servers for Pi.
+Pi के सर्वर प्रबंधित करने के लिए {} पर Olo अपडेट करें।
 
 Update Olo on {} to place pins.
 पिन रखने के लिए {} पर Olo अपडेट करें।
@@ -20214,6 +20425,9 @@ Update These {}…
 
 Update Token Manager
 Token Manager अपडेट करें
+
+Update and Reload
+अपडेट करें और फिर से लोड करें
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 “अपडेट” Rex की रिपॉज़िटरी से नया संस्करण पूछता है और उपलब्ध होने पर उसे इंस्टॉल करता है।
@@ -20357,7 +20571,7 @@ Upload failed. {}
 अपलोड विफल। {}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-अपलोड रोका गया, पर {} जो पहले से {} के फ़ोल्डर में थीं, हटाई नहीं जा सकीं: Agent ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
+अपलोड रोका गया, पर {} जो पहले से {} के फ़ोल्डर में थीं, हटाई नहीं जा सकीं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
 
 Upload stopped.
 अपलोड रोक दिया गया।
@@ -20805,6 +21019,15 @@ Waiting for it…
 
 Waiting for power
 बिजली की प्रतीक्षा
+
+Waiting for running screens to stop: {}.
+इन चलती स्क्रीन के बंद होने का इंतज़ार है: {}।
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+इन चलती स्क्रीन के बंद होने का इंतज़ार है: {}। इनके बंद होने पर एजेंट स्क्रीन अपने आप अपडेट होगी।
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+इन चलती स्क्रीन के बंद होने का इंतज़ार है: {}। इनके बंद होने पर एजेंट स्क्रीन अपने आप अपडेट होगी। अभी अपडेट करने पर ये फिर से लोड होंगी।
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 चल रही स्क्रीन के बंद होने की प्रतीक्षा: {}. चलते सत्रों को बाधित किए बिना अपडेट करने के लिए उन्हें बंद करें.
@@ -23470,6 +23693,10 @@ other: {n} पृष्ठभूमि प्रक्रियाओं की 
 one: {n} कार्यक्रम मिला
 other: {n} कार्यक्रम मिले
 
+{n} Items Are Incomplete
+one: {n} आइटम अधूरा है
+other: {n} आइटम अधूरे हैं
+
 {n} Items Selected
 one: {n} आइटम चुना गया
 other: {n} आइटम चुने गए
@@ -23744,6 +23971,9 @@ other: {n} मिनट
 one: {n} मिनट पहले
 other: {n} मिनट पहले
 
+{n} more
+other: {n} और
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 one: {n} और पंक्ति नहीं दिखाई गई: इसे कॉपी करने के लिए नहीं दिया जाता।
 other: {n} और पंक्तियाँ नहीं दिखाई गईं: इसे कॉपी करने के लिए नहीं दिया जाता।
@@ -23795,6 +24025,9 @@ other: ~/.ssh में {n} दूसरी निजी कुंजिया�
 {n} other projects need you
 one: {n} अन्य प्रोजेक्ट को आपकी ज़रूरत है
 other: {n} अन्य प्रोजेक्ट को आपकी ज़रूरत है
+
+{n} other screens
+other: {n} अन्य स्क्रीन
 
 {n} overdue
 one: {n} कार्य की समय सीमा बीत गई
@@ -23899,6 +24132,13 @@ other: {n} स्क्रीन
 {n} screens are in other projects.
 one: {n} स्क्रीन दूसरे प्रोजेक्ट में है।
 other: {n} स्क्रीन दूसरे प्रोजेक्टों में हैं।
+
+{n} screens in other projects
+one: किसी दूसरे प्रोजेक्ट में {n} स्क्रीन
+other: दूसरे प्रोजेक्टों में {n} स्क्रीन
+
+{n} screens reloaded.
+other: {n} स्क्रीन फिर से लोड हुईं।
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 one: AirPlay रिसीवर पर {n} स्क्रीन दिख रही है। थामने या बंद करने के लिए क्लिक करें।
@@ -25109,6 +25349,9 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} said:
 {} ने कहा:
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+इस होस्ट पर {} स्क्रीन चल रही हैं: {}। एजेंट स्क्रीन अपडेट होने पर हर स्क्रीन फिर से लोड होगी। विंडो वापस आएँगी, पर किसी स्क्रीन पर चल रहा काम खो सकता है और उसे इस्तेमाल कर रहे एजेंट का काम रुकेगा।
+
 {} selected
 चयनित: {}
 
@@ -25244,6 +25487,9 @@ other: {} ने इस होस्ट का स्क्रॉल इति�
 
 {} until about {}
 {} लगभग {} तक
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} ने इस होस्ट पर एजेंट स्क्रीन को {} पर अपडेट किया। इस प्रोजेक्ट की ये चलती स्क्रीन फिर से लोड हुईं: {}।
 
 {} updated this pin at {}.
 {} ने यह पिन {} पर अपडेट किया।
@@ -25682,6 +25928,12 @@ Tailscale पर, {}
 
 {}–{}% performance range
 {}–{}% प्रदर्शन सीमा
+
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{} का Olo पुराना है और हर आइटम के केवल फ़ील्ड और टैग रखता है। अटैचमेंट और खंड भी लाने के लिए, आयात करने से पहले {} पर Olo अपडेट करें।
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+{} का Olo पुराना है और हर आइटम के केवल फ़ील्ड रखता है। अटैचमेंट, खंड और टैग भी लाने के लिए, आयात करने से पहले {} पर Olo अपडेट करें।
 
 {}’s Screens Can’t Be Reached
 {} की स्क्रीन तक नहीं पहुँचा जा सकता
@@ -27796,6 +28048,9 @@ Notes appended from:
 Attachments carried over:
 रखे गए अटैचमेंट:
 
+Attachments, sections and tags
+अटैचमेंट, खंड और टैग
+
 Kept differing “{}” from “{}” under {}
 “{}” फ़ील्ड के लिए “{}” से मिला अलग मान {} में रखा गया
 
@@ -28296,6 +28551,12 @@ The login service isn't answering ({})
 its connection ended
 कनेक्शन बंद हो गया
 
+Connected from {}
+{} से जुड़ा है
+
+Connected from {} over {}
+{} से {} के ज़रिए जुड़ा है
+
 Can’t check passwords ({})
 पासवर्ड की जाँच नहीं हो सकी ({})
 
@@ -28721,6 +28982,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 एजेंट स्क्रीन का संस्करण {} से नया है। इंस्टॉल किया गया संस्करण रखें।
+
+Agent Screens is waiting for running screens to stop.
+एजेंट स्क्रीन चलती स्क्रीन के बंद होने का इंतज़ार कर रही है।
 
 this release
 इस संस्करण
@@ -29454,6 +29718,9 @@ nothing answers it
 
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 अगर Tracker अभी जवाब नहीं दे रहा है, जैसे अपग्रेड के बाद, और आप Chrome में “फ़ोल्डर में दिखाएँ” जैसा आदेश दें तो {}। सुधार {} इंस्टॉल करेगा ताकि D-Bus हमेशा Tracker शुरू करे। यह सिर्फ़ आपके खाते पर लागू होगा, दूसरे डेस्कटॉप में भी। बदलाव वापस लेने के लिए फ़ाइल हटाएँ।
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+अगर Tracker अभी जवाब नहीं दे रहा है, जैसे अपग्रेड के बाद, और आप Chrome में “फ़ोल्डर में दिखाएँ” जैसा आदेश दें तो {}। Doctor इसकी जगह D-Bus से Tracker शुरू नहीं करवा सकता। Olo के प्रोग्राम {} में हैं, और Doctor यह पाथ D-Bus सेवा फ़ाइल में नहीं लिख सकता क्योंकि इसमें बैकस्लैश, लाइन ब्रेक या ऐसा वर्ण है जो UTF-8 में नहीं है।
 
 Always Use Tracker
 हमेशा Tracker इस्तेमाल करें
@@ -30929,6 +31196,9 @@ Browser कैमरे का इस्तेमाल कर रहा है�
 Browser is using the microphone. Click to stop it.
 Browser माइक्रोफ़ोन का इस्तेमाल कर रहा है। उसे बंद करने के लिए क्लिक करें।
 
+Browser opens only HTML files from this computer.
+Browser इस कंप्यूटर की सिर्फ़ HTML फ़ाइलें खोलता है।
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 जब आप इन पेजों पर लौटते हैं, तो Browser इन्हें फिर लोड करता है। मेमोरी कम होने पर वह सोए हुए टैब की मेमोरी पहले भी खाली कर सकता है।
 
@@ -31319,11 +31589,8 @@ On for {}
 Open Link in New Tab
 लिंक नए टैब में खोलें
 
-Open Page
-पेज खोलें
-
-Open Page…
-पेज खोलें…
+Open File…
+फ़ाइल खोलें…
 
 Open Passwords
 Passwords खोलें
@@ -31918,6 +32185,12 @@ No MCP servers
 No skills
 कोई कौशल नहीं
 
+Couldn’t read the MCP servers
+MCP सर्वर पढ़े नहीं जा सके
+
+Couldn’t read the skills
+कौशल पढ़े नहीं जा सके
+
 Antigravity · Read only
 Antigravity · केवल पढ़ें
 
@@ -31941,6 +32214,9 @@ Needs Sign-In
 
 No sign-in
 साइन इन नहीं
+
+Terminal sign-in
+टर्मिनल में साइन इन
 
 Timed out
 समय समाप्त
@@ -32011,8 +32287,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 होस्ट पर SKILL.md वाला फ़ोल्डर चुनें।
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-Claude Code यहाँ साइन इन नहीं कर सकता। जिस प्रोग्राम में साइन इन किया है उसमें OAuth जाँचें।
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+यहाँ सिर्फ़ Codex साइन इन करता है। बाकी प्रोग्राम हर एजेंट के टर्मिनल में साइन इन करते हैं।
 
 Enter arguments as a JSON array of strings.
 आर्ग्युमेंट JSON स्ट्रिंग ऐरे के रूप में दर्ज करें।
@@ -33623,6 +33899,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 यह होस्ट इंस्टॉलर नहीं चला सकता।
 
+This host cannot update Agent Screens through Armada.
+इस होस्ट पर Armada से एजेंट स्क्रीन अपडेट नहीं की जा सकती।
+
 Trust local project files
 स्थानीय प्रोजेक्ट फ़ाइलों पर भरोसा करें
 
@@ -33942,6 +34221,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 केवल कोई व्यक्ति ही साझा प्रविष्टियाँ प्रबंधित कर सकता है या साइन इन कर सकता है।
 
+Only a person can update Agent Screens while screens run.
+स्क्रीन चलते समय केवल कोई व्यक्ति एजेंट स्क्रीन अपडेट कर सकता है।
+
 Operator Identity
 संचालक की पहचान
 
@@ -34037,6 +34319,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 इस होस्ट की एजेंट स्क्रीन इसके ज़रिए चलती हैं।
+
+Agent Screens updated to {}.
+एजेंट स्क्रीन {} पर अपडेट हो गई।
+
+Agent Screens updates by itself when the screens have stopped.
+स्क्रीन बंद होने के बाद एजेंट स्क्रीन अपने आप अपडेट होगी।
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+स्क्रीन बंद होने के बाद एजेंट स्क्रीन अपने आप अपडेट होगी। आप इसे एजेंट स्क्रीन पेज पर अभी अपडेट कर सकते हैं।
 
 Always matches this Olo.
 इस Olo के संस्करण से हमेशा मेल खाता है।
@@ -35319,6 +35610,9 @@ Filter History…
 Agent Screens isn’t installed.
 एजेंट स्क्रीन इंस्टॉल नहीं है।
 
+Agent Screens needs the matching host helper.
+एजेंट स्क्रीन के लिए मेल खाने वाला होस्ट सहायक चाहिए।
+
 Couldn’t move to an agent screen
 एजेंट स्क्रीन पर नहीं ले जा सके
 
@@ -35357,6 +35651,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 एजेंट स्क्रीन पता नहीं लगा सका कि वह विंडो किस ऐप की है।
+
+Agent Screens has no update to confirm.
+एजेंट स्क्रीन का कोई अपडेट पुष्टि के लिए नहीं है।
+
+Agent Screens is already updating.
+एजेंट स्क्रीन पहले से अपडेट हो रही है।
 
 {} refused the move and gave no reason.
 {} ने बिना कारण बताए खिसकने से इनकार कर दिया।
@@ -36403,3 +36703,234 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · स्क्रीन रिकॉर्डर
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{} शायद अब भी {} के फ़ोल्डर में हैं: एजेंट ▸ चिपकाई गई फ़ाइलें हटाएँ… उन्हें हटाता है।
+
+{} is using this computer
+{} इस कंप्यूटर का इस्तेमाल कर रहा है
+
+{} is signing in
+{} लॉगिन कर रहा है
+
+Connected over {} since {}.
+{} के ज़रिए {} से जुड़ा है।
+
+Press Return to disconnect it and lock this computer.
+इसे डिस्कनेक्ट करने और इस कंप्यूटर को लॉक करने के लिए Enter दबाएँ।
+
+Press Return to disconnect it.
+इसे डिस्कनेक्ट करने के लिए Enter दबाएँ।
+
+Remote Desktop
+रिमोट डेस्कटॉप
+
+Lets another device use this computer when you turn it on.
+चालू करने पर किसी दूसरे डिवाइस को यह कंप्यूटर इस्तेमाल करने देता है।
+
+Wi-Fi “{}”
+Wi-Fi “{}”
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+किसी भी रिमोट डेस्कटॉप (RDP) ऐप से दूसरे डिवाइस से इस कंप्यूटर का इस्तेमाल करें। सर्वर Olo खुद चलाता है।
+
+Allow Remote Desktop connections to this computer
+इस कंप्यूटर पर रिमोट डेस्कटॉप कनेक्शन की अनुमति दें
+
+Turn off Remote Desktop?
+रिमोट डेस्कटॉप बंद करें?
+
+{} is connected and will be disconnected. This computer stays locked.
+{} कनेक्ट है और डिस्कनेक्ट हो जाएगा। यह कंप्यूटर लॉक रहेगा।
+
+Remote Desktop isn’t available on this screen.
+इस स्क्रीन पर रिमोट डेस्कटॉप उपलब्ध नहीं है।
+
+Off. Nothing is listening.
+बंद। कुछ भी सुन नहीं रहा है।
+
+Can’t listen
+सुन नहीं सकता
+
+The Remote Desktop password could not be read.
+रिमोट डेस्कटॉप पासवर्ड पढ़ा नहीं जा सका।
+
+The Remote Desktop settings could not be read.
+रिमोट डेस्कटॉप सेटिंग्स पढ़ी नहीं जा सकीं।
+
+The Remote Desktop certificate could not be read.
+रिमोट डेस्कटॉप प्रमाणपत्र पढ़ा नहीं जा सका।
+
+Tick a network under Listen On. Nothing is listening.
+“इन पर सुनें” में कोई नेटवर्क चुनें। कुछ भी सुन नहीं रहा है।
+
+Waiting for {} to connect. Nothing is listening.
+{} के कनेक्ट होने की प्रतीक्षा है। कुछ भी सुन नहीं रहा है।
+
+Another program is using port {} on {}.
+पोर्ट {} को {} पर कोई दूसरा प्रोग्राम इस्तेमाल कर रहा है।
+
+This computer refused port {} on {}.
+इस कंप्यूटर ने पोर्ट {} को {} पर अस्वीकार कर दिया।
+
+In use by {} since {}.
+{} द्वारा {} से इस्तेमाल में।
+
+Ready. Listening on {}.
+तैयार। {} पर सुन रहा है।
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+{} से, {} से {} के ज़रिए। इस कंप्यूटर की अपनी स्क्रीन अंधेरी और स्पीकर चुप रहते हैं।
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+{} से, {} से {} के ज़रिए। इस कंप्यूटर की अपनी स्क्रीन अंधेरी रहती हैं।
+
+To Connect
+कनेक्ट करने के लिए
+
+Port {}
+पोर्ट {}
+
+New Password…
+नया पासवर्ड…
+
+Made when Remote Desktop is first turned on
+रिमोट डेस्कटॉप पहली बार चालू होने पर बनता है
+
+Made with the password
+पासवर्ड के साथ बनता है
+
+Make a new Remote Desktop password?
+नया रिमोट डेस्कटॉप पासवर्ड बनाएँ?
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+जिन डिवाइस ने पुराना पासवर्ड सहेजा है, उन्हें नया चाहिए होगा। अभी कनेक्ट डिवाइस कनेक्ट रहेगा।
+
+Make New Password
+नया पासवर्ड बनाएँ
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+दूसरे डिवाइस का ऐप पहली बार कनेक्ट होने पर एक फ़िंगरप्रिंट दिखाता है। जाँच लें कि वह इससे मेल खाता है।
+
+Listen On
+इन पर सुनें
+
+Remote Desktop answers only on the networks ticked here.
+रिमोट डेस्कटॉप केवल यहाँ चुने गए नेटवर्क पर जवाब देता है।
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+{} पर कोई भी रिमोट डेस्कटॉप के साइन-इन तक पहुँच सकता है।
+
+Allow connections before sign-in
+साइन इन से पहले कनेक्शन की अनुमति दें
+
+Answer before sign-in for {} instead of {}?
+साइन इन से पहले {} के लिए जवाब दें, {} की जगह?
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+इस कंप्यूटर पर साइन इन से पहले केवल एक व्यक्ति का रिमोट डेस्कटॉप जवाब दे सकता है। {} का रुक जाएगा।
+
+Switch
+बदलें
+
+Needs Olo’s login screen on this computer.
+इस कंप्यूटर पर Olo की लॉगिन स्क्रीन चाहिए।
+
+Your home folder is locked until you sign in.
+आपका होम फ़ोल्डर तब तक लॉक रहता है जब तक आप साइन इन नहीं करते।
+
+Play sound on the other device
+दूसरे डिवाइस पर आवाज़ चलाएँ
+
+The connected device didn’t ask for sound when it connected.
+कनेक्ट किए गए डिवाइस ने कनेक्ट होते समय आवाज़ नहीं माँगी।
+
+Share the clipboard’s text
+क्लिपबोर्ड का टेक्स्ट साझा करें
+
+Keep this computer awake while Remote Desktop is on
+रिमोट डेस्कटॉप चालू रहने तक इस कंप्यूटर को जगाए रखें
+
+Every connection also needs your account password, at the lock screen or the login screen.
+हर कनेक्शन के लिए आपके खाते का पासवर्ड भी चाहिए, लॉक स्क्रीन या लॉगिन स्क्रीन पर।
+
+A new password could not be made.
+नया पासवर्ड नहीं बनाया जा सका।
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+नया पासवर्ड सहेजा गया है, लेकिन रिमोट डेस्कटॉप अब भी केवल पुराना पासवर्ड स्वीकार करता है।
+
+Connections before sign-in could not be allowed.
+साइन इन से पहले कनेक्शन की अनुमति नहीं दी जा सकी।
+
+The change could not be saved.
+बदलाव सहेजा नहीं जा सका।
+
+{n} failed sign-ins
+one: {n} विफल साइन-इन
+other: {n} विफल साइन-इन
+
+Refused: someone else is signed in
+अस्वीकार: कोई और साइन इन है
+
+Did not sign in
+साइन इन नहीं हुआ
+
+Less than a minute
+एक मिनट से कम
+
+Connected now
+अभी कनेक्ट है
+
+Interrupted
+बाधित
+
+Recent Connections
+हाल के कनेक्शन
+
+{n} this week
+one: इस हफ़्ते {n}
+other: इस हफ़्ते {n}
+
+Lasted
+अवधि
+
+No device has connected yet.
+अभी तक कोई डिवाइस कनेक्ट नहीं हुआ है।
+
+{} is using this computer. Click to disconnect.
+{} इस कंप्यूटर का इस्तेमाल कर रहा है। डिस्कनेक्ट करने के लिए क्लिक करें।
+
+Remote Desktop Preferences…
+रिमोट डेस्कटॉप प्राथमिकताएँ…
+
+{} connected
+{} कनेक्ट हुआ
+
+{}, over {}. This computer’s own screens stay dark.
+{}, {} के ज़रिए। इस कंप्यूटर की अपनी स्क्रीन अंधेरी रहती हैं।
+
+{} was connected
+{} कनेक्ट था
+
+{}, over {}.
+{}, {} के ज़रिए।
+
+{n} remote sessions since you locked
+one: लॉक करने के बाद से {n} रिमोट सत्र
+other: लॉक करने के बाद से {n} रिमोट सत्र
+
+{}.
+{}।
+
+{}, from {}. It was refused for 10 minutes.
+{}, {} से। इसे 10 मिनट के लिए अस्वीकार किया गया।
+
+{} was connected from {} to {}
+{} {} से {} तक कनेक्ट था
+
+{}, {} to {}
+{}, {} से {} तक
+
+{}, {} to {}, {}
+{}, {} से {}, {} तक

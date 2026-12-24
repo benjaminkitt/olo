@@ -1,0 +1,59 @@
+[package]
+name = "olo-remote-desktop"
+description = "Remote Desktop: the person's own RDP server, so another device can use this computer (issue #152)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "olo-remote-desktop"
+path = "src/main.rs"
+
+[dependencies]
+olo-crash.workspace = true
+olo-xdg.workspace = true
+olo-protocol.workspace = true
+olo-kit-base.workspace = true
+olo-watch.workspace = true
+olo-net.workspace = true
+olo-system.workspace = true
+olo-capture.workspace = true
+olo-video.workspace = true
+olo-greet = { path = "../greet" }
+serde.workspace = true
+serde_json.workspace = true
+libc = "0.2"
+# RDP, pinned exactly: 0.15.0 is new and breaks from one release to the next.
+ironrdp-server = { version = "=0.15.0", features = ["egfx"] }
+ironrdp-egfx = "=0.6.0"
+ironrdp-rdpsnd = "=0.12.0"
+ironrdp-cliprdr = "=0.10.0"
+ironrdp-displaycontrol = "=0.12.0"
+ironrdp-pdu = "=0.12.0"
+ironrdp-dvc = "=0.11.0"
+ironrdp-svc = "=0.11.0"
+ironrdp-core = "0.3.1"
+# To tell a wrong password from a dropped connection (its error kind).
+sspi = { version = "0.24", default-features = false }
+zeroize = "1"
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros", "signal", "io-util"] }
+# A stop heard after the runtime's own signal handlers have gone with it
+# (through the same registry as tokio's).
+signal-hook = "0.3"
+# TLS of our own making (never the crate's helper, which writes the
+# session's keys wherever SSLKEYLOGFILE says).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+async-trait = "0.1"
+# The Remote Desktop password's NT hash (MD4 of its UTF-16), which is all
+# NLA's NTLM needs, and the certificate's fingerprint.
+md4 = "0.10"
+sha2 = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
+# A device, through IronRDP's own client: NLA as a real client does it.
+ironrdp-connector = "=0.14.0"
+ironrdp-tokio = { version = "=0.14.0", features = ["reqwest"] }
+ironrdp-tls = { version = "=0.3.2", features = ["rustls"] }

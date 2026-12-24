@@ -1,7 +1,13 @@
 //! Sound devices and their volumes, over the PulseAudio native protocol (which
 //! PipeWire serves too), with a change feed instead of polling.
 
-use std::{ffi::CString, io::BufReader, os::unix::net::UnixStream, path::PathBuf, time::Duration};
+use std::{
+    ffi::CString,
+    io::BufReader,
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use pulseaudio::protocol::{self, ChannelVolume, Command, CommandReply, ProtocolError, SetDeviceMuteParams, SetDeviceVolumeParams, SubscriptionMask, Volume as PaVolume};
 
@@ -28,6 +34,30 @@ pub(crate) fn socket_path() -> Option<PathBuf> {
     let runtime = std::env::var_os("PULSE_RUNTIME_PATH").map(PathBuf::from).or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("pulse")))?;
     let p = runtime.join("native");
     p.exists().then_some(p)
+}
+
+/// The folder of the private sound server `tools/dev/pw-sandbox` runs,
+/// when this process reaches that server and keeps its own state in that
+/// folder too: what a test that plays, moves or records sound makes sure
+/// of first, so it never reaches the person's sound or files. The error
+/// names what isn't the sandbox's.
+#[doc(hidden)]
+pub fn sandbox() -> std::result::Result<PathBuf, String> {
+    let dir = std::env::var("PULSE_RUNTIME_PATH").ok().and_then(|p| p.strip_suffix("/run/pulse").map(PathBuf::from));
+    let in_sandbox_root = |d: &PathBuf| {
+        (d.starts_with("/var/tmp") && d.components().count() > 3)
+            || std::env::var_os("TMPDIR").map(PathBuf::from).filter(|t| t.is_absolute() && !t.starts_with("/tmp")).is_some_and(|t| d.starts_with(&t) && d != &t)
+    };
+    let dir = dir.filter(in_sandbox_root).ok_or("only in a pw-sandbox (PULSE_RUNTIME_PATH)")?;
+    if std::env::var_os("PULSE_SERVER").is_some() || std::env::var_os("PIPEWIRE_REMOTE").is_some() {
+        return Err("a sound server named outside the sandbox".into());
+    }
+    for var in ["XDG_RUNTIME_DIR", "PIPEWIRE_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "HOME"] {
+        if !std::env::var(var).is_ok_and(|v| Path::new(&v).starts_with(&dir)) {
+            return Err(format!("{var} isn't the sandbox's"));
+        }
+    }
+    Ok(dir)
 }
 
 /// The cookie to show the sound server. No cookie file (a new account, a
@@ -166,6 +196,78 @@ pub fn ensure_no_output() -> Result<()> {
         name: CString::new("module-null-sink").expect("no NUL"),
         arguments: Some(CString::new(args).map_err(|e| ProtocolError::Invalid(e.to_string()))?),
     }))
+}
+
+/// An output of a program's own that plays nowhere (a null sink named
+/// `name`, described as `description`), as Olo's silent output is made,
+/// whose monitor the program records. Returns the module that holds it,
+/// which [`remove_output`] takes away again, once the output is there:
+/// PipeWire makes it a moment after the module is loaded, and making it
+/// the default before then fails.
+pub fn add_output(name: &str, description: &str) -> Result<u32> {
+    let invalid = |e: std::ffi::NulError| ProtocolError::Invalid(e.to_string());
+    // (Quoted twice: the module's arguments, then the properties in one
+    // of them, so a description may hold spaces.)
+    let args = format!("sink_name={name} sink_properties=\"device.description='{}'\"", description.replace(['"', '\'', '\\'], ""));
+    // (Listening from before it's asked for.)
+    let mut streams = Streams::open()?;
+    let mut c = Conn::connect()?;
+    let module: protocol::LookupReply =
+        c.request(&Command::LoadModule(protocol::LoadModuleParams { name: CString::new("module-null-sink").map_err(invalid)?, arguments: Some(CString::new(args).map_err(invalid)?) }))?;
+    streams.until(MADE_WITHIN, |s| Ok(s.output(name)?.is_some()))?;
+    Ok(module.0)
+}
+
+/// How long the sound server has to make or remove an output.
+const MADE_WITHIN: Duration = Duration::from_secs(5);
+
+/// Take away every output [`add_output`] made named `name`, whichever
+/// run of the program made it (the module's number doesn't outlive the
+/// sound server, and a program that crashed never said it). Streams on
+/// it go to the default output. Ok when there is none, and once it's
+/// gone (an output made next by the same name is never this one).
+pub fn remove_output(name: &str) -> Result<()> {
+    let mut streams = Streams::open()?;
+    let mut c = Conn::connect()?;
+    let modules: protocol::ModuleInfoList = c.request(&Command::GetModuleInfoList)?;
+    let ours = format!("sink_name={name} ");
+    for m in modules.iter().filter(|m| m.name.as_bytes() == b"module-null-sink") {
+        if m.argument.as_ref().is_some_and(|a| a.to_string_lossy().starts_with(&ours)) {
+            c.ack(&Command::UnloadModule(m.index))?;
+        }
+    }
+    streams.until(MADE_WITHIN, |s| Ok(s.output(name)?.is_none()))
+}
+
+/// Make output `name` where new sound goes for now, without taking it
+/// for the person's choice ([`set_default`] remembers whether None is
+/// chosen; a program's own output is never that choice).
+pub fn set_default_output_for_now(name: &str) -> Result<()> {
+    let name = CString::new(name).map_err(|e| ProtocolError::Invalid(e.to_string()))?;
+    Conn::connect()?.ack(&Command::SetDefaultSink(name))
+}
+
+/// [`set_default_output_for_now`], once the sound server says `name` is
+/// the default ([`MADE_WITHIN`] at most). WirePlumber chooses the default
+/// among the outputs it has taken in, which a new output joins a moment
+/// after it's listed, and a choice made before then is lost: it's made
+/// again as the server changes, until it holds.
+pub fn make_default_output_for_now(name: &str) -> Result<()> {
+    let mut streams = Streams::open()?;
+    set_default_output_for_now(name)?;
+    let mut asked = 1;
+    streams.until(MADE_WITHIN, |s| {
+        if s.default_output()? == name {
+            return Ok(true);
+        }
+        // (A few times at most: a server that answers each choice with a
+        // change of its own is never asked again and again.)
+        if asked < 8 {
+            asked += 1;
+            set_default_output_for_now(name)?;
+        }
+        Ok(false)
+    })
 }
 
 /// A property's text.
@@ -818,6 +920,8 @@ pub struct Stream {
     pub pid: Option<u32>,
     /// What it says it is ("Firefox", "Music").
     pub app: String,
+    /// Whether it is playing (not paused: corked).
+    pub playing: bool,
 }
 
 /// The streams playing, followed as they come and go, and moved from one
@@ -849,6 +953,7 @@ impl Streams {
                 output: s.sink_index,
                 pid: prop(&s.props, "application.process.id").and_then(|p| p.parse().ok()),
                 app: prop(&s.props, "application.name").or_else(|| prop(&s.props, "application.process.binary")).unwrap_or_default(),
+                playing: !s.corked,
             })
             .collect())
     }
@@ -860,6 +965,35 @@ impl Streams {
             let (_, cmd) = protocol::read_command_message(&mut self.events.sock, self.events.version)?;
             if let Command::SubscribeEvent(_) = cmd {
                 return Ok(());
+            }
+        }
+    }
+
+    /// [`Streams::wait`], or until `wake` (a descriptor another thread
+    /// makes readable, and the caller empties) is readable: true for a
+    /// change, false for `wake`. A thread that owns the streams waits
+    /// here for the sound server and for what it is told, both at once.
+    pub fn wait_or(&mut self, wake: std::os::fd::BorrowedFd<'_>) -> Result<bool> {
+        use std::os::fd::AsRawFd as _;
+        loop {
+            // (A change already read in needs no wait.)
+            if self.events.sock.buffer().is_empty() {
+                let mut fds = [libc::pollfd { fd: self.events.sock.get_ref().as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wake.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+                // SAFETY: `fds` is two valid pollfds.
+                if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(e.into());
+                }
+                if fds[1].revents != 0 {
+                    return Ok(false);
+                }
+            }
+            let (_, cmd) = protocol::read_command_message(&mut self.events.sock, self.events.version)?;
+            if let Command::SubscribeEvent(_) = cmd {
+                return Ok(true);
             }
         }
     }
@@ -901,6 +1035,44 @@ impl Streams {
     pub fn move_to(&mut self, index: u32, output: &str) -> Result<()> {
         let name = CString::new(output).map_err(|e| ProtocolError::Invalid(e.to_string()))?;
         self.query.ack(&Command::MoveSinkInput(protocol::MoveStreamParams { index: Some(index), device_index: None, device_name: Some(name) }))
+    }
+
+    /// Wait until `done` says so, looking again at each change, for
+    /// `within` at most: an error after that.
+    pub fn until(&mut self, within: Duration, mut done: impl FnMut(&mut Streams) -> Result<bool>) -> Result<()> {
+        use std::os::fd::{AsFd as _, FromRawFd as _, OwnedFd};
+        // SAFETY: timerfd_create makes a descriptor, owned from here on.
+        let fd = unsafe { libc::timerfd_create(libc::CLOCK_MONOTONIC, libc::TFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // SAFETY: the descriptor timerfd_create made.
+        let timer = unsafe { OwnedFd::from_raw_fd(fd) };
+        let at = libc::itimerspec {
+            it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
+            it_value: libc::timespec { tv_sec: within.as_secs() as libc::time_t, tv_nsec: within.subsec_nanos() as libc::c_long },
+        };
+        // SAFETY: our own timer, and a valid itimerspec.
+        if unsafe { libc::timerfd_settime(std::os::fd::AsRawFd::as_raw_fd(&timer), 0, &at, std::ptr::null_mut()) } < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        while !done(self)? {
+            if !self.wait_or(timer.as_fd())? {
+                return Err(ProtocolError::Invalid(format!("the sound server didn't answer within {} s", within.as_secs())));
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Streams::move_to`] for a stream that may have ended since it was
+    /// listed: false when the server says it can't move it (gone, or one
+    /// that mustn't move), which leaves the connection as it was.
+    pub fn move_if_there(&mut self, index: u32, output: &str) -> Result<bool> {
+        match self.move_to(index, output) {
+            Ok(()) => Ok(true),
+            Err(ProtocolError::ServerError(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 }
 

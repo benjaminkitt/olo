@@ -1536,6 +1536,9 @@ fn native_contacts_on_two_panels_get_distinct_ids_even_without_slots() {
 #[path = "lid_tests.rs"]
 mod lid_tests;
 
+#[path = "remote_desktop_tests.rs"]
+mod remote_desktop_tests;
+
 #[path = "roster_tests.rs"]
 mod roster_tests;
 

@@ -133,7 +133,7 @@ fn run_held(dir: &Path, program: &Path, args: &[&str]) -> (i32, String) {
         cwd: dir.into(),
         cols: 200,
         rows: 50,
-        env: BTreeMap::from([(LISTS.to_owned(), std::process::id().to_string()), ("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
+        env: BTreeMap::from([(LISTS.into(), std::process::id().to_string().into()), ("PATH".into(), "/usr/bin:/bin".into())]),
         env_strip: Vec::new(),
         allow_token_pool: false,
         init: None,

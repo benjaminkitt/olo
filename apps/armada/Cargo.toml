@@ -32,7 +32,7 @@ olo-folder-view.workspace = true
 olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-protocol.workspace = true
-olo-pqc = { workspace = true, features = ["tls"] }
+olo-pqc = { workspace = true, features = ["tls", "quic"] }
 olo-rex-vt.workspace = true
 # (The terminal as it is drawn and typed into: Olo Rex Client's own pane, shared.)
 olo-rex-term.workspace = true
@@ -64,6 +64,7 @@ zeroize = "1"
 olo-net.workspace = true
 
 [dev-dependencies]
+olo-interface = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 
 [build-dependencies]

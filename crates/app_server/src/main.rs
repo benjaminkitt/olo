@@ -54,6 +54,22 @@ fn main() {
         unsafe { std::env::remove_var(olo_protocol::rescue::START_ENV) };
         app_server::rescue::start_in_rescue();
     }
+    // A session begun from a login over Remote Desktop starts dark and
+    // held (`remote_desktop`); taken out of the environment, before any
+    // thread is, so what it starts (and itself, restarting) doesn't.
+    if std::env::var_os(app_server::remote_desktop::HELD_ENV).is_some() {
+        // SAFETY: no other thread yet.
+        unsafe { std::env::remove_var(app_server::remote_desktop::HELD_ENV) };
+        app_server::remote_desktop::start_held();
+    }
+    // The login screen's listening socket for Remote Desktop, from
+    // olo-login (`remote_desktop`): taken out of the environment the same
+    // way, and kept from what app_server starts.
+    if let Some(fd) = std::env::var_os(olo_protocol::remote_desktop::LISTEN_FD_ENV) {
+        // SAFETY: no other thread yet.
+        unsafe { std::env::remove_var(olo_protocol::remote_desktop::LISTEN_FD_ENV) };
+        app_server::remote_desktop::inherited_listener(&fd.to_string_lossy());
+    }
     // NVIDIA's EGL library kept out of this program where its card only
     // sits beside the GPU everything is drawn on (`egl_vendor`).
     // SAFETY: no other thread yet.

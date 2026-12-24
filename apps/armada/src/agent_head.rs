@@ -350,6 +350,13 @@ impl ArmadaApp {
     }
 }
 
+#[cfg(test)]
+impl Details {
+    pub(super) fn fact(&self, label: &str) -> Option<&str> {
+        self.facts.iter().find(|(k, _)| *k == label).map(|(_, v)| v.as_str())
+    }
+}
+
 impl View for Details {
     type Message = Option<Self>;
 

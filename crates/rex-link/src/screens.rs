@@ -88,7 +88,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use olo_rex_link::screen_wire::{EXIT_STALE, ExpectedScreen, GuardedAction, GuardedVerb, LifecycleCliAction, OwnerPane, PROTO, ScreenOwner, classify_lifecycle_cli_args, valid_screen_name};
+use olo_rex_link::screen_wire::{EXIT_STALE, ExpectedScreen, GuardedAction, GuardedVerb, LifecycleCliAction, PROTO, ScreenOwner, classify_lifecycle_cli_args, valid_screen_name};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -102,34 +102,6 @@ const USAGE: &str = "usage: olo screen install [--tag TAG | --from ARCHIVE] [--r
        olo screen history-stream NAME       follow history & frame index, serve frame_at on stdin (binary wire)
        olo screen export NAME [OPTIONS]     export screen history MP4 with progress and streamed bytes
        olo screen --on host COMMAND…        olo-screen's own commands, on this host (start, run, look, tree, click, …)";
-
-/// Commands that act on a screen and update `NAME.owner.json` when the
-/// controlling Rex pane (`REX_BLOCK`) changes (matches `apps/screen/src/history.rs`).
-const OWNER_ACTIONS: &[&str] = &[
-    "run",
-    "take",
-    "give",
-    "click",
-    "move",
-    "down",
-    "up",
-    "drag",
-    "scroll",
-    "wheel",
-    "key",
-    "type",
-    "set",
-    "select",
-    "scroll-to",
-    "invoke",
-    "focus",
-    "close",
-    "minimize",
-    "zoom",
-    "maximize",
-    "resize",
-    "place",
-];
 
 /// Owned raw file descriptor closed automatically on drop.
 pub(crate) struct OwnedFd(i32);
@@ -901,28 +873,13 @@ pub(crate) fn fallback_runtime_dir_checked() -> io::Result<PathBuf> {
     fallback_runtime_dir_in(uid, Path::new(&format!("/run/user/{uid}")), Path::new("/var/tmp"))
 }
 
-/// Single fallible runtime-base resolver shared across `follow`, `stream`,
-/// owner recording, and guarded lifecycle mutations (Item 8 / Findings 9 & 14).
+/// Runtime-base resolver shared across `follow`, `stream`, and guarded
+/// lifecycle mutations (Item 8 / Findings 9 & 14).
 pub(crate) fn runtime_dir_checked() -> io::Result<PathBuf> {
     if let Some(v) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(v));
     }
     fallback_runtime_dir_checked()
-}
-
-/// Where running screens keep their runtime descriptors (`NAME.json`,
-/// `NAME.control`, `NAME.owner.json`), matching `apps/screen/src/screens.rs::dir`.
-fn screens_runtime_dir_checked() -> io::Result<PathBuf> {
-    let rt = runtime_dir_checked()?;
-    let new = rt.join("olo-screens");
-    if std::fs::symlink_metadata(&new).is_ok() {
-        return Ok(new);
-    }
-    let old = rt.join("tabula-screens");
-    if std::fs::symlink_metadata(&old).is_ok() {
-        return Ok(old);
-    }
-    Ok(new)
 }
 
 /// Both runtime directory names `follow`, `stream`, and guarded mutations inspect
@@ -1732,161 +1689,15 @@ pub(crate) fn read_owner_for_running(rt: &Path, state_root: &Path, name: &str, s
     None
 }
 
-/// Read `NAME.owner.json` from the runtime directory, falling back to the
-/// persistent copy in `$XDG_STATE_HOME/olo/screens/NAME/owner.json`.
-pub(crate) fn read_owner(rt: &Path, state_root: &Path, name: &str) -> Option<ScreenOwner> {
-    for path in [rt.join(format!("{name}.owner.json")), state_root.join(name).join("owner.json")] {
-        if let Some(owner) = read_owner_file(&path) {
-            return Some(owner);
-        }
-    }
-    None
-}
-
-/// Remove any runtime `NAME.owner.json` for `name` across runtime dirs ONLY
-/// when `name` is not currently running (verified under a nonblocking
-/// `NAME.lifecycle.lock`, Finding 10: a replacement session started right after
-/// an unguarded stop/delete can never lose its new `owner.json`).
-fn unlink_stale_runtime_owner(name: &str) {
-    if !valid_name(name) {
-        return;
-    }
-    let Ok(candidates) = screens_runtime_dir_candidates_checked() else {
-        return;
-    };
-    let Ok(locked) = acquire_runtime_locks(&candidates, name, Duration::from_millis(50), false) else {
-        return;
-    };
-    if matches!(probe_running_in_locked_rts(&locked, name), RunningProbe::Stopped) {
-        for rt in &locked {
-            unlink_at_ignore_enoent(&rt.dir_fd, &format!("{name}.owner.json"));
-        }
-    }
-}
-
-/// Unconditionally remove `NAME.owner.json` (used ONLY when `start` runs
-/// outside Rex and immediately replaces any prior session's runtime owner).
-fn unlink_runtime_owner(name: &str) {
-    if !valid_name(name) {
-        return;
-    }
-    let Ok(candidates) = screens_runtime_dir_candidates_checked() else {
-        return;
-    };
-    for rt in candidates {
-        let _ = std::fs::remove_file(rt.join(format!("{name}.owner.json")));
-    }
+/// Read the owner of a stopped screen from the active runtime directory or
+/// its persistent state. An inactive legacy directory may contain a sidecar
+/// from before a standalone Start cleared the owner.
+pub(crate) fn read_owner_for_stopped(rt: Option<&Path>, state_root: &Path, name: &str) -> Option<ScreenOwner> {
+    rt.and_then(|rt| read_owner_file(&rt.join(format!("{name}.owner.json")))).or_else(|| read_owner_file(&state_root.join(name).join("owner.json")))
 }
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) {
-    let Some(parent) = path.parent() else { return };
-    if std::fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("owner.json");
-    let tmp = parent.join(format!(".{fname}.{}.tmp", std::process::id()));
-    if std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp).and_then(|mut f| f.write_all(bytes)).is_ok() {
-        if std::fs::rename(&tmp, path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    } else {
-        let _ = std::fs::remove_file(&tmp);
-    }
-}
-
-/// Record which Rex pane controls screen `name` (`NAME.owner.json` beside
-/// `NAME.json` and `owner.json` in the screen's state folder), serialized per
-/// screen with `flock`, writing ONLY when the pane changed or either copy is
-/// missing or diverged (review1 change 8 + Astra finding 27).
-fn record_owner(name: &str, is_start: bool) {
-    if !valid_name(name) {
-        return;
-    }
-    let Some(block_id) = std::env::var("REX_BLOCK").ok().filter(|b| !b.is_empty()) else { return };
-    let session_id = std::env::var("REX_SESSION").unwrap_or_default();
-    let Ok(rt) = screens_runtime_dir_checked() else { return };
-    let state_root = screens_state_dir();
-    let state_dir = state_root.join(name);
-    let runtime_screen_exists = rt.join(format!("{name}.json")).is_file();
-    let state_exists = state_dir.is_dir();
-    if !is_start && !runtime_screen_exists && !state_exists {
-        return;
-    }
-
-    // Serialize per-screen owner updates so concurrent actions cannot leave
-    // runtime and persistent copies disagreeing.
-    let lock_path = if is_start || state_exists {
-        let _ = std::fs::create_dir_all(&state_dir);
-        state_dir.join(".owner.lock")
-    } else {
-        let _ = std::fs::create_dir_all(&rt);
-        rt.join(format!(".{name}.owner.lock"))
-    };
-    let _owner_lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&lock_path).ok().inspect(|f| {
-        // SAFETY: blocking flock on exclusively opened lock file.
-        unsafe {
-            libc::flock(f.as_raw_fd(), libc::LOCK_EX);
-        }
-    });
-
-    let runtime_owner = rt.join(format!("{name}.owner.json"));
-    let state_owner = state_dir.join("owner.json");
-    let rt_existing = read_owner_file(&runtime_owner);
-    let st_existing = read_owner_file(&state_owner);
-    let existing = rt_existing.as_ref().or(st_existing.as_ref());
-
-    // Finding 54: bind owner record to the active session's `(pid, started, start_ticks)`.
-    let rt_screen = read_runtime_screen(&rt.join(format!("{name}.json"))).filter(|s| s.name == name);
-    let screen_pid = rt_screen.as_ref().map(|s| s.pid);
-    let screen_started = rt_screen.as_ref().and_then(|s| s.started);
-    let screen_start_ticks = screen_pid.and_then(proc_start_ticks);
-
-    let started_by = if is_start { Some(OwnerPane { host_key: None, session_id: session_id.clone(), block_id: block_id.clone() }) } else { existing.and_then(|o| o.started_by.clone()) };
-
-    let need_runtime = is_start || runtime_screen_exists;
-    let need_state = is_start || state_exists;
-    let matches_target = |o: &ScreenOwner| {
-        o.is_same_pane(&session_id, &block_id)
-            && (!is_start || o.started_by == started_by)
-            && (screen_pid.is_none() || o.screen_pid == screen_pid)
-            && (screen_started.is_none() || o.screen_started == screen_started)
-    };
-    let rt_ok = !need_runtime || rt_existing.as_ref().is_some_and(matches_target);
-    let st_ok = !need_state || st_existing.as_ref().is_some_and(matches_target);
-    let copies_agree = !need_runtime || !need_state || rt_existing == st_existing;
-    if rt_ok && st_ok && copies_agree {
-        return;
-    }
-
-    // If one authoritative copy already matches this pane and the other merely
-    // diverged or went missing, repair the missing/stale copy from it.
-    if let Some(auth) = rt_existing.as_ref().filter(|o| matches_target(o)).or_else(|| st_existing.as_ref().filter(|o| matches_target(o)))
-        && let Ok(bytes) = serde_json::to_vec_pretty(auth)
-    {
-        if need_runtime && rt_existing.as_ref() != Some(auth) {
-            write_atomic(&runtime_owner, &bytes);
-        }
-        if need_state && st_existing.as_ref() != Some(auth) {
-            write_atomic(&state_owner, &bytes);
-        }
-        return;
-    }
-
-    let (pid, began) = tab_program().map_or((None, None), |(p, b)| (Some(p), Some(b)));
-    let rex_socket = std::env::var("REX_SERVER_SOCKET").ok().filter(|s| !s.is_empty()).map(|s| s.strip_prefix("unix://").unwrap_or(&s).to_owned());
-
-    let owner = ScreenOwner { host_key: None, session_id, block_id, started_by, pid, began, rex_socket, at: now_ms(), screen_pid, screen_started, screen_start_ticks };
-    let Ok(bytes) = serde_json::to_vec_pretty(&owner) else { return };
-    if need_runtime {
-        write_atomic(&runtime_owner, &bytes);
-    }
-    if need_state {
-        write_atomic(&state_owner, &bytes);
-    }
 }
 
 fn say(v: serde_json::Value) {
@@ -3526,20 +3337,7 @@ fn stop_cmd(args: &[String]) -> ! {
     match classify_lifecycle_cli_args(args) {
         Ok(LifecycleCliAction::Help) => print_lifecycle_help("stop"),
         Ok(LifecycleCliAction::Guarded(parsed)) => run_guarded_action_cli(parsed),
-        Ok(LifecycleCliAction::Forward) => {
-            let name = args[1..].iter().find(|a| !a.starts_with('-')).cloned();
-            let mut tool = screen_tool(args);
-            let status = match tool.status() {
-                Ok(s) => s,
-                Err(e) => fail(format_args!("{}: {e}", tool.get_program().to_string_lossy())),
-            };
-            if status.success()
-                && let Some(ref n) = name
-            {
-                unlink_stale_runtime_owner(n);
-            }
-            std::process::exit(status.code().unwrap_or(1));
-        }
+        Ok(LifecycleCliAction::Forward) => exec(args),
         Err(msg) => exit_guarded_error(GuardedError::Usage(msg)),
     }
 }
@@ -3579,69 +3377,17 @@ fn screen_tool(args: &[String]) -> Command {
     tool
 }
 
-/// `olo-screen ARGS…` of the Olo here. When run from a Rex pane on an
-/// ownership-updating command, records `owner.json` ONLY after `olo-screen`
-/// succeeds (so a rejected action never overwrites ownership, and `take --new`
-/// attributes to the screen that was actually created).
+/// Forward to the installed CLI with its inherited Rex pane environment.
+/// The CLI records ownership under the screen's lifecycle and owner locks.
 fn exec(args: &[String]) -> ! {
     let mut tool = screen_tool(args);
-    let cmd = args.first().map(String::as_str);
-    let has_block = std::env::var_os("REX_BLOCK").is_some_and(|b| !b.is_empty());
-    if has_block
-        && let Some(cmd) = cmd
-        && OWNER_ACTIONS.contains(&cmd)
-    {
-        if cmd == "take" {
-            let is_new = args[1..].iter().any(|a| a == "--new");
-            let out = match tool.stdin(std::process::Stdio::inherit()).stderr(std::process::Stdio::inherit()).output() {
-                Ok(out) => out,
-                Err(e) => fail(format_args!("olo-screen: {e}")),
-            };
-            {
-                let mut stdout = io::stdout().lock();
-                let _ = stdout.write_all(&out.stdout);
-                let _ = stdout.flush();
-            }
-            if out.status.success() {
-                let target = serde_json::from_slice::<serde_json::Value>(&out.stdout)
-                    .ok()
-                    .and_then(|v| v["name"].as_str().map(str::to_owned))
-                    .or_else(|| (!is_new).then(|| args[1..].iter().find(|a| !a.starts_with("--")).cloned()).flatten());
-                if let Some(name) = target {
-                    record_owner(&name, is_new);
-                }
-            }
-            std::process::exit(out.status.code().unwrap_or(1));
-        }
-        let status = match tool.status() {
-            Ok(s) => s,
-            Err(e) => fail(format_args!("{}: {e}", tool.get_program().to_string_lossy())),
-        };
-        if status.success()
-            && let Some(name) = args[1..].iter().find(|a| a.as_str() != "--quick" && !a.starts_with("--"))
-        {
-            record_owner(name, false);
-        }
-        std::process::exit(status.code().unwrap_or(1));
-    }
-    if cmd == Some("delete") {
-        let status = match tool.status() {
-            Ok(s) => s,
-            Err(e) => fail(format_args!("{}: {e}", tool.get_program().to_string_lossy())),
-        };
-        if status.success()
-            && let Some(name) = args[1..].iter().find(|a| !a.starts_with("--"))
-        {
-            unlink_stale_runtime_owner(name);
-        }
-        std::process::exit(status.code().unwrap_or(1));
-    }
     let e = tool.exec();
     fail(format_args!("{}: {e}", tool.get_program().to_string_lossy()));
 }
 
 /// `start`: the screen started, and (from a Rex tab, unless `--keep`)
-/// a keeper left that stops it when the tab's program ends.
+/// a keeper left that stops it when the tab's program ends. The CLI itself
+/// records or clears ownership for the launch it started.
 fn start(args: &[String]) -> ! {
     let keep = args.iter().any(|a| a == "--keep");
     let passed: Vec<String> = args.iter().filter(|a| *a != "--keep").cloned().collect();
@@ -3655,35 +3401,27 @@ fn start(args: &[String]) -> ! {
         let _ = stdout.write_all(&out.stdout);
         let _ = stdout.flush();
     }
-    if out.status.success()
+    if !keep
+        && out.status.success()
         && let Ok(screen) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
         && let Some(name) = screen["name"].as_str()
+        && let Some(session) = screen["pid"].as_i64()
+        && let Some((owner, began)) = tab_program()
+        && let Some((_, session_began)) = parent_and_start(session as i32)
     {
-        if std::env::var_os("REX_BLOCK").is_some_and(|b| !b.is_empty()) {
-            record_owner(name, true);
-        } else {
-            // Finding 54: a non-Rex start must not inherit a prior Rex pane's runtime owner.
-            unlink_runtime_owner(name);
-        }
-        if !keep
-            && let Some(session) = screen["pid"].as_i64()
-            && let Some((owner, began)) = tab_program()
-            && let Some((_, session_began)) = parent_and_start(session as i32)
-        {
-            // (In the screen's process group, so that it is seen with it.
-            // Execute our own running image via `/proc/self/exe` on Linux so
-            // replacing or pruning the helper binary never breaks spawning.)
-            let me = if Path::new("/proc/self/exe").exists() { PathBuf::from("/proc/self/exe") } else { std::env::current_exe().unwrap_or_else(|_| "olo-rex-link".into()) };
-            let kept = Command::new(me)
-                .args(["screen", "keep-until", name, &owner.to_string(), &began.to_string(), &session.to_string(), &session_began.to_string()])
-                .process_group(session as i32)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
-            if let Err(e) = kept {
-                eprintln!("olo screen: {name} will stay until it is stopped (what would stop it with this tab couldn't start: {e})");
-            }
+        // (In the screen's process group, so that it is seen with it.
+        // Execute our own running image via `/proc/self/exe` on Linux so
+        // replacing or pruning the helper binary never breaks spawning.)
+        let me = if Path::new("/proc/self/exe").exists() { PathBuf::from("/proc/self/exe") } else { std::env::current_exe().unwrap_or_else(|_| "olo-rex-link".into()) };
+        let kept = Command::new(me)
+            .args(["screen", "keep-until", name, &owner.to_string(), &began.to_string(), &session.to_string(), &session_began.to_string()])
+            .process_group(session as i32)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        if let Err(e) = kept {
+            eprintln!("olo screen: {name} will stay until it is stopped (what would stop it with this tab couldn't start: {e})");
         }
     }
     std::process::exit(out.status.code().unwrap_or(1));

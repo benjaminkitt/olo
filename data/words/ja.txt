@@ -154,6 +154,9 @@ SSH鍵 1個
 1 screen
 1 画面
 
+1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
+このホストでは 1 つの画面が稼働中です: {}。エージェント画面を更新すると、その画面は再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、使用中のエージェントの作業は中断されます。
+
 1 second
 1秒
 
@@ -441,6 +444,12 @@ A Vault is a project’s. Launch a lead agent to make this host’s first projec
 
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 保管庫はプロジェクトのものです。リードエージェントを起動して、このホストの最初のプロジェクトを作ってください。
+
+A Vault item can have up to 100 attachments.
+保管庫の 1 項目に付けられる添付項目は 100 個までです。
+
+A Vault item’s attachments can hold up to 64 MB in all.
+保管庫の 1 項目の添付項目は、合計 64 MB までです。
 
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 サーバーまたはwg-quickのWireGuard設定ファイルを鍵と一緒に保存します。接続中はその設定のDNSサーバーだけを使います。
@@ -1588,6 +1597,12 @@ An app
 An application is keeping the display awake.
 アプリがディスプレイのスリープを一時的に停止しています。
 
+An attachment can hold up to 8 MB.
+添付項目は 1 つ 8 MB までです。
+
+An attachment needs a name of one line, up to 255 characters.
+添付項目には、255 文字以内で 1 行の名前が必要です。
+
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 ホスト上の記録によると、以前の設定がここで olo-agent-armada にパスワードなしの sudo を与えました。それがある間は、サンドボックスがないので、このホストのどのエージェントも root になれます。
 
@@ -2292,6 +2307,12 @@ Attaching terminal stream…
 
 Attachments
 添付項目
+
+Attachments and sections
+添付項目とセクション
+
+Attachments and tags
+添付項目とタグ
 
 Attach…
 添付…
@@ -3442,6 +3463,9 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 プレビューするには項目を 1 つだけ選択してください。
 
+Choose one item alone to see its fields.
+フィールドを見るには項目を 1 つだけ選択してください。
+
 Choose the accounts of this computer’s Token Manager to sync.
 同期する、このコンピューターのToken Managerのアカウントを選んでください。
 
@@ -4174,8 +4198,17 @@ Copied
 Copied a reference to {}.
 {} への参照をコピーしました。
 
+Copied a reference to “{}” of “{}”.
+「{1}」の「{0}」への参照をコピーしました。
+
+Copied a reference to “{}”.
+「{}」への参照をコピーしました。
+
 Copied from {0}’s terminal: {1} characters
 other: {0}のターミナルからコピーしました：{1}文字
+
+Copied references to {n} items.
+other: {n}件の項目への参照をコピーしました。
 
 Copied the reference to “{}”’s {}.
 「{}」の{}への参照をコピーしました。
@@ -4185,6 +4218,12 @@ Copied the {}.
 
 Copied {}. It leaves the clipboard in {} seconds.
 {}をコピーしました。{}秒後にクリップボードから消去します。
+
+Copied “{}”.
+「{}」をコピーしました。
+
+Copied “{}”. It leaves the clipboard in {} seconds.
+「{}」をコピーしました。{}秒後にクリップボードから消えます。
 
 Copied!
 コピーしました！
@@ -4522,8 +4561,14 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 鍵を読み込めません：{}
 
+Couldn’t read this item’s fields
+この項目のフィールドを読めませんでした
+
 Couldn’t read your password store: {}
 パスワード保管場所を読めませんでした: {}
+
+Couldn’t read “{}”: {}.
+「{}」を読めませんでした：{}。
 
 Couldn’t remove
 削除失敗
@@ -4551,6 +4596,12 @@ Couldn’t save the settings: {}
 
 Couldn’t save your passwords: {}
 パスワードを保存できません：{}
+
+Couldn’t save {} from the Vault on {}: {}.
+{1}の保管庫から {0} を保存できませんでした：{2}。
+
+Couldn’t save {} from this computer’s Vault: {}.
+このコンピューターの保管庫から {} を保存できませんでした：{}。
 
 Couldn’t save {}: {}.
 {} を保存できませんでした：{}。
@@ -6577,6 +6628,9 @@ Fine-tuned on your newest commands a minute after you type them
 Finger
 指
 
+Fingerprint
+フィンガープリント
+
 Fingerprint:
 フィンガープリント:
 
@@ -7489,6 +7543,9 @@ Hide Chat List
 Hide Deskbar
 Deskbarを隠す
 
+Hide Details
+詳細を隠す
+
 Hide List
 一覧を隠す
 
@@ -7675,6 +7732,12 @@ TLS経由のIMAPはポート993です。
 INI
 INI
 
+Imported From
+読み込み元
+
+Imported “{}” into the Vault without its {}.
+「{}」を保管庫に読み込みました（{}は除く）。
+
 Its menu needs you: slow response
 メニューがあなたを待っています：応答が遅れています
 
@@ -7686,6 +7749,9 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n} 行を残す
+
+Key Type
+鍵の種類
 
 Leftovers
 残りファイル
@@ -7737,6 +7803,9 @@ If it does, confirm here, and on the phone too.
 
 If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
 タッチパッドに何も表示されなければ、袖は触れていません。スペースキーでこの手順をスキップできます。
+
+If you wait, Agent Screens updates by itself when the screens have stopped.
+待つと、画面が停止した時点でエージェント画面が自動で更新されます。
 
 Ignore
 無視
@@ -8128,6 +8197,9 @@ Installed, but its service isn’t running.
 Installing
 インストール中
 
+Installing Olo
+Olo をインストール中
+
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 サービスをインストールすると、ファンが早めに作動します。既定では「負荷に応じて性能を調整」は「冷却」、「低遅延」は「より低温」を使用します。「バッテリー節約」と「自動」に設定したモードではファームウェアの設定を使用します。
 
@@ -8482,6 +8554,18 @@ No app can use it
 No built-in camera
 内蔵カメラがありません
 
+Not shown. Agents can sign in through SSH with it once it is shared.
+表示しません。共有すると、エージェントがこの鍵で SSH にサインインできます。
+
+Not shown. Agents sign in through SSH with it.
+表示しません。エージェントはこの鍵で SSH にサインインします。
+
+Not shown. Nothing uses it while Key Use is Disabled.
+表示しません。「鍵の用途」が無効の間は使われません。
+
+Not shown. Only release signing uses it.
+表示しません。リリースの署名にのみ使います。
+
 Olo Doctor sets up this key
 このキーは Olo Doctor で設定します
 
@@ -8530,6 +8614,15 @@ Open Videos Folder
 Photo
 写真
 
+Private Key
+秘密鍵
+
+Public Key
+公開鍵
+
+Reading fields…
+フィールドを読み込み中…
+
 Recording {}
 録画中 {}
 
@@ -8557,6 +8650,9 @@ Reply withheld
 Reply withheld by the provider
 プロバイダーが応答を差し止めました
 
+Reveal
+表示
+
 Rotate automatically in tablet mode
 タブレットモードで自動的に回転
 
@@ -8571,6 +8667,9 @@ other: このコンピューターのスクロール履歴が {n} 行になり�
 
 Scrollback on {} is now {n} lines.
 other: {} のスクロール履歴が {n} 行になりました。
+
+Select an item above to see its fields here.
+上の項目を選ぶと、そのフィールドをここに表示します。
 
 Setting up the Vault service…
 保管庫サービスを設定中…
@@ -8653,6 +8752,15 @@ Timer
 Timer:
 タイマー:
 
+Update Olo on this computer to see this item’s other fields here.
+この項目のほかのフィールドをここに表示するには、このコンピューターの Olo をアップデートしてください。
+
+Update Olo on {} to see this item’s other fields here.
+この項目のほかのフィールドをここに表示するには、{}の Olo をアップデートしてください。
+
+Vault Details
+保管庫の詳細
+
 Video
 ビデオ
 
@@ -8662,8 +8770,23 @@ other: 中断された{n}件のダウンロードが残したものを削除し�
 Clean pacman’s package cache?
 pacmanのパッケージキャッシュを消去しますか？
 
+Websites
+Web サイト
+
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
+
+attachments
+添付項目
+
+attachments and sections
+添付項目とセクション
+
+attachments and tags
+添付項目とタグ
+
+attachments, sections and tags
+添付項目、セクション、タグ
 
 can't reach the sound server
 サウンドサーバーに接続できません
@@ -8671,14 +8794,26 @@ can't reach the sound server
 can't record
 録音できません
 
+couldn’t read its attachment “{}”: {}
+添付項目「{}」を読めませんでした：{}
+
 no windows open
 開いているウィンドウなし
+
+sections
+セクション
+
+sections and tags
+セクションとタグ
 
 the camera gave no picture before the video ended
 ビデオが終わるまでにカメラから画像が届きませんでした
 
 the camera stopped before it gave the picture
 カメラが画像を届ける前に止まりました
+
+the host answered something else
+ホストが別の内容を返しました
 
 the microphone the person agreed to couldn't be opened
 承認されたマイクを開けませんでした
@@ -9507,6 +9642,9 @@ Left empty, the tab shows what runs in it again: its program’s or coding agent
 
 Left Half
 左半分
+
+Left Out
+除外された内容
 
 Left Third
 左3分の1
@@ -12743,7 +12881,7 @@ One differs from the next by
 隣り合う値の差
 
 One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.
-{} のフォルダーにファイルが 1 つ残っているかもしれません。Agent ▸ 貼り付けたファイルを削除… で削除できます。
+{} のフォルダーにファイルが 1 つ残っているかもしれません。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
 
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同じアプリでタイトルと本文が同じなら、表示中・未読の通知を置き換えます。
@@ -15460,6 +15598,12 @@ Saved the vault “{}”.
 Saved to /etc/hosts.
 /etc/hostsに保存しました。
 
+Saved {} from the Vault on {}.
+{1}の保管庫から {0} を保存しました。
+
+Saved {} from this computer’s Vault.
+このコンピューターの保管庫から {} を保存しました。
+
 Saved “{}”.
 「{}」を保存しました。
 
@@ -15586,6 +15730,9 @@ Screens on this computer
 Screens on {}
 {} の画面
 
+Screens running on this host: {}. Update Now reloads them.
+このホストで稼働中の画面: {}。「今すぐ更新」を選ぶと再読み込みされます。
+
 Screenshot
 スクリーンショット
 
@@ -15672,6 +15819,12 @@ Section:
 
 Section: {}
 セクション: {}
+
+Sections
+セクション
+
+Sections and tags
+セクションとタグ
 
 Secure Note
 セキュアノート
@@ -16740,6 +16893,9 @@ Some files couldn’t be labelled for SELinux: {}
 
 Some items are left out…
 一部の項目を除外しています…
+
+Some items may still be in “{}”, but Tracker couldn’t read that folder.
+一部の項目は「{}」に残っている可能性がありますが、Tracker はそのフォルダーを読み取れませんでした。
 
 Some of what changed takes effect only once the computer starts again.
 一部の変更はコンピューターの再起動後に反映されます。
@@ -18085,6 +18241,9 @@ The host couldn’t finish the upload. {}
 The host couldn’t read an upload record. Start the upload again.
 ホストでアップロードの項目を読み取れませんでした。アップロードをやり直してください。
 
+The host did not list its Agent Screens.
+ホストからエージェント画面の一覧を取得できませんでした。
+
 The host did not return a live run for elevation.
 ホストから、権限を付与できる実行中のエージェントが返されませんでした。
 
@@ -18123,6 +18282,9 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 ホストは更新後に一度だけ履歴を読み込み、ここに一覧表示します: {}% 読み込み済み。
+
+The host release changed. Check Agent Screens again.
+ホストのリリースが変わりました。エージェント画面をもう一度確認してください。
 
 The host said nothing for {} seconds.
 ホストから {} 秒間応答がありません。
@@ -18850,6 +19012,12 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 このコンピューターのセンサーは、正面に人がいるかを検知します。
 
+This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
+このコンピューターの Olo は古いため、各項目のフィールドとタグだけを保存します。添付項目とセクションも取り込むには、読み込む前にこのコンピューターの Olo をアップデートしてください。
+
+This computer’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on this computer before you import.
+このコンピューターの Olo は古いため、各項目のフィールドだけを保存します。添付項目、セクション、タグも取り込むには、読み込む前にこのコンピューターの Olo をアップデートしてください。
+
 This computer’s Token Manager
 このコンピュータの Token Manager
 
@@ -18940,6 +19108,9 @@ This holds {}, which doesn’t show: it isn’t offered to copy.
 This holds {}, which don’t show: it isn’t offered to copy.
 表示されない {} が含まれています。コピーはできません。
 
+This host can keep everything now. To bring the rest, import again. That adds new items, so remove the incomplete ones.
+このホストはすべてを保存できるようになりました。残りも取り込むには、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
 This host isn’t connected.
 このホストは接続されていません。
 
@@ -18994,6 +19165,12 @@ This host’s Olo Agent Armada is older: update it to see its files.
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 このホストの Olo Agent Armada は古いため、{} で更新すると、ここからスキルをインストールできます。
 
+This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
+このホストの保管庫は、添付項目とタグをまだ保存できません。これらも取り込むには、読み込む前に「設定する…」で設定してください。
+
+This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
+このホストの保管庫サービスは古いため、各項目のフィールドだけを保存します。添付項目、セクション、タグも取り込むには、読み込む前に「アップデート…」でアップデートしてください。
+
 This host’s daemon is older than Run Again: update Olo there.
 このホストのデーモンは「もう一度実行」より古いバージョンです。ホストのOloをアップデートしてください。
 
@@ -19047,6 +19224,9 @@ This kernel’s build hasn’t been checked yet: Olo’s module stays out until 
 
 This keyboard has no backlight.
 このキーボードにバックライトはありません。
+
+The keyboard’s backlight can’t be changed while a remote device is connected.
+リモートのデバイスが接続している間は、キーボードのバックライトを変更できません。
 
 This message had {n} files attached; only its words are filled in.
 other: このメッセージには {n} 個のファイルが添付されていました。本文のみ入力されます。
@@ -19254,6 +19434,18 @@ To Do
 
 To allow it, you can also {}.
 {}でも許可できます。
+
+To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、「設定する…」でこのホストの保管庫を設定し、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
+To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、このコンピューターの Olo をアップデートし、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
+To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、{}の Olo をアップデートし、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
+
+To bring the rest, update the Vault service with “Update…” and import again. That adds new items, so remove the incomplete ones.
+残りも取り込むには、「アップデート…」で保管庫サービスをアップデートし、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
 
 To do
 未着手
@@ -20056,11 +20248,17 @@ Update Agent Screens ({} → {})
 Update Agent Screens (→ {})
 エージェント画面を更新（→ {}）
 
+Update Agent Screens now?
+今すぐエージェント画面を更新しますか？
+
 Update Interval
 更新間隔
 
 Update Now
 今すぐ更新
+
+Update Now…
+今すぐ更新…
 
 Update Olo host helper
 Olo ホストヘルパーを更新
@@ -20080,6 +20278,12 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 ここで変更するには、このコンピューターの Olo を更新してください。
 
+Update Olo on this computer to manage servers for Antigravity.
+Antigravity のサーバーを管理するには、このコンピューターの Olo を更新してください。
+
+Update Olo on this computer to manage servers for Pi.
+Pi のサーバーを管理するには、このコンピューターの Olo を更新してください。
+
 Update Olo on this computer to place pins.
 ピンを配置するには、このコンピューターの Olo を更新してください。
 
@@ -20094,6 +20298,12 @@ Update Olo on {} to attach files to a pin.
 
 Update Olo on {} to change these here.
 ここで変更するには、{}の Olo を更新してください。
+
+Update Olo on {} to manage servers for Antigravity.
+Antigravity のサーバーを管理するには、{}の Olo を更新してください。
+
+Update Olo on {} to manage servers for Pi.
+Pi のサーバーを管理するには、{}の Olo を更新してください。
 
 Update Olo on {} to place pins.
 ピンを配置するには、{}の Olo を更新してください。
@@ -20127,6 +20337,9 @@ Update These {}…
 
 Update Token Manager
 Token Manager を更新
+
+Update and Reload
+更新して再読み込み
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 「アップデート」を実行すると、Rexのリポジトリで新しいバージョンを確認し、あればインストールします。
@@ -20270,7 +20483,7 @@ Upload failed. {}
 アップロードに失敗しました。{}
 
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
-アップロードを停止しましたが、{} が {} のフォルダーに残り、削除できませんでした。Agent ▸ 貼り付けたファイルを削除… で削除できます。
+アップロードを停止しましたが、{}が {} のフォルダーに残り、削除できませんでした。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
 
 Upload stopped.
 アップロードを停止しました。
@@ -20718,6 +20931,15 @@ Waiting for it…
 
 Waiting for power
 電源接続待ち
+
+Waiting for running screens to stop: {}.
+次の稼働中の画面が停止するのを待っています: {}。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped.
+次の稼働中の画面が停止するのを待っています: {}。停止後、エージェント画面は自動で更新されます。
+
+Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.
+次の稼働中の画面が停止するのを待っています: {}。停止後、エージェント画面は自動で更新されます。「今すぐ更新」を選ぶと再読み込みされます。
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 実行中の画面の停止を待っています: {}。セッションを中断せずに更新するには停止してください。
@@ -23356,6 +23578,9 @@ other: バックグラウンドプロセス{n}件の優先度を下げました
 {n} Events Found
 other: {n}件の予定が見つかりました
 
+{n} Items Are Incomplete
+other: {n} 項目が不完全です
+
 {n} Items Selected
 other: {n}件を選択中
 
@@ -23563,6 +23788,9 @@ other: {n}分
 {n} minutes ago
 other: {n}分前
 
+{n} more
+other: ほか {n} 個
+
 {n} more lines aren’t shown: it isn’t offered to copy.
 other: あと {n} 行は表示されていません。コピーはできません。
 
@@ -23601,6 +23829,9 @@ other: ~/.ssh 内のほかの秘密鍵 {n} 個
 
 {n} other projects need you
 other: 他の {n} 件のプロジェクトが対応を待っています
+
+{n} other screens
+other: ほかの画面 {n} 個
 
 {n} overdue
 other: 期限超過 {n} 件
@@ -23679,6 +23910,12 @@ other: {n} 画面
 
 {n} screens are in other projects.
 other: ほかのプロジェクトに {n} 個の画面があります。
+
+{n} screens in other projects
+other: 別のプロジェクトの画面 {n} 個
+
+{n} screens reloaded.
+other: {n} 個の画面を再読み込みしました。
 
 {n} screens shown on AirPlay receivers. Click to pause or stop them.
 other: AirPlayに{n}画面を表示中です。クリックで一時停止または停止。
@@ -24865,6 +25102,9 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {} said:
 {}の応答：
 
+{} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
+このホストでは {} 個の画面が稼働中です: {}。エージェント画面を更新すると、それぞれ再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、画面を使用中のエージェントの作業は中断されます。
+
 {} selected
 {} を選択中
 
@@ -24999,6 +25239,9 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 
 {} until about {}
 {}は{}ごろまで
+
+{} updated Agent Screens on this host to {}. This project’s running screens reloaded: {}.
+{} がこのホストのエージェント画面を {} に更新しました。このプロジェクトで再読み込みされた稼働中の画面: {}。
 
 {} updated this pin at {}.
 {} がこのピンを {} に更新しました。
@@ -25437,6 +25680,12 @@ Tailscale経由で{}
 
 {}–{}% performance range
 性能範囲 {}～{}%
+
+{}’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on {} before you import.
+{0}の Olo は古いため、各項目のフィールドとタグだけを保存します。添付項目とセクションも取り込むには、読み込む前に{1}の Olo をアップデートしてください。
+
+{}’s Olo is older and keeps only each item’s fields. To bring attachments, sections and tags too, update Olo on {} before you import.
+{0}の Olo は古いため、各項目のフィールドだけを保存します。添付項目、セクション、タグも取り込むには、読み込む前に{1}の Olo をアップデートしてください。
 
 {}’s Screens Can’t Be Reached
 {} の画面に到達できません
@@ -27523,6 +27772,9 @@ Notes appended from:
 Attachments carried over:
 引き継いだ添付ファイル:
 
+Attachments, sections and tags
+添付項目、セクション、タグ
+
 Kept differing “{}” from “{}” under {}
 フィールド「{}」の値が異なるため、「{}」の値を「{}」に残しました
 
@@ -28021,6 +28273,12 @@ The login service isn't answering ({})
 its connection ended
 接続終了
 
+Connected from {}
+{}から接続中
+
+Connected from {} over {}
+{1}経由で{0}から接続中
+
 Can’t check passwords ({})
 パスワードを確認できません（{}）
 
@@ -28446,6 +28704,9 @@ Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in 
 
 Agent Screens is newer than {}. Keep the installed release.
 エージェント画面は {} より新しいバージョンです。インストール済みのバージョンをそのままお使いください。
+
+Agent Screens is waiting for running screens to stop.
+エージェント画面は稼働中の画面が停止するのを待っています。
 
 this release
 このバージョン
@@ -29166,6 +29427,9 @@ nothing answers it
 
 When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
 更新後の再起動中などTrackerがまだ応答できないときにChromeの「フォルダーに表示」などを使うと、{}。修復すると{}をインストールし、D-Busが常にTrackerを起動します。この設定はこのアカウントだけに適用され、別のデスクトップでも有効です。ファイルを消すと元に戻ります。
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. Doctor can't have D-Bus start Tracker instead. Olo's programs are in {}, and Doctor can't write that path in a D-Bus service file because it has a backslash, a line break or a character that isn't UTF-8.
+更新後の再起動中などTrackerがまだ応答できないときにChromeの「フォルダーに表示」などを使うと、{}。代わりにD-BusがTrackerを起動するようにDoctorで設定することはできません。Oloのプログラムは{}にあります。このパスにはバックスラッシュ、改行、またはUTF-8ではない文字が含まれているため、DoctorはD-Busのサービスファイルに書き込めません。
 
 Always Use Tracker
 常にTrackerを使う
@@ -30637,6 +30901,9 @@ Browser がカメラを使用中です。クリックすると停止します。
 Browser is using the microphone. Click to stop it.
 Browser がマイクを使用中です。クリックすると停止します。
 
+Browser opens only HTML files from this computer.
+Browser で開けるこのコンピューター上のファイルは、HTML ファイルだけです。
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 これらのページに戻ると、Browser が再読み込みします。メモリが不足すると、スリープ中のタブのメモリを早めに解放することがあります。
 
@@ -31027,11 +31294,8 @@ On for {}
 Open Link in New Tab
 リンクを新しいタブで開く
 
-Open Page
-ページを開く
-
-Open Page…
-ページを開く…
+Open File…
+ファイルを開く…
 
 Open Passwords
 Passwords を開く
@@ -31621,6 +31885,12 @@ MCPサーバーなし
 No skills
 スキルなし
 
+Couldn’t read the MCP servers
+MCPサーバーを読み込めませんでした
+
+Couldn’t read the skills
+スキルを読み込めませんでした
+
 Antigravity · Read only
 Antigravity · 読み取り専用
 
@@ -31644,6 +31914,9 @@ Needs Sign-In
 
 No sign-in
 ログイン不可
+
+Terminal sign-in
+ターミナルでログイン
 
 Timed out
 時間切れ
@@ -31714,8 +31987,8 @@ Choose a shared Vault field.
 Choose the folder on the host that contains SKILL.md.
 ホストでSKILL.mdを含むフォルダーを選択してください。
 
-Claude Code can’t sign in here. Test OAuth in the signed-in program.
-ここではClaude Codeにログインできません。ログインしたアプリでOAuthをテストしてください。
+Only Codex signs in here. Other programs sign in at each agent’s terminal.
+ここでログインするのは Codex だけです。ほかのプログラムは各エージェントのターミナルでログインします。
 
 Enter arguments as a JSON array of strings.
 引数を文字列のJSON配列で入力してください。
@@ -33319,6 +33592,9 @@ This affects existing accounts on this host now. Earlier readings may be out of 
 This host cannot run the installer.
 このホストではインストーラを実行できません。
 
+This host cannot update Agent Screens through Armada.
+このホストのエージェント画面は Armada から更新できません。
+
 Trust local project files
 ローカルのプロジェクトファイルを信頼
 
@@ -33637,6 +33913,9 @@ Only imported skills can be changed here.
 Only a person can manage shared entries or sign in.
 共有項目の管理とサインインは人のみが行えます。
 
+Only a person can update Agent Screens while screens run.
+画面の稼働中にエージェント画面を更新できるのは人だけです。
+
 Operator Identity
 オペレーター情報
 
@@ -33732,6 +34011,15 @@ Recorded conversation
 
 Agent Screens on this host run through it.
 このホストのエージェント画面が使用します。
+
+Agent Screens updated to {}.
+エージェント画面を {} に更新しました。
+
+Agent Screens updates by itself when the screens have stopped.
+画面が停止すると、エージェント画面は自動で更新されます。
+
+Agent Screens updates by itself when the screens have stopped. You can update it now on the Agent Screens page.
+画面が停止すると、エージェント画面は自動で更新されます。エージェント画面ページで今すぐ更新することもできます。
 
 Always matches this Olo.
 常にこの Olo と同じバージョンです。
@@ -35008,6 +35296,9 @@ Filter History…
 Agent Screens isn’t installed.
 エージェント画面がインストールされていません。
 
+Agent Screens needs the matching host helper.
+エージェント画面には対応するホストヘルパーが必要です。
+
 Couldn’t move to an agent screen
 エージェント画面に移動できませんでした
 
@@ -35046,6 +35337,12 @@ This app
 
 Agent Screens couldn’t tell which app that window belongs to.
 エージェント画面では、そのウィンドウがどのアプリのものか判別できませんでした。
+
+Agent Screens has no update to confirm.
+確認が必要なエージェント画面の更新はありません。
+
+Agent Screens is already updating.
+エージェント画面は更新中です。
 
 {} refused the move and gave no reason.
 {}が理由を示さずに移動を拒否しました。
@@ -36060,3 +36357,231 @@ It closes once it’s sent.
 
 {} · Recorder
 {} · 画面記録
+
+{} may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes them.
+{}が {} のフォルダーにまだ残っているかもしれません。エージェント ▸ 貼り付けたファイルを削除… で削除できます。
+
+{} is using this computer
+{} がこのコンピューターを使用中です
+
+{} is signing in
+{} がサインイン中です
+
+Connected over {} since {}.
+{} 経由で {} から接続しています。
+
+Press Return to disconnect it and lock this computer.
+Return キーで切断し、このコンピューターをロックします。
+
+Press Return to disconnect it.
+Return キーで切断します。
+
+Remote Desktop
+リモートデスクトップ
+
+Lets another device use this computer when you turn it on.
+オンにすると、別のデバイスからこのコンピューターを使えるようにします。
+
+Wi-Fi “{}”
+Wi-Fi「{}」
+
+Use this computer from another device with any Remote Desktop (RDP) app. Olo runs the server itself.
+任意のリモートデスクトップ（RDP）アプリを使って、別のデバイスからこのコンピューターを使えます。サーバーは Olo 自身が動かします。
+
+Allow Remote Desktop connections to this computer
+このコンピューターへのリモートデスクトップ接続を許可
+
+Turn off Remote Desktop?
+リモートデスクトップをオフにしますか？
+
+{} is connected and will be disconnected. This computer stays locked.
+{} が接続中で、切断されます。このコンピューターはロックされたままです。
+
+Remote Desktop isn’t available on this screen.
+この画面ではリモートデスクトップを使えません。
+
+Off. Nothing is listening.
+オフ。何も待ち受けていません。
+
+Can’t listen
+待ち受けできません
+
+The Remote Desktop password could not be read.
+リモートデスクトップのパスワードを読み取れませんでした。
+
+The Remote Desktop settings could not be read.
+リモートデスクトップの設定を読み取れませんでした。
+
+The Remote Desktop certificate could not be read.
+リモートデスクトップの証明書を読み取れませんでした。
+
+Tick a network under Listen On. Nothing is listening.
+「待ち受けるネットワーク」でネットワークを選んでください。何も待ち受けていません。
+
+Waiting for {} to connect. Nothing is listening.
+{} の接続を待っています。何も待ち受けていません。
+
+Another program is using port {} on {}.
+別のプログラムがポート {} を {} で使っています。
+
+This computer refused port {} on {}.
+このコンピューターがポート {} を {} で拒否しました。
+
+In use by {} since {}.
+{} が {} から使用中です。
+
+Ready. Listening on {}.
+準備完了。{} で待ち受けています。
+
+Since {}, from {} over {}. This computer’s own screens stay dark and its speakers silent.
+{} から、{} より {} 経由で接続中。このコンピューター自身の画面は暗いまま、スピーカーは無音のままです。
+
+Since {}, from {} over {}. This computer’s own screens stay dark.
+{} から、{} より {} 経由で接続中。このコンピューター自身の画面は暗いままです。
+
+To Connect
+接続するには
+
+Port {}
+ポート {}
+
+New Password…
+新しいパスワード…
+
+Made when Remote Desktop is first turned on
+リモートデスクトップを初めてオンにしたときに作られます
+
+Made with the password
+パスワードと一緒に作られます
+
+Make a new Remote Desktop password?
+リモートデスクトップの新しいパスワードを作りますか？
+
+Devices that saved the old one will need the new one. A device connected now stays connected.
+古いパスワードを保存したデバイスには新しいパスワードが必要になります。いま接続中のデバイスは接続したままです。
+
+Make New Password
+新しいパスワードを作成
+
+The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.
+別のデバイスのアプリは、初めて接続するときにフィンガープリントを表示します。これと一致するか確認してください。
+
+Listen On
+待ち受けるネットワーク
+
+Remote Desktop answers only on the networks ticked here.
+リモートデスクトップは、ここでチェックしたネットワークでのみ応答します。
+
+Anyone on {} can reach Remote Desktop’s sign-in.
+{} 上の誰でもリモートデスクトップのサインインに到達できます。
+
+Allow connections before sign-in
+サインイン前の接続を許可
+
+Answer before sign-in for {} instead of {}?
+サインイン前の応答を {} に切り替えますか？（現在は {}）
+
+Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
+このコンピューターでサインイン前に応答できるのは、1 人のリモートデスクトップだけです。{} の応答は止まります。
+
+Switch
+切り替え
+
+Needs Olo’s login screen on this computer.
+このコンピューターに Olo のログイン画面が必要です。
+
+Your home folder is locked until you sign in.
+ホームフォルダーはサインインするまでロックされています。
+
+Play sound on the other device
+別のデバイスで音を再生
+
+The connected device didn’t ask for sound when it connected.
+接続中のデバイスは、接続時に音を要求しませんでした。
+
+Share the clipboard’s text
+クリップボードのテキストを共有
+
+Keep this computer awake while Remote Desktop is on
+リモートデスクトップがオンの間、このコンピューターをスリープさせない
+
+Every connection also needs your account password, at the lock screen or the login screen.
+どの接続でも、ロック画面かログイン画面でアカウントのパスワードも必要です。
+
+A new password could not be made.
+新しいパスワードを作成できませんでした。
+
+The new password is saved, but Remote Desktop still accepts only the old one.
+新しいパスワードは保存されましたが、リモートデスクトップはまだ古いパスワードしか受け付けません。
+
+Connections before sign-in could not be allowed.
+サインイン前の接続を許可できませんでした。
+
+The change could not be saved.
+変更を保存できませんでした。
+
+{n} failed sign-ins
+other: サインイン失敗 {n} 回
+
+Refused: someone else is signed in
+拒否: 別の人がサインインしています
+
+Did not sign in
+サインインしませんでした
+
+Less than a minute
+1 分未満
+
+Connected now
+接続中
+
+Interrupted
+中断
+
+Recent Connections
+最近の接続
+
+{n} this week
+other: 今週 {n} 件
+
+Lasted
+時間
+
+No device has connected yet.
+まだどのデバイスも接続していません。
+
+{} is using this computer. Click to disconnect.
+{} がこのコンピューターを使用中です。クリックすると切断します。
+
+Remote Desktop Preferences…
+リモートデスクトップの環境設定…
+
+{} connected
+{} が接続しました
+
+{}, over {}. This computer’s own screens stay dark.
+{}、{} 経由。このコンピューター自身の画面は暗いままです。
+
+{} was connected
+{} が接続していました
+
+{}, over {}.
+{}、{} 経由。
+
+{n} remote sessions since you locked
+other: ロックしてからのリモートセッション {n} 件
+
+{}.
+{}。
+
+{}, from {}. It was refused for 10 minutes.
+{}、{} から。この接続元は 10 分間拒否されました。
+
+{} was connected from {} to {}
+{} が {} から {} まで接続していました
+
+{}, {} to {}
+{}、{}〜{}
+
+{}, {} to {}, {}
+{}、{}〜{}、{}

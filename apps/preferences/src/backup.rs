@@ -136,6 +136,11 @@ const LEFT_OUT: &[&str] = &[
     // (Token Manager's one notice about Antigravity, read in the app: a
     // thing of this computer's, said once, never carried to another.)
     "state/pool/agy-notice.json",
+    // (Remote Desktop's TLS key and certificate, its NLA secret, and the
+    // record of this computer's own connections and notices: each
+    // computer makes and keeps its own. Its settings come along, and its
+    // password only in a sealed backup, to this computer.)
+    "state/remote-desktop",
 ];
 /// Beside Token Manager's store, from a backup imported on another
 /// computer: the pool pauses its accounts as it next opens
@@ -751,6 +756,9 @@ fn file_group(path: &str) -> String {
             "desktop" => return "Tracker".into(),
             "palette" => return "Palette".into(),
             "pool" | "pool-later" => return secrets::POOL_KEY.what.into(),
+            // (One part with its password's: `--only "Remote Desktop"`
+            // takes both.)
+            "remote-desktop" => return secrets::REMOTE_DESKTOP.what.into(),
             _ => {}
         }
         if let Some((name, _)) = olo_xdg::apps::our_app(stem) {
@@ -5607,6 +5615,43 @@ mod tests {
         assert_eq!((omitted, lock.metadata().unwrap().ino(), std::fs::read(&lock).unwrap()), (true, held.metadata().unwrap().ino(), b"local lock".to_vec()));
     }
 
+    /// Remote Desktop's settings are one part with its password, and
+    /// what the service keeps of this computer (its TLS key, its NLA
+    /// secret, its connections) never leaves it nor comes in from a
+    /// backup, an older one holding them too. Carried, another
+    /// computer's certificate would stand in for this one's and every
+    /// device that saved its fingerprint would be told it changed.
+    #[test]
+    fn remote_desktops_settings_come_along_and_its_keys_stay() {
+        let (base, roots) = dirs("remote-desktop");
+        let kept = roots[1].1.join("remote-desktop");
+        write_atomic(&roots[0].1.join("remote-desktop.json"), b"{\"enabled\":true}", 0o600).unwrap();
+        for (file, bytes) in [("cert.pem", "local cert"), ("key.pem", "local key"), ("recent.json", "{}"), ("seen", "1"), ("sound.json", "{}")] {
+            write_atomic(&kept.join(file), bytes.as_bytes(), 0o600).unwrap();
+        }
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let parts: Vec<String> = parts_here(&roots, &NoSystem).into_iter().filter(|p| p.0.eq_ignore_ascii_case("Remote Desktop")).map(|p| format!("{} {}", p.0, p.1)).collect();
+        assert_eq!(parts, ["Remote Desktop 1"], "the settings, in the password's part");
+        let only = Choice::only(&["Remote Desktop".into()], &parts_here(&roots, &NoSystem).into_iter().map(|p| p.0).collect::<Vec<_>>()).unwrap();
+        let mut m = export_only(&roots, &base.path().join("new.olo-backup"), &Seal::Open, &me, &only, &|_, _| {}, &no).unwrap();
+        let files: Vec<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["config/remote-desktop.json"]);
+        // A backup that holds them (made before they were left out).
+        m.files = ["config/remote-desktop.json", "state/remote-desktop/key.pem", "state/remote-desktop/nla"].map(|path| FileEntry { path: path.into(), size: 8 }).into();
+        let old = base.path().join("old.olo-backup");
+        let mut archive = tar::Builder::new(zstd::Encoder::new(File::create(&old).unwrap(), 1).unwrap());
+        append(&mut archive, MANIFEST, &serde_json::to_vec(&m).unwrap(), 0o644).unwrap();
+        for f in &m.files {
+            append(&mut archive, &f.path, b"incoming", 0o600).unwrap();
+        }
+        archive.into_inner().unwrap().finish().unwrap();
+        import(&roots, &old, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(roots[0].1.join("remote-desktop.json")).unwrap(), b"incoming");
+        assert_eq!((std::fs::read(kept.join("key.pem")).unwrap(), kept.join("nla").exists()), (b"local key".to_vec(), false));
+    }
+
     #[test]
     fn a_failed_passwords_import_leaves_vault_and_key_matched() {
         let (base, roots) = dirs("passwords-pair");
@@ -8506,8 +8551,9 @@ mod tests {
         let parts = parts_here(&roots, &NoSystem);
         let names: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
         // Its apps' files, and what goes only in a sealed backup
-        // (DiskBackup's key and its Google sign-in among them).
-        assert_eq!(names, ["DiskBackup", "GitHub", "Passwords", "Telegram", "Terminal", "Token Pool", WIFI_PART]);
+        // (DiskBackup's key and its Google sign-in among them, and the
+        // Remote Desktop password, back to this computer only).
+        assert_eq!(names, ["DiskBackup", "GitHub", "Passwords", "Remote Desktop", "Telegram", "Terminal", "Token Pool", WIFI_PART]);
         assert_eq!(parts.iter().find(|p| p.0 == "Terminal").map(|p| (p.1, p.2)), Some((1, 2)));
     }
 

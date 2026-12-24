@@ -5,6 +5,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+/// Olo's own session's id (its entry, `olo.desktop`): the one listed
+/// first, and the only one a device at the login screen over Remote
+/// Desktop signs in to.
+pub const OLO: &str = "olo";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     /// The entry's name without `.desktop` ("olo").
@@ -33,7 +38,7 @@ pub fn all(root: &Path) -> Vec<Session> {
             }
         }
     }
-    out.sort_by_key(|s| (s.id != "olo", s.name.to_lowercase()));
+    out.sort_by_key(|s| (s.id != OLO, s.name.to_lowercase()));
     out
 }
 

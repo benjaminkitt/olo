@@ -41,6 +41,7 @@ pub mod pool;
 pub mod power_button;
 pub mod power_mode;
 pub mod recording;
+pub mod remote_desktop;
 pub mod rescue;
 mod runtime;
 pub mod screen_fill;
@@ -548,8 +549,17 @@ pub enum Request {
     /// saver or lock) for as long as this connection stays open, for
     /// `why` (an app's call or video: the Inhibit portal, the
     /// ScreenSaver service). Counted among the app inhibitors.
+    ///
+    /// With `sleep_only`, only the computer's sleep for idleness waits.
+    /// The screens still dim, turn off and lock on their own timers, and
+    /// the hold isn't counted among the app inhibitors. Remote Desktop
+    /// asks this way, to stay reachable without keeping the displays lit
+    /// under the lock screen. An older app_server ignores `sleep_only`
+    /// and keeps the screens awake as well.
     KeepAwake {
         why: String,
+        #[serde(default)]
+        sleep_only: bool,
     },
     /// Clicks and keys shown on screen (app_server's `showing`: a ring
     /// where a button is pressed, a chord on a key cap), for a recording
@@ -5568,6 +5578,16 @@ mod tests {
             }
             assert_eq!(server.join().unwrap(), expected, "older app_server: {older}");
         }
+    }
+
+    /// An older olo-portal's `KeepAwake`, sent to a newer app_server while
+    /// an upgrade goes through, still keeps the screens awake. A request
+    /// that failed to parse would end an app's wake lock in the middle of
+    /// a call.
+    #[test]
+    fn an_older_programs_keep_awake_still_keeps_the_screens_awake() {
+        let request: Request = serde_json::from_str(r#"{"type":"keep_awake","why":"Chrome: Video Wake Lock"}"#).unwrap();
+        assert_eq!(request, Request::KeepAwake { why: "Chrome: Video Wake Lock".into(), sleep_only: false });
     }
 
     #[test]

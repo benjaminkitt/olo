@@ -28,6 +28,7 @@ impl TerminalView {
         let mut drawn = self.drawn.borrow_mut();
         if want != drawn.term.scrollbar().offset {
             let _ = drawn.term.scroll_to_row(want as usize);
+            drawn.frame_current = false;
             drop(drawn);
             cx.invalidate();
         }

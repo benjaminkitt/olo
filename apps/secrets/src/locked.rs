@@ -133,10 +133,10 @@ impl Note {
     /// password won't mend.
     pub fn show(&mut self, why: &str) {
         let Some(conn) = &self.conn else { return };
-        let body = if why == crate::NOT_GIVEN {
-            "Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.".to_owned()
-        } else {
-            format!("They couldn’t be opened: {why}.")
+        let body = match why {
+            crate::NOT_GIVEN => "Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.".to_owned(),
+            crate::NOT_ASKED => format!("{why}."),
+            _ => format!("They couldn’t be opened: {why}."),
         };
         let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
         hints.insert(olo_protocol::notifications::hint::TYPE, Value::from("important"));

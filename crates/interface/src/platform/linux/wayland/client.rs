@@ -35,7 +35,7 @@ use wayland_protocols::ext::session_lock::v1::client::{ext_session_lock_manager_
 use wayland_protocols::wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1};
-use wayland_protocols::wp::linux_dmabuf::zv1::client::{zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1;
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_pinch_v1, zwp_pointer_gesture_swipe_v1, zwp_pointer_gestures_v1};
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{ContentHint, ContentPurpose};
 use wayland_protocols::wp::text_input::zv3::client::{zwp_text_input_manager_v3, zwp_text_input_v3};
@@ -124,7 +124,7 @@ pub struct Globals {
     /// Olo: other programs' pictures shown over a window, in GPU memory
     /// (`Window::place_external`).
     pub subcompositor: Option<wl_subcompositor::WlSubcompositor>,
-    pub linux_dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    pub linux_dmabuf: Option<super::dmabuf::Dmabuf>,
     /// Olo: whether a person sees a window (olo-surface-sight-v1,
     /// `WindowCx::watch_sight`): app_server's direct socket alone has it.
     pub sight: Option<super::sight::OloSurfaceSightManagerV1>,
@@ -169,9 +169,7 @@ impl Globals {
             pointer_gestures: globals.bind(&qh, 1..=3, ()).ok(),
             xdg_output_manager: globals.bind(&qh, 3..=3, ()).ok(),
             subcompositor: globals.bind(&qh, 1..=1, ()).ok(),
-            // (Version 3: its formats come as events, each with its
-            // modifiers.)
-            linux_dmabuf: globals.bind(&qh, 3..=3, ()).ok(),
+            linux_dmabuf: super::dmabuf::Dmabuf::bind(&globals, &qh),
             sight: globals.bind(&qh, 1..=1, ()).ok(),
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
             raise_group: globals.bind(&qh, 1..=1, ()).ok(),
@@ -362,7 +360,7 @@ impl PendingIme {
 
 pub(crate) struct WaylandClientState {
     serial_tracker: SerialTracker,
-    globals: Globals,
+    pub(super) globals: Globals,
     /// Olo: the session's lock while this app holds it, and the
     /// connection (to send its end at once).
     session_lock: Option<ext_session_lock_v1::ExtSessionLockV1>,
@@ -376,9 +374,6 @@ pub(crate) struct WaylandClientState {
     /// Olo: the context being made on a thread of its own since the
     /// client started (`BladeContext::ahead`), for the first window.
     gpu_context_ahead: Option<std::thread::JoinHandle<anyhow::Result<BladeContext>>>,
-    /// Olo: the modifiers the compositor takes dmabufs of each format
-    /// with (linux-dmabuf's events), for external pictures.
-    dmabuf_modifiers: FxHashMap<u32, Vec<u64>>,
     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
     wl_pointer: Option<wl_pointer::WlPointer>,
     /// Olo: the pointer's pinches, and the last scale one said.
@@ -1307,7 +1302,6 @@ impl WaylandClient {
             globals,
             gpu_context: None,
             gpu_context_ahead: Some(BladeContext::ahead()),
-            dmabuf_modifiers: FxHashMap::default(),
             session_lock: None,
             connection: conn.clone(),
             wl_seat: seat,
@@ -1391,6 +1385,7 @@ impl WaylandClient {
         CLIENT.with(|c| *c.borrow_mut() = Rc::downgrade(&state));
         // Olo: the displays read now (and the seat), before the first
         // window opens: it draws its first frame for the one it opens on.
+        // The dmabufs the compositor takes come with them.
         if let Err(e) = event_queue.roundtrip(&mut WaylandClientStatePtr(Rc::downgrade(&state))) {
             log::warn!("reading the displays: {e}");
         }
@@ -1733,13 +1728,12 @@ impl LinuxClient for WaylandClient {
         state.lingering
     }
 
-    fn external_modifiers(&self, fourcc: u32) -> Vec<u64> {
+    fn external_layouts(&self, fourcc: u32) -> crate::ExternalLayouts {
         let state = self.0.borrow();
-        let g = &state.globals;
-        if g.subcompositor.is_none() || g.viewporter.is_none() || g.linux_dmabuf.is_none() {
-            return Vec::new();
-        }
-        state.dmabuf_modifiers.get(&fourcc).cloned().unwrap_or_default()
+        let Globals { subcompositor: Some(_), viewporter: Some(_), linux_dmabuf: Some(dmabuf), .. } = &state.globals else {
+            return crate::ExternalLayouts::default();
+        };
+        dmabuf.known.borrow().layouts(fourcc)
     }
 
     fn own_clipboard(&self) -> Option<crate::ClipboardItem> {
@@ -1954,20 +1948,6 @@ delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
 delegate_noop!(WaylandClientStatePtr: ignore wl_subcompositor::WlSubcompositor);
 delegate_noop!(WaylandClientStatePtr: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1);
-
-impl Dispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for WaylandClientStatePtr {
-    fn event(this: &mut Self, _: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, event: zwp_linux_dmabuf_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let zwp_linux_dmabuf_v1::Event::Modifier { format, modifier_hi, modifier_lo } = event {
-            let client = this.get_client();
-            let mut state = client.borrow_mut();
-            let modifier = (u64::from(modifier_hi) << 32) | u64::from(modifier_lo);
-            let list = state.dmabuf_modifiers.entry(format).or_default();
-            if !list.contains(&modifier) {
-                list.push(modifier);
-            }
-        }
-    }
-}
 
 /// Olo: an external picture's buffer (`Window::set_external_buffer`):
 /// its id, told to its owner when the compositor lets it go.

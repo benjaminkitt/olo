@@ -47,7 +47,7 @@ use futures::task::{Context, Poll};
 use kex::ClientKex;
 use log::{debug, error, trace, warn};
 use russh_util::time::Instant;
-use ssh_encoding::{Decode, Encode};
+use ssh_encoding::{Decode, Decoder, Encode};
 use ssh_key::{Algorithm, Certificate, HashAlg, PrivateKey, PublicKey};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::pin;
@@ -1763,7 +1763,7 @@ impl Session {
         &mut self,
         pkt: &IncomingSshPacket,
     ) -> Result<RemoteDisconnectInfo, Error> {
-        let mut r = &pkt.buffer[..];
+        let mut r = Decoder::new(&pkt.buffer[..])?;
         u8::decode(&mut r)?; // skip message type
         self.common.disconnected = true;
 
@@ -1945,6 +1945,17 @@ impl Session {
                 },
             ) => self.exec(id, want_reply, &command)?,
             Msg::Channel(id, ChannelMsg::Signal { signal }) => self.signal(id, signal)?,
+            Msg::Channel(id, ChannelMsg::SignalAndClose { signal }) => {
+                self.signal(id, signal)?;
+                // Abandon this channel's unsent data so close removes the
+                // channel now, before an already dequeued Exec can run.
+                if let Some(enc) = &mut self.common.encrypted
+                    && let Some(channel) = enc.channels.get_mut(&id)
+                {
+                    channel.pending_data.clear();
+                }
+                self.close(id)?;
+            }
             Msg::Channel(id, ChannelMsg::RequestSubsystem { want_reply, name }) => {
                 self.request_subsystem(want_reply, id, &name)?
             }
@@ -2401,6 +2412,80 @@ mod tests {
         (session, sender, reply_receiver)
     }
 
+    #[tokio::test]
+    async fn issue209_priority_cancel_cannot_interleave_with_dequeued_exec() {
+        for (exec_first, pending_data, priority) in [(true, false, true), (false, false, true), (false, true, true), (true, false, false)] {
+            let (mut session, sender, _replies) = keyboard_interactive_session();
+            let enc = session.common.encrypted.as_mut().unwrap();
+            enc.state = EncryptedState::Authenticated;
+            let id = enc.new_channel(1024, 1024);
+            enc.channels.get_mut(&id).unwrap().confirm(&crate::parsing::ChannelOpenConfirmation {
+                recipient_channel: id.0,
+                sender_channel: 42,
+                initial_window_size: if pending_data { 0 } else { 1024 },
+                maximum_packet_size: 1024,
+            });
+            let (mut channel, channel_ref) = Channel::new(id, sender, 1024, 1024, 4);
+            if priority {
+                channel.write_half.close_sender = Some(session.priority_sender.clone());
+            }
+            session.channels.insert(id, channel_ref);
+            let (reader, writer) = channel.split();
+            drop(reader);
+            if pending_data {
+                session.handle_msg(Msg::Channel(id, ChannelMsg::Data { data: bytes::Bytes::from_static(b"unsent") })).unwrap();
+                assert!(session.common.encrypted.as_ref().unwrap().has_pending_data(id));
+            }
+
+            writer.exec(true, b"fixture".to_vec()).await.unwrap();
+            let exec = session.receiver.try_recv().unwrap();
+            if exec_first {
+                session.handle_msg(exec).unwrap();
+                writer.signal_and_close_ahead(Sig::KILL).await;
+            } else {
+                writer.signal_and_close_ahead(Sig::KILL).await;
+                // The driver dequeued Exec before checking the priority queue.
+                // Dispatch the first priority message, as if the sender had
+                // been paused before it could send another.
+                let cancel = session.priority_receiver.try_recv().unwrap();
+                session.handle_msg(cancel).unwrap();
+                session.handle_msg(exec).unwrap();
+            }
+            session.drain_priority_msgs().unwrap();
+            while let Ok(queued) = session.receiver.try_recv() {
+                session.handle_msg(queued).unwrap();
+            }
+
+            let enc = session.common.encrypted.as_ref().unwrap();
+            let mut written = enc.write.as_slice();
+            let mut requests = Vec::new();
+            while !written.is_empty() {
+                let len = u32::decode(&mut written).unwrap() as usize;
+                let (mut packet, rest) = written.split_at(len);
+                written = rest;
+                let kind = u8::decode(&mut packet).unwrap();
+                assert_eq!(u32::decode(&mut packet).unwrap(), 42);
+                match kind {
+                    msg::CHANNEL_REQUEST => {
+                        let request = String::decode(&mut packet).unwrap();
+                        if request == "signal" {
+                            assert_eq!(u8::decode(&mut packet).unwrap(), 0);
+                            assert_eq!(String::decode(&mut packet).unwrap(), "KILL");
+                        }
+                        requests.push(request);
+                    }
+                    msg::CHANNEL_CLOSE => requests.push("close".into()),
+                    _ => panic!("unexpected packet kind {kind}"),
+                }
+            }
+            let expected: &[&str] = if exec_first { &["exec", "signal", "close"] } else { &["signal", "close"] };
+            assert_eq!(requests, expected);
+            assert!(!session.channels.contains_key(&id));
+            assert!(!enc.channels.contains_key(&id));
+            assert!(enc.closing_channels.contains(&id));
+        }
+    }
+
     const HOSTKEYS_SESSION_ID: &[u8] = b"hostkeys-session-id";
 
     /// An authenticated session with one outstanding `hostkeys-prove-00` request.
@@ -2446,7 +2531,7 @@ mod tests {
 
         let written = session.common.encrypted.as_ref().unwrap().write.to_vec();
         let packet_len = u32::from_be_bytes(written[..4].try_into().unwrap()) as usize;
-        let mut payload = &written[4..4 + packet_len];
+        let mut payload = Decoder::new(&written[4..4 + packet_len]).unwrap();
 
         assert_eq!(
             u8::decode(&mut payload).unwrap(),
@@ -2465,7 +2550,7 @@ mod tests {
             Vec::<u8>::decode(&mut payload).unwrap(),
             host_key.public_key().to_bytes().unwrap()
         );
-        assert!(payload.is_empty());
+        assert!(payload.is_finished());
 
         assert!(matches!(
             session.open_global_requests.front(),

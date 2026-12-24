@@ -395,7 +395,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// go with all its buffers.
     fn set_external_buffer(&self, _key: u64, buffer: Option<ExternalBuffer>) {
         if let Some(b) = buffer {
-            (b.released)(b.id)
+            b.refuse();
         }
     }
     fn present_external(&self, _key: u64, frame: ExternalFrame) {
@@ -597,12 +597,43 @@ pub struct ExternalBuffer {
     /// Told the id once the compositor no longer reads the memory, to be
     /// drawn into again; called on any thread.
     pub released: Arc<dyn Fn(u64) + Send + Sync>,
+    /// Told the id, before `released`, if the compositor doesn't take the
+    /// picture's layout, as when the desktop moved to another GPU after
+    /// it was made. [`crate::external_layouts`] says what it takes now.
+    /// Called on the display thread, for a picture given to
+    /// [`crate::Window::set_external_buffer`] (an [`ExternalFrame`] says
+    /// so itself).
+    pub refused: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+}
+
+impl ExternalBuffer {
+    /// Back to its owner, never shown.
+    pub(crate) fn refuse(&self) {
+        if let Some(refused) = &self.refused {
+            refused(self.id);
+        }
+        (self.released)(self.id);
+    }
 }
 
 impl std::fmt::Debug for ExternalBuffer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExternalBuffer").field("id", &self.id).field("width", &self.width).field("height", &self.height).field("fourcc", &self.fourcc).field("modifier", &self.modifier).finish()
     }
+}
+
+/// Olo: the layouts in memory another program's pictures of one format
+/// can have for the compositor to show them ([`crate::external_layouts`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExternalLayouts {
+    /// Their DRM format modifiers. Empty: such pictures can't be shown
+    /// from the GPU.
+    pub modifiers: Vec<u64>,
+    /// The GPU the desktop draws with, which reads those layouts: the
+    /// DRM device number (`dev_t`) of its card or of its render node.
+    /// None where the compositor doesn't say (linux-dmabuf before
+    /// version 4) or draws in software.
+    pub gpu: Option<u64>,
 }
 
 /// Olo: one plane of an [`ExternalBuffer`].
@@ -850,6 +881,16 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>>;
     fn rasterize_glyph(&self, params: &RenderGlyphParams, raster_bounds: Bounds<DevicePixels>) -> Result<(Size<DevicePixels>, Vec<u8>)>;
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
+    /// Olo: [`layout_line`](Self::layout_line) for a secret's text, with
+    /// no word of it kept for the next line that has it.
+    fn layout_secret_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        self.layout_line(text, font_size, runs)
+    }
+    /// Olo: whether a word kept holds `text`.
+    #[cfg(any(test, feature = "test-support"))]
+    fn keeps_text(&self, _text: &str) -> bool {
+        false
+    }
 }
 
 pub(crate) struct NoopTextSystem;

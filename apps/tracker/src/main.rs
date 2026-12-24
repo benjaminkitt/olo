@@ -74,6 +74,7 @@ const APP_ID: &str = "olo.tracker";
 pub enum ToHub {
     // ---- from workers ----
     JobDone(u64, ops::Outcome),
+    TrashRecoveryWarning(ops::Leftovers),
     /// A job has been running a while: time to show the status window.
     JobSlow(u64),
     /// Files changed in folders being shown.
@@ -1449,6 +1450,7 @@ impl Hub {
                 }
             }
             ToHub::JobDone(id, outcome) => self.job_done(id, outcome),
+            ToHub::TrashRecoveryWarning(left) => say_leftovers_alone(left),
             ToHub::Changed(changes) => self.changed(changes),
             ToHub::Marks(dir, names) => {
                 if backups::answered(dir, names, &olo_kit::proxy()) {
@@ -1711,9 +1713,18 @@ fn main() {
         // Tracker killed, the power gone — is put back as this one starts:
         // off the window thread, and seen by whoever watches the Trash.)
         let _ = std::thread::Builder::new().name("trash-recover".into()).spawn(|| {
-            let back = ops::recover_trash(&fs::trash_dir());
+            let (back, kept) = ops::recover_trash(&fs::trash_dir());
             if back > 0 {
                 tracing::info!("tracker: {back} items an emptying cut short left are back in the Trash");
+            }
+            for (name, dir) in &kept.items {
+                tracing::warn!(item = ?name, stage = ?dir, "tracker: an item could not be put back in the Trash");
+            }
+            for (dir, error) in &kept.unreadable {
+                tracing::warn!(folder = ?dir, error = %error, "tracker: could not read a Trash recovery folder");
+            }
+            if let Some(left) = ops::recovery_leftovers(&kept) {
+                to_hub(ToHub::TrashRecoveryWarning(left));
             }
         });
         workspaces::follow();

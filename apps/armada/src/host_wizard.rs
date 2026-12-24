@@ -143,6 +143,7 @@ pub enum WizardMsg {
 pub struct HostSetupWizard {
     /// The listed host this sets up again ([`HostSetupWizard::open_for`]).
     host_id: Option<String>,
+    project: Option<String>,
     /// Its SSH keys permission, kept ([`crate::config::HostEntry::ssh_keys`]).
     ssh_keys: bool,
     stage: Stage,
@@ -367,22 +368,27 @@ impl HostSetupWizard {
     /// known of it is filled in, and it goes straight to looking at the host: set-up
     /// does only what the host lacks, so running it again is safe.
     pub fn open_for(host: HostEntry, user: LocalUserConfig, held: bool, on_complete: OnWizardComplete) {
-        Self::open_for_host(host, user, false, held, on_complete);
+        Self::open_for_host(host, user, false, held, None, on_complete);
+    }
+
+    pub(crate) fn open_update_for(host: HostEntry, user: LocalUserConfig, held: bool, project: Option<String>, on_complete: OnWizardComplete) {
+        Self::open_for_host(host, user, false, held, project, on_complete);
     }
 
     /// [`Self::open_for`], with Take Back ticked: the host's notice's and Manage Hosts'
     /// Take Back…. The person still sees the plan, and its step, before anything is run.
     pub fn open_to_take_back(host: HostEntry, user: LocalUserConfig, held: bool, on_complete: OnWizardComplete) {
-        Self::open_for_host(host, user, true, held, on_complete);
+        Self::open_for_host(host, user, true, held, None, on_complete);
     }
 
-    fn open_for_host(host: HostEntry, user: LocalUserConfig, take_back_sudo: bool, held: bool, on_complete: OnWizardComplete) {
+    fn open_for_host(host: HostEntry, user: LocalUserConfig, take_back_sudo: bool, held: bool, project: Option<String>, on_complete: OnWizardComplete) {
         // (Fixed: it follows what it shows down as well as up. One the person can size is
         // never made shorter, and a short page stood in the tall one's window.)
         let opts = WindowOptions { fixed: true, ..WindowOptions::new("Set Up Olo Agent Armada Host", WIZARD_WIDTH, 120.0).dialog().child() };
         open_window(opts, move |cx| {
             let mut this = Self::new(user, host.is_local(), on_complete, cx);
             this.host_id = Some(host.id.clone());
+            this.project = project;
             this.held = held;
             this.ssh_keys = host.ssh_keys;
             this.sudo_kept = host.agents_sudo_kept;
@@ -455,6 +461,7 @@ impl HostSetupWizard {
 
         Self {
             host_id: None,
+            project: None,
             // (A host made now: off till the person turns it on in Edit Host.)
             ssh_keys: crate::config::NEW_HOSTS_SSH_KEYS,
             stage: Stage::Configure,
@@ -1004,15 +1011,13 @@ impl HostSetupWizard {
         if let Some(limits) = &success.limits {
             rows.push(("Limits:", limits.row()));
         }
-        if !success.screens_held.is_empty() {
-            rows.push(("Agent Screens:", olo_kit::tr!("Waiting for {} to stop", success.screens_held.join(", "))));
-        }
-
         let p = theme::palette();
         let warn_ink = crate::warning_ink_on(p.panel_background, &p);
         let held_note = (!success.screens_held.is_empty()).then(|| {
-            let names = success.screens_held.join(", ");
-            olo_kit::tr!("Agent Screens will update automatically once {} stops. Running screens were not interrupted.", names)
+            let names = crate::screens_tab::held_screens_summary(&success.screens_held, &success.screen_details, self.project.as_deref(), |_| None);
+            let waiting = olo_kit::tr!("Waiting for running screens to stop: {}.", names);
+            let automatic = olo_kit::words::tr("Agent Screens updates by itself when the screens have stopped.");
+            format!("{waiting} {automatic}")
         });
 
         AlertFrame::new("info")
@@ -2493,6 +2498,52 @@ impl View for HostDeprovisionWizard {
 mod tests {
     use super::*;
     use crate::projects::test_host::{ask, press_key};
+
+    fn done_with_screens_waiting() -> olo_kit::WindowHandle<HostSetupWizard> {
+        use olo_armada_proto::RemoteScreenInfo;
+
+        let host = HostDeprovisionWizard::preview_host();
+        let screens = vec![
+            RemoteScreenInfo { screen_id: "web@run1".into(), name: "Browser review".into(), tree_id: Some("website".into()), ..Default::default() },
+            RemoteScreenInfo { screen_id: "drafts@run2".into(), name: "Private drafts".into(), tree_id: Some("billing".into()), ..Default::default() },
+        ];
+        let success = SetupSuccess {
+            host_entry: host,
+            daemon_version: "2026.12.22".into(),
+            transport_label: "SSH".into(),
+            rex_untouched: true,
+            limits: None,
+            screens_held: screens.iter().map(|screen| screen.screen_id.clone()).collect(),
+            screen_details: screens,
+            deferred_notes: Vec::new(),
+        };
+        let opts = WindowOptions { fixed: true, ..WindowOptions::new("Set Up Olo Agent Armada Host", WIZARD_WIDTH, 120.0).dialog().child() };
+        open_window(opts, move |cx| {
+            let mut wizard = HostSetupWizard::new(LocalUserConfig::default(), false, Arc::new(|_, _| {}), cx);
+            wizard.project = Some("website".into());
+            wizard.stage = Stage::Done { success: Box::new(success) };
+            wizard
+        })
+    }
+
+    #[test]
+    fn issue209_setup_done_names_only_screens_in_scope() {
+        if std::env::var_os("OLO_TEST_DESKTOP").as_deref() == Some(std::ffi::OsStr::new("wizard209")) {
+            olo_kit::run("olo.armada.wizard-test", |_| {
+                done_with_screens_waiting();
+            });
+            return;
+        }
+
+        let _lint = olo_kit::lint::Lint::new();
+        let window = done_with_screens_waiting();
+        olo_kit::lint::settle(&window);
+        let words = olo_kit::lint::nodes(&window).into_iter().filter_map(|node| node.name).collect::<Vec<_>>().join(" ");
+        window.close();
+        assert!(words.contains("Browser review and 1 in another project"), "{words}");
+        assert!(words.contains("Agent Screens updates by itself when the screens have stopped."), "{words}");
+        assert!(!words.contains("@run") && !words.contains("Private drafts") && !words.contains("Update Now"), "{words}");
+    }
 
     /// The deprovision wizard's question, with nothing on the host to take away, asks
     /// Remove Host (from this computer's list) with Back on the right, the default: a Return

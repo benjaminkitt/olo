@@ -118,6 +118,15 @@ impl ArmadaEngine {
         self.takes_account_runs() && !matches!(self.db.get_meta(&key(cli)), Ok(None))
     }
 
+    /// Saves how far a change of how `cli` signs in has come, or that it is done. (Counted, so
+    /// that a start can tell without the database that one began since it asked: a change is
+    /// first saved with the account's lock held alone, and a start reads the count with that
+    /// lock held too.)
+    pub(super) fn save_mode_change(&self, cli: CliKind, intent: Option<&str>) -> Result<()> {
+        self.ownership.mode_saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.db.set_meta(&key(cli), intent).map_err(|_| State::Uncertain)
+    }
+
     pub(super) fn affected(&self, cli: CliKind) -> Result<Vec<Affected>> {
         let jobs = self.db.list_unfinished_jobs().map_err(|_| State::Uncertain)?;
         let mut rows = Vec::new();
@@ -278,7 +287,7 @@ impl ArmadaEngine {
         for notice in intent.notices.values() {
             self.db.set_meta(&notice.id, None).map_err(|_| State::Uncertain)?;
         }
-        self.db.set_meta(&key(cli), None).map_err(|_| State::Uncertain)
+        self.save_mode_change(cli, None)
     }
 
     /// Whether the program can change hands now. What is wrong with it
@@ -384,7 +393,7 @@ struct Intent {
 impl Intent {
     fn save(&self, engine: &ArmadaEngine) -> Result<()> {
         let text = serde_json::to_string(self).map_err(|_| State::Conflict)?;
-        engine.db.set_meta(&key(self.plan.cli), Some(&text)).map_err(|_| State::Uncertain)
+        engine.save_mode_change(self.plan.cli, Some(&text))
     }
 }
 

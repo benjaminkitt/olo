@@ -2,7 +2,7 @@
 //! `org.freedesktop.secrets` while nobody answers for it, in an Olo
 //! session (olo-session describes it so in the runtime folder's
 //! services, which the bus reads before the system's: graphical.rs's
-//! `name_keyring`).
+//! `KEYRING`).
 //!
 //! Without it, a program asking for a secret at login before olo-secrets
 //! had the name (Token Manager's service and DiskBackup's look up their

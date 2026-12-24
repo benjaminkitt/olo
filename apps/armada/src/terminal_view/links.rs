@@ -201,8 +201,17 @@ impl TerminalView {
         let changed = {
             let drawn = self.drawn.borrow();
             let paths = &self.paths;
-            links::hover_at(&self.visual, &metrics, PADDING, at, |col, row| {
-                let hover = links::link_finding(&drawn.term, col, row, finding)?;
+            let use_frame = drawn.frame_current && drawn.frame.header.is_some();
+            if !use_frame {
+                self.visual.clear_hover_cache();
+            }
+            let stamp = (drawn.frame.owner, drawn.frame.revision);
+            let hit = links::hover_at_stamped(&self.visual, &metrics, PADDING, at, stamp, |col, row| {
+                let hover = if use_frame {
+                    links::link_finding_in_frame(&drawn.frame, &drawn.term, col, row, finding)?
+                } else {
+                    links::link_finding(&drawn.term, col, row, finding)?
+                };
                 match path_ask(&hover.target).filter(|_| paths.on) {
                     Some(path) => match paths.looked.get(&path.written) {
                         Some(Some(Ok(Some(_)))) => Some(hover),
@@ -214,7 +223,11 @@ impl TerminalView {
                     },
                     None => Some(hover),
                 }
-            })
+            });
+            if !use_frame {
+                self.visual.clear_hover_cache();
+            }
+            hit
         };
         if let Some(path) = ask {
             self.paths.looked.insert(path.written.clone(), None);
@@ -256,6 +269,7 @@ impl TerminalView {
     fn links_held(&mut self, held: bool) {
         if self.paths.held && !held {
             self.paths.looked.clear();
+            self.visual.clear_hover_cache();
         }
         self.paths.held = held;
     }
@@ -268,6 +282,7 @@ impl TerminalView {
         }
         if let Some(slot) = self.paths.looked.get_mut(written) {
             *slot = Some(look);
+            self.visual.clear_hover_cache();
             let at = self.visual.pointer.get().filter(|_| self.paths.held);
             self.find_link(at, cx);
         }
@@ -289,7 +304,13 @@ impl TerminalView {
     fn path_at(&self, at: Point<Pixels>) -> Option<PathAsk> {
         let metrics = self.metrics.as_ref().filter(|_| self.paths.on)?;
         let (col, row) = metrics.cell_at(self.visual.bounds.get(), PADDING, at, self.visual.shift.get());
-        path_ask(&links::link_finding(&self.drawn.borrow().term, col, row, self.finding())?.target)
+        let drawn = self.drawn.borrow();
+        let hover = if drawn.frame_current && drawn.frame.header.is_some() {
+            links::link_finding_in_frame(&drawn.frame, &drawn.term, col, row, self.finding())?
+        } else {
+            links::link_finding(&drawn.term, col, row, self.finding())?
+        };
+        path_ask(&hover.target)
     }
 
     /// A path clicked (`chosen`: in the menu) whose host hasn't said it is there: shown

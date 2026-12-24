@@ -4,7 +4,77 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-24
+
+### Browser: HTML files from this computer
+
+*00:46* — Type the path of an HTML file in the address bar and Return opens it. The panel shows the path from the home folder. For any other local file it says which files Browser opens, and offers no search, so the path is never sent to the search provider. Open Page… in the File menu is now Open File…, and it is in the ⋮ menu too.
+
+![Browser: HTML files from this computer](2026-12-24/004657-browser-html-files-from-this-computer.png)
+
+## 2026-12-23
+
+### Remote Desktop: before sign-in that couldn't start
+
+*08:22* — Remote Desktop's panel while its service for before sign-in can't start. The box stays ticked, with “Connections before sign-in could not be allowed.” under it, until the service answers again or the box is unticked. Under “Play sound on the other device”, the note now says the connected device didn’t ask for sound, at the size of the panel's other notes.
+
+![Remote Desktop: before sign-in that couldn't start](2026-12-23/082200-remote-desktop-before-sign-in-that-couldn-t-star.png)
+
+### Remote Desktop: the review's fixes
+
+*04:22* — The panel after the review of pull request 226. Sound and clipboard sharing stay changeable while a device is connected, with a note when the connected device didn’t ask for sound. One warning names every open network that can reach the sign-in. The address follows the networks ticked in Listen On, and the password shows on one line. The panel reads its files off the UI thread, keeps unsaved changes when the files change, and says when a change could not be saved.
+
+![Remote Desktop: the review's fixes](2026-12-23/042238-remote-desktop-the-review-s-fixes.png)
+
 ## 2026-12-22
+
+### Remote Desktop's notices
+
+*17:55* — When you are back at the computer, Olo tells you what came while you were away: a device that was connected and when, and five wrong passwords from one address.
+
+![Remote Desktop's notices](2026-12-22/175537-remote-desktop-s-notices.png)
+
+### The lock screen names the last remote session
+
+*17:55* — After a device disconnects, the computer stays locked, and the lock screen says which device was connected and when.
+
+![The lock screen names the last remote session](2026-12-22/175537-the-lock-screen-names-the-last-remote-session.png)
+
+### Deskbar: a device using this computer
+
+*17:55* — While a device is connected over Remote Desktop, Deskbar's tray shows a monitor with a red dot. Its menu names the device and has Disconnect and Remote Desktop Preferences.
+
+![Deskbar: a device using this computer](2026-12-22/175537-deskbar-a-device-using-this-computer.png)
+
+### Preferences: Remote Desktop
+
+*17:55* — The new panel while a device is connected. The box at the top names the device and has Disconnect. Under it is what the other device needs (address, user name, password, fingerprint), the networks Remote Desktop answers on, its options and the last connections.
+
+![Preferences: Remote Desktop](2026-12-22/175537-preferences-remote-desktop.png)
+
+### Login screen: where a remote device is connected from
+
+*16:24* — While a device is at the login screen through Remote Desktop, a line under the panel says where it is connected from, and only the person allowed to sign in that way is offered (#152).
+
+![Login screen: where a remote device is connected from](2026-12-22/162426-login-screen-where-a-remote-device-is-connected-.png)
+
+### The locked notice says when Authentication isn't running
+
+*13:45* — With Authentication stopped in Preferences ▸ Services, Olo has no window to ask for the login password in. The notice that programs' secrets are locked now says so and names where to start it. Unlock… then brings the prompt.
+
+![The locked notice says when Authentication isn't running](2026-12-22/134533-the-locked-notice-says-when-authentication-isn-t.png)
+
+### The first login asks for the password in Olo's own window
+
+*13:45* — A first login on Fedora, before and after. On the left, GTK's gcr-prompter asked for the password of the secrets programs keep, in a window with no explanation, because Olo's prompt was still starting. The request now waits for Olo's prompt (right), also while Olo's agent restarts.
+
+![The first login asks for the password in Olo's own window](2026-12-22/134533-the-first-login-asks-for-the-password-in-olo-s-o.png)
+
+### Armada: a Vault item’s details under the list
+
+*06:31* — Selecting an item in the Vault tab shows its username, websites, fields by section and attachments under the list, with its tags, who added it and where it came from beside them. A secret stays as dots until the person presses Reveal or Copy. Each row’s menu has Copy Reference, a line for an agent that names the field and the command that reads it, without the value. Import from Passwords now brings empty fields, every website, sections and attachments.
+
+![Armada: a Vault item’s details under the list](2026-12-22/063132-armada-a-vault-item-s-details-under-the-list.png)
 
 ### Helm's tiles use the terminal colours you chose
 
@@ -13,6 +83,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 ![Helm's tiles use the terminal colours you chose](2026-12-22/011221-helm-s-tiles-use-the-terminal-colours-you-chose.png)
 
 ## 2026-12-21
+
+### MCP servers for Antigravity and Pi
+
+*22:17* — Armada now gives a project's MCP servers to Antigravity and Pi as well as Claude Code and Codex. Each program has its own check box, and the Status column says where an OAuth server is signed in: Codex here, the others at the agent's terminal.
+
+![MCP servers for Antigravity and Pi](2026-12-21/221720-mcp-servers-for-antigravity-and-pi.png)
 
 ### Agents tree: one grid, and folds that say what they hide
 
@@ -37,6 +113,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *03:28* — View ▸ Terminal ▸ Scrollback on This Host sets how many lines of history every terminal on the host keeps: 10,000, 25,000 or 50,000. A number set with oa daemon scrollback, here 32,000, shows in its place by size. Before, a terminal kept about a thousand lines.
 
 ![Armada: Scrollback on This Host](2026-12-21/032846-armada-scrollback-on-this-host.png)
+
+### Update Agent Screens while screens run
+
+*00:51* — Armada lists which screens will reload before it updates Agent Screens. It shows other projects’ screens by count and lets you wait for the automatic update.
+
+![Update Agent Screens while screens run](2026-12-21/005126-update-agent-screens-while-screens-run.png)
 
 ### Armada: Providers says why a sign-in mode change didn’t start
 

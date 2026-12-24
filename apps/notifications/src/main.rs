@@ -1720,10 +1720,12 @@ pub fn icons_made() -> u64 {
 }
 
 /// The program a notification's own app is, if it's one of Olo's: by its
-/// desktop entry ("olo-terminal", "olo-terminal.desktop").
+/// desktop entry ("olo-terminal", "olo-terminal.desktop"). Preferences
+/// isn't among the apps Deskbar lists, and its notes are Remote
+/// Desktop's.
 pub fn own_program(desktop_entry: Option<&str>) -> Option<&'static str> {
     let entry = desktop_entry?.trim_end_matches(".desktop");
-    olo_xdg::apps::OUR_APPS.iter().map(|(bin, ..)| *bin).find(|bin| *bin == entry)
+    olo_xdg::apps::OUR_APPS.iter().map(|(bin, ..)| *bin).chain(["olo-preferences"]).find(|bin| *bin == entry)
 }
 
 /// What each of Olo's apps may be started again with for a notification
@@ -1748,6 +1750,9 @@ const RELAUNCHES: &[(&str, &str, usize)] = &[
     ("olo-styled-edit", olo_protocol::notifications::SHOW_SAVED, 0),
     // Viewer's Save All, as StyledEdit's: `--show-saved=RECEIPT`.
     ("olo-viewer", olo_protocol::notifications::SHOW_SAVED, 0),
+    // Remote Desktop's notices (a session while the person was away,
+    // failed sign-ins): its panel, and no other.
+    ("olo-preferences", "remote-desktop", 0),
 ];
 
 /// Whether `program` shows a Save All receipt for a note

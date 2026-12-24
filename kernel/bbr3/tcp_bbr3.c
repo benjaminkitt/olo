@@ -17,8 +17,8 @@
  *
  * - Its state doesn't fit the room a socket has for a congestion control
  *   (104 bytes; the patches make it 144): it is allocated (bbr3_init(),
- *   bbr3_release()), and until there's memory for it the connection runs
- *   Reno's window (bbr3_without_state()).
+ *   bbr3_release()). Before bbr3_init(), and until there's memory for it,
+ *   the connection runs Reno's window (bbr3_without_state()).
  * - The packets in flight and the packets lost so far when a packet was
  *   sent (the patches' tx.in_flight and tx.lost, recorded in each
  *   packet) are looked up in a log of snapshots (bbr3_olo.h), for a rate
@@ -2349,20 +2349,51 @@ static inline void bbr3_check_lost(const struct sock *sk, u32 pcount) {}
 static inline void bbr3_check_tlp(void) {}
 static inline void bbr3_check_ended(const struct sock *sk) {}
 static inline bool bbr3_fail_alloc(void) { return false; }
+static inline void bbr3_check_allocated(void) {}
+static inline void bbr3_free_state(struct bbr3_sock *state)
+{
+	kfree_rcu(state, rcu);
+}
 static inline u64 bbr3_timed(void) { return 0; }
 static inline void bbr3_time(int what, u64 since) {}
 static inline int bbr3_selfcheck_start(void) { return 0; }
 static inline void bbr3_selfcheck_stop(void) {}
 #endif
 
+static void bbr3_release(struct sock *sk)
+{
+	struct bbr3_priv *priv = inet_csk_ca(sk);
+	struct bbr3_sock *state = bbr3_sk(sk);
+
+	if (!state) {
+		/* (Another socket's, copied here: not ours to free.) */
+		WRITE_ONCE(priv->state, NULL);
+		return;
+	}
+	bbr3_check_ended(sk);
+	WRITE_ONCE(priv->state, NULL);
+	bbr3_tx_free(&state->tx);
+	/* (bbr3_get_info() may be reading it on another processor.) */
+	bbr3_free_state(state);
+}
+
+/* Give the connection a state. Only this stores one in the socket's room,
+ * and it first releases a state the connection already has: the room holds
+ * the only pointer to it, so replacing that pointer would leak it.
+ */
 static struct bbr3_sock *bbr3_alloc(struct sock *sk)
 {
 	struct bbr3_priv *priv = inet_csk_ca(sk);
-	struct bbr3_sock *state = bbr3_fail_alloc() ? NULL :
-		kzalloc(sizeof(*state), GFP_ATOMIC | __GFP_NOWARN);
+	struct bbr3_sock *state;
 
-	if (state)
+	if (unlikely(bbr3_sk(sk)))
+		bbr3_release(sk);
+	state = bbr3_fail_alloc() ? NULL :
+		kzalloc(sizeof(*state), GFP_ATOMIC | __GFP_NOWARN);
+	if (state) {
 		state->sk = sk;
+		bbr3_check_allocated();
+	}
 	WRITE_ONCE(priv->state, state);
 	return state;
 }
@@ -2379,34 +2410,27 @@ static void bbr3_init(struct sock *sk)
 	bbr3_check_began(sk);
 }
 
-static void bbr3_release(struct sock *sk)
-{
-	struct bbr3_priv *priv = inet_csk_ca(sk);
-	struct bbr3_sock *state = bbr3_sk(sk);
-
-	if (!state) {
-		/* (Another socket's, copied here: not ours to free.) */
-		WRITE_ONCE(priv->state, NULL);
-		return;
-	}
-	bbr3_check_ended(sk);
-	WRITE_ONCE(priv->state, NULL);
-	bbr3_tx_free(&state->tx);
-	/* (bbr3_get_info() may be reading it on another processor.) */
-	kfree_rcu(state, rcu);
-}
-
-/* A connection whose state there was no memory for when it began: tried
- * again here, at each ACK. Until there is, Reno's window, the least that
- * keeps the connection neither stuck nor unchecked (TCP's own response to
- * loss isn't run for a congestion control that sets the window itself).
+/* An ACK for a connection that has no state, for one of two reasons.
+ *
+ * TCP hasn't called bbr3_init() yet. The ACK of an outgoing connection's
+ * SYN goes through tcp_ack() first, and tcp_finish_connect() initializes
+ * the congestion control after it. Nothing is allocated for that ACK:
+ * bbr3_init() would replace the state, and TCP calls bbr3_release() only
+ * once the congestion control is initialized, so it would never be freed.
+ *
+ * Or bbr3_init() found no memory for it: it is tried again here, at each
+ * ACK.
+ *
+ * Until there is a state, Reno's window, the least that keeps the
+ * connection neither stuck nor unchecked (TCP's own response to loss
+ * isn't run for a congestion control that sets the window itself).
  */
 static struct bbr3_sock *bbr3_without_state(struct sock *sk, u32 ack,
 					    const struct rate_sample *rs)
 {
 	struct tcp_sock *tp = tcp_sk(sk);
 
-	if (bbr3_alloc(sk)) {
+	if (inet_csk(sk)->icsk_ca_initialized && bbr3_alloc(sk)) {
 		bbr_init(sk);
 		bbr3_tx_note(sk, &bbr3_sk(sk)->tx);
 		bbr3_check_began(sk);

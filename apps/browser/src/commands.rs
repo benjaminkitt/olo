@@ -57,10 +57,12 @@ impl Browser {
         let input = self.address.read(cx).text().trim();
         let query = input.to_lowercase();
         let mut choices = Vec::new();
-        if let Some(url) = session::address(input) {
-            choices.push(Suggestion { history: None, kind: tr("Go to"), label: url.to_string(), url: String::new(), command: "go".into() });
+        if let Some(url) = session::typed(input) {
+            choices.push(Suggestion { history: None, kind: tr("Go to"), label: crate::ui::address_label(url.as_str()), url: String::new(), command: "go".into() });
         }
-        if !crate::preferences::options().local_suggestions {
+        // Return takes the first row. A site whose address holds the same
+        // words must not open for a path on this computer.
+        if session::names_file(input) || !crate::preferences::options().local_suggestions {
             return choices;
         }
         let matches = |name: &str, url: &str| name.to_lowercase().contains(&query) || url.to_lowercase().contains(&query);
@@ -104,8 +106,11 @@ impl Browser {
             self.show_panel(None, cx);
         } else if let Some(choice) = self.suggestions(cx).get(self.suggestion) {
             self.perform(&choice.command, cx);
-        } else if let Some(url) = session::address(input) {
+        } else if let Some(url) = session::typed(input) {
             self.navigate(url.into(), cx);
+        } else if session::names_file(input) {
+            // The panel says which files Browser opens.
+            self.show_panel(Some(Panel::Suggestions), cx);
         } else {
             self.status = tr("Choose Search to send these words to the search provider.").into();
             self.show_panel(Some(Panel::Suggestions), cx);
@@ -495,7 +500,9 @@ impl Browser {
             "duplicate" => {
                 let mut record = self.tabs[i].record.clone();
                 record.tab = next_id();
-                let address = record.address().is_none().then(|| self.tabs[i].pending_url.clone()).flatten();
+                // The record leaves out a local page and an address with a
+                // query or a fragment. The tab still has them.
+                let address = if record.address().is_none() { session::reopen(self.tabs[i].url()).map(String::from) } else { None };
                 self.open_tab(record, address, true, cx);
             }
             "detach" if self.tabs.len() > 1 => self.remove(i, true, cx),
@@ -753,10 +760,9 @@ impl Browser {
                 let target = cx.messenger();
                 let panel = FilePanel::open(olo_xdg::user_dir("DOCUMENTS").unwrap_or_default()).types(&["html", "htm", "xhtml"]);
                 self.saving = None;
-                self.files = file_panel::show_here(cx, "Open Page", panel, move |answer| {
+                self.files = file_panel::show_here(cx, "Open File", panel, move |answer| {
                     if let PanelResult::Chosen(path) = answer.result
-                        && let Ok(url) = url::Url::from_file_path(path)
-                        && url.as_str().len() <= olo_browser_engine::MAX_ADDRESS
+                        && let Some(url) = session::page_at(&path)
                     {
                         target.send(Msg::OpenFile(url));
                     }
@@ -768,8 +774,8 @@ impl Browser {
                 }
             }
             "go" => {
-                if let Some(url) = session::address(self.address.read(cx).text()) {
-                    self.navigate(url.to_string(), cx);
+                if let Some(url) = session::typed(self.address.read(cx).text()) {
+                    self.navigate(url.into(), cx);
                 }
             }
             "address" => {
@@ -782,7 +788,9 @@ impl Browser {
             }
             "search" => {
                 let text = self.address.read(cx).text().trim();
-                if !text.is_empty() {
+                if session::names_file(text) {
+                    self.show_panel(Some(Panel::Suggestions), cx);
+                } else if !text.is_empty() {
                     self.navigate(crate::preferences::search_url(text), cx);
                 }
             }
@@ -1007,5 +1015,134 @@ impl Browser {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::window_test;
+    use olo_browser_engine::{Change, Event, HistoryEntry, PageState};
+    use olo_kit::lint;
+
+    const REFUSAL: &str = "Browser opens only HTML files from this computer.";
+
+    /// Typing a local path used to offer only a search, which would have
+    /// sent the path to the search provider. A site the person has been to
+    /// can have the same path in its address, and Return must not open it.
+    #[test]
+    fn the_address_field_opens_local_pages_and_never_searches_for_a_path() {
+        let Some(opened) = window_test::open("commands::tests::the_address_field_opens_local_pages_and_never_searches_for_a_path") else { return };
+        let home = olo_xdg::home_dir().unwrap();
+        let ridge = url::Url::from_file_path(home.join("Field notes/ridge.html")).unwrap().to_string();
+        // What Return opens, and whether the panel offers a search.
+        let mut cases = vec![
+            ("~/Field notes/ridge.html".to_owned(), Some(ridge.clone()), false),
+            (format!("'{}/Field notes/ridge.html'", home.display()), Some(ridge.clone()), false),
+            (format!("{ridge}?q=1#south"), Some(format!("{ridge}?q=1#south")), false),
+            ("FILE://localhost/srv/South.XHTML".into(), Some("file:///srv/South.XHTML".into()), false),
+            ("/srv/Meteor #1.htm".into(), Some("file:///srv/Meteor%20%231.htm".into()), false),
+            ("~/Field notes/ridge.html?q=1#south".into(), Some(format!("{ridge}?q=1#south")), false),
+            ("/srv/Meteor #1.htm#page.2".into(), Some("file:///srv/Meteor%20%231.htm#page.2".into()), false),
+            ("/srv/site/index.html#/guide/start.html".into(), Some("file:///srv/site/index.html#/guide/start.html".into()), false),
+            ("/srv/a.html?next=b.html".into(), Some("file:///srv/a.html?next=b.html".into()), false),
+            ("'/srv/it's.html'".into(), Some("file:///srv/it's.html".into()), false),
+            ("example.org/ridge.html".into(), Some("https://example.org/ridge.html".into()), true),
+            ("ridge weather".into(), None, true),
+            ("file: address syntax".into(), None, true),
+            ("~1/2 cup in grams".into(), None, true),
+        ];
+        for path in ["file://other-host/srv/ridge.html", "~someone.example/ridge.html", "/srv/notes.txt", "~/", "file:///opt/reports/", "'/srv/notes.txt'", "\"/srv/plan.html"] {
+            cases.push((path.into(), None, false));
+        }
+        const VISITED: &str = "Notes at example.org";
+        for (input, address, search) in cases {
+            // Start each one on a new Start Page.
+            let typed = input.clone();
+            opened.with(move |browser, cx| {
+                let url = "https://example.org/srv/notes.txt".to_owned().try_into().unwrap();
+                let recent = vec![session::Place { url, title: VISITED.into(), folder: String::new(), visited: 1 }];
+                browser.library = std::sync::Arc::new(session::Library { recent, ..session::Library::default() });
+                browser.perform("new-tab", cx);
+                browser.address.update(cx, |field, cx| field.set_text(typed, cx));
+                browser.show_panel(Some(Panel::Suggestions), cx);
+            });
+            let shown: Vec<String> = lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter_map(|node| node.name).collect();
+            assert_eq!(shown.iter().any(|name| name == "Search" || name.starts_with("Search DuckDuckGo")), search, "{input}: the Search button, in {shown:?}");
+            assert_eq!(shown.iter().any(|name| name == REFUSAL), address.is_none() && !search, "{input}: the reason, in {shown:?}");
+            assert!(!shown.iter().any(|name| name == VISITED), "{input}: a website, in {shown:?}");
+
+            // Go > Search is there with or without the button.
+            let (searched, entered) = opened.with(move |browser, cx| {
+                let input = browser.address.read(cx).text().to_owned();
+                browser.perform("search", cx);
+                let searched = browser.tab().pending_url.is_some();
+                browser.perform("new-tab", cx);
+                browser.address.update(cx, |field, cx| field.set_text(input, cx));
+                browser.enter(cx);
+                (searched, browser.tab().pending_url.clone())
+            });
+            assert_eq!(searched, search, "{input}: the Search command");
+            assert_eq!(entered, address, "{input}: Return");
+        }
+        opened.close();
+    }
+
+    /// Encoded, a name in Russian or Japanese is a row of `%` signs. A name
+    /// that can pass itself off as another one stays encoded.
+    #[test]
+    fn a_local_path_is_shown_as_its_own_name() {
+        let Some(opened) = window_test::open("commands::tests::a_local_path_is_shown_as_its_own_name") else { return };
+        for (input, label) in [
+            ("~/Notizen/Übersicht.html", "~/Notizen/Übersicht.html"),
+            ("~/Заметки/Южный хребет.html#юг", "~/Заметки/Южный хребет.html#%D1%8E%D0%B3"),
+            ("/srv/記録/尾根.html", "/srv/記録/尾根.html"),
+            ("/srv/Meteor #1.htm", "/srv/Meteor #1.htm"),
+            ("file:///srv/Meteor%20%231.htm?q=%C3%BC#south", "/srv/Meteor #1.htm?q=%C3%BC#south"),
+            // A joiner between Hindi letters, and the mark that makes an emoji of a sign.
+            ("/srv/क्\u{200d}ष ☀\u{fe0f}.html", "/srv/क्\u{200d}ष ☀\u{fe0f}.html"),
+            // A line break, a mark that turns the direction, a space with no width, a byte that is not text.
+            ("file:///srv/ridge%0Asouth.html", "file:///srv/ridge%0Asouth.html"),
+            ("file:///srv/%E2%80%AElmth.south.html", "file:///srv/%E2%80%AElmth.south.html"),
+            ("file:///srv/rid%E2%80%8Bge.html", "file:///srv/rid%E2%80%8Bge.html"),
+            ("file:///srv/%FF.html", "file:///srv/%FF.html"),
+            ("https://example.org/S%C3%BCd%20ridge", "https://example.org/S%C3%BCd%20ridge"),
+        ] {
+            opened.with(move |browser, cx| {
+                browser.perform("new-tab", cx);
+                browser.address.update(cx, |field, cx| field.set_text(input, cx));
+                browser.show_panel(Some(Panel::Suggestions), cx);
+            });
+            let rows: Vec<String> = lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|node| node.role == "Link").filter_map(|node| node.name).collect();
+            assert_eq!(rows, [label], "{input}");
+        }
+        opened.close();
+    }
+
+    /// The Hub reports no address it can save for a local page, or for one
+    /// with a query, so Duplicate Tab used to open an empty Start Page.
+    #[test]
+    fn duplicate_tab_opens_the_same_page() {
+        let Some(opened) = window_test::open("commands::tests::duplicate_tab_opens_the_same_page") else { return };
+        for address in ["file:///srv/ridge.html?q=1#south", "https://example.org/readings?night=2#south", "https://example.org/readings"] {
+            let copied = opened.with(move |browser, cx| {
+                browser.perform("new-tab", cx);
+                let tab = &mut browser.tabs[browser.selected];
+                (tab.requested, tab.run) = (true, 3);
+                let id = Some(tab.id);
+                let state = PageState { url: address.into(), document_space: 1, document_serial: 2, ..Default::default() };
+                let entries = vec![HistoryEntry { url: Some(address.into()), x: 0, y: 0 }];
+                for change in [Change::State(state), Change::ViewTopLevelNavigationCommit, Change::History { entries, at: 0 }] {
+                    browser.event(3, Event { id, view: 7, change }, cx);
+                }
+                assert_eq!(browser.tab().committed, address);
+                let tabs = browser.tabs.len();
+                browser.perform("duplicate", cx);
+                assert_eq!(browser.tabs.len(), tabs + 1);
+                browser.tab().url().to_owned()
+            });
+            assert_eq!(copied, address);
+        }
+        opened.close();
     }
 }

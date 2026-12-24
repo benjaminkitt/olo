@@ -238,7 +238,7 @@ impl QuicLink {
     pub async fn connect_pq(to: SocketAddr, print: &str, pq_sha384: Option<&str>, token: [u8; wire::TOKEN]) -> Result<QuicLink, String> {
         let up = async {
             let strict = pq_sha384.is_some();
-            let provider = Arc::new(if strict { olo_pqc::tls::strict_provider() } else { olo_pqc::tls::provider() });
+            let provider = Arc::new(if strict { olo_pqc::tls::strict_quic_provider() } else { olo_pqc::tls::provider() });
             let mut tls = rustls::ClientConfig::builder_with_provider(provider.clone())
                 .with_protocol_versions(&[&rustls::version::TLS13])
                 .map_err(|e| e.to_string())?
@@ -246,7 +246,12 @@ impl QuicLink {
                 .with_custom_certificate_verifier(Arc::new(Pinned { print: print.to_owned(), pq_sha384: pq_sha384.map(str::to_owned), provider }))
                 .with_no_client_auth();
             tls.alpn_protocols = vec![wire::ALPN.to_vec()];
-            let mut config = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls), olo_pqc::tls::quic_initial_suite()).map_err(|e| e.to_string())?));
+            let crypto: Arc<dyn quinn::crypto::ClientConfig> = if strict {
+                Arc::new(olo_pqc::quic::client(tls).map_err(|e| e.to_string())?)
+            } else {
+                Arc::new(quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls), olo_pqc::tls::quic_initial_suite()).map_err(|e| e.to_string())?)
+            };
+            let mut config = quinn::ClientConfig::new(crypto);
             let mut transport = quinn::TransportConfig::default();
             transport.max_idle_timeout(Some(wire::IDLE.try_into().map_err(|_| "the idle time")?));
             transport.keep_alive_interval(Some(wire::KEEP_ALIVE));

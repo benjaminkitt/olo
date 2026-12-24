@@ -252,6 +252,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub repointing: bool,
     /// Programs controlling the computer over libei (`remote.rs`).
     pub remote: crate::remote::Remote,
+    /// A device connected over Remote Desktop, on a display of its own
+    /// (`remote_desktop.rs`).
+    pub remote_desktop: crate::remote_desktop::RemoteDesktop,
     /// When the pacer last sent a move.
     pub last_paced_move: Option<std::time::Instant>,
 
@@ -1945,6 +1948,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             repoint_queued: false,
             repointing: false,
             remote: Default::default(),
+            remote_desktop: Default::default(),
             last_paced_move: None,
             compositor_state,
             data_device_state,
@@ -2221,6 +2225,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
         state.connect_passwords();
         state.relock();
+        state.remote_desktop_start();
         state.start_wallpaper();
         if BackendData::IS_SESSION {
             state.watch_login();
@@ -2241,6 +2246,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
         crate::text::warm_up();
         state.remote_listen();
+        state.remote_desktop_listen();
         state.restore_handover();
         Ok(state)
     }
@@ -2695,6 +2701,21 @@ pub trait Backend {
     fn test_display(&self, _name: &str) -> Result<Output, String> {
         Err("Only a test session's screens can be unplugged.".into())
     }
+    /// Remote Desktop's display (`remote_desktop`), `output` at its
+    /// current mode: drawn offscreen from now on, for the service to
+    /// capture, whether or not the computer's own displays are on. What
+    /// it is drawn into is made now: an error refuses the device.
+    fn add_remote_output(&mut self, _output: &Output) -> Result<(), String> {
+        Err("This desktop has no display for a remote device.".into())
+    }
+    /// Remote Desktop's display is to be `size` pixels from its next frame
+    /// (its mode follows): what it is drawn into made now. An error leaves
+    /// it as it was, drawn at its old size.
+    fn resize_remote_output(&mut self, _output: &Output, _size: (i32, i32)) -> Result<(), String> {
+        Ok(())
+    }
+    /// Remote Desktop's display is gone: nothing more is drawn for it.
+    fn remove_remote_output(&mut self, _output: &Output) {}
     /// How each display keeps up (`Request::Frames`, frames.rs).
     fn frames(&mut self) -> Vec<olo_protocol::DisplayFrames> {
         Vec::new()

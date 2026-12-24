@@ -36,7 +36,10 @@ impl Browser {
                 let mut tab = crate::tabs::Tab::blank(self.profile.number, self.id);
                 tab.related = Some(crate::tabs::Related { run, token });
                 tab.adopting_view = url.is_none();
-                tab.pending_url = Some(url.filter(|url| url.len() <= olo_browser_engine::MAX_ADDRESS).unwrap_or_else(|| "about:blank".into()));
+                // The Hub keeps the navigation behind the token and refuses a
+                // local file to a web page. If its run ends first, Browser opens
+                // this address itself, so it may only be a web address.
+                tab.pending_url = Some(url.and_then(|url| session::address(&url)).map_or_else(|| "about:blank".into(), String::from));
                 if window {
                     app(AppEvent::Open(self.profile.clone(), Open::Moved(Box::new(tab))));
                 } else {
@@ -614,35 +617,13 @@ impl crate::Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Open, Profile};
-    use olo_kit::{WindowOptions, lint};
-    use std::sync::{Arc, mpsc};
+    use crate::window_test;
 
     #[test]
     fn a_finished_related_view_can_reload_and_go_back_on_adoption() {
-        let home = tempfile::tempdir().unwrap();
-        if lint::own_program_with("events::tests::a_finished_related_view_can_reload_and_go_back_on_adoption", |child| {
-            for name in ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"] {
-                child.env(name, home.path());
-            }
-            child.env_remove("OLO_SCREEN").env_remove("WAYLAND_DISPLAY").env_remove("DBUS_SESSION_BUS_ADDRESS");
-        })
-        .is_some()
-        {
-            return;
-        }
-
-        let (opened, window) = mpsc::channel();
-        let ended = lint::program_that_ends(move |_| {
-            let folder = Arc::new(crate::Home::current().unwrap().select(None).unwrap());
-            let profile = Profile::new(true, folder, &mut session::Writers::default(), Arc::default(), Arc::default());
-            let window = olo_kit::open_window(WindowOptions::new("Browser", 570., 440.), move |cx| Browser::new(1, profile, Open::New(Vec::new(), None), cx));
-            opened.send(window).unwrap();
-        });
-        let window = window.recv_timeout(lint::HANG_GUARD).unwrap();
-        let (answer, snapshots) = mpsc::channel();
+        let Some(opened) = window_test::open("events::tests::a_finished_related_view_can_reload_and_go_back_on_adoption") else { return };
         const ADDRESS: &str = "http://127.0.0.1:12345/child";
-        window.update(move |browser, cx| {
+        let snapshots = opened.with(|browser, cx| {
             let mut seen = Vec::new();
             for (prepared, url, loading) in [(Some(ADDRESS.to_owned()), ADDRESS, false), (None, "about:blank", false), (None, ADDRESS, true), (None, ADDRESS, false)] {
                 let run = 3;
@@ -663,11 +644,9 @@ mod tests {
                     [false, true].map(|bypass| matches!(tab.reload_command(bypass), Some(Action::Reload { bypass: actual }) if bypass == actual)),
                 ));
             }
-            answer.send(seen).unwrap();
+            seen
         });
-        let snapshots = snapshots.recv_timeout(lint::HANG_GUARD).unwrap();
-        window.close();
-        ended.recv_timeout(lint::HANG_GUARD).unwrap();
+        opened.close();
 
         for (committed, _, controls, reloads) in &snapshots[..3] {
             assert!(committed.is_empty());
@@ -679,5 +658,21 @@ mod tests {
         assert_eq!(*pending, None);
         assert_eq!(*controls, [true; 4]);
         assert_eq!(*reloads, [true; 2]);
+    }
+
+    /// The engine can stop after a page asks for a window and before the
+    /// window opens. Browser then opens the address itself, and the engine
+    /// takes that as the person's own choice.
+    #[test]
+    fn a_page_cannot_name_a_local_file_for_browser_to_open() {
+        let Some(opened) = window_test::open("events::tests::a_page_cannot_name_a_local_file_for_browser_to_open") else { return };
+        let addresses = opened.with(|browser, cx| {
+            ["file:///srv/notes.html", "data:text/html,x", "https://example.org/notes.html"].map(|url| {
+                browser.event(3, Event { id: None, view: 0, change: Change::Related { token: next_id(), active: true, window: false, url: Some(url.into()) } }, cx);
+                browser.tab().url().to_owned()
+            })
+        });
+        opened.close();
+        assert_eq!(addresses, ["about:blank", "about:blank", "https://example.org/notes.html"]);
     }
 }

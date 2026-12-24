@@ -38,3 +38,9 @@ zeroize = "1"
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }
 rustix = { version = "1.1", features = ["fs", "process", "event", "param", "time"] }
 tempfile = "3"
+
+[dev-dependencies]
+# profile/gpu_tests.rs: a small compositor that says which GPU it draws with.
+olo-interface.workspace = true
+wayland-protocols = { version = "0.32", features = ["server", "staging"] }
+wayland-server = "0.31"

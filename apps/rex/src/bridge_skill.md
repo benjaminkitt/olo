@@ -36,6 +36,7 @@ stopped by this host, whether or not an Olo desktop is connected.
 | Use a graphical app or a browser yourself | `olo screen …` | Desktop integration commands |
 | Read a secret from the person's Olo Passwords | `olo op read op://…` | Desktop integration commands |
 | Move files to or from the desktop; a notification; the clipboard | `olo send`, `olo get`, `olo sync`, `olo notify`, `olo clipboard` | Desktop integration commands |
+| See whether Remote Desktop is on and who is connected; disconnect it or turn it off | `olo remote-desktop status`, `disconnect`, `off` | Desktop integration commands |
 | Read a `rex-agent://`, `rex-screen://` or `rex://local/…` reference | | Desktop integration commands |
 
 ## Messages between agents (`olo agent tell`)
@@ -765,6 +766,13 @@ model or reasoning effort is used.
   of Olo: `xdg-open URL|FILE` (and `$BROWSER`), `notify-send`, `wl-copy`
   and `wl-paste`, `xclip`, `xsel`, `op`. Where the desktop can't be
   asked they are the host's own (`command -v wl-copy` shows which).
+- **Remote Desktop**, only on the computer Olo itself runs on:
+  `olo remote-desktop status` (`--json`) says whether it is on, the
+  addresses it answers on, the device connected and the recent
+  connections. `olo remote-desktop disconnect` lets the connected
+  device go and locks the computer, and `olo remote-desktop off` turns
+  it off. Neither asks first. Only the person can turn it on, choose its
+  networks or read its password, in Preferences.
 
 ## A dev server here, seen on the desktop
 

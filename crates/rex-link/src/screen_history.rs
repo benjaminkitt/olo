@@ -30,11 +30,11 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use olo_rex_link::screen_wire::{HistoryFrameMark, HistoryMsg, HistoryRequest, MAX_DIM, MAX_FRAME_PIXELS, MAX_HISTORY_REQ_LINE, encode_history_msg};
+use olo_rex_link::screen_wire::{HistoryFrameMark, HistoryMsg, HistoryRequest, MAX_DIM, MAX_FRAME_PIXELS, MAX_HISTORY_REQ_LINE, MAX_SERVER_PAYLOAD, MSG_HISTORY_FRAME, encode_history_msg};
 use olo_screen_codec::checked_net_frame_bytes;
 use olo_screen_codec::history_files::{ActionTimestamp, MAX_ACTION_LOG_READ_BYTES, action_object_text, action_timestamp_end};
 use olo_screen_codec::olof::{Frame, OwnedPlayer, Segment, SegmentCache};
-use olo_screen_codec::tiles::{TileEncoding, encode_delta};
+use olo_screen_codec::tiles::{DeltaEncoder, TileEncoding};
 use serde_json::Value;
 
 use crate::screens::{CancelFd, OwnedFd, open_regular_at, open_verified_subdir, screens_state_dir, set_nonblocking, timeout_ms_ceil, valid_name, write_all_cancellable};
@@ -722,6 +722,14 @@ fn history_loop(name: &str) -> i32 {
 
     let mut player = OwnedPlayer::new(init.segs);
     let mut prev_sent_frame: Option<Frame> = None;
+    let mut encoder = match DeltaEncoder::new(1) {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = send_history(&HistoryMsg::Error { message: format!("encoder init failed: {e}") }, &cancels);
+            return 1;
+        }
+    };
+    let mut wire_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
 
     let mut inotify_buf = vec![0u8; 32 * 1024];
     let mut stdin_buf: Vec<u8> = Vec::with_capacity(1024);
@@ -993,25 +1001,27 @@ fn history_loop(name: &str) -> i32 {
                         }
                         continue;
                     }
-                    let delta = match encode_delta(frame, prev_sent_frame.as_ref(), TileEncoding::PackedStream, 1) {
-                        Ok(d) => d,
-                        Err(e) => {
-                            if !send_history(&HistoryMsg::FrameError { req, message: format!("encode frame: {e}") }, &cancels) {
-                                return 0;
-                            }
-                            continue;
+                    wire_buf.clear();
+                    wire_buf.resize(5 + 16, 0);
+                    if let Err(e) = encoder.append_wire(frame, prev_sent_frame.as_ref(), TileEncoding::PackedStream, true, &mut wire_buf) {
+                        if !send_history(&HistoryMsg::FrameError { req, message: format!("encode frame: {e}") }, &cancels) {
+                            return 0;
                         }
-                    };
-                    let olot = delta.encode_bytes();
-                    match send_history_res(&HistoryMsg::Frame { req, frame_at: when, delta: olot }, &cancels) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                            if !send_history(&HistoryMsg::FrameError { req, message: format!("recorded frame exceeds wire limit: {e}") }, &cancels) {
-                                return 0;
-                            }
-                            continue;
+                        continue;
+                    }
+                    let payload_len = wire_buf.len() - 5;
+                    if payload_len > MAX_SERVER_PAYLOAD as usize {
+                        if !send_history(&HistoryMsg::FrameError { req, message: format!("recorded frame exceeds wire limit: history frame payload {payload_len} exceeds {MAX_SERVER_PAYLOAD}") }, &cancels) {
+                            return 0;
                         }
-                        Err(_) => return 0,
+                        continue;
+                    }
+                    wire_buf[0] = MSG_HISTORY_FRAME;
+                    wire_buf[1..5].copy_from_slice(&(payload_len as u32).to_le_bytes());
+                    wire_buf[5..13].copy_from_slice(&req.to_le_bytes());
+                    wire_buf[13..21].copy_from_slice(&when.to_le_bytes());
+                    if write_all_cancellable(1, &wire_buf, &cancels).is_err() {
+                        return 0;
                     }
                     // Reuse `prev_sent_frame` pixel buffer when dimensions match.
                     match &mut prev_sent_frame {
