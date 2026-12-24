@@ -6,8 +6,9 @@
 //! dmabuf (what Olo's portal gives) is drawn straight into it on the GPU
 //! and told ready once the GPU is done, with nothing read back on the
 //! loop. A shared-memory frame is drawn into the session's own texture
-//! (only where it changed) and read back as BGRA rows, copied as they are:
-//! the fallback, as it waits on the GPU and copies on the loop. Outside
+//! and read back as BGRA rows. That fallback waits on the GPU and copies
+//! on the loop. When the client returns the last buffer, read only the
+//! bounds of what changed and what the client damaged. Outside
 //! programs never see the protocol (wlproxy hides it); Olo's portal reaches
 //! it on the direct socket. A source is a screen, a window, or (Olo's own
 //! protocol, `protocol`) one of a screen's workspaces, live though the
@@ -26,7 +27,7 @@ use smithay::{
         },
     },
     output::{Output, WeakOutput},
-    reexports::wayland_server::protocol::wl_shm,
+    reexports::wayland_server::{Resource, backend::ObjectId, protocol::wl_shm},
     utils::{Buffer as BufferCoords, Physical, Rectangle, Size, Transform},
     wayland::{
         dmabuf::get_dmabuf,
@@ -353,6 +354,9 @@ struct Targets {
     /// Its shared-memory frames, drawn here first (only where they
     /// changed) and read back.
     target: Option<(GlesTexture, OutputDamageTracker, Size<i32, Physical>, f64)>,
+    /// The shared-memory buffer that received the texture's last frame.
+    /// Keep its identity alone so a discarded pool can go away.
+    last_shm: Option<ObjectId>,
     /// The dmabuf it was last drawn into, which holds that frame unless the
     /// client damages it: drawn into again, only what changed is.
     drawn_into: Option<(smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer, OutputDamageTracker, Size<i32, Physical>, f64)>,
@@ -569,7 +573,7 @@ impl Captures {
             }
             let damage = if cast.shown { damage } else { None };
             cast.shown = true;
-            match draw(renderer, &mut cast.targets, &frame, elements, Color32F::TRANSPARENT, size, scale) {
+            match draw(renderer, &mut cast.targets, &frame, elements, Color32F::TRANSPARENT, (size, scale), damage.as_deref()) {
                 Ok(Some(sync)) => self.drawn.push(Drawn { frame, sync, damage, presented }),
                 Ok(None) => frame.success(Transform::Normal, damage, presented),
                 Err(e) => {
@@ -730,7 +734,7 @@ impl Captures {
             }
             let damage = if cast.shown { damage } else { None };
             cast.shown = true;
-            match draw(renderer, &mut cast.targets, &frame, &pic.elements, pic.clear, size, scale) {
+            match draw(renderer, &mut cast.targets, &frame, &pic.elements, pic.clear, (size, scale), damage.as_deref()) {
                 Ok(Some(sync)) => self.drawn.push(Drawn { frame, sync, damage, presented }),
                 Ok(None) => frame.success(Transform::Normal, damage, presented),
                 Err(e) => {
@@ -796,7 +800,15 @@ impl std::fmt::Display for DrawError {
 /// Draw `elements` into `frame`'s buffer: a dmabuf on the GPU (the sync
 /// point says when it is done), shared memory through `cast`'s texture
 /// (done on return).
-fn draw<R, E>(renderer: &mut R, cast: &mut Targets, frame: &Frame, elements: &[E], clear: Color32F, size: Size<i32, Physical>, scale: f64) -> Result<Option<SyncPoint>, DrawError>
+fn draw<R, E>(
+    renderer: &mut R,
+    cast: &mut Targets,
+    frame: &Frame,
+    elements: &[E],
+    clear: Color32F,
+    (size, scale): (Size<i32, Physical>, f64),
+    damage: Option<&[Rectangle<i32, BufferCoords>]>,
+) -> Result<Option<SyncPoint>, DrawError>
 where
     R: Renderer + Bind<Dmabuf> + Offscreen<GlesTexture> + ExportMem,
     R::Error: std::fmt::Debug,
@@ -805,6 +817,9 @@ where
 {
     let other = |e: &dyn std::fmt::Debug| DrawError::Other(format!("{e:?}"));
     let buffer = frame.buffer();
+    // A failed read or a frame sent elsewhere means the next shared-
+    // memory buffer needs a full copy. Remember it only on success.
+    let previous = cast.last_shm.take();
     if let Ok(dmabuf) = get_dmabuf(&buffer) {
         let mut dmabuf = dmabuf.clone();
         if dmabuf.width() != size.w as u32 || dmabuf.height() != size.h as u32 {
@@ -825,57 +840,145 @@ where
     if data.width != size.w || data.height != size.h || !matches!(data.format, wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888) {
         return Err(DrawError::Constraints);
     }
-    if cast.target.as_ref().is_none_or(|(_, _, s, sc)| *s != size || *sc != scale) {
+    let new_target = cast.target.as_ref().is_none_or(|(_, _, s, sc)| *s != size || *sc != scale);
+    if new_target {
         let texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into()).map_err(|e| other(&e))?;
         cast.target = Some((texture, OutputDamageTracker::new(size, scale, Transform::Normal), size, scale));
     }
     let (texture, tracker, _, _) = cast.target.as_mut().unwrap();
-    let region = Rectangle::from_size((size.w, size.h).into());
-    let mapping = {
+    let full = Rectangle::from_size((size.w, size.h).into());
+    let (mapping, swizzle, region) = {
         let mut fb = renderer.bind(texture).map_err(|e| other(&e))?;
-        // The texture holds its last frame: only what changed is drawn.
-        tracker.render_output(renderer, &mut fb, 1, elements, clear).map_err(|e| other(&e))?;
+        let drawn = tracker.render_output(renderer, &mut fb, 1, elements, clear).map_err(|e| other(&e))?;
+        let region = if let Some(changed) = damage
+            && !new_target
+            && previous.as_ref() == Some(&buffer.id())
+        {
+            read_region(full, drawn.damage.map_or(&[], Vec::as_slice), changed, frame.damage())
+        } else {
+            full
+        };
         // BGRA as it is in memory, where the GPU can give it (no swizzle).
-        match renderer.copy_framebuffer(&fb, region, Fourcc::Argb8888) {
-            Ok(m) => (m, false),
-            Err(_) => (renderer.copy_framebuffer(&fb, region, Fourcc::Abgr8888).map_err(|e| other(&e))?, true),
+        let mut read = |area| match renderer.copy_framebuffer(&fb, area, Fourcc::Argb8888) {
+            Ok(m) => Ok((m, false)),
+            Err(_) => renderer.copy_framebuffer(&fb, area, Fourcc::Abgr8888).map(|m| (m, true)).map_err(|e| other(&e)),
+        };
+        // GLES maps these textures from the top left. If a smaller
+        // read fails or its rows are bottom up, keep the full read.
+        if region != full
+            && let Ok((mapping, swizzle)) = read(region)
+            && mapping.flipped()
+        {
+            (mapping, swizzle, region)
+        } else {
+            let (mapping, swizzle) = read(full)?;
+            (mapping, swizzle, full)
         }
     };
-    let (mapping, swizzle) = mapping;
     let flipped = mapping.flipped();
     let pixels = renderer.map_texture(&mapping).map_err(|e| other(&e))?;
-    let (w, h) = (size.w as usize, size.h as usize);
-    let done = with_buffer_contents_mut(&buffer, |ptr, len, data: BufferData| {
-        let (stride, start) = (data.stride as usize, data.offset as usize);
-        if stride < w * 4 || start + stride * h > len || pixels.len() < w * h * 4 {
-            return false;
-        }
-        // SAFETY: the pool is mapped for `len` bytes, checked above.
-        let out = unsafe { std::slice::from_raw_parts_mut(ptr.add(start), stride * h) };
-        for y in 0..h {
-            // GL reads bottom-up unless the mapping says otherwise.
-            let from = if flipped { y } else { h - 1 - y };
-            let row = &pixels[from * w * 4..(from + 1) * w * 4];
-            let line = &mut out[y * stride..y * stride + w * 4];
-            if swizzle {
-                for (px, p) in line.chunks_exact_mut(4).zip(row.chunks_exact(4)) {
-                    px.copy_from_slice(&[p[2], p[1], p[0], p[3]]);
-                }
-            } else {
-                line.copy_from_slice(row);
-            }
-        }
-        true
+    let done = with_buffer_contents_mut(&buffer, |ptr, len, data| {
+        // SAFETY: the pool is writable for this callback, separate from the GPU mapping.
+        unsafe { write_rows(ptr, len, data, region, pixels, flipped, swizzle) }
     });
     match done {
-        Ok(true) => Ok(None),
+        Ok(true) => {
+            cast.last_shm = Some(buffer.id());
+            Ok(None)
+        }
         _ => Err(DrawError::Constraints),
     }
+}
+
+/// One read covers the redraw, the damage reported to the client and
+/// its damage_buffer requests. The texture has a normal transform.
+/// Clip each request before merging so even large ones fit.
+fn read_region(
+    full: Rectangle<i32, BufferCoords>,
+    drawn: &[Rectangle<i32, Physical>],
+    changed: &[Rectangle<i32, BufferCoords>],
+    damaged: Vec<Rectangle<i32, BufferCoords>>,
+) -> Rectangle<i32, BufferCoords> {
+    let rendered = drawn.iter().map(|r| Rectangle::new((r.loc.x, r.loc.y).into(), (r.size.w, r.size.h).into()));
+    rendered.chain(changed.iter().copied()).chain(damaged).filter_map(|r| full.intersection(r)).reduce(Rectangle::merge).unwrap_or(full)
+}
+
+/// Copy the tightly packed read-back into its place in a padded buffer.
+///
+/// # Safety
+/// `ptr` must point to a writable pool of `len` bytes disjoint from `pixels`.
+unsafe fn write_rows(ptr: *mut u8, len: usize, data: BufferData, region: Rectangle<i32, BufferCoords>, pixels: &[u8], flipped: bool, swizzle: bool) -> bool {
+    let (stride, start) = (data.stride as usize, data.offset as usize);
+    let full = Rectangle::from_size((data.width, data.height).into());
+    if region.size.w <= 0 || region.size.h <= 0 || full.intersection(region) != Some(region) {
+        return false;
+    }
+    if data.stride <= 0 || data.width as usize > stride / 4 || start > len || data.height as usize > (len - start) / stride {
+        return false;
+    }
+    let (row_bytes, rows) = (region.size.w as usize * 4, region.size.h as usize);
+    if pixels.len() / row_bytes < rows {
+        return false;
+    }
+    let first = start + region.loc.y as usize * stride + region.loc.x as usize * 4;
+    for y in 0..rows {
+        let from = if flipped { y } else { rows - 1 - y };
+        let row = &pixels[from * row_bytes..(from + 1) * row_bytes];
+        // SAFETY: the rectangle fits the buffer and the buffer fits the
+        // pool, checked above. The client shares it, so take no references.
+        unsafe {
+            let line = ptr.add(first + y * stride);
+            if swizzle {
+                for (x, p) in row.chunks_exact(4).enumerate() {
+                    line.add(x * 4).cast::<[u8; 4]>().write([p[2], p[1], p[0], p[3]]);
+                }
+            } else {
+                line.copy_from_nonoverlapping(row.as_ptr(), row_bytes);
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use smithay::backend::allocator::{Format, Fourcc, Modifier, format::FormatSet};
+
+    #[test]
+    fn one_read_covers_the_redraw_and_damage_from_both_sides() {
+        use super::{Rectangle, read_region};
+        let full = Rectangle::from_size((2560, 1440).into());
+        let drawn = Rectangle::new((40, 20).into(), (32, 16).into());
+        let changed = Rectangle::new((50, 25).into(), (30, 30).into());
+        let repair = Rectangle::new((10, 15).into(), (4, 9).into());
+        assert_eq!(read_region(full, &[drawn], &[changed], vec![repair]), Rectangle::new((10, 15).into(), (70, 40).into()));
+        let past = Rectangle::new((2555, 1438).into(), (i32::MAX, i32::MAX).into());
+        assert_eq!(read_region(full, &[], &[changed], vec![past]), Rectangle::new((50, 25).into(), (2510, 1415).into()));
+        assert_eq!(read_region(full, &[drawn], &[changed], vec![full]), full);
+    }
+
+    #[test]
+    fn a_partial_copy_leaves_neighbouring_pixels_and_padding_alone() {
+        use super::{BufferData, Rectangle, wl_shm, write_rows};
+        let data = BufferData { offset: 4, width: 3, height: 4, stride: 16, format: wl_shm::Format::Argb8888 };
+        let region = Rectangle::new((1, 1).into(), (1, 2).into());
+        let mut pool = [0xaa; 68];
+        let mut expected = pool;
+        let pixels = [1, 2, 3, 4, 5, 6, 7, 8];
+        // SAFETY: the slices are disjoint and dst.len() covers the writable pool.
+        let copy = |dst: &mut [u8], src: &[u8], flipped, swizzle| unsafe { write_rows(dst.as_mut_ptr(), dst.len(), data, region, src, flipped, swizzle) };
+        assert!(copy(&mut pool, &pixels, true, false));
+        expected[24..28].copy_from_slice(&pixels[..4]);
+        expected[40..44].copy_from_slice(&pixels[4..]);
+        assert_eq!(pool, expected);
+        assert!(copy(&mut pool, &pixels, false, true));
+        expected[24..28].copy_from_slice(&[7, 6, 5, 8]);
+        expected[40..44].copy_from_slice(&[3, 2, 1, 4]);
+        assert_eq!(pool, expected);
+        assert!(!copy(&mut pool[..67], &pixels, true, false));
+        assert!(!copy(&mut pool, &pixels[..7], true, false));
+        assert_eq!(pool, expected);
+    }
 
     #[test]
     fn dmabufs_of_bgrx_and_bgra_only() {

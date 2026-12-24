@@ -226,7 +226,7 @@ struct App {
     queue: EventQueue<Client>,
     client: Client,
     pool: wl_shm_pool::WlShmPool,
-    _file: File,
+    file: File,
     scale: i32,
     windows: Vec<Window>,
 }
@@ -248,7 +248,7 @@ impl App {
         let file = tempfile::tempfile_in(server.dir.path()).expect("a file for the windows' buffers");
         file.write_all_at(&vec![255; POOL], POOL as u64).unwrap();
         let pool = client.shm.as_ref().unwrap().create_pool(file.as_fd(), (POOL * 2) as i32, &qh, ());
-        App { deadline: server.deadline, conn, queue, client, pool, _file: file, scale: server.scale(), windows: Vec::new() }
+        App { deadline: server.deadline, conn, queue, client, pool, file, scale: server.scale(), windows: Vec::new() }
     }
 
     fn toplevel(&mut self, app_id: &str) -> Window {
@@ -286,6 +286,18 @@ impl App {
         session
     }
 
+    fn capture_into(&mut self, share: &session::ExtImageCopyCaptureSessionV1, buffer: &wl_buffer::WlBuffer, damage: Option<(i32, i32, i32, i32)>) {
+        let frame = share.create_frame(&self.queue.handle(), ());
+        frame.attach_buffer(buffer);
+        if let Some((x, y, w, h)) = damage {
+            frame.damage_buffer(x, y, w, h);
+        }
+        self.client.ready = false;
+        frame.capture();
+        self.pump_until("the shared frame", |c| c.ready);
+        frame.destroy();
+    }
+
     fn centre_pixel(&mut self, server: &Server, share: &session::ExtImageCopyCaptureSessionV1) -> [u8; 3] {
         let (w, h) = self.client.size.unwrap();
         let qh = self.queue.handle();
@@ -293,13 +305,7 @@ impl App {
         file.set_len((w * h * 4) as u64).unwrap();
         let pool = self.client.shm.as_ref().unwrap().create_pool(file.as_fd(), w * h * 4, &qh, ());
         let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
-        let frame = share.create_frame(&qh, ());
-        frame.attach_buffer(&buffer);
-        frame.damage_buffer(0, 0, w, h);
-        self.client.ready = false;
-        frame.capture();
-        self.pump_until("the shared frame", |c| c.ready);
-        frame.destroy();
+        self.capture_into(share, &buffer, Some((0, 0, w, h)));
         buffer.destroy();
         pool.destroy();
         let mut pixel = [0; 3];
@@ -467,6 +473,74 @@ fn sharing_a_minimized_window_keeps_its_picture_live() {
     app.pump_until("a frame callback for the shared window", |c| c.drew);
     share.destroy();
     app.told(a, true, "the direct share to end");
+}
+
+/// The viewer keeps a padded buffer. A small update near the top
+/// and a repair requested elsewhere must both land in the right row.
+#[test]
+fn a_shared_window_repairs_the_viewers_buffer_alongside_its_own_changes() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let a = app.open("olo.test.share");
+    let name = format!("olo-{}", server.id("olo.test.share"));
+    app.pump_until("the window's share handle", |c| c.handles.contains_key(&name));
+    let qh = app.queue.handle();
+    let source = app.client.windows.as_ref().unwrap().create_source(&app.client.handles[&name], &qh, ());
+    let share = app.share(source);
+    let (w, h) = app.client.size.unwrap();
+    assert_eq!((w, h), (SIZE.0 * app.scale, SIZE.1 * app.scale));
+    let stride = w * 4 + 16;
+    let len = 32 + h * stride;
+    let file = tempfile::tempfile_in(server.dir.path()).unwrap();
+    file.write_all_at(&vec![0xaa; len as usize], 0).unwrap();
+    let pool = app.client.shm.as_ref().unwrap().create_pool(file.as_fd(), len, &qh, ());
+    let buffer = pool.create_buffer(32, w, h, stride, wl_shm::Format::Xrgb8888, &qh, ());
+    app.capture_into(&share, &buffer, Some((0, 0, w, h)));
+    let at = |x, y| (32 + y * stride + x * 4) as u64;
+    let pixel = |x, y| {
+        let mut bgr = [0; 3];
+        file.read_exact_at(&mut bgr, at(x, y)).unwrap();
+        bgr
+    };
+    assert_eq!(pixel(24, 18), [0; 3]);
+    file.write_all_at(&[255; 4], at(63, 45)).unwrap();
+
+    // Two otherwise black frames differ in a small square.
+    let mut next = vec![0; POOL];
+    for y in 16..32 {
+        let start = ((y * w + 20) * 4) as usize;
+        next[start..start + 16 * 4].fill(255);
+    }
+    app.file.write_all_at(&next, POOL as u64).unwrap();
+    let paint = |app: &App, offset| {
+        let surface = &app.windows[a].surface;
+        let next = app.pool.create_buffer(offset, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
+        surface.attach(Some(&next), 0, 0);
+        surface.damage_buffer(20, 16, 16, 16);
+        surface.commit();
+        next.destroy();
+    };
+    paint(&app, POOL as i32);
+    app.capture_into(&share, &buffer, Some((63, 45, 1, 1)));
+    assert_eq!(pixel(24, 18), [255; 3]);
+    assert_eq!(pixel(63, 45), [0; 3]);
+    assert_eq!(pixel(24, h - 19), [0; 3]);
+    assert_eq!(pixel(w, 18), [0xaa; 3], "row padding");
+    paint(&app, 0);
+    app.capture_into(&share, &buffer, None);
+    assert_eq!(pixel(24, 18), [0; 3]);
+
+    // Give the session a different, empty buffer for the next update.
+    paint(&app, POOL as i32);
+    let fresh = pool.create_buffer(32, w, h, stride, wl_shm::Format::Argb8888, &qh, ());
+    file.write_all_at(&vec![0xaa; len as usize], 0).unwrap();
+    app.capture_into(&share, &fresh, Some((0, 0, w, h)));
+    assert_eq!(pixel(24, 18), [255; 3]);
+    assert_eq!(pixel(w - 1, h - 1), [0; 3]);
+    fresh.destroy();
+    buffer.destroy();
+    pool.destroy();
+    share.destroy();
 }
 
 #[test]
