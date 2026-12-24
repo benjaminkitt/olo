@@ -1,0 +1,42 @@
+{
+  "title": "Steps with a meter",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "steps",
+        "show": 4,
+        "items": [
+          {
+            "text": "Build the installer",
+            "state": "done",
+            "value": 100
+          },
+          {
+            "text": "Upload to the mirrors",
+            "state": "doing",
+            "value": 3,
+            "max": 8,
+            "detail": "build-2 and build-3 are slow"
+          },
+          {
+            "text": "Check the upgrade from 0.7",
+            "state": "todo"
+          },
+          {
+            "text": "Check the upgrade from 0.8",
+            "state": "todo"
+          },
+          {
+            "text": "Publish the notes",
+            "state": "todo"
+          },
+          {
+            "text": "Tell the mailing list",
+            "state": "todo"
+          }
+        ]
+      }
+    ]
+  }
+}

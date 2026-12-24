@@ -80,6 +80,8 @@ pub mod deliver;
 mod keep_going;
 #[path = "native_goal.rs"]
 mod native_goal;
+#[path = "pin_board.rs"]
+pub(crate) mod pin_board;
 #[path = "pin_draw.rs"]
 mod pin_draw;
 #[path = "pin_kind.rs"]
@@ -4399,6 +4401,8 @@ impl ArmadaEngine {
                 | Request::SlotRelease { .. }
                 | Request::BoardGet { .. }
                 | Request::PinList { .. }
+                | Request::PinBands { ask: olo_armada_proto::pin_board::PinBandAsk::List, .. }
+                | Request::PinComments { .. }
                 // (It writes its picture in the asker's own folder alone.)
                 | Request::PinLook { .. }
                 | Request::DeliveryList { .. }
@@ -4533,6 +4537,10 @@ impl ArmadaEngine {
             Ok(mut data) => {
                 if let ResponseData::Pins(pins) = &mut data {
                     self.show_pin_updates(pins);
+                    // (How far its changes are counted is for a person's marks: an agent has none.)
+                    if matches!(who, access::Who::Agent(_)) {
+                        pins.iter_mut().for_each(|p| p.counted_to = None);
+                    }
                 }
                 self.narrow(&who, &mut data);
                 RpcReply::ok(id, data)
@@ -5309,7 +5317,7 @@ impl ArmadaEngine {
         };
         let what = serde_json::json!({ "did": did, "name": manifest.name, "folder": manifest.root_cwd, "shown_folder": shown_folder, "from_manifest": true });
         self.person_acted_on_project(&manifest.tree_id, &by, &line, what);
-        self.projects_changed();
+        let _ = self.projects_changed();
         if !kept.is_empty() {
             let message = format!("Applied the manifest. This client shows Persistent and Ultra as Max. Kept {}. Update the client to change these levels in a manifest.", kept.join(", "));
             return Ok(ResponseData::Verb(VerbResult { supported: true, applied: true, message, effective_effort: None, context_before: None, context_after: None }));
@@ -5347,7 +5355,7 @@ impl ArmadaEngine {
             serde_json::json!({ "from_fork": from_fork }),
             None,
         );
-        self.projects_changed();
+        let _ = self.projects_changed();
         Ok(ResponseData::TreeManifest(self.db.get_tree(&tree_id).map_err(dbe)?))
     }
 
@@ -6356,6 +6364,7 @@ impl ArmadaEngine {
             | Request::PinAnswer { .. }
             | Request::PinAttention { .. }
             | Request::PinDrawn { .. }) => self.pins_request(caller, req),
+            req @ (Request::PinBands { .. } | Request::PinResolve { .. } | Request::PinComment { .. } | Request::PinComments { .. }) => self.pin_board_request(caller, req),
             Request::PinSource { tree_id, name, ask } => self.pin_source_request(caller, tree_id, name, ask),
             Request::PinFileRemove { tree_id, name, keys } => files::pin_files::remove(self, caller, &tree_id, &name, &keys),
 
@@ -6752,12 +6761,19 @@ impl ArmadaEngine {
 
     /// Agent Pins' requests (`dispatch`'s, kept out of its frame).
     #[inline(never)]
-    fn pins_request(&self, caller: &CallerContext, req: Request) -> Result<ResponseData, (String, String)> {
+    fn pins_request(&self, caller: &CallerContext, mut req: Request) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
+        // (A pin is set by its name without the space round it, whatever is asked of it here.)
+        if let Request::PinSet { name, .. } = &mut req {
+            *name = name.trim().to_owned();
+        }
         // (A pin read and written again under one hold: `pin_writes`, let go before anything
         // waits: a set's look.)
         let _writing = matches!(req, Request::PinSet { .. } | Request::PinPlace { .. } | Request::PinUpdating { .. } | Request::PinData { .. } | Request::PinRemove { .. } | Request::PinFold { .. })
             .then(|| self.pin_writes.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Request::PinSet { tree_id, name, .. } | Request::PinData { tree_id, name, .. } | Request::PinRemove { tree_id, name } = &req {
+            self.pin_writable(tree_id, name)?;
+        }
         match req {
             Request::PinUpdating { tree_id, name, percent, note, clear } => {
                 let Some(pin) = self.db.get_pin(&tree_id, &name).map_err(dbe)? else {
@@ -6783,10 +6799,9 @@ impl ArmadaEngine {
                 }
                 Ok(ResponseData::Ok)
             }
-            Request::PinList { tree_id } => Ok(ResponseData::Pins(self.sources_as_they_are(self.db.list_pins(&tree_id).map_err(dbe)?))),
+            Request::PinList { tree_id } => Ok(ResponseData::Pins(self.sources_as_they_are(self.counted_pins(&tree_id).map_err(dbe)?))),
 
-            Request::PinSet { tree_id, name, title, view, data, owner, wide, pictures, look, kind } => {
-                let name = name.trim().to_owned();
+            Request::PinSet { tree_id, name, title, view, data, owner, wide, pictures, look, kind, board } => {
                 if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
                     return Err(("invalid_request".into(), "a pin's name is letters, digits, '-', '_' and '.', at most 64 of them".into()));
                 }
@@ -6897,6 +6912,7 @@ impl ArmadaEngine {
                         };
                         olo_armada_proto::PinInfo {
                             updating: None,
+                            counted_to: None,
                             tree_id: tree_id.clone(),
                             title: title.unwrap_or_else(|| name.clone()),
                             name: name.clone(),
@@ -6919,6 +6935,14 @@ impl ArmadaEngine {
                             kind,
                             kind_version: None,
                             waits: None,
+                            band: None,
+                            place: None,
+                            emphasis: None,
+                            hue: None,
+                            density: None,
+                            resolved: None,
+                            person_folds: Default::default(),
+                            thread: None,
                         }
                     }
                 };
@@ -6931,6 +6955,11 @@ impl ArmadaEngine {
                     pin.wide = wide;
                     pin.updated_at = now;
                 }
+                // (Its place, judged by the width it has now, and how it looks.)
+                let moved = match board {
+                    Some(board) => self.pin_arranged(&self.db.list_pins(&tree_id).map_err(dbe)?, &mut pin, &board, self.is_tree_lead_or_operator(&tree_id, asking.as_ref()))?,
+                    None => Vec::new(),
+                };
                 // (Its pictures: those given, each an item sent for this pin; else those its
                 // new view and its data still name (all, where a view's picture is read from
                 // its data); else, its data alone set, all of them.)
@@ -6962,7 +6991,7 @@ impl ArmadaEngine {
                 pin_press::items_acted(&mut pin, now);
                 let by = self.actor_of(caller, asking.as_ref());
                 let told = self.pin_waits_told(&tree_id, &mut pin, &by);
-                self.db.save_pin(&pin).map_err(dbe)?;
+                self.db.save_pins(&[moved, vec![pin.clone()]].concat()).map_err(dbe)?;
                 if published || was.as_ref().is_some_and(|old| old.owner != pin.owner) {
                     self.clear_pin_update(&tree_id, &name);
                 }
@@ -6976,26 +7005,16 @@ impl ArmadaEngine {
                 }
                 match was {
                     None => self.pin_told(&tree_id, &name, &pin.title, EventKind::PinAdded, &by),
-                    // (A change is what a person sees change: its view, title, data or
-                    // pictures, each picture by its key and its bytes, in order: sent again,
-                    // the same picture is a new item, and no change. Its owner given to
-                    // another, or where it would sit, changes nothing on it.)
-                    Some(was)
-                        if was.view != pin.view
-                            || was.title != pin.title
-                            || was.data != pin.data
-                            || was.pictures.iter().map(|p| (&p.key, &p.sha256)).ne(pin.pictures.iter().map(|p| (&p.key, &p.sha256))) =>
-                    {
-                        self.pin_changed(&tree_id, &name, &pin.title, by.clone())
-                    }
+                    // (Its owner given to another, or where it would sit, changes nothing on
+                    // it.)
+                    Some(was) if shows_other(&was, &pin) => self.pin_changed(&tree_id, &name, &pin.title, by.clone()),
                     Some(_) => {}
                 }
                 // (What it waits on, newly, after it is pinned: one note says both.)
                 if let Some(ask) = told {
                     self.pin_asked(&tree_id, &by, &name, &pin.title, &ask);
                 }
-                let mut pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
+                let mut pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 // (The pin given to another owner, its source taken off: said in the answer,
                 // whichever is asked.)
                 let taken_off = source_off.map(|(from, to)| format!("its source, {from}'s command, was taken off: a source is its pin's owner's command, and {to} sets one of its own (oa pin source {tree_id} {name} --every SECONDS -- COMMAND…)"));
@@ -7017,8 +7036,43 @@ impl ArmadaEngine {
                 Ok(ResponseData::Pins(pins))
             }
 
-            Request::PinFold { tree_id, names, fold, ids } => {
+            Request::PinFold { tree_id, names, fold, ids, mine, bands } => {
                 let asking = self.resolve_caller_agent(caller)?;
+                // (A person's own fold, theirs alone: of pins, their sections, or bands.)
+                if mine || !bands.is_empty() {
+                    if asking.is_some() {
+                        return Err(("pin_forbidden".into(), "a person's own fold is theirs: an agent sets how a pin starts for everyone (oa pin collapse)".into()));
+                    }
+                    let person = self.person_of(caller);
+                    let folded = if !bands.is_empty() {
+                        self.pin_project(&tree_id)?;
+                        let known = self.db.pin_bands(&tree_id).map_err(dbe)?;
+                        if let Some(band) = bands.iter().find(|b| !b.is_empty() && !known.iter().any(|k| k.name == **b)) {
+                            return Err(("no_such_band".into(), format!("project `{tree_id}` has no band “{band}”")));
+                        }
+                        self.db.set_person_folds(&tree_id, None, &person, &bands, fold)
+                    } else {
+                        let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
+                        if let Some(name) = names.iter().find(|n| !pins.iter().any(|p| p.name == **n)) {
+                            return Err(("no_such_pin".into(), format!("tree `{tree_id}` has no pin `{name}`")));
+                        }
+                        if !ids.is_empty() {
+                            let [name] = names.as_slice() else {
+                                return Err(("invalid_request".into(), "a section is folded in one pin: name the pin, and its sections by their ids".into()));
+                            };
+                            let known = pins.iter().find(|p| p.name == *name).map(|p| olo_armada_proto::pin_view::section_ids(&p.view)).unwrap_or_default();
+                            if let Some(id) = ids.iter().find(|id| !known.contains(id)) {
+                                return Err(("no_such_section".into(), format!("pin `{name}` has no section `{id}`")));
+                            }
+                        }
+                        let whole = [String::new()];
+                        let ids: &[String] = if ids.is_empty() { &whole } else { &ids };
+                        let of: Vec<&str> = pins.iter().map(|p| p.name.as_str()).filter(|name| names.is_empty() || names.iter().any(|n| n == name)).collect();
+                        self.db.set_person_folds(&tree_id, Some(&of), &person, ids, fold)
+                    };
+                    folded.map_err(dbe)?;
+                    return Ok(ResponseData::Pins(self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?));
+                }
                 let lead = asking.is_none() || self.is_tree_lead_or_operator(&tree_id, asking.as_ref());
                 let mut pins = self.db.list_pins(&tree_id).map_err(dbe)?;
                 if let Some(name) = names.iter().find(|n| !pins.iter().any(|p| p.name == **n)) {
@@ -7086,11 +7140,10 @@ impl ArmadaEngine {
                         };
                         let (owner, pin_name) = (pin.owner.clone(), pin.name.clone());
                         self.person_acted(&tree_id, &owner, &by, Some(&pin_name), &line, serde_json::json!({ "did": "pin_fold", "pin": pin_name, "title": pin.title, "section_title": section_title, "sections": ids, "fold": fold }));
-                        let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                        self.pins_pushed(&tree_id, &pins);
+                        let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                         return Ok(ResponseData::Pins(pins));
                     }
-                    return Ok(ResponseData::Pins(self.db.list_pins(&tree_id).map_err(dbe)?));
+                    return Ok(ResponseData::Pins(self.counted_pins(&tree_id).map_err(dbe)?));
                 }
                 let mut folded = Vec::new();
                 for pin in pins.iter_mut().filter(|p| (names.is_empty() || names.contains(&p.name)) && mine(p)) {
@@ -7102,23 +7155,22 @@ impl ArmadaEngine {
                         Some(fold) => pin.folds.insert(String::new(), fold),
                         None => pin.folds.remove(""),
                     };
-                    self.db.save_pin(pin).map_err(dbe)?;
-                    folded.push((pin.name.clone(), pin.title.clone(), pin.owner.clone()));
+                    folded.push(pin.clone());
                 }
+                self.db.save_pins(&folded).map_err(dbe)?;
                 // (A person's fold is theirs in People: one line for one pin, one for all.)
                 match folded.as_slice() {
                     [] => {}
-                    [(name, title, owner)] => self.person_acted(&tree_id, owner, &by, Some(name), &format!("{did} “{title}”"), serde_json::json!({ "did": "pin_fold", "pin": name, "title": title, "fold": fold })),
+                    [olo_armada_proto::PinInfo { name, title, owner, .. }] => {
+                        self.person_acted(&tree_id, owner, &by, Some(name), &format!("{did} “{title}”"), serde_json::json!({ "did": "pin_fold", "pin": name, "title": title, "fold": fold }))
+                    }
                     many => {
-                        let lead = self.db.get_tree(&tree_id).ok().and_then(|t| t.owner_role_handle).unwrap_or_else(|| many[0].2.clone());
-                        let names: Vec<&str> = many.iter().map(|(n, ..)| n.as_str()).collect();
+                        let lead = self.db.get_tree(&tree_id).ok().and_then(|t| t.owner_role_handle).unwrap_or_else(|| many[0].owner.clone());
+                        let names: Vec<&str> = many.iter().map(|p| p.name.as_str()).collect();
                         self.person_acted(&tree_id, &lead, &by, Some("pins"), &format!("{did} {} pins", many.len()), serde_json::json!({ "did": "pin_fold", "pins": names, "fold": fold }));
                     }
                 }
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                if !folded.is_empty() {
-                    self.pins_pushed(&tree_id, &pins);
-                }
+                let pins = if folded.is_empty() { self.counted_pins(&tree_id).map_err(dbe)? } else { self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())? };
                 Ok(ResponseData::Pins(pins))
             }
 
@@ -7151,8 +7203,7 @@ impl ArmadaEngine {
                 };
                 pin.wide_by_person = wide;
                 self.db.save_pin(&pin).map_err(dbe)?;
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
+                let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::Pins(pins))
             }
 
@@ -7167,19 +7218,26 @@ impl ArmadaEngine {
                 {
                     return Err(("pin_forbidden".into(), format!("pin `{name}` is {}'s", pin.owner)));
                 }
-                pin.data = match (merge, std::mem::take(&mut pin.data), data) {
+                let (data, other) = match (merge, std::mem::take(&mut pin.data), data) {
                     (true, serde_json::Value::Object(mut old), serde_json::Value::Object(new)) => {
+                        let other = new.iter().any(|(key, value)| old.get(key) != Some(value));
                         old.extend(new);
-                        serde_json::Value::Object(old)
+                        (serde_json::Value::Object(old), other)
                     }
-                    (_, _, data) => data,
+                    (_, old, data) => {
+                        let other = old != data;
+                        (data, other)
+                    }
                 };
+                pin.data = data;
                 if serde_json::to_vec(&pin.data).map(|v| v.len()).unwrap_or(usize::MAX) > olo_armada_proto::PIN_MAX_BYTES {
                     return Err(("pin_too_big".into(), format!("a pin's data can be at most {} KiB as JSON", olo_armada_proto::PIN_MAX_BYTES / 1024)));
                 }
                 // (A kind's pin: its view made again of its data, today's kind's; refused
                 // whole where the data hasn't its shape, the pin as it was.)
-                pin_kind::made(&mut pin).map_err(|why| ("pin_kind_data".to_owned(), why))?;
+                let was = pin_kind::made(&mut pin).map_err(|why| ("pin_kind_data".to_owned(), why))?;
+                // (Its kind of a later version may make another view of the same data.)
+                let other = other || was.is_some_and(|view| view != pin.view);
                 pin.data_updated_at = now_ms();
                 let set_at = pin.data_updated_at;
                 pin_press::items_acted(&mut pin, set_at);
@@ -7187,12 +7245,14 @@ impl ArmadaEngine {
                 let told = self.pin_waits_told(&tree_id, &mut pin, &by);
                 self.db.save_pin(&pin).map_err(dbe)?;
                 self.clear_pin_update(&tree_id, &name);
-                self.pin_changed(&tree_id, &name, &pin.title, by.clone());
+                // (Told again what it says already: nothing new on it for anyone.)
+                if other {
+                    self.pin_changed(&tree_id, &name, &pin.title, by.clone());
+                }
                 if let Some(ask) = told {
                     self.pin_asked(&tree_id, &by, &name, &pin.title, &ask);
                 }
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
+                let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 // (As a set's: its agent's, never a person's.)
                 if look && asking.is_some() {
                     // (Saved: the look's wait holds no project's pin writes.)
@@ -7211,8 +7271,13 @@ impl ArmadaEngine {
                 {
                     return Err(("pin_forbidden".into(), format!("pin `{name}` is {}'s", pin.owner)));
                 }
-                self.db.remove_pin(&tree_id, &name).map_err(dbe)?;
+                let thread = self.db.remove_pin(&tree_id, &name).map_err(dbe)?;
                 self.clear_pin_update(&tree_id, &name);
+                // (Its thread goes with it, from every app's Comments too, one that the pin
+                // didn't show, as it couldn't be read, among them.)
+                if thread {
+                    self.thread_gone(&tree_id, &name);
+                }
                 if let Some(pin) = &there {
                     self.pin_told(&tree_id, &name, &pin.title, EventKind::PinRemoved, &self.actor_of(caller, asking.as_ref()));
                 }
@@ -7223,8 +7288,7 @@ impl ArmadaEngine {
                     self.pin_pictures_gone(&tree_id, &name);
                 }
                 self.source_pin_gone(&tree_id, &name);
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
+                let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::Pins(pins))
             }
 
@@ -7341,7 +7405,8 @@ impl ArmadaEngine {
                 // (What became of it, on its press: the pin read again, as its agent may have
                 // answered it meanwhile, or another written the pin.)
                 let held = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(mut now) = self.db.get_pin(&tree_id, &name).map_err(dbe)? {
+                let kept = self.db.get_pin(&tree_id, &name).and_then(|now| {
+                    let Some(mut now) = now else { return Ok(false) };
                     if let Some(press) = now.presses.iter_mut().find(|p| p.id == pressed) {
                         press.receipt = sent.as_ref().ok().cloned();
                         press.failed = sent.as_ref().err().map(|(_, why)| why.clone());
@@ -7362,10 +7427,15 @@ impl ArmadaEngine {
                     if sent.is_ok() && asked.is_some() && now.attention.as_ref().map(|a| &a.ask_id) == asked.as_ref() {
                         now.attention = None;
                     }
-                    self.db.save_pin(&now).map_err(dbe)?;
-                    drop(held);
-                    let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                    self.pins_pushed(&tree_id, &pins);
+                    self.db.save_pin(&now)?;
+                    Ok(true)
+                });
+                drop(held);
+                // (Kept as it was pressed, whatever this did of it. A pin gone was told of as it
+                // was removed.)
+                if !matches!(kept, Ok(false)) {
+                    let pins = self.pins_told(&tree_id);
+                    kept.and(pins).map_err(|e| e.refusal_once_kept())?;
                 }
                 // (Not given its agent: kept so on the pin, which every app says; its own code,
                 // so the app pressed doesn't say it twice.)
@@ -7397,6 +7467,7 @@ impl ArmadaEngine {
                 if agent.manifest.handle != pin.owner && !self.is_tree_lead_or_operator(&tree_id, Some(&agent)) {
                     return Err(("pin_forbidden".into(), format!("pin `{name}` is {}'s: only it or the project's lead answers on it", pin.owner)));
                 }
+                self.pin_writable(&tree_id, &name)?;
                 // (The press named, else the latest that reached the agent.)
                 let pressed = match &press {
                     Some(id) => pin.presses.iter_mut().find(|p| p.id == *id),
@@ -7421,10 +7492,9 @@ impl ArmadaEngine {
                     pressed.working = None;
                 }
                 self.db.save_pin(&pin).map_err(dbe)?;
-                drop(held);
                 self.pin_changed(&tree_id, &name, &pin.title, self.actor_of(caller, Some(&agent)));
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
+                drop(held);
+                let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::Pins(pins))
             }
 
@@ -7441,7 +7511,7 @@ impl ArmadaEngine {
                     (None, Some(_)) => return Err(("pin_forbidden".into(), "a pin asks for the person by its agent: a person says Got It".into())),
                     (None, None) => {
                         let Some(ask) = pin.attention.take() else {
-                            return Ok(ResponseData::Pins(self.db.list_pins(&tree_id).map_err(dbe)?));
+                            return Ok(ResponseData::Pins(self.counted_pins(&tree_id).map_err(dbe)?));
                         };
                         self.db.save_pin(&pin).map_err(dbe)?;
                         drop(held);
@@ -7463,7 +7533,7 @@ impl ArmadaEngine {
                         match (why.map(|w| olo_armada_proto::pin_words(&w)), &mut pin.attention) {
                             (Some(why), _) if why.is_empty() => return Err(("invalid_request".into(), "say why the person should look now, in a line (or off)".into())),
                             // (Taken back; nothing to take back is nothing done.)
-                            (None, None) => return Ok(ResponseData::Pins(self.db.list_pins(&tree_id).map_err(dbe)?)),
+                            (None, None) => return Ok(ResponseData::Pins(self.counted_pins(&tree_id).map_err(dbe)?)),
                             (None, Some(_)) => pin.attention = None,
                             // (Asking still: its why changed, quietly.)
                             (Some(why), Some(ask)) => ask.why = why,
@@ -7503,8 +7573,7 @@ impl ArmadaEngine {
                 if let Some(ask) = asked {
                     self.pin_asked(&tree_id, &by, &name, &pin.title, &activity::PinAsk { ask_id: ask.ask_id, why: ask.why, waits: None });
                 }
-                let pins = self.db.list_pins(&tree_id).map_err(dbe)?;
-                self.pins_pushed(&tree_id, &pins);
+                let pins = self.pins_told(&tree_id).map_err(|e| e.refusal_once_kept())?;
                 Ok(ResponseData::Pins(pins))
             }
 
@@ -11484,6 +11553,14 @@ fn shows_whole(box_: &olo_armada_proto::ApprovalBox) -> bool {
     !box_.unread && (box_.words_from == "hook" || box_.shown_whole)
 }
 
+/// Whether pin `now` shows a person something `was` didn't: its view, title, data or pictures,
+/// each picture by its key and its bytes, in order (sent again, the same picture is a new item,
+/// and no change). What a change is counted for ([`ArmadaEngine::pin_changed`]).
+fn shows_other(was: &olo_armada_proto::PinInfo, now: &olo_armada_proto::PinInfo) -> bool {
+    let repainted = || was.pictures.iter().map(|p| (&p.key, &p.sha256)).ne(now.pictures.iter().map(|p| (&p.key, &p.sha256)));
+    was.view != now.view || was.title != now.title || was.data != now.data || repainted()
+}
+
 /// The keys of the pictures a pin's `view` and `data` name: every `picture` of a `picture`
 /// block or of a `pictures` block's items, wherever it is (a `grid`'s cells; items or rows
 /// the view reads from the data, as the data has them). None where one is itself read from
@@ -13455,7 +13532,19 @@ exec cat
         let cwd = dir.join("home").to_str().unwrap().to_owned();
         two_projects_with_leads(&eng, &cwd);
         let question = serde_json::json!({ "questions": [{ "id": "db", "question": "Which database?", "choices": ["Postgres", "SQLite"] }] });
-        let decision = Request::PinSet { tree_id: "billing".into(), name: "db".into(), title: Some("Database".into()), view: None, data: Some(question), owner: None, wide: None, pictures: None, look: false, kind: Some("decision".into()) };
+        let decision = Request::PinSet {
+            tree_id: "billing".into(),
+            name: "db".into(),
+            title: Some("Database".into()),
+            view: None,
+            data: Some(question),
+            owner: None,
+            wide: None,
+            pictures: None,
+            look: false,
+            kind: Some("decision".into()),
+            board: None,
+        };
         let set = eng.handle(RpcEnvelope { id: 1, caller: agent_caller(&eng, "billing", "boss"), request: decision });
         assert!(set.ok, "{:?}", set.error);
         let list = |from: Option<(&str, &str)>| {
@@ -16253,7 +16342,23 @@ esac
         // Its pin, with a button, and a source of its own that fails, its last line one a
         // shell would run.
         let view = serde_json::json!({ "type": "column", "children": [{ "type": "stat", "label": "N", "value": "{{n}}" }, { "type": "button", "label": "Deploy", "action": "deploy" }] });
-        let made = ask(&eng, &sh, Request::PinSet { tree_id: "t".into(), name: "ci".into(), title: Some("CI".into()), view: Some(view), data: Some(serde_json::json!({ "n": 1 })), owner: None, wide: None, pictures: None, look: false, kind: None });
+        let made = ask(
+            &eng,
+            &sh,
+            Request::PinSet {
+                tree_id: "t".into(),
+                name: "ci".into(),
+                title: Some("CI".into()),
+                view: Some(view),
+                data: Some(serde_json::json!({ "n": 1 })),
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: None,
+                board: None,
+            },
+        );
         assert!(made.ok, "{:?}", made.error);
         let fails = olo_armada_proto::pin_source::SourceAsk::Set { command: vec!["sh".into(), "-c".into(), "echo 'echo ran-by-a-shell' >&2; exit 3".into()], cwd: None, every_secs: 60, merge: false, always: false };
         let set = ask(&eng, &sh, Request::PinSource { tree_id: "t".into(), name: "ci".into(), ask: fails });
@@ -17137,6 +17242,7 @@ esac
                 pictures: None,
                 look: false,
                 kind: None,
+                board: None,
             },
         }))
         .unwrap();
@@ -17204,8 +17310,19 @@ esac
         let person = CallerContext { user: Some(user), ..CallerContext::operator() };
         let view = serde_json::json!({ "type": "column", "children": [{ "type": "field", "id": "note" }, { "type": "button", "label": "Send Note", "action": "note" }] });
         for name in ["standup", "p2", "p3", "p4", "p5"] {
-            let request =
-                Request::PinSet { tree_id: "website".into(), name: name.into(), title: Some(name.into()), view: Some(view.clone()), data: None, owner: None, wide: None, pictures: None, look: false, kind: None };
+            let request = Request::PinSet {
+                tree_id: "website".into(),
+                name: name.into(),
+                title: Some(name.into()),
+                view: Some(view.clone()),
+                data: None,
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: None,
+                board: None,
+            };
             let made = eng.handle(RpcEnvelope { id: 1, caller: as_agent("b-1"), request });
             assert!(made.ok, "{:?}", made.error);
         }
@@ -17263,7 +17380,7 @@ esac
         assert!(items[0].line.ends_with("asks you to look at the pin “standup”: Now, please"), "{}", items[0].line);
         // Seen, it still asks.
         let seqs: Vec<u64> = wants().iter().flat_map(|i| i.seqs.clone()).collect();
-        assert!(eng.handle(RpcEnvelope { id: 6, caller: person.clone(), request: Request::ActivityMark { tree_id: "website".into(), seqs, seen: Some(true), archived: None } }).ok);
+        assert!(eng.handle(RpcEnvelope { id: 6, caller: person.clone(), request: Request::ActivityMark { tree_id: "website".into(), seqs, seen: Some(true), archived: None, counted_to: None } }).ok);
         assert!(pin_of("standup").attention.is_some(), "seen ended the ask");
         // Ended by a press: answered, by the person who pressed.
         assert!(press("standup").ok);
@@ -17298,7 +17415,19 @@ esac
         // count, and four of its pins asked.)
         eng.turn_clock(olo_armada_proto::PIN_ASK_EVERY_MS);
         let data = serde_json::json!({ "questions": [{ "id": "db", "question": "Which database?", "choices": ["Postgres", "SQLite"] }] });
-        let decision = Request::PinSet { tree_id: "website".into(), name: "p6".into(), title: Some("Database".into()), view: None, data: Some(data), owner: None, wide: None, pictures: None, look: false, kind: Some("decision".into()) };
+        let decision = Request::PinSet {
+            tree_id: "website".into(),
+            name: "p6".into(),
+            title: Some("Database".into()),
+            view: None,
+            data: Some(data),
+            owner: None,
+            wide: None,
+            pictures: None,
+            look: false,
+            kind: Some("decision".into()),
+            board: None,
+        };
         assert!(eng.handle(RpcEnvelope { id: 7, caller: as_agent("b-1"), request: decision }).ok);
         assert!(pin_of("p6").waits.is_some_and(|w| w.asked.is_some()), "the set told the person");
         let full = ask(as_agent("b-1"), "p6", Some("Pick before the 3 pm call"));
@@ -17331,6 +17460,7 @@ esac
                 pictures: None,
                 look: false,
                 kind: None,
+                board: None,
             };
             let made = eng.handle(RpcEnvelope { id: 1, caller: agent_caller(&eng, "website", "b-1"), request: set });
             assert!(made.ok, "{:?}", made.error);
@@ -17375,6 +17505,7 @@ esac
                 pictures: None,
                 look: false,
                 kind: None,
+                board: None,
             };
             let made = eng.handle(RpcEnvelope { id: 1, caller: agent_caller(&eng, "website", "b-1"), request: set });
             assert!(made.ok, "{:?}", made.error);
@@ -17420,8 +17551,19 @@ esac
         assert!(started.ok, "{:?}", started.error);
         let sess = eng.ptys.get("website", "b-run").expect("the agent runs");
         let view = serde_json::json!({ "type": "button", "label": "Ship", "action": "ship" });
-        let set =
-            Request::PinSet { tree_id: "website".into(), name: "release".into(), title: Some("Release".into()), view: Some(view), data: None, owner: None, wide: None, pictures: None, look: false, kind: None };
+        let set = Request::PinSet {
+            tree_id: "website".into(),
+            name: "release".into(),
+            title: Some("Release".into()),
+            view: Some(view),
+            data: None,
+            owner: None,
+            wide: None,
+            pictures: None,
+            look: false,
+            kind: None,
+            board: None,
+        };
         let made = eng.handle(RpcEnvelope { id: 2, caller: agent_caller(&eng, "website", "b-run"), request: set });
         assert!(made.ok, "{:?}", made.error);
         let person = CallerContext {
@@ -17475,8 +17617,19 @@ esac
 
     /// Pin "standup" of "website" set by `caller` with `view` and `data`, its look asked.
     fn set_pin(eng: &Arc<ArmadaEngine>, caller: CallerContext, view: serde_json::Value, data: serde_json::Value, look: bool) -> RpcReply {
-        let request =
-            Request::PinSet { tree_id: "website".into(), name: "standup".into(), title: Some("Standup".into()), view: Some(view), data: Some(data), owner: None, wide: None, pictures: None, look, kind: None };
+        let request = Request::PinSet {
+            tree_id: "website".into(),
+            name: "standup".into(),
+            title: Some("Standup".into()),
+            view: Some(view),
+            data: Some(data),
+            owner: None,
+            wide: None,
+            pictures: None,
+            look,
+            kind: None,
+            board: None,
+        };
         eng.handle(RpcEnvelope { id: 10, caller, request })
     }
 
@@ -17532,6 +17685,37 @@ esac
         assert!(serde_json::to_value(set(view.clone())).unwrap().get("warnings").is_none());
         view["children"][3]["children"][0]["default"] = true.into();
         assert_eq!(set(view).warnings, ["field notes: Enter has no button; mark one default"]);
+    }
+
+    /// A pin whose link has its place from its data is set with no warning where the project
+    /// has that place, and with one where it hasn't. (Fault: its agent told that a link that
+    /// works goes nowhere, the project's pins not read for it.)
+    #[test]
+    fn a_link_to_a_pin_named_in_the_data_is_warned_of_only_where_there_is_none() {
+        let (eng, dir) = test_engine();
+        pin_tree(&eng, &dir);
+        let caller = agent_caller(&eng, "website", "b-1");
+        let set = |target: &str| {
+            let view = serde_json::json!({ "type": "text", "text": "[go]({{target}})" });
+            let data = serde_json::json!({ "target": format!("pin:{target}") });
+            looked(set_pin(&eng, caller.clone(), view, data, true)).warnings
+        };
+        assert_eq!(set("plan").len(), 1, "{:?}", set("plan"));
+        let plan = Request::PinSet {
+            tree_id: "website".into(),
+            name: "plan".into(),
+            title: Some("Plan".into()),
+            view: Some(serde_json::json!({ "type": "text", "text": "Print it" })),
+            data: None,
+            owner: None,
+            wide: None,
+            pictures: None,
+            look: false,
+            kind: None,
+            board: None,
+        };
+        assert!(eng.handle(RpcEnvelope { id: 11, caller: caller.clone(), request: plan }).ok);
+        assert_eq!(set("plan"), Vec::<String>::new());
     }
 
     /// An agent's `oa pin set` answers what its pin looks like to the person, drawn by the
@@ -17666,6 +17850,7 @@ esac
                 pictures: None,
                 look: true,
                 kind: None,
+                board: None,
             },
         });
         assert!(persons.ok && matches!(persons.data, Some(ResponseData::Pins(_))), "a person's set: {:?} {:?}", persons.data, persons.error);
@@ -17712,6 +17897,7 @@ esac
             pictures: None,
             look: true,
             kind: None,
+            board: None,
         };
         for n in 0..6 {
             // (The app is asked once a second at most: a second on, each time.)
@@ -17779,7 +17965,7 @@ esac
             other => panic!("{other:?}"),
         };
         let fold = |caller: CallerContext, names: &[&str], fold: Option<bool>| {
-            let request = Request::PinFold { tree_id: "website".into(), names: names.iter().map(|n| (*n).to_owned()).collect(), fold, ids: Vec::new() };
+            let request = Request::PinFold { tree_id: "website".into(), names: names.iter().map(|n| (*n).to_owned()).collect(), fold, ids: Vec::new(), mine: false, bands: Vec::new() };
             eng.handle(RpcEnvelope { id: 51, caller, request })
         };
         assert!(folded(), "the view's suggestion");
@@ -17811,16 +17997,20 @@ esac
     /// block's own word (`"collapsed"`), the pin itself left open; an id that names no section
     /// of it, or isn't an id, is refused in words and nothing of the fold kept, nor past the
     /// most a pin keeps; a fold whose section its view no longer has goes at its next set.
-    /// (Faults: a section's fold folding the whole pin, a fold of nothing kept, folds kept
-    /// without end, a fold left to fold a section of that id set later.)
+    /// A list that folds itself (`show`) is folded by its id as a section is; one that
+    /// doesn't is no section. (Faults: a section's fold folding the whole pin, a fold of
+    /// nothing kept, folds kept without end, a fold left to fold a section of that id set
+    /// later, a list's fold refused by its host.)
     #[test]
     fn a_sections_fold_is_kept_by_its_id_and_goes_with_its_section() {
         let (eng, dir) = test_engine();
         pin_tree(&eng, &dir);
         let parts = |ids: &mut dyn Iterator<Item = usize>| {
-            let sections: Vec<serde_json::Value> = ids
+            let mut sections: Vec<serde_json::Value> = ids
                 .map(|i| serde_json::json!({ "type": "section", "id": format!("s{i}"), "title": format!("Part {i}"), "collapsed": i == 1, "children": [{ "type": "text", "text": "x" }] }))
                 .collect();
+            sections.push(serde_json::json!({ "type": "list", "id": "queue", "show": 1, "items": ["a", "b"] }));
+            sections.push(serde_json::json!({ "type": "list", "id": "plain", "items": ["a", "b"] }));
             serde_json::json!({ "type": "column", "children": sections })
         };
         assert!(set_pin(&eng, agent_caller(&eng, "website", "b-1"), parts(&mut (0..70)), serde_json::Value::Null, false).ok);
@@ -17833,7 +18023,7 @@ esac
             p.is_section_folded(olo_armada_proto::pin_view::section_of(&p.view, id).expect("the section"))
         };
         let fold = |caller: CallerContext, ids: &[&str], fold: Option<bool>| {
-            let request = Request::PinFold { tree_id: "website".into(), names: vec!["standup".into()], fold, ids: ids.iter().map(|i| (*i).to_owned()).collect() };
+            let request = Request::PinFold { tree_id: "website".into(), names: vec!["standup".into()], fold, ids: ids.iter().map(|i| (*i).to_owned()).collect(), mine: false, bands: Vec::new() };
             eng.handle(RpcEnvelope { id: 51, caller, request })
         };
         let sam = CallerContext {
@@ -17845,12 +18035,14 @@ esac
         assert!(folded("s0") && !folded("s1") && !pin().is_folded(), "the person's folds, the pin open");
         assert_eq!(fold(agent_caller(&eng, "website", "b-2"), &["s2"], Some(true)).error_code.as_deref(), Some("pin_forbidden"));
         assert!(fold(agent_caller(&eng, "website", "b-1"), &["s2"], Some(true)).ok && folded("s2"), "its owner folds its section");
+        assert!(fold(sam.clone(), &["queue"], Some(false)).ok && pin().folds.get("queue") == Some(&false), "a list that folds itself");
+        assert_eq!(fold(sam.clone(), &["plain"], Some(true)).error_code.as_deref(), Some("no_such_section"), "a list that doesn't fold");
 
         let refused = fold(sam.clone(), &["s0", "nope"], Some(false));
         assert_eq!(refused.error_code.as_deref(), Some("no_such_section"));
         assert!(refused.error.as_deref().is_some_and(|e| e.contains("has no section `nope`")), "{:?}", refused.error);
         assert_eq!(fold(sam.clone(), &["a b"], Some(true)).error_code.as_deref(), Some("invalid_request"));
-        let many: Vec<String> = (3..66).map(|i| format!("s{i}")).collect();
+        let many: Vec<String> = (3..65).map(|i| format!("s{i}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         assert_eq!(fold(sam.clone(), &many, Some(true)).error_code.as_deref(), Some("pin_too_big"));
         assert!(folded("s0") && !folded("s3"), "a refused fold kept some of itself");
@@ -17859,7 +18051,7 @@ esac
 
         // (Set again without s0 and s2: their folds go; s1's stays.)
         assert!(set_pin(&eng, agent_caller(&eng, "website", "b-1"), parts(&mut [1usize, 4].into_iter()), serde_json::Value::Null, false).ok);
-        assert_eq!(pin().folds.into_iter().collect::<Vec<_>>(), [("s1".to_owned(), false)]);
+        assert_eq!(pin().folds.into_iter().collect::<Vec<_>>(), [("queue".to_owned(), false), ("s1".to_owned(), false)]);
     }
 
     /// A terminal whose shell fails as it starts stays in its tree, its screen saying why
@@ -19477,7 +19669,19 @@ esac
         let rows = serde_json::json!([{ "key": "r1", "cells": ["One", hold] }, { "key": "r2", "cells": ["Two", hold] }]);
         let notes = serde_json::json!({ "type": "column", "children": [view, { "type": "grid", "columns": [{ "title": "Item" }, { "title": "" }], "rows": rows }] });
         for (name, view) in [("release", &view), ("notes", &notes)] {
-            let request = Request::PinSet { tree_id: "site".into(), name: name.into(), title: Some(name.into()), view: Some(view.clone()), data: None, owner: None, wide: None, pictures: None, look: false, kind: None };
+            let request = Request::PinSet {
+                tree_id: "site".into(),
+                name: name.into(),
+                title: Some(name.into()),
+                view: Some(view.clone()),
+                data: None,
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: None,
+                board: None,
+            };
             let made = eng.handle(RpcEnvelope { id: 2, caller: b1.clone(), request });
             assert!(made.ok, "{:?}", made.error);
         }
@@ -19588,7 +19792,19 @@ esac
             serde_json::json!({ "questions": [first, { "id": "logs", "question": "Keep the logs?", "choices": ["Keep", "Clear"] }] })
         };
         for (name, kind, data) in [("launch", "checklist", items(false, false)), ("settings", "decision", questions(None))] {
-            let request = Request::PinSet { tree_id: "site".into(), name: name.into(), title: Some(name.into()), view: None, data: Some(data), owner: None, wide: None, pictures: None, look: false, kind: Some(kind.into()) };
+            let request = Request::PinSet {
+                tree_id: "site".into(),
+                name: name.into(),
+                title: Some(name.into()),
+                view: None,
+                data: Some(data),
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: Some(kind.into()),
+                board: None,
+            };
             let made = eng.handle(RpcEnvelope { id: 2, caller: b1.clone(), request });
             assert!(made.ok, "{:?}", made.error);
         }
@@ -23685,7 +23901,19 @@ done"#;
         let (eng, dir) = test_engine();
         with_fake_claude(&eng, &dir, "exec cat", Default::default(), Vec::new());
         let set = |name: &str, view: serde_json::Value| {
-            let request = Request::PinSet { tree_id: "site".into(), name: name.into(), title: Some("Bug".into()), view: Some(view), data: None, owner: None, wide: None, pictures: None, look: false, kind: None };
+            let request = Request::PinSet {
+                tree_id: "site".into(),
+                name: name.into(),
+                title: Some("Bug".into()),
+                view: Some(view),
+                data: None,
+                owner: None,
+                wide: None,
+                pictures: None,
+                look: false,
+                kind: None,
+                board: None,
+            };
             let made = eng.handle(RpcEnvelope { id: 2, caller: agent_caller(&eng, "site", "b-1"), request });
             assert!(made.ok, "{:?}", made.error);
         };
@@ -23954,6 +24182,7 @@ done"#;
             pictures: None,
             look: false,
             kind: None,
+            board: None,
         };
         assert!(ask(&eng, &agent_caller(&eng, "website", "b-1"), pin).ok);
         let got = sent(&zoe, "b-1", "Update it.", None, SentAbout::Pins);
@@ -29085,6 +29314,7 @@ exec cat > "$PWD/keys""#;
                     pictures: None,
                     look: false,
                     kind: None,
+                    board: None,
                 },
             )
             .ok

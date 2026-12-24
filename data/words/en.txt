@@ -1185,6 +1185,7 @@ Claude Code and Codex are told, as they start, to test and use desktop apps and 
 Claude Code and Codex get a tool to title their tab with what they’re working on, and are asked to keep it current. They see the tool from their next start.
 Claude Code and Codex started in a tab of a group whose tabs are in more than one repository are told the group’s name and those repositories and worktrees, theirs marked. Codex asks you once to trust Terminal’s hook (/hooks).
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code’s, Codex’s and Antigravity’s sessions, to resume them there.
 Claude Code and Codex sessions on {} show here while they run.
@@ -1298,7 +1299,14 @@ Command key:
 Command or Comment
 Command palette
 Comment
+Comment Menu
+Comment Role Agent
+Comment Role Lead
+Comment Role Person
+Comment on Pin
 Comment:
+Comments
+Comment…
 Compact Context
 Compact sent.
 Compiles
@@ -1381,6 +1389,7 @@ Connections
 Connects over post-quantum CNSA 2.0 QUIC with automatic SSH tunnel fallback if UDP is blocked.
 Contacts
 Container images and Flatpak runtimes
+Content filtered
 Contents
 Context switches
 Continue
@@ -1396,11 +1405,13 @@ Cooler and Quieter
 Coolest
 Cooling
 Copied
+Copied a link to the pin “{}”.
 Copied a reference to {}.
 Copied a reference to “{}” of “{}”.
 Copied a reference to “{}”.
 Copied from {0}’s terminal: {1} characters
 Copied references to {n} items.
+Copied the pin “{}” as text.
 Copied the reference to “{}”’s {}.
 Copied the {}.
 Copied {}. It leaves the clipboard in {} seconds.
@@ -1436,6 +1447,7 @@ Copy Username
 Copy Value
 Copy Version Info
 Copy a code no tab is waiting for
+Copy as Text
 Copy the Code That Just Came
 Copy to Clipboard
 Copy-on-write
@@ -1660,6 +1672,7 @@ Delete the vault “{}”{}{}? This can’t be undone.
 Delete these {} backups, the unfinished one too? The space only they took is freed (what the unfinished one sent, {}); files other backups hold too stay in those. It can’t be undone.
 Delete these {} backups? The space only they took is freed; files other backups hold too stay in those. It can’t be undone.
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
+Delete this comment?
 Delete to the line's start
 Delete {n} Screens
 Delete {n} Screens…
@@ -1694,6 +1707,8 @@ Deleting {}
 Deleting {} of {}
 Deleting {}: {} of {}
 Deleting…
+Delivered to {}
+Delivered to {} · {}
 Deny
 Deprovision Access
 Deprovision Host
@@ -1923,6 +1938,7 @@ Edge
 Edge to edge
 Edit
 Edit Account…
+Edit Comment
 Edit Event…
 Edit Host Connection
 Edit Host…
@@ -2197,6 +2213,7 @@ Find Selection
 Find Your Phone
 Find a free hour this week
 Find an app
+Find in Pins
 Find in document
 Find in terminal…
 Find the selection
@@ -2417,6 +2434,9 @@ Go to File or Folder
 Go to File or Folder…
 Go to Folder…
 Go to:
+Goes to the pin “{}”
+Goes to “{}” in the pin “{}”
+Goes to “{}” in this pin
 Going:
 Gone from the host
 Good. Lift, and touch again, a little differently.
@@ -2511,6 +2531,7 @@ Hidden and ignored files
 Hide
 Hide All
 Hide Chat List
+Hide Comments
 Hide Deskbar
 Hide Details
 Hide List
@@ -2581,6 +2602,8 @@ Its menu needs you: slow response
 Keep less scrollback on this computer?
 Keep less scrollback on {}?
 Keep {n} Lines
+Kept for {} until it runs again
+Kept for {} until they run again
 Key Type
 Leftovers
 IP Address: {}
@@ -2836,6 +2859,7 @@ Its folder’s MCP servers (.mcp.json): held off, with the account’s
 Its folder’s developer instructions stand; Olo Agent Armada’s rules go with its first message
 Its harness says it is in this one
 Launch options to remove · {}
+Looking… ({})
 Mail closes its window once the message being sent has gone.
 Mail didn’t close: a reply wasn’t sent (its card says why).
 Mail didn’t quit: a reply wasn’t sent (its card says why).
@@ -2846,9 +2870,18 @@ Mirror Preview
 Moving the Vault
 New items are shared with this project’s agents.
 Next Camera
+Next New Comment
+Next Pin That Asks
 No Camera
+No Comments Yet
 No app can use it
 No built-in camera
+Not delivered to {}
+Not delivered to {}: {}
+Not delivered: {} are commands and take no messages
+Not delivered: {} has left the project
+Not delivered: {} have left the project
+Not delivered: {} is a command and takes no messages
 Not shown. Agents can sign in through SSH with it once it is shared.
 Not shown. Agents sign in through SSH with it.
 Not shown. Nothing uses it while Key Use is Disabled.
@@ -2866,8 +2899,11 @@ Olo saved your choice but couldn’t start the installed Chrome.
 Olo's camera key service is out of date
 Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
 Olo’s fan curve
+Open Page
+Open Page…
 Open Pictures Folder
 Open Videos Folder
+Opens in your browser
 Photo
 Private Key
 Public Key
@@ -2879,8 +2915,14 @@ Remove the olo-agent-armada account, its home and the Vault
 Remove {} Vault items?
 Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
+Reopen
+Reopen Pin
 Reply withheld
 Reply withheld by the provider
+Resolve
+Resolve Pin
+Resolved
+Resolved by {} · {}
 Reveal
 Rotate automatically in tablet mode
 Saving which Chrome to start…
@@ -2888,15 +2930,22 @@ Scrollback on This Host
 Scrollback on this computer is now {n} lines.
 Scrollback on {} is now {n} lines.
 Select an item above to see its fields here.
+Send Comment
 Setting up the Vault service…
 Share For
 Share with project’s agents
+Show Comments
+Show Fewer
+Show Pins
+Show the pin
+Show {n} More
 Start Recording
 Take Photo
 That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 The camera stopped as the video started.
 The host answered something else.
+The link couldn’t be opened.
 The photo couldn’t be saved: {}
 The camera key can turn the camera off
 The camera key can't turn the camera off
@@ -2906,6 +2955,7 @@ The provider account selection will be cleared.
 Some packages couldn’t be downloaded: the mirrors couldn’t be reached, or are behind. Try again later.
 Stopped before anything was changed.
 Install {}, which is held back?
+The thread keeps a line that says you deleted one.
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 Don’t Install
 Replace {} with {}?
@@ -2915,6 +2965,7 @@ The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 Timer
 Timer:
+To comment on a pin, choose Comment… from the pin’s menu.
 Update Olo on this computer to see this item’s other fields here.
 Update Olo on {} to see this item’s other fields here.
 Vault Details
@@ -2922,6 +2973,8 @@ Video
 Remove the partial files from {n} interrupted downloads.
 Clean pacman’s package cache?
 Websites
+Write a comment
+Write a comment…
 Your account can’t read {}.
 attachments
 attachments and sections
@@ -2951,7 +3004,17 @@ the sound server stopped
 there was no microphone
 Update the Service
 {n} Lines
+{n} changed
+{n} comments
 {n} interrupted downloads
+{n} matches
+{n} new
+{n} new comments
+{n} pins changed since you last looked
+{n} updating
+{} are in the middle of a step. Each reads this when its step ends.
+{} deleted a comment · {}
+{} found
 {} from {} replaces {}, which is removed.
 Don’t Replace
 Remove {}?
@@ -8209,6 +8272,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is disconnected from Olo. Its app stays in its Google Cloud project, to connect it again with.
 {} is gone: its job can’t run again.
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is in the middle of a step. It reads this when the step ends.
 {} is installed
 {} is installed  ·  up to date
 {} is installed  ·  {} is available
@@ -8449,6 +8513,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} words a minute · {}% right
 {} {}, {}
 {} {}, {}, {}
+{} · edited
 {} · the fan service is stopped
 {}, {} there
 {} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.

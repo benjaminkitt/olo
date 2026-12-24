@@ -1,0 +1,224 @@
+{
+  "title": "A list that folds itself",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "list",
+        "id": "queue",
+        "show": 3,
+        "items": [
+          {
+            "text": "Queued item 1",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 2",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 3",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 4",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 5",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 6",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 7",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 8",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 9",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 10",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 11",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 12",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 13",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 14",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 15",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 16",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 17",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 18",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 19",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 20",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 21",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 22",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 23",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 24",
+            "mark": "todo"
+          },
+          {
+            "text": "Queued item 25",
+            "mark": "todo"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "show": 3,
+        "items": [
+          {
+            "text": "Open item 1",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 2",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 3",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 4",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 5",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 6",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 7",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 8",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 9",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 10",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 11",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 12",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 13",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 14",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 15",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 16",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 17",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 18",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 19",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 20",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 21",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 22",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 23",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 24",
+            "mark": "doing"
+          },
+          {
+            "text": "Open item 25",
+            "mark": "doing"
+          }
+        ]
+      }
+    ]
+  },
+  "folds": {
+    "queue": true
+  }
+}

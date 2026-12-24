@@ -87,7 +87,7 @@ impl PinsPane {
         let mut col = div().flex().flex_col().gap(px(LABEL_OVER)).w_full();
         let label = clean(&prop_text(block, data, "label"), MOST_LABEL);
         if !label.is_empty() {
-            let (label, said) = label_lines(label, width);
+            let (label, said) = label_lines(label, width, self.set.small);
             if let Some(said) = said {
                 self.decide(format!("{}: {said}", olo_armada_proto::pin_view::named(block, data, at)));
             }

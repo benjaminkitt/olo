@@ -119,7 +119,7 @@ fn helm_follows_the_readers_marks_without_acknowledging_a_failure() {
     let mut kim = watch("kim");
     assert!(kim());
     assert!(watch("kim")(), "opening Helm marked a job read");
-    let request = Request::ActivityMark { tree_id: "t".into(), seqs: vec![event.seq], seen: Some(true), archived: None };
+    let request = Request::ActivityMark { tree_id: "t".into(), seqs: vec![event.seq], seen: Some(true), archived: None, counted_to: None };
     let caller = CallerContext { user: Some(user("kim")), ..CallerContext::operator() };
     assert!(engine.handle(RpcEnvelope { id: 1, caller, request }).ok);
     assert!(!kim(), "the other window read the item");

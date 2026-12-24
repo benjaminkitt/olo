@@ -1,0 +1,37 @@
+{
+  "title": "Rows with a meter",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "list",
+        "items": [
+          {
+            "text": "Disk on build-3",
+            "value": 72,
+            "mark": "doing"
+          },
+          {
+            "text": "Agents' quota this week",
+            "value": 12,
+            "max": 120,
+            "detail": "Resets on Monday"
+          },
+          {
+            "text": "An item with no meter",
+            "mark": "done"
+          },
+          {
+            "text": "Over its most",
+            "value": 140,
+            "max": 120
+          },
+          {
+            "text": "Under nothing",
+            "value": -5
+          }
+        ]
+      }
+    ]
+  }
+}

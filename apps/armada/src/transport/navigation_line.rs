@@ -194,16 +194,16 @@ fn switching_terminals_uses_a_separate_line_from_the_project_lists() {
         host.set_hold_replies(true);
         let reading = conn.clone();
         let loading = std::thread::spawn(move || crate::fetch_project(&reading, "project".into(), None).unwrap());
-        host.wait_until("all five lists before the first reply", ANSWER_WAIT, |h| h.envelopes.load(SeqCst) == 5);
+        host.wait_until("all six lists before the first reply", ANSWER_WAIT, |h| h.envelopes.load(SeqCst) == 6);
         assert!(conn.ordered().call_reply(Request::DaemonStatus, Duration::ZERO).is_err());
         host.set_hold_replies(false);
         loading.join().unwrap();
         conn.call_reply(Request::PtyDetach { tree_id: "project".into(), handle: "a".into(), present: 1, view_seq: Some(2) }).unwrap();
         conn.call_reply(Request::PtyAttach { tree_id: "project".into(), handle: "b".into(), cols: 80, rows: 24, present: Some(1), view_seq: Some(3) }).unwrap();
-        assert_eq!(host.envelopes.load(SeqCst), 8, "{road} lost a terminal request");
+        assert_eq!(host.envelopes.load(SeqCst), 9, "{road} lost a terminal request");
         let streams = host.routes.lock().unwrap();
-        assert!(streams[..5].iter().all(|s| *s == streams[0]));
-        assert!(streams[5..].iter().all(|s| *s != streams[0]), "{road} queued a probe or switch behind a listing");
+        assert!(streams[..6].iter().all(|s| *s == streams[0]));
+        assert!(streams[6..].iter().all(|s| *s != streams[0]), "{road} queued a probe or switch behind a listing");
         assert_eq!(host.streams_opened.load(SeqCst), 2, "{road} opened another socket, stream or SSH command");
     }
 }

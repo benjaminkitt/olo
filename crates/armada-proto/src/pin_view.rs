@@ -4,7 +4,13 @@
 //! as itself). One copy, so the app's drawing and the daemon's words agree
 //! ([`cut_by_caps`]: `PinLooked::caps`, said with or without an app connected).
 
+use std::collections::HashSet;
+
 use serde_json::Value;
+
+pub mod links;
+pub mod moved;
+pub mod outline;
 
 /// How deep a view's blocks may nest, and how many a pin may have: a view from an agent
 /// is drawn whatever it is.
@@ -21,6 +27,10 @@ pub const MOST_ITEM: usize = 500;
 pub const MOST_POINTS: usize = 1000;
 /// The most rows a `facts` block shows: the rest are said ("and 14 more").
 pub const MOST_FACTS: usize = 50;
+/// The most rows of a `table` drawn, and looked through by Find.
+pub const MOST_TABLE_ROWS: usize = 500;
+/// The most lines of a `command` drawn (one longer isn't offered to copy).
+pub const COMMAND_LINES: usize = 500;
 /// The most rows of a `grid` drawn, the most of its columns, and the most blocks of one of
 /// its cells.
 pub const GRID_ROWS: usize = 50;
@@ -36,28 +46,121 @@ pub fn is_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// The ids of a view's `section` blocks, as they are drawn (to [`MOST_BLOCKS`], [`DEEPEST`]):
-/// what a section's fold may name. Literal ids alone, never read from the data, so a fold
-/// stays with its section as the data changes.
+/// The id a person folds `block` by, where it is a section they can fold: one with no id has
+/// no latch, and is always open.
+pub fn section_fold(block: &Value) -> Option<&str> {
+    if kind_of(block) != "section" {
+        return None;
+    }
+    block.get("id").and_then(Value::as_str).filter(|id| is_id(id))
+}
+
+/// Whether `section` starts folded, as it says itself (`"collapsed": true`). There is no more
+/// to say of one in a grid's cell: a block of one id is in every row, so what a pin keeps by
+/// that id is of a section elsewhere in its view.
+pub fn starts_folded(section: &Value) -> bool {
+    section.get("collapsed").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// The most blocks read of all a pin's folded sections: a view of a few KiB could hold a
+/// million, each section a grid of the same rows.
+const MOST_FOLDED_BLOCKS: usize = 10 * MOST_BLOCKS;
+
+/// A pin's blocks counted as every app draws them (to [`MOST_BLOCKS`], [`DEEPEST`]). A folded
+/// section is one block, so what stands after it is drawn. What is in it is counted from
+/// there too, as it is drawn once the section is opened.
+struct Blocks {
+    count: usize,
+    /// The folded sections around the block counted, and how many more blocks are read in such.
+    within: usize,
+    left: usize,
+}
+
+impl Blocks {
+    /// None counted but the `before` drawn before them, `left` more to read in folded sections.
+    fn after(before: usize, left: usize) -> Blocks {
+        Blocks { count: before, within: 0, left }
+    }
+
+    /// One more block, `depth` deep: whether it is drawn.
+    fn one(&mut self, depth: usize) -> bool {
+        self.count += 1;
+        if self.within > 0 {
+            if self.left == 0 {
+                return false;
+            }
+            self.left -= 1;
+        }
+        depth <= DEEPEST && self.count <= MOST_BLOCKS
+    }
+
+    /// What the block just counted holds is counted next, a section with an id `folded` or
+    /// not: what to give to [`Self::leave`] after it.
+    fn enter(&mut self, folded: bool) -> Option<usize> {
+        folded.then(|| {
+            self.within += 1;
+            self.count
+        })
+    }
+
+    fn leave(&mut self, folded: Option<usize>) {
+        if let Some(count) = folded {
+            self.count = count;
+            self.within -= 1;
+        }
+    }
+}
+
+/// The ids of what of a view folds, as it is drawn (to [`MOST_BLOCKS`], [`DEEPEST`]), its
+/// other sections folded or open: its `section` blocks, and its `list` and `steps` blocks
+/// that fold themselves (`show`). What a fold may name. Literal ids alone, never read from
+/// the data, so a fold stays with its block as the data changes. (A daemon older than
+/// [`crate::PINS_LIST_FOLDS`] keeps sections' alone.)
 pub fn section_ids(view: &Value) -> Vec<String> {
-    fn walk(block: &Value, depth: usize, n: &mut usize, ids: &mut Vec<String>) {
+    fn walk<'a>(block: &'a Value, depth: usize, n: &mut usize, known: &mut HashSet<&'a str>, ids: &mut Vec<String>) {
         if depth > DEEPEST || *n >= MOST_BLOCKS {
             return;
         }
         *n += 1;
-        if kind_of(block) == "section"
+        if (kind_of(block) == "section" || (matches!(kind_of(block), "list" | "steps") && shows(block).is_some()))
             && let Some(id) = block.get("id").and_then(Value::as_str).filter(|id| is_id(id) && !id.contains("{{"))
-            && !ids.iter().any(|i| i == id)
+            && known.insert(id)
         {
             ids.push(id.to_owned());
         }
+        let at = *n;
         for child in block.get("children").and_then(Value::as_array).into_iter().flatten() {
-            walk(child, depth + 1, n, ids);
+            walk(child, depth + 1, n, known, ids);
+        }
+        // (What stands after a section is drawn while the section is folded.)
+        if section_fold(block).is_some() {
+            *n = at;
         }
     }
     let mut ids = Vec::new();
-    walk(view, 0, &mut 0, &mut ids);
+    walk(view, 0, &mut 0, &mut HashSet::new(), &mut ids);
     ids
+}
+
+/// The way to what a link to `#id` goes to in `view`: the sections around it, the outermost
+/// first, and last the section, or the list or steps, of that id. None where it has none.
+pub fn way_to<'a>(view: &'a Value, id: &str) -> Vec<&'a Value> {
+    fn walk<'a>(block: &'a Value, id: &str, way: &mut Vec<&'a Value>) -> bool {
+        if way.len() > DEEPEST {
+            return false;
+        }
+        way.push(block);
+        let found = (matches!(kind_of(block), "section" | "list" | "steps") && block.get("id").and_then(Value::as_str) == Some(id))
+            || block.get("children").and_then(Value::as_array).into_iter().flatten().any(|child| walk(child, id, way));
+        if !found {
+            way.pop();
+        }
+        found
+    }
+    let mut way = Vec::new();
+    walk(view, id, &mut way);
+    way.retain(|block| !matches!(kind_of(block), "column" | "row"));
+    way
 }
 
 /// The `section` block of `view` whose id is `id`, where it has one.
@@ -129,14 +232,16 @@ pub fn said(value: &Value) -> String {
     }
 }
 
+/// The path that `text` is, alone: `{{path}}`.
+fn path_alone(text: &str) -> Option<&str> {
+    text.trim().strip_prefix("{{")?.strip_suffix("}}").filter(|path| !path.contains("{{"))
+}
+
 /// What a string of the view means, with `data`: `{{path}}` alone is the value there (a
 /// list stays a list); among other words each `{{path}}` is that value's text. What a
 /// path doesn't find is nothing.
 pub fn bound(data: &Value, text: &str) -> Value {
-    let whole = text.trim();
-    if let Some(path) = whole.strip_prefix("{{").and_then(|rest| rest.strip_suffix("}}"))
-        && !path.contains("{{")
-    {
+    if let Some(path) = path_alone(text) {
         return lookup(data, path).cloned().unwrap_or(Value::Null);
     }
     let mut out = String::new();
@@ -193,6 +298,47 @@ pub fn prop_flag(block: &Value, key: &str) -> bool {
 /// the Arabic letter mark and a tag (U+E0000–U+E007F), which no font draws.
 pub fn unseen(c: char) -> bool {
     crate::files::hidden(c) || matches!(c, '\u{2028}' | '\u{2029}' | '\u{061c}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Whether `child`, a block of a `column` or a `row`, is left out of it, as every app draws
+/// it: a heading with no words.
+pub fn left_out(child: &Value, data: Option<&Value>) -> bool {
+    kind_of(child) == "heading" && prop_text(child, data, "text").trim().is_empty()
+}
+
+/// A command's lines that are drawn, less the empty ones at its end, and how many more it has
+/// than [`COMMAND_LINES`]. (By "\n" alone: a carriage return is one of the characters that
+/// don't show.)
+pub fn command_lines(command: &str) -> (Vec<&str>, usize) {
+    let mut lines: Vec<&str> = command.split('\n').collect();
+    while lines.len() > 1 && lines.last() == Some(&"") {
+        lines.pop();
+    }
+    let more = lines.len().saturating_sub(COMMAND_LINES);
+    lines.truncate(COMMAND_LINES);
+    (lines, more)
+}
+
+/// A command's line as it is drawn: a tab to the next eighth column, and each character
+/// that doesn't show ([`unseen`]) as itself, "<U+202E>".
+pub fn command_line(line: &str) -> String {
+    let mut out = String::new();
+    let mut column = 0;
+    for c in line.chars() {
+        if c == '\t' {
+            let to = (column / 8 + 1) * 8;
+            out.extend(std::iter::repeat_n(' ', to - column));
+            column = to;
+        } else if unseen(c) {
+            let mark = format!("<U+{:04X}>", u32::from(c));
+            column += mark.chars().count();
+            out.push_str(&mark);
+        } else {
+            out.push(c);
+            column += 1;
+        }
+    }
+    out
 }
 
 /// Words as a block shows them: what doesn't show as itself ([`unseen`]) taken out (a
@@ -273,24 +419,27 @@ fn walk(block: &Value, data: Option<&Value>, depth: usize, count: &mut usize, sa
         return;
     }
     let at = *count;
+    // (Words that may hold links are counted as they show, a link's words in place of its
+    // markup.)
+    let linking = |key: &str| matches!((kind_of(block), key), ("text" | "heading", "text") | ("callout", "title" | "text"));
     let text = |key: &str, most: usize, lines: bool, said: &mut Vec<String>| {
         let words = prop_text(block, data, key);
-        let (_, hidden, cut) = shown(&words, most, lines);
+        let (hidden, cut) = counts(&words, most, lines, linking(key));
         if hidden > 0 {
             let which = if hidden == 1 { "1 character that doesn’t show as itself".to_owned() } else { format!("{hidden} characters that don’t show as themselves") };
             said.push(format!("{}: {which} (a control, a mark that turns text’s direction) taken out of its {key}", named(block, data, at)));
         }
         if cut > 0 {
-            said.push(format!("{}: its {key} is {} characters, cut at {most}", named(block, data, at), words.chars().count() - hidden));
+            said.push(format!("{}: its {key} is {} characters, cut at {most}", named(block, data, at), most + cut - 1));
         }
     };
     let some = |n: usize, one: &str, many: &str| if n == 1 { one.to_owned() } else { many.replace("{n}", &n.to_string()) };
     // (Words of a block's items or rows, each cut at `most`: how many had characters taken
     // out, how many were cut, said once for the block.)
-    let words_said = |words: &mut dyn Iterator<Item = (String, usize)>, of: &str, said: &mut Vec<String>| {
+    let words_said = |words: &mut dyn Iterator<Item = (String, usize, bool)>, of: &str, said: &mut Vec<String>| {
         let (mut hidden, mut cut) = (0usize, 0usize);
-        for (w, most) in words {
-            let (_, h, c) = shown(&w, most, false);
+        for (w, most, linking) in words {
+            let (h, c) = counts(&w, most, false, linking);
             hidden += h;
             cut += usize::from(c > 0);
         }
@@ -322,8 +471,8 @@ fn walk(block: &Value, data: Option<&Value>, depth: usize, count: &mut usize, sa
                 said.push(format!("{}: {} steps, the first {MOST_LIST_ITEMS} shown (and “and {} more” under them)", named(block, data, at), items.len(), items.len() - MOST_LIST_ITEMS));
             }
             let mut words = items.iter().take(MOST_LIST_ITEMS).flat_map(|item| match item {
-                Value::Object(map) => ["text", "detail", "who"].iter().map(|k| (map.get(*k).map(said_of).unwrap_or_default(), if *k == "who" { MOST_LABEL } else { MOST_ITEM })).collect::<Vec<_>>(),
-                other => vec![(said_of(other), MOST_ITEM)],
+                Value::Object(map) => ["text", "detail", "who"].iter().map(|k| (map.get(*k).map(said_of).unwrap_or_default(), if *k == "who" { MOST_LABEL } else { MOST_ITEM }, *k != "who")).collect::<Vec<_>>(),
+                other => vec![(said_of(other), MOST_ITEM, true)],
             });
             words_said(&mut words, "steps", said);
         }
@@ -332,7 +481,7 @@ fn walk(block: &Value, data: Option<&Value>, depth: usize, count: &mut usize, sa
             if rows.len() > MOST_FACTS {
                 said.push(format!("{}: {} rows, the first {MOST_FACTS} shown (and “and {} more” under them)", named(block, data, at), rows.len(), rows.len() - MOST_FACTS));
             }
-            let mut words = rows.into_iter().take(MOST_FACTS).flat_map(|(k, v)| [(k, MOST_LABEL), (v, MOST_ITEM)]);
+            let mut words = rows.into_iter().take(MOST_FACTS).flat_map(|(k, v)| [(k, MOST_LABEL, false), (v, MOST_ITEM, true)]);
             words_said(&mut words, "rows", said);
         }
         "heading" => text("text", MOST_LABEL, false, said),
@@ -362,7 +511,7 @@ fn walk(block: &Value, data: Option<&Value>, depth: usize, count: &mut usize, sa
                     Value::Object(map) => vec![map.get("text").map(said_of).unwrap_or_default(), map.get("detail").map(said_of).unwrap_or_default()],
                     other => vec![said_of(other)],
                 } {
-                    let (_, h, c) = shown(&words, MOST_ITEM, false);
+                    let (h, c) = counts(&words, MOST_ITEM, false, true);
                     hidden += h;
                     cut += usize::from(c > 0);
                 }
@@ -390,6 +539,19 @@ fn walk(block: &Value, data: Option<&Value>, depth: usize, count: &mut usize, sa
 
 fn said_of(value: &Value) -> String {
     said(value)
+}
+
+/// How many characters of `words` are taken out, and how many cut, as they show: where they
+/// may hold links (`linking`), each link's words in place of its markup.
+fn counts(words: &str, most: usize, lines: bool, linking: bool) -> (usize, usize) {
+    if linking && links::may_link(words) {
+        let mut budget = usize::MAX;
+        let found = links::linked(words, most, lines, &mut budget, &links::anywhere);
+        (found.hidden, found.cut)
+    } else {
+        let (_, hidden, cut) = shown(words, most, lines);
+        (hidden, cut)
+    }
 }
 
 /// What an `attach` block is called where its view gives it no `id`.
@@ -576,6 +738,89 @@ pub fn field_actions(pin: &crate::PinInfo) -> std::collections::BTreeMap<String,
         actions.entry(id).and_modify(|a| *a = None).or_insert_with(|| action.filter(|a| form.buttons.get(a) == Some(&1)));
     }
     actions
+}
+
+/// The most items a `list` or `steps` block may show before the rest fold (`show`).
+pub const MOST_SHOWN: u64 = 59;
+
+/// How many items a `list` or `steps` block shows before the rest fold under a latch: its
+/// `show`, a whole number from 1 to [`MOST_SHOWN`]. None: it doesn't fold itself.
+pub fn shows(block: &Value) -> Option<usize> {
+    block.get("show").and_then(Value::as_u64).filter(|n| (1..=MOST_SHOWN).contains(n)).map(|n| n as usize)
+}
+
+/// A `text`, `stat` or `progress` block's tone: `warning` or `error`, else none.
+pub fn tone(block: &Value) -> Option<&'static str> {
+    match block.get("tone").and_then(Value::as_str)? {
+        "warning" => Some("warning"),
+        "error" => Some("error"),
+        _ => None,
+    }
+}
+
+/// Everything `oa pin set`, `oa pin data` and `oa pin look` warn a pin's agent of, in this
+/// order: its fields with no button for Enter, its properties of a value no app draws, and
+/// what of its words looks like a link and isn't one. `pins` are the project's.
+pub fn warnings(pin: &crate::PinInfo, pins: &[crate::PinInfo]) -> Vec<String> {
+    let mut out = field_warnings(pin);
+    out.extend(value_warnings(pin));
+    out.extend(links::link_warnings(pin, pins));
+    out
+}
+
+/// Each property of `pin`'s blocks whose value no app draws, said with its block and what is
+/// drawn instead: `show`, `mark`, `tone`, `columns`; and a section's title or detail
+/// written as a link, which is shown as written.
+pub fn value_warnings(pin: &crate::PinInfo) -> Vec<String> {
+    fn walk(block: &Value, data: Option<&Value>, depth: usize, count: &mut usize, out: &mut Vec<String>) {
+        *count += 1;
+        if depth > DEEPEST || *count > MOST_BLOCKS {
+            return;
+        }
+        let at = *count;
+        let quoted = |v: &Value| shown(&said(v), 40, false).0;
+        let kind = kind_of(block);
+        if let Some(show) = block.get("show")
+            && matches!(kind, "list" | "steps")
+            && shows(block).is_none()
+        {
+            out.push(format!("{}: \"show\" is {}; it takes a whole number from 1 to {MOST_SHOWN}, so every item shows", named(block, data, at), quoted(show)));
+        }
+        if let Some(mark) = block.get("mark")
+            && kind == "section"
+            && !mark.as_str().is_some_and(|m| outline::MARKS.contains(&m))
+        {
+            let [most @ .., last] = &outline::MARKS;
+            out.push(format!("{}: \"mark\" is “{}”; it takes {} or {last}, so it has no mark", named(block, data, at), quoted(mark), most.join(", ")));
+        }
+        if let Some(t) = block.get("tone")
+            && matches!(kind, "text" | "stat" | "progress")
+            && tone(block).is_none()
+        {
+            out.push(format!("{}: \"tone\" is “{}”; it takes warning or error, so its ink is as usual", named(block, data, at), quoted(t)));
+        }
+        if let Some(columns) = block.get("columns")
+            && kind == "facts"
+            && !matches!(columns.as_u64(), Some(1 | 2))
+        {
+            out.push(format!("{}: \"columns\" is {}; it takes 2, so its rows stand in one column", named(block, data, at), quoted(columns)));
+        }
+        if kind == "section" {
+            for key in ["title", "detail"] {
+                let words = prop_text(block, data, key);
+                let mut any = usize::MAX;
+                if links::may_link(&words) && !links::linked(&words, MOST_LABEL, false, &mut any, &links::anywhere).links.is_empty() {
+                    out.push(format!("{}: a link in its {key} is shown as written", named(block, data, at)));
+                }
+            }
+        }
+        for child in block.get("children").and_then(Value::as_array).into_iter().flatten() {
+            walk(child, data, depth + 1, count, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&pin.view, Some(&pin.data), 0, &mut 0, &mut out);
+    out
 }
 
 /// An author can fix an ambiguous view even when no app can draw it.

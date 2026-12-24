@@ -208,7 +208,7 @@ impl Connections {
         }
         live.loading.remove(tree);
         live.projects.insert(tree.to_owned(), FullSnapshot {
-            agents: left.agents.clone(), board: left.board.clone(), pins: left.pins.clone(),
+            agents: left.agents.clone(), board: left.board.clone(), pins: left.pins.clone(), pin_bands: left.pin_bands.clone(),
             jobs: left.jobs.clone(), vault: left.vault.clone(), ..Default::default()
         });
     }
@@ -358,7 +358,10 @@ impl Live {
             }
             ServerPush::AgentRemoved { agent_id, .. } => snap.agents.retain(|a| &a.agent_id != agent_id),
             ServerPush::BoardUpdated { entries, .. } => snap.board.clone_from(entries),
-            ServerPush::PinsUpdated { pins, .. } => snap.pins.clone_from(pins),
+            ServerPush::PinsUpdated { pins, bands, .. } => {
+                snap.pins.clone_from(pins);
+                snap.pin_bands.clone_from(bands);
+            }
             ServerPush::VaultUpdated(v) => snap.vault.clone_from(v),
             _ => {}
         }
@@ -394,7 +397,7 @@ impl Live {
                 self.dirty_trees = true;
             }
             ServerPush::BoardUpdated { tree_id, entries } if ours(&tree_id) => snap.board = entries,
-            ServerPush::PinsUpdated { tree_id, pins } if ours(&tree_id) => snap.pins = pins,
+            ServerPush::PinsUpdated { tree_id, pins, bands } if ours(&tree_id) => (snap.pins, snap.pin_bands) = (pins, bands),
             ServerPush::VaultUpdated(vault) if ours(&vault.tree_id) => snap.vault = vault,
             ServerPush::PoolUpdated(pool) => snap.pool = pool,
             ServerPush::ProvidersUpdated(providers) => snap.providers = providers,
@@ -939,7 +942,7 @@ impl ArmadaApp {
         let mut snap = if active.as_deref() == Some(tree) {
             if front {
                 FullSnapshot {
-                    agents: self.agents.clone(), board: self.board.clone(), pins: self.pins.clone(),
+                    agents: self.agents.clone(), board: self.board.clone(), pins: self.pins.clone(), pin_bands: self.pin_bands.clone(),
                     jobs: self.jobs.clone(), vault: self.vault.clone(), ..Default::default()
                 }
             } else {
@@ -1118,6 +1121,7 @@ impl ArmadaApp {
                         screens_inventory_revision: Some(self.screens_inventory_revision),
                         screens_helper_revision: Some(self.screens_helper_revision),
                         pins: self.pins.clone(),
+                        pin_bands: self.pin_bands.clone(),
                         presence: std::mem::take(&mut self.presence),
                         status: self.status.take(),
                         ..Default::default()

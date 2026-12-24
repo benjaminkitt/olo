@@ -16,6 +16,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use olo_armada_proto::files::{FileAsk, size_said};
+use olo_armada_proto::pin_board::PinArrange;
 use olo_armada_proto::pin_source::SourceAsk;
 use olo_armada_proto::{PIN_PICTURE_MAX_BYTES, PIN_PICTURE_MAX_PIXELS, PIN_PICTURE_MAX_SIDE, PIN_PICTURES_MOST, PictureKind, PinAttached, PinInfo, PinPictureSet, Request, ResponseData, RpcEnvelope, RpcReply};
 
@@ -121,7 +122,28 @@ fn set_at(sock: &Path, args: &[String], json: bool) -> i32 {
             return 2;
         }
     };
-    let mut req = match crate::cli::parse_request(&rest) {
+    // (Its band, place and look on the board: part of the set, which alone takes them.)
+    let verb = args.get(1).map_or("", String::as_str);
+    let (rest, board) = match (verb, crate::pin_board_cmd::board_option(&rest)) {
+        ("set", _) => match crate::pin_board_cmd::arrange_of(&rest) {
+            Ok(taken) => taken,
+            Err(why) => {
+                eprintln!("error: {why}");
+                return 2;
+            }
+        },
+        ("data" | "look", Some(option)) => {
+            eprintln!("error: {option} goes with oa pin set, not oa pin {verb}. Nothing was sent.");
+            return 2;
+        }
+        _ => (rest, None),
+    };
+    set_asked(sock, args, &rest, asked, board, json)
+}
+
+/// [`set_at`], once the pictures (`asked`) and the board's options are taken out of `rest`.
+fn set_asked(sock: &Path, args: &[String], rest: &[String], asked: Vec<(String, String)>, arranged: Option<PinArrange>, json: bool) -> i32 {
+    let mut req = match crate::cli::parse_request(rest) {
         Ok(
             req @ (Request::PinUpdating { .. } | Request::PinSet { .. } | Request::PinData { .. } | Request::PinLook { .. } | Request::PinFold { .. } | Request::PinKinds | Request::PinAnswer { .. }),
         ) => req,
@@ -131,6 +153,9 @@ fn set_at(sock: &Path, args: &[String], json: bool) -> i32 {
             return 2;
         }
     };
+    if let Request::PinSet { board, .. } = &mut req {
+        *board = arranged.map(Box::new);
+    }
     // (A picture asked for is written by this `oa`, as whoever runs it: never by the daemon
     // at a path it is given.)
     let out = crate::cli::flag_val(args, "--out");
@@ -155,6 +180,12 @@ fn set_at(sock: &Path, args: &[String], json: bool) -> i32 {
             return 1;
         }
     };
+    // (Its place and look on the board, to a daemon older than the board: it would set the
+    // rest and leave them out.)
+    if matches!(&req, Request::PinSet { board: Some(_), .. }) && level < olo_armada_proto::PINS_BOARD {
+        eprintln!("error: olo-armadad here is older than bands, emphasis, hues and density (`oa status` says its version): update Olo on this host. Nothing was sent.");
+        return 1;
+    }
     if matches!(&req, Request::PinUpdating { .. }) && level < olo_armada_proto::PINS_UPDATING {
         eprintln!("error: Update Olo on this host to report work on a pin. Answers are still open.");
         return 1;
@@ -230,7 +261,7 @@ fn set_at(sock: &Path, args: &[String], json: bool) -> i32 {
         _ => None,
     };
     let setting = match &req {
-        Request::PinSet { name, .. } => Some(name.clone()),
+        Request::PinSet { name, .. } | Request::PinData { name, .. } => Some(name.clone()),
         _ => None,
     };
     let result = call(sock, req);
@@ -240,7 +271,7 @@ fn set_at(sock: &Path, args: &[String], json: bool) -> i32 {
         && let Some(ResponseData::Pins(pins)) = &reply.data
         && let Some(pin) = pins.iter().find(|pin| pin.name == name)
     {
-        for warning in olo_armada_proto::pin_view::field_warnings(pin) {
+        for warning in olo_armada_proto::pin_view::warnings(pin, pins) {
             eprintln!("{warning}");
         }
     }

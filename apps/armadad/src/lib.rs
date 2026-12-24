@@ -4,6 +4,7 @@ mod harness_cmd;
 pub mod file_cmd;
 pub mod handoff;
 pub mod job_cmd;
+pub mod pin_board_cmd;
 pub mod pin_cmd;
 pub mod pin_file_cmd;
 pub mod prune_cmd;

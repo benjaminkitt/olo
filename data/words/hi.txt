@@ -3581,6 +3581,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code अपने हुक से पूछता है, जो उलटी गिनती तक अपना जवाब रोके रखता है: सिर्फ़ वही बॉक्स जवाब पाता है जो वही दिखाता है जो उसके हुक ने पूछा।
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Claude Code यहाँ साइन इन नहीं कर सकता। जिस प्रोग्राम में साइन इन किया है उसमें OAuth जाँचें।
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code कुछ कमांड किसी व्यक्ति की जाँच के लिए रोक रखता है, अपने आप मंज़ूरी के अनुमति देने के बाद भी, जिनमें रूट फ़ोल्डर (/) से मिटाने वाली एक कमांड भी है। हाँ चुनने पर, अपने आप मंज़ूरी उलटी गिनती के बाद {} के लिए उनका जवाब हाँ देगी, और वे किसी से पूछे बिना चलेंगी।
 
@@ -3923,8 +3926,29 @@ Command palette
 Comment
 टिप्पणी
 
+Comment Menu
+टिप्पणी मेन्यू
+
+Comment Role Agent
+एजेंट
+
+Comment Role Lead
+लीड
+
+Comment Role Person
+व्यक्ति
+
+Comment on Pin
+पिन पर टिप्पणी करें
+
 Comment:
 टिप्पणी:
+
+Comments
+टिप्पणियाँ
+
+Comment…
+टिप्पणी करें…
 
 Compact Context
 संदर्भ संक्षिप्त करें
@@ -4176,6 +4200,9 @@ Contacts
 Container images and Flatpak runtimes
 कंटेनर इमेज और Flatpak रनटाइम
 
+Content filtered
+सामग्री फ़िल्टर हुई
+
 Contents
 सामग्री
 
@@ -4221,6 +4248,9 @@ Cooling
 Copied
 कॉपी किया गया
 
+Copied a link to the pin “{}”.
+पिन “{}” का लिंक कॉपी किया।
+
 Copied a reference to {}.
 {} का संदर्भ कॉपी किया गया।
 
@@ -4237,6 +4267,9 @@ other: {0} के टर्मिनल से कॉपी किया गय�
 Copied references to {n} items.
 one: {n} आइटम का संदर्भ कॉपी किया गया।
 other: {n} आइटम के संदर्भ कॉपी किए गए।
+
+Copied the pin “{}” as text.
+पिन “{}” टेक्स्ट के रूप में कॉपी किया।
 
 Copied the reference to “{}”’s {}.
 “{}” के {} का संदर्भ कॉपी किया गया।
@@ -4342,6 +4375,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 वह कोड कॉपी करें जिसका कोई टैब इंतज़ार नहीं कर रहा
+
+Copy as Text
+टेक्स्ट के रूप में कॉपी करें
 
 Copy the Code That Just Came
 अभी आया कोड कॉपी करें
@@ -5015,6 +5051,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 यह बैकअप मिटाएँ? सिर्फ़ इसकी जगह खाली होगी। दूसरे बैकअप में भी मौजूद फ़ाइलें बनी रहेंगी। इसे पलटा नहीं जा सकता।
 
+Delete this comment?
+यह टिप्पणी हटाएँ?
+
 Delete to the line's start
 पंक्ति की शुरुआत तक मिटाएँ
 
@@ -5120,6 +5159,12 @@ Deleting {}: {} of {}
 
 Deleting…
 मिटाया जा रहा है…
+
+Delivered to {}
+{} को पहुँचाया
+
+Delivered to {} · {}
+{} को पहुँचाया · {}
 
 Deny
 मना करें
@@ -5812,6 +5857,9 @@ Edit
 
 Edit Account…
 खाता संपादित करें…
+
+Edit Comment
+टिप्पणी संपादित करें
 
 Edit Event…
 कार्यक्रम बदलें…
@@ -6644,6 +6692,9 @@ Find a free hour this week
 Find an app
 ऐप ढूँढ़ें
 
+Find in Pins
+पिनों में खोजें
+
 Find in document
 दस्तावेज़ में खोजें
 
@@ -7304,6 +7355,15 @@ Go to Folder…
 Go to:
 यहाँ जाएँ:
 
+Goes to the pin “{}”
+पिन “{}” पर ले जाता है
+
+Goes to “{}” in the pin “{}”
+पिन “{1}” में “{0}” पर ले जाता है
+
+Goes to “{}” in this pin
+इस पिन में “{}” पर ले जाता है
+
 Going:
 प्रगति:
 
@@ -7586,6 +7646,9 @@ Hide All
 Hide Chat List
 चैट सूची छिपाएँ
 
+Hide Comments
+टिप्पणियाँ छिपाएँ
+
 Hide Deskbar
 Deskbar छिपाएँ
 
@@ -7796,6 +7859,12 @@ Keep less scrollback on {}?
 Keep {n} Lines
 one: {n} पंक्ति रखें
 other: {n} पंक्तियाँ रखें
+
+Kept for {} until it runs again
+{} के लिए रखा गया, जब तक वह फिर से न चले
+
+Kept for {} until they run again
+{} के लिए रखा गया, जब तक वे फिर से न चलें
 
 Key Type
 कुंजी का प्रकार
@@ -8566,6 +8635,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 हटाए जाने वाले लॉन्च विकल्प · {}
 
+Looking… ({})
+खोज रहे हैं… ({})
+
 Mail closes its window once the message being sent has gone.
 भेजा जा रहा संदेश जाने के बाद Mail अपनी विंडो बंद करेगा।
 
@@ -8596,14 +8668,41 @@ New items are shared with this project’s agents.
 Next Camera
 अगला कैमरा
 
+Next New Comment
+अगली नई टिप्पणी
+
+Next Pin That Asks
+अगला पिन जो पूछता है
+
 No Camera
 कोई कैमरा नहीं
+
+No Comments Yet
+अभी कोई टिप्पणी नहीं
 
 No app can use it
 कोई ऐप इसका उपयोग नहीं कर सकता
 
 No built-in camera
 कोई बिल्ट-इन कैमरा नहीं
+
+Not delivered to {}
+{} को नहीं पहुँचाया
+
+Not delivered to {}: {}
+{} को नहीं पहुँचाया: {}
+
+Not delivered: {} are commands and take no messages
+नहीं पहुँचाया: {} कमांड हैं और संदेश नहीं लेते
+
+Not delivered: {} has left the project
+नहीं पहुँचाया: {} ने प्रोजेक्ट छोड़ दिया है
+
+Not delivered: {} have left the project
+नहीं पहुँचाया: {} ने प्रोजेक्ट छोड़ दिया है
+
+Not delivered: {} is a command and takes no messages
+नहीं पहुँचाया: {} एक कमांड है और संदेश नहीं लेता
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 दिखाई नहीं जाती। साझा किए जाने पर एजेंट इससे SSH पर साइन इन कर सकेंगे।
@@ -8656,11 +8755,20 @@ Olo की कैमरा सेवा चल रही है (olo-camera.serv
 Olo’s fan curve
 Olo का पंखा वक्र
 
+Open Page
+पेज खोलें
+
+Open Page…
+पेज खोलें…
+
 Open Pictures Folder
 पिक्चर्स फ़ोल्डर खोलें
 
 Open Videos Folder
 वीडियो फ़ोल्डर खोलें
+
+Opens in your browser
+आपके ब्राउज़र में खुलता है
 
 Photo
 फ़ोटो
@@ -8695,11 +8803,29 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 यह खाता हटाने पर इस होस्ट की तिजोरी के पासवर्ड और कुंजियाँ हमेशा के लिए मिट जाएँगे।
 
+Reopen
+फिर से खोलें
+
+Reopen Pin
+पिन फिर से खोलें
+
 Reply withheld
 जवाब रोका गया
 
 Reply withheld by the provider
 प्रदाता ने जवाब रोक लिया
+
+Resolve
+हल करें
+
+Resolve Pin
+पिन हल करें
+
+Resolved
+हल हुए
+
+Resolved by {} · {}
+{} ने हल किया · {}
 
 Reveal
 दिखाएँ
@@ -8724,6 +8850,9 @@ other: {} पर स्क्रॉल इतिहास अब {n} पंक�
 Select an item above to see its fields here.
 उसके फ़ील्ड यहाँ देखने के लिए ऊपर से कोई आइटम चुनें।
 
+Send Comment
+टिप्पणी करें
+
 Setting up the Vault service…
 तिजोरी सेवा सेट अप हो रही है…
 
@@ -8732,6 +8861,22 @@ Share For
 
 Share with project’s agents
 प्रोजेक्ट के एजेंटों के साथ साझा करें
+
+Show Comments
+टिप्पणियाँ दिखाएँ
+
+Show Fewer
+कम दिखाएँ
+
+Show Pins
+पिन दिखाएँ
+
+Show the pin
+पिन दिखाएँ
+
+Show {n} More
+one: {n} और दिखाएँ
+other: {n} और दिखाएँ
 
 Start Recording
 रिकॉर्डिंग शुरू करें
@@ -8750,6 +8895,9 @@ The camera stopped as the video started.
 
 The host answered something else.
 होस्ट ने कुछ और जवाब दिया।
+
+The link couldn’t be opened.
+लिंक खोला नहीं जा सका।
 
 The photo couldn’t be saved: {}
 फ़ोटो सहेजी नहीं जा सकी: {}
@@ -8778,6 +8926,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 {} इंस्टॉल करें, जिसे रोका गया है?
 
+The thread keeps a line that says you deleted one.
+चर्चा में एक पंक्ति रहती है जो बताती है कि आपने एक हटाई।
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 अपडेट को {} चाहिए, जिसे pacman.conf (IgnorePkg या IgnoreGroup) या यह समीक्षा रोकती है। इसके बिना अपडेट नहीं हो सकता।
 
@@ -8805,6 +8956,9 @@ Timer
 Timer:
 टाइमर:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+किसी पिन पर टिप्पणी करने के लिए, पिन के मेनू से टिप्पणी करें… चुनें।
+
 Update Olo on this computer to see this item’s other fields here.
 इस आइटम के बाकी फ़ील्ड यहाँ देखने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
@@ -8826,6 +8980,12 @@ pacman का पैकेज कैश साफ़ करें?
 
 Websites
 वेबसाइटें
+
+Write a comment
+टिप्पणी लिखें
+
+Write a comment…
+टिप्पणी लिखें…
 
 Your account can’t read {}.
 आपका खाता {} नहीं पढ़ सकता।
@@ -8915,9 +9075,46 @@ Update the Service
 one: {n} पंक्ति
 other: {n} पंक्तियाँ
 
+{n} changed
+one: {n} बदला
+other: {n} बदले
+
+{n} comments
+one: {n} टिप्पणी
+other: {n} टिप्पणियाँ
+
 {n} interrupted downloads
 one: {n} रुकी हुई डाउनलोड
 other: {n} रुकी हुई डाउनलोड
+
+{n} matches
+one: {n} मिलान
+other: {n} मिलान
+
+{n} new
+one: {n} नई
+other: {n} नई
+
+{n} new comments
+one: {n} नई टिप्पणी
+other: {n} नई टिप्पणियाँ
+
+{n} pins changed since you last looked
+one: पिछली बार देखने के बाद से {n} पिन बदला
+other: पिछली बार देखने के बाद से {n} पिन बदले
+
+{n} updating
+one: {n} अपडेट हो रहा है
+other: {n} अपडेट हो रहे हैं
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} एक कदम के बीच में हैं। हर एक अपना कदम पूरा होने पर इसे पढ़ेगा।
+
+{} deleted a comment · {}
+{} ने एक टिप्पणी हटाई · {}
+
+{} found
+{} मिले
 
 {} from {} replaces {}, which is removed.
 {1} का {0} {2} की जगह लेता है, जिसे हटाया जाता है।
@@ -24881,6 +25078,9 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} ने इनपुट डिवाइस अपने नियंत्रण में ले रखे हैं। इससे नियंत्रित माउस इसके वर्चुअल पॉइंटर से चलता है और यहाँ की सेटिंग उस पर लागू नहीं होती।
 
+{} is in the middle of a step. It reads this when the step ends.
+{} एक कदम के बीच में है। कदम पूरा होने पर यह इसे पढ़ेगा।
+
 {} is installed
 {} इंस्टॉल है
 
@@ -25601,6 +25801,9 @@ other: {} ने इस होस्ट का स्क्रॉल इति�
 
 {} {}, {}, {}
 {1} {0} {2}, {3}
+
+{} · edited
+{} · संपादित
 
 {} · the fan service is stopped
 {} · पंखा सेवा बंद है

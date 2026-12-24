@@ -3581,6 +3581,9 @@ Quando as abas de um grupo usam vários repositórios, o Claude Code e o Codex r
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 O Claude Code pergunta pelo próprio hook, que segura a resposta durante a contagem regressiva: só é respondida uma caixa que mostra o que o hook perguntou.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+O Claude Code não pode entrar aqui. Teste o OAuth no programa conectado.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 O Claude Code reserva alguns comandos para uma pessoa verificar mesmo depois que a Aprovação automática os permitiu, entre eles um que apaga da pasta raiz (/). Com Sim, a Aprovação automática responde Sim a esses por {} após a contagem regressiva, e eles são executados sem perguntar a ninguém.
 
@@ -3923,8 +3926,29 @@ Paleta de comandos
 Comment
 Comentário
 
+Comment Menu
+Menu do comentário
+
+Comment Role Agent
+agente
+
+Comment Role Lead
+líder
+
+Comment Role Person
+pessoa
+
+Comment on Pin
+Comentar no pin
+
 Comment:
 Comentário:
+
+Comments
+Comentários
+
+Comment…
+Comentar…
 
 Compact Context
 Compactar contexto
@@ -4176,6 +4200,9 @@ Contatos
 Container images and Flatpak runtimes
 Imagens de contêiner e runtimes do Flatpak
 
+Content filtered
+Conteúdo filtrado
+
 Contents
 Conteúdo
 
@@ -4221,6 +4248,9 @@ Resfriamento
 Copied
 Copiado
 
+Copied a link to the pin “{}”.
+Link para o pin “{}” copiado.
+
 Copied a reference to {}.
 Referência a {} copiada.
 
@@ -4237,6 +4267,9 @@ other: Copiado do terminal de {0}: {1} caracteres
 Copied references to {n} items.
 one: Referência a {n} item copiada.
 other: Referências a {n} itens copiadas.
+
+Copied the pin “{}” as text.
+Pin “{}” copiado como texto.
 
 Copied the reference to “{}”’s {}.
 Referência ao campo {1} de “{0}” copiada.
@@ -4342,6 +4375,9 @@ Copiar dados da versão
 
 Copy a code no tab is waiting for
 Copiar códigos que nenhuma aba aguarda
+
+Copy as Text
+Copiar como texto
 
 Copy the Code That Just Came
 Copiar o código recém-recebido
@@ -5015,6 +5051,9 @@ Excluir estes {} backups? O espaço exclusivo deles será liberado. Os arquivos 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 Excluir este backup? O espaço exclusivo dele será liberado. Os arquivos presentes em outros backups continuam disponíveis neles. A exclusão é definitiva.
 
+Delete this comment?
+Apagar este comentário?
+
 Delete to the line's start
 Apagar até o início da linha
 
@@ -5120,6 +5159,12 @@ Excluindo {}: {} de {}
 
 Deleting…
 Excluindo…
+
+Delivered to {}
+Entregue a {}
+
+Delivered to {} · {}
+Entregue a {} · {}
 
 Deny
 Negar
@@ -5812,6 +5857,9 @@ Editar
 
 Edit Account…
 Editar conta…
+
+Edit Comment
+Editar comentário
 
 Edit Event…
 Editar evento…
@@ -6644,6 +6692,9 @@ Encontrar uma hora livre nesta semana
 Find an app
 Buscar um app
 
+Find in Pins
+Buscar nos pins
+
 Find in document
 Buscar no documento
 
@@ -7304,6 +7355,15 @@ Ir para pasta…
 Go to:
 Ir para:
 
+Goes to the pin “{}”
+Vai para o pin “{}”
+
+Goes to “{}” in the pin “{}”
+Vai para “{}” no pin “{}”
+
+Goes to “{}” in this pin
+Vai para “{}” neste pin
+
 Going:
 Indo:
 
@@ -7586,6 +7646,9 @@ Ocultar tudo
 Hide Chat List
 Ocultar lista de conversas
 
+Hide Comments
+Ocultar comentários
+
 Hide Deskbar
 Ocultar Deskbar
 
@@ -7796,6 +7859,12 @@ Manter menos histórico de rolagem em {}?
 Keep {n} Lines
 one: Manter {n} linha
 other: Manter {n} linhas
+
+Kept for {} until it runs again
+Guardado para {} até rodar de novo
+
+Kept for {} until they run again
+Guardado para {} até rodarem de novo
 
 Key Type
 Tipo de chave
@@ -8566,6 +8635,9 @@ O programa diz que está nesta
 Launch options to remove · {}
 Opções de inicialização a remover · {}
 
+Looking… ({})
+Procurando… ({})
+
 Mail closes its window once the message being sent has gone.
 O Mail fecha a janela assim que a mensagem em envio sair.
 
@@ -8596,14 +8668,41 @@ Os novos itens são compartilhados com os agentes do projeto.
 Next Camera
 Próxima câmera
 
+Next New Comment
+Próximo comentário novo
+
+Next Pin That Asks
+Próximo pin que pergunta
+
 No Camera
 Nenhuma câmera
+
+No Comments Yet
+Nenhum comentário ainda
 
 No app can use it
 Nenhum app pode usá-la
 
 No built-in camera
 Nenhuma câmera integrada
+
+Not delivered to {}
+Não entregue a {}
+
+Not delivered to {}: {}
+Não entregue a {}: {}
+
+Not delivered: {} are commands and take no messages
+Não entregue: {} são comandos e não recebem mensagens
+
+Not delivered: {} has left the project
+Não entregue: {} saiu do projeto
+
+Not delivered: {} have left the project
+Não entregue: {} saíram do projeto
+
+Not delivered: {} is a command and takes no messages
+Não entregue: {} é um comando e não recebe mensagens
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Não exibida. Os agentes poderão usá-la para entrar por SSH quando for compartilhada.
@@ -8656,11 +8755,20 @@ O serviço de câmera do Olo está em execução (olo-camera.service). Só um to
 Olo’s fan curve
 Curva de ventoinha do Olo
 
+Open Page
+Abrir página
+
+Open Page…
+Abrir página…
+
 Open Pictures Folder
 Abrir pasta Imagens
 
 Open Videos Folder
 Abrir pasta Vídeos
+
+Opens in your browser
+Abre no navegador
 
 Photo
 Foto
@@ -8695,11 +8803,29 @@ Os itens selecionados foram removidos do cofre.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Se você remover esta conta, as senhas e chaves do cofre neste host serão excluídas permanentemente.
 
+Reopen
+Reabrir
+
+Reopen Pin
+Reabrir pin
+
 Reply withheld
 Resposta retida
 
 Reply withheld by the provider
 Resposta retida pelo provedor
+
+Resolve
+Resolver
+
+Resolve Pin
+Resolver pin
+
+Resolved
+Resolvidos
+
+Resolved by {} · {}
+Resolvido por {} · {}
 
 Reveal
 Mostrar
@@ -8724,6 +8850,9 @@ other: O histórico de rolagem de {} agora é de {n} linhas.
 Select an item above to see its fields here.
 Selecione um item acima para ver os campos dele aqui.
 
+Send Comment
+Comentar
+
 Setting up the Vault service…
 Configurando o serviço do cofre…
 
@@ -8732,6 +8861,22 @@ Compartilhar por
 
 Share with project’s agents
 Compartilhar com os agentes do projeto
+
+Show Comments
+Mostrar comentários
+
+Show Fewer
+Mostrar menos
+
+Show Pins
+Mostrar pins
+
+Show the pin
+Mostrar o pin
+
+Show {n} More
+one: Mostrar mais {n}
+other: Mostrar mais {n}
 
 Start Recording
 Iniciar gravação
@@ -8750,6 +8895,9 @@ A câmera parou quando o vídeo começava.
 
 The host answered something else.
 O host respondeu outra coisa.
+
+The link couldn’t be opened.
+Não foi possível abrir o link.
 
 The photo couldn’t be saved: {}
 Não foi possível salvar a foto: {}
@@ -8778,6 +8926,9 @@ Parado antes que qualquer coisa fosse alterada.
 Install {}, which is held back?
 Instalar {}, que está retido?
 
+The thread keeps a line that says you deleted one.
+A conversa mantém uma linha dizendo que você apagou um.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 A atualização precisa de {}, que o pacman.conf (IgnorePkg ou IgnoreGroup) ou esta revisão retém. Sem ele, a atualização não pode ser feita.
 
@@ -8805,6 +8956,9 @@ Temporizador
 Timer:
 Temporizador:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+Para comentar num pin, escolha Comentar… no menu do pin.
+
 Update Olo on this computer to see this item’s other fields here.
 Atualize o Olo neste computador para ver aqui os outros campos deste item.
 
@@ -8826,6 +8980,12 @@ Limpar o cache de pacotes do pacman?
 
 Websites
 Sites
+
+Write a comment
+Escreva um comentário
+
+Write a comment…
+Escreva um comentário…
 
 Your account can’t read {}.
 Sua conta não consegue ler {}.
@@ -8915,9 +9075,46 @@ Atualizar o serviço
 one: {n} linha
 other: {n} linhas
 
+{n} changed
+one: {n} alterado
+other: {n} alterados
+
+{n} comments
+one: {n} comentário
+other: {n} comentários
+
 {n} interrupted downloads
 one: {n} download interrompido
 other: {n} downloads interrompidos
+
+{n} matches
+one: {n} resultado
+other: {n} resultados
+
+{n} new
+one: {n} novo
+other: {n} novos
+
+{n} new comments
+one: {n} comentário novo
+other: {n} comentários novos
+
+{n} pins changed since you last looked
+one: {n} pin alterado desde a última vez que você olhou
+other: {n} pins alterados desde a última vez que você olhou
+
+{n} updating
+one: {n} atualizando
+other: {n} atualizando
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} estão no meio de uma etapa. Cada um vai ler isto quando sua etapa terminar.
+
+{} deleted a comment · {}
+{} apagou um comentário · {}
+
+{} found
+{} encontrados
 
 {} from {} replaces {}, which is removed.
 {} de {} substitui {}, que é removido.
@@ -24885,6 +25082,9 @@ Instalando {} ({}, {}%). O Olo passa a usá-lo ao terminar. Suas janelas continu
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} controla os dispositivos de entrada. O mouse que ele controla usa um ponteiro virtual e não recebe os ajustes feitos aqui.
 
+{} is in the middle of a step. It reads this when the step ends.
+{} está no meio de uma etapa. Vai ler isto quando a etapa terminar.
+
 {} is installed
 {} está instalado
 
@@ -25605,6 +25805,9 @@ Ficou na lixeira: {}.
 
 {} {}, {}, {}
 {1} de {0} de {2}, {3}
+
+{} · edited
+{} · editado
 
 {} · the fan service is stopped
 {} · o serviço de ventoinhas está parado

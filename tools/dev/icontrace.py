@@ -48,6 +48,9 @@ from collections import deque
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+# (Scratch on disk: an agent's own TMPDIR where it has one, never /tmp, which is memory.)
+_TMP = os.environ.get("TMPDIR", "")
+SCRATCH = _TMP if _TMP.startswith("/") and not _TMP.startswith("/tmp") else "/var/tmp"
 FONT = os.path.join(ROOT, "data", "fonts", "NotoSans[wght].ttf")
 LIGHT, DARK = (219, 227, 238), (24, 43, 54)
 GRID = 64.0
@@ -293,7 +296,7 @@ def render(svg, px, tmp):
 
 
 def cmd_compare(path, svg, out):
-    tmp = os.path.join("/var/tmp", f"icontrace-{os.getuid()}")
+    tmp = os.path.join(SCRATCH, f"icontrace-{os.getuid()}")
     os.makedirs(tmp, exist_ok=True)
     name = os.path.basename(svg)[:-4]
     pic_dir = os.path.dirname(os.path.dirname(path)) if os.path.basename(os.path.dirname(path)).isdigit() else None
@@ -331,7 +334,7 @@ def cmd_compare(path, svg, out):
 
 
 def cmd_review(out, names, root):
-    tmp = os.path.join("/var/tmp", f"icontrace-{os.getuid()}")
+    tmp = os.path.join(SCRATCH, f"icontrace-{os.getuid()}")
     os.makedirs(tmp, exist_ok=True)
     sizes = [64, 48, 32, 24, 20, 16]
     row_h = 136

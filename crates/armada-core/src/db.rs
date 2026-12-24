@@ -5,7 +5,7 @@
 //! status boards, daemon jobs, resource slots, per-user view profiles, offline
 //! notification queues, audit records, Token Manager accounts, and remote screens.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +28,8 @@ pub(crate) mod handoff;
 
 use crate::vault::{KEY_FILE, VaultCrypto};
 use crate::vault_store::{MoveReceipt, VaultError, snapshot_of};
+
+pub mod pin_board;
 
 /// How long a write waits for another connection's write to end (SQLite's busy timeout)
 /// before it is refused, [`DbError::Busy`]: a bound the daemon keeps.
@@ -52,6 +54,19 @@ pub enum DbError {
     Exists(String),
     #[error("The project changed. Export the manifest again before editing it.")]
     ProjectChanged,
+    /// A comment's words given to an agent after the comment was edited or deleted: nothing was
+    /// kept for the agent ([`EntryOf::comment`]).
+    #[error("The comment was edited or deleted before it could be sent.")]
+    CommentChanged,
+    /// A comment for an agent that has left the project since it was looked up. Nothing was
+    /// kept, for it or for another agent of its name ([`CommentTo::agent_id`]). Refused as
+    /// `agent_left`.
+    #[error("The agent has left the project.")]
+    AgentLeft,
+    /// A comment on a pin has receipts, and isn't among the pin's comments as they are read: its
+    /// row is damaged. A thread without it is never given as the whole one.
+    #[error("Comment {0} can’t be read.")]
+    CommentUnread(u64),
     #[error("Change the harness of {tree}/{handle} with `oa agent harness {tree} {handle} --cli {cli}` or Change Harness or Model… in the app")]
     HarnessChange { tree: String, handle: String, cli: &'static str },
 }
@@ -75,9 +90,21 @@ impl DbError {
         let code = match self {
             Self::Busy => "busy",
             Self::HarnessChange { .. } => "use_harness_change",
+            Self::AgentLeft => "agent_left",
             _ => "db_error",
         };
         (code.to_owned(), self.to_string())
+    }
+
+    /// This error as the refusal of a request that had kept its change already, met since: as
+    /// what is there now was read to answer with, or what became of it was to be kept too. It
+    /// says so, and never `busy`, whose words are that nothing was changed and to ask again.
+    pub fn refusal_once_kept(&self) -> (String, String) {
+        let why = match self {
+            Self::Busy => format!("Olo Agent Armada’s state on this host was held by another program for over {} s", BUSY_WAIT.as_secs()),
+            e => e.to_string(),
+        };
+        ("db_error".to_owned(), format!("The change was made, but an error followed it: {why}"))
     }
 }
 
@@ -104,6 +131,21 @@ const JOB_NOT_ARCHIVED: &str = "json_extract(record_json, '$.archived_at') IS NU
 /// told.
 pub(crate) fn write_tx(c: &Connection) -> rusqlite::Result<Transaction<'_>> {
     Transaction::new_unchecked(c, TransactionBehavior::Immediate)
+}
+
+/// Something done of a pin, to be written ([`Db::append_pin_events`]).
+pub struct PinEvent {
+    pub kind: EventKind,
+    pub agent_id: Option<String>,
+    pub handle: Option<String>,
+    pub summary: String,
+    pub payload: serde_json::Value,
+    /// Its number ([`PinCounted::to`](olo_armada_proto::activity::PinCounted::to)), one the pin
+    /// has not had. What is done of its source says the pin's last instead, and this one only
+    /// where no event of the pin is left that says one.
+    pub to: u64,
+    /// Each person's marks on it: seen or not, archived or not, where given.
+    pub marks: Vec<(String, Option<bool>, Option<bool>)>,
 }
 
 /// Look, lock, look again: what `look` reads with no lock decides only whether the write
@@ -191,6 +233,9 @@ pub struct Db {
     /// Monotonic generation bumped on every tree or agent structural mutation (for HelmPreview
     /// tile authorization caching).
     tree_version: std::sync::atomic::AtomicU64,
+    /// The next answer or push of pins' threads, taken under `conn`'s lock
+    /// ([`Db::pin_threads`]).
+    threads_said: std::sync::atomic::AtomicU64,
     /// Monotonic per-agent version bumped on every agent record write.
     agent_version_seq: std::sync::atomic::AtomicU64,
     agent_versions: Mutex<HashMap<(String, String), u64>>,
@@ -434,6 +479,7 @@ impl Db {
             pinned_inbox: Mutex::new(pinned_inbox),
             inbox_gen: std::sync::atomic::AtomicU64::new(1),
             tree_version: std::sync::atomic::AtomicU64::new(1),
+            threads_said: std::sync::atomic::AtomicU64::new(1),
             agent_version_seq: std::sync::atomic::AtomicU64::new(1),
             agent_versions: Mutex::new(HashMap::new()),
             standing_approvals: Mutex::new(standing_approvals),
@@ -565,6 +611,18 @@ impl Db {
         Ok(carried > 0)
     }
 
+    /// One more than the count kept as `key` (none: 0), and kept before it is given.
+    pub fn count_meta(&self, key: &str) -> Result<u64, DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = write_tx(&c)?;
+        let count: i64 =
+            tx.query_row("INSERT INTO daemon_meta(key, value) VALUES(?1, 1) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING CAST(value AS INTEGER)", params![key], |r| {
+                r.get(0)
+            })?;
+        tx.commit()?;
+        Ok(count as u64)
+    }
+
     pub fn set_meta(&self, key: &str, value: Option<&str>) -> Result<(), DbError> {
         let c = self.conn.lock().unwrap();
         match value {
@@ -653,7 +711,8 @@ impl Db {
         // terminals, whose events are kept) would have its history shown as its own.)
         // (Read once, every id named anywhere: an error is said, never taken as every id
         // used, which would look for a free one for good.)
-        let mut named = ["trees", "agents", "events", "notifications", "inbox", "pins", "deliveries", "board", "jobs", "vault_items", "vault_grants", "vault_became_shared", "cursors", "activity_marks"].map(|table| format!("SELECT tree_id FROM {table}")).join(" UNION ");
+        let tables = ["trees", "agents", "events", "notifications", "inbox", "pins", "deliveries", "board", "jobs", "vault_items", "vault_grants", "vault_became_shared", "cursors", "activity_marks"];
+        let mut named = tables.iter().chain(&pin_board::OF_PROJECTS).map(|table| format!("SELECT tree_id FROM {table}")).collect::<Vec<_>>().join(" UNION ");
         named.push_str(" UNION SELECT value FROM daemon_meta WHERE key GLOB 'vault_project:*'");
         let used: std::collections::HashSet<String> = c.prepare(&named)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let tree_id = olo_armada_proto::project::project_id(name, |id| used.contains(id));
@@ -1207,6 +1266,20 @@ impl Db {
         decode_stored_agent(raw)
     }
 
+    /// [`Self::get_agent`]: none where the project has no such agent, an error only where it can't
+    /// be read.
+    pub fn agent_there(&self, tree_id: &str, handle: &str) -> Result<Option<StoredAgent>, DbError> {
+        match self.get_agent(tree_id, handle) {
+            Err(DbError::NotFound(_)) => Ok(None),
+            agent => agent.map(Some),
+        }
+    }
+
+    /// The id of the agent now named `handle` in `tree_id`, whatever else of it can't be read.
+    pub fn agent_id_there(&self, tree_id: &str, handle: &str) -> Result<Option<String>, DbError> {
+        agent_id_of(&self.read_conn(), tree_id, handle)
+    }
+
     /// Find an agent across all trees by live harness conversation/session ID (or prior lineage ID).
     pub fn find_agent_by_session(&self, session_id: &str) -> Result<Option<StoredAgent>, DbError> {
         let all = self.list_stored_agents(None)?;
@@ -1517,13 +1590,14 @@ impl Db {
         let c = self.read_conn();
         let head = c
             .prepare_cached(
-                "SELECT e.seq, e.ts, e.handle, e.act, e.act_key, m.seen_at IS NOT NULL, COALESCE(m.archived, 0), COALESCE(e.act_n, 1), COALESCE(e.act_from, e.seq), e.act_by, COALESCE(e.act_by_from, e.seq) FROM events e
+                "SELECT e.seq, e.ts, e.handle, e.act, e.act_key, m.seen_at IS NOT NULL, COALESCE(m.archived, 0), COALESCE(e.act_n, 1), COALESCE(e.act_from, e.seq), e.act_by, COALESCE(e.act_by_from, e.seq),
+                 CASE e.act WHEN 'pin_changed' THEN json_extract(e.payload_json, '$.counted_to') END FROM events e
                  LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
                  WHERE e.tree_id = ?1 AND e.act_key = ?3 AND e.act IN ('pin', 'pin_changed') ORDER BY e.seq DESC LIMIT 1",
             )?
-            .query_row(params![tree_id, person, name], |r| Ok((act_row(r)?, r.get::<_, i64>(7)?, r.get::<_, i64>(8)?, r.get::<_, Option<String>>(9)?, r.get::<_, i64>(10)?)))
+            .query_row(params![tree_id, person, name], |r| Ok((act_row(r)?, r.get::<_, i64>(7)?, r.get::<_, i64>(8)?, r.get::<_, Option<String>>(9)?, r.get::<_, i64>(10)?, r.get::<_, Option<i64>>(11)?)))
             .optional()?;
-        let Some((head, total, from, by, by_from)) = head.filter(|(h, ..)| h.act == act::PIN_CHANGED) else { return Ok(None) };
+        let Some((head, total, from, by, by_from, to)) = head.filter(|(h, ..)| h.act == act::PIN_CHANGED) else { return Ok(None) };
         // (Seen up to its newest seen: what came after is news, however many.)
         let seen: Option<(i64, i64)> = c
             .prepare_cached(
@@ -1538,7 +1612,16 @@ impl Db {
         } else {
             c.prepare_cached("SELECT seq FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'pin_changed' AND seq > ?3 ORDER BY seq LIMIT 1")?.query_row(params![tree_id, name, seen_seq], |r| r.get(0)).optional()?
         };
-        Ok(Some(PinRun { head, total: total.max(1) as u64, from: from as u64, by, by_from: by_from as u64, unseen: (total - seen_n).max(0) as u64, unseen_from: unseen_from.map(|s| s as u64) }))
+        Ok(Some(PinRun {
+            head,
+            total: total.max(1) as u64,
+            from: from as u64,
+            by,
+            by_from: by_from as u64,
+            to: to.map(|to| to as u64),
+            unseen: (total - seen_n).max(0) as u64,
+            unseen_from: unseen_from.map(|s| s as u64),
+        }))
     }
 
     /// How far an older database's reading for Activity has come, where one is under way:
@@ -1752,11 +1835,135 @@ impl Db {
         Ok(counts)
     }
 
+    /// The number each of pins `names`' newest event gives it ([`PinCounted::to`]): 0 where it
+    /// has no event, or one an older build wrote.
+    ///
+    /// [`PinCounted::to`]: olo_armada_proto::activity::PinCounted::to
+    pub fn pin_numbers(&self, tree_id: &str, names: &[String]) -> Result<HashMap<String, u64>, DbError> {
+        Self::pin_numbers_in(&self.read_conn(), tree_id, names)
+    }
+
+    fn pin_numbers_in(c: &Connection, tree_id: &str, names: &[String]) -> Result<HashMap<String, u64>, DbError> {
+        let mut newest = c.prepare_cached(
+            "SELECT j.value, (SELECT json_extract(e.payload_json, '$.counted_to') FROM events e
+             WHERE e.tree_id = ?1 AND e.act_key = j.value AND e.act IN ('pin', 'pin_changed') ORDER BY e.seq DESC LIMIT 1) FROM json_each(?2) j",
+        )?;
+        let numbers = newest.query_map(params![tree_id, serde_json::to_string(names)?], |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0) as u64)))?.collect::<Result<_, _>>()?;
+        Ok(numbers)
+    }
+
+    /// The events a mark of `person`'s on `seqs` takes, as it says how far the person had been
+    /// shown each pin's changes (`counted_to`); those of a pin it names none of are taken as
+    /// given. Of a pin it names, in order, those they were shown (the event's number,
+    /// `counted_to`, no later than that) and those that add nothing but what they did themselves
+    /// (its last `own_last` changes): never one past the first that isn't so. A change of a pin
+    /// they had not been shown is left out though it is given, and one written since the mark
+    /// was made is in though it isn't, to where the pin was removed, made again or given a
+    /// source. What was done of its source has the number the pin had then: given by a mark from
+    /// before the pin was made again, it is left out with the pin. An older build's events have
+    /// no number: they are taken as given.
+    pub fn pin_events_shown(&self, tree_id: &str, person: &str, seqs: &[u64], counted_to: &[olo_armada_proto::activity::PinCounted]) -> Result<Vec<u64>, DbError> {
+        struct Of {
+            seq: i64,
+            change: bool,
+            to: Option<u64>,
+            /// How many of its last changes are the person's own, and whether all are.
+            own: u64,
+            all_own: bool,
+        }
+        let c = self.read_conn();
+        let mut given: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut of_pins = c.prepare_cached("SELECT e.act_key, e.seq FROM json_each(?1) j JOIN events e ON e.seq = j.value WHERE e.tree_id = ?2 AND e.act IN ('pin', 'pin_changed')")?;
+        for of in of_pins.query_map(params![serde_json::to_string(seqs)?, tree_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
+            let (name, seq) = of?;
+            given.entry(name).or_default().push(seq);
+        }
+        const OF: &str =
+            "SELECT seq, act = 'pin_changed', json_extract(payload_json, '$.counted_to'), COALESCE(json_extract(payload_json, '$.own_last'), 1), COALESCE(json_extract(payload_json, '$.count'), 1),
+             COALESCE(json_extract(payload_json, '$.by_person'), '') = ?4 FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act IN ('pin', 'pin_changed')";
+        let of = |r: &rusqlite::Row| {
+            let own = if r.get(5)? { r.get::<_, i64>(3)? } else { 0 };
+            Ok(Of { seq: r.get(0)?, change: r.get(1)?, to: r.get::<_, Option<i64>>(2)?.map(|to| to as u64), own: own as u64, all_own: own >= r.get(4)? })
+        };
+        let mut back = c.prepare_cached(&format!("{OF} AND seq <= ?3 ORDER BY seq DESC"))?;
+        let mut on = c.prepare_cached(&format!("{OF} AND seq > ?3 ORDER BY seq"))?;
+        let mut taken: Vec<u64> = seqs.to_vec();
+        for counted in counted_to {
+            let Some(given) = given.get(&counted.name) else { continue };
+            let newest = given.iter().copied().max().unwrap_or(0);
+            // (Back from the newest given to the last they were surely shown, then on from that.)
+            let mut before = Vec::new();
+            for e in back.query_map(params![tree_id, counted.name, newest, person], of)? {
+                let e = e?;
+                let shown = e.to.is_none_or(|to| to <= counted.to);
+                before.push(e);
+                if shown {
+                    break;
+                }
+            }
+            let (mut seen, mut last) = (counted.to, 0);
+            let mut takes = |e: &Of| {
+                let shown = e.to.is_none_or(|to| e.all_own || to.saturating_sub(e.own) <= seen);
+                if shown {
+                    (seen, last) = (seen.max(e.to.unwrap_or(0)), e.seq);
+                    if e.change {
+                        taken.push(e.seq as u64);
+                    }
+                }
+                shown
+            };
+            if before.iter().rev().all(&mut takes) {
+                for e in on.query_map(params![tree_id, counted.name, newest, person], of)? {
+                    let e = e?;
+                    if !e.change || e.to.is_none() || !takes(&e) {
+                        break;
+                    }
+                }
+            }
+            taken.retain(|&seq| seq as i64 <= last || !given.contains(&(seq as i64)));
+        }
+        taken.sort_unstable();
+        taken.dedup();
+        Ok(taken)
+    }
+
+    /// What was done of pin `name` of `tree_id` written, in its order, each with the marks people
+    /// have on it: all of it or none, so what came after one of them never stands without it.
+    /// Each says its number (`counted_to`: [`PinEvent::to`]).
+    pub fn append_pin_events(&self, tree_id: &str, name: &str, events: Vec<PinEvent>) -> Result<Vec<ArmadaEvent>, DbError> {
+        let mut written = Vec::with_capacity(events.len());
+        {
+            let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = write_tx(&c)?;
+            for PinEvent { kind, agent_id, handle, summary, mut payload, to, marks } in events {
+                // (The pin's last, where a retention sweep has left one: 0 is a number every mark
+                // is past, one from before the pin was made again too.)
+                let of_source = matches!(kind, EventKind::PinSourceSet | EventKind::PinSourceOff);
+                let last = if of_source { Self::pin_numbers_in(&tx, tree_id, &[name.to_owned()])?.get(name).copied().filter(|&last| last > 0) } else { None };
+                payload["counted_to"] = last.unwrap_or(to).into();
+                let ev = Self::write_event(&tx, tree_id, agent_id.as_deref(), handle.as_deref(), kind, summary, payload, None, None)?;
+                for (person, seen, archived) in marks {
+                    Self::mark_in(&tx, tree_id, &person, &[ev.seq], seen, archived)?;
+                }
+                written.push(ev);
+            }
+            tx.commit()?;
+        }
+        written.iter().for_each(|ev| self.event_appended(ev));
+        Ok(written)
+    }
+
     /// `person`'s marks put on events `seqs` of `tree_id` (any of another tree's left alone):
     /// seen or not, archived or not, where given. How many were marked.
     pub fn mark_activity(&self, tree_id: &str, person: &str, seqs: &[u64], seen: Option<bool>, archived: Option<bool>) -> Result<usize, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = write_tx(&c)?;
+        let marked = Self::mark_in(&tx, tree_id, person, seqs, seen, archived)?;
+        tx.commit()?;
+        Ok(marked)
+    }
+
+    fn mark_in(tx: &Connection, tree_id: &str, person: &str, seqs: &[u64], seen: Option<bool>, archived: Option<bool>) -> Result<usize, DbError> {
         let now = now_ms();
         let mut marked = 0;
         // (A pin's changes in a row are one item, marked on its newest: made new again, the
@@ -1769,7 +1976,7 @@ impl Db {
             )?;
             let mut more = Vec::new();
             for seq in &seqs {
-                more.extend(run.query_map(params![*seq as i64, tree_id], |r| r.get::<_, i64>(0))?.filter_map(Result::ok).map(|s| s as u64));
+                more.extend(run.query_map(params![*seq as i64, tree_id], |r| r.get::<_, i64>(0).map(|s| s as u64))?.collect::<Result<Vec<_>, _>>()?);
             }
             drop(run);
             seqs.extend(more);
@@ -1786,7 +1993,7 @@ impl Db {
             )?;
             let mut asked = seqs.clone();
             while !asked.is_empty() {
-                let found: Vec<u64> = again.query_map(params![serde_json::to_string(&asked)?, tree_id], |r| r.get::<_, i64>(0))?.filter_map(Result::ok).map(|s| s as u64).collect();
+                let found: Vec<u64> = again.query_map(params![serde_json::to_string(&asked)?, tree_id], |r| r.get::<_, i64>(0).map(|s| s as u64))?.collect::<Result<_, _>>()?;
                 asked = found.into_iter().filter(|s| !seqs.contains(s)).collect();
                 seqs.extend(&asked);
             }
@@ -1805,7 +2012,6 @@ impl Db {
                 tx.execute("UPDATE activity_marks SET archived = ?3 WHERE seq = ?1 AND person = ?2 AND tree_id = ?4", params![*seq as i64, person, archived as i64, tree_id])?;
             }
         }
-        tx.commit()?;
         Ok(marked)
     }
 
@@ -1906,7 +2112,26 @@ impl Db {
         of: &EntryOf,
     ) -> Result<InboxItem, DbError> {
         let c = self.conn.lock().unwrap();
-        let item = Self::add_entry_in(&c, tree_id, handle, body, envelope, pinned, kind, given, of)?;
+        let item = match &of.comment {
+            // (Both or neither, and before it can be given: an agent that took it at once
+            // left no word that it had, where the others' roads were still being tried. Neither
+            // where the comment has other words now, or none: those would reach the agent after
+            // the newer ones. Nor where the agent has gone since it was looked up: mail is
+            // kept by name, so the next agent of that name would get it.)
+            Some(CommentTo { comment, agent_id }) => {
+                let tx = write_tx(&c)?;
+                if agent_id_of(&tx, tree_id, handle)?.as_ref() != Some(agent_id) {
+                    return Err(DbError::AgentLeft);
+                }
+                let item = Self::add_entry_in(&tx, tree_id, handle, body, envelope, pinned, kind, given, of)?;
+                if !pin_board::put_receipt(&tx, *comment, handle, Some(&item.id), None)? {
+                    return Err(DbError::CommentChanged);
+                }
+                tx.commit()?;
+                item
+            }
+            None => Self::add_entry_in(&c, tree_id, handle, body, envelope, pinned, kind, given, of)?,
+        };
         if pinned {
             *self.pinned_inbox.lock().unwrap_or_else(|e| e.into_inner()).entry((tree_id.to_owned(), handle.to_owned())).or_insert(0) += 1;
         }
@@ -2098,31 +2323,42 @@ impl Db {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = write_tx(&c)?;
         let mut stmt = tx.prepare_cached("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE id = ?1 AND (drain_notice = 0 OR handing = 1)")?;
+        let mut receipt = tx.prepare_cached("UPDATE pin_comment_receipts SET delivered_at = NULL WHERE msg_id = ?1")?;
         for id in ids {
-            stmt.execute(params![id])?;
+            if stmt.execute(params![id])? > 0 {
+                receipt.execute(params![id])?;
+            }
         }
-        drop(stmt);
+        drop((stmt, receipt));
         tx.commit()?;
         self.bump_inbox_gen();
         Ok(())
     }
 
     /// Entries a road took known given ([`Self::take_kept`]): no longer put back by a daemon
-    /// that starts after this one ends.
-    pub fn confirm_given(&self, ids: &[String]) -> Result<(), DbError> {
+    /// that starts after this one ends. The receipts of the pins' comments among them say so from
+    /// now on: returns the pins those are on, and the number as of which their threads say it
+    /// ([`Db::pin_threads`]: one read under a later number does too).
+    pub fn confirm_given(&self, ids: &[String]) -> Result<(u64, BTreeSet<String>), DbError> {
+        let mut pins = BTreeSet::new();
         if ids.is_empty() {
-            return Ok(());
+            return Ok((0, pins));
         }
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = write_tx(&c)?;
         let mut stmt = tx.prepare_cached("UPDATE inbox SET handing = 0 WHERE id = ?1")?;
+        let now = now_ms();
         for id in ids {
             stmt.execute(params![id])?;
+            pin_board::receipt_given(&tx, id, now, &mut pins)?;
         }
         drop(stmt);
         tx.commit()?;
+        // (Before a thread can be read again: one that is says these were given, under a later
+        // number.)
+        let as_of = self.said_under(&c);
         self.bump_inbox_gen();
-        Ok(())
+        Ok((as_of, pins))
     }
 
     /// What a road had taken and an earlier daemon never knew given (it ended between: a
@@ -2510,12 +2746,15 @@ impl Db {
 
     // ---- Agent Pins ----
 
-    /// A tree's pins, in the order they were made.
+    /// A tree's pins, newest first, each with what is kept beside it (each person's folds,
+    /// its thread: [`pin_board::fill`]).
     pub fn list_pins(&self, tree_id: &str) -> Result<Vec<olo_armada_proto::PinInfo>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1 ORDER BY created_at, name")?;
+        let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1 ORDER BY created_at DESC, name")?;
         let rows = stmt.query_map(params![tree_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-        Ok(rows.iter().filter_map(|json| serde_json::from_str(json).ok()).collect())
+        let mut pins: Vec<olo_armada_proto::PinInfo> = rows.iter().filter_map(|json| serde_json::from_str(json).ok()).collect();
+        pin_board::fill(&c, tree_id, None, &mut pins)?;
+        Ok(pins)
     }
 
     /// Every project's pins that have a source (`pin_source`), read as the daemon starts.
@@ -2526,29 +2765,42 @@ impl Db {
         Ok(rows.iter().filter_map(|json| serde_json::from_str::<olo_armada_proto::PinInfo>(json).ok()).filter(|p| p.source.is_some()).collect())
     }
 
+    /// Whether `tree_id` has a pin `name`, whatever else of its pins can't be read.
+    pub fn has_pin(&self, tree_id: &str, name: &str) -> Result<bool, DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM pins WHERE tree_id = ?1 AND name = ?2)", params![tree_id, name], |r| r.get(0))?)
+    }
+
+    /// Pin `name` of `tree_id` with what is kept beside it, whatever else of its pins can't be
+    /// read.
     pub fn get_pin(&self, tree_id: &str, name: &str) -> Result<Option<olo_armada_proto::PinInfo>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = c.prepare("SELECT pin_json FROM pins WHERE tree_id = ?1 AND name = ?2")?;
         let mut rows = stmt.query_map(params![tree_id, name], |r| r.get::<_, String>(0))?;
-        Ok(match rows.next() {
+        let mut pin: Option<olo_armada_proto::PinInfo> = match rows.next() {
             Some(json) => serde_json::from_str(&json?).ok(),
             None => None,
-        })
+        };
+        if let Some(pin) = pin.as_mut() {
+            pin_board::fill(&c, tree_id, Some(name), std::slice::from_mut(pin))?;
+        }
+        Ok(pin)
     }
 
+    /// `pin` kept, without what is kept beside it ([`pin_board::kept_json`]).
     pub fn save_pin(&self, pin: &olo_armada_proto::PinInfo) -> Result<(), DbError> {
-        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        c.execute(
-            "INSERT INTO pins(tree_id, name, pin_json, created_at) VALUES(?1, ?2, ?3, ?4)
-             ON CONFLICT(tree_id, name) DO UPDATE SET pin_json = excluded.pin_json",
-            params![pin.tree_id, pin.name, serde_json::to_string(pin)?, pin.created_at],
-        )?;
-        Ok(())
+        self.save_pins(std::slice::from_ref(pin))
     }
 
+    /// Pin `name` removed, with what is kept beside it: its thread, each person's folds. Whether
+    /// a thread went with it.
     pub fn remove_pin(&self, tree_id: &str, name: &str) -> Result<bool, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(c.execute("DELETE FROM pins WHERE tree_id = ?1 AND name = ?2", params![tree_id, name])? > 0)
+        let tx = write_tx(&c)?;
+        tx.execute("DELETE FROM pins WHERE tree_id = ?1 AND name = ?2", params![tree_id, name])?;
+        let thread = pin_board::forget_pin(&tx, tree_id, name)?;
+        tx.commit()?;
+        Ok(thread)
     }
 
     // ---- What agents sent the people of their tree (`crate::files`) ----
@@ -3386,6 +3638,10 @@ fn raw_read_agent(c: &Connection, tree_id: &str, handle: &str) -> Result<RawAgen
     .ok_or_else(|| DbError::NotFound(format!("agent `{tree_id}/{handle}`")))
 }
 
+fn agent_id_of(c: &Connection, tree_id: &str, handle: &str) -> Result<Option<String>, DbError> {
+    Ok(c.query_row("SELECT agent_id FROM agents WHERE tree_id = ?1 AND handle = ?2 AND pruned = 0", params![tree_id, handle], |r| r.get(0)).optional()?)
+}
+
 fn raw_agents_on(c: &Connection, tree_id: Option<&str>) -> Result<Vec<RawAgentRow>, DbError> {
     let sql = match tree_id {
         Some(_) => {
@@ -3574,6 +3830,17 @@ pub struct EntryOf {
     /// Which message bar sent this entry (`"agent"`, `"status"`, `"pins"`, `"pin_press"`, or
     /// none for CLI/agent messages), for [`Db::list_message_history`].
     pub from_bar: Option<String>,
+    /// The comment on a pin it carries: its receipt is kept with it.
+    pub comment: Option<CommentTo>,
+}
+
+/// A pin's comment as an entry carries it to an agent.
+#[derive(Clone, Debug)]
+pub struct CommentTo {
+    /// Its id, and at which revision.
+    pub comment: (u64, u64),
+    /// The agent it is for ([`StoredAgent::agent_id`]).
+    pub agent_id: String,
 }
 
 /// The board's columns as [`board_row`] reads them.
@@ -3641,6 +3908,8 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
 
 fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     init_tables(c)?;
+    // (Agent Pins' board and comments, kept beside the pins: a store from before has none.)
+    c.execute_batch(pin_board::SCHEMA)?;
     // An empty project key has always meant every project. Keep the original
     // IDs, revisions and copy records until the skill files are safe.
     if c.prepare("SELECT 1 FROM integrations LIMIT 1")?.exists([])? {
@@ -3954,6 +4223,8 @@ pub struct PinRun {
     /// Who made the newest of them alone, and from which on (each of those theirs alone).
     pub by: Option<String>,
     pub by_from: u64,
+    /// The number of the newest ([`Db::pin_number`]). None where an older build wrote it.
+    pub to: Option<u64>,
     /// Of them, those after the newest the person has seen, and the first of those.
     pub unseen: u64,
     pub unseen_from: Option<u64>,

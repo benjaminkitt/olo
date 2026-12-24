@@ -3581,6 +3581,9 @@ Claude Code und Codex, gestartet in einem Tab einer Gruppe, deren Tabs in mehr a
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code fragt über seinen eigenen Hook, der seine Antwort für den Countdown zurückhält: Beantwortet wird nur ein Feld, das zeigt, was sein Hook gefragt hat.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Claude Code kann sich hier nicht anmelden. Prüfen Sie OAuth im angemeldeten Programm.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code hält manche Befehle zur Prüfung durch einen Menschen zurück, auch nachdem „Automatisch genehmigen“ sie erlaubt hat, darunter einen, der aus dem Stammordner (/) löscht. Mit Ja beantwortet „Automatisch genehmigen“ diese für {} nach dem Countdown mit Ja, und sie werden ausgeführt, ohne dass jemand gefragt wurde.
 
@@ -3923,8 +3926,29 @@ Befehlspalette
 Comment
 Kommentar
 
+Comment Menu
+Kommentarmenü
+
+Comment Role Agent
+Agent
+
+Comment Role Lead
+Leitagent
+
+Comment Role Person
+Person
+
+Comment on Pin
+Pin kommentieren
+
 Comment:
 Kommentar:
+
+Comments
+Kommentare
+
+Comment…
+Kommentieren …
 
 Compact Context
 Kontext verdichten
@@ -4176,6 +4200,9 @@ Kontakte
 Container images and Flatpak runtimes
 Container-Images und Flatpak-Laufzeiten
 
+Content filtered
+Inhalt gefiltert
+
 Contents
 Inhalt
 
@@ -4221,6 +4248,9 @@ Kühlung
 Copied
 Kopiert
 
+Copied a link to the pin “{}”.
+Link zum Pin „{}“ kopiert.
+
 Copied a reference to {}.
 Referenz für {} kopiert.
 
@@ -4237,6 +4267,9 @@ other: Aus dem Terminal von {0} kopiert: {1} Zeichen
 Copied references to {n} items.
 one: Referenz auf {n} Objekt kopiert.
 other: Referenzen auf {n} Objekte kopiert.
+
+Copied the pin “{}” as text.
+Pin „{}“ als Text kopiert.
 
 Copied the reference to “{}”’s {}.
 Verweis auf {1} von „{0}“ kopiert.
@@ -4342,6 +4375,9 @@ Versionsinfos kopieren
 
 Copy a code no tab is waiting for
 Einen Code kopieren, auf den kein Tab wartet
+
+Copy as Text
+Als Text kopieren
 
 Copy the Code That Just Came
 Gerade eingegangenen Code kopieren
@@ -5015,6 +5051,9 @@ Diese {} Sicherungen löschen? Der nur von ihnen belegte Platz wird freigegeben;
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 Diese Sicherung löschen? Der nur von ihr belegte Platz wird freigegeben; Dateien, die auch andere Sicherungen enthalten, bleiben dort. Das kann nicht widerrufen werden.
 
+Delete this comment?
+Diesen Kommentar löschen?
+
 Delete to the line's start
 Bis zum Zeilenanfang löschen
 
@@ -5120,6 +5159,12 @@ Deleting {}: {} of {}
 
 Deleting…
 Wird gelöscht …
+
+Delivered to {}
+Zugestellt an {}
+
+Delivered to {} · {}
+Zugestellt an {} · {}
 
 Deny
 Ablehnen
@@ -5812,6 +5857,9 @@ Bearbeiten
 
 Edit Account…
 Konto bearbeiten …
+
+Edit Comment
+Kommentar bearbeiten
 
 Edit Event…
 Termin bearbeiten …
@@ -6644,6 +6692,9 @@ Eine freie Stunde diese Woche finden
 Find an app
 App suchen
 
+Find in Pins
+In Pins suchen
+
 Find in document
 Im Dokument suchen
 
@@ -7304,6 +7355,15 @@ Gehe zu Ordner …
 Go to:
 Gehe zu:
 
+Goes to the pin “{}”
+Führt zum Pin „{}“
+
+Goes to “{}” in the pin “{}”
+Führt zu „{}“ im Pin „{}“
+
+Goes to “{}” in this pin
+Führt zu „{}“ in diesem Pin
+
 Going:
 Teilnahme:
 
@@ -7586,6 +7646,9 @@ Alle ausblenden
 Hide Chat List
 Chatliste ausblenden
 
+Hide Comments
+Kommentare ausblenden
+
 Hide Deskbar
 Deskbar ausblenden
 
@@ -7796,6 +7859,12 @@ Weniger Verlauf auf {} behalten?
 Keep {n} Lines
 one: {n} Zeile behalten
 other: {n} Zeilen behalten
+
+Kept for {} until it runs again
+Für {} aufbewahrt, bis er wieder läuft
+
+Kept for {} until they run again
+Für {} aufbewahrt, bis sie wieder laufen
 
 Key Type
 Schlüsseltyp
@@ -8566,6 +8635,9 @@ Sein Programm sagt, es sei in dieser
 Launch options to remove · {}
 Zu entfernende Startoptionen · {}
 
+Looking… ({})
+Suche … ({})
+
 Mail closes its window once the message being sent has gone.
 Mail schließt sein Fenster, sobald die Nachricht fertig gesendet ist.
 
@@ -8596,14 +8668,41 @@ Neue Objekte werden für die Projektagenten freigegeben.
 Next Camera
 Nächste Kamera
 
+Next New Comment
+Nächster neuer Kommentar
+
+Next Pin That Asks
+Nächster Pin, der fragt
+
 No Camera
 Keine Kamera
+
+No Comments Yet
+Noch keine Kommentare
 
 No app can use it
 Keine App kann sie verwenden
 
 No built-in camera
 Keine eingebaute Kamera
+
+Not delivered to {}
+Nicht zugestellt an {}
+
+Not delivered to {}: {}
+Nicht zugestellt an {}: {}
+
+Not delivered: {} are commands and take no messages
+Nicht zugestellt: {} sind Befehle und nehmen keine Nachrichten an
+
+Not delivered: {} has left the project
+Nicht zugestellt: {} hat das Projekt verlassen
+
+Not delivered: {} have left the project
+Nicht zugestellt: {} haben das Projekt verlassen
+
+Not delivered: {} is a command and takes no messages
+Nicht zugestellt: {} ist ein Befehl und nimmt keine Nachrichten an
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Nicht angezeigt. Agenten können sich damit über SSH anmelden, sobald er geteilt ist.
@@ -8656,11 +8755,20 @@ Olos Kameradienst läuft (olo-camera.service). Nur ein Druck auf die Taste schal
 Olo’s fan curve
 Olos Lüfterkurve
 
+Open Page
+Seite öffnen
+
+Open Page…
+Seite öffnen…
+
 Open Pictures Folder
 Bilderordner öffnen
 
 Open Videos Folder
 Videoordner öffnen
+
+Opens in your browser
+Wird im Browser geöffnet
 
 Photo
 Foto
@@ -8695,11 +8803,29 @@ Die ausgewählten Objekte im Tresor wurden entfernt.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Wenn Sie dieses Konto entfernen, werden die Passwörter und Schlüssel im Tresor auf diesem Host dauerhaft gelöscht.
 
+Reopen
+Wieder öffnen
+
+Reopen Pin
+Pin wieder öffnen
+
 Reply withheld
 Antwort zurückgehalten
 
 Reply withheld by the provider
 Antwort vom Anbieter zurückgehalten
+
+Resolve
+Erledigen
+
+Resolve Pin
+Pin erledigen
+
+Resolved
+Erledigt
+
+Resolved by {} · {}
+Erledigt von {} · {}
 
 Reveal
 Anzeigen
@@ -8724,6 +8850,9 @@ other: Der Verlauf auf {} umfasst jetzt {n} Zeilen.
 Select an item above to see its fields here.
 Wählen Sie oben ein Objekt, um seine Felder hier zu sehen.
 
+Send Comment
+Kommentieren
+
 Setting up the Vault service…
 Tresordienst wird eingerichtet …
 
@@ -8732,6 +8861,22 @@ Teilen für
 
 Share with project’s agents
 Mit den Projektagenten teilen
+
+Show Comments
+Kommentare einblenden
+
+Show Fewer
+Weniger zeigen
+
+Show Pins
+Pins zeigen
+
+Show the pin
+Pin zeigen
+
+Show {n} More
+one: {n} weiteren zeigen
+other: {n} weitere zeigen
 
 Start Recording
 Aufnahme starten
@@ -8750,6 +8895,9 @@ Die Kamera hat aufgehört, als das Video begann.
 
 The host answered something else.
 Der Host hat etwas anderes geantwortet.
+
+The link couldn’t be opened.
+Der Link konnte nicht geöffnet werden.
 
 The photo couldn’t be saved: {}
 Das Foto konnte nicht gesichert werden: {}
@@ -8778,6 +8926,9 @@ Angehalten, bevor etwas geändert wurde.
 Install {}, which is held back?
 {} installieren, obwohl es zurückgehalten wird?
 
+The thread keeps a line that says you deleted one.
+Die Diskussion behält eine Zeile, die sagt, dass Sie einen gelöscht haben.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 Das Update benötigt {}, das pacman.conf (IgnorePkg oder IgnoreGroup) oder diese Übersicht zurückhält. Ohne dieses Paket kann das Update nicht ausgeführt werden.
 
@@ -8805,6 +8956,9 @@ Selbstauslöser
 Timer:
 Selbstauslöser:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+Um einen Pin zu kommentieren, wählen Sie „Kommentieren …“ im Menü des Pins.
+
 Update Olo on this computer to see this item’s other fields here.
 Aktualisieren Sie Olo auf diesem Computer, um die übrigen Felder dieses Objekts hier zu sehen.
 
@@ -8826,6 +8980,12 @@ Paket-Cache von pacman leeren?
 
 Websites
 Websites
+
+Write a comment
+Kommentar schreiben
+
+Write a comment…
+Kommentar schreiben …
 
 Your account can’t read {}.
 Ihr Benutzerkonto kann {} nicht lesen.
@@ -8915,9 +9075,46 @@ Dienst aktualisieren
 one: {n} Zeile
 other: {n} Zeilen
 
+{n} changed
+one: {n} geändert
+other: {n} geändert
+
+{n} comments
+one: {n} Kommentar
+other: {n} Kommentare
+
 {n} interrupted downloads
 one: {n} abgebrochener Download
 other: {n} abgebrochene Downloads
+
+{n} matches
+one: {n} Treffer
+other: {n} Treffer
+
+{n} new
+one: {n} neu
+other: {n} neu
+
+{n} new comments
+one: {n} neuer Kommentar
+other: {n} neue Kommentare
+
+{n} pins changed since you last looked
+one: {n} Pin seit Ihrem letzten Blick geändert
+other: {n} Pins seit Ihrem letzten Blick geändert
+
+{n} updating
+one: {n} wird aktualisiert
+other: {n} werden aktualisiert
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} sind mitten in einem Schritt. Jeder liest dies, wenn sein Schritt endet.
+
+{} deleted a comment · {}
+{} hat einen Kommentar gelöscht · {}
+
+{} found
+{} gefunden
 
 {} from {} replaces {}, which is removed.
 {} aus {} ersetzt {}, das entfernt wird.
@@ -24885,6 +25082,9 @@ vor {} Stunden
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} greift Eingabegeräte ab: Eine abgegriffene Maus bewegt sich über seinen virtuellen Zeiger, und hier vorgenommene Einstellungen erreichen sie nicht.
 
+{} is in the middle of a step. It reads this when the step ends.
+{} ist mitten in einem Schritt. Er liest dies, wenn der Schritt endet.
+
 {} is installed
 {} ist installiert
 
@@ -25605,6 +25805,9 @@ Im Papierkorb geblieben: {}.
 
 {} {}, {}, {}
 {1}. {0} {2}, {3}
+
+{} · edited
+{} · bearbeitet
 
 {} · the fan service is stopped
 {} · der Lüfterdienst ist gestoppt

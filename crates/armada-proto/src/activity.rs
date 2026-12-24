@@ -270,6 +270,11 @@ pub struct ActivityItem {
     pub seen: bool,
     #[serde(default)]
     pub archived: bool,
+    /// How far a pin's changes go that this row counts, written and not yet: what a mark put on
+    /// the row has seen of them (`ActivityMark`'s `counted_to`). None where it counts none, to
+    /// an agent, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_to: Option<u64>,
     /// A file's item, while its file is on the host: what Save needs.
     #[serde(default)]
     pub file: Option<Delivery>,
@@ -606,6 +611,22 @@ pub struct PinNew {
     #[serde(default)]
     pub added: bool,
     pub seqs: Vec<u64>,
+    /// How far its changes go ([`PinCounted::to`]): a pin drawn from before that shows less than
+    /// is new of it. None from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_to: Option<u64>,
+}
+
+/// How far a pin's changes go. Its host numbers them, and the pin's making and removal, each
+/// higher than any before it of a pin of that name. (What is done of its source, which changes
+/// nothing it shows, has the last one's.) `to` is the last one's: of those written as
+/// events, and of those of the last minute, counted and shown on the newest event's row until
+/// they are written as an event of their own. 0 where an older host wrote its last. (With no
+/// number, a mark sent as a pin changed again marked that change seen, which nobody had.)
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinCounted {
+    pub name: String,
+    pub to: u64,
 }
 
 /// How far a host has come reading its older history for Activity: events read, of how many.

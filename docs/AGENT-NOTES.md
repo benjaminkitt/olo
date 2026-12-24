@@ -8673,7 +8673,9 @@ above is of the days before). What met:
   where every other catalog is blocks (the key, then its words or its
   `one:`/`other:` lines, a blank line after). A script that treats
   `en.txt` as blocks appends the new keys at its end; put each at its
-  place in byte order instead, and check the order held.
+  place in byte order instead, and check the order held. It also held
+  one line twice, which made that entry twice in every merged catalog;
+  `words` now reads each line once.
 - **`en.txt` is out of byte order on `main`** (2026-12-21, at
   `c49b85928`): 1,095 keys sit before a key that sorts ahead of them, and
   one line is blank.

@@ -15,6 +15,7 @@ use olo_armada_proto::{AgentManifest, CallerContext, CliKind, ResponseData, Serv
 
 use crate::db::{DbError, OldTerminals};
 use crate::engine::ArmadaEngine;
+use crate::engine::activity::{PINS_PUSHED_EVERY, Untold};
 
 type Refusal = (String, String);
 
@@ -69,7 +70,7 @@ impl ArmadaEngine {
         let _ = self.db.record_audit(caller.user.as_ref(), "project_create", &tree_id, serde_json::json!({ "name": name, "folder": folder, "folder_made": made, "accent": accent }));
         let shown_folder = self.said_path(std::path::Path::new(&folder));
         self.person_acted_on_project(&tree_id, &by, &format!("made the project “{name}”, in {shown_folder}"), serde_json::json!({ "did": "made", "name": name, "folder": folder, "shown_folder": shown_folder, "folder_made": made }));
-        Ok(ResponseData::Project { tree_id, trees: self.projects_changed() })
+        Ok(ResponseData::Project { tree_id, trees: self.projects_changed().map_err(|e| e.refusal_once_kept())? })
     }
 
     /// [`Request::ProjectEdit`].
@@ -146,16 +147,25 @@ impl ArmadaEngine {
         // (Nothing changed, a colour given again as it was among it: nothing was written, and
         // no app is told. Told, every app read its People again and drew its window.)
         let unchanged = now.name == old_name && now.root_cwd == old_folder && !accent_changed;
-        let trees = if unchanged { self.db.list_trees().unwrap_or_default() } else { self.projects_changed() };
+        let trees = if unchanged { self.db.list_trees().map_err(dbe)? } else { self.projects_changed().map_err(|e| e.refusal_once_kept())? };
         Ok(ResponseData::Project { tree_id: tree_id.to_owned(), trees })
     }
 
     /// The host's projects as they are now, told every app of the people's: one was made,
-    /// renamed, given another folder or a lead, or taken away.
-    pub(crate) fn projects_changed(&self) -> Vec<TreeSummary> {
-        let trees = self.db.list_trees().unwrap_or_default();
+    /// renamed, given another folder or a lead, or taken away. Where they can't be read, no app
+    /// is told of any (one told of none would leave its project), and they are told once they can
+    /// be.
+    pub(crate) fn projects_changed(&self) -> Result<Vec<TreeSummary>, DbError> {
+        self.read_and_told(&Untold::Projects, PINS_PUSHED_EVERY, || self.push_projects()).map(|(_, trees)| trees)
+    }
+
+    /// The projects as they are now told to every app, and the number they were read under.
+    pub(super) fn push_projects(&self) -> Result<(u64, Vec<TreeSummary>), DbError> {
+        let _telling = self.pin_changes.telling_projects.lock().unwrap_or_else(|e| e.into_inner());
+        let said = self.db.pin_threads_said();
+        let trees = self.db.list_trees()?;
         self.broadcast(ServerPush::TreesUpdated(trees.clone()));
-        trees
+        Ok((said, trees))
     }
 
     /// Asked by a person, never an agent (as `access` already holds: said again where a
@@ -259,7 +269,7 @@ impl ArmadaEngine {
         }
         let handle = manifest.handle.clone();
         if self.db.update_tree(&manifest.tree_id, |t| t.owner_role_handle = Some(handle)).is_ok() {
-            self.projects_changed();
+            let _ = self.projects_changed();
         }
     }
 
@@ -281,7 +291,7 @@ impl ArmadaEngine {
                 tracing::info!("the tree of terminals opened with no project holds terminals: it is the project “Terminals” now");
                 let _ = self.db.record_audit(None, "project_named", OLD_TERMINALS, serde_json::json!({ "name": olo_armada_proto::project::OLD_TERMINALS_NAME, "why": "the app's tree of terminals opened with no project, holding terminals" }));
                 if !at_start {
-                    self.projects_changed();
+                    let _ = self.projects_changed();
                 }
             }
             Ok(OldTerminals::Gone { cursors, events_left, notices_left }) => {
@@ -297,7 +307,7 @@ impl ArmadaEngine {
                     }),
                 );
                 if !at_start {
-                    self.projects_changed();
+                    let _ = self.projects_changed();
                 }
             }
             Err(e) => tracing::warn!(error = %e, "the tree of terminals opened with no project couldn’t be settled"),

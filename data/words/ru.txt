@@ -3619,6 +3619,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code спрашивает через собственный хук, который придерживает ответ на время отсчёта: отвечают только на окно, показывающее то, о чём спросил хук.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Войти через Claude Code здесь нельзя. Проверьте OAuth в программе, где вы вошли.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code оставляет некоторые команды на проверку человеку, даже когда автоодобрение их разрешило, в том числе удаляющую из корневой папки (/). С «Да» автоодобрение отвечает на них «Да» за {} после отсчёта, и они выполняются, никого не спрашивая.
 
@@ -3967,8 +3970,29 @@ Command palette
 Comment
 Комментарий
 
+Comment Menu
+Меню комментария
+
+Comment Role Agent
+агент
+
+Comment Role Lead
+ведущий
+
+Comment Role Person
+человек
+
+Comment on Pin
+Комментировать закреп
+
 Comment:
 Комментарий:
+
+Comments
+Комментарии
+
+Comment…
+Комментировать…
 
 Compact Context
 Сжать контекст
@@ -4228,6 +4252,9 @@ Contacts
 Container images and Flatpak runtimes
 Образы контейнеров и среды Flatpak
 
+Content filtered
+Содержимое отфильтровано
+
 Contents
 Содержимое
 
@@ -4273,6 +4300,9 @@ Cooling
 Copied
 Скопировано
 
+Copied a link to the pin “{}”.
+Ссылка на закреп «{}» скопирована.
+
 Copied a reference to {}.
 Ссылка на {} скопирована.
 
@@ -4293,6 +4323,9 @@ one: Скопирована ссылка на {n} элемент.
 few: Скопированы ссылки на {n} элемента.
 many: Скопированы ссылки на {n} элементов.
 other: Скопированы ссылки на {n} элемента.
+
+Copied the pin “{}” as text.
+Закреп «{}» скопирован как текст.
 
 Copied the reference to “{}”’s {}.
 Ссылка на поле «{1}» записи «{0}» скопирована.
@@ -4398,6 +4431,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 Копировать код, если его не ждёт ни одна вкладка
+
+Copy as Text
+Копировать как текст
 
 Copy the Code That Just Came
 Скопировать только что полученный код
@@ -5071,6 +5107,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 Удалить эту копию? Освободится место, занятое только ею. Файлы из других копий останутся доступны. Это действие необратимо.
 
+Delete this comment?
+Удалить этот комментарий?
+
 Delete to the line's start
 Удалить до начала строки
 
@@ -5184,6 +5223,12 @@ Deleting {}: {} of {}
 
 Deleting…
 Удаление…
+
+Delivered to {}
+Доставлено: {}
+
+Delivered to {} · {}
+Доставлено: {} · {}
 
 Deny
 Отклонить
@@ -5886,6 +5931,9 @@ Edit
 
 Edit Account…
 Изменить учётную запись…
+
+Edit Comment
+Изменить комментарий
 
 Edit Event…
 Изменить событие…
@@ -6736,6 +6784,9 @@ Find a free hour this week
 Find an app
 Найти приложение
 
+Find in Pins
+Найти в закрепах
+
 Find in document
 Найти в документе
 
@@ -7396,6 +7447,15 @@ Go to Folder…
 Go to:
 Перейти к:
 
+Goes to the pin “{}”
+Ведёт к закрепу «{}»
+
+Goes to “{}” in the pin “{}”
+Ведёт к «{}» в закрепе «{}»
+
+Goes to “{}” in this pin
+Ведёт к «{}» в этом закрепе
+
 Going:
 Выполняется:
 
@@ -7678,6 +7738,9 @@ Hide All
 Hide Chat List
 Скрыть список чатов
 
+Hide Comments
+Скрыть комментарии
+
 Hide Deskbar
 Скрыть Deskbar
 
@@ -7890,6 +7953,12 @@ one: Оставить {n} строку
 few: Оставить {n} строки
 many: Оставить {n} строк
 other: Оставить {n} строки
+
+Kept for {} until it runs again
+Хранится для {}, пока он не запустится снова
+
+Kept for {} until they run again
+Хранится для {}, пока они не запустятся снова
 
 Key Type
 Тип ключа
@@ -8668,6 +8737,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 Удаляемые параметры запуска · {}
 
+Looking… ({})
+Поиск… ({})
+
 Mail closes its window once the message being sent has gone.
 Mail закроет окно, как только отправляемое письмо уйдёт.
 
@@ -8698,14 +8770,41 @@ New items are shared with this project’s agents.
 Next Camera
 Следующая камера
 
+Next New Comment
+Следующий новый комментарий
+
+Next Pin That Asks
+Следующий закреп с вопросом
+
 No Camera
 Нет камеры
+
+No Comments Yet
+Комментариев пока нет
 
 No app can use it
 Недоступна приложениям
 
 No built-in camera
 Нет встроенной камеры
+
+Not delivered to {}
+Не доставлено: {}
+
+Not delivered to {}: {}
+Не доставлено ({}): {}
+
+Not delivered: {} are commands and take no messages
+Не доставлено: {} — команды и сообщений не принимают
+
+Not delivered: {} has left the project
+Не доставлено: {} больше не в проекте
+
+Not delivered: {} have left the project
+Не доставлено: {} больше не в проекте
+
+Not delivered: {} is a command and takes no messages
+Не доставлено: {} — команда и сообщений не принимает
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Не показывается. Агенты смогут входить с ним по SSH, когда к нему откроют доступ.
@@ -8758,11 +8857,20 @@ Olo's camera service runs (olo-camera.service). Only a press of the key turns th
 Olo’s fan curve
 Кривая вентиляторов Olo
 
+Open Page
+Открыть страницу
+
+Open Page…
+Открыть страницу…
+
 Open Pictures Folder
 Открыть папку «Изображения»
 
 Open Videos Folder
 Открыть папку «Видео»
+
+Opens in your browser
+Откроется в браузере
 
 Photo
 Фото
@@ -8797,11 +8905,29 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 При удалении этой учётной записи все пароли и ключи из сейфа на этом хосте будут удалены навсегда.
 
+Reopen
+Открыть снова
+
+Reopen Pin
+Открыть закреп снова
+
 Reply withheld
 Ответ задержан
 
 Reply withheld by the provider
 Провайдер задержал ответ
+
+Resolve
+Решить
+
+Resolve Pin
+Решить закреп
+
+Resolved
+Решённые
+
+Resolved by {} · {}
+Решил {} · {}
 
 Reveal
 Показать
@@ -8830,6 +8956,9 @@ other: История прокрутки на {} теперь {n} строки.
 Select an item above to see its fields here.
 Выберите элемент выше, чтобы увидеть здесь его поля.
 
+Send Comment
+Отправить
+
 Setting up the Vault service…
 Настройка службы сейфа…
 
@@ -8838,6 +8967,24 @@ Share For
 
 Share with project’s agents
 Поделиться с агентами проекта
+
+Show Comments
+Показать комментарии
+
+Show Fewer
+Показать меньше
+
+Show Pins
+Показать закрепы
+
+Show the pin
+Показать закреп
+
+Show {n} More
+one: Показать ещё {n}
+few: Показать ещё {n}
+many: Показать ещё {n}
+other: Показать ещё {n}
 
 Start Recording
 Начать запись
@@ -8856,6 +9003,9 @@ The camera stopped as the video started.
 
 The host answered something else.
 Хост ответил чем-то другим.
+
+The link couldn’t be opened.
+Не удалось открыть ссылку.
 
 The photo couldn’t be saved: {}
 Не удалось сохранить фото: {}
@@ -8884,6 +9034,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 Установить {}, который удерживается?
 
+The thread keeps a line that says you deleted one.
+В обсуждении остаётся строка о том, что вы удалили комментарий.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 Обновлению нужен {}, но pacman.conf (IgnorePkg или IgnoreGroup) или этот просмотр его удерживает. Без него обновление выполнить нельзя.
 
@@ -8911,6 +9064,9 @@ Timer
 Timer:
 Таймер:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+Чтобы прокомментировать закреп, выберите «Комментировать…» в его меню.
+
 Update Olo on this computer to see this item’s other fields here.
 Обновите Olo на этом компьютере, чтобы увидеть здесь остальные поля этого элемента.
 
@@ -8934,6 +9090,12 @@ Clean pacman’s package cache?
 
 Websites
 Сайты
+
+Write a comment
+Напишите комментарий
+
+Write a comment…
+Напишите комментарий…
 
 Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
@@ -9025,11 +9187,62 @@ few: {n} строки
 many: {n} строк
 other: {n} строки
 
+{n} changed
+one: {n} изменён
+few: {n} изменено
+many: {n} изменено
+other: {n} изменено
+
+{n} comments
+one: {n} комментарий
+few: {n} комментария
+many: {n} комментариев
+other: {n} комментария
+
 {n} interrupted downloads
 one: {n} прерванная загрузка
 few: {n} прерванные загрузки
 many: {n} прерванных загрузок
 other: Прерванных загрузок: {n}
+
+{n} matches
+one: {n} совпадение
+few: {n} совпадения
+many: {n} совпадений
+other: {n} совпадения
+
+{n} new
+one: {n} новый
+few: {n} новых
+many: {n} новых
+other: {n} новых
+
+{n} new comments
+one: {n} новый комментарий
+few: {n} новых комментария
+many: {n} новых комментариев
+other: {n} нового комментария
+
+{n} pins changed since you last looked
+one: {n} закреп изменён с вашего последнего просмотра
+few: {n} закрепа изменено с вашего последнего просмотра
+many: {n} закрепов изменено с вашего последнего просмотра
+other: {n} закрепа изменено с вашего последнего просмотра
+
+{n} updating
+one: {n} обновляется
+few: {n} обновляются
+many: {n} обновляются
+other: {n} обновляются
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} посреди шага. Каждый прочитает, когда его шаг закончится.
+
+{} deleted a comment · {}
+{} удалил комментарий · {}
+
+{} found
+Найдено: {}
 
 {} from {} replaces {}, which is removed.
 {} из {} заменяет {}, который будет удалён.
@@ -25390,6 +25603,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} перехватывает устройства ввода. Мышь, которую оно перехватило, управляет виртуальным указателем и не реагирует на эти настройки.
 
+{} is in the middle of a step. It reads this when the step ends.
+{} посреди шага. Прочитает, когда шаг закончится.
+
 {} is installed
 Установлено: {}
 
@@ -26112,6 +26328,9 @@ other: {}: на этом хосте теперь хранится {n} строк
 
 {} {}, {}, {}
 {1} {0} {2} г., {3}
+
+{} · edited
+{} · изменено
 
 {} · the fan service is stopped
 {} · служба вентиляторов остановлена

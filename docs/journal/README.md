@@ -70,6 +70,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![The first login asks for the password in Olo's own window](2026-12-22/134533-the-first-login-asks-for-the-password-in-olo-s-o.png)
 
+### Agent Pins: a board with bands and comments
+
+*10:04* — The lead and people put pins in named bands and order them, and each person's folds are their own. People and the project's agents comment on a pin, and an open card has the whole thread with a dot on what is new. The sidebar counts the pins changed since the person last looked. Links in a pin's words can be clicked, and Find looks in folded pins too (issues #166, #208 and #186).
+
+![Agent Pins: a board with bands and comments](2026-12-22/100424-agent-pins-a-board-with-bands-and-comments.png)
+
 ### Armada: a Vault item’s details under the list
 
 *06:31* — Selecting an item in the Vault tab shows its username, websites, fields by section and attachments under the list, with its tags, who added it and where it came from beside them. A secret stays as dots until the person presses Reveal or Copy. Each row’s menu has Copy Reference, a line for an agent that names the field and the command that reads it, without the value. Import from Passwords now brings empty fields, every website, sections and attachments.

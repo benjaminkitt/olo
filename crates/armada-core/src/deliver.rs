@@ -1327,7 +1327,10 @@ impl ArmadaEngine {
     /// where its notices are (who, the first words), nothing in its terminal.
     pub(super) fn given(&self, tree: &str, handle: &str, road: DeliveryRoad, items: &[InboxItem]) {
         let Some(first) = items.first() else { return };
-        let _ = self.db.confirm_given(&items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+        let threads = self.confirmed_given(tree, &items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+        // (A comment on a pin, given: its receipt says delivered in every app. Before the presses,
+        // which wait for a pin that is being written.)
+        self.threads_owed_told(&threads);
         // (A person's press on its pin, given: taken, on the press, for every app to show.)
         self.presses_taken(tree, handle, items);
         // (Keep It Going: a message, anyone's, is news, and its count begins again; its own

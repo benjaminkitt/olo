@@ -3562,6 +3562,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code 通过自己的钩子询问，钩子会在倒计时期间保留它的回答：只有显示其钩子所问内容的框才会被回答。
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+无法在此登录 Claude Code。请在已登录的程序中测试 OAuth。
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 即使自动批准已允许，Claude Code 仍会把一些命令留给人检查，其中包括从根文件夹（/）删除的命令。选择“是”后，自动批准会在倒计时结束后替 {} 回答“是”，这些命令会在不询问任何人的情况下运行。
 
@@ -3901,8 +3904,29 @@ Command palette
 Comment
 注释
 
+Comment Menu
+评论菜单
+
+Comment Role Agent
+代理
+
+Comment Role Lead
+主导
+
+Comment Role Person
+人员
+
+Comment on Pin
+评论置顶
+
 Comment:
 注释：
+
+Comments
+评论
+
+Comment…
+评论…
 
 Compact Context
 压缩上下文
@@ -4150,6 +4174,9 @@ Contacts
 Container images and Flatpak runtimes
 容器镜像和 Flatpak 运行时
 
+Content filtered
+内容已过滤
+
 Contents
 内容
 
@@ -4195,6 +4222,9 @@ Cooling
 Copied
 已复制
 
+Copied a link to the pin “{}”.
+已复制置顶“{}”的链接。
+
 Copied a reference to {}.
 已复制对 {} 的引用。
 
@@ -4209,6 +4239,9 @@ other: 已从 {0} 的终端复制：{1} 个字符
 
 Copied references to {n} items.
 other: 已复制 {n} 个项目的引用。
+
+Copied the pin “{}” as text.
+已将置顶“{}”复制为文本。
 
 Copied the reference to “{}”’s {}.
 已复制“{}”的“{}”字段引用。
@@ -4314,6 +4347,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 复制没有标签页在等待的验证码
+
+Copy as Text
+复制为文本
 
 Copy the Code That Just Came
 复制刚收到的验证码
@@ -4987,6 +5023,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 删除此备份吗？将释放仅由此备份占用的空间，其他备份共用的文件会保留。此操作无法撤销。
 
+Delete this comment?
+删除这条评论？
+
 Delete to the line's start
 删除至行首
 
@@ -5088,6 +5127,12 @@ Deleting {}: {} of {}
 
 Deleting…
 正在删除…
+
+Delivered to {}
+已送达 {}
+
+Delivered to {} · {}
+已送达 {} · {}
 
 Deny
 拒绝
@@ -5775,6 +5820,9 @@ Edit
 
 Edit Account…
 编辑账户…
+
+Edit Comment
+编辑评论
 
 Edit Event…
 编辑日程…
@@ -6598,6 +6646,9 @@ Find a free hour this week
 Find an app
 查找应用
 
+Find in Pins
+在置顶中查找
+
 Find in document
 在文稿中查找
 
@@ -7258,6 +7309,15 @@ Go to Folder…
 Go to:
 前往：
 
+Goes to the pin “{}”
+转到置顶“{}”
+
+Goes to “{}” in the pin “{}”
+转到置顶“{1}”中的“{0}”
+
+Goes to “{}” in this pin
+转到此置顶中的“{}”
+
 Going:
 将执行：
 
@@ -7540,6 +7600,9 @@ Hide All
 Hide Chat List
 隐藏聊天列表
 
+Hide Comments
+隐藏评论
+
 Hide Deskbar
 隐藏 Deskbar
 
@@ -7749,6 +7812,12 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: 保留 {n} 行
+
+Kept for {} until it runs again
+为 {} 保留，直到它再次运行
+
+Kept for {} until they run again
+为 {} 保留，直到它们再次运行
 
 Key Type
 密钥类型
@@ -8515,6 +8584,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 要移除的启动选项 · {}
 
+Looking… ({})
+正在查找… ({})
+
 Mail closes its window once the message being sent has gone.
 正在发送的邮件发出后，Mail 会关闭其窗口。
 
@@ -8545,14 +8617,41 @@ New items are shared with this project’s agents.
 Next Camera
 下一台相机
 
+Next New Comment
+下一条新评论
+
+Next Pin That Asks
+下一个提问的置顶
+
 No Camera
 没有相机
+
+No Comments Yet
+还没有评论
 
 No app can use it
 任何应用都无法使用
 
 No built-in camera
 没有内置摄像头
+
+Not delivered to {}
+未送达 {}
+
+Not delivered to {}: {}
+未送达 {}：{}
+
+Not delivered: {} are commands and take no messages
+未送达：{} 是命令，不接收消息
+
+Not delivered: {} has left the project
+未送达：{} 已离开项目
+
+Not delivered: {} have left the project
+未送达：{} 已离开项目
+
+Not delivered: {} is a command and takes no messages
+未送达：{} 是命令，不接收消息
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 不显示。共享后，代理可用它通过 SSH 登录。
@@ -8605,11 +8704,20 @@ Olo 的摄像头服务正在运行（olo-camera.service）。只有按下该键�
 Olo’s fan curve
 Olo 的风扇曲线
 
+Open Page
+打开页面
+
+Open Page…
+打开页面…
+
 Open Pictures Folder
 打开图片文件夹
 
 Open Videos Folder
 打开视频文件夹
+
+Opens in your browser
+在浏览器中打开
 
 Photo
 照片
@@ -8644,11 +8752,29 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 移除此账户会永久删除此主机保险库中的密码和密钥。
 
+Reopen
+重新打开
+
+Reopen Pin
+重新打开置顶
+
 Reply withheld
 回复被扣留
 
 Reply withheld by the provider
 提供方扣留了回复
+
+Resolve
+解决
+
+Resolve Pin
+解决置顶
+
+Resolved
+已解决
+
+Resolved by {} · {}
+由 {} 解决 · {}
 
 Reveal
 显示
@@ -8671,6 +8797,9 @@ other: {} 的回滚缓冲区现在为 {n} 行。
 Select an item above to see its fields here.
 在上方选择一项，以在此查看其字段。
 
+Send Comment
+发表评论
+
 Setting up the Vault service…
 正在设置保险库服务…
 
@@ -8679,6 +8808,21 @@ Share For
 
 Share with project’s agents
 与项目智能体共享
+
+Show Comments
+显示评论
+
+Show Fewer
+收起
+
+Show Pins
+显示置顶
+
+Show the pin
+显示置顶
+
+Show {n} More
+other: 显示另外 {n} 项
 
 Start Recording
 开始录制
@@ -8697,6 +8841,9 @@ The camera stopped as the video started.
 
 The host answered something else.
 主机回答了别的内容。
+
+The link couldn’t be opened.
+无法打开链接。
 
 The photo couldn’t be saved: {}
 无法保存照片：{}
@@ -8725,6 +8872,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 要安装被保留的 {} 吗？
 
+The thread keeps a line that says you deleted one.
+讨论中会保留一行，说明你删除了一条评论。
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 更新需要 {}，但 pacman.conf（IgnorePkg 或 IgnoreGroup）或此审核保留了它。没有它，更新无法完成。
 
@@ -8752,6 +8902,9 @@ Timer
 Timer:
 定时器：
 
+To comment on a pin, choose Comment… from the pin’s menu.
+要评论置顶，请从置顶的菜单中选取“评论…”。
+
 Update Olo on this computer to see this item’s other fields here.
 在此电脑上更新 Olo，即可在此查看此项目的其他字段。
 
@@ -8772,6 +8925,12 @@ Clean pacman’s package cache?
 
 Websites
 网站
+
+Write a comment
+写评论
+
+Write a comment…
+写评论…
 
 Your account can’t read {}.
 你的账户无法读取 {}。
@@ -8860,8 +9019,38 @@ Update the Service
 {n} Lines
 other: {n} 行
 
+{n} changed
+other: {n} 个已更改
+
+{n} comments
+other: {n} 条评论
+
 {n} interrupted downloads
 other: {n} 个中断的下载
+
+{n} matches
+other: {n} 个匹配
+
+{n} new
+other: {n} 条新的
+
+{n} new comments
+other: {n} 条新评论
+
+{n} pins changed since you last looked
+other: 自您上次查看后有 {n} 个置顶项更改
+
+{n} updating
+other: {n} 个正在更新
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} 正在进行一个步骤。各自的步骤结束时会读到这条。
+
+{} deleted a comment · {}
+{} 删除了一条评论 · {}
+
+{} found
+找到 {} 个
 
 {} from {} replaces {}, which is removed.
 来自 {1} 的 {0} 替换 {2}，被替换的软件包将被移除。
@@ -24634,6 +24823,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} 正在独占输入设备。它接管的鼠标通过虚拟指针移动，这里的设置对其无效。
 
+{} is in the middle of a step. It reads this when the step ends.
+{} 正在进行一个步骤。步骤结束时会读到这条。
+
 {} is installed
 已安装 {}
 
@@ -25353,6 +25545,9 @@ other: {} 将此主机的回滚缓冲区设为 {n} 行。
 
 {} {}, {}, {}
 {2}年{0}{1}日 {3}
+
+{} · edited
+{} · 已编辑
 
 {} · the fan service is stopped
 {} · 风扇服务已停止

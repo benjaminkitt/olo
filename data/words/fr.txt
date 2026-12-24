@@ -3581,6 +3581,9 @@ Claude Code et Codex lancés dans un onglet d’un groupe dont les onglets sont 
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code demande par son propre hook, qui retient sa réponse pendant le compte à rebours : seule une fenêtre montrant ce que son hook a demandé reçoit une réponse.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Claude Code ne peut pas se connecter ici. Testez OAuth dans le programme connecté.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code réserve certaines commandes à une personne pour vérification même après qu’Approuver d’office les a permises, dont une qui supprime dans le dossier racine (/). Avec Oui, Approuver d’office y répond Oui pour {} après son compte à rebours, et elles s’exécutent sans que personne soit consulté.
 
@@ -3923,8 +3926,29 @@ Palette de commandes
 Comment
 Commentaire
 
+Comment Menu
+Menu du commentaire
+
+Comment Role Agent
+agent
+
+Comment Role Lead
+principal
+
+Comment Role Person
+personne
+
+Comment on Pin
+Commenter l’épingle
+
 Comment:
 Commentaire :
+
+Comments
+Commentaires
+
+Comment…
+Commenter…
 
 Compact Context
 Compacter le contexte
@@ -4176,6 +4200,9 @@ Contacts
 Container images and Flatpak runtimes
 Images de conteneurs et runtimes Flatpak
 
+Content filtered
+Contenu filtré
+
 Contents
 Contenu
 
@@ -4221,6 +4248,9 @@ Refroidissement
 Copied
 Copié
 
+Copied a link to the pin “{}”.
+Lien vers l’épingle « {} » copié.
+
 Copied a reference to {}.
 Référence à {} copiée.
 
@@ -4237,6 +4267,9 @@ other: Copié depuis le terminal de {0} : {1} caractères
 Copied references to {n} items.
 one: Référence à {n} élément copiée.
 other: Références à {n} éléments copiées.
+
+Copied the pin “{}” as text.
+Épingle « {} » copiée comme texte.
 
 Copied the reference to “{}”’s {}.
 Référence à {1} de « {0} » copiée.
@@ -4342,6 +4375,9 @@ Copier les infos de version
 
 Copy a code no tab is waiting for
 Copier un code qu’aucun onglet n’attend
+
+Copy as Text
+Copier comme texte
 
 Copy the Code That Just Came
 Copier le code qui vient d’arriver
@@ -5015,6 +5051,9 @@ Supprimer ces {} sauvegardes ? L’espace qu’elles seules occupaient est lib
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 Supprimer cette sauvegarde ? L’espace qu’elle seule occupait est libéré ; les fichiers que d’autres sauvegardes contiennent aussi y restent. Action irréversible.
 
+Delete this comment?
+Supprimer ce commentaire ?
+
 Delete to the line's start
 Supprimer jusqu’au début de la ligne
 
@@ -5120,6 +5159,12 @@ Suppression de {} : {} sur {}
 
 Deleting…
 Suppression…
+
+Delivered to {}
+Remis à {}
+
+Delivered to {} · {}
+Remis à {} · {}
 
 Deny
 Refuser
@@ -5812,6 +5857,9 @@ Edit
 
 Edit Account…
 Modifier le compte…
+
+Edit Comment
+Modifier le commentaire
 
 Edit Event…
 Modifier l’événement…
@@ -6644,6 +6692,9 @@ Trouver une heure libre cette semaine
 Find an app
 Rechercher une app
 
+Find in Pins
+Rechercher dans les épingles
+
 Find in document
 Rechercher dans le document
 
@@ -7304,6 +7355,15 @@ Aller au dossier…
 Go to:
 Aller à :
 
+Goes to the pin “{}”
+Mène à l’épingle « {} »
+
+Goes to “{}” in the pin “{}”
+Mène à « {} » dans l’épingle « {} »
+
+Goes to “{}” in this pin
+Mène à « {} » dans cette épingle
+
 Going:
 Présence :
 
@@ -7586,6 +7646,9 @@ Tout masquer
 Hide Chat List
 Masquer la liste des discussions
 
+Hide Comments
+Masquer les commentaires
+
 Hide Deskbar
 Masquer la Deskbar
 
@@ -7796,6 +7859,12 @@ Garder moins d’historique de défilement sur {} ?
 Keep {n} Lines
 one: Garder {n} ligne
 other: Garder {n} lignes
+
+Kept for {} until it runs again
+Gardé pour {} jusqu’à sa prochaine exécution
+
+Kept for {} until they run again
+Gardé pour {} jusqu’à leur prochaine exécution
 
 Key Type
 Type de clé
@@ -8566,6 +8635,9 @@ Son programme dit être dans celle-ci
 Launch options to remove · {}
 Options de lancement à supprimer · {}
 
+Looking… ({})
+Recherche… ({})
+
 Mail closes its window once the message being sent has gone.
 Mail fermera sa fenêtre une fois le message en cours envoyé.
 
@@ -8596,14 +8668,41 @@ Les nouveaux éléments sont partagés avec les agents du projet.
 Next Camera
 Caméra suivante
 
+Next New Comment
+Nouveau commentaire suivant
+
+Next Pin That Asks
+Épingle suivante qui demande
+
 No Camera
 Aucune caméra
+
+No Comments Yet
+Aucun commentaire
 
 No app can use it
 Aucune app ne peut l’utiliser
 
 No built-in camera
 Aucune caméra intégrée
+
+Not delivered to {}
+Non remis à {}
+
+Not delivered to {}: {}
+Non remis à {} : {}
+
+Not delivered: {} are commands and take no messages
+Non remis : {} sont des commandes et ne reçoivent pas de messages
+
+Not delivered: {} has left the project
+Non remis : {} a quitté le projet
+
+Not delivered: {} have left the project
+Non remis : {} ont quitté le projet
+
+Not delivered: {} is a command and takes no messages
+Non remis : {} est une commande et ne reçoit pas de messages
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Non affichée. Les agents pourront s’en servir pour se connecter en SSH une fois qu’elle sera partagée.
@@ -8656,11 +8755,20 @@ Le service caméra d’Olo fonctionne (olo-camera.service). Seul un appui sur la
 Olo’s fan curve
 Courbe de ventilation d’Olo
 
+Open Page
+Ouvrir une page
+
+Open Page…
+Ouvrir une page…
+
 Open Pictures Folder
 Ouvrir le dossier Images
 
 Open Videos Folder
 Ouvrir le dossier Vidéos
+
+Opens in your browser
+S’ouvre dans votre navigateur
 
 Photo
 Photo
@@ -8695,11 +8803,29 @@ Les éléments sélectionnés ont été retirés du coffre.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 La suppression de ce compte efface définitivement les mots de passe et les clés du coffre sur cet hôte.
 
+Reopen
+Rouvrir
+
+Reopen Pin
+Rouvrir l’épingle
+
 Reply withheld
 Réponse retenue
 
 Reply withheld by the provider
 Réponse retenue par le fournisseur
+
+Resolve
+Résoudre
+
+Resolve Pin
+Résoudre l’épingle
+
+Resolved
+Résolues
+
+Resolved by {} · {}
+Résolue par {} · {}
 
 Reveal
 Afficher
@@ -8724,6 +8850,9 @@ other: L’historique de défilement de {} est maintenant de {n} lignes.
 Select an item above to see its fields here.
 Sélectionnez un élément ci-dessus pour voir ses champs ici.
 
+Send Comment
+Commenter
+
 Setting up the Vault service…
 Configuration du service du coffre…
 
@@ -8732,6 +8861,22 @@ Partager pendant
 
 Share with project’s agents
 Partager avec les agents du projet
+
+Show Comments
+Afficher les commentaires
+
+Show Fewer
+Afficher moins
+
+Show Pins
+Afficher les épingles
+
+Show the pin
+Afficher l’épingle
+
+Show {n} More
+one: Afficher {n} de plus
+other: Afficher {n} de plus
 
 Start Recording
 Démarrer l’enregistrement
@@ -8750,6 +8895,9 @@ La caméra s’est arrêtée au début de la vidéo.
 
 The host answered something else.
 L’hôte a répondu autre chose.
+
+The link couldn’t be opened.
+Impossible d’ouvrir le lien.
 
 The photo couldn’t be saved: {}
 La photo n’a pas pu être enregistrée : {}
@@ -8778,6 +8926,9 @@ Arrêté avant que quoi que ce soit ne soit modifié.
 Install {}, which is held back?
 Installer {}, qui est retenu ?
 
+The thread keeps a line that says you deleted one.
+Le fil garde une ligne qui dit que vous en avez supprimé un.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 La mise à jour a besoin de {}, que pacman.conf (IgnorePkg ou IgnoreGroup) ou cette revue retient. Sans lui, la mise à jour ne peut pas se faire.
 
@@ -8805,6 +8956,9 @@ Retardateur
 Timer:
 Retardateur :
 
+To comment on a pin, choose Comment… from the pin’s menu.
+Pour commenter une épingle, choisissez Commenter… dans le menu de l’épingle.
+
 Update Olo on this computer to see this item’s other fields here.
 Mettez à jour Olo sur cet ordinateur pour voir ici les autres champs de cet élément.
 
@@ -8826,6 +8980,12 @@ Vider le cache des paquets de pacman ?
 
 Websites
 Sites web
+
+Write a comment
+Écrire un commentaire
+
+Write a comment…
+Écrire un commentaire…
 
 Your account can’t read {}.
 Votre compte ne peut pas lire {}.
@@ -8915,9 +9075,46 @@ Mettre à jour le service
 one: {n} ligne
 other: {n} lignes
 
+{n} changed
+one: {n} modifiée
+other: {n} modifiées
+
+{n} comments
+one: {n} commentaire
+other: {n} commentaires
+
 {n} interrupted downloads
 one: {n} téléchargement interrompu
 other: {n} téléchargements interrompus
+
+{n} matches
+one: {n} résultat
+other: {n} résultats
+
+{n} new
+one: {n} nouveau
+other: {n} nouveaux
+
+{n} new comments
+one: {n} nouveau commentaire
+other: {n} nouveaux commentaires
+
+{n} pins changed since you last looked
+one: {n} épingle modifiée depuis votre dernier passage
+other: {n} épingles modifiées depuis votre dernier passage
+
+{n} updating
+one: {n} en mise à jour
+other: {n} en mise à jour
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} sont au milieu d’une étape. Chacun le lira à la fin de son étape.
+
+{} deleted a comment · {}
+{} a supprimé un commentaire · {}
+
+{} found
+{} trouvés
 
 {} from {} replaces {}, which is removed.
 {} de {} remplace {}, qui est supprimé.
@@ -24885,6 +25082,9 @@ Installation de {} ({}, {} %). Olo y passe une fois terminé : vos fenêtres r
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} capture des périphériques d’entrée : une souris capturée bouge via son pointeur virtuel, et les réglages faits ici ne l’atteignent pas.
 
+{} is in the middle of a step. It reads this when the step ends.
+{} est au milieu d’une étape. Il le lira à la fin de l’étape.
+
 {} is installed
 {} est installé
 
@@ -25605,6 +25805,9 @@ Resté dans la corbeille : {}.
 
 {} {}, {}, {}
 {1} {0} {2}, {3}
+
+{} · edited
+{} · modifié
 
 {} · the fan service is stopped
 {} · le service de ventilation est arrêté

@@ -16,6 +16,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 # (A project's name in composed form, and its id made from it: `project`.)
 unicode-normalization = "0.1"
+# (A pin's link checked, its host in ASCII where it is written otherwise: `pin_view::links`.)
+url = "2"
 uuid = { version = "1.1", features = ["v4", "v7", "serde"] }
 zeroize = "1"
 

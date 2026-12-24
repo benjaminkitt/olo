@@ -1120,6 +1120,7 @@ mod tests {
             pictures: None,
             look: false,
             kind: None,
+            board: None,
         };
         assert!(ask(&eng, &op, pin).ok);
         let held = watch(eng.db.latest_seq("site").unwrap());

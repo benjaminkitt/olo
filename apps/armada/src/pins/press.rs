@@ -252,7 +252,7 @@ impl PinsPane {
         if said.error {
             return Some(olo_kit::widgets::inline_error(said.text));
         }
-        let words = StringView::new(said.text).small(true).dim(!said.agents).wrap(true);
+        let words = self.set.note(said.text).dim(!said.agents).wrap(true);
         let line = match said.mark {
             Mark::Turning | Mark::Busy => {
                 let mark = if said.mark == Mark::Turning { olo_kit::widgets::turning_of(MARK) } else { olo_kit::widgets::busy_of(MARK) };
@@ -269,7 +269,7 @@ impl PinsPane {
                     .into_element()
             }
             Mark::Bar(done, of) => {
-                let bar = self.bar_with_figure(String::new(), olo_kit::tr!("{} of {}", done, of), done as f32 / of as f32, width, &pin.title);
+                let bar = self.bar_with_figure(String::new(), olo_kit::tr!("{} of {}", done, of), done as f32 / of as f32, width, &pin.title, None, "");
                 div().flex().flex_col().gap(px(2.0)).w_full().child(words).child(bar).into_element()
             }
             Mark::None => words.into_element(),

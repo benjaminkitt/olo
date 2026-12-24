@@ -1,0 +1,60 @@
+{
+  "title": "Banners and quiet notes",
+  "view": {
+    "type": "column",
+    "children": [
+      {
+        "type": "callout",
+        "level": "note",
+        "title": "Heads up",
+        "text": "The staging host restarts at noon."
+      },
+      {
+        "type": "callout",
+        "level": "note",
+        "quiet": true,
+        "title": "Heads up",
+        "text": "The staging host restarts at noon. See [the log](https://example.org/log)."
+      },
+      {
+        "type": "callout",
+        "level": "warning",
+        "title": "Quota low",
+        "text": "b-research has 8% of its week left."
+      },
+      {
+        "type": "callout",
+        "level": "warning",
+        "quiet": true,
+        "title": "Quota low",
+        "text": "b-research has 8% of its week left. See [the log](https://example.org/log)."
+      },
+      {
+        "type": "callout",
+        "level": "failure",
+        "title": "Build failed",
+        "text": "The release container ran out of disk."
+      },
+      {
+        "type": "callout",
+        "level": "failure",
+        "quiet": true,
+        "title": "Build failed",
+        "text": "The release container ran out of disk. See [the log](https://example.org/log)."
+      },
+      {
+        "type": "callout",
+        "level": "done",
+        "title": "Shipped",
+        "text": "0.9 is out, and its notes with it."
+      },
+      {
+        "type": "callout",
+        "level": "done",
+        "quiet": true,
+        "title": "Shipped",
+        "text": "0.9 is out, and its notes with it. See [the log](https://example.org/log)."
+      }
+    ]
+  }
+}

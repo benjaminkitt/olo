@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use olo_armada_proto::activity::{
-    ACTIVITY_PAGE_MAX, ACTIVITY_REACH, ActivityItem, ActivityKind, ActivityPage, ActivityReading, ActivitySort, ActivitySortBy, ActivityState, ActivityTarget, act, activity_of,
+    ACTIVITY_PAGE_MAX, ACTIVITY_REACH, ActivityItem, ActivityKind, ActivityPage, ActivityReading, ActivitySort, ActivitySortBy, ActivityState, ActivityTarget, PinCounted, act, activity_of,
 };
 use olo_armada_proto::files::{Delivery, DeliveryKind, size_said};
 use olo_armada_proto::{Request, ResponseData};
@@ -126,6 +126,8 @@ pub struct ActivityPane {
     pub checked: Option<chrono::NaiveTime>,
     /// A list asked for and not answered; another wanted once it is; one due to be asked.
     pub asking: bool,
+    /// How many times it was asked for: one at a time, so the one that comes is the last.
+    pub asks: u64,
     pub again: bool,
     pub due: bool,
     /// The host's daemon is older, with no Activity: its files listed alone.
@@ -133,9 +135,6 @@ pub struct ActivityPane {
     /// The host is still reading its older history, once after an update: nothing is
     /// listed till it has, and how far it has come is said.
     pub reading: Option<ActivityReading>,
-    /// The tree's pins the person hasn't seen as they are, as the host last said
-    /// (`ActivityPage::pins_new`): the Pins tab's badge and marks.
-    pub pins_new: Vec<olo_armada_proto::activity::PinNew>,
     /// The order the person chose for the list by its columns, the same for every project
     /// and kept with the window, as the Jobs view's is: none, newest first (the host's own).
     pub sort: Option<ActivitySort>,
@@ -185,11 +184,11 @@ impl ActivityPane {
             saved: Saved::load_at(saved_at),
             checked: None,
             asking: false,
+            asks: 0,
             again: false,
             due: false,
             older: false,
             reading: None,
-            pins_new: Vec::new(),
             sort,
             columns: Vec::new(),
             resort: None,
@@ -296,7 +295,7 @@ pub enum ActivityMsg {
     /// Saving ended, with the actual folder used or why it stopped short.
     SavingEnded(SavingEnd),
     /// The host's answer to an archive or a removal, and what to say of it.
-    Done(u64, Result<(), String>, String),
+    Done(u64, Result<(), String>, String, Option<u64>),
     /// The preview split divider was dragged or double-clicked.
     SplitMoved,
     /// An async preview load finished or a picture preview was clicked.
@@ -1072,8 +1071,7 @@ impl ArmadaApp {
         self.activity.listed = false;
         self.activity.newest = 0;
         self.activity.unseen = 0;
-        self.activity.pins_new.clear();
-        self.pins_left();
+        self.pins_new_gone();
         self.activity.selected.clear();
         self.activity.fresh.clear();
         self.activity.confirm = None;
@@ -1125,12 +1123,14 @@ impl ArmadaApp {
     /// The daemon told of something that may change the list (an event of the tree shown,
     /// a file removed, the board changed): asked for again a moment after, once.
     /// Pin `name`'s counted changes are news (`ServerPush::PinNews`): asked again where its
-    /// changes' row is drawn seen. Once it is new, or drawn new while the tab is in front,
-    /// nothing more is asked for it. (That row is the pin's newest: its first change was
-    /// written at once, after the pin was made. Its "pinned" row is no reason to ask.)
+    /// changes' row is drawn seen, or the pin has no dot on Agent Pins. Once it is new in both,
+    /// or drawn new while the tab is in front, nothing more is asked for it. (That row is the
+    /// pin's newest: its first change was written at once, after the pin was made. Its "pinned"
+    /// row is no reason to ask. Seen on Agent Pins, its dot goes and its row here is as it was
+    /// listed, or not listed at all under a filter.)
     pub(crate) fn activity_pin_news(&mut self, tree_id: &str, name: &str, cx: &mut Cx<Self>) {
         let newest = self.activity.items.iter().find(|i| matches!(&i.target, ActivityTarget::Pin { name: n } if n == name));
-        if newest.is_some_and(|i| i.seen && !self.activity.fresh.contains(&i.seq) && i.state == ActivityState::Open) {
+        if newest.is_some_and(|i| i.seen && !self.activity.fresh.contains(&i.seq) && i.state == ActivityState::Open) || self.pin_shows_seen(name) {
             self.activity_poke(tree_id, cx);
         }
     }
@@ -1175,6 +1175,7 @@ impl ArmadaApp {
             return;
         }
         self.activity.asking = true;
+        self.activity.asks += 1;
         let filter = self.activity.filter;
         // (Asked again, as many as are loaded, so a list scrolled down stays as it was: past a
         // page's most, the rest after it, a page at a time.)
@@ -1305,7 +1306,6 @@ impl ArmadaApp {
         }
         pane.more = page.more;
         pane.unseen = page.unseen;
-        pane.pins_new = page.pins_new;
         let was_listed = std::mem::replace(&mut pane.listed, true);
         pane.newest = pane.newest.max(page.newest);
         // (What came since the last list, unseen, of every kind whatever the filter shows:
@@ -1363,7 +1363,7 @@ impl ArmadaApp {
         }
         self.refresh_activity_paths(false, cx);
         self.activity_seen(cx);
-        self.pins_looked(cx);
+        self.pins_new(page.pins_new, cx);
     }
 
     /// The tab in front, in the window the person is using: what it lists is seen now,
@@ -1386,10 +1386,11 @@ impl ArmadaApp {
         if !unseen.is_empty() {
             let seqs: Vec<u64> = unseen.iter().flat_map(|i| i.seqs.iter().copied()).collect();
             let shown: Vec<u64> = unseen.iter().map(|i| i.seq).collect();
+            let to = counted_in(unseen);
             self.activity.fresh.extend(shown);
             let n = self.activity.items.iter_mut().filter(|i| !i.seen && !i.archived).map(|i| i.seen = true).count() as u32;
             self.activity.unseen = self.activity.unseen.saturating_sub(n);
-            self.activity_mark(seqs, Some(true), None, None, cx);
+            self.activity_mark(seqs, Some(true), None, to, None, None, cx);
         }
         self.arrivals_seen(MainTab::Activity, cx);
     }
@@ -1399,17 +1400,20 @@ impl ArmadaApp {
         self.activity.fresh.clear();
     }
 
-    /// The person's marks put on events `seqs` on a worker; said, where `said`.
-    pub(crate) fn activity_mark(&mut self, seqs: Vec<u64>, seen: Option<bool>, archived: Option<bool>, said: Option<String>, cx: &mut Cx<Self>) {
+    /// The person's marks put on events `seqs` on a worker; said, where `said`. They are of the
+    /// pins' counted changes as far as `counted_to`: those the person was shown, in the items
+    /// marked or in the pins drawn (`told`: which telling of pins seen, [`Self::pins_told`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn activity_mark(&mut self, seqs: Vec<u64>, seen: Option<bool>, archived: Option<bool>, counted_to: Vec<PinCounted>, said: Option<String>, told: Option<u64>, cx: &mut Cx<Self>) {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return };
         let project = self.project_generation;
         cx.work(
-            move || match conn.call(Request::ActivityMark { tree_id: tree, seqs, seen, archived }) {
+            move || match conn.call(Request::ActivityMark { tree_id: tree, seqs, seen, archived, counted_to: Some(counted_to) }) {
                 Ok(ResponseData::Ok) => Ok(()),
                 Ok(_) => Err(olo_kit::tr!("The host’s answer wasn’t understood.").to_owned()),
                 Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
             },
-            move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said.unwrap_or_default())),
+            move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said.unwrap_or_default(), told)),
         );
     }
 
@@ -1902,6 +1906,7 @@ impl ArmadaApp {
                 let seqs: Vec<u64> = chosen.iter().flat_map(|i| i.seqs.iter().copied()).collect();
                 let shown: BTreeSet<u64> = chosen.iter().map(|i| i.seq).collect();
                 let unseen_gone = chosen.iter().filter(|i| !i.seen).count() as u32;
+                let to = counted_in(chosen.iter().copied());
                 let said = if archived {
                     olo_kit::words::count(n, "1 item archived: it is under Archived.", "{n} items archived: they are under Archived.")
                 } else {
@@ -1914,7 +1919,7 @@ impl ArmadaApp {
                 self.activity.unseen = self.activity.unseen.saturating_sub(unseen_gone);
                 self.activity.selected.clear();
                 self.activity_sync_rows();
-                self.activity_mark(seqs, Some(true), Some(archived), Some(said), cx);
+                self.activity_mark(seqs, Some(true), Some(archived), to, Some(said), None, cx);
                 cx.invalidate();
             }
             ActivityMsg::RemoveFiles => {
@@ -1938,7 +1943,7 @@ impl ArmadaApp {
                         Ok(_) => Ok(()),
                         Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
                     },
-                    move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said)),
+                    move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said, None)),
                 );
                 cx.invalidate();
             }
@@ -1974,13 +1979,17 @@ impl ArmadaApp {
                     SavingEnd::Saved(folder) => say(self, olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
                 }
             }
-            ActivityMsg::Done(project, ..) if project != self.project_generation => {}
-            ActivityMsg::Done(_, Ok(()), said) => {
-                if !said.is_empty() {
-                    say(self, said, false, cx);
+            ActivityMsg::Done(project, answer, said, told) => {
+                if let Some(nth) = told {
+                    self.pins_told(nth, answer.is_ok(), cx);
+                }
+                match answer {
+                    _ if project != self.project_generation => {}
+                    Ok(()) if said.is_empty() => {}
+                    Ok(()) => say(self, said, false, cx),
+                    Err(why) => say(self, why, true, cx),
                 }
             }
-            ActivityMsg::Done(_, Err(why), _) => say(self, why, true, cx),
             ActivityMsg::SplitMoved => cx.invalidate(),
             ActivityMsg::Preview(pmsg) => self.activity_preview_message(pmsg, cx),
         }
@@ -2418,11 +2427,26 @@ fn files_alone(files: Vec<Delivery>, filter: Filter) -> ActivityPage {
                 count: 1,
                 seen: true,
                 archived: false,
+                counted_to: None,
                 file: Some(f),
             }
         })
         .collect();
     ActivityPage { total: items.len() as u32, items, ..ActivityPage::default() }
+}
+
+/// How far the counted changes go that `items` count, by pin: what a mark on them has seen, each
+/// item with the number it came with, whichever page brought it.
+fn counted_in<'a>(items: impl IntoIterator<Item = &'a ActivityItem>) -> Vec<PinCounted> {
+    let mut all: Vec<PinCounted> = Vec::new();
+    for item in items {
+        let (ActivityTarget::Pin { name }, Some(to)) = (&item.target, item.counted_to) else { continue };
+        match all.iter_mut().find(|c| &c.name == name) {
+            Some(c) => c.to = c.to.max(to),
+            None => all.push(PinCounted { name: name.clone(), to }),
+        }
+    }
+    all
 }
 
 /// The first page, `page`, filled from the pages after it that `ask` gives (`ask(listed,
@@ -2675,6 +2699,7 @@ pub(crate) mod tests {
             count: 1,
             seen: false,
             archived: false,
+            counted_to: None,
             file: None,
         }
     }
@@ -2733,6 +2758,67 @@ pub(crate) mod tests {
         })
         .unwrap();
         assert_eq!((asked, page.items.len(), page.more), (3, 5, true));
+    }
+
+    /// Pins' changes are marked as seen as far as the page that brought each row had counted
+    /// them. Faults caught: a change a pin of the second page had before that page came left
+    /// new, marked as far as the first page counted; one the person was never shown, marked as
+    /// far as a later page counted.
+    #[test]
+    fn a_pins_changes_are_marked_as_far_as_their_own_page_counted() {
+        use crate::projects::test_host::{WAIT, ask, serve};
+        let _lint = olo_kit::lint::Lint::new();
+        let row = |seq: u64, pin: &str, to: u64| ActivityItem {
+            kind: ActivityKind::Pin,
+            target: ActivityTarget::Pin { name: pin.into() },
+            line: format!("{pin} changed"),
+            counted_to: Some(to),
+            ..item(seq)
+        };
+        let dir = crate::test_dir::TestDir::new("activity-counted");
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, move |request| {
+            Ok(match request {
+                Request::ActivityList { before_seq: None, .. } => {
+                    ResponseData::Activity(ActivityPage { total: 2, unseen: 2, more: true, items: vec![row(10, "build", 3)], marked: true, ..ActivityPage::default() })
+                }
+                Request::ActivityList { .. } => ResponseData::Activity(ActivityPage { total: 2, unseen: 2, items: vec![row(5, "print", 9)], marked: true, ..ActivityPage::default() }),
+                _ => ResponseData::Ok,
+            })
+        });
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let user = olo_armada_proto::UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let status: olo_armada_proto::DaemonStatus = serde_json::from_value(serde_json::json!({
+            "version": "test", "protocol_version": olo_armada_proto::PROTOCOL_VERSION, "pid": 1, "user": "dana", "home": "/home/dana",
+            "uptime_secs": 1, "trees": 1, "live_agents": 0, "connected_users": 1, "activity": true
+        }))
+        .unwrap();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 900.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        // (Both pages read behind another tab: none marked yet.)
+        ask(&window, move |app, _| {
+            (app.connecting, app.conn, app.status) = (false, Some(conn), Some(status));
+            (app.active_tree, app.activity.tree_id, app.tab) = (Some("t".into()), Some("t".into()), MainTab::Board);
+        });
+        for (past, listed) in [(false, 1), (true, 2)] {
+            ask(&window, move |app, cx| app.activity_ask(past, cx));
+            let until = std::time::Instant::now() + WAIT;
+            while ask(&window, |app, _| app.activity.items.len()) != listed {
+                assert!(std::time::Instant::now() < until, "the page of {listed} never came");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        ask(&window, |app, cx| {
+            app.tab = MainTab::Activity;
+            cx.headless_active(true);
+        });
+        let marked = loop {
+            if let Request::ActivityMark { seqs, counted_to, .. } = asked.recv_timeout(WAIT).expect("the rows are marked as seen") {
+                break (seqs, counted_to.unwrap_or_default().into_iter().map(|c| (c.name, c.to)).collect::<Vec<_>>());
+            }
+        };
+        window.close();
+        assert_eq!(marked, (vec![10, 5], vec![("build".to_owned(), 3), ("print".to_owned(), 9)]));
     }
 
     /// A title of Activity's list clicked sorts it on the host, as the person chose: Who,
@@ -3001,7 +3087,7 @@ pub(crate) mod tests {
             app.activity.checked = chrono::NaiveTime::from_hms_opt(22, 10, 0);
             // (Counts on two other tabs: the tabs fold in a page as wide as the footer's last
             // parts come at only with them.)
-            app.activity.pins_new = (0..999).map(|i| olo_armada_proto::activity::PinNew { name: format!("pin-{i}"), added: true, seqs: Vec::new() }).collect();
+            app.unseen_pins(999);
             app.board = (0..999)
                 .map(|i| serde_json::from_value(serde_json::json!({ "id": format!("e{i}"), "tree_id": "t", "section": "decisions_for_owner", "text": "Which payment provider", "owner": "a", "updated_by": "a", "updated_at": 1 })).unwrap())
                 .collect();
@@ -3057,7 +3143,7 @@ pub(crate) mod tests {
         // (The counts gone, so that the tabs unfold in a window the panel's sides wider than
         // the widest they fold in, as `folded_and_not` asks.)
         ask(&window, |app, cx| {
-            app.activity.pins_new.clear();
+            app.unseen_pins(0);
             app.board.clear();
             cx.invalidate();
         });

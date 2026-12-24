@@ -1345,7 +1345,7 @@ impl View for AdvancedWindow {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| {
-                let command_n = olo_kit::keys::pressed(&olo_kit_base::keys::Shortcut::command(olo_kit::keys::evdev("n")), &e.keystroke);
+                let command_n = olo_kit::keys::pressed(&olo_kit_base::keys::command_here(olo_kit::keys::evdev("n")), &e.keystroke);
                 match e.keystroke.key.as_str() {
                     "escape" => {
                         cx.stop_propagation();

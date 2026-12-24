@@ -4668,6 +4668,22 @@ it.
   field's own). No view needs to ask whether a field of its has the
   keyboard before taking Space (the file panel's and Tracker's own
   checks are now belt and braces).
+- `style::find_mark(palette, current)`: what Find marks a match with
+  while its bar is open, the fill behind its words and their ink. The
+  fill is a translucent yellow, and orange for the match Find is on. The
+  ink is the primary one, whatever the words' own was. In the dark it is
+  black on the orange, and on the yellow lightened where the look's own
+  wouldn't read. A link keeps its underline (Agent Armada's Find in
+  Pins).
+- `found::marking(Some(Found::new(words, current)), || …)`: what Find
+  looks for, marked with that fill and ink in the words of the views built,
+  or the labels drawn, inside it: a `StringView`, a `LinkText`, and the
+  label of a `PaneSwitch`, a `BBox` or a wrapped `CheckBox`; a list's
+  cell painter wraps its own drawing in it. Capitals don't matter.
+  Nothing is laid out again, and a view whose marks didn't change draws
+  nothing again. Calls nest: a part with no match, inside one that has
+  one, is built with `None` (Agent Armada marks a pin's blocks one at a
+  time this way).
 - `widgets::find_bar` (with `find_said`): Find's bar over what it
   searches, a band as a tool bar is (painted with `style::fill_rect`, by
   which the layout review knows a band along the window's edge; at
@@ -4678,7 +4694,11 @@ it.
   "Looking… (12 of 38 pages)"), Previous, Next and Close; Escape
   closes. The view keeps the field and its matches, marks each (the
   yellow hue, see-through) and selects the one shown. Viewer's PDFs,
-  texts and formatted documents use it.
+  texts and formatted documents use it. `find_row` is its controls
+  alone, a control tall and as wide as it is told, for a page with
+  margins of its own over the well it searches (Agent Armada's Find in
+  Pins): what it found is whole there, its field gives way to it, and
+  Previous and Next become a pair of arrows where they don't fit.
 - A text selection's colour: `style::selection_behind(p, focused)`
   under the text (text fields, the editor, the text previews),
   `style::selection_over(p, active)` over a picture of it (a PDF page).
@@ -4744,6 +4764,39 @@ it.
   HTTP(S) address with a host. Mail offers web and mail links in
   plain text and in HTML messages. The kit checks the surface's
   policy when finding a link and again before opening it.
+  **Words with links outside a text view** (`widgets::link_text(cx,
+  id)`, a `LinkText`): words that wrap as a `StringView` with `wrap`
+  does, in its look (`LinkLook`: dim, bold, mono, a size, an ink), with
+  links among them that its owner found (`Words`: the text, each link's
+  range, target, tip and kind, and quiet stretches in the secondary
+  ink). The owner keeps one for each place and calls `set(words, look,
+  cx)` each time it draws: words that didn't change draw nothing again.
+  A link is in the link ink read against what is under it, the pointer
+  a hand over it. A web link is underlined at rest; a place is
+  underlined under the pointer. A press and a release on it
+  open a web address on a worker (`links::open_with_policy`, checked
+  again as it goes, `Policy::WebOnly`), and where it can't be opened an
+  alert says “The link couldn’t be opened.”, its Copy Link copying the
+  address and leaving the alert open (`alert::open_alert_keeping`); a
+  place is told to the owner (`LinkTextEvent::Go`, with whether it was
+  opened from the keyboard, so that the owner can put the keyboard at
+  the place it goes to). With links the
+  words are one stop of Tab, and Tab and Shift+Tab go from link to link
+  and on out past either end, the focused link drawn with the kit's
+  focus underline and its tip shown at once, brought into view of a
+  scroller given by `reveal_in`. Return or Space opens it. Its context
+  menu has Open Link and Copy Link, both for the link it was opened on,
+  even where the owner has set other words since. An address written out that would
+  take more than two lines is cut in its middle (`links::cut_address`),
+  whole in its tip and in Copy Link. Agents read the words as a label
+  and each link as a `Link`. Armada's pins use it (`pin_view::links`
+  finds a pin's links, for the app and for `oa`'s warnings alike).
+  **A long address wraps at its parts**: a word wider than its line
+  breaks after the last of a run of `/`, `?`, `&` or `=` before it
+  breaks anywhere else (`LineWrapper::breaks_inside`, for the wrapper
+  and the paragraph's layout alike), so `https://example.org/` goes on
+  as `docs/upgrade?from=` and not at whatever letter reached the edge. A
+  word that fits its line still goes down whole.
   A sentence's full stop or an unopened closing bracket stays out of
   the link (Wikipedia's `…_(planet)` keeps its own). A number is one only as
   numbers to dial are written: with its country code (`+1 650-555-0100`,
@@ -4763,9 +4816,15 @@ it.
   the agents' nodes and the underline (a device pixel thick, a device
   pixel under the baseline, drawn beside the text, which stays a plain
   run: an underlined run is painted glyph by glyph); a change of links
-  only draws it again. `Window::text_hit_at` is the character under
+  only draws it again. A link's `focus` colour draws the kit's focus
+  underline under it (whole device pixels a point under the words'
+  descent, as thick as a one-point line, under each line it is on), for
+  a link that has the keyboard. `Window::text_hit_at` is the character under
   the pointer, if it's over one (beside a line's end it's over none),
-  where `text_index_at` is the nearest.
+  where `text_index_at` is the nearest. `Cx::text_range_bounds(range)`
+  is where bytes `range` of the running handler's element's text are
+  drawn in the window, a rectangle a line: what a link given the
+  keyboard brings into view of its scroller.
 - `style::label_runs`/`label_runs_fit` (one line in runs, cut short to
   fit), `Cell::text_runs` (a list cell's), `ListModel::at_end` (its last
   row shows: a list following what's added keeps following only then),
@@ -4773,7 +4832,12 @@ it.
   `Control::pointing` (the pointing hand: a link).
 - The BeOS controls (see them all in the kit's `gallery`, `controls`
   and `widgets` examples, `crates/kit/examples`, run in a test
-  session): `Button` (`default`, `pushed`, `small`, `on_click`; its
+  session): `Button` (`default`, `pushed`, `small`, `on_click`;
+  `count(Some(figures), fill)` a count in a disc of `fill` after its
+  label, its middle on the label's capitals as a tab's count is, for how
+  many of what it opens are new (Agent Armada's Comments, in the slate
+  of what is new), read by agents as the button's value, and none drawn
+  for `None`; its
   width before it is drawn, `button_width(label, small)` for a literal,
   looked up as `Button::new` looks it up, and `button_width_of(words,
   small)` for words made in the language shown (a count's sentence, a
@@ -4851,7 +4915,12 @@ it.
   window that follows its content does; `bold(true)` sets its label
   bold, a heading of what it opens, and `max_width(w)` holds it to `w`,
   latch and all, a label longer cut with "…" and said whole in its tip:
-  a pin's `section`),
+  a pin's `section`; `size(points)` is for words smaller than the
+  window's; `link()` sets it in a link's ink a point smaller, for the
+  last row of a list that shows only its first few ("Show 3 More",
+  "Show Fewer"), `track_focus(&handle)` lets its owner give it the
+  keyboard, and `PaneSwitch::LABEL_INSET` is how far in its label
+  begins, for a line under it to start there),
   `MenuField` (label, divider, `quiet_label`: a field set among facts,
   its label theirs and its choice on their values' line; agents call a
   labelled field by its label without its colon, as each language
@@ -4953,7 +5022,9 @@ it.
   the sunken well around a `TextField`), `StringView` (`dim`, `bold`;
   `line(height)` a label beside a paragraph, on its first line's
   baseline as `LinkButton::line` is: About Olo's labels beside values
-  that may wrap, which centred stood a point low at 1× and 2×),
+  that may wrap, which centred stood a point low at 1× and 2×; words
+  smaller than the paragraph's say its size too, `beside(size)`, and
+  stand on its baseline),
   `BBox` (etched frame, bold label in its top line, cut with "…" where
   the line hasn't room for it beside its latch, mark and action (whole
   in a tip and in its `Group`'s name: an agent's long pin title ran
@@ -4967,7 +5038,28 @@ it.
   `DisclosureTriangle` named by it, checked while open; a click, or
   Space with the keyboard on it, tells `on_toggle` the new state, and
   whoever shows it keeps it and gives it what it holds closed: Agent
-  Armada's pins, a title and a line),
+  Armada's pins, a title and a line (`latch_focus(&handle)` lets its
+  owner give that latch the keyboard); how it is set: `lead()` its label
+  15 points and bold in a row 20 points tall, the box that leads what is
+  around it, `quiet()` its label regular in the secondary ink, a box that
+  steps back, `chip(colour, name)` a swatch 10 points square before its
+  label as a project's chip in its pop-up, for what the box belongs to
+  and never a state (read by agents as a label named `name`),
+  `checked(said)` a check in the secondary ink before its label, for a
+  box whose matter is finished with (a pin resolved; a `Status` named
+  `said`),
+  `compact(true)` 10 points over and under what it holds and its rows
+  `metrics::TIGHT` apart, and `line(trailing)` folded to its label's row
+  with its top line running to a few quiet words at its right end (a
+  folded pin's comments or its age), what it holds not drawn, a `lead()`
+  box's label as any other's, so a column of them is evenly spaced),
+  `group_heading(id, label, words, open, on_toggle)` (a `GroupHeading`
+  over a group of what a page holds, set as the sidebar sets HOST and
+  AGENTS: a latch that folds the group, its name in small bold capitals
+  in the secondary ink, and what the group holds after it in the same
+  size, plain ("7 pins", "6 pins · 2 changed"), `GROUP_HEADING` tall;
+  agents read a `DisclosureTriangle` named by its name, and the words as
+  its status: Agent Armada's bands of pins and their Resolved),
   `TextButton` (only its words, a push button's label's size, in the
   links' blue readable on the panel, no underline; under the pointer a
   push button's face, as a `GlyphButton`'s; held, a well a line deep
@@ -5374,7 +5466,16 @@ it.
   (`cell.text(..)`/`text_with(..)`, cut short with "…";
   `text_keeping(head, tail)` cuts the head and keeps the tail whole,
   where the tail tells a row from others alike: Armada's shares,
-  "Staging l… (username)"). A column of a
+  "Staging l… (username)"; `cell.link(g, words, target, tip)` draws
+  words that go somewhere, in the link ink read against the list's
+  ground, or the row's ink underlined while the row is selected; the
+  pointer over it is a hand and underlines it, its tip shows after the
+  usual rest (the whole words first where they were cut), agents read a
+  `Link` with `target` as its value, and a press and a release on it,
+  nothing dragged and no double click, call `on_link(f)` with the row as
+  shown and the column, where the row is still selected as a click
+  selects it; `ListModel::first_link(row)` gives the first link's column
+  and middle, for a keyboard's way to it). A column of a
   set width is given `Column::new(title, width).fits_title()`, which
   makes it no narrower than its title in the person's language (the
   ports' "Program", 70 points, read "Progra…" in German), measured as
@@ -5478,7 +5579,8 @@ it.
   selected in code into the middle (olo-kit: `reveal(cx, row)`, once
   the list is next laid out,
   `ScrollHandle::reveal_in_middle`: a list not yet shown has no view to
-  centre it in, and a time zone's list opened at its top);
+  centre it in, and a time zone's list opened at its top; what is taller
+  than the view is shown from its start, 8 points under the view's top);
   `typing()` says a name is being typed (a space is part of
   it). Agents read `Row`s (named by their cells' text, selected or
   not) and `ColumnHeader`s (one scrolled out of view sideways is none
@@ -5815,7 +5917,16 @@ it.
   words at the plain size and wrapped whole, its mark 24 points, every
   tone on that neutral fill in its own frame (a success's and a
   failure's tint, set among a pin's blocks, read as a pink or green
-  strip), a Status to agents: Armada's pin `callout`),
+  strip), a Status to agents: Armada's pin `callout`; `.quiet(true)`
+  draws it with no fill and no frame, a rule 3 points wide down its left
+  in the tone's ink (`Tone::rule_ink`: neutral slate for a note and a
+  success, `WARNING_AMBER` for a warning, the failure's red made readable
+  on the panel; never health's green or a link's blue, which mean
+  something else beside it), no mark, and `Banner::QUIET_INSET` in from
+  its left its title in bold and its words in primary ink, a note a pin may give as often
+  as it needs, where the framed banner is for the one thing not to be
+  missed; `.drawn(title, words)` takes the title and words as elements of
+  the caller's own, words with links among them),
   `widgets::alert_card(tone, title, detail, actions)` (a question asked
   in place, beside what it is about, as an inline confirmation is:
   BeOS's alert set into the view, the tone's 32-point mark (the alerts'
@@ -6004,7 +6115,11 @@ it.
   (`olo_kit_base::keys::terminal_app()`). `TextField`, `TextView` and
   the editor ask it for those keys; a widget that reads keys for text
   itself does too, and never `modifiers.shift` for them. (There ⇧⌘Z
-  can't be told from ⌘Z and undoes; ⌘Y redoes.) Checked headless with
+  can't be told from ⌘Z and undoes; ⌘Y redoes.) A window that matches
+  another chord of the command key itself, outside its menus, asks
+  `olo_kit_base::keys::command_here(key)` for it, never
+  `Shortcut::command(key)`: Armada's ⌘F in Manage Hosts, ⌘N in Advanced
+  and ⌘Return in a pin's comments did nothing (2026-12-22). Checked headless with
   the keys a person presses (Super with the letter, through
   app_server's own keymap): Rex's Add Host (⌘A ⌘C, ⌘V in the other
   field, ⌘X, ⌘Z), Rex's Find field in its terminal window, Terminal's
@@ -50085,7 +50200,15 @@ fits. Losing access ends that watch instead.
   agent its own alone.
 - **The news**: every app of the people's is told the projects again
   (`ServerPush::TreesUpdated`) when one is made, renamed, given another
-  folder or a lead, or taken away; an older app skips the push. An
+  folder or a lead, or taken away; an older app skips the push. Where the
+  projects can't be read (one pin of any of them that can't be is enough,
+  since each is told with how many of its pins want a person), no app is
+  told of any: told of none, it would leave its project. Whoever made or
+  changed one is refused with `db_error` and told that the change was
+  made (`DbError::refusal_once_kept`: never `busy`, whose words are that
+  nothing was changed and to try again, which would only find the name
+  taken), and every app is told once they can be read, after a second and
+  then each minute (`projects_changed`, `Untold::Projects`). An
   agent saved and not started (`oa agent add` without `--start`, another
   desktop) is told to every app as one started is (`AgentUpdated`): it
   wasn't, and a lead added so was in no window, which offered Launch
@@ -51568,8 +51691,12 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   (`PIN_CHANGES_EVERY`): the first is written at once, the rest are
   counted and written as one `PinChanged` carrying its `count` when the
   minute is up, by one thread that sleeps until then and is gone when
-  nothing is counted. **A pin's changes in a row** (nothing else of that
-  pin between them) **are one item**, seen or not: new while any is
+  nothing is counted. What else is done to a pin (made, removed, given a
+  source, its source taken off) writes what is counted first, and the
+  change after it begins the next minute (`pin_event`), so a mark on the
+  changes before it goes no further. **A pin's changes in a row**
+  (nothing else of that pin between them) **are one item**, seen or not:
+  new while any is
   unseen (those after the newest the person saw); its count of the
   unseen ones while there are any, of all of them otherwise; its time
   the newest's, "since" the oldest's. What is still counted is on it
@@ -51577,7 +51704,36 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   the counted changes are written as, before any app hears of it
   (`pin_changes_marked`): what they saw as one event, seen, and what
   came after it as another, so a count they saw is no news to them and
-  the changes after it are, alone. A person's own changes come to them
+  the changes after it are, alone. The daemon numbers a pin's changes,
+  and its making and removal: each number is higher than any before it
+  of a pin of that name, whatever the clock says and whatever of the pin
+  Activity still keeps. All pins take theirs from one row of numbers, its
+  highest kept in memory (`Numbers`). Each run of the daemon numbers from
+  a range of its own (2³² numbers, the runs counted in the database),
+  since one that ended without writing what it had counted has told people
+  those numbers; a run that can't be counted yet gives none and writes
+  nothing of a pin till it is. What is done of a pin's source shows
+  nothing new on it and has the pin's last number, read as it is written,
+  or one of its own where retention has taken every event that said one.
+  What can't be written (a full disk, a number that can't be read) waits
+  in its order, on the row it was counted on, the marks put on it too
+  (`Pending`), and is tried again once its minute has passed or the pin's
+  next request comes. Until it is written the daemon refuses every request
+  that would change the pin and lets go what a run of its source printed
+  (`pin_writable`), so what waits is never more than a minute's changes
+  and one request's. It is written
+  in one transaction (`Db::append_pin_events`), and the apps are told of
+  it after that. The row says how far it counted, written or not
+  (`ActivityItem::counted_to`), and the mark brings that back. The
+  person's own changes after what they saw are taken by the mark too,
+  and another's never is: not seen, not archived with the row, and its
+  "since" is its own time. A mark that comes once the changes are
+  written finds the events it is of by the same number (each event's
+  `counted_to`: `Db::pin_events_shown`), as far as the pin's removal:
+  one made again by its name is another pin. An event that has a change
+  past the mark in it stays new as a whole, even where the mark names it:
+  the list may say a change before the pin that shows it has come. A
+  person's own changes come to them
   seen, and a run of them with another's in it is not theirs alone
   (`by_others_too`). Its line names one changer only where every change
   it counts is theirs ("b-1 changed the pin “build” 12 times": `act_by`
@@ -51592,9 +51748,41 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   **a daemon stopped any other way loses those counts** (the pins
   themselves are kept), and none is held across.
 - **A tree's pins are pushed to the apps at most once a second**
-  (`PINS_PUSHED_EVERY`, `pins_pushed`): the first change at once, the
+  (`PINS_PUSHED_EVERY`, `pins_told`): the first change at once, the
   newest of the rest read and pushed when the second is up, by the same
-  thread. A pin changed ten times a second pushed every pin of its tree
+  thread. Pins that can't be read are never pushed as none, which would
+  empty every app's board: the push stays asked for, and is made again
+  each minute until they can be read. The second is counted from when the
+  apps were told, however long the pins took to read. What was saved is
+  told even where the request failed after that, and its caller is
+  refused and told that it was made (`refusal_once_kept`): a pin removed
+  as another couldn't be read, a comment whose thread couldn't be. The
+  folds of several pins and the change of a band are kept whole or not at
+  all, so a refusal of one that says nothing was changed is true. The
+  thread is read again after a second and then each minute
+  (`Untold`), by itself and at a time of its own: neither a push of the
+  pins nor another thread that can't be read puts it off or hurries it.
+  What is new of the same one does: it is read in a second again, however
+  much of its minute is left.
+  A comment's receipt names its pin, so `Db::confirm_given` says whose
+  threads a delivery changed, whether or not the comments can be read
+  then, and each of those is owed from that moment too
+  (`ArmadaEngine::confirmed_given`). It is told before anything that waits
+  for a pin being written (`pin_writes`): the presses given with it, and
+  what else the writer does. What is owed is a thread, never a
+  comment, so as much is kept as there are pins to tell of, whatever the
+  agents are given. One row of numbers orders it all
+  (`Db::pin_threads_said`): a thread is owed as of the number its change
+  was kept before, and anyone who tells it as it was read under a later
+  one settles it, whichever ended first (`Waiting::owe`,
+  `Waiting::was_told`). What was told is remembered only while something
+  that began before it goes on. A comment whose own row can't be read
+  leaves its receipts over, and its thread is refused, never given
+  without it (`DbError::CommentUnread`): the other pins' are told at once.
+  One lock (`pin_changes.telling`)
+  is held from the reading of the pins to their push, so pins read before
+  a change are never pushed after it.
+  A pin changed ten times a second pushed every pin of its tree
   to every app as often, and `broadcast` lets go of a subscriber whose
   queue is full.
 - New event kinds reach only readers that say a wire level
@@ -51665,8 +51853,8 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   longer waiting, an agent it lists stopped running again
   (`activity_agent_changed`), a decision it lists open moved off
   Decisions (`activity_board_changed`), a file removed, a pin it shows
-  seen whose changes, still counted (a minute at most before they are
-  one event), are news (`ServerPush::PinNews`, which the daemon sends
+  seen, here or on Agent Pins, whose changes, still counted (a minute at
+  most before they are one event), are news (`ServerPush::PinNews`, which the daemon sends
   once as they become news to someone: the first counted, one by
   another than the person who made the rest, one after a person saw the
   row; a person's own are not news to them). Nothing is asked at rest. In front, what it lists is marked seen on
@@ -53308,13 +53496,17 @@ Pins tab in front of them, and the pin's data is what it printed
   updating itself"; a build before it keeps one unhanded, as a kind it
   doesn't know, the agent's later entries waiting behind it).
 - **One order of locks.** The engine's `pin_writes` (held by every pin
-  request that reads and writes a pin again, folds too, and let go
-  before a set's look waits on the app; and by a run's end), then
+  request that reads and writes a pin again, folds too, till what it did
+  is recorded (`pin_event`, `pin_changed`), so that Activity has a pin's
+  changes, its source's and its removal in the order they were made; let
+  go before a set's look waits on the app; and held by a run's end), then
   the sources' own. Nothing holding the sources' lock asks for
   `pin_writes`, a pin's write, a push or a delivery; the pin writer's
   own lock (`pin_changes.pending`) is let go before either push takes
-  the sources'. Every push of a project's pins (`PinsUpdated`: at once
-  in `pins_pushed`, or held and sent by the pin writer) has each
+  the sources'. A push takes `pin_changes.telling` after `pin_writes`
+  and after the lock the numbers are written under, never before them.
+  Every push of a project's pins (`PinsUpdated`: at once
+  in `pins_told`, or held and sent by the pin writer) has each
   source's state laid over it as only the daemon knows it (its last
   run, its period now and why), read with only the sources' lock held,
   so the app's foot is as new as the push. A source's period that
@@ -57661,9 +57853,14 @@ in it is a fixture, a demo or a painted stand-in):
   the daemon's, kept and told to every app; the view may suggest
   `"collapsed": true`; a person, the pin's owner (its own) and the
   lead (any) choose, the last to choose winning; a person's is theirs
-  in People ("sam collapsed “Standup”"). In the app the box's latch
-  (`BBox::folds`), its menu's Collapse, Collapse All and Expand All;
-  folded, a pin is its title and foot, and placed by the blocks of its
+  in People ("sam collapsed “Standup”"). Since the board (below) a
+  person's fold in the app is their own (`PinFold::mine`, kept by the
+  daemon, `pin_person_folds`), and one with no `mine` is how the pin
+  starts for everyone. Resolving a pin clears every person's fold of it
+  (not of its sections), so it is folded for all of them until one opens
+  it again. In the app the box's latch (`BBox::folds`), its
+  menu's Collapse or Expand, and View's Collapse All Pins and Expand All
+  Pins, which leaves resolved pins folded; folded, a pin is one line, its title and a few words, and placed by the blocks of its
   view (`pin_view::blocks_in`) folded or open, so folding one moves no
   other between columns. `oa pin collapse|expand|unfold TREE NAME…|--all`
   (an agent's `--all`: its own pins), `oa pin look`, and `oa pin press`
@@ -57681,6 +57878,219 @@ in it is a fixture, a demo or a painted stand-in):
   reader (`broadcast`), so no app is sent a view shaped for it: an app
   older than a block says it doesn't know it, and draws nothing of what
   a section holds (the skill says so).
+  *The board* (`armada-proto`'s `pin_board`, the daemon's
+  `armada-core/src/pin_board.rs` and `db/pin_board.rs`, the app's
+  `pins/board.rs`; level `PINS_BOARD`, 8): a project's bands, the band a
+  pin sits in and its place there, its emphasis, hue and density, and
+  whether it is resolved. `pin_board::page_order` is the board's order:
+  the app draws it, `oa pin outline` prints it and the daemon places a
+  pin by it. Pins in no band come first, then each band under a
+  `group_heading`, and Resolved last, folded. In a band the newest pin
+  is first until the lead places one. One put first or last stays there
+  as pins come, and one put before or after another stays beside it,
+  until `--by-date` lets the place go (`pin_board::placed`). The pins set
+  wide stand above the others in their band, so a pin is placed among
+  those of its own width, and `--before` or `--after` a pin of the other
+  width is refused. Its place goes with the rest of its set
+  (`PinSet::board`), checked before anything is kept. The
+  daemon checks who may do what whatever asks: the lead and people keep
+  the bands and place pins, a pin's owner may also set its look and
+  resolve it. Going to a pin (`pin_reveal`: from Activity, a note, a
+  `pin:NAME` link, a comment's card) opens its band for the person
+  first. A pin that shows whole already isn't scrolled to; one that fits
+  the board goes to its middle, and a taller one shows its title 8 points
+  under the board's top. A link (`pins_go`) opens a folded pin too. A link
+  to a section (`#ID`, `pin:NAME#ID`) opens that section and what is
+  folded over it (`pin_view::way_to`) as the person's own folds, and
+  brings the open section into view by the same rule (`Landing`).
+  Followed from the keyboard, it gives the keyboard to the section's
+  latch, or to the pin's for a link to a pin.
+  A pin's dot goes once it has been on screen, open, for `SEEN_FOR`
+  without a break and without another change (`glimpses_kept`). Scrolled
+  away, folded, behind another window or behind the Comments pane, it
+  starts again when it comes back.
+  *Find in Pins* (`pins/find.rs`; ⌘F with the tab in front): it looks
+  through every pin's own words, folded parts too
+  (`pin_view::outline::gather`, which `oa pin find` uses): each place as
+  far as the app draws it, its line ends kept, with the label and lines
+  of a command, the label of steps, and the files no block places, at the
+  pin's foot. It counts blocks and links in the order they are drawn, so
+  past the last block drawn (`MOST_BLOCKS`) nothing is found. A folded
+  section counts as the one block it is drawn as: what stands after it is
+  found, what is in it is counted from there, as it is drawn once opened,
+  and a file only it places is found at the pin's foot too, with the note
+  it has there. At most 4,000 blocks are read of all a pin's folded
+  sections together (`MOST_FOLDED_BLOCKS`). The board draws none of them
+  and counts their links as far (`PinsPane::left_after`), so a link after
+  them is a link in both. A section that only Find holds open is drawn
+  whole, its blocks still counted as read of a folded one
+  (`PinsPane::held_open`): past the last read, a link in it is as it is
+  written. What comes after it is drawn and counted as if it were folded
+  (`PinsPane::held_blocks`). The app's words are searched in the person's language
+  (`PinsPane::words_shown`, which Copy as Text copies). Past
+  the 500th link (`MOST_PIN_LINKS`), or to a pin the project hasn't, a
+  link is found as it is written. The caption of a picture the pin
+  hasn't, who a list's item names, a chart's words, a table's column
+  titles, figures the app works out and times are not searched. A pin's
+  words are gathered again when it has changed (`PinsPane::changes_of`;
+  its times can't say, since two changes may come in one millisecond),
+  where it links to other pins, its links read with its data, when a pin
+  or a part of one that folds comes or goes (`PinsPane::places`), and
+  where its folds say what is drawn, when one changes
+  (`PinsPane::folds`). Its blocks are marked from
+  them (`Gathered::of_block`). A match is known by its block's place in the view as well as its
+  words, so two blocks that say the same are two matches. Find stops at
+  999 and says “1 of 999+”. The matches are marked by `found::marking` as the
+  blocks are built. A grid's row is one match, whatever is in its cells.
+  Where Find is on it, a list or a section in them that hides some of the
+  words is held open too, and the first of its parts with most of the
+  words is brought into view (`RowOn`): of a table there, that row.
+  What the person has folded over the match Find is on (its band,
+  pin, sections and list: `find::Held`) is drawn open and nothing is sent
+  to the host. When Find goes to another match, that is folded again as
+  they had it. Closing Find, a press in the pin or the keyboard coming
+  into it opens it for the person (`find_keep`). A press on the latch of
+  something held folds it and ends the hold. So `PinsPane::folded` says
+  how a pin is drawn and `own_folded` how the person has it: a changed
+  pin's dot goes by the second. What was typed, the match and the hold
+  come back with the window. When an agent changes a pin under Find
+  (`find_kept`), Find stays on its match if the same words are still in
+  that section, or if the same place still matches. Otherwise it is on no
+  match: the bar says how many it found, nothing is marked as current or
+  scrolled, and what it held stays open while its pin has it
+  (`find_parts_kept`). Next and Previous then go on
+  from the place the match had, and if the words come back there, Find is
+  on them again. Words moved to another section have gone from theirs, so
+  that section stays folded. What now hides a match that was drawn is
+  held open too: the band its pin was put in, the list it is now past
+  the end of, or a band, pin or section that someone else has folded over
+  it. What the person folded themselves stays folded, in another band
+  too. Closing Find opens for the person whatever is held then,
+  with a match or without one. A host older than each person's own folds
+  (`PINS_BOARD`) would open that for everyone, so there it is open in this
+  window alone (`PinsPane::opened_here`), as what a link opens is.
+  A host knows a section's or a list's fold by its id. A list without
+  one, and any of either in a grid's cell, where each row may have the
+  same id, is folded in this window alone, kept by its place in the view
+  (`rows::LOCAL_FOLD`). A section in a cell starts folded as it says
+  itself (`pin_view::starts_folded`), whatever the pin keeps of another
+  of its id. As the pin changes, such a fold goes with its block to where
+  that is now, and is let go once nothing that folds is there
+  (`pins/folds.rs`): a list put there after that comes up folded. Where a
+  block went is `pin_view::moved`'s: the one of its kind and id, else the
+  same block wherever it is in the view, and of several the same the one
+  still under its heading, else the one next to what stayed, after it
+  before one ahead of it. The headings are paired before what is under
+  them (`Pairs::headings`: what is before a list and has nothing in it
+  that folds), those that are the same in their order where there are as
+  many of them as there were. Where what is under its heading now is like it and not the
+  same, it is that one, though the same block is under another heading
+  (`Pairs::under`): each block under a heading that stayed, in its order,
+  is left what is like it there (`Pairs::still_under`), before the same
+  block elsewhere is given to any. One that changed is the one next to what stayed,
+  else the one with words of its own that no other there has (all of them
+  paired so that together they keep the most of those, and by their first
+  words where that is even: `most_kept`, which looks only at those that
+  share words: `MOST_LOOKS` times in the view and its grids' rows
+  together, and once more at most at each two that share words, for those
+  still to pair after that), else the
+  one that stands where it did. In a grid it stays in its own grid's row,
+  by the row's key; a row with none is found by the same steps, and is
+  gone where nothing in it is left. Only the view and the rows that hold
+  such folds are compared, each once a change, however much the pin holds
+  besides. After a listing that failed, the next good one is compared with
+  the last good one (`PinsPane::folds_of`). Find's holds go with it, and
+  the hold on a pin that is gone since then ends.
+  These folds are the project's: put away as another is chosen
+  (`FoldsHere`), and there again as the person comes back.
+  *Comments* (`pins/comments.rs`; level `PINS_COMMENTS`, 9): one thread
+  a pin, in a pane 300 wide beside the board, or in the board's place
+  where less than 440 would be left to it (`board_width`; the message
+  bar goes with the board). The threads are asked for once a connection
+  as the pane is first shown, then follow the daemon's pushes; a request
+  that failed is asked again only when the person shows the pane or a
+  card, not when they close it. Several comments of a card can be edited
+  at once (`Comments::editing`), each in its own text view with its own
+  Cancel and Save, and Save is the default button only where the keyboard
+  is. Edit on another comment closes the edits with nothing changed in
+  them. While a save of a comment is on its way, whatever is in its text
+  view counts as changed, since what is shown of the comment is what it
+  was before (`Comments::unsettled`), until the host answers, or its
+  whole list has come on a later connection. Until then its Save is off,
+  after a visit to another project too. Where that list still has the
+  revision the save was made from, the save may be done yet
+  (`Stands::Adrift`): Save is on, and sends even the words the comment
+  has, whose new revision the late one can't replace. Of such saves of a
+  comment from one revision the last alone is kept, however often the
+  person tries again (`Comments::last_unsettled`). That holds until
+  the comment has another revision, through a later save the host refuses
+  and an upgrade of the app: what isn't settled is kept with the window
+  (`Saved::unsettled`), for the first list the next one gets. A save says which revision of the
+  comment its words were made from (`PinComment::rev`, one more with each
+  edit; `PinCommentAsk::Edit`'s `rev`), and the host refuses it once the
+  comment has another (`COMMENT_CHANGED`), so a save held up on a
+  connection since lost never undoes a later one. The person is told, the
+  words stay in the text view, the threads are asked for again, and the
+  next Save puts them over what is there by then. Only the words that were
+  sent are (`Editing::sent`): those of the comment opened again since are
+  made from what it showed then. A save whose call failed, or that the
+  host says its database failed (`NotDone::Unsure`: the words may have
+  been kept before that), is settled by the threads too, asked for again
+  on the same connection. Save is on again once they have come, or
+  couldn't. A push or an answer that has a later revision of the comment
+  settles it as well (`edits_heard`). A host older than the
+  revision gives none and takes every save, as does one asked with none
+  (`oa pin comment-edit`), so it has no wire level. An answer takes from a text view only the
+  words of its own ask, and only where none was sent from
+  it since (`Comments::sent`, `Editing::sent`): written again after another
+  save, or in the comment opened again, the same words are new. An edit ends when it is saved, on Cancel, on Escape with nothing
+  changed, or once the whole list of its project, on this connection, no
+  longer has its comment. Each answer and push of threads carries a number that rises
+  (`PinThreads::said`, `ServerPush::PinCommentsUpdated`), and the pane
+  keeps the later of two that come out of order. An answer also says which
+  connection, host and project it was asked of (`AskedAt`), and changes
+  nothing on another's cards. Open threads are in the board's order, a resolved pin's last, and
+  Resolved holds resolved threads only. A comment on a resolved pin opens
+  its thread again and leaves the pin resolved. New comments are counted
+  in open threads only, everywhere they are counted
+  (`PinThread::new_for`). `unseen_by` is what a reader hasn't read,
+  resolved or not. A comment goes to the pin's owner, the lead and the
+  agents in its thread as a message, and its receipts say where it went.
+  Who those are is read before the comment is kept, and it is refused
+  where they can't be (`comment_goes_to`): only an agent the host knows to
+  be gone is said to have left. One pin and its thread are read by
+  themselves (`db/pin_board.rs`, `rows_of`), so what can't be read of
+  another pin's comments keeps nobody from commenting on this one.
+  A comment and each of its receipts say which pin they are on, and one
+  that can't goes by the other's word: a receipt is read with its comment,
+  a delivery is told of on the comment's pin, and both go when the pin is
+  removed (`forget_pin`). One left behind kept every thread of the project
+  from being read. `Db::remove_pin` says whether a thread went, by the
+  rows that did, and every app is told then. What is written of a comment
+  that can't say its own pin isn't kept (`says_its_pin`).
+  Each receipt is kept in the transaction that puts its message in the
+  inbox, before any of it is given (`EntryOf::comment`). The same
+  transaction checks that the agent is still the one it was looked up as,
+  by its id (`CommentTo::agent_id`): the inbox is kept by name, so a message
+  for one that has left would reach the next of its name. That one is said
+  to have left, whatever refused the comment: the next of its name may be a
+  person's terminal, which takes no words. Only its id is asked for that
+  (`Db::agent_id_there`), whatever else of it can't be read. The receipt
+  keeps the time the message was read, so it says so after the inbox lets
+  the message go. An edited comment is sent again, and its
+  receipts start again with it. A message with the words of before an edit
+  or a deletion isn't kept for an agent (`DbError::CommentChanged`): it
+  would reach the agent after the newer words. The daemon lets a comment's author alone
+  edit or delete it. An open card counts as read when it is left, as far
+  as the last comment it drew (`PinCommentAsk::Read`'s `to`). `oa pin
+  comments` marks read what it prints. Writing a comment marks nothing
+  read. Words written and not sent stay with their card
+  (`Comments::drafts`, by host, project and pin), and the changed words of
+  an edit with their comment (`Comments::edits`, by host, project and
+  comment), through another card, another project and a reload, until
+  they are sent or Cancel is pressed: Escape only takes the keyboard out
+  of a text view that has words of theirs in it. A card opened again
+  shows its edits without taking the keyboard.
   *The blocks of `pins/blocks.rs`*: `section`, `steps`, `callout`,
   `time`, `facts`. A step's mark is the app's `StatusMark` with its
   word to agents (doing the still ¾ arc and primary ink: nothing in the
@@ -57820,11 +58230,34 @@ in it is a fixture, a demo or a painted stand-in):
   the newest `PINS_NEW_MOST` (500), each with two events at most (its
   newest pinning, and its run of changes, whose newest marked seen marks
   the run: `Db::pin_run`), so one mark takes them all and those past them
-  come on the next page. The Pins tab's badge counts those pinned, in
-  slate, while another tab shows; shown in the window in front (`ArmadaApp::pins_looked`; Agent
-  Pins in front, `window_activated`), their events are marked seen on the
-  host and each box is marked by its title (`BBox::marked`, "New since you last looked" or
-  "Changed since you last looked") until the tab is left. Their notes are
+  come on the next page. Each has a dot by its title (`BBox::marked`,
+  "New since you last looked" or "Changed since you last looked"), and
+  the tab's head and the sidebar count them from the same place
+  (`ArmadaApp::pins_changed`). A pin is seen once it has been on screen
+  and unfolded for `SEEN_FOR` (1.5 s, one timer for all that came on
+  screen together) with Agent Pins in front in the window the person
+  uses, or when they open it (`pins_seen`). Then its dot goes and its
+  events are marked seen on the host, for every app of theirs. The changes
+  are marked seen only as far as the person had them: each has a number (`PinInfo::counted_to`, and in Activity
+  each row's own, `ActivityItem::counted_to` and `PinNew::counted_to`, as
+  its page had it), the app sends the one it drew
+  (`Request::ActivityMark`), and a change that came while the mark was on
+  its way stays new. The list may say a change up to a second before the
+  pin that shows it is pushed. Until then the pin is behind it
+  (`pin_behind`): it keeps its dot, opened or not, and is timed once it
+  has come. A mark without numbers, from `oa` or an older app,
+  takes all that are counted. So a change is counted before the pins are
+  pushed (`pin_changed`, then `pins_told`), and whatever gives an app
+  pins reads the numbers before it reads the pins (`counted_pins`): a
+  number may be behind the pin that comes with it, never past it. Data
+  put to a pin that has it already is no change. A folded
+  pin keeps its dot when the tab is left. A pin that Find holds open
+  isn't seen by that. A page asked for before the host heard brings no
+  dot back (`told_seen`). If the host couldn't be told, the dot comes back,
+  and the pin is timed again after the host's next page or when it is next
+  scrolled into view. While a pin asks the person or waits for their
+  answer, the sidebar counts those in amber instead, and its tip gives
+  the changed count too. Their notes are
   Activity's (`arrivals.rs`), each of a pin's taking the person to the
   Pins tab with that pin brought into view (`pin_reveal`: its holder,
   laid out anew, says where it is, `on_bounds_changed`). *Return in a pin field.*
@@ -57943,7 +58376,9 @@ in it is a fixture, a demo or a painted stand-in):
   which Activity doesn't list, from the event itself
   (`pin_asked_elsewhere`). The project's row counts its pins that want
   the person with its agents that do (`TreeSummary::pins_wanting`), told
-  every app again as that number changes (`pins_pushed`). A pin's
+  every app again as that number changes, and as the daemon first counts
+  them after it starts (`wanting_told`, after the
+  pins, and with the projects, once those can be read). A pin's
   drawing for its agent at two widths, one not sent, says why with the
   picture that is, naming the width (`pin_draw`; neither: why each, as the
   answer's error).

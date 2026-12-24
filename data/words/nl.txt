@@ -3581,6 +3581,9 @@ Werken tabbladen in één groep met verschillende repository’s, dan krijgen Cl
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code vraagt via zijn eigen hook, die zijn antwoord vasthoudt tijdens het aftellen: alleen een venster dat toont wat zijn hook vroeg, wordt beantwoord.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Claude Code kan hier niet aanmelden. Test OAuth in het aangemelde programma.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code houdt sommige opdrachten vast zodat een persoon ze controleert, ook nadat Automatisch goedkeuren ze heeft toegestaan, waaronder een die uit de hoofdmap (/) verwijdert. Met Ja beantwoordt Automatisch goedkeuren die voor {} met Ja na het aftellen, en ze worden uitgevoerd zonder dat iemand is gevraagd.
 
@@ -3923,8 +3926,29 @@ Opdrachtenpalet
 Comment
 Opmerking
 
+Comment Menu
+Menu van de reactie
+
+Comment Role Agent
+agent
+
+Comment Role Lead
+hoofdagent
+
+Comment Role Person
+persoon
+
+Comment on Pin
+Reageren op pin
+
 Comment:
 Opmerking:
+
+Comments
+Reacties
+
+Comment…
+Reageren…
 
 Compact Context
 Context comprimeren
@@ -4176,6 +4200,9 @@ Contacten
 Container images and Flatpak runtimes
 Containerimages en Flatpak-runtimes
 
+Content filtered
+Inhoud gefilterd
+
 Contents
 Inhoud
 
@@ -4221,6 +4248,9 @@ Koeling
 Copied
 Gekopieerd
 
+Copied a link to the pin “{}”.
+Koppeling naar de pin ‘{}’ gekopieerd.
+
 Copied a reference to {}.
 Verwijzing naar {} gekopieerd.
 
@@ -4237,6 +4267,9 @@ other: Gekopieerd uit de terminal van {0}: {1} tekens
 Copied references to {n} items.
 one: Verwijzing naar {n} onderdeel gekopieerd.
 other: Verwijzingen naar {n} onderdelen gekopieerd.
+
+Copied the pin “{}” as text.
+Pin ‘{}’ als tekst gekopieerd.
 
 Copied the reference to “{}”’s {}.
 Verwijzing naar het veld {1} van ‘{0}’ gekopieerd.
@@ -4342,6 +4375,9 @@ Versie-info kopiëren
 
 Copy a code no tab is waiting for
 Code kopiëren als geen tabblad erop wacht
+
+Copy as Text
+Kopiëren als tekst
 
 Copy the Code That Just Came
 Zojuist ontvangen code kopiëren
@@ -5015,6 +5051,9 @@ Deze {} back-ups verwijderen? Ruimte die alleen daarvoor is gebruikt komt vrij. 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 Deze back-up verwijderen? Ruimte die alleen daarvoor is gebruikt komt vrij. Bestanden die ook in andere back-ups zitten, blijven daarin bewaard. Dit kan niet ongedaan worden gemaakt.
 
+Delete this comment?
+Deze reactie verwijderen?
+
 Delete to the line's start
 Wissen tot het begin van de regel
 
@@ -5120,6 +5159,12 @@ Deleting {}: {} of {}
 
 Deleting…
 Verwijderen…
+
+Delivered to {}
+Bezorgd bij {}
+
+Delivered to {} · {}
+Bezorgd bij {} · {}
 
 Deny
 Weigeren
@@ -5812,6 +5857,9 @@ Bewerken
 
 Edit Account…
 Account bewerken…
+
+Edit Comment
+Reactie wijzigen
 
 Edit Event…
 Afspraak bewerken…
@@ -6644,6 +6692,9 @@ Een vrij uur zoeken deze week
 Find an app
 App zoeken
 
+Find in Pins
+Zoeken in pins
+
 Find in document
 In document zoeken
 
@@ -7304,6 +7355,15 @@ Ga naar map…
 Go to:
 Ga naar:
 
+Goes to the pin “{}”
+Gaat naar de pin ‘{}’
+
+Goes to “{}” in the pin “{}”
+Gaat naar ‘{}’ in de pin ‘{}’
+
+Goes to “{}” in this pin
+Gaat naar ‘{}’ in deze pin
+
 Going:
 Deelname:
 
@@ -7586,6 +7646,9 @@ Alles verbergen
 Hide Chat List
 Chatlijst verbergen
 
+Hide Comments
+Reacties verbergen
+
 Hide Deskbar
 Deskbar verbergen
 
@@ -7796,6 +7859,12 @@ Minder terugrolbuffer bewaren op {}?
 Keep {n} Lines
 one: {n} regel bewaren
 other: {n} regels bewaren
+
+Kept for {} until it runs again
+Bewaard voor {} tot hij weer draait
+
+Kept for {} until they run again
+Bewaard voor {} tot ze weer draaien
 
 Key Type
 Sleuteltype
@@ -8566,6 +8635,9 @@ Het programma zegt dat het in dit gesprek is
 Launch options to remove · {}
 Te verwijderen opstartopties · {}
 
+Looking… ({})
+Zoeken… ({})
+
 Mail closes its window once the message being sent has gone.
 Mail sluit het venster zodra het bericht dat wordt verzonden weg is.
 
@@ -8596,14 +8668,41 @@ Nieuwe items worden gedeeld met de projectagenten.
 Next Camera
 Volgende camera
 
+Next New Comment
+Volgende nieuwe reactie
+
+Next Pin That Asks
+Volgende pin die iets vraagt
+
 No Camera
 Geen camera
+
+No Comments Yet
+Nog geen reacties
 
 No app can use it
 Geen app kan hem gebruiken
 
 No built-in camera
 Geen ingebouwde camera
+
+Not delivered to {}
+Niet bezorgd bij {}
+
+Not delivered to {}: {}
+Niet bezorgd bij {}: {}
+
+Not delivered: {} are commands and take no messages
+Niet bezorgd: {} zijn opdrachten en nemen geen berichten aan
+
+Not delivered: {} has left the project
+Niet bezorgd: {} heeft het project verlaten
+
+Not delivered: {} have left the project
+Niet bezorgd: {} hebben het project verlaten
+
+Not delivered: {} is a command and takes no messages
+Niet bezorgd: {} is een opdracht en neemt geen berichten aan
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Niet getoond. Agents kunnen er via SSH mee inloggen zodra deze is gedeeld.
@@ -8656,11 +8755,20 @@ De cameradienst van Olo draait (olo-camera.service). Alleen een druk op de toets
 Olo’s fan curve
 Olo’s ventilatorcurve
 
+Open Page
+Pagina openen
+
+Open Page…
+Pagina openen…
+
 Open Pictures Folder
 Map Afbeeldingen openen
 
 Open Videos Folder
 Map Video’s openen
+
+Opens in your browser
+Wordt in uw browser geopend
 
 Photo
 Foto
@@ -8695,11 +8803,29 @@ De geselecteerde kluisitems zijn verwijderd.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 Als je dit account verwijdert, worden de wachtwoorden en sleutels in de kluis op deze host definitief gewist.
 
+Reopen
+Heropenen
+
+Reopen Pin
+Pin heropenen
+
 Reply withheld
 Antwoord tegengehouden
 
 Reply withheld by the provider
 Antwoord tegengehouden door de aanbieder
+
+Resolve
+Afhandelen
+
+Resolve Pin
+Pin afhandelen
+
+Resolved
+Afgehandeld
+
+Resolved by {} · {}
+Afgehandeld door {} · {}
 
 Reveal
 Tonen
@@ -8724,6 +8850,9 @@ other: De terugrolbuffer op {} is nu {n} regels.
 Select an item above to see its fields here.
 Selecteer hierboven een onderdeel om de velden ervan hier te zien.
 
+Send Comment
+Reageren
+
 Setting up the Vault service…
 Kluisdienst wordt ingesteld…
 
@@ -8732,6 +8861,22 @@ Delen voor
 
 Share with project’s agents
 Delen met projectagenten
+
+Show Comments
+Reacties tonen
+
+Show Fewer
+Minder tonen
+
+Show Pins
+Pins tonen
+
+Show the pin
+Pin tonen
+
+Show {n} More
+one: Nog {n} tonen
+other: Nog {n} tonen
 
 Start Recording
 Opname starten
@@ -8750,6 +8895,9 @@ De camera stopte toen de video begon.
 
 The host answered something else.
 De host antwoordde iets anders.
+
+The link couldn’t be opened.
+De koppeling kon niet worden geopend.
 
 The photo couldn’t be saved: {}
 De foto kon niet worden bewaard: {}
@@ -8778,6 +8926,9 @@ Gestopt voordat er iets werd gewijzigd.
 Install {}, which is held back?
 {} installeren, dat wordt tegengehouden?
 
+The thread keeps a line that says you deleted one.
+Het gesprek houdt een regel die zegt dat u er een hebt verwijderd.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 De update heeft {} nodig, dat pacman.conf (IgnorePkg of IgnoreGroup) of dit overzicht tegenhoudt. Zonder dat pakket kan de update niet worden uitgevoerd.
 
@@ -8805,6 +8956,9 @@ Zelfontspanner
 Timer:
 Zelfontspanner:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+Kies Reageren… in het menu van de pin om op een pin te reageren.
+
 Update Olo on this computer to see this item’s other fields here.
 Werk Olo op deze computer bij om hier de andere velden van dit onderdeel te zien.
 
@@ -8826,6 +8980,12 @@ Pakketcache van pacman opschonen?
 
 Websites
 Websites
+
+Write a comment
+Schrijf een reactie
+
+Write a comment…
+Schrijf een reactie…
 
 Your account can’t read {}.
 Uw account kan {} niet lezen.
@@ -8915,9 +9075,46 @@ Dienst bijwerken
 one: {n} regel
 other: {n} regels
 
+{n} changed
+one: {n} gewijzigd
+other: {n} gewijzigd
+
+{n} comments
+one: {n} reactie
+other: {n} reacties
+
 {n} interrupted downloads
 one: {n} onderbroken download
 other: {n} onderbroken downloads
+
+{n} matches
+one: {n} overeenkomst
+other: {n} overeenkomsten
+
+{n} new
+one: {n} nieuw
+other: {n} nieuw
+
+{n} new comments
+one: {n} nieuwe reactie
+other: {n} nieuwe reacties
+
+{n} pins changed since you last looked
+one: {n} pin gewijzigd sinds u voor het laatst keek
+other: {n} pins gewijzigd sinds u voor het laatst keek
+
+{n} updating
+one: {n} wordt bijgewerkt
+other: {n} worden bijgewerkt
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} zijn midden in een stap. Elk leest dit als zijn stap klaar is.
+
+{} deleted a comment · {}
+{} heeft een reactie verwijderd · {}
+
+{} found
+{} gevonden
 
 {} from {} replaces {}, which is removed.
 {} uit {} vervangt {}, dat wordt verwijderd.
@@ -24885,6 +25082,9 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} heeft invoerapparaten overgenomen. Een overgenomen muis beweegt via zijn virtuele aanwijzer en reageert niet op instellingen die u hier wijzigt.
 
+{} is in the middle of a step. It reads this when the step ends.
+{} is midden in een stap. Hij leest dit als de stap klaar is.
+
 {} is installed
 {} is geïnstalleerd
 
@@ -25605,6 +25805,9 @@ meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen mi
 
 {} {}, {}, {}
 {1} {0} {2}, {3}
+
+{} · edited
+{} · gewijzigd
 
 {} · the fan service is stopped
 {} · de ventilatordienst is gestopt

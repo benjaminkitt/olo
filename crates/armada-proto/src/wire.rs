@@ -813,9 +813,27 @@ pub struct OldSshFolder {
     pub private_keys: Vec<String>,
 }
 
-/// [`DaemonStatus::pins`] of this build: [`PINS_UPDATING`]. A level says a host has what
+/// [`DaemonStatus::pins`] of this build: [`PINS_COMMENTS`]. A level says a host has what
 /// every level under it brings too; each is checked by its own name, never by this.
-pub const PINS_LEVEL: u32 = PINS_UPDATING;
+pub const PINS_LEVEL: u32 = PINS_COMMENTS;
+
+/// The host keeps one thread of comments a pin ([`Request::PinComment`],
+/// [`Request::PinComments`], [`ServerPush::PinCommentsUpdated`], [`PinInfo::thread`]) and
+/// gives each to the pin's owner, the project's lead and the agents already in the thread.
+/// An older host refuses the requests, and `oa` says so in words.
+pub const PINS_COMMENTS: u32 = 9;
+
+/// The host keeps the board's bands ([`Request::PinBands`], [`ServerPush::PinsUpdated`]'s
+/// `bands`), a pin's band, place, emphasis, hue and density ([`Request::PinSet`]'s `board`),
+/// whether it is resolved ([`Request::PinResolve`]) and each person's own folds
+/// ([`Request::PinFold`]'s `mine`), and lists pins newest first. An older host refuses the
+/// requests, and keeps one fold a pin for everyone.
+pub const PINS_BOARD: u32 = 8;
+
+/// The host keeps the fold of a `list` or `steps` block that folds itself (`show`, and an
+/// `id`) as it keeps a section's ([`crate::pin_view::section_ids`] names it). An older host
+/// refuses such an id, so the app keeps that fold in its window there.
+pub const PINS_LIST_FOLDS: u32 = 7;
 
 /// The host reports work in progress and refuses presses until the pin is ready.
 pub const PINS_UPDATING: u32 = 6;
@@ -1928,6 +1946,11 @@ pub enum Request {
         /// shape. Not with `view`. Sent only to a daemon whose `pin_kinds` says it makes them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<String>,
+        /// Where it sits on the board, by the project's lead or a person, and how it looks,
+        /// by its owner too: set with it, and checked with the rest before anything is kept.
+        /// Sent only to a daemon of [`PINS_BOARD`]: an older one would leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board: Option<Box<crate::pin_board::PinArrange>>,
     },
     /// The kinds of pin this daemon makes, each with its version, what it is for, its
     /// shape and an example ([`ResponseData::PinKinds`]).
@@ -1947,6 +1970,13 @@ pub enum Request {
         /// as a fold of the whole pin: sent only to a host of that level.)
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ids: Vec<String>,
+        /// The person's own fold, kept for them alone ([`PinInfo::person_folds`]), not the
+        /// one everyone starts with ([`PINS_BOARD`]). A person's alone.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mine: bool,
+        /// Bands to fold for the person, by name, not pins (`""`: Resolved). With `mine`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bands: Vec<String>,
     },
     /// What a pin looks like ([`ResponseData::PinLooked`]): drawn by the person's app,
     /// waited for a few seconds at most. Its PNG's `bytes` are given too where asked (a
@@ -1972,6 +2002,37 @@ pub enum Request {
         name: String,
         #[serde(default)]
         wide: Option<bool>,
+    },
+    /// A project's bands ([`crate::pin_board::PinBandAsk`]): listed by anyone; added,
+    /// renamed and removed by its lead or a person ([`PINS_BOARD`]). Answered with the bands
+    /// ([`ResponseData::PinBands`]).
+    PinBands {
+        tree_id: String,
+        ask: crate::pin_board::PinBandAsk,
+    },
+    /// A pin resolved (folded into the board's Resolved band, with its thread) or reopened,
+    /// by its owner, the project's lead or a person ([`PINS_BOARD`]).
+    PinResolve {
+        tree_id: String,
+        name: String,
+        resolved: bool,
+    },
+    /// A comment written, edited or deleted on a pin's thread, or the thread resolved,
+    /// reopened or read ([`PINS_COMMENTS`]). Answered with the thread
+    /// ([`ResponseData::PinComments`]).
+    PinComment {
+        tree_id: String,
+        name: String,
+        ask: crate::pin_board::PinCommentAsk,
+    },
+    /// A project's threads, or one pin's (`name`), as `which` says ([`PINS_COMMENTS`]). Each
+    /// change after is pushed to every app ([`ServerPush::PinCommentsUpdated`]).
+    PinComments {
+        tree_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default)]
+        which: crate::pin_board::PinCommentsWhich,
     },
     /// Report work on the next version of a pin. Each report lasts up to five minutes.
     PinUpdating {
@@ -2067,7 +2128,12 @@ pub enum Request {
         skip: u32,
     },
     /// The asking person's marks on items (by their events' `seqs`): seen or not, archived
-    /// or not, where given. A person's alone.
+    /// or not, where given. A person's alone. `counted_to`: how far the person had been shown
+    /// each pin's changes ([`crate::activity::PinCounted`]), so that one they weren't stays new,
+    /// though `seqs` has its event, and one written since is marked with those before it. Of a
+    /// pin not in it, the events given are marked and none of what is counted since. Left out
+    /// (`oa`, an older app), all counted by now are taken as seen; an older daemon reads none
+    /// of it and takes all.
     ActivityMark {
         tree_id: String,
         seqs: Vec<u64>,
@@ -2075,6 +2141,8 @@ pub enum Request {
         seen: Option<bool>,
         #[serde(default)]
         archived: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counted_to: Option<Vec<crate::activity::PinCounted>>,
     },
     /// Full preview detail for one Activity item (its newest event's `seq`): whole words of
     /// an approval, question, decision, person's action or agent event, and what was answered.
@@ -2942,6 +3010,8 @@ pub enum ResponseData {
     VaultSnapshot(VaultSnapshot),
     VaultItem(VaultItemSummary),
     Pins(Vec<PinInfo>),
+    PinBands(Vec<crate::pin_board::PinBand>),
+    PinComments(crate::pin_board::PinThreads),
     PinKinds(Vec<PinKindInfo>),
     /// What a pin looks like (`PinLook`, or `look` on `PinSet` and `PinData`).
     PinLooked(PinLooked),
@@ -3130,6 +3200,19 @@ pub enum ServerPush {
     PinsUpdated {
         tree_id: String,
         pins: Vec<PinInfo>,
+        /// The project's bands, in their order ([`PINS_BOARD`]). (An older app skips them.)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bands: Vec<crate::pin_board::PinBand>,
+    },
+    /// A pin's thread as it is now (none: it has gone with its pin), to every app: one
+    /// thread, as it changes. (An app older than it skips it.)
+    PinCommentsUpdated {
+        tree_id: String,
+        name: String,
+        thread: Option<crate::pin_board::PinThreadFull>,
+        /// When it was read, as [`ResponseData::PinComments`]'s.
+        #[serde(default)]
+        said: u64,
     },
     /// What a tree's agents sent its people, as it is now ([`Request::DeliveryList`]'s
     /// for a person).

@@ -3562,6 +3562,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code는 자체 훅을 통해 묻고, 훅은 카운트다운 동안 답을 보류합니다. 훅이 물은 내용을 보여 주는 상자에만 답합니다.
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+여기서는 Claude Code에 로그인할 수 없습니다. 로그인한 프로그램에서 OAuth를 테스트하세요.
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code는 자동 승인이 허용한 뒤에도 일부 명령을 사람이 확인하도록 맡깁니다. 루트 폴더(/)에서 삭제하는 명령도 그중 하나입니다. 예로 하면 자동 승인이 카운트다운 후 {} 대신 예라고 답하고, 아무에게도 묻지 않고 실행됩니다.
 
@@ -3901,8 +3904,29 @@ Command palette
 Comment
 주석
 
+Comment Menu
+댓글 메뉴
+
+Comment Role Agent
+에이전트
+
+Comment Role Lead
+리드
+
+Comment Role Person
+사람
+
+Comment on Pin
+핀에 댓글 달기
+
 Comment:
 주석:
+
+Comments
+댓글
+
+Comment…
+댓글…
 
 Compact Context
 컨텍스트 압축
@@ -4150,6 +4174,9 @@ Contacts
 Container images and Flatpak runtimes
 컨테이너 이미지 및 Flatpak 런타임
 
+Content filtered
+콘텐츠 필터링됨
+
 Contents
 내용
 
@@ -4195,6 +4222,9 @@ Cooling
 Copied
 복사됨
 
+Copied a link to the pin “{}”.
+핀 “{}”의 링크를 복사했습니다.
+
 Copied a reference to {}.
 {} 참조를 복사했습니다.
 
@@ -4209,6 +4239,9 @@ other: {0}의 터미널에서 복사함: {1}자
 
 Copied references to {n} items.
 other: 항목 {n}개의 참조를 복사했습니다.
+
+Copied the pin “{}” as text.
+핀 “{}”을(를) 텍스트로 복사했습니다.
 
 Copied the reference to “{}”’s {}.
 ‘{}’의 {} 필드 참조를 복사했습니다.
@@ -4314,6 +4347,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 기다리는 탭이 없는 코드 복사
+
+Copy as Text
+텍스트로 복사
 
 Copy the Code That Just Came
 방금 받은 코드 복사
@@ -4987,6 +5023,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 이 백업을 삭제할까요? 이 백업에만 쓰인 공간을 비우며 다른 백업과 공유하는 파일은 유지됩니다. 되돌릴 수 없습니다.
 
+Delete this comment?
+이 댓글을 삭제하시겠습니까?
+
 Delete to the line's start
 줄의 처음까지 삭제
 
@@ -5088,6 +5127,12 @@ Deleting {}: {} of {}
 
 Deleting…
 삭제하는 중…
+
+Delivered to {}
+{}에게 전달됨
+
+Delivered to {} · {}
+{}에게 전달됨 · {}
 
 Deny
 거부
@@ -5775,6 +5820,9 @@ Edit
 
 Edit Account…
 계정 편집…
+
+Edit Comment
+댓글 편집
 
 Edit Event…
 일정 편집…
@@ -6598,6 +6646,9 @@ Find a free hour this week
 Find an app
 앱 찾기
 
+Find in Pins
+핀에서 찾기
+
 Find in document
 문서에서 찾기
 
@@ -7258,6 +7309,15 @@ Go to Folder…
 Go to:
 이동 위치:
 
+Goes to the pin “{}”
+핀 “{}”(으)로 이동
+
+Goes to “{}” in the pin “{}”
+핀 “{1}”의 “{0}”(으)로 이동
+
+Goes to “{}” in this pin
+이 핀의 “{}”(으)로 이동
+
 Going:
 진행:
 
@@ -7540,6 +7600,9 @@ Hide All
 Hide Chat List
 채팅 목록 가리기
 
+Hide Comments
+댓글 숨기기
+
 Hide Deskbar
 Deskbar 가리기
 
@@ -7749,6 +7812,12 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n}줄 보관
+
+Kept for {} until it runs again
+{}이(가) 다시 실행될 때까지 보관됨
+
+Kept for {} until they run again
+{}이(가) 각각 다시 실행될 때까지 보관됨
 
 Key Type
 키 유형
@@ -8515,6 +8584,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 삭제할 실행 옵션 · {}
 
+Looking… ({})
+찾는 중… ({})
+
 Mail closes its window once the message being sent has gone.
 보내는 중인 메시지가 전송되면 Mail이 창을 닫습니다.
 
@@ -8545,14 +8617,41 @@ New items are shared with this project’s agents.
 Next Camera
 다음 카메라
 
+Next New Comment
+다음 새 댓글
+
+Next Pin That Asks
+다음 묻는 핀
+
 No Camera
 카메라 없음
+
+No Comments Yet
+아직 댓글이 없습니다
 
 No app can use it
 어떤 앱도 사용할 수 없음
 
 No built-in camera
 내장 카메라 없음
+
+Not delivered to {}
+{}에게 전달되지 않음
+
+Not delivered to {}: {}
+{}에게 전달되지 않음: {}
+
+Not delivered: {} are commands and take no messages
+전달되지 않음: {}은(는) 명령이라 메시지를 받지 않습니다
+
+Not delivered: {} has left the project
+전달되지 않음: {}이(가) 프로젝트를 떠났습니다
+
+Not delivered: {} have left the project
+전달되지 않음: {}이(가) 프로젝트를 떠났습니다
+
+Not delivered: {} is a command and takes no messages
+전달되지 않음: {}은(는) 명령이라 메시지를 받지 않습니다
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 표시하지 않습니다. 공유하면 에이전트가 이 키로 SSH에 로그인할 수 있습니다.
@@ -8605,11 +8704,20 @@ Olo의 카메라 서비스가 실행 중입니다(olo-camera.service). 카메라
 Olo’s fan curve
 Olo 팬 곡선
 
+Open Page
+페이지 열기
+
+Open Page…
+페이지 열기…
+
 Open Pictures Folder
 사진 폴더 열기
 
 Open Videos Folder
 비디오 폴더 열기
+
+Opens in your browser
+브라우저에서 열림
 
 Photo
 사진
@@ -8644,11 +8752,29 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 이 계정을 제거하면 이 호스트의 금고에 있는 암호와 키가 영구 삭제됩니다.
 
+Reopen
+다시 열기
+
+Reopen Pin
+핀 다시 열기
+
 Reply withheld
 응답 보류됨
 
 Reply withheld by the provider
 제공자가 응답을 보류함
+
+Resolve
+해결
+
+Resolve Pin
+핀 해결
+
+Resolved
+해결됨
+
+Resolved by {} · {}
+{}님이 해결함 · {}
 
 Reveal
 표시
@@ -8671,6 +8797,9 @@ other: {}의 스크롤 기록이 이제 {n}줄입니다.
 Select an item above to see its fields here.
 위에서 항목을 선택하면 그 필드를 여기에서 봅니다.
 
+Send Comment
+댓글 달기
+
 Setting up the Vault service…
 금고 서비스 설정 중…
 
@@ -8679,6 +8808,21 @@ Share For
 
 Share with project’s agents
 프로젝트 에이전트와 공유
+
+Show Comments
+댓글 보기
+
+Show Fewer
+간략히 보기
+
+Show Pins
+핀 보기
+
+Show the pin
+핀 보기
+
+Show {n} More
+other: {n}개 더 보기
 
 Start Recording
 녹화 시작
@@ -8697,6 +8841,9 @@ The camera stopped as the video started.
 
 The host answered something else.
 호스트가 다른 것을 응답했습니다.
+
+The link couldn’t be opened.
+링크를 열 수 없습니다.
 
 The photo couldn’t be saved: {}
 사진을 저장하지 못했습니다: {}
@@ -8725,6 +8872,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 보류된 {}을(를) 설치할까요?
 
+The thread keeps a line that says you deleted one.
+스레드에는 댓글을 삭제했다는 줄이 남습니다.
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 업데이트에 {}이(가) 필요하지만 pacman.conf(IgnorePkg 또는 IgnoreGroup)나 이 검토에서 보류하고 있습니다. 이것이 없으면 업데이트할 수 없습니다.
 
@@ -8752,6 +8902,9 @@ Timer
 Timer:
 타이머:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+핀에 댓글을 달려면 핀의 메뉴에서 댓글…을 선택하십시오.
+
 Update Olo on this computer to see this item’s other fields here.
 이 항목의 다른 필드를 여기에서 보려면 이 컴퓨터의 Olo를 업데이트하세요.
 
@@ -8772,6 +8925,12 @@ pacman의 패키지 캐시를 정리할까요?
 
 Websites
 웹사이트
+
+Write a comment
+댓글 쓰기
+
+Write a comment…
+댓글 쓰기…
 
 Your account can’t read {}.
 사용자 계정에서 {}을(를) 읽을 수 없습니다.
@@ -8860,8 +9019,38 @@ Update the Service
 {n} Lines
 other: {n}줄
 
+{n} changed
+other: {n}개 변경됨
+
+{n} comments
+other: 댓글 {n}개
+
 {n} interrupted downloads
 other: 중단된 다운로드 {n}개
+
+{n} matches
+other: {n}개 일치
+
+{n} new
+other: 새 항목 {n}개
+
+{n} new comments
+other: 새 댓글 {n}개
+
+{n} pins changed since you last looked
+other: 마지막으로 본 이후 핀 {n}개 변경됨
+
+{n} updating
+other: {n}개 업데이트 중
+
+{} are in the middle of a step. Each reads this when its step ends.
+{}은(는) 단계를 진행하는 중입니다. 각자 단계가 끝나면 읽습니다.
+
+{} deleted a comment · {}
+{}님이 댓글을 삭제했습니다 · {}
+
+{} found
+{}개 찾음
 
 {} from {} replaces {}, which is removed.
 {1}의 {0}이(가) {2}을(를) 대체하며, 대체되는 패키지는 제거됩니다.
@@ -24634,6 +24823,9 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} 프로그램이 입력 장치를 독점하고 있습니다. 해당 마우스는 가상 포인터를 통해 작동하므로 여기서 바꾼 설정이 적용되지 않습니다.
 
+{} is in the middle of a step. It reads this when the step ends.
+{}은(는) 단계를 진행하는 중입니다. 단계가 끝나면 읽습니다.
+
 {} is installed
 {} 설치됨
 
@@ -25353,6 +25545,9 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 
 {} {}, {}, {}
 {2}년 {0} {1}일 {3}
+
+{} · edited
+{} · 편집됨
 
 {} · the fan service is stopped
 {} · 팬 서비스가 중지됨

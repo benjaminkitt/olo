@@ -3562,6 +3562,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code 透過自己的掛鉤詢問，掛鉤會在倒數計時期間保留它的回答：只有顯示其掛鉤所問內容的方塊才會被回答。
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+無法在此登入 Claude Code。請在已登入的程式中測試 OAuth。
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 即使自動核准已允許，Claude Code 仍會把一些命令留給人檢查，其中包括從根資料夾（/）刪除的命令。選擇「是」後，自動核准會在倒數計時結束後替 {} 回答「是」，這些命令會在不詢問任何人的情況下執行。
 
@@ -3901,8 +3904,29 @@ Command palette
 Comment
 註解
 
+Comment Menu
+留言選單
+
+Comment Role Agent
+代理
+
+Comment Role Lead
+主導
+
+Comment Role Person
+人員
+
+Comment on Pin
+在釘選上留言
+
 Comment:
 註解：
+
+Comments
+留言
+
+Comment…
+留言…
 
 Compact Context
 壓縮上下文
@@ -4150,6 +4174,9 @@ Contacts
 Container images and Flatpak runtimes
 容器映像檔和 Flatpak 執行時
 
+Content filtered
+內容已篩選
+
 Contents
 內容
 
@@ -4195,6 +4222,9 @@ Cooling
 Copied
 已複製
 
+Copied a link to the pin “{}”.
+已拷貝釘選「{}」的連結。
+
 Copied a reference to {}.
 已複製對 {} 的參照。
 
@@ -4209,6 +4239,9 @@ other: 已從 {0} 的終端機複製：{1} 個字元
 
 Copied references to {n} items.
 other: 已複製 {n} 個項目的參照。
+
+Copied the pin “{}” as text.
+已將釘選「{}」拷貝為文字。
 
 Copied the reference to “{}”’s {}.
 已複製「{}」中「{}」欄位的參照。
@@ -4314,6 +4347,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 複製沒有分頁在等待的驗證碼
+
+Copy as Text
+拷貝為文字
 
 Copy the Code That Just Came
 複製剛收到的驗證碼
@@ -4987,6 +5023,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 刪除此備份嗎？將釋放僅由此備份佔用的空間，其他備份共用的檔案會保留。此操作無法復原。
 
+Delete this comment?
+要刪除這則留言嗎？
+
 Delete to the line's start
 刪除至行首
 
@@ -5088,6 +5127,12 @@ Deleting {}: {} of {}
 
 Deleting…
 正在刪除…
+
+Delivered to {}
+已送達 {}
+
+Delivered to {} · {}
+已送達 {} · {}
 
 Deny
 拒絕
@@ -5775,6 +5820,9 @@ Edit
 
 Edit Account…
 編輯帳號…
+
+Edit Comment
+編輯留言
 
 Edit Event…
 編輯行程…
@@ -6598,6 +6646,9 @@ Find a free hour this week
 Find an app
 尋找應用程式
 
+Find in Pins
+在釘選中尋找
+
 Find in document
 在文稿中尋找
 
@@ -7258,6 +7309,15 @@ Go to Folder…
 Go to:
 前往：
 
+Goes to the pin “{}”
+前往釘選「{}」
+
+Goes to “{}” in the pin “{}”
+前往釘選「{1}」中的「{0}」
+
+Goes to “{}” in this pin
+前往此釘選中的「{}」
+
 Going:
 將執行：
 
@@ -7540,6 +7600,9 @@ Hide All
 Hide Chat List
 隱藏聊天清單
 
+Hide Comments
+隱藏留言
+
 Hide Deskbar
 隱藏 Deskbar
 
@@ -7749,6 +7812,12 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: 保留 {n} 行
+
+Kept for {} until it runs again
+為 {} 保留，直到它再次執行
+
+Kept for {} until they run again
+為 {} 保留，直到它們再次執行
 
 Key Type
 金鑰類型
@@ -8515,6 +8584,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 要移除的啟動選項 · {}
 
+Looking… ({})
+正在尋找… ({})
+
 Mail closes its window once the message being sent has gone.
 正在傳送的郵件送出後，Mail 會關閉其視窗。
 
@@ -8545,14 +8617,41 @@ New items are shared with this project’s agents.
 Next Camera
 下一台相機
 
+Next New Comment
+下一則新留言
+
+Next Pin That Asks
+下一個提問的釘選
+
 No Camera
 沒有相機
+
+No Comments Yet
+還沒有留言
 
 No app can use it
 任何 App 都無法使用
 
 No built-in camera
 沒有內建相機
+
+Not delivered to {}
+未送達 {}
+
+Not delivered to {}: {}
+未送達 {}：{}
+
+Not delivered: {} are commands and take no messages
+未送達：{} 是命令，不接收訊息
+
+Not delivered: {} has left the project
+未送達：{} 已離開專案
+
+Not delivered: {} have left the project
+未送達：{} 已離開專案
+
+Not delivered: {} is a command and takes no messages
+未送達：{} 是命令，不接收訊息
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 不顯示。共享後，代理可用它透過 SSH 登入。
@@ -8605,11 +8704,20 @@ Olo 的相機服務正在執行（olo-camera.service）。只有按下該鍵才�
 Olo’s fan curve
 Olo 的風扇曲線
 
+Open Page
+開啟網頁
+
+Open Page…
+開啟網頁…
+
 Open Pictures Folder
 打開圖片檔案夾
 
 Open Videos Folder
 打開影片檔案夾
+
+Opens in your browser
+在瀏覽器中開啟
 
 Photo
 照片
@@ -8644,11 +8752,29 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 移除此帳號會永久刪除此主機保險庫中的密碼和金鑰。
 
+Reopen
+重新打開
+
+Reopen Pin
+重新打開釘選
+
 Reply withheld
 回覆被扣留
 
 Reply withheld by the provider
 提供者扣留了回覆
+
+Resolve
+解決
+
+Resolve Pin
+解決釘選
+
+Resolved
+已解決
+
+Resolved by {} · {}
+由 {} 解決 · {}
 
 Reveal
 顯示
@@ -8671,6 +8797,9 @@ other: {} 的回溯緩衝區現在為 {n} 行。
 Select an item above to see its fields here.
 在上方選擇一項，以在此查看其欄位。
 
+Send Comment
+留言
+
 Setting up the Vault service…
 正在設定保險庫服務…
 
@@ -8679,6 +8808,21 @@ Share For
 
 Share with project’s agents
 與專案代理共享
+
+Show Comments
+顯示留言
+
+Show Fewer
+收合
+
+Show Pins
+顯示釘選
+
+Show the pin
+顯示釘選
+
+Show {n} More
+other: 顯示另外 {n} 項
 
 Start Recording
 開始錄製
@@ -8697,6 +8841,9 @@ The camera stopped as the video started.
 
 The host answered something else.
 主機回答了別的內容。
+
+The link couldn’t be opened.
+無法開啟連結。
 
 The photo couldn’t be saved: {}
 無法儲存照片：{}
@@ -8725,6 +8872,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 要安裝被保留的 {} 嗎？
 
+The thread keeps a line that says you deleted one.
+討論中會保留一行，說明你刪除了一則留言。
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 更新需要 {}，但 pacman.conf（IgnorePkg 或 IgnoreGroup）或此審查保留了它。沒有它，更新無法完成。
 
@@ -8752,6 +8902,9 @@ Timer
 Timer:
 計時器：
 
+To comment on a pin, choose Comment… from the pin’s menu.
+若要在釘選上留言，請從釘選的選單中選擇「留言…」。
+
 Update Olo on this computer to see this item’s other fields here.
 在這台電腦上更新 Olo，即可在此查看此項目的其他欄位。
 
@@ -8772,6 +8925,12 @@ Clean pacman’s package cache?
 
 Websites
 網站
+
+Write a comment
+寫留言
+
+Write a comment…
+寫留言…
 
 Your account can’t read {}.
 你的帳號無法讀取 {}。
@@ -8860,8 +9019,38 @@ Update the Service
 {n} Lines
 other: {n} 行
 
+{n} changed
+other: {n} 個已更改
+
+{n} comments
+other: {n} 則留言
+
 {n} interrupted downloads
 other: {n} 個中斷的下載
+
+{n} matches
+other: {n} 個符合
+
+{n} new
+other: {n} 則新的
+
+{n} new comments
+other: {n} 則新留言
+
+{n} pins changed since you last looked
+other: 自您上次查看後有 {n} 個釘選項目變更
+
+{n} updating
+other: {n} 個正在更新
+
+{} are in the middle of a step. Each reads this when its step ends.
+{} 正在進行一個步驟。各自的步驟結束時會讀到這則。
+
+{} deleted a comment · {}
+{} 刪除了一則留言 · {}
+
+{} found
+找到 {} 個
 
 {} from {} replaces {}, which is removed.
 來自 {1} 的 {0} 取代 {2}，被取代的套件將被移除。
@@ -24634,6 +24823,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {} 正在獨占輸入裝置。它接管的滑鼠透過虛擬指標移動，這裡的設定對其無效。
 
+{} is in the middle of a step. It reads this when the step ends.
+{} 正在進行一個步驟。步驟結束時會讀到這則。
+
 {} is installed
 已安裝 {}
 
@@ -25353,6 +25545,9 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 
 {} {}, {}, {}
 {2}年{0}{1}日 {3}
+
+{} · edited
+{} · 已編輯
 
 {} · the fan service is stopped
 {} · 風扇服務已停止

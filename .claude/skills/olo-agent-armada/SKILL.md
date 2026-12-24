@@ -664,6 +664,42 @@ oa pin rm <TREE_ID> standup                   # its pictures and files go with i
 A pin is its owner's (the agent that set it; `--owner HANDLE` for the lead or the person to set
 one for another). Only its owner, the tree's lead and the person change it.
 
+**The board: bands, looks, resolved pins and comments.** The tab shows the pins as a board, and
+each person folds it for themselves: a pin, a section or a band folded by one person stays open
+for everyone else (`oa pin collapse` and `expand` change how it starts for everyone).
+
+```bash
+oa pin outline <TREE_ID>                      # the board as the person sees it: bands, pins, first sections, looks, folds, comments
+oa pin find <TREE_ID> release friday          # every place all the words are, folded parts too, with its pin and section
+oa pin band add <TREE_ID> "This Week" --before Reports --folded   # a named group of pins (the lead or a person)
+oa pin band list <TREE_ID>                    # the bands, in order
+oa pin band rename <TREE_ID> "This Week" "Next Week"   # or: oa pin band rm <TREE_ID> BAND, which leaves its pins in no band
+oa pin set <TREE_ID> standup --band "This Week" --first        # where it sits among the band's pins of its own width, and stays as new pins come: --last, --before PIN, --after PIN; --by-date lets the place go; --band none
+oa pin set <TREE_ID> standup --emphasis strong --hue teal --density compact   # how it looks; no view needed
+oa pin resolve <TREE_ID> standup              # done with: folded at the board's foot under Resolved (reopen: back)
+oa pin comments <TREE_ID> standup             # its thread: each comment's id, author, role, time and where it went
+oa pin comments <TREE_ID> --new               # the comments you haven't read, in open threads only
+oa pin comment <TREE_ID> standup "Moved to Friday: the build is blocked on the CI fix"
+oa pin comment-edit <TREE_ID> standup 12 "…" | comment-rm <TREE_ID> standup 12   # your own comment
+oa pin thread resolve|reopen|read <TREE_ID> standup
+```
+Its owner, the lead or a person sets a pin's look and resolves it; only the lead or a person
+places pins and keeps the bands. `--emphasis` is `strong`, `standard` or `quiet`; `--hue` is
+`red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `gray` or `none`, a chip of colour
+before the title for a pin of one subject, never a status; `--density` is `compact` or
+`standard`.
+
+A comment on a pin goes to the pin's owner, the lead and every agent in its thread, as a message
+like this one: `New comment from dana on pin “Standup” (standup): Can we ship Friday? Reply with:
+oa pin comment <TREE_ID> standup "…" (or read with: oa pin comments <TREE_ID> standup).` An agent
+in the middle of a turn reads it when the turn ends; one that is stopped reads it when it starts
+again. Answer in the thread with `oa pin comment`, and change the pin itself as the comment asks.
+What `oa pin comments` prints is marked read for you, with `--json` and with `--new` too.
+
+`pin:NAME` in a message names a project pin, as the app's Copy Link writes it
+(`[Standup](pin:standup)`): read it with `oa pin look <TREE_ID> NAME`. In a link's words write a
+square bracket or a backslash with a backslash before it: `[Plan \[v2\]](pin:plan)`.
+
 **Kinds: a pin made of its data alone.** For the usual shapes, give a kind and its data; the host
 makes the view, as one you could have written:
 ```bash
@@ -798,10 +834,11 @@ most, its choice cut there; a text shows 4,000 characters, a label 200; what doe
 (a control, a mark that turns text's direction) is taken out; a heading with no words isn't drawn;
 a chart draws 1,000 points a series. Each is said in the words above.
 
-**Folding.** A person folds a pin to its title with the latch beside it (or its menu's Collapse,
-Collapse All). You may too: `oa pin collapse`, `oa pin expand` (your own pins; the lead's, any),
-and a view may suggest `"collapsed": true` at its top until someone chooses. The last to choose
-wins and is kept for every app; folding one moves no other pin. A `section` folds the same way, by
+**Folding.** A person folds a pin to its title with the latch beside it, its menu's Collapse or
+View ▸ Collapse All Pins. The host keeps that for the person, and it wins over yours for them
+alone. You set how a pin starts for everyone who hasn't folded it: `oa pin collapse`,
+`oa pin expand` (your own pins; the lead's, any), or `"collapsed": true` at the top of its view,
+which counts until one of those two is used. Folding one moves no other pin. A `section` folds the same way, by
 its `id`: the person's latch, or `oa pin collapse|expand|unfold TREE NAME --section ID` (who may is
 who may fold the pin; 64 sections a pin are kept at most; an id the view doesn't have is refused).
 Its `"collapsed"` is how it starts until someone chooses. A fold is kept while its id is in the
@@ -878,9 +915,10 @@ A pin asks once in 10 minutes (asking again meanwhile only changes its words), 3
 most at once, and you 3 times at most in any 10 minutes, whichever pins (removing a pin and setting
 it again doesn't start again): keep it for what needs them now.
 
-**Where it sits.** A pin is in the tab's columns, or with `--wide on` across the whole tab above
-them (for what reads in rows: decisions, a grid of pictures). The person can move it (its menu's
-Full Width): their choice wins over yours and stays until they choose again; `oa pin list` says it.
+**Where it sits.** A pin is in its band's columns, or with `--wide on` across the whole tab above
+them (for what reads in rows: decisions, a grid of pictures). To have a wide pin under other pins,
+put it in a band further down. The person can move it (its menu's Full Width): their choice wins
+over yours and stays until they choose again; `oa pin list` says it.
 
 **Pictures** (screenshots, before and after) are the pin's own, sent by an agent where it runs
 (a person's `oa` at the host is refused them): `--picture KEY=PATH` reads each
@@ -967,9 +1005,9 @@ oa pin source <TREE_ID> ci --pause | --resume | --off
 | --- | --- |
 | `column`, `row` | `children`: blocks. A row shares its width; `"align": "end"` puts buttons at the right |
 | `heading`, `text` | `text`; a text also `small`, `dim`, `bold`, `mono` (true) and `"tone": "warning"` or `"error"` |
-| `stat` | `label`, `value`, `unit`: a figure under its label |
-| `progress` | `value`, `max` (100 without it: shown as a percentage; with it, "3 of 8"), `label`; `"done": true` says "3 of 8 done", and with `skipped` (a number, more than 0) "3 of 8 done, 1 skipped", as a `steps` block's bar |
-| `list` | `items`: strings, or `{"text", "mark", "detail"}`; `mark` is `done`, `doing`, `blocked`, `failed` or `todo`; `empty`: what to say of none |
+| `stat` | `label`, `value`, `unit`: a figure under its label; `detail`: one line under the figure; `"tone": "warning"` or `"error"`: the figure in that ink |
+| `progress` | `value`, `max` (100 without it: shown as a percentage; with it, "3 of 8"), `label`; `"done": true` says "3 of 8 done", and with `skipped` (a number, more than 0) "3 of 8 done, 1 skipped", as a `steps` block's bar; `detail`: up to two lines under the bar; `"tone": "warning"` or `"error"`: an amber or red bar with the figure in that ink |
+| `list` | `items`: strings, or `{"text", "mark", "detail", "value", "max"}`; `mark` is `done`, `doing`, `blocked` (or `waiting`), `failed` or `todo`; `value` gives the item a bar and a figure (a percentage, or "12 of 120" with `max`); `show`: a number from 1 to 59, the items past it under a row that reads "22 more", folded at first (with an `id`, its fold is kept as a section's); `empty`: what to say of none |
 | `table` | `columns`: names, or `{"title", "key", "width", "align": "right"}`; `rows`: lists, or objects read by each column's key; `show`: rows visible (6). One line a row, scrolled: for many short rows |
 | `grid` | `columns`: `[{"title", "share"}]` (a share of the width) or `{"title", "width"}` (points), 8 at most; `rows`: `[{"key", "cells"}]`, 50 shown. A cell is words (a string, or `{"text", "bold", "dim", "small", "mono", "tone"}`), a block, or a list of blocks (buttons side by side). Words wrap and each row is as tall as its tallest cell; in a narrow pin each row's cells go one under another, each under its column's title, and a cell with nothing in it (null, empty words) is left out there, title and all. Rows read from the data (`"rows": "{{decisions}}"`) are shown as they are: their words aren't read against the data again. For a few rows a person reads and acts on |
 | `picture` | `picture`: a key of the pin's pictures; `caption`. Fitted to the pin, never enlarged; a click opens it whole |
@@ -977,18 +1015,32 @@ oa pin source <TREE_ID> ci --pause | --resume | --off
 | `file` | `file`: a key of the pin's files; `note`: words in place of the file's own. Its name, size, when and note, with Save. A key the pin hasn't is said |
 | `command` | `command`: a line (or lines, by `\n`) to copy, `label`. Shown whole in a monospaced well, a dozen lines high and scrolled past that, with Copy, which copies exactly the lines shown (blank lines at its end are neither); nothing runs it. One holding what doesn't show (a carriage return, a control, a mark that turns text's direction, a space of no width, a line separator, a tag) shows each as `<U+202E>`, says so, and isn't offered to copy; nor is one holding a script written right to left (the app draws it in another order than it copies), nor one of more than 500 lines |
 | `chart` | `series`: `[{"name", "values", "hue"}]` (lines over places 0, 1, 2…); `labels`: a name a place; `height`, `max` |
-| `divider` | a line |
-| `section` | `id`, `title`, `count` (words at its right, "2 of 5"), `children`: blocks under a heading with a latch that folds them; `"collapsed": true` starts it folded. With no `id` it has no latch. Its fold is kept by its id (Folding, below) |
-| `steps` | `items`: `[{"text", "state", "who", "since", "detail"}]`, `state` one of `todo`, `doing`, `done`, `blocked`, `skipped`, `failed`, each with its mark and, to agents, its word; `since` a time as `time` takes it. Over them a bar of how many are done ("3 of 7 done, 1 skipped": a skipped step counts), `label` its name, `"bar": false` none. 60 shown; `empty`: what to say of none |
-| `callout` | `level` (`note`, `warning`, `failure` or `done`), `title`, `text`: the app's banner among the blocks, its words wrapped whole. For what the person must not miss; one a pin, not one a line |
+| `divider` | a line; `label`: small words at its left |
+| `section` | `id`, `title`, `count` (words at its right, "2 of 5"), `children`: blocks under a heading with a latch that folds them; `"collapsed": true` starts it folded. With no `id` it has no latch. Its fold is kept by its id (Folding, below); `mark` (`done`, `doing`, `waiting` or `todo`): a mark before its title (any other word draws none, and `oa pin set` says so); `detail`: one line under its title, shown folded and open |
+| `steps` | `items`: `[{"text", "state", "who", "since", "detail"}]`, `state` one of `todo`, `doing`, `done`, `blocked`, `skipped`, `failed`, each with its mark and, to agents, its word; `since` a time as `time` takes it. Over them a bar of how many are done ("3 of 7 done, 1 skipped": a skipped step counts), `label` its name, `"bar": false` none. An item's `value` and `max` give it a bar, as a `list` item's; `show` and `id` as a `list`'s. 60 shown; `empty`: what to say of none |
+| `callout` | `level` (`note`, `warning`, `failure` or `done`), `title`, `text`: the app's banner among the blocks, its words wrapped whole. For what the person must not miss; one a pin, not one a line. `"quiet": true` draws a note instead: a rule in the level's colour at its left, no fill, as often as the pin needs |
 | `time` | `at` (ms or seconds since 1970, or ISO 8601: `2026-12-09T14:02:00Z`), `label`: said as "3 min ago", "yesterday at 2:02 PM", and said again by itself as the clock moves; its exact time in its tip. Set it once: don't set the data each minute to age it |
-| `facts` | `rows`: `[{"key", "value"}]`, or an object (its keys then in the order of their letters): keys set right in a column of their own, a third of the pin at most, a key over its value in a narrow pin; 50 shown; `empty` |
+| `facts` | `rows`: `[{"key", "value"}]`, or an object (its keys then in the order of their letters): keys set right in a column of their own, a third of the pin at most, a key over its value in a narrow pin; 50 shown; `empty`; `"columns": 2`: two columns where the pin has 260 points for them |
 | `field` | `id`, `label`, `placeholder`, `value`, `keep`: one line of text, emptied once a press sends its words (`"keep": true` keeps them) |
 | `checkbox` | `id`, `label`, `value` |
 | `tick` | `id`, `label`, `value` (true or false), `action`, `detail` (under its words): a check box that is a press of its own, its `action` with `{"ID": true}` (or false) alone, none of the pin's fields; it holds the person's tick, off, with what became of the press under it, until you set its item to it, or set the pin after your answer (a set of another item doesn't): to refuse, answer first, then set. Once ended, for good: a later change of its item doesn't hold it again. An app older than it shows a note in its place |
 | `select` | `id`, `label`, `options`, `value` |
 | `button` | `label`, `action`, `default` (true for the one Return presses; never in a grid's row, where Return would answer one row for the person: there it is ignored), `pressed` (words said in its place once it is pressed, until the press ends: "You chose {}", its label at `{}`; a row of such buttons gives way whole to the one pressed; another person's press says "dana pressed Approve"). Held to the width it has: a label longer than that is cut, said whole in its tip |
 | `attach` | `id` (a key, as a picture's; "attach" without one; each its own), `label`, `most` (the files it takes: 1 without it, 20 at most), `"kind": "pictures"` (the person's file panel shows pictures first): asks the person for files, which go to you with their next press of one of the pin's buttons (Files from the person, below). Never in a grid's row. In `oa pin look` it shows as they see it before attaching: Attach… and its line naming who gets them ("For b-api, sent with this pin’s next press") |
+
+**Links.** An `https://` or `http://` address is a link the person can click, and so is
+`[words](https://…)`, which shows the words and opens the address. They work in a `text`, a
+`heading`, a `list` or `steps` item's text and detail, a `grid` cell's words, a `callout`'s
+title and text, a `facts` value, a `picture`'s caption and a `file`'s note. The tip always
+gives the address, and words that could pass for one (`[example.org](https://…)`) are
+followed by the site they open. These stay as written: any other scheme, `www.` with no
+scheme, a mail address, an address with a user name, one holding a control or a mark that
+turns text's direction, one over 2,048 bytes, the 51st link of one text and the 501st of a
+pin. A pin's title, a section's title and detail, a control's words, a `command`, a chart's
+labels, a `time`, a `table` and a block marked `"words": "app"` never make links.
+`oa pin set`, `oa pin data` and `oa pin look` name each thing that looks like a link and
+isn't one. An app older than this shows both forms as written, so the address can still be
+read.
 
 **Enter in a field** presses the button immediately after it in the same column, section
 or row. You can also put a row of buttons immediately after the field. If several buttons

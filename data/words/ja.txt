@@ -3562,6 +3562,9 @@ Claude Code and Codex started in a tab of a group whose tabs are in more than on
 Claude Code asks through its own hook, which holds its answer for the countdown: only a box showing what its hook asked is answered.
 Claude Code は自身のフックを通じて確認し、フックはカウントダウンの間その答えを保留します。答えるのは、フックが尋ねた内容を示すボックスだけです。
 
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+ここではClaude Codeにログインできません。ログインしたアプリでOAuthをテストしてください。
+
 Claude Code keeps some commands for a person to check even after Auto Approve allowed them, among them one that deletes from the root folder (/). With Yes, Auto Approve answers those Yes for {} after its countdown, and they run with nobody asked.
 Claude Code は、自動承認が許可した後でも、一部のコマンドを人の確認用に保留します。ルートフォルダ（/）から削除するコマンドもその一つです。「はい」にすると、自動承認はカウントダウンの後に{}について「はい」と答え、誰にも確認せずに実行されます。
 
@@ -3901,8 +3904,29 @@ Command palette
 Comment
 コメント
 
+Comment Menu
+コメントのメニュー
+
+Comment Role Agent
+エージェント
+
+Comment Role Lead
+リード
+
+Comment Role Person
+人
+
+Comment on Pin
+ピンにコメント
+
 Comment:
 コメント:
+
+Comments
+コメント
+
+Comment…
+コメント…
 
 Compact Context
 コンテキストを圧縮
@@ -4150,6 +4174,9 @@ Contacts
 Container images and Flatpak runtimes
 コンテナイメージとFlatpakランタイム
 
+Content filtered
+コンテンツをフィルタしました
+
 Contents
 内容
 
@@ -4195,6 +4222,9 @@ Cooling
 Copied
 コピーしました
 
+Copied a link to the pin “{}”.
+ピン「{}」へのリンクをコピーしました。
+
 Copied a reference to {}.
 {} への参照をコピーしました。
 
@@ -4209,6 +4239,9 @@ other: {0}のターミナルからコピーしました：{1}文字
 
 Copied references to {n} items.
 other: {n}件の項目への参照をコピーしました。
+
+Copied the pin “{}” as text.
+ピン「{}」をテキストとしてコピーしました。
 
 Copied the reference to “{}”’s {}.
 「{}」の{}への参照をコピーしました。
@@ -4314,6 +4347,9 @@ Copy Version Info
 
 Copy a code no tab is waiting for
 どのタブも待っていないコードはコピーする
+
+Copy as Text
+テキストとしてコピー
 
 Copy the Code That Just Came
 今届いたコードをコピー
@@ -4987,6 +5023,9 @@ Delete these {} backups? The space only they took is freed; files other backups 
 Delete this backup? The space only it took is freed; files other backups hold too stay in those. It can’t be undone.
 このバックアップを削除しますか？ このバックアップだけが使用する容量を解放します。他のバックアップにもあるファイルはそちらに残ります。削除は取り消せません。
 
+Delete this comment?
+このコメントを削除しますか？
+
 Delete to the line's start
 行の先頭まで削除
 
@@ -5088,6 +5127,12 @@ Deleting {}: {} of {}
 
 Deleting…
 削除中…
+
+Delivered to {}
+{}に届きました
+
+Delivered to {} · {}
+{}に届きました · {}
 
 Deny
 拒否
@@ -5775,6 +5820,9 @@ Edit
 
 Edit Account…
 アカウントを編集…
+
+Edit Comment
+コメントを編集
 
 Edit Event…
 予定を編集…
@@ -6598,6 +6646,9 @@ Find a free hour this week
 Find an app
 アプリを検索
 
+Find in Pins
+ピンを検索
+
 Find in document
 文書内を検索
 
@@ -7258,6 +7309,15 @@ Go to Folder…
 Go to:
 移動先:
 
+Goes to the pin “{}”
+ピン「{}」に移動
+
+Goes to “{}” in the pin “{}”
+ピン「{1}」の「{0}」に移動
+
+Goes to “{}” in this pin
+このピンの「{}」に移動
+
 Going:
 出欠:
 
@@ -7540,6 +7600,9 @@ Hide All
 Hide Chat List
 チャット一覧を隠す
 
+Hide Comments
+コメントを隠す
+
 Hide Deskbar
 Deskbarを隠す
 
@@ -7749,6 +7812,12 @@ Keep less scrollback on {}?
 
 Keep {n} Lines
 other: {n} 行を残す
+
+Kept for {} until it runs again
+{}が次に動くまで保管しています
+
+Kept for {} until they run again
+{}がそれぞれ次に動くまで保管しています
 
 Key Type
 鍵の種類
@@ -8515,6 +8584,9 @@ Its harness says it is in this one
 Launch options to remove · {}
 削除する起動オプション · {}
 
+Looking… ({})
+検索中… ({})
+
 Mail closes its window once the message being sent has gone.
 送信中のメッセージが送られたら、Mailはウィンドウを閉じます。
 
@@ -8545,14 +8617,41 @@ New items are shared with this project’s agents.
 Next Camera
 次のカメラ
 
+Next New Comment
+次の新しいコメント
+
+Next Pin That Asks
+次の確認を求めるピン
+
 No Camera
 カメラなし
+
+No Comments Yet
+コメントはまだありません
 
 No app can use it
 どのアプリも使えません
 
 No built-in camera
 内蔵カメラがありません
+
+Not delivered to {}
+{}に届きませんでした
+
+Not delivered to {}: {}
+{}に届きませんでした：{}
+
+Not delivered: {} are commands and take no messages
+届きませんでした：{}はコマンドで、メッセージを受け取りません
+
+Not delivered: {} has left the project
+届きませんでした：{}はプロジェクトを離れました
+
+Not delivered: {} have left the project
+届きませんでした：{}はプロジェクトを離れました
+
+Not delivered: {} is a command and takes no messages
+届きませんでした：{}はコマンドで、メッセージを受け取りません
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 表示しません。共有すると、エージェントがこの鍵で SSH にサインインできます。
@@ -8605,11 +8704,20 @@ Olo のカメラサービスが動作しています（olo-camera.service）。�
 Olo’s fan curve
 Olo のファン曲線
 
+Open Page
+ページを開く
+
+Open Page…
+ページを開く…
+
 Open Pictures Folder
 ピクチャフォルダを開く
 
 Open Videos Folder
 ビデオフォルダを開く
+
+Opens in your browser
+ブラウザで開きます
 
 Photo
 写真
@@ -8644,11 +8752,29 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 このアカウントを削除すると、このホストの保管庫にあるパスワードと鍵も完全に削除されます。
 
+Reopen
+再開
+
+Reopen Pin
+ピンを再開
+
 Reply withheld
 応答が差し止められました
 
 Reply withheld by the provider
 プロバイダーが応答を差し止めました
+
+Resolve
+解決
+
+Resolve Pin
+ピンを解決
+
+Resolved
+解決済み
+
+Resolved by {} · {}
+{}が解決 · {}
 
 Reveal
 表示
@@ -8671,6 +8797,9 @@ other: {} のスクロール履歴が {n} 行になりました。
 Select an item above to see its fields here.
 上の項目を選ぶと、そのフィールドをここに表示します。
 
+Send Comment
+コメントする
+
 Setting up the Vault service…
 保管庫サービスを設定中…
 
@@ -8679,6 +8808,21 @@ Share For
 
 Share with project’s agents
 プロジェクトのエージェントと共有
+
+Show Comments
+コメントを表示
+
+Show Fewer
+表示を減らす
+
+Show Pins
+ピンを表示
+
+Show the pin
+ピンを表示
+
+Show {n} More
+other: ほか {n} 件を表示
 
 Start Recording
 録画を開始
@@ -8697,6 +8841,9 @@ The camera stopped as the video started.
 
 The host answered something else.
 ホストは別のものを返しました。
+
+The link couldn’t be opened.
+リンクを開けませんでした。
 
 The photo couldn’t be saved: {}
 写真を保存できませんでした: {}
@@ -8725,6 +8872,9 @@ Stopped before anything was changed.
 Install {}, which is held back?
 保留中の {} をインストールしますか?
 
+The thread keeps a line that says you deleted one.
+スレッドには、あなたがコメントを削除したことを示す行が残ります。
+
 The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
 更新には {} が必要ですが、pacman.conf (IgnorePkg または IgnoreGroup) またはこの確認画面で保留されています。これがないと更新できません。
 
@@ -8752,6 +8902,9 @@ Timer
 Timer:
 タイマー:
 
+To comment on a pin, choose Comment… from the pin’s menu.
+ピンにコメントするには、ピンのメニューから「コメント…」を選びます。
+
 Update Olo on this computer to see this item’s other fields here.
 この項目のほかのフィールドをここに表示するには、このコンピューターの Olo をアップデートしてください。
 
@@ -8772,6 +8925,12 @@ pacmanのパッケージキャッシュを消去しますか？
 
 Websites
 Web サイト
+
+Write a comment
+コメントを書く
+
+Write a comment…
+コメントを書く…
 
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
@@ -8860,8 +9019,38 @@ Update the Service
 {n} Lines
 other: {n} 行
 
+{n} changed
+other: {n} 件の変更
+
+{n} comments
+other: {n} 件のコメント
+
 {n} interrupted downloads
 other: 中断されたダウンロード{n}件
+
+{n} matches
+other: {n} 件の一致
+
+{n} new
+other: {n} 件の新着
+
+{n} new comments
+other: {n} 件の新しいコメント
+
+{n} pins changed since you last looked
+other: 前回確認してから {n} 件のピンに変更あり
+
+{n} updating
+other: {n} 件を更新中
+
+{} are in the middle of a step. Each reads this when its step ends.
+{}は作業の途中です。それぞれ作業が終わると読みます。
+
+{} deleted a comment · {}
+{}がコメントを削除しました · {}
+
+{} found
+{} 件見つかりました
 
 {} from {} replaces {}, which is removed.
 {1} の {0} が {2} を置き換えます。置き換えられるパッケージは削除されます。
@@ -24634,6 +24823,9 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
 {}が入力機器を直接制御しています。対象のマウスは仮想ポインターを経由するため、ここでの設定は反映されません。
 
+{} is in the middle of a step. It reads this when the step ends.
+{}は作業の途中です。作業が終わると読みます。
+
 {} is installed
 {}をインストール済み
 
@@ -25353,6 +25545,9 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 
 {} {}, {}, {}
 {2}年{0}{1}日 {3}
+
+{} · edited
+{} · 編集済み
 
 {} · the fan service is stopped
 {} · ファンサービスは停止しています
