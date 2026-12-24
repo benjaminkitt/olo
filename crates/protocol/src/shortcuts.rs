@@ -1987,6 +1987,15 @@ pub struct AutoTiling {
 }
 
 impl TilingSettings {
+    /// What [`Settings::tiling`](crate::Settings::tiling) is when a client
+    /// leaves it out altogether: the defaults, but with the settings an
+    /// older client leaves out when it sends the rest (`new_window_place`,
+    /// `edge_snap`) left out too, so app_server keeps the ones it has, as
+    /// it does when only they are missing.
+    pub(crate) fn deserialized_omitted() -> Self {
+        Self { new_window_place: None, edge_snap: None, ..Self::default() }
+    }
+
     /// Where a new window of its own size opens: cascaded from the top
     /// left unless another place was chosen.
     pub fn new_window_place(&self) -> NewWindowPlace {

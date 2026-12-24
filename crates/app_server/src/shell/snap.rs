@@ -48,10 +48,15 @@
 //! Then an outline of where the window will go shows under the dragged
 //! window, which stays under the pointer at its own size, and the guide
 //! draws that place's key pressed. Let go then, the window goes there as
-//! its key would put it. Escape puts everything back, and a few points
-//! back from the edge the outline goes. A move that begins at an edge
-//! (a zoomed window taken by its tab at the top) shows nothing till the
-//! pointer has left the edges once.
+//! its key would put it. Escape, and a finger called off, put everything
+//! back, and a few points back from the edge the outline goes. A move
+//! pressed at an edge (a zoomed window taken by its tab at the top) shows
+//! nothing till the pointer has left the edges once, on whichever
+//! display it is by then. A display plugged in, taken out, moved or
+//! scaled, new margins or a new room beside Deskbar, or Auto-Tiling
+//! switched while the window is in hand, and the edges and the outline
+//! are worked out again, so the outline always shows where letting go
+//! puts the window.
 //!
 //! Nothing runs unless the guide is up: it is built when a move begins
 //! (or crosses to another display) or its shortcut is pressed, its pixmap
@@ -60,7 +65,9 @@
 //! guide up zero elements are placed. A display's open edges are worked
 //! out as a move begins there, each motion then takes a few comparisons,
 //! and only a change of zone draws anything: the outline is a few solid
-//! rectangles, no picture.
+//! rectangles, no picture. Each frame of a move compares what the edges
+//! and the outline came from (`Laid`), and works them out again only
+//! when it changed.
 
 use std::{
     collections::HashMap,
@@ -333,12 +340,15 @@ pub fn guide_layout(area: Rect, others: &[(u64, String)], auto: bool, unlock: Op
 /// top, its last on the right and at the bottom. The pointer stops on
 /// that point at an edge it can't cross. A pointer that comes in whole
 /// points stops at `w - 1` (Remote Desktop's, `remote_desktop.rs`), so
-/// the far sides count `reach` in from the edge itself.
+/// the far sides count `reach` in from the edge itself, and at least a
+/// device pixel (`Edges::far`).
 const EDGE_REACH: f64 = 1.0;
 /// The same for a finger, which doesn't stop at the edge: a narrow band.
 const TOUCH_REACH: f64 = 16.0;
 /// How much farther from the edge the pointer or finger goes, once the
-/// outline shows, before the outline goes again.
+/// outline shows, before the outline goes again. It keeps the zone shown
+/// and gives no other: a zone the pointer comes to within it shows only
+/// at its edge.
 const EDGE_LEAVE: f64 = 8.0;
 /// How far along an edge a corner's quarter reaches from the corner (no
 /// more than a quarter of the edge).
@@ -357,6 +367,15 @@ const BOTTOM: usize = 3;
 pub struct Edges {
     /// The display, global logical.
     display: Rect,
+    /// Where its picture ends on the right and at the bottom, global
+    /// logical: `display` is its size rounded up to whole points
+    /// (Smithay's), this its exact size. At 2048 device pixels and 150 %
+    /// the display is 1366 points wide, and its last pixel, where a Remote
+    /// Desktop pointer stops, is at 1364.667: 1.333 points from the
+    /// rounded side, and a device pixel (0.667) from this one.
+    far: Point<f64, Logical>,
+    /// A device pixel, in points.
+    pixel: f64,
     /// Each side's open stretches, global logical: from the top down the
     /// left and right sides, from the left along the top and bottom.
     open: [Vec<(i32, i32)>; 4],
@@ -365,9 +384,12 @@ pub struct Edges {
 impl Edges {
     /// The edges of `display` that no display of `others` continues
     /// across. The pointer crosses an edge where the point just past it is
-    /// on another display (`clamp_to_screens`).
-    pub fn of(display: Rect, others: &[Rect]) -> Edges {
+    /// on another display (`clamp_to_screens`). `exact` is the display's
+    /// size before Smithay rounds it up, at `scale`.
+    pub fn of(display: Rect, exact: Size<f64, Logical>, scale: f64, others: &[Rect]) -> Edges {
         let (x0, y0, x1, y1) = (display.loc.x, display.loc.y, display.loc.x + display.size.w, display.loc.y + display.size.h);
+        let far = display.loc.to_f64() + Point::from((exact.w, exact.h));
+        let pixel = if scale > 0.0 { 1.0 / scale } else { 1.0 };
         let mut open = [vec![(y0, y1)], vec![(y0, y1)], vec![(x0, x1)], vec![(x0, x1)]];
         for o in others {
             let (ox0, oy0, ox1, oy1) = (o.loc.x, o.loc.y, o.loc.x + o.size.w, o.loc.y + o.size.h);
@@ -384,7 +406,7 @@ impl Edges {
                 cut(&mut open[BOTTOM], (ox0, ox1));
             }
         }
-        Edges { display, open }
+        Edges { display, far, pixel, open }
     }
 
     /// Whether `side` is open at `at` along it.
@@ -401,8 +423,10 @@ impl Edges {
         if !d.to_f64().contains(p) {
             return None;
         }
-        let (left, right) = (p.x - f64::from(d.loc.x), f64::from(d.loc.x + d.size.w) - p.x);
-        let (top, bottom) = (p.y - f64::from(d.loc.y), f64::from(d.loc.y + d.size.h) - p.y);
+        let (left, right) = (p.x - f64::from(d.loc.x), self.far.x - p.x);
+        let (top, bottom) = (p.y - f64::from(d.loc.y), self.far.y - p.y);
+        // (The far sides' last pixel is a device pixel in from them.)
+        let far_reach = reach.max(self.pixel);
         let (across, down) = (f64::from(CORNER.min(d.size.w / 4)), f64::from(CORNER.min(d.size.h / 4)));
         let ends = |before: f64, after: f64, size: f64, first: Tile, last: Tile, middle: Option<Place>| {
             if before < size {
@@ -415,11 +439,11 @@ impl Edges {
         };
         if left < reach && self.opens(LEFT, p.y) {
             ends(top, bottom, down, Tile::TopLeft, Tile::BottomLeft, Some(Place::Tile(Tile::Left)))
-        } else if right <= reach && self.opens(RIGHT, p.y) {
+        } else if right <= far_reach && self.opens(RIGHT, p.y) {
             ends(top, bottom, down, Tile::TopRight, Tile::BottomRight, Some(Place::Tile(Tile::Right)))
         } else if top < reach && self.opens(TOP, p.x) {
             ends(left, right, across, Tile::TopLeft, Tile::TopRight, Some(Place::Whole))
-        } else if bottom <= reach && self.opens(BOTTOM, p.x) {
+        } else if bottom <= far_reach && self.opens(BOTTOM, p.x) {
             ends(left, right, across, Tile::BottomLeft, Tile::BottomRight, None)
         } else {
             None
@@ -489,11 +513,35 @@ pub struct Snap {
     zone: Option<Place>,
     /// Where `zone` puts the window, gaps and margins included.
     outline: Option<Rect>,
-    /// The move began at an edge, and the pointer hasn't left the edges
-    /// since: no zone shows, so a window taken by its tab at the top of
-    /// the screen doesn't fill it at once, nor one slid along the top from
-    /// a corner.
+    /// The move was pressed at an edge, and the pointer hasn't left the
+    /// edges since, on any display: no zone shows, so a window taken by
+    /// its tab at the top of the screen doesn't fill it at once, nor one
+    /// slid along the top from a corner or onto the next display.
     began_at_edge: bool,
+    /// Where the pointer (or the finger) last was, global logical.
+    at: Point<f64, Logical>,
+    /// What the guide, `edges` and `outline` were worked out from
+    /// (`snap_relay`).
+    laid: Laid,
+}
+
+/// What a move's guide, open edges and outline are worked out from. If
+/// any of it changes while the window is in hand, they are worked out
+/// again (`snap_relay`).
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Laid {
+    /// Every display's frame, global logical: one plugged in, taken out,
+    /// moved or turned.
+    displays: Vec<Rect>,
+    /// The scale of the display the move is on.
+    scale: f64,
+    /// The room for windows there (`tile_area`): the margins, Deskbar's
+    /// room and a panel's.
+    area: Option<Rect>,
+    /// The gap between tiles.
+    gap: i32,
+    /// Whether that display auto-tiles the window (`snap_auto`).
+    auto: Option<bool>,
 }
 
 /// A swapped-out window's brief 1-second fade glow so the person sees where
@@ -519,7 +567,11 @@ struct Shown {
 
 /// Per-output slot holding the single active guide panel (None at rest).
 #[derive(Default)]
-struct Slot(olo_sync::Mutex<Option<Shown>>);
+struct Slot {
+    shown: olo_sync::Mutex<Option<Shown>>,
+    /// When `snap_show` last wrote it (`SHOWN`).
+    written: AtomicU64,
+}
 
 fn slot(output: &Output) -> &Slot {
     output.user_data().insert_if_missing_threadsafe(Slot::default);
@@ -527,30 +579,39 @@ fn slot(output: &Output) -> &Slot {
 }
 
 /// The outline of where the dragged window goes, as a display shows it:
-/// a tinted fill and its border's four sides, solid rectangles drawn
-/// under the window (`render::space_elements`).
+/// a tinted fill, its border's four sides and a line of contrast just
+/// inside them, solid rectangles drawn under the window
+/// (`render::space_elements`).
 struct Outline {
-    /// The window it's drawn under, the five rectangles (the display's
-    /// device pixels: the fill, then the left, right, top and bottom
-    /// sides) and their colours (premultiplied: the fill's, the border's).
-    /// None at rest.
+    /// The window it's drawn under, the nine rectangles (the display's
+    /// device pixels: `OutlineRects`) and their colours (premultiplied:
+    /// `OutlineColours`). None at rest.
     shown: Option<(u64, OutlineRects, OutlineColours)>,
     /// Kept for as long as the display is, so the frame that moves the
     /// outline or takes it away repaints where it was.
-    ids: [Id; 5],
+    ids: [Id; 9],
     commit: CommitCounter,
 }
 
-/// The fill, then the left, right, top and bottom sides, in device pixels.
-type OutlineRects = [Rectangle<i32, Physical>; 5];
-/// The fill's colour, then the border's (premultiplied).
-type OutlineColours = [[f32; 4]; 2];
+/// The fill, then the border's left, right, top and bottom sides, then
+/// the contrast line's, in device pixels.
+type OutlineRects = [Rectangle<i32, Physical>; 9];
+/// The fill's colour, the border's and the contrast line's
+/// (premultiplied).
+type OutlineColours = [[f32; 4]; 3];
 
 /// Per-output slot holding the outline (`Outline::shown` None at rest).
-struct OutlineSlot(olo_sync::Mutex<Outline>);
+struct OutlineSlot {
+    outline: olo_sync::Mutex<Outline>,
+    /// When `snap_show` last wrote it (`SHOWN`).
+    written: AtomicU64,
+}
 
 fn outline_slot(output: &Output) -> &OutlineSlot {
-    output.user_data().insert_if_missing_threadsafe(|| OutlineSlot(olo_sync::Mutex::new(Outline { shown: None, ids: std::array::from_fn(|_| Id::new()), commit: CommitCounter::default() })));
+    output.user_data().insert_if_missing_threadsafe(|| OutlineSlot {
+        outline: olo_sync::Mutex::new(Outline { shown: None, ids: std::array::from_fn(|_| Id::new()), commit: CommitCounter::default() }),
+        written: AtomicU64::new(0),
+    });
     output.user_data().get::<OutlineSlot>().unwrap()
 }
 
@@ -562,24 +623,46 @@ const OUTLINE_FILL: f32 = 0.18;
 const OUTLINE_BORDER: f32 = 0.9;
 /// The border's width, in points (whole device pixels at every scale).
 const OUTLINE_WIDTH: f64 = 2.0;
+/// The line just inside the border, in the ink that reads on the
+/// border's colour (white on the light looks' blue, near black on the
+/// dark looks'), so the outline stands out from a wallpaper of the same
+/// blue (Be Blue's and Aqua's: 1.2 to 1.3 to 1 with the border alone, at
+/// least 2.5 to 1 with the line). A point wide, at least a device pixel.
+const OUTLINE_LINE: f32 = 0.6;
+const OUTLINE_LINE_WIDTH: f64 = 1.0;
 
-/// The outline's five rectangles on a display whose top left is `origin`
+/// The outline's nine rectangles on a display whose top left is `origin`
 /// at `scale`, for `frame` (global logical): its edges on the device
-/// pixels the window's will be on.
-fn outline_rects(frame: Rect, origin: Point<i32, Logical>, scale: f64) -> OutlineRects {
-    let at = |v: i32| (f64::from(v) * scale).round() as i32;
-    let local = frame.loc - origin;
-    let (x0, y0, x1, y1) = (at(local.x), at(local.y), at(local.x + frame.size.w), at(local.y + frame.size.h));
-    let b = ((OUTLINE_WIDTH * scale).floor() as i32).max(1).min((x1 - x0) / 2).min((y1 - y0) / 2).max(0);
+/// pixels the window's will be on (`deco::drawn_frame` for a window with
+/// Olo's frame, whose border and content round apart).
+fn outline_rects(frame: Rect, origin: Point<i32, Logical>, scale: f64, framed: bool) -> OutlineRects {
+    let local = Rect::new(frame.loc - origin, frame.size);
+    let (x0, y0, x1, y1) = if framed {
+        super::deco::drawn_frame(local, scale)
+    } else {
+        let at = |v: i32| (f64::from(v) * scale).round() as i32;
+        (at(local.loc.x), at(local.loc.y), at(local.loc.x + local.size.w), at(local.loc.y + local.size.h))
+    };
+    let room = ((x1 - x0) / 2).min((y1 - y0) / 2).max(0);
+    let b = ((OUTLINE_WIDTH * scale).floor() as i32).max(1).min(room);
+    let l = ((OUTLINE_LINE_WIDTH * scale).floor() as i32).max(1).min(room - b);
     let r = |x: i32, y: i32, w: i32, h: i32| Rectangle::new((x, y).into(), (w.max(0), h.max(0)).into());
-    [r(x0 + b, y0 + b, x1 - x0 - 2 * b, y1 - y0 - 2 * b), r(x0, y0, b, y1 - y0), r(x1 - b, y0, b, y1 - y0), r(x0 + b, y0, x1 - x0 - 2 * b, b), r(x0 + b, y1 - b, x1 - x0 - 2 * b, b)]
+    // The four sides of a ring `w` wide, `inset` in from the frame.
+    let sides = |inset: i32, w: i32| {
+        let (left, top, right, bottom) = (x0 + inset, y0 + inset, x1 - inset, y1 - inset);
+        [r(left, top, w, bottom - top), r(right - w, top, w, bottom - top), r(left + w, top, right - left - 2 * w, w), r(left + w, bottom - w, right - left - 2 * w, w)]
+    };
+    let ([bl, br, bt, bb], [ll, lr, lt, lb]) = (sides(0, b), sides(b, l));
+    let i = b + l;
+    [r(x0 + i, y0 + i, x1 - x0 - 2 * i, y1 - y0 - 2 * i), bl, br, bt, bb, ll, lr, lt, lb]
 }
 
-/// The outline's colours in palette `p`: the fill's and the border's.
+/// The outline's colours in palette `p`: the fill's, the border's and
+/// the contrast line's.
 fn outline_colours(p: &olo_theme::Palette) -> OutlineColours {
+    let tint = |c: olo_theme::Rgba, a: f32| [f32::from(c[0]) / 255.0 * a, f32::from(c[1]) / 255.0 * a, f32::from(c[2]) / 255.0 * a, a];
     let c = p.keyboard_navigation;
-    let tint = |a: f32| [f32::from(c[0]) / 255.0 * a, f32::from(c[1]) / 255.0 * a, f32::from(c[2]) / 255.0 * a, a];
-    [tint(OUTLINE_FILL), tint(OUTLINE_BORDER)]
+    [tint(c, OUTLINE_FILL), tint(c, OUTLINE_BORDER), tint(p.ink_on(c), OUTLINE_LINE)]
 }
 
 /// The outline on `output`, and the id of the window it goes under (None
@@ -589,14 +672,24 @@ pub fn outline(output: &Output) -> Option<(u64, Vec<SolidColorRenderElement>)> {
     if !ACTIVE.load(Ordering::Relaxed) {
         return None;
     }
-    let outline = outline_slot(output).0.lock().unwrap();
-    let (window, rects, [fill, border]) = outline.shown.as_ref()?;
+    let slot = outline_slot(output);
+    // (Written before the display was last taken out of the layout.)
+    if slot.written.load(Ordering::Relaxed) != SHOWN.load(Ordering::Relaxed) {
+        return None;
+    }
+    let outline = slot.outline.lock().unwrap();
+    let (window, rects, [fill, border, line]) = outline.shown.as_ref()?;
+    let colour = |i: usize| match i {
+        0 => *fill,
+        1..=4 => *border,
+        _ => *line,
+    };
     let elements: Vec<SolidColorRenderElement> = rects
         .iter()
         .zip(&outline.ids)
         .enumerate()
         .filter(|(_, (r, _))| !r.is_empty())
-        .map(|(i, (r, id))| SolidColorRenderElement::new(id.clone(), *r, outline.commit, if i == 0 { *fill } else { *border }, Kind::Unspecified))
+        .map(|(i, (r, id))| SolidColorRenderElement::new(id.clone(), *r, outline.commit, colour(i), Kind::Unspecified))
         .collect();
     ELEMENTS_PLACED.fetch_add(elements.len() as u64, Ordering::Relaxed);
     Some((*window, elements))
@@ -605,6 +698,11 @@ pub fn outline(output: &Output) -> Option<(u64, Vec<SolidColorRenderElement>)> {
 /// Fast atomic gate so `elements()` and `outline()` do zero locking when
 /// no move is active.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Counts each time `snap_show` writes what the displays in the layout
+/// show. A display taken out of the layout keeps what it showed, written
+/// at an earlier count, and shows none of it once it's back: its slots
+/// are written again with the rest at the next `snap_show`.
+static SHOWN: AtomicU64 = AtomicU64::new(0);
 /// Total guide pixmaps rasterized (for count-based verification).
 static PICTURES_MADE: AtomicU64 = AtomicU64::new(0);
 /// Total guide and outline render elements placed into frames (for
@@ -805,7 +903,12 @@ where
     if !ACTIVE.load(Ordering::Relaxed) {
         return Vec::new();
     }
-    let shown = slot(output).0.lock().unwrap();
+    let slot = slot(output);
+    // (Written before the display was last taken out of the layout.)
+    if slot.written.load(Ordering::Relaxed) != SHOWN.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let shown = slot.shown.lock().unwrap();
     let Some(guide) = shown.as_ref() else { return Vec::new() };
     let mut out = Vec::with_capacity(1);
     if let Some(el) = crate::render::picture(renderer, guide.at.to_f64(), &guide.picture, guide.size, None, Kind::Unspecified) {
@@ -989,7 +1092,12 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Whether `output` is in Auto-Tiling mode for `window`, or None when
     /// it has no area to place windows in (and so no guide).
     fn snap_auto(&self, window: &WindowElement, output: &Output) -> Option<bool> {
-        self.tile_area(output)?;
+        self.snap_auto_in(window, output, self.tile_area(output))
+    }
+
+    /// `snap_auto`, with `output`'s room for windows read already.
+    fn snap_auto_in(&self, window: &WindowElement, output: &Output, area: Option<Rect>) -> Option<bool> {
+        area?;
         Some(self.auto_on(output, self.showing(output)) && !self.floats(window))
     }
 
@@ -1009,6 +1117,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         let palette = theme::palette();
         let theme_gen = theme::generation();
         let mut any = false;
+        // (What a display out of the layout shows stays at the count before.)
+        let written = SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
         for output in self.space.outputs() {
             let snap = self.snap.as_ref().filter(|s| s.output == *output);
             let geo = self.space.output_geometry(output);
@@ -1016,15 +1126,19 @@ impl<B: Backend + 'static> AnvilState<B> {
             // (The outline: only a change of where or how it's drawn
             // repaints it.)
             {
-                let mut outline = outline_slot(output).0.lock().unwrap();
-                let now = snap.zip(geo).and_then(|(snap, geo)| Some((snap.window.id(), outline_rects(snap.outline?, geo.loc, scale), outline_colours(&palette))));
+                let slot = outline_slot(output);
+                let mut outline = slot.outline.lock().unwrap();
+                let now = snap.zip(geo).and_then(|(snap, geo)| Some((snap.window.id(), outline_rects(snap.outline?, geo.loc, scale, snap.window.decorated()), outline_colours(&palette))));
                 if outline.shown != now {
                     outline.shown = now;
                     outline.commit.increment();
                 }
+                slot.written.store(written, Ordering::Relaxed);
                 any |= outline.shown.is_some();
             }
-            let mut shown = slot(output).0.lock().unwrap();
+            let slot = slot(output);
+            slot.written.store(written, Ordering::Relaxed);
+            let mut shown = slot.shown.lock().unwrap();
             *shown = None;
             let (Some(snap), Some(geo)) = (snap.filter(|s| !s.hidden), geo) else { continue };
             let Some((picture, whole)) = cached_guide(&palette, &snap.guide, scale, theme_gen) else { continue };
@@ -1077,6 +1191,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Before a frame: rebuild the guide if the display's scale or theme
     /// changed while it is up, and clear it if the window closed or nothing
     /// holds the move any longer (a guide its shortcut put up has no move).
+    /// During a move, if the displays, the room for windows or the mode
+    /// changed (`Laid`), the edges and the outline are worked out again
+    /// too (`snap_relay`).
     pub fn snap_tick(&mut self) {
         self.snap_check_window();
         let Some(snap) = self.snap.as_ref() else { return };
@@ -1084,6 +1201,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !snap.window.alive() || !held {
             let window = snap.window.clone();
             self.snap_end(&window, End::Cancelled);
+            return;
+        }
+        // (Compared at each frame while a window is in hand, and worked out
+        // again only when something changed: the outline and the place let
+        // go gives stay the same.)
+        if !snap.by_keys && !self.snap_laid_still(snap) {
+            self.snap_relay();
             return;
         }
         let now = (snap.output.current_scale().fractional_scale(), theme::generation());
@@ -1099,6 +1223,73 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             self.snap_show();
         }
+    }
+
+    /// What a move on `output` is worked out from now (`Laid`).
+    fn snap_laid(&self, window: &WindowElement, output: &Output) -> Laid {
+        let area = self.tile_area(output);
+        Laid {
+            displays: self.space.outputs().filter_map(|o| self.space.output_geometry(o)).collect(),
+            scale: output.current_scale().fractional_scale(),
+            area,
+            gap: self.tile_gap(),
+            auto: self.snap_auto_in(window, output, area),
+        }
+    }
+
+    /// Whether what `snap`'s guide, edges and outline were worked out
+    /// from is as it was (`snap_laid`, read without keeping it).
+    fn snap_laid_still(&self, snap: &Snap) -> bool {
+        let (laid, output) = (&snap.laid, &snap.output);
+        if !self.space.outputs().filter_map(|o| self.space.output_geometry(o)).eq(laid.displays.iter().copied()) {
+            return false;
+        }
+        if output.current_scale().fractional_scale() != laid.scale || self.tile_gap() != laid.gap {
+            return false;
+        }
+        let area = self.tile_area(output);
+        area == laid.area && self.snap_auto_in(&snap.window, output, area) == laid.auto
+    }
+
+    /// The displays, the room for windows or the windowing mode changed
+    /// while a window is in hand (a display plugged in, taken out, moved,
+    /// turned or scaled; the margins, the gap, Deskbar's room or a panel's
+    /// changed; Auto-Tiling switched on or off), or the pointer crossed to
+    /// another display: the guide, the open edges, the zone and its
+    /// outline are worked out again for the display the pointer is on, so
+    /// what shows is what letting go does.
+    fn snap_relay(&mut self) {
+        let Some(snap) = self.snap.as_ref().filter(|s| !s.by_keys) else { return };
+        let (window, mut at, was) = (snap.window.clone(), snap.at, snap.output.clone());
+        // (The display it was over taken out: the nearest point of the
+        // displays left, where the pointer's next motion puts it.)
+        if self.space.output_under(at).next().is_none() {
+            let screens: Vec<Rect> = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).collect();
+            at = crate::input_handler::clamp_to_screens(&screens, at);
+        }
+        let Some(output) = self.space.output_under(at).next().cloned() else { return };
+        let locked = self.locked_slot_of(&window);
+        let parts = self.snap_parts(&window, &output, locked, snap.hidden);
+        // (One with no room for windows: the guide stays where it was.)
+        let output = if parts.is_some() { output } else { was.clone() };
+        let edges = snap.edges.is_some().then(|| self.snap_edges(&output)).flatten();
+        let laid = self.snap_laid(&window, &output);
+        let snap = self.snap.as_mut().unwrap();
+        (snap.laid, snap.at) = (laid, at);
+        if let Some((guide, others, auto)) = parts {
+            (snap.output, snap.guide, snap.others, snap.auto) = (output.clone(), guide, others, auto);
+        }
+        if edges.is_some() {
+            snap.edges = edges;
+        }
+        // (On another display, no zone from the one it left is kept: one
+        // shows only at an edge of this one. The edges it began at still
+        // count till the pointer leaves them: `began_at_edge`.)
+        if snap.output != was {
+            snap.zone = None;
+        }
+        self.snap_zone_at(at, true);
+        self.snap_show();
     }
 
     /// `window`'s move began (pressed at `pressed`, the pointer now at
@@ -1156,7 +1347,12 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.snap_put(window, Rect::new(to.to_i32_round(), own));
         }
         let edges = self.settings.tiling.edge_snap().then(|| self.snap_edges(&output)).flatten();
-        let began_at_edge = edges.as_ref().and_then(|e| e.zone(pointer, if finger { TOUCH_REACH } else { EDGE_REACH })).is_some();
+        // (Where it was pressed, on the display it was pressed on: a press
+        // inside the screen whose first motion reaches an edge, as a quick
+        // one does, shows that edge's zone at once.)
+        let reach = if finger { TOUCH_REACH } else { EDGE_REACH };
+        let began_at_edge = edges.is_some() && self.space.output_under(pressed).next().and_then(|o| self.snap_edges(o)).and_then(|e| e.zone(pressed, reach)).is_some();
+        let laid = self.snap_laid(window, &output);
         self.snap = Some(Snap {
             window: window.clone(),
             output,
@@ -1175,6 +1371,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             zone: None,
             outline: None,
             began_at_edge,
+            at: pointer,
+            laid,
         });
         self.snap_show();
         Some(initial)
@@ -1184,8 +1382,11 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// as they are now.
     fn snap_edges(&self, output: &Output) -> Option<Edges> {
         let display = self.space.output_geometry(output)?;
+        let scale = output.current_scale().fractional_scale();
+        // (As Smithay works out `display`'s size, before rounding it up.)
+        let exact = output.current_mode().map_or(display.size.to_f64(), |m| output.current_transform().transform_size(m.size).to_f64().to_logical(scale));
         let others: Vec<Rect> = self.space.outputs().filter(|o| *o != output).filter_map(|o| self.space.output_geometry(o)).collect();
-        Some(Edges::of(display, &others))
+        Some(Edges::of(display, exact, scale, &others))
     }
 
     /// The guide's shortcut (`Shortcut::ShowPlaces`) for `window`, pressed
@@ -1337,6 +1538,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             zone: None,
             outline: None,
             began_at_edge: false,
+            // (Put up with no move: nothing is worked out again but its
+            // picture, `snap_tick`.)
+            at: Point::default(),
+            laid: Laid::default(),
         })
     }
 
@@ -1388,43 +1593,53 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// the outline of where letting go puts the window, and the guide
     /// draws that place's key pressed. Only a change of zone draws.
     pub fn snap_motion(&mut self, window: &WindowElement, pointer: Point<f64, Logical>) {
-        let Some(snap) = self.snap.as_ref().filter(|s| s.window == *window && !s.by_keys) else { return };
-        let on = self.space.output_under(pointer).next().cloned();
-        if let Some(output) = on
-            && output != snap.output
-        {
-            let locked_tile = self.locked_slot_of(window);
-            if let Some((guide, others, auto)) = self.snap_parts(window, &output, locked_tile, snap.hidden) {
-                let edges = snap.edges.is_some().then(|| self.snap_edges(&output)).flatten();
-                let snap = self.snap.as_mut().unwrap();
-                (snap.output, snap.guide, snap.others, snap.auto) = (output, guide, others, auto);
-                (snap.edges, snap.zone, snap.outline, snap.began_at_edge) = (edges, None, None, false);
-                self.snap_show();
-            }
+        let Some(snap) = self.snap.as_mut().filter(|s| s.window == *window && !s.by_keys) else { return };
+        snap.at = pointer;
+        let output = snap.output.clone();
+        if self.space.output_under(pointer).next().is_some_and(|on| *on != output) {
+            self.snap_relay();
+        } else if self.snap_zone_at(pointer, false) {
+            self.snap_show();
         }
-        self.snap_edge(pointer);
     }
 
-    /// The zone of the edge `pointer` is at, shown if it changed.
-    fn snap_edge(&mut self, pointer: Point<f64, Logical>) {
-        let Some(snap) = self.snap.as_mut() else { return };
-        let Some(edges) = snap.edges.as_ref() else { return };
-        // (Once shown, it stays till the pointer is a few points back.)
-        let reach = if snap.finger { TOUCH_REACH } else { EDGE_REACH } + if snap.zone.is_some() { EDGE_LEAVE } else { 0.0 };
+    /// The zone of the edge `pointer` is at, and its outline: true if
+    /// either changed. A motion works the outline out only when the zone
+    /// changes; `again` works it out whatever the zone (the room for
+    /// windows may have changed: `snap_relay`).
+    fn snap_zone_at(&mut self, pointer: Point<f64, Logical>, again: bool) -> bool {
+        let Some(snap) = self.snap.as_mut() else { return false };
+        let Some(edges) = snap.edges.as_ref() else { return false };
+        let reach = if snap.finger { TOUCH_REACH } else { EDGE_REACH };
         let mut zone = edges.zone(pointer, reach);
+        // (Once shown, a zone stays till the pointer is a few points
+        // further in. That margin keeps it and gives no other zone.)
+        if zone.is_none() && snap.zone.is_some() && edges.zone(pointer, reach + EDGE_LEAVE) == snap.zone {
+            zone = snap.zone;
+        }
         if snap.began_at_edge {
             snap.began_at_edge = zone.is_some();
             zone = None;
         }
-        if zone == snap.zone {
-            return;
+        if zone == snap.zone && !again {
+            return false;
         }
+        let mut changed = zone != snap.zone;
         snap.zone = zone;
         snap.guide.lit = zone.and_then(letter_of);
         let snap = self.snap.as_ref().unwrap();
         let outline = zone.and_then(|z| self.snap_frame(snap, z));
-        self.snap.as_mut().unwrap().outline = outline;
-        self.snap_show();
+        let snap = self.snap.as_mut().unwrap();
+        changed |= outline != snap.outline;
+        snap.outline = outline;
+        changed
+    }
+
+    /// Whether an edge's zone shows for `window`'s move: let go, the
+    /// window goes there, so no window under the pointer takes it as one
+    /// of its tabs (`grabs.rs`).
+    pub(crate) fn snap_at_edge(&self, window: &WindowElement) -> bool {
+        self.snap.as_ref().is_some_and(|s| s.window == *window && !s.by_keys && s.zone.is_some())
     }
 
     /// The move ended. True if the guide placed the window (a key was
@@ -1432,9 +1647,14 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// restored it (Escape); false if it was let go by the pointer/finger
     /// with no key pressed, away from the edges.
     pub fn snap_end(&mut self, window: &WindowElement, how: End) -> bool {
+        // (Let go before the frame that would have shown a change to the
+        // displays or the mode: what letting go does follows them.)
+        if how == End::Dropped && self.snap.as_ref().is_some_and(|s| s.window == *window && !s.by_keys && !self.snap_laid_still(s)) {
+            self.snap_relay();
+        }
         let Some(snap) = self.snap.take_if(|s| s.window == *window && !s.by_keys) else { return false };
         self.snap_show();
-        match (how, snap.picked.or(snap.zone)) {
+        let placed = match (how, snap.picked.or(snap.zone)) {
             (End::Cancelled, _) => {
                 self.snap_arrange(window, &snap.before);
                 Self::set_own_frame(window, snap.pre);
@@ -1443,44 +1663,44 @@ impl<B: Backend + 'static> AnvilState<B> {
                     self.auto.changed();
                     self.auto_tick();
                 }
-                true
+                return true;
             }
-            // Let go with no key pressed: stays where it was let go (in
-            // Auto-Tiling mode, `grabs.rs` calls `auto_dropped`, matching
-            // the preference switched off).
-            (End::Dropped, None) => {
-                if !snap.auto && (snap.before.tile.is_some() || snap.before.zoomed) {
-                    self.forget_own_frame(window);
-                }
-                false
-            }
-            (End::Dropped, Some(place)) => {
-                self.snap_keep(&snap, place);
-                true
-            }
+            (End::Dropped, Some(place)) => self.snap_keep(&snap, place),
+            (End::Dropped, None) => false,
+        };
+        // Let go with no key pressed, or where its place can't be had
+        // after all (its slot not taken: `snap_keep`): it stays where it
+        // was let go (in Auto-Tiling mode, `grabs.rs` calls
+        // `auto_dropped`, matching the preference switched off).
+        if !placed && !snap.auto && (snap.before.tile.is_some() || snap.before.zoomed) {
+            self.forget_own_frame(window);
         }
+        placed
     }
 
     /// Apply `place` chosen by a key during a move (or the edge it was let
     /// go at): in Auto-Tiling mode,
     /// lock into the slot (or unlock / swap / zoom); in Standard mode, tile,
-    /// zoom, or swap with the chosen window.
-    fn snap_keep(&mut self, snap: &Snap, place: Place) {
+    /// zoom, or swap with the chosen window. False if nothing was placed:
+    /// the slot couldn't be locked (the display no longer auto-tiles),
+    /// or the place has gone (its display, the window to swap with).
+    fn snap_keep(&mut self, snap: &Snap, place: Place) -> bool {
         let (window, before) = (&snap.window, snap.before);
         if snap.auto {
             self.auto_stop_moving(window);
             tracing::info!(window = window.id(), place = %place.name(), "placed via drag guide in auto-tiling");
             match place {
-                Place::Tile(tile) => {
-                    self.lock_slot_on(window, &snap.output, tile);
-                }
+                Place::Tile(tile) => return self.lock_slot_on(window, &snap.output, tile),
                 Place::Unlock(_) => {
                     self.lock_slot(window, None);
                 }
                 Place::Whole => {
                     self.auto.changed();
                     self.auto_tick();
-                    self.zoom_window(window);
+                    // (On the display the outline was on, whichever the
+                    // window's middle is over.)
+                    let area = self.tile_area(&snap.output);
+                    self.zoom_window_into(window, area);
                 }
                 Place::Window(id) => {
                     if let Some(other) = self.window_by_id(id) {
@@ -1494,13 +1714,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                 }
             }
-            return;
+            return true;
         }
         self.auto_stop_moving(window);
         tracing::info!(window = window.id(), place = %place.name(), "placed via drag guide");
         let arranged = before.tile.is_some() || before.zoomed;
         let own = if arranged { snap.pre.unwrap_or(Rect::new(before.frame.loc, snap.own)) } else { before.frame };
-        let Some(frame) = self.snap_frame(snap, place) else { return };
+        let Some(frame) = self.snap_frame(snap, place) else { return false };
         let free = Arranged { frame, tile: None, part: None, zoomed: false, zoomed_from: None };
         match place {
             Place::Tile(tile) => {
@@ -1511,10 +1731,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.snap_arrange(window, &Arranged { zoomed: true, ..free });
                 Self::set_own_frame(window, Some(own));
             }
-            Place::Unlock(_) => {}
+            Place::Unlock(_) => return false,
             Place::Window(id) => {
-                let Some(theirs) = snap.others.iter().find(|(i, _)| *i == id).map(|(_, a)| *a) else { return };
-                let Some(other) = self.window_by_id(id) else { return };
+                let Some(theirs) = snap.others.iter().find(|(i, _)| *i == id).map(|(_, a)| *a) else { return false };
+                let Some(other) = self.window_by_id(id) else { return false };
                 let their_own = other.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow()).unwrap_or(theirs.frame);
                 self.snap_arrange(&other, &before);
                 other.meta().glow.set(Some((std::time::Instant::now(), GLOW_FADE)));
@@ -1523,6 +1743,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Self::set_own_frame(window, (theirs.tile.is_some() || theirs.zoomed).then_some(own));
             }
         }
+        true
     }
 
     /// `window`'s frame is to be `frame`, gliding there.

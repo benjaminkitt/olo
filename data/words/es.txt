@@ -33320,7 +33320,7 @@ Skip spacing for a single auto-tiled window
 Omitir el espacio si solo hay una ventana en mosaico automático
 
 Snap at screen edges
-Ajustar en los bordes de la pantalla
+Acoplar en los bordes de la pantalla
 
 Spacing
 Espaciado

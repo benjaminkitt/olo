@@ -4662,6 +4662,10 @@ mod settings_tests {
         old["tiling"].as_object_mut().unwrap().remove("new_window_place");
         old["tiling"]["gap"] = serde_json::json!(12);
         assert_eq!(set(old), NewWindowPlace::Center);
+        // One that sends no tiling settings at all: still the middle.
+        let mut none = serde_json::to_value(&current).unwrap();
+        none.as_object_mut().unwrap().remove("tiling");
+        assert_eq!(set(none), NewWindowPlace::Center);
         // A newer one choosing the cascade again, as Defaults does: the cascade.
         let mut cascade = serde_json::to_value(&current).unwrap();
         cascade["tiling"]["new_window_place"] = serde_json::json!("cascade");
@@ -4692,15 +4696,22 @@ mod settings_tests {
         old["tiling"].as_object_mut().unwrap().remove("edge_snap");
         old["tiling"]["gap"] = serde_json::json!(12);
         assert!(set(old));
-        // A newer one turning it off: off.
+        // One that sends no tiling settings at all: still on.
+        let mut none = serde_json::to_value(&current).unwrap();
+        none.as_object_mut().unwrap().remove("tiling");
+        assert!(set(none));
+        // A newer one turning it off, as Defaults does: off.
         let mut off = serde_json::to_value(&current).unwrap();
         off["tiling"]["edge_snap"] = serde_json::json!(false);
         assert!(!set(off));
-        // A settings file from before it: off, said, so Revert goes back to it.
-        let mut loaded: Settings = serde_json::from_str(r#"{"tiling":{"gap":4,"snap":true}}"#).unwrap();
-        assert_eq!(loaded.tiling.edge_snap, None);
-        normalize_loaded_settings(&mut loaded);
-        assert_eq!(loaded.tiling.edge_snap, Some(false));
+        // A settings file from before it, or with no tiling settings at
+        // all: off, said, so Revert goes back to it.
+        for file in [r#"{"tiling":{"gap":4,"snap":true}}"#, "{}"] {
+            let mut loaded: Settings = serde_json::from_str(file).unwrap();
+            assert_eq!(loaded.tiling.edge_snap, None);
+            normalize_loaded_settings(&mut loaded);
+            assert_eq!(loaded.tiling.edge_snap, Some(false));
+        }
     }
 
     #[cfg(feature = "udev")]

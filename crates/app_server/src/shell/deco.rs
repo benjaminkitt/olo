@@ -470,6 +470,18 @@ pub fn content_offset() -> Point<i32, Logical> {
     (BORDER, TAB_HEIGHT + BORDER).into()
 }
 
+/// Where a window with Olo's frame whose frame is `frame` (logical, from
+/// its display's top left) is drawn at `scale`, in device pixels: its
+/// left, top, right and bottom. Its border and its content round apart
+/// (`render_elements`), so at 150 % the frame drawn can be a pixel wider
+/// and taller than `frame` scaled as a whole.
+pub fn drawn_frame(frame: Rectangle<i32, Logical>, scale: f64) -> (i32, i32, i32, i32) {
+    let px = |l: i32| (f64::from(l) * scale).round() as i32;
+    let content = frame.size - extra_size();
+    let (x0, y0, border) = (px(frame.loc.x), px(frame.loc.y), px(BORDER));
+    (x0, y0, x0 + 2 * border + px(content.w), y0 + px(TAB_HEIGHT + BORDER) + px(content.h) + border)
+}
+
 impl Default for Decoration {
     fn default() -> Self {
         Decoration {

@@ -505,8 +505,11 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             // One with no places (`snap_begin`), zoomed, unzooms as it's
             // taken away, under the pointer.
             // (A finger working the pointer has a band at the screen's
-            // edges, as one moving a window that takes touch has.)
-            let finger = data.touch_pointer.is_some();
+            // edges, as one moving a window that takes touch has: when it
+            // made the press that reached the seat, the first of that
+            // button's, and not a mouse beside a finger resting on the
+            // screen.)
+            let finger = data.seat_buttons.iter().find(|(_, b)| *b == self.start_data.button).is_some_and(|(by, _)| by == crate::input_handler::TOUCH_POINTER_DEVICE);
             match data.snap_begin(&self.window, from, self.start_data.location, event.location, self.inside, finger) {
                 Some(at) => self.initial_window_location = at,
                 None => {
@@ -548,8 +551,9 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             return;
         }
         // Over another of its app's windows (a window let go on another's
-        // tab strip becomes tabs there): its app is told.
-        let over = data.own_window_under(&self.window, event.location);
+        // tab strip becomes tabs there): its app is told. Not while an
+        // edge's outline shows, since letting go puts it there.
+        let over = if data.snap_at_edge(&self.window) { None } else { data.own_window_under(&self.window, event.location) };
         if over.is_some() || self.over.is_some() {
             crate::window_drop::tell(&self.window, over.as_ref().map(|(w, at)| (w, *at)), false);
         }

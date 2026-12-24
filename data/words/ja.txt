@@ -32948,7 +32948,7 @@ Layout
 配置
 
 Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
-辺で離すと画面の半分、隅で離すと4分の1、上端で離すと画面全体に配置します。
+左右の端で離すと画面の半分、隅で離すと4分の1、上端で離すと画面全体に配置します。
 
 Main windows:
 メインウインドウ数:

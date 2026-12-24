@@ -2563,6 +2563,9 @@ pub struct Settings {
     /// their defaults (read once, into `keyboard.profile`: [`Settings::migrate`]).
     #[serde(skip_serializing)]
     pub shortcuts: Option<ShortcutSettings>,
+    /// Left out altogether by a client, it keeps the settings a client
+    /// may leave out inside it (`TilingSettings::deserialized_omitted`).
+    #[serde(default = "TilingSettings::deserialized_omitted")]
     pub tiling: TilingSettings,
     pub tracker: TrackerSettings,
     /// Olo's Google Chrome (Preferences ▸ Google Chrome).

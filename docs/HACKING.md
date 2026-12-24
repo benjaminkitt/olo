@@ -15890,23 +15890,49 @@ it there as the key would:
 - The pointer has to be on the edge's outermost point (`EDGE_REACH`,
   1 pt): the first at the left and top, the last at the right and
   bottom, where a pointer that comes in whole points stops (Remote
-  Desktop's is kept on `0 … w - 1`). A finger counts within 16 pt
-  (`TOUCH_REACH`). Once a zone shows, it
+  Desktop's is kept on `0 … w - 1`). The right and bottom are measured
+  from where the display's picture ends (`Edges::far`), not from its
+  size rounded up to whole points, and reach at least a device pixel:
+  at 150 % a display 2048 pixels wide is 1365⅓ pt, and the last pixel,
+  at 1364⅔, is the edge. A finger counts within 16 pt (`TOUCH_REACH`)
+  when the finger made the press that moves the window (the first
+  device in `seat_buttons` to hold its button). Once a zone shows, it
   stays until the pointer is 8 pt further in (`EDGE_LEAVE`), so a hand
-  that shakes at the edge doesn't make it flicker.
+  that shakes at the edge doesn't make it flicker. That margin keeps
+  only the zone shown: another zone shows only at its own edge.
 - Where another display continues past an edge, that stretch is a way
   across, not a zone (`Edges::of`, worked out when the move begins and
   again when the pointer crosses onto another display).
-- A move that begins at an edge (a tab taken at the top of the screen)
+- A move pressed at an edge (a tab taken at the top of the screen)
   shows nothing until the pointer has left every edge once, so taking a
-  window out of a zoom doesn't put it straight back.
+  window out of a zoom doesn't put it straight back. It counts where the
+  press was, on its display, so a quick move whose first motion reaches
+  an edge shows that edge at once, and it carries across displays: a
+  tab slid along the top onto the display beside it still shows nothing.
+- While the window is in hand, each frame compares what the edges and
+  the outline were worked out from (`Laid`: the displays' frames, the
+  display's scale, its room for windows, the gaps, and whether it
+  auto-tiles) and works them out again when that changed
+  (`snap_relay`): a display plugged in, taken out, moved or scaled, new
+  margins, Deskbar's room, or Auto-Tiling switched on or off. Letting
+  go checks again first, so the window goes where the outline shows.
+- While an edge's outline shows, the window under the pointer isn't
+  told it could take the dragged one as a tab (`snap_at_edge`), since
+  letting go puts it at the edge. A finger called off by the touch
+  screen puts the window back, as Escape does.
 - It applies only to the windows the guide places (`Self::placeable`),
   and never to the guide a shortcut shows (`by_keys`).
 
 What the person sees is a tinted outline of the tile the window would
 take (`snap_frame`, the same frame the key gives, gaps and margins
 included: fill and border in the palette's `keyboard_navigation` colour,
-18% and 90%, the border 2 pt in whole device pixels), drawn under the
+18% and 90%, the border 2 pt in whole device pixels, and just inside
+it a line 1 pt wide, at least a device pixel, in `ink_on` that colour
+at 60%, so the outline shows on any wallpaper, Be Blue in light mode
+and Aqua in dark included). A window with Olo's frame is outlined where
+its frame is drawn (`deco::drawn_frame`: the border and the content
+round apart, so at 150 % that can be a pixel more than the frame
+scaled as a whole). It is drawn under the
 dragged window and over the rest (`snap::outline`, placed by
 `render::space_elements` right after that window). The window doesn't
 glide or change size while the outline shows; it stays under the
@@ -16182,10 +16208,13 @@ and cached (`DRAWN`): pointer motion on one display makes zero new
 pictures, and `snap::elements` checks an atomic `ACTIVE` flag so idle
 frames do zero locking and place zero elements (`SnapInfo::pictures_made`
 and `SnapInfo::elements_placed` report both counts). Scale or theme changes
-during a drag rebuild the guide in `snap_tick`. The edge outline is five
+during a drag rebuild the guide in `snap_tick`. The edge outline is nine
 solid-colour rectangles (`SolidColorRenderElement`), not a picture: it
 changes only when the zone does, which moves its commit counter, so a
-pointer moving along one zone repaints nothing of it. A key drawn pressed
+pointer moving along one zone repaints nothing of it. Each display keeps
+its outline and guide in a slot stamped with the write that filled it
+(`SHOWN`): a display taken out keeps an old stamp, and back again it
+draws nothing from before. A key drawn pressed
 is part of the guide's cache key, so each lit key is one picture, made
 the first time and kept.
 

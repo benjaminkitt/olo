@@ -2260,10 +2260,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // A pointer-only cancel leaves native touch running. The finger
         // acting as the pointer goes as lost input does (`buttons_gone`):
         // its press is let go of, and a window it held down on in the
-        // Overview goes back rather than being dropped.
+        // Overview goes back rather than being dropped. A window it was
+        // moving by its tab goes back too, as Escape and a cancelled
+        // native touch put it, and isn't placed at the edge it was at.
+        // (Only the move its press ends: one another device still holds
+        // goes on, and the flag is cleared after.)
         self.touch_screens.forget(|contact| contact.route == Route::Native && native);
         if pointer {
+            self.move_cancelled = self.pointer_hold() == crate::shell::Hold::Moving;
             self.buttons_gone(Some(TOUCH_POINTER_DEVICE));
+            self.move_cancelled = false;
         }
         if native && let Some(handle) = self.seat.get_touch() {
             self.touch_sent = false;

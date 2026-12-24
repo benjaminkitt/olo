@@ -8,7 +8,7 @@ use super::{
     BTN_LEFT, DragWindow, KEY_ESC, Reply, Request, SnapInfo, SyntheticEvent, TestServer, Tile, approx_part, find_arranged, find_win, open_pair, pump_all, release_left, start_drag, tap_key,
     wait_settled, wait_until,
 };
-use olo_protocol::{Frame, TouchPhase};
+use olo_protocol::{Frame, OutputConfig, Settings, TouchPhase};
 
 const ON: &str = r#"{"tiling":{"edge_snap":true}}"#;
 
@@ -30,6 +30,24 @@ fn move_to(server: &TestServer, wins: &mut [&mut DragWindow], (x, y): (f64, f64)
 /// The letters drawn pressed on the guide.
 fn lit(snap: &SnapInfo) -> String {
     snap.pads.iter().filter(|p| p.inside).map(|p| p.letter.as_str()).collect()
+}
+
+/// Display `name` as it is drawn: its screenshot, a pixel to a device
+/// pixel, `tag` naming the file.
+fn shot(server: &TestServer, name: &str, tag: &str) -> image::RgbImage {
+    let path = server.guard.dir.join(format!("shot-{tag}.png"));
+    let to = path.to_string_lossy().into_owned();
+    let reply = server.request(&Request::Screenshot { path: to, output: Some(name.into()), window: None, border: true, pointer: false, format: olo_protocol::ImageFormat::Png, as_shown: false });
+    assert_eq!(reply, Reply::Ok, "screenshot {tag}");
+    image::open(&path).expect("the screenshot").to_rgb8()
+}
+
+/// The settings app_server has, changed by `change` and sent back, as
+/// Preferences does.
+fn change_settings(server: &TestServer, change: impl FnOnce(&mut Settings)) {
+    let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    change(&mut settings);
+    assert_eq!(server.request(&Request::SetSettings { settings }), Reply::Ok);
 }
 
 /// Press the pointer on window `id`'s tab at height `y` and move it along
@@ -79,6 +97,10 @@ fn an_edge_shows_where_the_window_goes_and_letting_go_puts_it_there() {
     assert_eq!(move_to(&server, wins, (6.0, h / 2.0), Some("Left")).pictures_made, pictures);
     let away = move_to(&server, wins, (12.0, h / 2.0), None);
     assert_eq!((away.outline, lit(&away)), (None, String::new()), "the outline goes a few points from the edge");
+    // Those few points keep the zone shown and give no other: from the
+    // left edge straight to a few points from the right one, nothing.
+    move_to(&server, wins, (0.0, h / 2.0), Some("Left"));
+    move_to(&server, wins, (w - 4.0, h / 2.0), None);
 
     // Corners give quarters, the bottom corners too; the top gives the
     // whole screen, the bottom's middle nothing. A pointer that comes in
@@ -149,15 +171,29 @@ fn an_edge_shows_where_the_window_goes_and_letting_go_puts_it_there() {
 
 /// A window taken by its tab at the top of the screen doesn't fill it at
 /// once, nor when it's slid along the top from the corner where it was
-/// taken: the edges count once the pointer has left them.
+/// taken, onto the display beside it too: the edges count once the
+/// pointer has left them. One taken away from the edges counts the edge
+/// its first motion reaches, as a quick move does.
 #[test]
 fn a_window_taken_at_the_top_fills_the_screen_only_after_leaving_the_top() {
-    let server = TestServer::start_with_settings("2560x1600", Some(r#"{"tiling":{"edge_snap":true,"margin":0}}"#));
+    let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(r#"{"tiling":{"edge_snap":true,"margin":0}}"#));
+    let second = display(&server, "HEADLESS-2");
+    assert_eq!(second.y, 0, "the second display's top is level with the first's");
     let mut a = DragWindow::open(&server, "Alpha", "olo.test.alpha", 360, 240);
     let id = wait_until(&server, &mut [&mut a], "mapped", |s| s.list_windows().iter().find(|w| w.title == "Alpha" && w.frame.is_some()).map(|w| w.id));
     let wins = &mut [&mut a];
-    assert_eq!(server.request(&Request::RunShortcut { id: "zoom".into(), window: Some(id), output: None }), Reply::Ok);
-    wait_until(&server, wins, "zoomed", |s| (find_arranged(s, id).zoomed && !find_win(s, id).settling).then_some(()));
+    let _ = server.request(&Request::Place { id, frame: Frame { x: 400, y: 300, width: 360, height: 240 } });
+    wait_settled(&server, wins, id);
+
+    // Pressed on its tab, and the first motion at the top: the whole
+    // screen, shown at once.
+    let tab = find_win(&server, id).tab_frame.expect("its tab");
+    let x = f64::from(tab.x) + f64::from(tab.width) / 2.0;
+    server.synth(vec![SyntheticEvent::Move { x, y: f64::from(tab.y) + 8.0 }, SyntheticEvent::Button { button: BTN_LEFT, pressed: true }]);
+    server.ping();
+    move_to(&server, wins, (x, 0.0), Some("Whole"));
+    release_left(&server);
+    wait_until(&server, wins, "let go at the top: zoomed", |s| (find_win(s, id).zoomed && !find_win(s, id).settling).then_some(()));
     assert_eq!(find_win(&server, id).tab_frame.map(|t| t.y), Some(0), "with no margin, a zoomed window's tab is at the top");
 
     // Taken at the top left and slid along the top: nothing shows, and
@@ -178,7 +214,20 @@ fn a_window_taken_at_the_top_fills_the_screen_only_after_leaving_the_top() {
     move_to(&server, wins, (x, 100.0), None);
     move_to(&server, wins, (x, 0.0), Some("Whole"));
     release_left(&server);
-    wait_until(&server, wins, "let go at the top: zoomed", |s| (find_arranged(s, id).zoomed && !find_win(s, id).settling).then_some(()));
+    wait_until(&server, wins, "let go at the top: zoomed", |s| (find_win(s, id).zoomed && !find_win(s, id).settling).then_some(()));
+
+    // Taken at the top and slid along it onto the second display: still
+    // the top the move began at.
+    let x = take_tab_at(&server, wins, id, 0.5, 12.0);
+    for at in [f64::from(second.x) + 1.0, f64::from(second.x) + 400.0] {
+        server.synth(vec![SyntheticEvent::Move { x: at, y: 0.5 }]);
+        wait_until(&server, wins, "the guide on the second display", |s| (s.snap().output.as_deref() == Some("HEADLESS-2")).then_some(()));
+        assert_eq!(server.snap().zone, None, "slid along the top onto the second display");
+    }
+    release_left(&server);
+    let placed = wait_settled(&server, wins, id);
+    assert!(!placed.zoomed && !placed.tiled, "let go at the top the move began at, on the second display: its own size");
+    assert!(x < f64::from(second.x), "taken on the first display");
 }
 
 /// An edge shared with another display is a way across and never snaps,
@@ -264,4 +313,180 @@ fn with_the_guide_off_an_edge_still_places_the_window() {
     release_left(&server);
     let tiled = wait_settled(&server, wins, id_a);
     assert_eq!(tiled.frame, Some(outline), "let go: where the outline was");
+}
+
+/// At 150 % a display 2048 device pixels wide is 1365⅓ points, which the
+/// layout rounds up to 1366. A pointer that comes in whole device pixels
+/// (Remote Desktop's) stops on the last one, at 1364⅔: that is the right
+/// edge, and the last row is the bottom.
+#[test]
+fn at_a_fractional_scale_the_last_pixel_is_the_edge() {
+    let server = TestServer::start_with_settings("2048x1536", Some(ON));
+    let scale = OutputConfig { scale: Some(1.5), ..Default::default() };
+    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-1".into(), config: scale }), Reply::Ok);
+    let (mut a, mut b, id_a, _, _) = open_pair(&server);
+    let wins = &mut [&mut a, &mut b];
+    let (right, bottom) = (2047.0 / 1.5, 1535.0 / 1.5);
+
+    start_drag(&server, wins, id_a, true);
+    move_to(&server, wins, (right, bottom / 2.0), Some("Right"));
+    move_to(&server, wins, (right / 2.0, bottom / 2.0), None);
+    move_to(&server, wins, (right, bottom), Some("BottomRight"));
+    move_to(&server, wins, (right / 2.0, bottom / 2.0), None);
+    move_to(&server, wins, (40.0, bottom), Some("BottomLeft"));
+    tap_key(&server, KEY_ESC);
+    release_left(&server);
+}
+
+/// The displays and the room for windows changing while a window is in
+/// hand at an edge: the outline follows at once, with no motion, and
+/// letting go puts the window where it shows. A display taken out and
+/// put back shows no outline it had before. The outline is drawn as a
+/// border with a line just inside it, of the ink drawn on the border's
+/// colour, so it shows on any wallpaper.
+#[test]
+fn the_outline_follows_the_displays_while_the_window_is_in_hand() {
+    let server = TestServer::start_with_settings("2560x1600,2560x2048", Some(ON));
+    let (first, second) = (display(&server, "HEADLESS-1"), display(&server, "HEADLESS-2"));
+    let (mut a, mut b, id_a, _, area) = open_pair(&server);
+    let wins = &mut [&mut a, &mut b];
+    let (right_edge, middle) = (f64::from(first.x + first.width) - 0.001, f64::from(first.height) / 2.0);
+    let plug = |plugged: bool| assert_eq!(server.request(&Request::PlugDisplay { name: "HEADLESS-2".into(), plugged }), Reply::Ok);
+
+    // The first display's right edge is the way to the second: nothing.
+    start_drag(&server, wins, id_a, true);
+    move_to(&server, wins, (right_edge, middle), None);
+    // The second taken out: that edge stops the pointer now, and gives
+    // the right half.
+    plug(false);
+    let half = wait_until(&server, wins, "the right half once the second display is out", |s| s.snap().outline.filter(|_| s.snap().zone.as_deref() == Some("Right")));
+    assert_eq!((half.x + half.width, half.y, half.height), (area.x + area.width, area.y, area.height), "the right half of the first display");
+    // New margins: the outline moves in with them.
+    change_settings(&server, |s| s.tiling.margin = 40);
+    let narrower = wait_until(&server, wins, "the outline inside the new margins", |s| s.snap().outline.filter(|o| *o != half));
+    assert_eq!((narrower.x + narrower.width, narrower.y, narrower.height), (half.x + half.width - 32, half.y + 32, half.height - 64), "32 points further in on each side");
+    // Put back: a way across again.
+    plug(true);
+    wait_until(&server, wins, "no outline at the way across", |s| (s.snap().zone.is_none() && s.snap().outline.is_none()).then_some(()));
+    change_settings(&server, |s| s.tiling.margin = 8);
+
+    // Below the first display, the second's left edge: its left half,
+    // drawn as a border 2 pt wide, then the line, 1 pt, then the fill.
+    let edge = f64::from(second.x);
+    let left = move_to(&server, wins, (edge, f64::from(first.height + 100)), Some("Left")).outline.unwrap();
+    let drawn = shot(&server, "HEADLESS-2", "outline");
+    // (The second display is at 200 %: its picture is twice its points.)
+    let scale = drawn.width() / u32::try_from(second.width).unwrap();
+    assert_eq!(scale, 2);
+    let row = u32::try_from(left.y + 100 - second.y).unwrap() * scale;
+    let x0 = u32::try_from(left.x - second.x).unwrap() * scale;
+    let px = |x: u32| drawn.get_pixel(x, row).0;
+    let (desktop, border, line, fill) = (px(x0 - 1), px(x0), px(x0 + 2 * scale), px(x0 + 3 * scale));
+    let runs: Vec<[u8; 3]> = (x0..x0 + 3 * scale).map(px).collect();
+    assert_eq!(runs, [border, border, border, border, line, line], "a border 2 pt wide, then the line, 1 pt");
+    // (So it shows on a desktop of the same blue as itself, as the
+    // headless one is, Be Blue's: WCAG's contrast ratio.)
+    let luminance = |p: [u8; 3]| {
+        let lin = |c: u8| {
+            let c = f64::from(c) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2])
+    };
+    let contrast = |a: [u8; 3], b: [u8; 3]| {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    for (what, against) in [("the desktop", desktop), ("the border", border), ("the fill", fill)] {
+        assert!(contrast(line, against) >= 2.5, "the line {line:?} stands out from {what} {against:?}");
+    }
+
+    // The second display taken out with the window held there, and put
+    // back: the outline it showed isn't drawn on it again.
+    plug(false);
+    wait_until(&server, wins, "the guide on the first display", |s| (s.snap().output.as_deref() == Some("HEADLESS-1")).then_some(()));
+    plug(true);
+    let again = shot(&server, "HEADLESS-2", "again");
+    let blank = again.get_pixel(x0 + 1200, row).0;
+    for x in [x0, x0 + 4, x0 + 6, x0 + 400] {
+        assert_eq!(again.get_pixel(x, row).0, blank, "the outline from before the display was taken out, at {x}");
+    }
+    tap_key(&server, KEY_ESC);
+    release_left(&server);
+}
+
+/// In Auto-Tiling mode, a window taken from one display's tiles to
+/// another display's edge is placed on that display: locked into its
+/// slot there, in that display's tiles, or zoomed there, even with most
+/// of the window still over the display it came from. With that display
+/// switched to Standard mode while the window is in hand, let go at the
+/// edge the window is tiled there.
+#[test]
+fn in_auto_tiling_an_edge_of_another_display_places_the_window_there() {
+    let server = TestServer::start_with_settings("2560x1600,2560x2048", Some(ON));
+    // The second display to the left of the first, tops level.
+    let second = display(&server, "HEADLESS-2");
+    let beside = OutputConfig { position: Some((-second.width, 0)), ..Default::default() };
+    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config: beside }), Reply::Ok);
+    let (first, second) = (display(&server, "HEADLESS-1"), display(&server, "HEADLESS-2"));
+    assert_eq!((second.x + second.width, second.y), (first.x, first.y), "the second display to the left of the first: {first:?} {second:?}");
+    // (Both windows open on the first display, the pointer's.)
+    server.synth(vec![SyntheticEvent::Move { x: f64::from(first.x + first.width / 2), y: f64::from(first.height / 2) }]);
+    let (mut a, mut b, id_a, id_b, _) = open_pair(&server);
+    let wins = &mut [&mut a, &mut b];
+    for id in [id_a, id_b] {
+        assert_eq!(find_win(&server, id).output.as_deref(), Some("HEADLESS-1"));
+    }
+    for output in ["HEADLESS-1", "HEADLESS-2"] {
+        let _ = server.request(&Request::SetAutoTiling { on: Some(true), workspace: None, output: Some(output.into()) });
+    }
+    wait_until(&server, wins, "auto-tiling", |s| (find_win(s, id_a).tiled && find_win(s, id_b).tiled).then_some(()));
+    wait_settled(&server, wins, id_a);
+    wait_settled(&server, wins, id_b);
+    let (left, middle) = (f64::from(second.x), f64::from(second.y + second.height) / 2.0);
+
+    // Alpha to the second display's left edge: locked left there, and
+    // Beta has the first display to itself.
+    start_drag(&server, wins, id_a, true);
+    let outline = move_to(&server, wins, (left, middle), Some("Left")).outline.unwrap();
+    release_left(&server);
+    let locked = wait_until(&server, wins, "Alpha locked left on the second display", |s| {
+        let w = find_win(s, id_a);
+        (w.locked_slot == Some(Tile::Left) && w.output.as_deref() == Some("HEADLESS-2") && !w.settling && s.snap().window.is_none()).then_some(w)
+    });
+    assert_eq!(locked.frame, Some(outline), "where the outline was");
+    let beta = wait_settled(&server, wins, id_b);
+    assert_eq!((beta.output.as_deref(), beta.locked_slot), (Some("HEADLESS-1"), None), "Beta stays on the first display, unlocked");
+
+    // Beta, the first display's width, to the second display's top near
+    // its right end, most of it still over the first: zoomed on the
+    // second.
+    start_drag(&server, wins, id_b, true);
+    let whole = move_to(&server, wins, (f64::from(first.x) - 150.0, 0.0), Some("Whole")).outline.unwrap();
+    let held = find_win(&server, id_b).frame.unwrap();
+    assert!(held.x + held.width / 2 > first.x, "Beta's middle over the first display: {held:?}");
+    assert!(whole.x + whole.width <= first.x, "the outline on the second display: {whole:?}");
+    release_left(&server);
+    let zoomed = wait_until(&server, wins, "Beta zoomed", |s| {
+        let w = find_win(s, id_b);
+        (w.zoomed && !w.settling && s.snap().window.is_none()).then_some(w)
+    });
+    assert_eq!((zoomed.frame, zoomed.output.as_deref()), (Some(whole), Some("HEADLESS-2")), "where the outline was, on the second display");
+
+    // Beta taken to the second display's left edge, and the display
+    // switched to Standard mode meanwhile: the guide's keys tile now,
+    // and let go there Beta is tiled left.
+    start_drag(&server, wins, id_b, true);
+    move_to(&server, wins, (left, f64::from(second.height) - 100.0), Some("Left"));
+    let _ = server.request(&Request::SetAutoTiling { on: Some(false), workspace: None, output: Some("HEADLESS-2".into()) });
+    let half = wait_until(&server, wins, "the guide's keys tile", |s| {
+        let snap = s.snap();
+        (snap.pads.iter().any(|p| p.letter == "A" && p.inside && !p.lock)).then_some(snap.outline).flatten()
+    });
+    release_left(&server);
+    let tiled = wait_until(&server, wins, "Beta tiled left", |s| {
+        let w = find_win(s, id_b);
+        (w.tiled && w.locked_slot.is_none() && !w.settling && s.snap().window.is_none()).then_some(w)
+    });
+    assert_eq!(tiled.frame, Some(half), "where the outline was");
 }

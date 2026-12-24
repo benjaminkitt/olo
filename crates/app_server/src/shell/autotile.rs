@@ -3866,7 +3866,11 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.auto_on(output, ws) {
             return false;
         }
-        if self.window_output(w).as_ref() != Some(output) {
+        // (By the tree it's in, not the display its middle is over: a tile
+        // dragged from one display to the next is over the next while
+        // still in the first's tree, and locked there it would take a slot
+        // from a window of the first.)
+        if self.tree_of(w) != Some((ws, output.name())) {
             // Move window onto `output` first so `auto_output` puts it into that
             // display's tree, clearing any lock on the display it left.
             let id = w.id();
