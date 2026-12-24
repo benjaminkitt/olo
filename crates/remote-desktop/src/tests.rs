@@ -1436,9 +1436,10 @@ fn an_upgrade_waits_for_a_device_that_passed_the_password() {
 /// for the device (`olo-upgrade-waits/PID`), so olo-session doesn't stop
 /// it 90 s later. That includes the unit, which olo-session finds when
 /// the unit was started from the desktop. A marker that can't be written
-/// is tried again when the service is next woken (olo-session asks again
-/// after 20 s). Once the device has gone, the service removes the marker
-/// and starts again as the new program.
+/// is tried again shortly, with nothing else waking the service. One is
+/// never written through a link that stands in its place. Once the device
+/// has gone, the service removes the marker and starts again as the new
+/// program, and the new version starts with no marker of the old one's.
 #[test]
 fn an_upgrade_waits_for_the_device_connected() {
     run(async || {
@@ -1456,10 +1457,15 @@ fn an_upgrade_waits_for_the_device_connected() {
         let state = rig.after(Wake::Network).await;
         assert!(state.connected.is_some(), "the device was let go for the upgrade");
         assert!(!marker.exists(), "a marker was written where its folder can't be");
+        let (written_tx, mut written) = mpsc::unbounded_channel();
+        let _watch = olo_watch::watch([marker.clone()], move |_| {
+            let _ = written_tx.send(());
+        })
+        .expect("inotify");
         std::fs::remove_file(&markers).unwrap();
-        rig.wake.send(Wake::Upgrade).unwrap();
-        rig.after(Wake::Network).await;
-        assert!(marker.exists(), "the marker wasn't tried again");
+        while !marker.exists() {
+            tokio::time::timeout(HANG_GUARD, written.recv()).await.expect("hit the hang guard waiting for the marker to be tried again").unwrap();
+        }
         press_a(&mut stream).await;
         rig.seen("the device's key after the upgrade", pressed_a).await;
 
@@ -1468,6 +1474,19 @@ fn an_upgrade_waits_for_the_device_connected() {
         let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the copy to start again as the new program");
         assert_eq!(exit.unwrap(), Exit::Upgrade);
         assert!(!marker.exists(), "the marker outlived the old version");
+        // The new version, in the same process: a marker found under its
+        // pid isn't its own.
+        std::fs::write(&marker, "").unwrap();
+        rig.state.borrow_and_update();
+        (rig.wake, rig.ended) = {
+            let (wake, ended) = rig.run(Mode::Session);
+            (wake, Some(ended))
+        };
+        tokio::time::timeout(HANG_GUARD, rig.state.changed()).await.expect("hit the hang guard waiting for the new version's state").unwrap();
+        assert!(!marker.exists(), "the new version kept the old one's marker");
+        rig.wake.send(Wake::Stop).unwrap();
+        let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the new version to stop");
+        assert_eq!(exit.unwrap(), Exit::Stopped);
 
         // The unit, its device at the login screen.
         let mut unit = Rig::start_as(33, &before(&[Network::Ethernet]), Mode::Unit).await;
@@ -1476,12 +1495,18 @@ fn an_upgrade_waits_for_the_device_connected() {
         let mut stream = connect_with(unit.at(unit.ethernet), SignIn::Right, async || {}).await.expect("the password");
         login.seen("the login screen asked for REMOTE-1", |s| !s.asks.is_empty()).await;
         unit.state("a device", |s| s.connected.is_some()).await;
+        // (A link where the marker goes, to a file of someone else's.)
+        let marker = unit.dir.path().join("run/olo-upgrade-waits/Unit");
+        let elsewhere = unit.dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "kept").unwrap();
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &marker).unwrap();
 
         unit.wake.send(Wake::Upgrade).unwrap();
         let state = unit.after(Wake::Network).await;
         assert!(state.connected.is_some(), "the unit let the device go for the upgrade");
-        let marker = unit.dir.path().join("run/olo-upgrade-waits/Unit");
-        assert!(marker.exists(), "the unit didn't tell olo-session that the upgrade waits for the device");
+        assert!(std::fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file()), "the unit didn't tell olo-session that the upgrade waits for the device");
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "kept", "the marker was written through the link");
         press_a(&mut stream).await;
         login.seen("the device's key after the upgrade", pressed_a).await;
 
@@ -1540,19 +1565,6 @@ fn keeping_awake_is_asked_again_when_app_server_didnt_take_it() {
     drop(awake);
     held.set_read_timeout(Some(HANG_GUARD)).unwrap();
     assert_eq!(held.read(&mut [0u8; 16]).expect("hit the hang guard waiting for KeepAwake to be let go"), 0);
-}
-
-/// The unit's program replaced before the unit followed its file (while
-/// it waited for its lock, or put the sound back): heard as it begins to,
-/// so the unit starts again as the new program once nothing is connected.
-#[test]
-fn a_program_replaced_before_the_unit_follows_it_is_heard() {
-    let dir = test_dir::new("olo-rd-");
-    let program = dir.path().join("olo-remote-desktop");
-    std::fs::write(&program, "the new program").unwrap();
-    let (wake, mut woken) = mpsc::unbounded_channel();
-    crate::watch_program(program, wake);
-    assert!(matches!(woken.try_recv(), Ok(Wake::Upgrade)), "the new program wasn't heard");
 }
 
 /// `olo remote-desktop status` says whether anything answers before

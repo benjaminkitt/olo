@@ -35,6 +35,10 @@ mod tests;
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use olo_protocol::remote_desktop::{CantStart, Recent, Refusal, Settings, State, Status};
@@ -232,6 +236,10 @@ fn run(mode: Mode) -> ExitCode {
     let followed = program.as_ref().ok().cloned();
     let (wake_tx, wake) = mpsc::unbounded_channel();
     watch(&wake_tx, mode, followed.as_deref());
+    // (Set by SIGTERM and SIGINT, also once the runtime that hears them
+    // has gone.)
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_heard = Arc::clone(&stop);
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(r) => r,
         Err(e) => {
@@ -241,7 +249,7 @@ fn run(mode: Mode) -> ExitCode {
     };
     let local = tokio::task::LocalSet::new();
     let exit = local.block_on(&runtime, async move {
-        signals(wake_tx, followed);
+        signals(wake_tx, followed, &stop_heard);
         service::Service::run(service::World::real(mode), wake).await
     });
     // (Their handlers gone, the connections' sound threads put the sound
@@ -250,6 +258,19 @@ fn run(mode: Mode) -> ExitCode {
     drop(runtime);
     sound::settle(SOUND_BACK_GUARD);
     if exit == Exit::Upgrade {
+        // A stop heard since the service ended (while the sound came back,
+        // say) comes first too: olo-session or systemd has let the
+        // process go. From here SIGTERM and SIGINT end the process
+        // outright, so one that comes after this look ends it before the
+        // new version starts.
+        // SAFETY: setting the default action; the handlers' runtime is gone.
+        unsafe {
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+        }
+        if stop.load(Ordering::SeqCst) {
+            return ExitCode::SUCCESS;
+        }
         // The program's new file, in this process: systemd (the unit) or
         // olo-session (the session's copy) still follows it, and nothing
         // runs after it stops (`ExecStopPost`).
@@ -419,14 +440,15 @@ fn watch(wake: &mpsc::UnboundedSender<Wake>, mode: Mode, program: Option<&Path>)
 }
 
 /// The unit: its program's file `exe` followed, and [`Wake::Upgrade`]
-/// told once it is another than the one running. Looked at once more as
-/// the watch begins, since an upgrade may have come while the unit waited
-/// for its lock or put the sound back, and nothing would change after.
+/// told once it is another than the one running. (An upgrade before the
+/// watch began is found by [`signals`].)
 fn watch_program(exe: PathBuf, wake: mpsc::UnboundedSender<Wake>) {
-    let (watched, tx) = (exe.clone(), wake.clone());
+    let watched = exe.clone();
     let watch = olo_watch::watch([exe.clone()], move |changed| {
-        if changed.contains(&watched) && replaced(&watched) {
-            let _ = tx.send(Wake::Upgrade);
+        // (A file that can't be looked at yet is looked at again at its
+        // next change.)
+        if changed.contains(&watched) && replaced(&watched) == Some(true) {
+            let _ = wake.send(Wake::Upgrade);
         }
     });
     match watch {
@@ -434,46 +456,59 @@ fn watch_program(exe: PathBuf, wake: mpsc::UnboundedSender<Wake>) {
         Some(w) => std::mem::forget(w),
         None => eprintln!("olo-remote-desktop: {} can't be followed (inotify): an upgrade is seen at the next start", exe.display()),
     }
-    if replaced(&exe) {
-        let _ = wake.send(Wake::Upgrade);
-    }
 }
 
 /// This program's file as installed: `/proc/self/exe`, less the
 /// " (deleted)" the kernel adds to it once an upgrade has replaced the
-/// file (taken off once). Kept as bytes, so an install folder whose name
-/// isn't UTF-8 stays as it is.
+/// file (taken off once, and not from a file of that name that is the
+/// one running). Kept as bytes, so an install folder whose name isn't
+/// UTF-8 stays as it is.
 fn program_file() -> std::io::Result<PathBuf> {
     use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
     let exe = std::env::current_exe()?;
     let path = exe.as_os_str().as_bytes();
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(path.strip_suffix(b" (deleted)").unwrap_or(path).to_vec())))
+    match path.strip_suffix(b" (deleted)") {
+        Some(installed) if replaced(&exe) != Some(false) => Ok(PathBuf::from(std::ffi::OsString::from_vec(installed.to_vec()))),
+        _ => Ok(exe),
+    }
 }
 
 /// Whether the program's file at `path` is another than the one running
-/// (an upgrade renamed a new one into place).
-fn replaced(path: &Path) -> bool {
+/// (an upgrade renamed a new one into place). None while either can't be
+/// looked at.
+fn replaced(path: &Path) -> Option<bool> {
     use std::os::unix::fs::MetadataExt as _;
-    let (Ok(now), Ok(running)) = (std::fs::metadata(path), std::fs::metadata("/proc/self/exe")) else { return false };
-    (now.dev(), now.ino()) != (running.dev(), running.ino())
+    let (now, running) = (std::fs::metadata(path).ok()?, std::fs::metadata("/proc/self/exe").ok()?);
+    Some((now.dev(), now.ino()) != (running.dev(), running.ino()))
 }
 
-/// SIGTERM and SIGINT: stop. SIGUSR1: `--disconnect`. SIGURG: olo-session
-/// says that `program`, this program's file, was replaced (an upgrade).
-/// SIGURG counts only while the file is another than the one running: one
-/// that reaches the unit just after it became the new version by itself
-/// doesn't start it again. (Where the file couldn't be found, every SIGURG
-/// counts.)
-fn signals(wake: mpsc::UnboundedSender<Wake>, program: Option<PathBuf>) {
+/// SIGTERM and SIGINT: stop, and `stop` set (heard also once the runtime
+/// and its handlers have gone). SIGUSR1: `--disconnect`. SIGURG:
+/// olo-session says that `program`, this program's file, was replaced
+/// (an upgrade). A SIGURG is passed over only while the file is the one
+/// running: one that reaches the unit just after it became the new
+/// version by itself doesn't start it again. (Where the file can't be
+/// looked at, now or since the start, the copy takes olo-session's word
+/// for it.) Then the file is looked at once, since an upgrade that came
+/// before these listeners, while the process waited for its lock or put
+/// the sound back, sent SIGURGs that nothing heard.
+fn signals(wake: mpsc::UnboundedSender<Wake>, program: Option<PathBuf>, stop: &Arc<AtomicBool>) {
     use tokio::signal::unix::{SignalKind, signal};
-    for (kind, what) in [(SignalKind::terminate(), 0), (SignalKind::interrupt(), 0), (SignalKind::user_defined1(), 1), (SignalKind::from_raw(libc::SIGURG), 2)] {
-        let Ok(mut s) = signal(kind) else { continue };
+    for (raw, what) in [(libc::SIGTERM, 0), (libc::SIGINT, 0), (libc::SIGUSR1, 1), (libc::SIGURG, 2)] {
+        let Ok(mut s) = signal(SignalKind::from_raw(raw)) else { continue };
+        // (Only beside a listener: alone, the flag would keep the signal
+        // from ending the process.)
+        if what == 0
+            && let Err(e) = signal_hook::flag::register(raw, Arc::clone(stop))
+        {
+            eprintln!("olo-remote-desktop: a stop can't be heard once the service has ended: {e}");
+        }
         let (tx, program) = (wake.clone(), program.clone());
         tokio::task::spawn_local(async move {
             while s.recv().await.is_some() {
                 let w = match what {
                     1 => Wake::Disconnect,
-                    2 if program.as_deref().is_some_and(|p| !replaced(p)) => {
+                    2 if program.as_deref().and_then(replaced) == Some(false) => {
                         eprintln!("olo-remote-desktop: asked to upgrade, but this is the new version already");
                         continue;
                     }
@@ -483,5 +518,8 @@ fn signals(wake: mpsc::UnboundedSender<Wake>, program: Option<PathBuf>) {
                 let _ = tx.send(w);
             }
         });
+    }
+    if program.as_deref().and_then(replaced) == Some(true) {
+        let _ = wake.send(Wake::Upgrade);
     }
 }

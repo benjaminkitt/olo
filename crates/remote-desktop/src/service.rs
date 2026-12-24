@@ -85,6 +85,13 @@ const PORT_TRIES: u32 = 6;
 /// then only once its socket changes.
 const AWAKE_AGAIN: Duration = Duration::from_secs(1);
 const AWAKE_TRIES: u32 = 6;
+/// How long after the upgrade's marker couldn't be written the service
+/// tries again, [`MARK_TRIES`] times at most (90 s in all), while a device
+/// keeps it on the old version: olo-session stops a program still old
+/// 90 s after the upgrade unless the marker is there, and nothing else
+/// need wake the service before then.
+const MARK_AGAIN: Duration = Duration::from_secs(2);
+const MARK_TRIES: u32 = 45;
 
 /// Which copy of the service this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +202,8 @@ enum Done {
     UnitLook,
     /// Time to bind again the addresses another program held.
     Relisten,
+    /// Time to try the upgrade's marker again ([`MARK_AGAIN`]).
+    MarkAgain,
 }
 
 /// Held by a handshake's task: if the task ends without its answer (a
@@ -855,10 +864,13 @@ pub struct Service {
     /// While olo-session is told that the upgrade waits for the device
     /// connected (`World::upgrade_waits`).
     upgrade_waits: bool,
-    /// The marker couldn't be written when last tried. It is tried again
-    /// at the next wake (olo-session's second SIGURG, 20 s after the
-    /// first, at the latest), and the error is said once.
+    /// The marker couldn't be written when last tried (the error is said
+    /// once). It is tried again at each wake, and [`MARK_AGAIN`] after a
+    /// try that failed: whether that try is due, and how many there have
+    /// been ([`MARK_TRIES`]).
     upgrade_unmarked: bool,
+    mark_again: bool,
+    mark_tries: u32,
     /// How far the lock screen's word of wrong passwords has been read
     /// (`World::lock_wrong`).
     lock_wrong: u64,
@@ -919,6 +931,8 @@ impl Service {
             upgrade: false,
             upgrade_waits: false,
             upgrade_unmarked: false,
+            mark_again: false,
+            mark_tries: 0,
             lock_wrong: 0,
             seen: None,
         };
@@ -1005,11 +1019,21 @@ impl Service {
             Err(e) => {
                 if !self.upgrade_unmarked {
                     eprintln!(
-                        "olo-remote-desktop: {}: {e}; tried again when the service is next woken. Until then, olo-session may stop the service 90 s after the upgrade, and the device with it",
-                        path.display()
+                        "olo-remote-desktop: {}: {e}; tried again every {} s. Until it is written, olo-session may stop the service 90 s after the upgrade, and the device with it",
+                        path.display(),
+                        MARK_AGAIN.as_secs()
                     );
                 }
                 self.upgrade_unmarked = true;
+                if !self.mark_again && self.mark_tries < MARK_TRIES {
+                    self.mark_tries += 1;
+                    self.mark_again = true;
+                    let done = self.done.clone();
+                    tokio::task::spawn_local(async move {
+                        tokio::time::sleep(MARK_AGAIN).await;
+                        let _ = done.send(Done::MarkAgain);
+                    });
+                }
             }
         }
     }
@@ -1628,6 +1652,8 @@ impl Service {
                 self.port_again = false;
                 self.apply().await;
             }
+            // (Tried as the loop goes round.)
+            Done::MarkAgain => self.mark_again = false,
         }
     }
 
