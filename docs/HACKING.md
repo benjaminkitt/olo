@@ -19166,10 +19166,20 @@ messed up / scrambled"; driver 615.71). So:
   refuses it, and a buffer a client said was for that GPU
   (`set_sampling_device`) is then read on the GPU that can and copied
   as any other (`import_on_src_node`).
-- **Apps aren't offered linear buffers for such a GPU's displays**
-  (`get_surface_dmabuf_feedback`): an app drawing with Intel's would
-  take the offer (linear is the one layout both know), draw slower for
-  it, and gain nothing.
+- **Windows on such a GPU's displays are offered the primary GPU's
+  layouts and no others** (`surface_dmabuf_feedback`), whether they're
+  composed or could go on a plane: the primary GPU checks every buffer
+  that comes in, so it has to read them all. Linear is among them, and
+  an app on Intel's GPU still takes one of Intel's tiled layouts over it
+  (Mesa 26.1.8). NVIDIA's own layouts used to come first, without
+  linear, and Mesa's Vulkan driver reads no further than the first
+  tranche with its format: `vkCreateSwapchainKHR` failed with
+  `ERROR_OUT_OF_HOST_MEMORY`, and the window stayed on its last frame
+  (NVIDIA's driver 595.112). Mesa's EGL tries each tranche in turn, so
+  OpenGL programs weren't affected. What this costs: an app drawing with
+  NVIDIA's GPU isn't offered that GPU's own layouts on its own display,
+  until buffers only it reads can be taken in. With driver 595.112,
+  `vkcube` on that GPU gave linear buffers instead.
 
 **`olo-app-server --probe-shared [FOLDER [SIZES]]`** is how it was
 found and is how to check it, with no display plugged in: for each pair
