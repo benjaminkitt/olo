@@ -1963,6 +1963,12 @@ Armada is opnieuw begonnen
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada kan zijn instellingen niet bewaren: deze host blijft bewaard tot het stopt, of voorgoed zodra je opnieuw begint.
 
+Armada couldn’t confirm which conversation {} is in.
+Armada kon niet bevestigen in welk gesprek {} zit.
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada kon niet bevestigen in welk gesprek {} zit. Kies het in Geavanceerd… ▸ Gesprek en probeer het opnieuw.
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada kon het bestand niet opzijzetten: het mag niet in zijn map schrijven.
 
@@ -7517,6 +7523,9 @@ Handle
 Handle:
 Handle:
 
+Handover:
+Overdracht:
+
 Hang Up
 Ophangen
 
@@ -8680,11 +8689,17 @@ Geen camera
 No Comments Yet
 Nog geen reacties
 
+No Conversation
+Geen gesprek
+
 No app can use it
 Geen app kan hem gebruiken
 
 No built-in camera
 Geen ingebouwde camera
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+Er is geen leesbaar verslag van het oude gesprek gevonden. Het nieuwe programma start zonder dat gesprek en de herinneringen blijven behouden.
 
 Not delivered to {}
 Niet bezorgd bij {}
@@ -8782,6 +8797,9 @@ Openbare sleutel
 Reading fields…
 Velden lezen…
 
+Recorded Conversation · {}
+Vastgelegd gesprek · {}
+
 Recording {}
 Opname {}
 
@@ -8814,6 +8832,9 @@ Antwoord tegengehouden
 
 Reply withheld by the provider
 Antwoord tegengehouden door de aanbieder
+
+Reported Conversation · {}
+Gemeld gesprek · {}
 
 Resolve
 Afhandelen
@@ -8890,6 +8911,9 @@ Die camera is niet aangesloten.
 The Vault service and its passwords and keys stay on this host.
 De kluisdienst en de bijbehorende wachtwoorden en sleutels blijven op deze host staan.
 
+The agent is no longer there.
+De agent is er niet meer.
+
 The camera stopped as the video started.
 De camera stopte toen de video begon.
 
@@ -8898,6 +8922,18 @@ De host antwoordde iets anders.
 
 The link couldn’t be opened.
 De koppeling kon niet worden geopend.
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+Het nieuwe programma krijgt het gesprek dat Armada voor {} heeft vastgelegd: {}. Herinneringen blijven behouden.
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+Het nieuwe programma krijgt het gesprek waarin {} zegt te zitten: {}. Herinneringen blijven behouden.
+
+The new harness starts a new conversation.
+Het nieuwe programma begint een nieuw gesprek.
+
+The new harness starts a new conversation. Reminders are kept.
+Het nieuwe programma begint een nieuw gesprek. Herinneringen blijven behouden.
 
 The photo couldn’t be saved: {}
 De foto kon niet worden bewaard: {}
@@ -25616,6 +25652,9 @@ other: {} heeft de terugrolbuffer op deze host ingesteld op {n} regels.
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} start de volgende keer hiermee: het wordt er niet voor herstart.
+
+{} starts without the old conversation. Its reminders are kept.
+{} start zonder het oude gesprek. De herinneringen blijven behouden.
 
 {} stayed in the Trash.
 In de prullenbak gebleven: {}.

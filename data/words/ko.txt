@@ -1954,6 +1954,12 @@ Armada가 처음부터 다시 시작했습니다
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada가 설정을 저장할 수 없습니다: 이 호스트는 Armada를 종료할 때까지 유지되고, 처음부터 다시 시작하면 계속 유지됩니다.
 
+Armada couldn’t confirm which conversation {} is in.
+Armada가 {}의 현재 대화를 확인하지 못했습니다.
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada가 {}의 현재 대화를 확인하지 못했습니다. 고급… ▸ 대화에서 선택한 후 다시 시도하세요.
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada가 파일을 따로 둘 수 없었습니다: 그 폴더에 쓸 권한이 없습니다.
 
@@ -7471,6 +7477,9 @@ Handle
 Handle:
 핸들:
 
+Handover:
+인계:
+
 Hang Up
 전화 끊기
 
@@ -8629,11 +8638,17 @@ No Camera
 No Comments Yet
 아직 댓글이 없습니다
 
+No Conversation
+대화 없음
+
 No app can use it
 어떤 앱도 사용할 수 없음
 
 No built-in camera
 내장 카메라 없음
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+이전 대화에서 읽을 수 있는 기록을 찾지 못했습니다. 새 프로그램은 이전 대화 없이 시작하고 리마인더는 유지됩니다.
 
 Not delivered to {}
 {}에게 전달되지 않음
@@ -8731,6 +8746,9 @@ Public Key
 Reading fields…
 필드 읽는 중…
 
+Recorded Conversation · {}
+기록된 대화 · {}
+
 Recording {}
 녹화 중 {}
 
@@ -8763,6 +8781,9 @@ Reply withheld
 
 Reply withheld by the provider
 제공자가 응답을 보류함
+
+Reported Conversation · {}
+보고된 대화 · {}
 
 Resolve
 해결
@@ -8836,6 +8857,9 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 금고 서비스와 저장된 암호 및 키는 이 호스트에 그대로 남습니다.
 
+The agent is no longer there.
+에이전트가 더 이상 존재하지 않습니다.
+
 The camera stopped as the video started.
 비디오가 시작될 때 카메라가 멈췄습니다.
 
@@ -8844,6 +8868,18 @@ The host answered something else.
 
 The link couldn’t be opened.
 링크를 열 수 없습니다.
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+새 프로그램은 Armada가 {}에 대해 기록한 대화를 받습니다: {}. 리마인더는 유지됩니다.
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+새 프로그램은 {}이(가) 현재 대화라고 보고한 대화를 받습니다: {}. 리마인더는 유지됩니다.
+
+The new harness starts a new conversation.
+새 프로그램은 새 대화를 시작합니다.
+
+The new harness starts a new conversation. Reminders are kept.
+새 프로그램은 새 대화를 시작합니다. 리마인더는 유지됩니다.
 
 The photo couldn’t be saved: {}
 사진을 저장하지 못했습니다: {}
@@ -25356,6 +25392,9 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {}은(는) 다음에 시작할 때 이 설정으로 시작합니다. 이를 위해 다시 시작되지는 않습니다.
+
+{} starts without the old conversation. Its reminders are kept.
+{}이(가) 이전 대화 없이 시작합니다. 리마인더는 유지됩니다.
 
 {} stayed in the Trash.
 휴지통에 남았습니다: {}.

@@ -955,9 +955,8 @@ impl Source {
             CliKind::Codex | CliKind::Antigravity => {
                 let mut pids = vec![pty.pid];
                 pids.extend(olo_armada_pty::tree::descendants(pty.pid as i32).into_iter().map(|(pid, _)| pid as u32));
-                if held_now(m.cli, &store, &m.cwd, &pids).as_slice() != [session]
-                    || (m.cli == CliKind::Antigravity && !crate::conversations::managed_record(m.cli, &store, &m.cwd, session))
-                {
+                let held = held_now(m.cli, &store, &m.cwd, &pids, Some(session)).ok()?;
+                if held.is_empty() || held.iter().any(|one| one.id != session) || (m.cli == CliKind::Antigravity && !crate::conversations::managed_record(m.cli, &store, &m.cwd, session)) {
                     return None;
                 }
             }
@@ -1352,7 +1351,7 @@ impl Reservation {
             let mut store = crate::conversations::Store::of(&engine.home_dir, &m.cwd, &m.env, &engine.reads_dir());
             store.managed(m.cli, &root);
             if !crate::conversations::managed_record(m.cli, &store, &m.cwd, id) {
-                return Err("Armada could not verify this conversation in the managed folder.".into());
+                return Err(crate::conversations::MANAGED_UNVERIFIED.into());
             }
         }
         managed::check_settings(m.cli, &cfg.argv, Some(workspace)).map_err(|_| closed())?;
@@ -1762,7 +1761,7 @@ impl Source {
         let matches = if self.program == CliKind::Claude {
             file == format!("{session}.jsonl") && path.parent() == Some(canonical.as_path())
         } else {
-            file.starts_with("rollout-") && file.ends_with(&format!("-{session}.jsonl"))
+            crate::conversations::codex_rollout_id(file) == Some(session)
         };
         matches.then(|| path.to_owned())
     }

@@ -117,7 +117,7 @@ mod vault_requests;
 mod waits;
 
 use crate::agy_auth::AgyAuthManager;
-use crate::conversations::{Finding, Held, Owner, Store};
+use crate::conversations::{Finding, Held, Owner, RecordFile, Store};
 use crate::db::{Db, StoredAgent};
 use crate::harness::{
     backup_conversation, classify_screen, compact_command, find_slow_menu_choice, matches_allow_rule, named_key_bytes,
@@ -670,9 +670,11 @@ pub struct ArmadaEngine {
     /// with the agent's state from before it waited ([`ArmadaEngine::start_after_shared_server`]):
     /// withdrawn by whatever holds the run, which is handed that state ([`RunHeld::withdrawn`]).
     start_waits: Mutex<HashMap<(String, String), StartWaiting>>,
+    /// Explicit resumes being admitted, keyed by harness and conversation ID.
+    conversation_starts: Mutex<ConversationStarts>,
     start_wait_tickets: std::sync::atomic::AtomicU64,
     /// Resumed agents awaiting Stage-2 verification after their first post-resume turn completes.
-    pending_stage2_verify: Mutex<HashMap<(String, String), (String, u64)>>,
+    pending_stage2_verify: Mutex<HashMap<(String, String), PendingStage2>>,
     /// Event seq at which each standing box was first opened (so `watch` never spins on already-seen boxes).
     box_opened_seq: Mutex<HashMap<(String, String), u64>>,
     /// The box of each agent the watch keeps quiet while Auto Approve counts down over it:
@@ -752,6 +754,9 @@ pub struct ArmadaEngine {
     /// The handles of this computer's apps whose Activity marks have been looked at since
     /// the daemon started ([`Self::person_of`]): the account's carried over to each once.
     marks_carried: Mutex<HashSet<String>>,
+    /// By agent, the path of a record that has gone, which the database refused to have taken
+    /// out of the agent's ([`Self::take_out_left`]).
+    left_named: Mutex<HashMap<(String, String), NamedRecord>>,
     /// Where a test holds the engine's clock ([`Self::hold_clock`]): it moves then only as
     /// the test turns it.
     #[cfg(test)]
@@ -763,6 +768,22 @@ pub struct ArmadaEngine {
     /// Where a test holds the watch before it reads an agent for a look.
     #[cfg(test)]
     look_hold: deliver::AgentHold,
+    #[cfg(test)]
+    force_reraise: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    reraise_hold: deliver::AgentHold,
+    #[cfg(test)]
+    stage2_hold: deliver::AgentHold,
+    /// Where a test holds the watch at a turn's end, once it has read what the run holds open.
+    #[cfg(test)]
+    turn_end_hold: deliver::AgentHold,
+    /// Where a test holds the watch at a turn's end, once it has found its conversation's
+    /// record, before anything of it is read or saved.
+    #[cfg(test)]
+    record_hold: deliver::AgentHold,
+    /// Where a test holds a run's conversation, found, before it is recorded.
+    #[cfg(test)]
+    found_hold: deliver::AgentHold,
     /// Where a test holds the watch's look at an agent once it has walked its processes.
     #[cfg(test)]
     walk_hold: deliver::AgentHold,
@@ -847,6 +868,8 @@ struct RunMarks {
     prompt_seen: bool,
     /// When the run began, or was taken up: for the notice of a prompt never seen, and the
     /// looks for its conversation in its first moments ([`CONVERSATION_LOOKED_FOR_AT_START`]).
+    /// It tells one run's reports from another's too, so the next start moves it as it is
+    /// admitted ([`ArmadaEngine::admit_start`]).
     since: Instant,
     /// That notice told.
     unseen_told: bool,
@@ -925,27 +948,37 @@ struct RunMarks {
     /// Due again where what carried them is put back untaken.
     rules_due: bool,
     /// Its start has saved its record (a run taken up: long since). What its hooks say of
-    /// its conversation before then is kept in `early` and taken as it saves
-    /// ([`ArmadaEngine::start_saved`]): a `SessionStart` taken at once was judged against
-    /// the record of the run before.
+    /// its conversation before then waits in `heard` ([`ArmadaEngine::start_saved`]): a
+    /// `SessionStart` taken at once was judged against the record of the run before.
     saved: bool,
-    /// Its harness's `SessionStart`s before its start saved its record, each with whose it
-    /// was ([`follow::Own`]), read as it came.
-    early: Vec<(serde_json::Value, follow::Own)>,
+    /// What its hooks said of its conversation and the record doesn't say yet, in the order
+    /// they asked ([`ArmadaEngine::heard_taken`]).
+    heard: Vec<follow::Heard>,
+    /// How many were ever heard: each one's number.
+    heard_count: u64,
+    /// A timer is to deal with them again.
+    heard_again: bool,
     /// The conversation its start asked its harness for: the one resumed, or the id a fresh
     /// one was given (None: a run taken up, or none asked).
     asked: Option<String>,
     /// Its harness's first `SessionStart` of the run heard.
     began_seen: bool,
     /// A resume its harness went on with under a new id, its record not written yet: the
-    /// conversation asked for, proven or not at its turn's end.
-    proof_due: Option<String>,
+    /// conversation asked for, proven or not at its turn's end, and when the record followed
+    /// the new one (`conversation_since_ms`).
+    proof_due: Option<(String, i64)>,
     /// Half a `/branch` heard, waiting for the other ([`follow::Branch`]).
     branch: Option<follow::Branch>,
+    /// The forks the record has said what became of, followed or asked about: said again,
+    /// they say nothing.
+    forks_settled: std::collections::HashSet<String>,
     /// The Codex program its start gave `--dangerously-bypass-hook-trust`, and the `PATH` it
     /// was asked with: what a refusal of the flag as it starts is kept against
     /// ([`crate::codex_flag::Probes::refused`]), never the program found now.
     codex_asked: Option<(PathBuf, String)>,
+    /// Its start gave its Codex the daemon's hooks: what lets them in until the record says
+    /// it of this run (`StartedWith::codex_hooks`). A run taken up: by its record alone.
+    codex_hooks: bool,
     /// Antigravity feedback-survey dismissal latch for this run ([`ArmadaEngine::agy_survey_look`]).
     survey: AgySurvey,
     goal: Option<Box<native_goal::Goal>>,
@@ -997,15 +1030,19 @@ impl RunMarks {
             turn_record: None,
             rules_due: false,
             saved: false,
-            early: Vec::new(),
+            heard: Vec::new(),
+            heard_count: 0,
+            heard_again: false,
             asked: None,
             began_seen: false,
+            forks_settled: Default::default(),
             proof_due: None,
             branch: None,
             taken_up: false,
             turn_end_told: false,
             record_news: false,
             codex_asked: None,
+            codex_hooks: false,
             survey: AgySurvey::None,
             goal: None,
             unknown_screen_tries: 0,
@@ -1034,6 +1071,11 @@ impl RunMarks {
             codex_wait: codex_wait::WaitPicker::taken_up(&stored.state),
             ..RunMarks::new()
         }
+    }
+
+    /// Whether the record is its start's, and says all that its hooks said since.
+    fn settled(&self) -> bool {
+        self.saved && self.heard.is_empty()
     }
 }
 
@@ -1377,6 +1419,19 @@ impl Drop for RunHeld<'_> {
     }
 }
 
+type ConversationStarts = HashMap<(CliKind, String), (String, String)>;
+
+/// Keep an explicit resume reserved until the PTY or waiting start is recorded.
+struct ConversationStart<'a> {
+    engine: &'a ArmadaEngine,
+    key: (CliKind, String),
+}
+impl Drop for ConversationStart<'_> {
+    fn drop(&mut self) {
+        self.engine.conversation_starts.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+    }
+}
+
 /// How long Claude Code has to end itself at a stop before its run is ended
 /// ([`crate::harness::ends_itself_on_sigterm`]): at most 8 s seen, mid-turn.
 const HARNESS_ENDS_WITHIN: Duration = Duration::from_secs(10);
@@ -1676,6 +1731,7 @@ impl ArmadaEngine {
             codex_probes: crate::codex_flag::Probes::default(),
             starting_again: Mutex::new(HashSet::new()),
             start_waits: Mutex::new(HashMap::new()),
+            conversation_starts: Mutex::new(HashMap::new()),
             start_wait_tickets: std::sync::atomic::AtomicU64::new(0),
             pending_stage2_verify: Mutex::new(HashMap::new()),
             box_opened_seq: Mutex::new(HashMap::new()),
@@ -1703,6 +1759,18 @@ impl ArmadaEngine {
             clock_waits: Mutex::new(HashMap::new()),
             #[cfg(test)]
             look_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            force_reraise: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            reraise_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            stage2_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            turn_end_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            record_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            found_hold: deliver::AgentHold::default(),
             #[cfg(test)]
             walk_hold: deliver::AgentHold::default(),
             #[cfg(test)]
@@ -1747,6 +1815,7 @@ impl ArmadaEngine {
             scrollback_change: Mutex::new(()),
             presses_owed: pin_press::Owed::default(),
             held_tells: Mutex::new(std::collections::BTreeSet::new()),
+            left_named: Mutex::new(HashMap::new()),
             marks_carried: Mutex::new(HashSet::new()),
         });
         *engine.self_weak.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&engine);
@@ -2141,7 +2210,9 @@ impl ArmadaEngine {
     fn turn_record_path(&self, agent: &StoredAgent) -> Option<PathBuf> {
         let id = agent.lineage.conversation_id.as_deref()?;
         match agent.manifest.cli {
-            CliKind::Codex => agent.lineage.transcript_path.as_deref().map(PathBuf::from),
+            // (Not where a link was put there since, or nothing is there: the watch goes by the
+            // screen. One that can't be looked at now is read on once it can be.)
+            CliKind::Codex => agent.lineage.transcript_path.as_deref().map(PathBuf::from).filter(|path| crate::conversations::may_be_rollout(path)),
             CliKind::Antigravity => Some(self.store_of(&agent.manifest).agy_log(id)),
             _ => None,
         }
@@ -2244,8 +2315,10 @@ impl ArmadaEngine {
             if let Ok(agent) = self.db.get_agent(&entry.tree_id, &entry.handle)
                 && agent.manifest.cli == cli
                 && let Some(path) = self.turn_record_path(&agent)
+                && let Some(id) = agent.lineage.conversation_id.as_deref()
                 && let Some(record) = turn.resume(cli, path)
             {
+                let record = record.of_conversation(id, &agent.manifest.cwd);
                 let key = (entry.tree_id.clone(), entry.handle.clone());
                 let mut marks = RunMarks::taken_up(&agent);
                 marks.turn_record = Some((record.path.clone(), Arc::new(Mutex::new(record))));
@@ -2393,9 +2466,9 @@ impl ArmadaEngine {
     /// its record is saved, which a look may read in between) has a conversation of its own.
     /// The last run's put back over it, a conversation that never began was resumed.
     /// Where the database refuses the write, the look is given back unsaved
-    /// ([`Self::try_save_look`] says so).
-    fn save_look(&self, look: StoredAgent, read: &mut LookRead) -> StoredAgent {
-        self.try_save_look(&look, read).unwrap_or(look)
+    /// ([`Self::try_save_look`] says so). A look of a retired PTY is discarded.
+    fn save_look(&self, look: StoredAgent, read: &mut LookRead) -> Option<StoredAgent> {
+        self.try_save_look(&look, read).unwrap_or_else(|_| read.matches_run(self, &look).then_some(look))
     }
 
     /// Record live resource metrics only if `pty_id` is still the active live PTY for
@@ -2429,12 +2502,14 @@ impl ArmadaEngine {
     /// why. Dirty-gated on persistent fields only (volatile `resources` stay in memory via
     /// `live_resources` keyed by `pty_id` and overlay onto every `AgentView` in `view_of`)
     /// so idle agents write zero SQLite rows.
-    fn try_save_look(&self, look: &StoredAgent, read: &mut LookRead) -> Result<StoredAgent, crate::db::DbError> {
+    fn try_save_look(&self, look: &StoredAgent, read: &mut LookRead) -> Result<Option<StoredAgent>, crate::db::DbError> {
+        let mut belongs = false;
         let ended = matches!(look.state, AgentState::Exited { .. } | AgentState::Done);
         let (mut now, _changed) = self.db.update_agent_if(&look.manifest.tree_id, &look.manifest.handle, |now| {
-            if now.agent_id != look.agent_id || now.manifest.cli != look.manifest.cli {
+            if now.agent_id != look.agent_id || now.manifest.cli != look.manifest.cli || !read.matches_run(self, now) {
                 return false;
             }
+            belongs = true;
             let mut dirty = false;
             if (now.state == read.state || (ended && now.state != AgentState::Stopped)) && now.state != look.state {
                 now.state = look.state.clone();
@@ -2452,7 +2527,8 @@ impl ArmadaEngine {
                 let before_lineage = now.lineage.clone();
                 // (Where the look recorded or followed a conversation (Codex's, Antigravity's),
                 // what it left goes with it.)
-                if look.lineage.conversation_id != now.lineage.conversation_id {
+                let moved = look.lineage.conversation_id != now.lineage.conversation_id;
+                if moved {
                     now.lineage.left = look.lineage.left.clone();
                     now.lineage.prior_session_ids = look.lineage.prior_session_ids.clone();
                     now.lineage.conversation_since_ms = look.lineage.conversation_since_ms;
@@ -2464,8 +2540,12 @@ impl ArmadaEngine {
                 now.lineage.conversation_id = look.lineage.conversation_id.clone();
                 now.lineage.cli_session_id = look.lineage.cli_session_id.clone();
                 now.lineage.step_count = look.lineage.step_count;
-                // (A hook may have named it while this looked: a look never takes one away.)
-                now.lineage.transcript_path = look.lineage.transcript_path.clone().or_else(|| now.lineage.transcript_path.take());
+                // (A hook may have named it, or had it taken out, while this looked: a look names
+                // only the one it found, and takes none away but the one it found to lead to no
+                // record of its run's.)
+                let kept = now.lineage.transcript_path.take().filter(|path| read.gone.as_ref() != Some(path));
+                let found = look.lineage.transcript_path.clone().filter(|_| moved || read.record.is_some());
+                now.lineage.transcript_path = found.or(kept);
                 // (Only ever seen to have begun here: a hook's word that it did stands.)
                 now.lineage.fresh_unconfirmed &= look.lineage.fresh_unconfirmed;
                 if let Some(with) = now.lineage.started_with.as_mut()
@@ -2483,12 +2563,91 @@ impl ArmadaEngine {
             }
             dirty
         })?;
+        if !belongs {
+            return Ok(None);
+        }
+        now = self.record_stands(now, read.record.as_ref(), read.pty_id.as_deref());
+        if !read.matches_run(self, &now) {
+            return Ok(None);
+        }
         now.resources = look.resources.clone();
         if now.lineage.conversation_id.is_some() && !now.lineage.fresh_unconfirmed {
             self.account_conversation(&now);
         }
-        *read = LookRead::of(&now);
-        Ok(now)
+        if !read.matches_run(self, &now) {
+            return Ok(None);
+        }
+        read.state = now.state.clone();
+        read.run.clone_from(&now.lineage.cli_session_id);
+        Ok(Some(now))
+    }
+
+    /// `saved`, an agent's record as `run` (its terminal) just had it written: the path of its
+    /// conversation's `record` taken out of it again where the file that was read is at it no
+    /// more. Looked at once the path is saved, so that however long the save waited what is
+    /// kept was that file's after it; and with no lock held, as the disk it is on may not
+    /// answer, and the database and the starts of every agent wait for theirs. Where the
+    /// database refuses that, the watch tries again ([`Self::take_out_left`]).
+    pub(super) fn record_stands(&self, mut saved: StoredAgent, record: Option<&RecordFile>, run: Option<&str>) -> StoredAgent {
+        let named = saved.lineage.transcript_path.as_deref();
+        let Some(record) = record.filter(|record| named.is_some() && record.path.to_str() == named) else { return saved };
+        if record.is_there().unwrap_or(true) {
+            return saved;
+        }
+        let named = NamedRecord { saved: saved.clone(), record: record.clone(), run: run.map(str::to_owned) };
+        match self.take_out(&named) {
+            Ok(Some(now)) => return now,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(agent = %saved.manifest.handle, %error, "the path of a record that has gone couldn’t be taken out of the agent’s; it is tried again");
+                self.left_named.lock().unwrap_or_else(|e| e.into_inner()).insert(follow::key_of(&saved), named);
+            }
+        }
+        saved.lineage.transcript_path = None;
+        saved
+    }
+
+    /// The path that `named` says, taken out of its agent's record: that record as it is then.
+    /// None where it is there by a later word than the save `named` is of: another run's,
+    /// another choice of conversation, or a turn's end counted since, which looked for the
+    /// record itself. An error where that couldn't be saved.
+    fn take_out(&self, named: &NamedRecord) -> Result<Option<StoredAgent>, crate::db::DbError> {
+        let NamedRecord { saved, run, .. } = named;
+        let (tree, handle) = (&saved.manifest.tree_id, &saved.manifest.handle);
+        let of = |agent: &StoredAgent| {
+            let lineage = &agent.lineage;
+            (agent.agent_id.clone(), lineage.transcript_path.clone(), lineage.conversation_id.clone(), lineage.conversation_since_ms, lineage.step_count)
+        };
+        let taken = self.db.update_agent_if(tree, handle, |now| {
+            let its = of(now) == of(saved) && run.as_ref().is_none_or(|run| self.ptys.get(tree, handle).is_none_or(|current| current.pty_id == *run));
+            if its {
+                now.lineage.transcript_path = None;
+            }
+            its
+        });
+        match taken {
+            Ok((now, true)) => {
+                self.broadcast(ServerPush::AgentUpdated(self.view_of(&now)));
+                Ok(Some(now))
+            }
+            // (Its agent is gone, and the path with it.)
+            Ok((_, false)) | Err(crate::db::DbError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The paths that the database refused to have taken out of their agents' records, tried
+    /// again. Whether any is left.
+    fn take_out_left(&self) -> bool {
+        let left = || self.left_named.lock().unwrap_or_else(|e| e.into_inner());
+        let tried = std::mem::take(&mut *left());
+        for (key, named) in tried {
+            let there = named.record.is_there();
+            if !matches!(there, Ok(true)) && (there.is_err() || self.take_out(&named).is_err()) {
+                left().entry(key).or_insert(named);
+            }
+        }
+        !left().is_empty()
     }
 
     /// An agent whose state a request has changed, told to the desktops as it is made,
@@ -2578,8 +2737,9 @@ impl ArmadaEngine {
                 // look is not slept through after it.)
                 let joined = eng.ptys.joined();
                 let mut saw_alive = false;
-                // (An end this look couldn't save, to be looked at again: never slept through.)
-                let mut end_left = false;
+                // (An end this look couldn't save, to be looked at again: never slept through.
+                // Nor a record's path that couldn't be taken out.)
+                let mut end_left = eng.take_out_left();
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let sessions = eng.ptys.all();
                     // Sample `/proc` at most once every 2.4 s (4 monitor ticks) for steady live
@@ -2601,6 +2761,10 @@ impl ArmadaEngine {
                         let key = (sess.tree_id.clone(), sess.handle.clone());
                         #[cfg(test)]
                         eng.look_hold.here(&key);
+                        let same_pty = || eng.ptys.get(&key.0, &key.1).is_some_and(|current| current.pty_id == sess.pty_id);
+                        if !same_pty() {
+                            continue;
+                        }
                         let (proc_alive, res_stats) = if !alive {
                             (false, olo_armada_proto::ResourceStats::default())
                         } else if sample_procs_now {
@@ -2658,9 +2822,12 @@ impl ArmadaEngine {
                             continue;
                         }
                         let Ok(mut stored) = eng.db.get_agent(&sess.tree_id, &sess.handle) else { continue };
+                        if !same_pty() {
+                            continue;
+                        }
                         // (The state it had when read: what a request may change while this
                         // looks. See `save_look`.)
-                        let mut read = LookRead::of(&stored);
+                        let mut read = LookRead::for_pty(&stored, &sess.pty_id);
                         stored.resources = res_stats;
                         let mut descendant_pids_cache: Option<Vec<u32>> = None;
 
@@ -2697,7 +2864,7 @@ impl ArmadaEngine {
                             #[cfg(test)]
                             eng.tell_hold.here(&key);
                             let code = sess.exit_code().unwrap_or(-1);
-                            eng.run_ended(&sess.tree_id, &sess.handle);
+                            eng.run_ended(&sess.tree_id, &sess.handle, &sess.pty_id);
                             // (Its run has ended: so have its sockets, its run's alone. A turn's
                             // end held for its words goes with it: its exit is told with them.)
                             eng.endpoints.retire_run(&sess.tree_id, &sess.handle, sess.run);
@@ -2713,21 +2880,21 @@ impl ArmadaEngine {
                                 // into the tree's events, and to every agent watching it.)
                                 if !persons_terminal(&stored) && !sess.personal {
                                     let screen_tail = sess.active_bottom_text(24);
-                                    let tp = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
+                                    let named = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
                                     if stored.manifest.cli == CliKind::Codex {
                                         stored.last_message = None;
                                     }
-                                    let detail = if stored.manifest.cli == CliKind::Codex && tp.is_some() {
+                                    let detail = if stored.manifest.cli == CliKind::Codex && named.is_some() {
                                         // A saved preview may belong to a previous turn. Use
                                         // the same input and history boundaries as the watcher.
                                         let (record, typed) = eng.with_run(&key, |m| (m.turn_record.clone(), m.typings));
-                                        if let Some((_, reader)) = record.filter(|(path, _)| Some(path.as_path()) == tp) {
+                                        if let Some((_, reader)) = record.filter(|(path, _)| Some(path.as_path()) == named) {
                                             reader.lock().unwrap_or_else(|e| e.into_inner()).codex_exit((typed, sess.human_input()))
                                         } else {
-                                            crate::harness::extract_last_assistant_message_detail(tp, "")
+                                            crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), "")
                                         }
                                     } else {
-                                        crate::harness::extract_last_assistant_message_detail(tp, &screen_tail)
+                                        crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), &screen_tail)
                                     };
                                     if let Some(detail) = detail {
                                         eng.waits.said(&mut stored, detail.from(), detail.text);
@@ -2755,7 +2922,8 @@ impl ArmadaEngine {
                                     && asked.is_some_and(|(program, path)| eng.codex_probes.refused(&program, &path))
                                 {
                                     stored.state = AgentState::Starting;
-                                    stored = eng.save_look(stored, &mut read);
+                                    let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                                    stored = saved;
                                     // (Stopped while this looked: the stop has said so.)
                                     if matches!(stored.state, AgentState::Starting) {
                                         eng.broadcast(ServerPush::AgentUpdated(eng.view_of(&stored)));
@@ -2773,9 +2941,13 @@ impl ArmadaEngine {
                                 // given back: the next look tells it, or the next build where a
                                 // hand-over comes first.)
                                 stored = match eng.try_save_look(&stored, &mut read) {
-                                    Ok(saved) => {
+                                    Ok(Some(saved)) => {
                                         end_unsaved.remove(&key);
                                         saved
+                                    }
+                                    Ok(None) => {
+                                        sess.unclaim_end();
+                                        continue;
                                     }
                                     Err(why) => {
                                         if end_unsaved.insert(key.clone(), sess.pty_id.clone()).as_ref() != Some(&sess.pty_id) {
@@ -2836,7 +3008,8 @@ impl ArmadaEngine {
                             if matches!(stored.state, AgentState::Starting) {
                                 stored.state = AgentState::Working;
                             }
-                            stored = eng.save_look(stored, &mut read);
+                            let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                            stored = saved;
                             let view = eng.view_of(&stored);
                             if !should_broadcast_view_for_pty(&eng.ptys, &key, &sess.pty_id, &view) {
                                 continue;
@@ -2876,6 +3049,9 @@ impl ArmadaEngine {
                         }
                         #[cfg(test)]
                         eng.post_scrape_hold.here(&key);
+                        if !same_pty() {
+                            continue;
+                        }
                         if eng.ownership.programs.get().is_some() {
                             eng.account_screen(&stored, &sess, &bottom);
                         }
@@ -2885,6 +3061,9 @@ impl ArmadaEngine {
                         // its top, never told it has enough. A compaction's line is looked for
                         // among its last lines with words, and Codex's stands high above its
                         // prompt on a tall terminal: `a_compaction_gives_the_reminders_again_once`.)
+                        if !same_pty() {
+                            continue;
+                        }
                         let (mut next_state, compacted) = codex_input
                             .and_then(|(cursor, stamp)| eng.watch_codex_model_menu(&mut stored, &sess, &bottom, cursor, stamp))
                             .map_or_else(|| crate::harness::classify_screen_with_clock(stored.manifest.cli, &bottom, &stored.state, &|| eng.clock_ms()), |state| (state, false));
@@ -2965,9 +3144,13 @@ impl ArmadaEngine {
                         // Look for a new conversation at startup and when Codex looks
                         // finished. Even after startup we need to read task_started
                         // before deciding that a momentary prompt ended the turn.
+                        // (The run is taken first: what is found, or isn't, is that run's.)
                         let mut searched = None;
-                        if stored.lineage.conversation_id.is_none()
-                            && matches!(stored.manifest.cli, CliKind::Codex | CliKind::Antigravity)
+                        let looked_for = (stored.lineage.conversation_id.is_none() && matches!(stored.manifest.cli, CliKind::Codex | CliKind::Antigravity | CliKind::Pi))
+                            .then(|| eng.report_run(&stored, sess.run).filter(|run| run.pty_id == sess.pty_id))
+                            .flatten();
+                        if let Some(run) = &looked_for
+                            && stored.manifest.cli != CliKind::Pi
                             && (eng.conversation_looked_for_at_start(&stored)
                                 || (stored.manifest.cli == CliKind::Codex && matches!(prev_state, AgentState::Working) && matches!(next_state, AgentState::Idle)))
                         {
@@ -2976,15 +3159,18 @@ impl ArmadaEngine {
                                 table.descendants(sess.pid)
                             });
                             match eng.look_for_conversation(&stored, sess.pid, descendants) {
-                                Finding::Known(id) => {
-                                    let store = eng.store_of(&stored.manifest);
-                                    take_conversation(&mut stored, &store, id);
-                                    if stored.manifest.cli == CliKind::Antigravity {
-                                        eng.with_run(&key, |marks| marks.record_news = !marks.taken_up && !marks.turn_end_told);
+                                Finding::Known(id) => match eng.conversation_found(&stored, run, &id) {
+                                    Ok(Some(now)) => {
+                                        stored.lineage = now.lineage;
+                                        read.run.clone_from(&stored.lineage.cli_session_id);
+                                        if stored.manifest.cli == CliKind::Antigravity {
+                                            eng.with_report_run(&key, run, |marks| marks.record_news = !marks.taken_up && !marks.turn_end_told);
+                                        }
+                                        eng.conversation_recorded_now(&stored, run);
                                     }
-                                    stored = eng.save_look(stored, &mut read);
-                                    eng.conversation_recorded_now(&stored);
-                                }
+                                    Ok(None) => continue,
+                                    Err(why) => searched = Some(Finding::Unknowable(why)),
+                                },
                                 other => searched = Some(other),
                             }
                         }
@@ -3013,7 +3199,8 @@ impl ArmadaEngine {
                             let (record, typings) = eng.with_run(&key, |marks| {
                                 if marks.turn_record.as_ref().is_none_or(|(at, _)| *at != path) {
                                     let news = std::mem::take(&mut marks.record_news);
-                                    marks.turn_record = crate::harness::TurnRecord::of(cli, path.clone()).map(|mut record| {
+                                    marks.turn_record = crate::harness::TurnRecord::of(cli, path.clone()).map(|record| {
+                                        let mut record = record.of_conversation(stored.lineage.conversation_id.as_deref().unwrap_or_default(), &stored.manifest.cwd);
                                         record.first_is_news = news;
                                         record.first_end_told = marks.turn_end_told;
                                         (path.clone(), Arc::new(Mutex::new(record)))
@@ -3033,6 +3220,9 @@ impl ArmadaEngine {
                                 // there are no new bytes to read.
                                 let watching = record.asked.watching();
                                 let read = record.read_on();
+                                if !same_pty() {
+                                    return (false, None, false, false);
+                                }
                                 record_changed = watching != record.asked.watching() || (watching && read > 0);
                                 // Publish acceptance before open_turns can save a cursor
                                 // beyond this input. Readers always drop the runs lock
@@ -3054,6 +3244,9 @@ impl ArmadaEngine {
                                 let untold = if cli != CliKind::Codex && !under_way && at_rest { record.untold_end() } else { None };
                                 (under_way, untold, busy, has_unread)
                             });
+                            if !same_pty() {
+                                continue;
+                            }
                             turn_record_has_unread = has_unread;
                             if cli == CliKind::Codex {
                                 codex_rollout_busy = rollout_busy;
@@ -3066,6 +3259,11 @@ impl ArmadaEngine {
                             }
                             record_turn_end = untold.is_some();
                             record_said = untold.flatten();
+                        } else if stored.manifest.cli == CliKind::Codex {
+                            // (It goes by its screen alone, and so does what asks whether it is at
+                            // work: a turn read before is of a record that isn't its own by now.)
+                            let read_before = eng.with_run(&key, |marks| marks.turn_record.take());
+                            record_changed = read_before.is_some();
                         }
                         if eng.watch_codex_filter(&stored, &sess, &bottom, &mut next_state, codex_rollout_busy) == codex_filter_handover::WatchOutcome::HoldInFlight {
                             continue;
@@ -3810,18 +4008,17 @@ impl ArmadaEngine {
                             && !eng.kept_quiet(&key, &box_.approval_id)
                         {
                             let due = last_reraise.get(&key).is_some_and(|t| t.elapsed() >= Duration::from_secs(180));
+                            #[cfg(test)]
+                            let due = due || eng.force_reraise.load(Ordering::Relaxed);
                             if due {
+                                #[cfg(test)]
+                                eng.reraise_hold.here(&key);
                                 box_.reraise_count += 1;
+                                let Ok(Some(event)) = eng.db.append_approval_reraise(&eng.ptys, &stored, &sess.pty_id, box_) else {
+                                    continue;
+                                };
                                 last_reraise.insert(key.clone(), Instant::now());
-                                let _ = eng.emit(
-                                    &stored.manifest.tree_id,
-                                    Some(&stored.agent_id),
-                                    Some(&stored.manifest.handle),
-                                    EventKind::ApprovalReraised,
-                                    format!("{} still waiting for approval: {}", stored.manifest.handle, box_.summary),
-                                    serde_json::to_value(box_).unwrap_or_default(),
-                                    None,
-                                );
+                                eng.broadcast(ServerPush::Event(event));
                             }
                         }
 
@@ -3849,6 +4046,9 @@ impl ArmadaEngine {
                         // AND run Stage-2 verified resume progression check if pending!
                         // (Never a person's terminal's: see its exit's.)
                         let turn_finished = !persons_terminal(&stored) && (matches!(prev_state, AgentState::Working) || record_turn_end) && matches!(next_state, AgentState::Idle | AgentState::Done);
+                        if !same_pty() {
+                            continue;
+                        }
                         if turn_finished {
                             eng.with_run(&key, |marks| marks.turn_end_told = true);
                             if !codex_clean_end_noted {
@@ -3859,7 +4059,10 @@ impl ArmadaEngine {
                         // (Its conversation, at each turn's end until it is recorded: none sure is
                         // said once, at the end of a turn that was asked of it; found later, that
                         // is said too.)
-                        if turn_finished && stored.lineage.conversation_id.is_none() && matches!(stored.manifest.cli, CliKind::Codex | CliKind::Antigravity | CliKind::Pi) {
+                        if let Some(run) = &looked_for
+                            && turn_finished
+                            && stored.lineage.conversation_id.is_none()
+                        {
                             let found = if let Some(found) = searched {
                                 found
                             } else if stored.manifest.cli == CliKind::Pi {
@@ -3872,12 +4075,16 @@ impl ArmadaEngine {
                                 eng.look_for_conversation(&stored, sess.pid, descendants)
                             };
                             let why = match found {
-                                Finding::Known(id) => {
-                                    let store = eng.store_of(&stored.manifest);
-                                    take_conversation(&mut stored, &store, id);
-                                    eng.conversation_recorded_now(&stored);
-                                    None
-                                }
+                                Finding::Known(id) => match eng.conversation_found(&stored, run, &id) {
+                                    Ok(Some(now)) => {
+                                        stored.lineage = now.lineage;
+                                        read.run.clone_from(&stored.lineage.cli_session_id);
+                                        eng.conversation_recorded_now(&stored, run);
+                                        None
+                                    }
+                                    Ok(None) => continue,
+                                    Err(why) => Some(why),
+                                },
                                 Finding::NotYet => Some("none made since it started both names its folder and is held by its own processes".to_owned()),
                                 Finding::Several(ids) => Some(format!("{} conversations made since it started name its folder and are held by its own processes ({})", ids.len(), ids.join(", "))),
                                 Finding::Unknowable(why) => Some(why),
@@ -3885,43 +4092,82 @@ impl ArmadaEngine {
                             if let Some(why) = why
                                 && prompt_seen_before
                             {
-                                eng.conversation_unsure(&stored, &why);
+                                eng.conversation_unsure(&stored, run, &why);
                             }
                         }
                         // (What its start left to prove of its resume, by the first turn's end.)
-                        let s2 = if turn_finished { eng.pending_stage2_verify.lock().unwrap_or_else(|e| e.into_inner()).remove(&key) } else { None };
+                        #[cfg(test)]
+                        if turn_finished {
+                            eng.stage2_hold.here(&key);
+                        }
+                        let s2 = if turn_finished { eng.take_pending_stage2(&key, &sess.pty_id) } else { None };
                         if turn_finished {
                             // (Codex's and Antigravity's conversation, as its run's own processes
                             // hold it open now: followed where its harness began another (Codex's
                             // `/new`), and its resume proven by it. ARMADA-HOST-20.)
-                            if stored.lineage.conversation_id.is_some() && matches!(stored.manifest.cli, CliKind::Codex | CliKind::Antigravity) {
+                            // (A run that has ended by now holds none, and another may be
+                            // starting on what is recorded: nothing is said of either.)
+                            // (Where not all that it holds could be looked at, what it is in now
+                            // isn't known: nothing is said, followed or proven, and its resume
+                            // stays to be proven at its next turn's end.)
+                            let mut held = Ok(Vec::new());
+                            if stored.lineage.conversation_id.is_some()
+                                && matches!(stored.manifest.cli, CliKind::Codex | CliKind::Antigravity)
+                                && let Some(run) = eng.report_run(&stored, sess.run).filter(|run| run.pty_id == sess.pty_id)
+                            {
                                 let descendants = descendant_pids_cache.get_or_insert_with(|| {
                                     let table = procs.get_or_insert_with(ProcTable::read_light);
                                     table.descendants(sess.pid)
                                 });
-                                let held = crate::conversations::held_now(stored.manifest.cli, &eng.store_of(&stored.manifest), &stored.manifest.cwd, descendants);
-                                if let Some(now) = eng.held_at_turn_end(&stored, &held, s2.as_ref().map(|(cid, _)| cid.as_str())) {
-                                    stored.lineage = now.lineage;
+                                held = crate::conversations::held_now(stored.manifest.cli, &eng.store_of(&stored.manifest), &stored.manifest.cwd, descendants, stored.lineage.conversation_id.as_deref());
+                                #[cfg(test)]
+                                eng.turn_end_hold.here(&key);
+                                match &held {
+                                    Ok(held) => {
+                                        if let Some(now) = eng.held_at_turn_end(&stored, held, s2.as_ref().map(|(cid, _)| cid.as_str()), &run) {
+                                            stored.lineage = now.lineage;
+                                        }
+                                    }
+                                    Err(error) => {
+                                        tracing::warn!(agent = %key.1, %error, "what its run holds open couldn’t all be looked at as its turn ended: its conversation is left as it is recorded");
+                                        if let Some((conversation_id, before_bytes)) = s2.clone() {
+                                            let left = PendingStage2 { pty_id: sess.pty_id.clone(), conversation_id, before_bytes };
+                                            eng.pending_stage2_verify.lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_insert(left);
+                                        }
+                                    }
                                 }
                             }
+                            let mut record = None;
                             if let Some(ref cid) = stored.lineage.conversation_id {
-                                // (Where its record is, looked at, never read: its record named
-                                // already and there, or found.)
-                                let known = stored.lineage.transcript_path.as_deref().map(PathBuf::from).filter(|p| p.is_file() && stored.manifest.cli != CliKind::Antigravity);
-                                let found = known.or_else(|| probe_conversation(stored.manifest.cli, &eng.store_of(&stored.manifest), &stored.manifest.cwd, cid).transcript_path);
-                                if let Some(found) = found {
+                                // (Where its record is. Codex's is the file its run holds open, and
+                                // no other where that one is at no path now. Else its record named
+                                // already and its still, or found. Where that can't be told now, what
+                                // is named stays, and nothing is read.)
+                                let cli = stored.manifest.cli;
+                                let looked = held.and_then(|held| {
+                                    follow::held_record(cli, &held, cid).unwrap_or_else(|| {
+                                        crate::conversations::record_looked_for(cli, &eng.store_of(&stored.manifest), &stored.manifest.cwd, cid, stored.lineage.transcript_path.as_deref())
+                                    })
+                                });
+                                if let Ok(found) = looked {
                                     // (Its transcript is there: the conversation began.)
-                                    stored.lineage.fresh_unconfirmed = false;
-                                    stored.lineage.transcript_path = Some(found.to_string_lossy().into_owned());
+                                    stored.lineage.fresh_unconfirmed &= found.is_none();
+                                    if found.is_some() || cli == CliKind::Codex {
+                                        let path = found.as_ref().and_then(|record| crate::conversations::path_kept(&record.path));
+                                        read.gone = std::mem::replace(&mut stored.lineage.transcript_path, path).filter(|_| stored.lineage.transcript_path.is_none());
+                                    }
+                                    record = found;
                                 }
+                                read.record.clone_from(&record);
+                                #[cfg(test)]
+                                eng.record_hold.here(&key);
                                 // (A turn of it seen to end: counted here, its record never read
                                 // to count it.)
                                 stored.lineage.step_count = stored.lineage.step_count.saturating_add(1);
                             }
-                            let tp = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
-                            if let Some(path) = tp
+                            if let Some(record) = &record
                                 && let Some(with) = stored.lineage.started_with.as_mut()
-                                && let Some(model) = crate::harness::reported_model(stored.manifest.cli, path)
+                                && let Some(model) = crate::harness::reported_model(stored.manifest.cli, record)
                             {
                                 with.reported_model = Some(model);
                             }
@@ -3934,8 +4180,10 @@ impl ArmadaEngine {
                                 eng.waits.said(&mut stored, crate::harness::FROM_RECORD, words);
                                 awaiting_final_turn.remove(&key);
                             } else if codex_reader.is_none() {
-                                let detail = crate::harness::extract_last_assistant_message_detail(tp, &bottom);
-                                hold_turn_end = tp.is_some() && !detail.as_ref().is_some_and(|d| d.from_record && d.is_final_turn);
+                                // (Codex's from the file found above, whatever is at its path now.)
+                                let record = record.or_else(|| record_named(&stored).filter(|_| stored.manifest.cli != CliKind::Codex));
+                                let detail = crate::harness::extract_last_assistant_message_detail(record.as_ref(), &bottom);
+                                hold_turn_end = stored.lineage.transcript_path.is_some() && !detail.as_ref().is_some_and(|d| d.from_record && d.is_final_turn);
                                 if let Some(detail) = detail {
                                     eng.waits.said(&mut stored, detail.from(), detail.text);
                                 }
@@ -3985,13 +4233,13 @@ impl ArmadaEngine {
                             // typed into it meanwhile, which `next_state` has seen to.)
                         } else if hold_turn_end && !crate::harness::same_standing(&next_state, &stored.state) {
                             stored.state = next_state.clone();
-                            stored = eng.save_look(stored, &mut read);
+                            let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                            stored = saved;
                             held_turn_end.insert(key.clone(), Instant::now());
                         } else if !crate::harness::same_standing(&next_state, &stored.state) || raise_late {
                             // (A turn's end held for its words, told before what follows it.)
                             if held_turn_end.remove(&key).is_some() {
-                                let tp = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
-                                if let Some(detail) = crate::harness::extract_last_assistant_message_detail(tp, "").filter(|d| d.is_final_turn) {
+                                if let Some(detail) = crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), "").filter(|d| d.is_final_turn) {
                                     eng.waits.said(&mut stored, detail.from(), detail.text);
                                 }
                                 eng.tell_turn_end(&stored);
@@ -4053,9 +4301,13 @@ impl ArmadaEngine {
                                 None => eng.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner()).remove(&key),
                             };
                             stored.state = next_state.clone();
-                            stored = eng.save_look(stored, &mut read);
+                            let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                            stored = saved;
                             if matches!(next_state, AgentState::AuthExpired { .. }) {
                                 eng.account_canary(stored.manifest.cli, &sess, true);
+                            }
+                            if !same_pty() {
+                                continue;
                             }
                             if quiet.is_some() {
                                 eng.box_opened_seq.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
@@ -4090,7 +4342,8 @@ impl ArmadaEngine {
                                 if hold_turn_end {
                                     held_turn_end.insert(key.clone(), Instant::now());
                                 } else {
-                                    stored = eng.save_look(stored, &mut read);
+                                    let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                                    stored = saved;
                                     eng.tell_turn_end(&stored);
                                     eng.presses_unanswered(&stored);
                                 }
@@ -4099,8 +4352,7 @@ impl ArmadaEngine {
                             // transcript, or with the screen's lines once it has waited enough,
                             // a later word in its transcript then told as before.)
                             if let Some(since) = held_turn_end.get(&key).copied() {
-                                let tp = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
-                                let words = crate::harness::extract_last_assistant_message_detail(tp, "").filter(|d| d.is_final_turn);
+                                let words = crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), "").filter(|d| d.is_final_turn);
                                 if words.is_some() || since.elapsed() >= TURN_WORDS_WAIT {
                                     held_turn_end.remove(&key);
                                     match words {
@@ -4109,7 +4361,8 @@ impl ArmadaEngine {
                                             awaiting_final_turn.insert(key.clone(), (Instant::now(), stored.last_message.clone()));
                                         }
                                     }
-                                    stored = eng.save_look(stored, &mut read);
+                                    let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                                    stored = saved;
                                     eng.tell_turn_end(&stored);
                                     eng.presses_unanswered(&stored);
                                 }
@@ -4118,7 +4371,8 @@ impl ArmadaEngine {
                             // `tool_use` progress line, re-check for the flushed `end_turn` final text!
                             if let Some(words) = codex_correction {
                                 eng.waits.said(&mut stored, crate::harness::FROM_RECORD, words);
-                                stored = eng.save_look(stored, &mut read);
+                                let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                                stored = saved;
                                 eng.tell_correction(&stored);
                             } else if matches!(stored.state, AgentState::Idle | AgentState::Done)
                                 && let Some((since, prev_sent)) = awaiting_final_turn.get(&key).cloned()
@@ -4126,22 +4380,23 @@ impl ArmadaEngine {
                                 if since.elapsed() >= Duration::from_secs(60) {
                                     awaiting_final_turn.remove(&key);
                                 } else {
-                                    let tp = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
                                     // (Its record keeps their first 4096 characters, as was told before.)
-                                    if let Some(detail) = crate::harness::extract_last_assistant_message_detail(tp, &bottom)
+                                    if let Some(detail) = crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), &bottom)
                                         && detail.is_final_turn
                                         && prev_sent.as_deref() != Some(crate::harness::preview(&detail.text).as_str())
                                     {
                                         eng.waits.said(&mut stored, detail.from(), detail.text);
                                         awaiting_final_turn.remove(&key);
-                                        stored = eng.save_look(stored, &mut read);
+                                        let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                                        stored = saved;
                                         eng.tell_correction(&stored);
                                     }
                                 }
                             } else if matches!(stored.state, AgentState::Working) {
                                 awaiting_final_turn.remove(&key);
                             }
-                            stored = eng.save_look(stored, &mut read);
+                            let Some(saved) = eng.save_look(stored, &mut read) else { continue };
+                            stored = saved;
                         }
 
                         if turn_finished && eng.ownership.programs.get().is_some() {
@@ -4508,6 +4763,16 @@ impl ArmadaEngine {
             };
         }
 
+        // (A hook's report takes its place among its run's before anything is looked up: who
+        // asks is read from the database, where a later one's may be read first.)
+        let place = match &request {
+            Request::AgentHook { harness, report } => self.place_heard(&env.caller, *harness, report),
+            _ => None,
+        };
+        #[cfg(test)]
+        if matches!(request, Request::AgentHook { .. }) {
+            follow::reached(&follow::BEFORE_CALLER_KNOWN);
+        }
         let who = match self.who(&env.caller) {
             Ok(who) => who,
             Err((code, msg)) => return RpcReply::err(id, code, msg),
@@ -4533,7 +4798,7 @@ impl ArmadaEngine {
             self.authorize(&who, &mut request)?;
             // (What agents sent, beside `dispatch`, whose frame is at the stack's limit already.)
             match request {
-                req @ (Request::AgentHarnessPreview { .. } | Request::AgentHarnessChange { .. }) => self.harness_request(&env.caller, req),
+                req @ (Request::AgentHarnessPreview { .. } | Request::AgentHarnessChange { .. } | Request::AgentHarnessChangeWithHandover { .. }) => self.harness_request(&env.caller, req),
                 req @ (Request::DeliveryList { .. } | Request::DeliveryRemove { .. } | Request::PastedList { .. } | Request::PastedRemove { .. }) => files::request(self, &env.caller, req),
                 req @ Request::ActivityMark { .. } => {
                     let Request::ActivityMark { ref tree_id, .. } = req else { unreachable!() };
@@ -4545,6 +4810,8 @@ impl ArmadaEngine {
                     result
                 }
                 req @ (Request::ActivityList { .. } | Request::ActivityDetail { .. }) => activity::request(self, &who, &env.caller, req),
+                // (Its own hook's word, of itself alone: never a person's, who has no hooks.)
+                Request::AgentHook { harness, report } => self.hook_answer(&env.caller, harness, &report, place),
                 request => self.dispatch(&env.caller, request),
             }
         })();
@@ -5622,7 +5889,7 @@ impl ArmadaEngine {
                 };
                 self.withdraw_start(&mut held);
                 self.end_taken_out(&sess, current.manifest.cli, &current.state);
-                self.run_ended(tree, handle);
+                self.run_ended(tree, handle, &sess.pty_id);
                 views.push(self.start_held_on(tree, handle, caller, &held, &by, Some(account))?);
                 continue;
             }
@@ -5676,7 +5943,7 @@ impl ArmadaEngine {
 
             Request::DaemonStatus => Ok(ResponseData::DaemonStatus(self.daemon_status_for(caller))),
             Request::ElevationPrepare { .. } | Request::ElevationFinish { .. } | Request::ElevationEnd { .. } => unreachable!("elevation dispatched by handle"),
-            Request::AgentHarnessPreview { .. } | Request::AgentHarnessChange { .. } => unreachable!("harness changes dispatched by handle"),
+            Request::AgentHarnessPreview { .. } | Request::AgentHarnessChange { .. } | Request::AgentHarnessChangeWithHandover { .. } => unreachable!("harness changes dispatched by handle"),
             // (The kinds of pin this build makes: the same for everyone, and nothing of theirs.)
             Request::PinKinds => Ok(ResponseData::PinKinds(
                 olo_armada_proto::pin_kinds::all()
@@ -5797,9 +6064,14 @@ impl ArmadaEngine {
                     self.stop_run_held(&tree_id, &h, cli, &state);
                     declined.map_err(dbe)?;
                     self.db.retire_drain_notice(&tree_id, &h).map_err(dbe)?;
-                    if let Ok(mut ag) = self.db.get_agent(&tree_id, &h) {
-                        ag.state = AgentState::Stopped;
-                        self.db.save_agent(&mut ag).map_err(dbe)?;
+                    #[cfg(test)]
+                    follow::reached(&follow::BEFORE_STOP_SAVED);
+                    // (Its state alone: what its run's last reports settle beside it stands.)
+                    let stopped = match self.db.update_agent(&tree_id, &h, |ag| ag.state = AgentState::Stopped) {
+                        Err(crate::db::DbError::NotFound(_)) => None,
+                        saved => Some(saved.map_err(dbe)?),
+                    };
+                    if let Some(ag) = stopped {
                         // (A terminal stopped is a terminal closed: see the monitor. A person's
                         // own, never an item of People; an agent stopped by a person is. The last
                         // of the old tree of terminals opened with no project takes the tree.)
@@ -5871,8 +6143,7 @@ impl ArmadaEngine {
                 Ok(ResponseData::Agent(view))
             }
 
-            // (Its own hook's word, of itself alone: never a person's, who has no hooks.)
-            Request::AgentHook { harness, report } => self.hook_answer(caller, harness, &report),
+            Request::AgentHook { .. } => unreachable!("hooks dispatched by handle"),
             Request::AgentHookWait { harness } => self.hook_wait_answer(caller, harness),
 
             Request::AgentSetStatusNote { tree_id, handle, note } => {
@@ -8245,6 +8516,20 @@ impl ArmadaEngine {
     fn withdraw_start(&self, held: &mut RunHeld<'_>) {
         held.withdrawn = self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&held.key).map(|waiting| waiting.was);
     }
+
+    /// The state of `held`'s agent from before a start of it waiting by the clock set it
+    /// "Starting", where one waits: what a save that takes that start's place puts back
+    /// itself. The start waits still where that save fails, and is over with
+    /// [`Self::wait_over`] once it is made.
+    fn state_before_wait(&self, held: &RunHeld<'_>) -> Option<AgentState> {
+        self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).get(&held.key).map(|waiting| waiting.was.clone())
+    }
+
+    /// A start waiting is over, its agent's state put back already ([`Self::state_before_wait`]).
+    fn wait_over(&self, held: &RunHeld<'_>) {
+        self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&held.key);
+    }
+
     /// [`Self::hold_run`], a start waiting left as it is.
     fn hold_run_queued(&self, tree_id: &str, handle: &str, work: RunWork) -> RunHeld<'_> {
         let key = (tree_id.to_owned(), handle.to_owned());
@@ -8289,9 +8574,28 @@ impl ArmadaEngine {
         self.pending_restarts.lock().unwrap_or_else(|e| e.into_inner()).remove(&(tree.to_owned(), handle.to_owned()));
         if let Some(sess) = self.ptys.remove(tree, handle) {
             self.end_taken_out(&sess, cli, state);
-            self.run_ended(tree, handle);
+            self.run_ended(tree, handle, &sess.pty_id);
         }
         self.endpoints.retire(tree, handle);
+    }
+
+    /// `agent`, its run (its terminal `run`) begun a moment ago, saved as its start leaves it.
+    /// `record` is the one its conversation was found to have before that run, whose harness
+    /// may have been a while about starting: named no more where it has gone from its path
+    /// since ([`Self::record_stands`]).
+    fn save_started(&self, mut agent: StoredAgent, record: Option<&RecordFile>, run: &str) -> Result<StoredAgent, (String, String)> {
+        self.db.save_agent(&mut agent).map_err(|error| self.start_unsaved(&agent, &error))?;
+        Ok(self.record_stands(agent, record, Some(run)))
+    }
+
+    /// `agent`'s start couldn't be saved (`why`): its run, begun a moment ago, is ended, as
+    /// its record says none is going. (Left going, it was in no record, what its hooks said
+    /// was never dealt with, and a start was refused as already running.) That start's error.
+    fn start_unsaved(&self, agent: &StoredAgent, why: &crate::db::DbError) -> (String, String) {
+        let (tree, handle) = (&agent.manifest.tree_id, &agent.manifest.handle);
+        self.pending_briefs.lock().unwrap_or_else(|e| e.into_inner()).remove(&(tree.clone(), handle.clone()));
+        self.stop_run_held(tree, handle, agent.manifest.cli, &agent.state);
+        why.refusal()
     }
 
     /// Ends `sess`, a run of `cli`'s just taken out of the registry ([`end_run`]), known
@@ -8328,10 +8632,23 @@ impl ArmadaEngine {
     }
 
     /// That an agent's run ended now, as the daemon saw it ([`Self::runs_ended`]).
-    fn run_ended(&self, tree_id: &str, handle: &str) {
-        self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).insert((tree_id.to_owned(), handle.to_owned()), self.clock_at());
-        // (Half a `/branch` held: its other half will never come.)
-        self.branch_settled(&(tree_id.to_owned(), handle.to_owned()), None);
+    fn run_ended(&self, tree_id: &str, handle: &str, pty_id: &str) {
+        let key = (tree_id.to_owned(), handle.to_owned());
+        self.take_pending_stage2(&key, pty_id);
+        if self.ptys.get(tree_id, handle).is_some_and(|current| current.pty_id != pty_id) {
+            return;
+        }
+        self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), self.clock_at());
+        // (Half a `/branch` held: its other half will never come, unless it is among the
+        // reports that wait. What can't be settled now the next start settles.)
+        if matches!(self.heard_taken(&key), Ok(follow::Taken::All)) {
+            let _ = self.branch_settled(&key, None, Some(pty_id));
+        }
+    }
+
+    fn take_pending_stage2(&self, key: &(String, String), pty_id: &str) -> Option<(String, u64)> {
+        let mut pending = self.pending_stage2_verify.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.get(key).is_some_and(|entry| entry.pty_id == pty_id) { pending.remove(key).map(|entry| (entry.conversation_id, entry.before_bytes)) } else { None }
     }
 
     /// What is left of the minute Codex's shared background server holds the conversation
@@ -8365,7 +8682,10 @@ impl ArmadaEngine {
         let was = std::mem::replace(&mut stored.state, AgentState::Starting);
         let was = before.unwrap_or(was);
         self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), StartWaiting { ticket, wait, was: was.clone() });
-        self.db.save_agent(&mut stored).map_err(dbe)?;
+        if let Err(error) = self.db.save_agent(&mut stored) {
+            self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            return Err(dbe(error));
+        }
         let _ = self.emit(
             &tree_id,
             Some(&stored.agent_id),
@@ -8434,6 +8754,86 @@ impl ArmadaEngine {
         }
     }
 
+    /// Held while a conversation is claimed, followed or chosen, and while that is told.
+    /// Taken before the database's writer, the terminals' registry and the run marks.
+    pub(super) fn lock_conversation_starts(&self) -> olo_sync::MutexGuard<'_, ConversationStarts> {
+        #[cfg(test)]
+        if self.conversation_starts.try_lock().is_err() {
+            follow::STARTS_CONTENDED.with(|hook| {
+                if let Some(hook) = hook.borrow_mut().take() {
+                    hook();
+                }
+            });
+        }
+        self.conversation_starts.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A live or waiting harness can really write to the transcript, even if it
+    /// belongs to a read-only fork.
+    fn conversation_owner_with_starts(&self, me: Option<&StoredAgent>, cli: CliKind, id: &str, starts: &ConversationStarts) -> Result<Option<String>, (String, String)> {
+        let mine = |key: &(String, String)| me.is_some_and(|me| me.manifest.tree_id == key.0 && me.manifest.handle == key.1);
+        if let Some(other) = starts.get(&(cli, id.to_owned())).filter(|other| !mine(other)) {
+            return Ok(Some(format!("{}/{}", other.0, other.1)));
+        }
+        for other in self.db.list_stored_agents(None).map_err(|e| e.refusal())? {
+            if me.is_some_and(|me| other.agent_id == me.agent_id) || other.manifest.cli != cli {
+                continue;
+            }
+            let recorded = other.lineage.conversation_id.as_deref().or(other.manifest.conversation_id.as_deref());
+            let reported = other.lineage.unsure.as_ref().and_then(|unsure| unsure.reported.as_deref());
+            if recorded != Some(id) && reported != Some(id) {
+                continue;
+            }
+            let key = (other.manifest.tree_id.clone(), other.manifest.handle.clone());
+            let ending = self.runs_held.lock().unwrap_or_else(|e| e.into_inner()).get(&key).is_some_and(|run| matches!(run.holder, Some(RunWork::Stop | RunWork::Restart | RunWork::ChangeHarness)));
+            if self.ptys.get(&key.0, &key.1).is_some_and(|session| session.is_alive())
+                || self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key)
+                || self.ending.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|session| session.tree_id == key.0 && session.handle == key.1)
+                || ending && !matches!(other.state, AgentState::Stopped | AgentState::Exited { .. })
+            {
+                return Ok(Some(format!("{}/{}", key.0, key.1)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn reserve_conversation_start(&self, stored: &StoredAgent, id: &str) -> Result<ConversationStart<'_>, (String, String)> {
+        let mut starts = self.lock_conversation_starts();
+        if let Some(other) = self.conversation_owner_with_starts(Some(stored), stored.manifest.cli, id, &starts)? {
+            return Err(("conversation_in_use".into(), format!("Conversation {id} is in use by {other}. Stop that agent before resuming it.")));
+        }
+        Ok(self.claim_conversation(&mut starts, stored.manifest.cli, id, (stored.manifest.tree_id.clone(), stored.manifest.handle.clone())))
+    }
+
+    /// Conversation `id` of `cli`'s is `agent`'s, as [`Self::conversation_owner_with_starts`]
+    /// tells the others, till what this gives is dropped (never with `starts` held).
+    fn claim_conversation(&self, starts: &mut ConversationStarts, cli: CliKind, id: &str, agent: (String, String)) -> ConversationStart<'_> {
+        let key = (cli, id.to_owned());
+        starts.insert(key.clone(), agent);
+        ConversationStart { engine: self, key }
+    }
+
+    /// The record `tree_id`/`handle`'s start goes by. What its last run's hooks said of its
+    /// conversation is settled first, half a `/branch` too, and what is heard as it is
+    /// admitted. A report of that run in the record by now is seen by the start, and a later
+    /// one changes nothing: it would be told, then lost as the start saves. An error leaves
+    /// that run's reports heard and its fork held, for the next start.
+    fn admit_start(&self, tree_id: &str, handle: &str) -> Result<StoredAgent, (String, String)> {
+        let key = (tree_id.to_owned(), handle.to_owned());
+        loop {
+            self.last_run_settled(&key)?;
+            let _starts = self.lock_conversation_starts();
+            let stored = self.db.get_agent(tree_id, handle).map_err(|e| e.refusal())?;
+            let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(marks) = runs.get_mut(&key) else { return Ok(stored) };
+            if marks.heard.is_empty() && !matches!(marks.branch, Some(follow::Branch::Forked { .. })) {
+                marks.branch = None;
+                marks.since = Instant::now();
+                return Ok(stored);
+            }
+        }
+    }
+
     /// Starts `tree_id`/`handle` with its run held (`held`, [`Self::hold_run`]). One that
     /// is running is not started again. Where the hold withdrew a start waiting by the
     /// clock, which set the agent "Starting", a wait of this start's keeps the state from
@@ -8450,7 +8850,7 @@ impl ArmadaEngine {
             let just = if held.waited == Some(RunWork::Restart) { ", started again by its restart a moment ago" } else { "" };
             return Err(("already_running".into(), format!("`{handle}` is running (pid {}){just}: stop it first to start it again", sess.pid)));
         }
-        let mut stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
+        let mut stored = self.admit_start(tree_id, handle)?;
         let refused = |why| ("account_hold".to_owned(), why);
         if self.db.start_blocked(&stored) {
             return Err(refused("Account Pool has paused starts for this agent.".into()));
@@ -8504,6 +8904,15 @@ impl ArmadaEngine {
         self.db.retire_drain_notice(tree_id, handle).map_err(dbe)?;
         let handover_pending = self.db.handover_pending(tree_id, handle).map_err(dbe)?;
 
+        // An entry's initial resume ID may predate a conversation followed by the daemon.
+        if let Some(initial) = &stored.manifest.conversation_id
+            && (stored.lineage.conversation_id.as_ref().is_some_and(|current| current != initial)
+                || stored.lineage.prior_session_ids.contains(initial)
+                || stored.lineage.left.iter().any(|left| left.id == *initial && left.cli.is_none_or(|cli| cli == stored.manifest.cli)))
+        {
+            stored.manifest.conversation_id = None;
+        }
+
         // (A conversation the daemon named as it started it last and that never began, its
         // start having ended at its first question (a folder to trust, a sign-in), is none
         // to resume: this start begins afresh, under a new id. One whose transcript is there
@@ -8513,6 +8922,7 @@ impl ArmadaEngine {
             && let Some(cid) = stored.lineage.conversation_id.clone()
             && !probe_conversation(stored.manifest.cli, &store, &stored.manifest.cwd, &cid).found
         {
+            stored.manifest.conversation_id = None;
             stored.lineage.conversation_id = None;
             stored.lineage.cli_session_id = None;
             stored.lineage.transcript_path = None;
@@ -8535,19 +8945,6 @@ impl ArmadaEngine {
             stored.manifest.provider_account = Some(account.to_owned());
         }
 
-        // (A Codex conversation whose last run had the account's shared background server, which
-        // holds it for up to a minute after that run's screen ended: resumed before then, with
-        // a server of its own, it stops at "This conversation is open in another app". Seen,
-        // 0.174. The rest of that minute is waited out first, without the requester, and
-        // nothing is answered on it.)
-        if stored.manifest.cli == CliKind::Codex
-            && (stored.lineage.conversation_id.is_some() || stored.manifest.conversation_id.is_some())
-            && !stored.lineage.started_with.as_ref().is_some_and(|with| with.own_server)
-            && let Some(left) = self.shared_server_left(&(tree_id.to_owned(), handle.to_owned()))
-        {
-            return self.start_after_shared_server(stored, left, caller, held.withdrawn.clone(), by);
-        }
-
         // (A conversation to resume is the agent's own by its harness's record: one that
         // names another folder is another's, or the agent's from before its folder was
         // changed, and resuming it would go on with that work in this folder. Refused and
@@ -8562,24 +8959,55 @@ impl ArmadaEngine {
             && stored.manifest.cli != CliKind::Command
         {
             if managed && !crate::conversations::managed_record(stored.manifest.cli, &store, &stored.manifest.cwd, &cid) {
-                return Err(refused("Armada could not verify this conversation in the managed folder.".into()));
+                return Err(refused(crate::conversations::MANAGED_UNVERIFIED.into()));
             }
-            self.resume_owned(&mut stored, &store, &cid, caller);
+            self.resume_owned(&mut stored, &store, &cid, caller)?;
+        }
+
+        let _conversation_start = if stored.manifest.cli != CliKind::Command {
+            stored.lineage.conversation_id.as_deref().or(stored.manifest.conversation_id.as_deref()).map(|id| self.reserve_conversation_start(&stored, id)).transpose()?
+        } else {
+            None
+        };
+
+        #[cfg(test)]
+        tests::harness_change_tests::pause_before_resume_publication();
+
+        // (A Codex conversation whose last run had the account's shared background server, which
+        // holds it for up to a minute after that run's screen ended: resumed before then, with
+        // a server of its own, it stops at "This conversation is open in another app". Seen,
+        // 0.174. The rest of that minute is waited out first, without the requester, and
+        // nothing is answered on it.)
+        if stored.manifest.cli == CliKind::Codex
+            && (stored.lineage.conversation_id.is_some() || stored.manifest.conversation_id.is_some())
+            && !stored.lineage.started_with.as_ref().is_some_and(|with| with.own_server)
+            && let Some(left) = self.shared_server_left(&(tree_id.to_owned(), handle.to_owned()))
+        {
+            return self.start_after_shared_server(stored, left, caller, held.withdrawn.clone(), by);
         }
 
         // (Before a resume: its record backed up (`harness::backup_conversation`), and its
         // size, which its first turn writes past where its harness says nothing else.)
         let resume_id = stored.lineage.conversation_id.clone().or_else(|| stored.manifest.conversation_id.clone());
         let mut before_bytes = 0;
+        let mut record = None;
         let mut backup_said = None;
         if let Some(ref cid) = resume_id {
             if let Ok(crate::harness::Backup::TooLarge(bytes)) = backup_conversation(stored.manifest.cli, &store, &stored.manifest.cwd, cid, &self.state_dir.join("backups")) {
                 backup_said = Some(format!("its conversation ({} MB) wasn't backed up: its file system can't clone it, and it is larger than a copy is made of", bytes >> 20));
             }
-            let before = probe_conversation(stored.manifest.cli, &store, &stored.manifest.cwd, cid);
-            if before.found {
-                before_bytes = before.bytes;
-                stored.lineage.transcript_path = before.transcript_path.map(|p| p.to_string_lossy().to_string());
+            let (cli, cwd) = (stored.manifest.cli, &stored.manifest.cwd);
+            if let Ok(Some((its, bytes))) = crate::harness::record_and_bytes(cli, &store, cwd, cid) {
+                before_bytes = bytes;
+                stored.lineage.transcript_path = crate::conversations::path_kept(&its.path);
+                record = Some(its);
+            } else if cli == CliKind::Codex
+                && let Ok(its) = crate::conversations::record_looked_for(cli, &store, cwd, cid, stored.lineage.transcript_path.as_deref())
+            {
+                // (The one named already, under a name of its own, where it is its still. One
+                // that isn't, or is gone, is named no more, as the watch has it.)
+                stored.lineage.transcript_path = its.as_ref().and_then(|its| crate::conversations::path_kept(&its.path));
+                record = its;
             }
         }
         stored.lineage.resume_verified = false;
@@ -8776,6 +9204,8 @@ impl ArmadaEngine {
             };
             codex_hooked = codex_unhooked.is_none();
             codex_asked = codex_hooked.then_some((program, path));
+            // (Known before it runs: its first hook may come before its start is saved.)
+            self.with_run(&(tree_id.to_owned(), handle.to_owned()), |marks| marks.codex_hooks = codex_hooked);
             // (The command its hooks run, the event's name after it: the daemon's own program
             // by its path, as Claude Code's. By name on its path, an older `oa` met first
             // there blocked every prompt, "unknown command `hook`" (live, 2026-12-09); with
@@ -9012,15 +9442,18 @@ impl ArmadaEngine {
             if let Err(why) = verify_resume_stage1_loaded(stored.manifest.cli, &store, &stored.manifest.cwd, cid, &screen_text) {
                 stored.state = AgentState::ResumeMismatch { expected: cid.clone(), actual: why.clone() };
                 stored.lineage.resume_verified = false;
-                self.db.save_agent(&mut stored).map_err(dbe)?;
-                self.start_saved(tree_id, handle);
+                stored = self.save_started(stored, record.as_ref(), &sess.pty_id)?;
                 let _ = self.emit(tree_id, Some(&stored.agent_id), Some(handle), EventKind::ResumeMismatch, why, serde_json::json!({ "expected": cid }), None);
-                return Ok(self.view_of(&stored));
+                self.start_saved(tree_id, handle);
+                return Ok(self.view_now(stored));
             }
             // (What proves the resume at its first turn's end, where its harness's own hook
             // won't: Claude Code's `SessionStart` does, as it comes.)
             if !(stored.manifest.cli == CliKind::Claude && no_hooks.is_none()) {
-                self.pending_stage2_verify.lock().unwrap_or_else(|e| e.into_inner()).insert((tree_id.to_owned(), handle.to_owned()), (cid.clone(), before_bytes));
+                self.pending_stage2_verify
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert((tree_id.to_owned(), handle.to_owned()), PendingStage2 { pty_id: sess.pty_id.clone(), conversation_id: cid.clone(), before_bytes });
             }
         }
 
@@ -9034,11 +9467,10 @@ impl ArmadaEngine {
             stored.lineage.cli_session_id = Some(session_token);
         }
         stored.lineage.headless = false;
-        self.db.save_agent(&mut stored).map_err(dbe)?;
+        stored = self.save_started(stored, record.as_ref(), &sess.pty_id)?;
         if managed {
             self.account_conversation(&stored);
         }
-        self.start_saved(tree_id, handle);
         let _ = self.db.record_audit(caller.user.as_ref(), "agent_start", &format!("{tree_id}/{handle}"), serde_json::json!({ "pid": sess.pid }));
         // (Said where its hooks couldn't be given: it is read from its screen alone. And where
         // the connectors' own setting couldn't be put in its settings: they are held off by
@@ -9088,9 +9520,16 @@ impl ArmadaEngine {
         if let Some(brings) = &brings {
             self.tell_brings(&stored, brings, &brought_before, &store.codex);
         }
-        let view = self.view_of(&stored);
-        self.broadcast(ServerPush::AgentUpdated(view.clone()));
-        Ok(view)
+        self.broadcast(ServerPush::AgentUpdated(self.view_of(&stored)));
+        // (Its start told first: what its first reports changed is told after it, and answered.)
+        self.start_saved(tree_id, handle);
+        Ok(self.view_now(stored))
+    }
+
+    /// `saved`'s view, by its record as it is now.
+    fn view_now(&self, saved: StoredAgent) -> AgentView {
+        let now = self.db.get_agent(&saved.manifest.tree_id, &saved.manifest.handle).ok().filter(|now| now.agent_id == saved.agent_id);
+        self.view_of(&now.unwrap_or(saved))
     }
 
     /// `stored`'s run's end, `code`, told (`at_start`: its harness's own words, read as it
@@ -10093,7 +10532,7 @@ impl ArmadaEngine {
                 }
                 if let Some(old_pty) = eng.ptys.remove(&tree_id, &handle) {
                     eng.end_taken_out(&old_pty, ag.manifest.cli, &ag.state);
-                    eng.run_ended(&tree_id, &handle);
+                    eng.run_ended(&tree_id, &handle, &old_pty.pty_id);
                 }
                 let has_conv = ag.lineage.conversation_id.is_some() || ag.manifest.conversation_id.is_some();
                 match eng.start_held(&tree_id, &handle, &caller, &held, &activity::Actor::default()) {
@@ -11246,37 +11685,43 @@ impl ArmadaEngine {
         crate::conversations::find(stored.manifest.cli, &self.store_of(&stored.manifest), &stored.manifest.cwd, since, &Held::of(held))
     }
 
-    /// That `stored`'s run's conversation is recorded after all, told where its being
-    /// unrecorded was ([`Self::conversation_unsure`]).
-    fn conversation_recorded_now(&self, stored: &StoredAgent) {
+    /// That the conversation of `run`, `stored`'s, is recorded after all, told where its being
+    /// unrecorded was ([`Self::conversation_unsure`]). Nothing once another start is admitted
+    /// or a person has chosen: what is resumed next is another matter then.
+    fn conversation_recorded_now(&self, stored: &StoredAgent, run: &follow::ReportRun) {
         let key = (stored.manifest.tree_id.clone(), stored.manifest.handle.clone());
-        if !self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&key).is_some_and(|marks| marks.unsure_told) {
+        if self.with_report_run(&key, run, |marks| marks.unsure_told) != Some(true) {
             return;
         }
         let (handle, cid) = (&stored.manifest.handle, stored.lineage.conversation_id.as_deref().unwrap_or_default());
+        let next = self.next_start_says(&stored.manifest, cid);
+        let _starts = self.lock_conversation_starts();
+        if !self.db.get_agent(&key.0, &key.1).is_ok_and(|now| self.of_this_run(stored, run, &now) && now.lineage.conversation_id == stored.lineage.conversation_id) {
+            return;
+        }
         let _ = self.emit(
             &stored.manifest.tree_id,
             Some(&stored.agent_id),
             Some(handle),
             EventKind::DaemonNotice,
-            format!("{handle}'s conversation {cid} is recorded now: it is resumed at its next start."),
+            format!("{handle}'s conversation {cid} is recorded now. {next}"),
             serde_json::json!({ "conversation_recorded": true, "conversation_id": cid }),
             None,
         );
     }
 
-    /// That none of `stored`'s run's conversation is recorded, and why, told once a run. It
-    /// is looked for again at each turn's end (and said when it is found); a run that ends
-    /// without it isn't resumed, and starts afresh. Known, never guessed (ARMADA-HOST-17).
-    fn conversation_unsure(&self, stored: &StoredAgent, why: &str) {
+    /// That none of the conversation of `run`, `stored`'s, is recorded, and why, told once a
+    /// run. It is looked for again at each turn's end (and said when it is found); a run that
+    /// ends without it isn't resumed, and starts afresh. Known, never guessed (ARMADA-HOST-17).
+    /// Nothing once another start is admitted or a person has chosen: it is neither's. Nor once
+    /// one is recorded: its hook may have named it since `stored` was read.
+    fn conversation_unsure(&self, stored: &StoredAgent, run: &follow::ReportRun, why: &str) {
         let key = (stored.manifest.tree_id.clone(), stored.manifest.handle.clone());
+        let _starts = self.lock_conversation_starts();
+        if self.with_report_run(&key, run, |marks| marks.unsure_told) != Some(false)
+            || !self.db.get_agent(&key.0, &key.1).is_ok_and(|now| self.of_this_run(stored, run, &now) && now.lineage.conversation_id.is_none())
         {
-            let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
-            let marks = runs.entry(key).or_insert_with(RunMarks::new);
-            if marks.unsure_told {
-                return;
-            }
-            marks.unsure_told = true;
+            return;
         }
         let handle = &stored.manifest.handle;
         // (Pi's aren't read at all: nothing is looked for again.)
@@ -11285,7 +11730,7 @@ impl ArmadaEngine {
         } else {
             "It is looked for again at the end of each turn; if it isn't found, it starts afresh next time."
         };
-        let _ = self.emit(
+        let told = self.emit(
             &stored.manifest.tree_id,
             Some(&stored.agent_id),
             Some(handle),
@@ -11294,6 +11739,9 @@ impl ArmadaEngine {
             serde_json::json!({ "conversation_unsure": true, "why": why }),
             None,
         );
+        if told.is_ok() {
+            self.with_report_run(&key, run, |marks| marks.unsure_told = true);
+        }
     }
 
     /// The folders a conversation's record names, in words: not those the daemon added to its
@@ -11321,8 +11769,9 @@ impl ArmadaEngine {
     /// The conversation `cid` that `stored` would resume, checked as its own by its harness's
     /// record ([`crate::conversations::owner`]): one naming other folders, never its own, is
     /// forgotten, said in its events and the audit with its id, record and the folders it
-    /// names; one that can't be checked is resumed, said.
-    fn resume_owned(&self, stored: &mut StoredAgent, store: &Store, cid: &str, caller: &CallerContext) {
+    /// names; one that can't be checked is resumed, said. Refused where what is there under
+    /// its name can't be told to be it, and whose: left recorded, for a person to choose.
+    fn resume_owned(&self, stored: &mut StoredAgent, store: &Store, cid: &str, caller: &CallerContext) -> Result<(), (String, String)> {
         let (tree_id, handle, cwd) = (stored.manifest.tree_id.clone(), stored.manifest.handle.clone(), stored.manifest.cwd.clone());
         match crate::conversations::owner(stored.manifest.cli, store, &cwd, cid) {
             Owner::Its => {}
@@ -11332,10 +11781,10 @@ impl ArmadaEngine {
                 stored.lineage.transcript_path = None;
                 stored.lineage.step_count = 0;
                 stored.lineage.resume_verified = false;
-                if stored.manifest.conversation_id.as_deref() == Some(cid) {
-                    stored.manifest.conversation_id = None;
-                }
-                let said = serde_json::json!({ "conversation_id": cid, "record": record, "folders": folders, "cwd": cwd });
+                stored.manifest.conversation_id = None;
+                // (As text: a path whose name isn't one can't be written in JSON, and ends the start.)
+                let names: Vec<_> = folders.iter().map(|folder| folder.to_string_lossy()).collect();
+                let said = serde_json::json!({ "conversation_id": cid, "record": record.to_string_lossy(), "folders": names, "cwd": cwd });
                 let _ = self.db.record_audit(caller.user.as_ref(), "resume_refused", &format!("{tree_id}/{handle}"), said.clone());
                 let _ = self.emit(
                     &tree_id,
@@ -11351,18 +11800,65 @@ impl ArmadaEngine {
                     None,
                 );
             }
-            Owner::Unknown { record, why } => {
+            Owner::Unknown { refused: true, .. } => return Err(follow::codex_unverified(cid, &cwd)),
+            Owner::Unknown { record, why, .. } => {
                 let _ = self.emit(
                     &tree_id,
                     Some(&stored.agent_id),
                     Some(&handle),
                     EventKind::DaemonNotice,
                     format!("{handle}'s recorded conversation {cid} couldn't be checked as its own ({why}): resumed as recorded."),
-                    serde_json::json!({ "conversation_id": cid, "record": record, "unchecked": why }),
+                    serde_json::json!({ "conversation_id": cid, "record": record.map(|record| record.to_string_lossy().into_owned()), "unchecked": why }),
                     None,
                 );
             }
         }
+        Ok(())
+    }
+
+    /// `id`, found to be the conversation of `run`, `stored`'s, recorded as its where none is
+    /// yet and no other agent has it, checked as starts are admitted and conversations
+    /// chosen, one at a time. `run` was taken, and `stored` read, before it was looked for.
+    /// Its record as it is now (its hook may have named one meanwhile), None where that run
+    /// is no longer the agent's or a person has chosen since; an error: why it isn't
+    /// recorded, in words.
+    fn conversation_found(&self, stored: &StoredAgent, run: &follow::ReportRun, id: &str) -> Result<Option<StoredAgent>, String> {
+        let (tree_id, handle, cli) = (&stored.manifest.tree_id, &stored.manifest.handle, stored.manifest.cli);
+        let record = crate::harness::record_of(cli, &self.store_of(&stored.manifest), &stored.manifest.cwd, id).ok().flatten();
+        #[cfg(test)]
+        self.found_hold.here(&(tree_id.clone(), handle.clone()));
+        let path = record.as_ref().and_then(RecordFile::path_now);
+        let starts = self.lock_conversation_starts();
+        // (Whose run it is first: that another has it now is nothing to say of the next run.)
+        if !self.of_this_run(stored, run, &self.db.get_agent(tree_id, handle).map_err(|e| e.refusal().1)?) {
+            return Ok(None);
+        }
+        if let Some(other) = self.conversation_owner(Some(stored), cli, id, &starts).map_err(|(_, why)| why)? {
+            return Err(format!("it is {other}'s conversation now"));
+        }
+        let mut its = false;
+        let (now, taken) = self
+            .db
+            .update_agent_if(tree_id, handle, |now| {
+                its = self.of_this_run(stored, run, now);
+                if !its || now.lineage.conversation_id.is_some() {
+                    return false;
+                }
+                now.lineage.conversation_id = Some(id.to_owned());
+                now.lineage.conversation_cli = Some(cli);
+                now.lineage.cli_session_id = Some(id.to_owned());
+                now.lineage.step_count = 0;
+                now.lineage.transcript_path = path;
+                true
+            })
+            .map_err(|e| e.refusal().1)?;
+        drop(starts);
+        if !taken {
+            return Ok(its.then_some(now));
+        }
+        let now = self.record_stands(now, record.as_ref(), Some(&run.pty_id));
+        self.account_conversation(&now);
+        Ok(Some(now))
     }
 
     /// Whether `key`'s run, a harness the shared reader reads, has been starting a minute
@@ -11670,16 +12166,45 @@ fn trust_is_its_own(trust: &olo_agent_screen::FolderTrustPrompt, cwd: &str, home
     std::fs::metadata(&root).is_ok_and(|m| m.is_dir() && m.uid() == me && m.mode() & 0o1022 == 0)
 }
 
+struct PendingStage2 {
+    pty_id: String,
+    conversation_id: String,
+    before_bytes: u64,
+}
+
+/// An agent's record as one save left it, which named `record` at its path: by `run`, its
+/// terminal, where it was one's ([`ArmadaEngine::take_out`]).
+struct NamedRecord {
+    saved: StoredAgent,
+    record: RecordFile,
+    run: Option<String>,
+}
+
 /// What a look of the watch read of its agent, for [`ArmadaEngine::save_look`]: its state,
 /// and the run (its session) it is of.
 struct LookRead {
     state: AgentState,
     run: Option<String>,
+    pty_id: Option<String>,
+    /// The path recorded for its conversation, where the look found its record isn't the file
+    /// there, or can't be named so: saved as none.
+    gone: Option<String>,
+    /// The record a turn's end found, whose path the look has: that file, held open till the
+    /// look is saved.
+    record: Option<RecordFile>,
 }
 
 impl LookRead {
     fn of(agent: &StoredAgent) -> Self {
-        Self { state: agent.state.clone(), run: agent.lineage.cli_session_id.clone() }
+        Self { state: agent.state.clone(), run: agent.lineage.cli_session_id.clone(), pty_id: None, gone: None, record: None }
+    }
+
+    fn for_pty(agent: &StoredAgent, pty_id: &str) -> Self {
+        Self { pty_id: Some(pty_id.to_owned()), ..Self::of(agent) }
+    }
+
+    fn matches_run(&self, engine: &ArmadaEngine, agent: &StoredAgent) -> bool {
+        self.pty_id.as_ref().is_none_or(|id| engine.ptys.get(&agent.manifest.tree_id, &agent.manifest.handle).is_some_and(|current| current.pty_id == *id))
     }
 }
 
@@ -11706,14 +12231,12 @@ fn check_model(model: &str) -> Result<(), (String, String)> {
     Ok(())
 }
 
-/// `id`, found to be `stored`'s run's conversation, recorded as its, with its transcript
-/// where its harness keeps one.
-fn take_conversation(stored: &mut StoredAgent, store: &Store, id: String) {
-    let found = probe_conversation(stored.manifest.cli, store, &stored.manifest.cwd, &id);
-    stored.lineage.conversation_id = Some(id.clone());
-    stored.lineage.cli_session_id = Some(id);
-    stored.lineage.step_count = 0;
-    stored.lineage.transcript_path = found.transcript_path.map(|p| p.to_string_lossy().to_string());
+/// The record that `agent` names for its conversation, for its last words: Codex's the file
+/// opened, where that says it is that conversation's ([`crate::conversations::record_named`]).
+fn record_named(agent: &StoredAgent) -> Option<RecordFile> {
+    let (lineage, manifest) = (&agent.lineage, &agent.manifest);
+    let id = lineage.conversation_id.as_deref().unwrap_or_default();
+    crate::conversations::record_named(manifest.cli, &manifest.cwd, id, lineage.transcript_path.as_deref()?).ok().flatten()
 }
 
 /// A terminal a person opened (see `access`'s `is_persons_terminal`): nothing an agent sends
@@ -11763,6 +12286,7 @@ pub(crate) mod tests {
     mod codex_filter_handover_tests;
     #[path = "codex_restart_resume_tests.rs"]
     mod codex_restart_resume_tests;
+    pub(super) mod harness_change_tests;
     mod tree_restore;
     mod account_path;
     mod rules_folder;
@@ -18702,7 +19226,7 @@ esac
         // (What a look of the last run would save: its transcript found, so begun.)
         look.lineage.fresh_unconfirmed = false;
         look.last_message = Some("Done.".into());
-        let saved = eng.save_look(look, &mut read);
+        let saved = eng.save_look(look, &mut read).unwrap();
         assert_eq!(saved.lineage.conversation_id, started.conversation_id, "the last run's conversation put back");
         assert!(saved.lineage.fresh_unconfirmed, "the new conversation taken for begun");
         assert_eq!(saved.last_message.as_deref(), Some("Done."), "what the look saw of the screen is still saved");
@@ -19675,7 +20199,7 @@ esac
         let start = eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() } });
         assert!(start.ok, "{:?}", start.error);
         let key = ("site".to_owned(), "b-1".to_owned());
-        until("its start saved", 10, &|| eng.with_run(&key, |m| m.saved));
+        until("its start saved", 10, &|| eng.with_run(&key, |m| m.settled()));
         let harness = || eng.ptys.get("site", "b-1").and_then(|s| process_below(s.pid, "claude"));
         until("its harness running", 10, &|| harness().is_some());
         let recorded = eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id.expect("a conversation recorded at its start");
@@ -20332,9 +20856,10 @@ done
         assert!(!typed("cx", "first of its run").contains(opens), "rules given as it started were typed too");
         stop("cx");
         // (Its conversation, as Codex keeps it in the home it is given.)
+        let header = |id: &str| format!("{}\n", serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":work}}));
         let kept = dir.join("codex-home/sessions/2026/12/08");
         std::fs::create_dir_all(&kept).unwrap();
-        std::fs::write(kept.join("rollout-2026-12-08T12-00-00-019af1e2-0000-7000-8000-00000000c0de.jsonl"), "{\"type\":\"session_meta\"}\n{\"type\":\"response_item\"}\n").unwrap();
+        std::fs::write(kept.join("rollout-2026-12-08T12-00-00-019af1e2-0000-7000-8000-00000000c0de.jsonl"), header("019af1e2-0000-7000-8000-00000000c0de") + "{\"type\":\"response_item\"}\n").unwrap();
         // Resumed, begun so: given them again, which keeps it as it began, and nothing typed.
         mark(Some(&began));
         assert_eq!(developer(&start("cx")).as_deref(), Some(rules.as_str()), "a conversation begun embedded was resumed otherwise");
@@ -20382,7 +20907,7 @@ done
         let elsewhere_home = dir.join("elsewhere-home");
         let rollouts = elsewhere_home.join(".codex/sessions/2026/12/01");
         std::fs::create_dir_all(&rollouts).unwrap();
-        std::fs::write(rollouts.join("rollout-2026-12-01T09-00-00-019ae000-0000-7000-8000-0000000babe5.jsonl"), "{\"type\":\"session_meta\"}\n").unwrap();
+        std::fs::write(rollouts.join("rollout-2026-12-01T09-00-00-019ae000-0000-7000-8000-0000000babe5.jsonl"), header("019ae000-0000-7000-8000-0000000babe5")).unwrap();
         let imported = eng.handle(RpcEnvelope {
             id: 5,
             caller: CallerContext::operator(),
@@ -24997,16 +25522,26 @@ done"#;
         let (eng, dir) = test_engine();
         project(&eng, "site");
         let _work = with_fake_claude(&eng, &dir, "exec cat", Default::default(), Vec::new());
+        eng.agy_auth.override_cli(CliKind::Codex, dir.join("fake-claude"));
         let codex_home = dir.join("codex-home");
         let folder = dir.join("work");
         let mut m = AgentManifest::minimal("site", "cx", CliKind::Codex, folder.to_string_lossy());
         m.parent_handle = Some("lead".into());
         m.policy.auto_approve = true;
+        m.policy.allow_token_pool = false;
         // (Its allow at once: with a countdown, a hook whose wait isn't known, Codex's, is
         // counted from its call and answered on its screen (`may_hold`, ARMADA-HOST-4 B3).)
         m.policy.auto_approve_after_secs = 0;
         m.env.insert("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned());
-        assert!(eng.handle(RpcEnvelope { id: 4, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: m, start_now: false } }).ok);
+        assert!(eng.handle(RpcEnvelope { id: 4, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: m, start_now: true } }).ok);
+        struct StopCodex<'a>(&'a ArmadaEngine);
+        impl Drop for StopCodex<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.handle(RpcEnvelope { id: 4, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cx".into(), tree_subtree: false } });
+            }
+        }
+        let stop = StopCodex(&eng);
+        eng.db.update_agent("site", "cx", |a| a.lineage.started_with.as_mut().unwrap().codex_hooks = false).unwrap();
         let hook = |report: serde_json::Value| match eng.handle(RpcEnvelope { id: 9, caller: agent_caller(&eng, "site", "cx"), request: Request::AgentHook { harness: CliKind::Codex, report } }).data {
             Some(ResponseData::HookAnswer { stdout }) => stdout,
             other => panic!("{other:?}"),
@@ -25081,6 +25616,7 @@ done"#;
         assert!(!matches!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::WaitingApproval(_)));
         // (Claude Code's hook from a Codex agent's run: nothing.)
         assert!(matches!(eng.handle(RpcEnvelope { id: 9, caller: agent_caller(&eng, "site", "cx"), request: Request::AgentHook { harness: CliKind::Claude, report: serde_json::json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "ls" } }) } }).data, Some(ResponseData::HookAnswer { stdout: None })));
+        drop(stop);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -25504,7 +26040,7 @@ while chunk := os.read(0, 4096):
         agent.policy.allow_token_pool = false;
         let id = olo_armada_proto::new_id();
         agent.conversation_id = Some(id.clone());
-        let path = dir.join("home/.codex/sessions").join(format!("rollout-{id}.jsonl"));
+        let path = dir.join("home/.codex/sessions").join(format!("rollout-2026-12-23T00-00-00-{id}.jsonl"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, format!("{}\n", serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}}))).unwrap();
         assert!(call(Request::AgentUpsert { manifest: agent.clone(), start_now: true }).ok);
@@ -30854,7 +31390,7 @@ for line in sys.stdin:
         let mut stale_look = ag.clone();
         stale_look.resources = stats1.clone();
         let mut stale_read = LookRead::of(&stale_look);
-        let stale_saved = eng.save_look(stale_look, &mut stale_read);
+        let stale_saved = eng.save_look(stale_look, &mut stale_read).unwrap();
         let stale_view = eng.view_of(&stale_saved);
         assert_eq!(stale_view.resources, olo_armada_proto::ResourceStats::default(), "stale in-flight look leaked predecessor resources onto replacement PTY on cache miss");
 

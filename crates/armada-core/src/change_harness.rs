@@ -2,14 +2,20 @@
 
 use std::path::{Path, PathBuf};
 
-use olo_armada_proto::harness_change::{HarnessChoice, HarnessEffort, HarnessPreview, HarnessSettings, RemovedLaunch, supports_effort};
+use olo_armada_proto::harness_change::{HandoverCandidate, HandoverChoice, HandoverPreview, HarnessChoice, HarnessEffort, HarnessPreview, HarnessSettings, RemovedLaunch, supports_effort};
 use olo_armada_proto::{AgentState, CallerContext, CliKind, ConversationChange, InboxItem, InboxKind, MessageEnvelope, Request, ResponseData, UserIdentity, now_ms};
 use serde_json::json;
 
 use super::{ArmadaEngine, RunHeld, RunWork, persons_terminal, settle_model};
+use crate::conversations::path_kept;
 use crate::db::StoredAgent;
 
 type Refusal = (String, String);
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static AFTER_HANDOVER_PATHS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
 
 fn refused(code: &str, why: impl Into<String>) -> Refusal {
     (code.to_owned(), why.into())
@@ -48,6 +54,12 @@ fn resume_with_model(cli: CliKind) -> bool {
 
 impl ArmadaEngine {
     pub(super) fn harness_request(&self, caller: &CallerContext, request: Request) -> Result<ResponseData, Refusal> {
+        let (request, handover) = match request {
+            Request::AgentHarnessChangeWithHandover { tree_id, handle, choice, confirmed, restart_now, handover } => {
+                (Request::AgentHarnessChange { tree_id, handle, choice, confirmed, restart_now }, Some(handover))
+            }
+            request => (request, None),
+        };
         match request {
             Request::AgentHarnessPreview { tree_id, handle, choice } => {
                 let agent = self.db.get_agent(&tree_id, &handle).map_err(|e| e.refusal())?;
@@ -63,11 +75,20 @@ impl ArmadaEngine {
                 let actor = self.actor_of(caller, me.as_ref());
                 let mut agent = self.db.get_agent(&tree_id, &handle).map_err(|e| e.refusal())?;
                 let preview = self.harness_preview(&agent, choice)?;
-                if preview != confirmed {
+                // An older client cannot echo the new handover fields. It uses
+                // the current preview's safe default, without an explicit choice.
+                let mut comparable = preview.clone();
+                if confirmed.handover.is_none() && handover.is_none() {
+                    comparable.handover = None;
+                }
+                if comparable != confirmed {
                     return Err(refused("harness_preview_changed", "The agent or its settings changed. Review the change again."));
                 }
                 if preview.changes_harness() {
-                    return self.take_over(caller, &actor, agent, &preview, &mut held);
+                    return self.take_over(caller, &actor, agent, &preview, handover, &mut held);
+                }
+                if handover.is_some() {
+                    return Err(refused("handover_choice", "A handover choice is only available when changing harness."));
                 }
                 let mut continuation = None;
                 if restart_now {
@@ -113,7 +134,9 @@ impl ArmadaEngine {
                 self.told(&agent);
                 self.harness_changed(caller, &actor, &agent, &preview);
                 if restart_now {
-                    let view = self.start_held(&tree_id, &handle, caller, &held, &actor).map_err(|(code, why)| (code, format!("The new settings were saved. {handle} is stopped: {why}")))?;
+                    let view = self
+                        .start_held(&tree_id, &handle, caller, &held, &actor)
+                        .map_err(|(_, why)| refused("harness_change_saved", format!("The new settings were saved. {handle} is stopped: {why}")))?;
                     if !matches!(view.state, AgentState::ResumeMismatch { .. })
                         && let Some((body, envelope)) = continuation
                     {
@@ -180,6 +203,7 @@ impl ArmadaEngine {
             // since 0.99. The field stays for older apps. The change takes its flags away.)
             account_connectors_off: false,
             account_connectors_always: different && crate::harness::account_mcp_always(&olo_armada_proto::AgentManifest { cli: choice.cli, flags: vec![], ..manifest.clone() }),
+            handover: different.then(|| self.handover_preview(agent)),
             removed: if different {
                 RemovedLaunch {
                     flags: (!manifest.flags.is_empty()).then(|| flag_names(&manifest.flags)),
@@ -194,21 +218,31 @@ impl ArmadaEngine {
     }
 
     fn take_over(
-        &self, caller: &CallerContext, actor: &super::activity::Actor, mut old: StoredAgent, preview: &HarnessPreview, held: &mut RunHeld<'_>,
+        &self,
+        caller: &CallerContext,
+        actor: &super::activity::Actor,
+        old: StoredAgent,
+        preview: &HarnessPreview,
+        choice: Option<HandoverChoice>,
+        held: &mut RunHeld<'_>,
     ) -> Result<ResponseData, Refusal> {
         let (tree, handle) = (old.manifest.tree_id.clone(), old.manifest.handle.clone());
         let dbe = |e: crate::db::DbError| e.refusal();
         if self.db.handover_pending(&tree, &handle).map_err(dbe)? {
             return Err(refused("handover_waiting", "The previous handover is still waiting. Start the agent and let it receive that message first."));
         }
-        if let Some(refusal) = self.start_asks(&mut old) {
-            return Err(refusal);
-        }
-        self.handover_source(&old)?;
+        let offered = preview.handover.as_ref().expect("cross-harness preview");
+        let choice = choice.unwrap_or_else(|| offered.default_choice());
+        let selected = if choice == HandoverChoice::Fresh {
+            None
+        } else {
+            let id = offered.readable_id(choice).ok_or_else(|| refused("handover_choice", "Choose an available conversation for the handover, or continue without it."))?;
+            Some(id.to_owned())
+        };
         // A lead may replace itself. Verify the sender while its socket
         // still belongs to the run that confirmed the change.
         let envelope = self.caller_envelope(caller)?;
-        let (new, _handover) = self.commit_fresh_handover(old, &envelope, ConversationChange::Harness, held, |new| {
+        let (new, _handover) = self.commit_fresh_handover(old, &envelope, ConversationChange::Harness, Some((offered, selected.as_deref())), held, |new| {
             let manifest = &mut new.manifest;
             manifest.cli = preview.target.cli;
             manifest.model.clone_from(&preview.target.model);
@@ -230,9 +264,9 @@ impl ArmadaEngine {
         // clearing any open Codex content-filter handover episode.
         self.clear_codex_filter_episode(&tree, &handle);
         self.harness_changed(caller, actor, &new, preview);
-        self.start_held(&tree, &handle, caller, held, actor).map(ResponseData::Agent).map_err(|(code, why)| {
-            (code, format!("{handle}'s harness was changed. The handover is kept for its next start. {why}"))
-        })
+        self.start_held(&tree, &handle, caller, held, actor)
+            .map(ResponseData::Agent)
+            .map_err(|(_, why)| refused("harness_change_saved", format!("{handle}'s harness was changed. The handover is kept for its next start. {why}")))
     }
 
     /// Stop an active agent run and commit a same-harness fresh session with a
@@ -246,18 +280,25 @@ impl ArmadaEngine {
     pub(super) fn fresh_same_harness_handover(
         &self, old: StoredAgent, envelope: &MessageEnvelope, held: &mut RunHeld<'_>,
     ) -> Result<(StoredAgent, olo_armada_proto::InboxItem), Refusal> {
-        self.commit_fresh_handover(old, envelope, ConversationChange::New, held, |_| {})
+        self.commit_fresh_handover(old, envelope, ConversationChange::New, None, held, |_| {})
     }
 
     /// Shared stop, transcript snapshot, handover commit, and lineage reset used by
     /// both cross-harness replacement (`take_over`) and same-harness fresh-session
     /// handover (`fresh_same_harness_handover`).
     fn commit_fresh_handover(
-        &self, old: StoredAgent, envelope: &MessageEnvelope, change: ConversationChange, held: &mut RunHeld<'_>,
+        &self,
+        old: StoredAgent,
+        envelope: &MessageEnvelope,
+        change: ConversationChange,
+        cross: Option<(&HandoverPreview, Option<&str>)>,
+        held: &mut RunHeld<'_>,
         mutate_manifest: impl FnOnce(&mut StoredAgent),
     ) -> Result<(StoredAgent, olo_armada_proto::InboxItem), Refusal> {
         let (tree, handle) = (old.manifest.tree_id.clone(), old.manifest.handle.clone());
         let dbe = |e: crate::db::DbError| e.refusal();
+        let source_id = old.agent_id.clone();
+        let source_manifest = old.manifest.clone();
         self.withdraw_start(held);
         self.stop_run_held(&tree, &handle, old.manifest.cli, &old.state);
         let at = now_ms();
@@ -265,50 +306,173 @@ impl ArmadaEngine {
         let mut old = self.db.update_agent(&tree, &handle, |ag| ag.state = AgentState::Stopped).map_err(dbe)?;
         self.told(&old);
 
-        let stopped = |(code, words): Refusal| (code, format!("{handle} is stopped. {words}"));
-        let record = self.handover_source(&old).map_err(stopped)?;
-        let copy = record.as_ref().map(|(_, path)| super::files::write_handover_copy(self, &old.agent_id, old.manifest.cli, path))
-            .transpose().map_err(|e| stopped(refused("handover_copy", format!("Couldn’t write the readable transcript: {e}."))))?;
+        let stopped = |(code, words): Refusal| {
+            let code = if cross.is_some() { "harness_change_stopped".into() } else { code };
+            (code, format!("{handle} is stopped. {words}"))
+        };
+        if cross.is_some() && (old.agent_id != source_id || old.manifest != source_manifest) {
+            return Err(stopped(refused("harness_preview_changed", "The agent’s settings changed while it stopped. Review the change again.")));
+        }
+        let store = self.store_of(&old.manifest);
+        let cli = old.manifest.cli;
+        let recorded = old.lineage.conversation_id.as_deref().or(old.manifest.conversation_id.as_deref());
+        let missing_history = old.lineage.left.iter().filter(|left| left.transcript_path.is_none() && left.cli.is_none_or(|owner| owner == cli)).map(|left| left.id.as_str());
+        let candidates = cross.into_iter().flat_map(|(offered, selected)| offered.recorded.iter().chain(offered.reported.iter()).map(|candidate| candidate.id.as_str()).chain(selected));
+        let late_report = old.lineage.unsure.as_ref().and_then(|unsure| unsure.reported.as_deref());
+        let paths_by_id = self.read_only_conversations(&old, &store, missing_history.chain(recorded.filter(|_| cross.is_some())).chain(candidates).chain(late_report.filter(|_| cross.is_some())));
+        #[cfg(test)]
+        AFTER_HANDOVER_PATHS.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        let path_for = |id: &str| paths_by_id.get(id).cloned();
+        let (record, stamp) = match cross {
+            Some((_, Some(id))) => {
+                let (path, stamp) = Self::readable_transcript(&old, id, path_for(id)).map_err(stopped)?;
+                (Some((id.to_owned(), path)), Some(stamp))
+            }
+            Some((_, None)) => (None, None),
+            None => match self.handover_source(&old).map_err(stopped)? {
+                Some((id, path)) => {
+                    let (path, stamp) = Self::readable_transcript(&old, &id, Some(path)).map_err(stopped)?;
+                    (Some((id, path)), Some(stamp))
+                }
+                None => (None, None),
+            },
+        };
+        let copy = record
+            .as_ref()
+            .map(|(_, path)| super::files::write_handover_copy(self, &old.agent_id, old.manifest.cli, path, stamp))
+            .transpose()
+            .map_err(|e| stopped(refused("handover_copy", format!("Couldn’t write the readable transcript: {e}."))))?;
         // Older lineages often have only an ID. Recover their exact paths while
         // the source's store and working folder are still known.
-        let store = self.store_of(&old.manifest);
-        let paths: Vec<_> = old.lineage.left.iter().map(|left| {
-            left.transcript_path.clone().or_else(|| {
-                if left.cli.is_some_and(|cli| cli != old.manifest.cli) {
-                    return None;
-                }
-                self.its_conversation(&old, &store, &left.id).ok().map(|p| p.to_string_lossy().into_owned())
+        let paths: Vec<_> = old
+            .lineage
+            .left
+            .iter()
+            .map(|left| {
+                left.transcript_path.clone().or_else(|| {
+                    if left.cli.is_some_and(|cli| cli != old.manifest.cli) {
+                        return None;
+                    }
+                    path_for(&left.id).as_deref().and_then(path_kept)
+                })
             })
-        }).collect();
+            .collect();
         for (left, path) in old.lineage.left.iter_mut().zip(&paths) {
             left.transcript_path.clone_from(path);
         }
-        let body = handover_words(&old, at, record.as_ref().map(|(_, path)| path), copy.as_ref());
-        let (new, handover) = self.db.commit_handover(&old, envelope, |reminders| with_reminders(body, reminders), |new| {
-            let cli = new.manifest.cli;
-            let mut lineage = std::mem::take(&mut new.lineage);
-            for (left, path) in lineage.left.iter_mut().zip(paths) {
-                left.cli.get_or_insert(cli);
-                left.transcript_path = path;
-            }
-            lineage.conversation_id = record.as_ref().map(|(id, _)| id.clone());
-            lineage.transcript_path = record.as_ref().map(|(_, path)| path.to_string_lossy().into_owned());
+        let body = handover_words(&old, at, record.as_ref().map(|(_, path)| path), copy.as_ref(), cross.map(|(offered, _)| offered));
+        let mut lineage = old.lineage.clone();
+        for left in &mut lineage.left {
+            left.cli.get_or_insert(cli);
+        }
+        if let Some((offered, _)) = cross {
+            // Keep the recorded conversation even when its transcript was not
+            // found. Keep any other candidate only if its folder was verified.
+            lineage.conversation_id = old.lineage.conversation_id.clone().or_else(|| old.manifest.conversation_id.clone());
+            lineage.transcript_path = lineage.conversation_id.as_deref().filter(|_| lineage.conversation_cli.is_none_or(|owner| owner == cli)).and_then(path_for).as_deref().and_then(path_kept);
             lineage.begin_afresh(change, at, cli);
-            if let (Some(last), Some((path, _))) = (lineage.left.last_mut(), &copy) {
-                last.plain_copy = Some(path.to_string_lossy().into_owned());
+            let candidates = offered
+                .recorded
+                .iter()
+                .filter(|candidate| candidate.readable)
+                .chain(offered.reported.iter())
+                .map(|candidate| (candidate.id.as_str(), candidate.readable))
+                .chain(old.lineage.unsure.as_ref().and_then(|unsure| unsure.reported.as_deref()).map(|id| (id, false)));
+            for (id, was_readable) in candidates {
+                if let Some(left) = lineage.left.iter_mut().find(|left| left.id == id && left.cli == Some(cli)) {
+                    let verified = record.as_ref().filter(|(selected, _)| selected == id).map(|(_, path)| path.clone());
+                    if let Ok(path) = verified.map_or_else(|| Self::readable_transcript(&old, id, path_for(id)).map(|(path, _)| path), Ok) {
+                        left.transcript_path = path_kept(&path);
+                    }
+                    continue;
+                }
+                let path = path_for(id);
+                if path.is_some() || was_readable {
+                    lineage.conversation_id = Some(id.to_owned());
+                    lineage.conversation_cli = Some(cli);
+                    lineage.transcript_path = path.as_deref().and_then(path_kept);
+                    lineage.begin_afresh(change, at, cli);
+                }
             }
-            new.lineage.left = lineage.left;
-            new.lineage.prior_session_ids = lineage.prior_session_ids;
-            new.lineage.opened_by_person = lineage.opened_by_person;
-            new.manifest.conversation_id = None;
-            mutate_manifest(new);
-            new.usage = Default::default();
-            new.resources = Default::default();
-        }).map_err(dbe).map_err(stopped)?;
+        } else {
+            lineage.conversation_id = record.as_ref().map(|(id, _)| id.clone());
+            lineage.transcript_path = record.as_ref().and_then(|(_, path)| path_kept(path));
+            lineage.begin_afresh(change, at, cli);
+        }
+        if let (Some((id, _)), Some((path, _))) = (&record, &copy)
+            && let Some(left) = lineage.left.iter_mut().find(|left| left.id == *id && left.cli == Some(cli))
+        {
+            left.plain_copy = Some(path.to_string_lossy().into_owned());
+        }
+        // Complete the lineage change in the same order as follow notices and explicit choices.
+        let starts = self.lock_conversation_starts();
+        let (new, handover) = self
+            .db
+            .commit_handover(
+                &old,
+                envelope,
+                |reminders| with_reminders(body, reminders),
+                |new| {
+                    new.lineage = Default::default();
+                    new.lineage.left = lineage.left;
+                    new.lineage.prior_session_ids = lineage.prior_session_ids;
+                    new.lineage.opened_by_person = lineage.opened_by_person;
+                    new.lineage.unsure = None;
+                    new.manifest.conversation_id = None;
+                    mutate_manifest(new);
+                    new.usage = Default::default();
+                    new.resources = Default::default();
+                },
+            )
+            .map_err(dbe)
+            .map_err(stopped)?;
+        self.heard_over(&(tree.clone(), handle.clone()));
+        drop(starts);
         self.keep_long_text(&tree, &handle, &handover);
         self.mark_kept(&tree, &handle);
         self.told(&new);
         Ok((new, handover))
+    }
+
+    fn handover_preview(&self, old: &StoredAgent) -> HandoverPreview {
+        let recorded_id = old.lineage.conversation_id.as_ref().or(old.manifest.conversation_id.as_ref());
+        let missed_clear = self.missed_clear(old);
+        let reported_id = old.lineage.unsure.as_ref().and_then(|unsure| unsure.reported.as_ref()).or(missed_clear.as_ref()).filter(|id| Some(*id) != recorded_id);
+        let store = self.store_of(&old.manifest);
+        let paths = self.read_only_conversations(old, &store, recorded_id.into_iter().chain(reported_id).map(String::as_str));
+        let candidate = |id: &String, allowed: bool| HandoverCandidate { id: id.clone(), readable: allowed && Self::readable_transcript(old, id, paths.get(id).cloned()).is_ok() };
+        let unsure = old.lineage.unsure.is_some() || missed_clear.is_some();
+        HandoverPreview {
+            recorded: recorded_id.map(|id| candidate(id, old.lineage.conversation_cli.is_none_or(|owner| owner == old.manifest.cli))),
+            reported: reported_id.map(|id| candidate(id, true)),
+            unsure,
+            had_conversation: recorded_id.is_some() || unsure || old.last_message.is_some() || old.lineage.step_count > 0 || matches!(old.state, AgentState::Working),
+        }
+    }
+
+    fn readable_transcript(old: &StoredAgent, id: &str, path: Option<PathBuf>) -> Result<(PathBuf, super::handover_copy::TranscriptStamp), Refusal> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let unavailable = || refused("handover_transcript", "A readable transcript for this conversation is unavailable.");
+        let path = path.ok_or_else(unavailable)?;
+        if !path.extension().is_some_and(|ext| ext == "jsonl") {
+            return Err(unavailable());
+        }
+        let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path).map_err(|_| unavailable())?;
+        let metadata = file.metadata().map_err(|_| unavailable())?;
+        if !metadata.is_file() || metadata.len() == 0 {
+            return Err(unavailable());
+        }
+        let stamp = super::handover_copy::TranscriptStamp::of(&metadata);
+        use std::io::Read as _;
+        let readable = if old.manifest.cli == CliKind::Codex { crate::conversations::codex_record_matches(&file, &old.manifest.cwd, id) } else { file.read(&mut [0]).map_err(|_| unavailable())? != 0 };
+        if !readable || super::handover_copy::TranscriptStamp::of(&file.metadata().map_err(|_| unavailable())?) != stamp {
+            return Err(unavailable());
+        }
+        Ok((path, stamp))
     }
 
     pub(super) fn handover_source(&self, old: &StoredAgent) -> Result<Option<(String, PathBuf)>, Refusal> {
@@ -421,28 +585,45 @@ fn restart_continuation_words(target: &HarnessSettings) -> String {
     format!("Armada restarted this Codex session with {model} ({effort}) while a turn was in progress. Review the interrupted turn above and continue your work.")
 }
 
-fn handover_words(
-    old: &StoredAgent, at: i64, native: Option<&PathBuf>, copy: Option<&(PathBuf, u64)>,
-) -> String {
+fn handover_words(old: &StoredAgent, at: i64, native: Option<&PathBuf>, copy: Option<&(PathBuf, u64)>, cross: Option<&HandoverPreview>) -> String {
     use std::fmt::Write as _;
 
     let manifest = &old.manifest;
     let handle = &manifest.handle;
     let cli = manifest.cli.display_name();
-    let model = native.and_then(|path| crate::harness::reported_model(manifest.cli, path))
+    let model = native
+        .and_then(|path| crate::conversations::RecordFile::recorded(manifest.cli, path.clone()).ok().flatten())
+        .and_then(|record| crate::harness::reported_model(manifest.cli, &record))
         .or_else(|| old.lineage.started_with.as_ref().and_then(|start| start.reported_model.clone()))
         .map(|model| format!(" ({model})"))
         .unwrap_or_else(|| manifest.model.as_deref().map(|model| format!(" (entry model {model})")).unwrap_or_default());
     let time = jiff::Timestamp::from_millisecond(at).map(|ts| ts.strftime("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_else(|_| at.to_string());
     let mut text = format!("You are taking over as {handle} from its {cli} run{model}, which ended by {time}.\n");
     if let (Some(native), Some((copy, bytes))) = (native, copy) {
-        let _ = writeln!(text, "Native transcript ({bytes} bytes): {}", native.display());
+        // (Where text can't say its path, the nearest that can may name another file.)
+        let named = path_kept(native);
+        if let Some(native) = &named {
+            let _ = writeln!(text, "Native transcript ({bytes} bytes): {native}");
+        }
         let _ = writeln!(text, "Plain-text copy: {}", copy.display());
-        text.push_str("Read the transcript in full, in parts if needed. Get up to speed and continue the work.\n");
+        if named.is_none() {
+            text.push_str("The native transcript’s path isn’t valid text, so it can’t be given here.\n");
+        }
+        let which = if named.is_some() { "transcript" } else { "plain-text copy" };
+        let _ = writeln!(text, "Read the {which} in full, in parts if needed. Get up to speed and continue the work.");
+    } else if cross.is_some() {
+        text.push_str("No transcript was selected for this handover. Review the project and continue the work.\n");
+        return text;
     } else {
         text.push_str("The previous run left no transcript. Review the project and continue the work.\n");
     }
-    let older: Vec<_> = old.lineage.left.iter().filter_map(|left| left.transcript_path.as_deref()).collect();
+    let older: Vec<_> = old
+        .lineage
+        .left
+        .iter()
+        .filter(|left| cross.is_none_or(|offered| !offered.recorded.iter().chain(offered.reported.iter()).any(|candidate| candidate.id == left.id)))
+        .filter_map(|left| left.transcript_path.as_deref())
+        .collect();
     if !older.is_empty() {
         let _ = writeln!(text, "Earlier transcripts: {}", older.join(", "));
     }
@@ -484,17 +665,25 @@ impl ArmadaEngine {
             return Err(refused("account_copy", "The stopped conversation changed."));
         }
         let at = self.clock_ms();
-        let (next, item) = self.db.commit_handover(old, &crate::db::unknown_sender(), |reminders| with_reminders(body, reminders), |new| {
-            let lineage = &mut new.lineage;
-            lineage.transcript_path = Some(path.with_extension("jsonl").to_string_lossy().into_owned());
-            lineage.begin_afresh(ConversationChange::New, at, m.cli);
-            if let Some(left) = lineage.left.last_mut() {
-                left.plain_copy = Some(copy.into());
-            }
-            new.manifest.conversation_id = None;
-            new.usage = Default::default();
-            new.resources = Default::default();
-        }).map_err(|e| e.refusal())?;
+        let (next, item) = self
+            .db
+            .commit_handover(
+                old,
+                &crate::db::unknown_sender(),
+                |reminders| with_reminders(body, reminders),
+                |new| {
+                    let lineage = &mut new.lineage;
+                    lineage.transcript_path = path_kept(&path.with_extension("jsonl"));
+                    lineage.begin_afresh(ConversationChange::New, at, m.cli);
+                    if let Some(left) = lineage.left.last_mut() {
+                        left.plain_copy = Some(copy.into());
+                    }
+                    new.manifest.conversation_id = None;
+                    new.usage = Default::default();
+                    new.resources = Default::default();
+                },
+            )
+            .map_err(|e| e.refusal())?;
         self.keep_long_text(tree, handle, &item);
         self.mark_kept(tree, handle);
         self.told(&next);

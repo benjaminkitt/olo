@@ -1954,6 +1954,12 @@ Armadaは最初からやり直しました
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armadaは設定を保存できません：このホストはArmadaを終了するまで保持され、最初からやり直すとずっと保持されます。
 
+Armada couldn’t confirm which conversation {} is in.
+Armada は {} がどの会話にいるか確認できませんでした。
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada は {} がどの会話にいるか確認できませんでした。詳細設定… ▸ 会話で選択してから、もう一度お試しください。
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armadaはファイルを別名にできませんでした：そのフォルダに書き込む権限がありません。
 
@@ -7471,6 +7477,9 @@ Handle
 Handle:
 ハンドル:
 
+Handover:
+引き継ぎ:
+
 Hang Up
 通話を終了
 
@@ -8629,11 +8638,17 @@ No Camera
 No Comments Yet
 コメントはまだありません
 
+No Conversation
+会話なし
+
 No app can use it
 どのアプリも使えません
 
 No built-in camera
 内蔵カメラがありません
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+以前の会話に読み取り可能な記録が見つかりませんでした。新しいプログラムは会話を引き継がずに開始し、リマインダーは保持されます。
 
 Not delivered to {}
 {}に届きませんでした
@@ -8731,6 +8746,9 @@ Public Key
 Reading fields…
 フィールドを読み込み中…
 
+Recorded Conversation · {}
+記録された会話 · {}
+
 Recording {}
 録画中 {}
 
@@ -8763,6 +8781,9 @@ Reply withheld
 
 Reply withheld by the provider
 プロバイダーが応答を差し止めました
+
+Reported Conversation · {}
+報告された会話 · {}
 
 Resolve
 解決
@@ -8836,6 +8857,9 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 保管庫サービスと保管庫内のパスワードと鍵はこのホストに残ります。
 
+The agent is no longer there.
+エージェントはもう存在しません。
+
 The camera stopped as the video started.
 ビデオの開始時にカメラが止まりました。
 
@@ -8844,6 +8868,18 @@ The host answered something else.
 
 The link couldn’t be opened.
 リンクを開けませんでした。
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+新しいプログラムは Armada が {} 用に記録した会話を受け取ります: {}。リマインダーは保持されます。
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+新しいプログラムは {} が現在の会話として報告した会話を受け取ります: {}。リマインダーは保持されます。
+
+The new harness starts a new conversation.
+新しいプログラムは新規会話を開始します。
+
+The new harness starts a new conversation. Reminders are kept.
+新しいプログラムは新規会話を開始します。リマインダーは保持されます。
 
 The photo couldn’t be saved: {}
 写真を保存できませんでした: {}
@@ -25356,6 +25392,9 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {}は次回の起動時にこれらで起動します。これらのために再起動はされません。
+
+{} starts without the old conversation. Its reminders are kept.
+{} は以前の会話を引き継がずに開始します。リマインダーは保持されます。
 
 {} stayed in the Trash.
 ゴミ箱に残りました: {}

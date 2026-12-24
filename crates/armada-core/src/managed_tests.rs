@@ -124,12 +124,12 @@ if test "$KIND" != agy; then test -f "$root/skills/olo-agent-armada/SKILL.md"; f
         assert_eq!(status, 0, "{cli:?} received the wrong environment or arguments");
         let record = match cli {
             CliKind::Claude => root.join("projects/-studio/sam.jsonl"),
-            CliKind::Codex => root.join("sessions/rollout-sam.jsonl"),
+            CliKind::Codex => root.join("sessions/rollout-2026-12-14T09-00-00-sam.jsonl"),
             CliKind::Antigravity => root.join(".gemini/antigravity-cli/conversations/sam.db"),
             _ => unreachable!(),
         };
         fs::create_dir_all(record.parent().unwrap()).unwrap();
-        fs::write(&record, "fictional transcript").unwrap();
+        fs::write(&record, r#"{"type":"session_meta","payload":{"id":"sam","cwd":"/studio"}}"#).unwrap();
         let probe = |store| crate::harness::probe_conversation(cli, store, "/studio", "sam").transcript_path;
         assert_eq!(probe(&store), Some(record));
         assert_eq!(probe(&old), None);
@@ -1281,7 +1281,7 @@ fn a_managed_restart_can_resume_only_a_verified_conversation_in_its_own_folder()
     store.managed(cli, &root);
     let sessions = store.codex_sessions().join("2026/12/14");
     fs::create_dir_all(&sessions).unwrap();
-    let record = sessions.join("rollout-2026-12-14-kim.jsonl");
+    let record = sessions.join("rollout-2026-12-14T09-00-00-kim.jsonl");
     let verified = || crate::conversations::managed_record(cli, &store, "/studio", "kim");
     assert!(!verified());
     for (id, cwd, matches) in [("kim", "/garden", false), ("sam", "/studio", false), ("kim", "/studio", true)] {
@@ -1289,7 +1289,7 @@ fn a_managed_restart_can_resume_only_a_verified_conversation_in_its_own_folder()
         fs::write(&record, format!("{header}\n")).unwrap();
         assert_eq!(verified(), matches);
     }
-    fs::copy(&record, sessions.join("rollout-older-kim.jsonl")).unwrap();
+    fs::copy(&record, sessions.join("rollout-2026-12-13T09-00-00-kim.jsonl")).unwrap();
     assert!(!verified());
     let mut config = config(dir.path());
     config.argv.splice(1..1, ["resume".into(), "kim".into()]);

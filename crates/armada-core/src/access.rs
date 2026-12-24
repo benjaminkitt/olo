@@ -444,7 +444,7 @@ impl ArmadaEngine {
                 }
                 Ok(())
             }
-            Request::AgentHarnessPreview { tree_id, .. } | Request::AgentHarnessChange { tree_id, .. } => self.require_project_owner(me, tree_id),
+            Request::AgentHarnessPreview { tree_id, .. } | Request::AgentHarnessChange { tree_id, .. } | Request::AgentHarnessChangeWithHandover { tree_id, .. } => self.require_project_owner(me, tree_id),
             Request::AgentList { tree_id, .. } => {
                 if tree_id.is_none() {
                     *tree_id = Some(tree.clone());

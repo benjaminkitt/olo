@@ -720,13 +720,19 @@ pub(crate) fn write_message(engine: &ArmadaEngine, agent_id: &str, id: &str, tex
 
 /// Write the handover's readable transcript beside the other files for this
 /// agent. A failed read or write never leaves a partial copy under its name.
-pub(super) fn write_handover_copy(engine: &ArmadaEngine, agent_id: &str, cli: olo_armada_proto::CliKind, source: &Path) -> std::io::Result<(PathBuf, u64)> {
+pub(super) fn write_handover_copy(
+    engine: &ArmadaEngine,
+    agent_id: &str,
+    cli: olo_armada_proto::CliKind,
+    source: &Path,
+    stamp: Option<super::handover_copy::TranscriptStamp>,
+) -> std::io::Result<(PathBuf, u64)> {
     let dir = engine.agent_dir(agent_id, AGENT_FILES).map_err(std::io::Error::other)?;
     let folder = HeldDir::open(&dir)?;
     let name = format!("handover-{}.txt", new_id());
     let bytes = publish_text(&folder, &name, |file| {
         let mut out = std::io::BufWriter::new(file);
-        let bytes = super::handover_copy::write(cli, source, &mut out)?;
+        let bytes = super::handover_copy::write(cli, source, stamp, &mut out)?;
         out.flush()?;
         Ok(bytes)
     })?;

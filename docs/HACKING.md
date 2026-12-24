@@ -50905,13 +50905,18 @@ first, and from its screen where it says nothing:
   since the run began are listed. Where that doesn't single one out
   (none, or several), none is recorded: said once, at the end of the
   first turn asked of it ("isn't recorded yet: …"), still looked for at
-  each turn's end, and said again when it is found ("is recorded now").
-  Known, never guessed. A run taken up from an earlier daemon keeps its
-  start: read from its process (`/proc/PID/stat`, on the boot's clock,
-  which counts a sleep). Where nothing can be known (no start, a file
-  system that gives no time of making) the notice says which. Pi's
-  sessions aren't read (no host it was tried on has Pi): nothing of a Pi
-  agent's is recorded, said at its first turn's end.
+  each turn's end, and said again when it is found ("is recorded now"),
+  with whether the next start resumes it: a Codex conversation its run
+  holds open is recorded also where a second rollout of its name, or a
+  folder that can't be listed, would have that start refused. Known,
+  never guessed. What a look finds, or doesn't, is of the run it looked
+  at: nothing is recorded or said once another start is admitted or a
+  person has chosen a conversation since. A run taken up from an earlier
+  daemon keeps its start: read from its process (`/proc/PID/stat`, on
+  the boot's clock, which counts a sleep). Where nothing can be known
+  (no start, a file system that gives no time of making) the notice says
+  which. Pi's sessions aren't read (no host it was tried on has Pi):
+  nothing of a Pi agent's is recorded, said at its first turn's end.
 - **Nothing read of a harness is changed by the reading.** Antigravity's
   databases are read from copies, with their `-wal`, in the daemon's
   own `reads` folder (read where they were, a database got a `-wal` and
@@ -52463,14 +52468,20 @@ Seen on Codex 0.174 against `tools/dev/mock-openai` and on Antigravity
   command `hook`"), with `--dangerously-bypass-hook-trust` (below), and the run's
   record of it (`StartedWith::codex_hooks`): a report from a run started
   without them changes nothing and is answered with nothing. Answered:
-  `SessionStart` names its conversation (its rollout under its
-  `CODEX_HOME/sessions`, there, naming its folder, its id no other
-  agent's record holds), and, with `source: compact`, carries the
-  reminders kept again after a compaction (below); `PostCompact` its
-  compaction; `UserPromptSubmit` who typed what reached it from its
-  terminal ("[Typed in your terminal by sam, through Olo Agent
-  Armada]", a person's handle and the agents', never an email or a
-  key); `PermissionRequest` as Claude Code's, but under Codex's own
+  `SessionStart` names its conversation (the one rollout of its name
+  under its `CODEX_HOME/sessions`, whose first line gives the same id
+  and its folder, and no other agent in it now: one an agent has left,
+  in its history alone, is free; that rollout is recorded, whatever
+  file the report named; one heard before the start has saved its
+  record is taken after, though its run has ended by itself since; where
+  a folder under `sessions` or the rollout itself can't be read, the
+  report is kept and the next start refused, `conversation_unread`,
+  until they can be or a person chooses), and, with `source: compact`,
+  carries the reminders kept again after a compaction (below);
+  `PostCompact` its compaction; `UserPromptSubmit` who typed what
+  reached it from its terminal ("[Typed in your terminal by sam, through
+  Olo Agent Armada]", a person's handle and the agents', never an email
+  or a key); `PermissionRequest` as Claude Code's, but under Codex's own
   reviewer (below). **Codex runs every hook its settings have for this
   agent, unreviewed: Armada's, the account's own and the folder's.**
 - **Antigravity's own folder trusted for one run by `--settings FILE`**
@@ -52825,12 +52836,29 @@ is proven, and asks a person where it isn't (`crates/armada-core/src/follow.rs`)
   on that conversation's own record: `derived-from` back to the recorded
   one through `/clear`s alone, each in the project, at most 16 steps (a
   `SessionStart` missed, or an agent taken up from an earlier build with
-  `/clear`s behind it). A `SessionStart` heard before its start has
-  saved its record is kept and taken as it saves. Each move is said
+  `/clear`s behind it). Each move is said
   (`conversation_changed`, a `daemon_notice`, with `from`, `to` and
   `via`), and the one left is kept in the record (`lineage.left`, the
   last 16, and `prior_session_ids`, by which replies to it still find
   the agent).
+- **A run's reports are dealt with in turn.** `SessionStart`,
+  `SessionEnd` and what parts them wait in one queue for each run
+  (`RunMarks::heard`), in the order their hooks asked: a report takes
+  its place as its request arrives, before the daemon reads which agent
+  sent it or looks for the process (`follow::place_heard`). Each is
+  dealt with against the record as the one before left it, and none
+  before the start has saved that record (`follow::heard_taken`). Where
+  the record can't be read or written, that report and those after it
+  are kept. The next report of any kind, a 2 s one-shot timer, the run's
+  end or the next start tries them again, and a start is refused while
+  they can't be settled. A report whose sender is never known (the
+  process couldn't be told, or the next start came first) keeps its
+  place and still parts the two around it, a `SessionStart` too. So does
+  a `SessionStart` or a `SessionEnd` that names no conversation, and a
+  `SessionStart` `source: fork` that names the one just left. A
+  choice a person saves (`SessionUse`, an import, a harness change)
+  drops them all. A start that can't save its record ends the run it
+  began, so no run goes on whose reports would never be dealt with.
 - **`/branch` is followed.** Claude Code 2.1.339 (`armada-live`'s run
   1208-190541) says `SessionEnd` of the conversation it was in, then
   `SessionStart` `source: fork` under the branch's id, both from its one
@@ -52842,21 +52870,33 @@ is proven, and asks a person where it isn't (`crates/armada-core/src/follow.rs`)
   branch's record is a copy of the conversation recorded; and the same
   `claude` said `SessionEnd` of that one just before or just after,
   nothing else of it heard between, within `follow::BRANCH_WITHIN` (2 s:
-  what a loaded host may take to start one hook process after another).
+  what a loaded host may take to start one hook process after another),
+  measured between the times the two hooks asked.
   The half heard first is held for the other (`RunMarks::branch`) and
   settles at any other report of its harness's, at the run's end, or
-  after 2 s by a one-shot timer armed only while a fork is held. A stop
-  or a restart takes the run out before it ends its harness, so the
-  `SessionEnd` Claude Code says as it ends never reaches the daemon's
-  reading of it: the run's own socket, still open, refuses it at once,
-  as a process of a run being ended (`Whose::Ending`, kept for the
-  length of `end_taken_out`), and changes nothing; `oa hook` says
-  nothing. That refusal is the run's own and is logged at debug level;
-  a reach for the socket by any other process is warned of as ever.
-  Without it, the gate waited half a second for a run it didn't know
-  and warned at every stop (the lead's run of 1208-221005). An agent
-  started before this build was given no `SessionEnd` hook: its
-  `/branch` is asked, as before, and nothing need be restarted for it.
+  after 2 s by a one-shot timer armed only while a fork is held. Where
+  the run ends while a report still waits for its sender, that report is
+  dealt with first: it may be the other half. The fork stays held until
+  the record names it or says a person is asked, and is settled before
+  the next `SessionEnd` or fork is read. Where that couldn't be saved,
+  its timer, the run's end or the next start settles it
+  (`branch_settled`): followed if both halves were heard and the
+  branch's record still says it is a copy of the one before, asked if
+  not. The run remembers it from then on (`RunMarks::forks_settled`):
+  the same fork reported again changes nothing, nor does it settle
+  another fork held since. Once a person is to be asked, a half heard
+  later changes nothing. A stop or a restart takes the run out before it
+  ends its harness, so the `SessionEnd` Claude Code says as it ends
+  never reaches the daemon's reading of it: the run's own socket, still
+  open, refuses it at once, as a process of a run being ended
+  (`Whose::Ending`, kept for the length of `end_taken_out`), and changes
+  nothing; `oa hook` says nothing. That refusal is the run's own and is
+  logged at debug level; a reach for the socket by any other process is
+  warned of as ever. Without it, the gate waited half a second for a run
+  it didn't know and warned at every stop (the lead's run of
+  1208-221005). An agent started before this build was given no
+  `SessionEnd` hook: its `/branch` is asked, as before, and nothing need
+  be restarted for it.
 - **What 2.1.339 offers besides, never run live.** Read from the
   installed program's own strings, not run (2026-12-08): `/fork` ("Copy
   this conversation into a new background session and keep working
@@ -52880,12 +52920,16 @@ is proven, and asks a person where it isn't (`crates/armada-core/src/follow.rs`)
   read, another agent's present conversation: the record stays and is
   marked (`lineage.unsure`, `[CONVERSATION UNSURE]` in `oa list`), said
   once a conversation reported (`conversation_to_choose`, to its events
-  and its tree's people). Its start is refused
+  and its tree's people), the mark and its event saved in one step
+  (`Db::update_agent_telling`). Its start is refused
   (`conversation_to_choose`), naming the verb with each id: `oa session
   use TREE HANDLE ID` (its record's, or the one its harness named) or
   `--fresh`. A start finds the same where Claude Code's records say a
   conversation was begun from the recorded one by `/clear` since it was
-  recorded. A tree's start passes over it and says so once; a restart
+  recorded, and asks even where the record can't be marked. A fork held
+  from the last run that can't be settled, its record unread or
+  unmarked, refuses the start with that error and stays held for the
+  next. A tree's start passes over it and says so once; a restart
   doesn't end it.
 - **Its resume proven by its harness's word** (`lineage.resume_verified`,
   false at every start until then). Claude Code: its own `SessionStart`
@@ -52900,7 +52944,48 @@ is proven, and asks a person where it isn't (`crates/armada-core/src/follow.rs`)
   is followed (Codex's `/new`), and a mismatch where a resume was asked.
   Codex keeps the conversation it left open beside the one its `/new`
   began: of several, its turn went into the one it wrote last, followed
-  where none other was written at that moment; else unsure. (Codex's hooks,
+  where none other was written at that moment; else unsure. Each file is
+  read and timed through the run's own descriptor, taken once: its path
+  is asked of what was taken, since the run may close that descriptor
+  and have another file at its number. Two files of one name count as
+  two. Two of them at most are kept open, the one written last and the
+  recorded conversation's, so a run that holds hundreds costs the daemon
+  two (`conversations::held_now`). Where one of them, or the list of
+  what a run has open, can't be read (no descriptor free, a rollout it
+  may not open), nothing is followed, proven or said at that turn's end,
+  and a resume is proven at the next. A process of another account is
+  passed over. ` (deleted)` at the end of a file's own name is part of
+  that name. A path is recorded only while the file that was read is
+  still there, at a start and at a hook's word as at a turn's end. That
+  file is kept open from the lookup until its path is saved
+  (`conversations::RecordFile`), so no file made since can have its
+  device and inode. Its path is looked at before the locks of the starts
+  and of the database are taken, and again once the path is saved and
+  they are let go (`ArmadaEngine::record_stands`, which takes the path
+  out again where another file is there by then: only the path that save
+  wrote, never one that another run, choice or turn's end has named
+  since. Where the database refuses that, the watch tries again at each
+  look until it is done): a disk that doesn't answer keeps no other
+  agent waiting. Where the file a run holds is at no path any more, the
+  record names none, and the watch takes neither a path nor a model from
+  a file put in its place (`follow::held_record`). Where the run holds
+  none open, the rollout named in the record is its own only while its
+  first line still gives that conversation and folder
+  (`conversations::record_looked_for`). One that can't be looked at just
+  then (no descriptor free, a disk's error) stays named, and nothing is
+  read from it. The watch reads a rollout's turns only once the first
+  line of the file it opened gives that conversation and folder, and
+  asks again where another file is at the path or its first KiB has
+  changed (`TurnRecord::of_conversation`); another conversation's is
+  left unread until it changes. The last words of a turn come from the
+  file its end found, by its descriptor. A path that isn't text isn't
+  recorded, since the nearest text names another file. The agent's list
+  of conversations leaves such a path out, and a handover gives the next
+  agent the plain-text copy alone. Nor does the watch read a rollout
+  that was removed, or whose place a link has taken, for a turn, its
+  last words or a model, whatever the rollout's name: it goes by the
+  screen (`conversations::open_transcript`), and a turn it had read as
+  under way there no longer keeps a restart waiting. (Codex's hooks,
   ARMADA-HOST-21, will give its `SessionStart` to the same
   `conversation_reported`.) Pi, and Claude Code without the daemon's
   hooks: its record written past its size by its first turn. Nothing is
@@ -52918,14 +53003,60 @@ is proven, and asks a person where it isn't (`crates/armada-core/src/follow.rs`)
   `oa session list TREE HANDLE` (the one it resumes, the one its harness
   said it is in where that is unproven, `ConversationInfo::reported`,
   those it left, those begun from them, with their first words), and
-  `oa session import`,
+  `oa session import` (refused too where the conversation is another
+  agent's present one),
   which never changes a harness's record: from another home it is written
-  whole, its home and folder rewritten, beside where it goes and linked
-  into place (never over a file there, which is refused); onto the file
-  it already is, nothing is read or written, the record pointed at it
-  (the lead's 478 MB conversation was read whole and written back over
-  itself, 2026-12-08), and where its folder would have to be rewritten
-  in it, refused.
+  whole, its home and folder rewritten in one pass
+  (`harness::paths_moved`: the longer of two at one place, and what is
+  put in isn't rewritten again; only where a path begins, and only whole
+  names, so with `/src/site` moved, `/archive/src/site`, `/src/site-old`
+  and `/src/site+old` stay as they are; a JSON string that is one path,
+  by its key (`cwd`, `path`, `file_path`) or its look, is compared name
+  by name, so `/src/site!old` and `/archive/dir!/src/site` stay too; a
+  `/` after either folder's name counts for nothing, in what is moved,
+  in where the record goes and in the folder the agent is given; and of
+  the root only a record's own `cwd` is moved), beside where it goes and
+  linked into place (never over a file there, which is refused); onto
+  the file it already is, that file is left as it is and the record
+  pointed at it (the lead's 478 MB conversation was read whole and
+  written back over itself, 2026-12-08), Codex's once the first line of
+  the file there has been checked as its next start checks it. Where its
+  folder would have to be rewritten in it, it is refused. An import that
+  is refused, or can't be saved, leaves a start that is waiting as it
+  is. One that is saved ends that start in the same write, the agent's
+  state from before it put back, as `SessionUse` does. One for a name no
+  agent has makes the agent only while the name is free: an agent made
+  under it meanwhile is left alone (`exists`).
+- **Whose a Codex conversation is** is read from the first line of the
+  rollout Codex names by its id (`rollout-YYYY-MM-DDTHH-MM-SS-ID.jsonl`,
+  every part of it checked by `conversations::codex_rollout_id`), up to
+  32 MiB of it
+  (`conversations::RECORD_BYTES`). A copy kept beside it under another
+  name counts for nothing, nor does a longer id that ends in this one,
+  and two hard links to one file are one rollout. A symbolic link of
+  that name counts as one more, whether it leads to the rollout beside
+  it, to another file or to nothing, and is never read: what it leads to
+  could change. A start, a choice, a harness change, an import and the
+  watch all go by this (`conversations::codex_rollouts`). A start
+  doesn't resume a conversation whose first line is longer (it is never
+  read whole), is cut short or no `session_meta`, doesn't say it is that
+  conversation's (`id`, and `session_id` where there is one) or names no
+  folder by its whole path (one with a NUL in it is no path), nor one
+  with two rollouts of its name or a link in place of one, nor any while
+  a folder under `sessions` can't be listed: it is refused (`not_its_conversation`), the record kept for a
+  person to choose. An import checks the first line as its source has
+  it, within the same 32 MiB, before it rewrites any of it, and again as
+  it writes it, before the file is put in place: it must give that id
+  and the folder the agent works in. It is refused where the source is a
+  link or the target home has another rollout of that name, a link to
+  the source among them. Without a rollout to read, the recorded
+  conversation is resumed, and that is said; where Codex then finds none
+  either, the start is a `resume_mismatch`.
+- **What is said of the next start** where a Codex conversation is found
+  or followed (`next_start_says`) is what that start does with the
+  records as they are: it resumes it, is refused (a managed start's
+  refusal in its own words), forgets it for another folder's and starts
+  afresh, or can't resume it because its record is gone.
 - **Where a person chooses** (part 2). In the app, the agent's
   Advanced… window has a **Conversation** section
   (`apps/armada/src/advanced/conversation_pane.rs`): `oa session list`'s
@@ -57462,11 +57593,23 @@ in it is a fixture, a demo or a painted stand-in):
   waiting. Pi’s handover waits for its empty editor and context footer.
   If writing the transcript copy fails after Stop, the old harness and
   conversation stay recorded on the stopped agent.
+  Changing harness does not resume the old conversation. When its
+  identity is unsure, Review offers the readable transcripts Armada
+  can verify as belonging to the agent’s folder. No Conversation is
+  selected by default. The replacement starts afresh with its reminders
+  even if a transcript is unavailable. Both verified old conversations
+  stay in Advanced… ▸ Conversation.
   A person or the project’s named lead (`owner_role_handle`) can run
   `oa agent harness TREE HANDLE --cli CLI` for any agent in that project.
-  A fork cannot. `--yes` confirms without a terminal question. A lead
-  can replace itself. Armada verifies the sender before stopping that
-  run, so the handover names the lead even after its socket closes.
+  A fork cannot. `--handover recorded|reported|fresh` chooses the
+  transcript when changing harnesses. Without it, Armada uses the
+  recorded transcript if it is verified and the conversation is not
+  unsure, and starts without a transcript otherwise. The confirmation of
+  such a preview uses a request an older daemon will refuse if the host
+  was rolled back in the meantime. `--yes` confirms without a terminal
+  question. A lead can replace itself. Armada verifies the sender before
+  stopping that run, so the handover names the lead even after its socket
+  closes.
   The preview and audit name the launch options and provider variables
   Armada removes and count the approval rules it drops. Armada keeps
   no copy of their values. Project templates remain available to

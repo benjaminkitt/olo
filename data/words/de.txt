@@ -1963,6 +1963,12 @@ Armada hat neu angefangen
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada kann seine Einstellungen nicht sichern: Dieser Host bleibt erhalten, bis es beendet wird, oder für immer, sobald Sie neu anfangen.
 
+Armada couldn’t confirm which conversation {} is in.
+Armada konnte nicht bestätigen, in welcher Unterhaltung sich {} befindet.
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada konnte nicht bestätigen, in welcher Unterhaltung sich {} befindet. Wählen Sie sie in Erweitert … ▸ Unterhaltung aus und versuchen Sie es erneut.
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada konnte die Datei nicht beiseitelegen: Es darf nicht in ihren Ordner schreiben.
 
@@ -7517,6 +7523,9 @@ Handle
 Handle:
 Handle:
 
+Handover:
+Übergabe:
+
 Hang Up
 Auflegen
 
@@ -8680,11 +8689,17 @@ Keine Kamera
 No Comments Yet
 Noch keine Kommentare
 
+No Conversation
+Keine Unterhaltung
+
 No app can use it
 Keine App kann sie verwenden
 
 No built-in camera
 Keine eingebaute Kamera
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+Für die bisherige Unterhaltung wurde kein lesbares Protokoll gefunden. Das neue Programm startet ohne sie, und die Erinnerungen bleiben erhalten.
 
 Not delivered to {}
 Nicht zugestellt an {}
@@ -8782,6 +8797,9 @@ Public Key
 Reading fields…
 Felder werden gelesen …
 
+Recorded Conversation · {}
+Aufgezeichnete Unterhaltung · {}
+
 Recording {}
 Aufnahme {}
 
@@ -8814,6 +8832,9 @@ Antwort zurückgehalten
 
 Reply withheld by the provider
 Antwort vom Anbieter zurückgehalten
+
+Reported Conversation · {}
+Gemeldete Unterhaltung · {}
 
 Resolve
 Erledigen
@@ -8890,6 +8911,9 @@ Diese Kamera ist nicht angeschlossen.
 The Vault service and its passwords and keys stay on this host.
 Der Tresordienst bleibt mit allen Passwörtern und Schlüsseln auf diesem Host erhalten.
 
+The agent is no longer there.
+Der Agent ist nicht mehr vorhanden.
+
 The camera stopped as the video started.
 Die Kamera hat aufgehört, als das Video begann.
 
@@ -8898,6 +8922,18 @@ Der Host hat etwas anderes geantwortet.
 
 The link couldn’t be opened.
 Der Link konnte nicht geöffnet werden.
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+Das neue Programm erhält die Unterhaltung, die Armada für {} aufgezeichnet hat: {}. Die Erinnerungen bleiben erhalten.
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+Das neue Programm erhält die Unterhaltung, in der sich {} laut eigener Angabe befindet: {}. Die Erinnerungen bleiben erhalten.
+
+The new harness starts a new conversation.
+Das neue Programm beginnt eine neue Unterhaltung.
+
+The new harness starts a new conversation. Reminders are kept.
+Das neue Programm beginnt eine neue Unterhaltung. Die Erinnerungen bleiben erhalten.
 
 The photo couldn’t be saved: {}
 Das Foto konnte nicht gesichert werden: {}
@@ -25616,6 +25652,9 @@ other: {} hat den Verlauf auf diesem Host auf {n} Zeilen gesetzt.
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} startet beim nächsten Start damit: Dafür wird es nicht neu gestartet.
+
+{} starts without the old conversation. Its reminders are kept.
+{} startet ohne die bisherige Unterhaltung. Die Erinnerungen bleiben erhalten.
 
 {} stayed in the Trash.
 Im Papierkorb geblieben: {}.

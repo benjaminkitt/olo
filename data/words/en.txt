@@ -649,6 +649,8 @@ Armada Can’t Read Its Settings
 Armada Couldn’t Save Its Settings
 Armada Started Fresh
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
+Armada couldn’t confirm which conversation {} is in.
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada couldn’t put the file aside: the system wouldn’t move it.
 Armada couldn’t verify the shortcut for Codex’s rate-limit menu. Choose an option in the terminal.
@@ -2488,6 +2490,7 @@ Halves
 Halves and Quarters
 Handle
 Handle:
+Handover:
 Hang Up
 Hard
 Hardware
@@ -2874,8 +2877,10 @@ Next New Comment
 Next Pin That Asks
 No Camera
 No Comments Yet
+No Conversation
 No app can use it
 No built-in camera
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
 Not delivered to {}
 Not delivered to {}: {}
 Not delivered: {} are commands and take no messages
@@ -2908,6 +2913,7 @@ Photo
 Private Key
 Public Key
 Reading fields…
+Recorded Conversation · {}
 Recording {}
 Remove Items
 Remove Items…
@@ -2919,6 +2925,7 @@ Reopen
 Reopen Pin
 Reply withheld
 Reply withheld by the provider
+Reported Conversation · {}
 Resolve
 Resolve Pin
 Resolved
@@ -2943,9 +2950,14 @@ Start Recording
 Take Photo
 That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
+The agent is no longer there.
 The camera stopped as the video started.
 The host answered something else.
 The link couldn’t be opened.
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+The new harness starts a new conversation.
+The new harness starts a new conversation. Reminders are kept.
 The photo couldn’t be saved: {}
 The camera key can turn the camera off
 The camera key can't turn the camera off
@@ -8450,6 +8462,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} starts at {}: {}.
 {} starts with its own sign-in.
 {} starts with these the next time it starts: it isn’t restarted for them.
+{} starts without the old conversation. Its reminders are kept.
 {} stayed in the Trash.
 {} steps in the last minute (a wheel's notches, a touchpad's moves)
 {} still isn’t set up

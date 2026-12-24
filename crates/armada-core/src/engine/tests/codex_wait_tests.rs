@@ -1495,12 +1495,8 @@ fn codex_keeps_the_next_message_until_the_first_turn_starts() {
     assert_eq!(next.status, DeliveryStatus::StoredInInbox, "{next:?}");
     assert_eq!(first.status, DeliveryStatus::QueuedForTurn, "{first:?}");
     let record = rig.dir.join("codex/old.jsonl");
-    std::fs::write(
-        &record,
-        r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"old"}}
-"#,
-    )
-    .unwrap();
+    let turn = r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"old"}}"#;
+    std::fs::write(&record, format!("{}{turn}\n", rig.first_line("old"))).unwrap();
     let saved = rig.eng.db.update_agent("site", "builder", |a| {
         a.lineage.conversation_id = Some("old".into());
         a.lineage.transcript_path = Some(record.to_string_lossy().into());
@@ -1808,6 +1804,11 @@ const OPEN_FRUIT: &str = "• Queued follow-up inputs
   enter submit   ⌃] skip   ⇧→ main prompt";
 
 impl CodexWaitPty {
+    /// How Codex begins the rollout of conversation `id`, begun in the agent's folder.
+    fn first_line(&self, id: &str) -> String {
+        format!("{}\n", serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":self.dir.join("work")}}))
+    }
+
     fn ask_about_crates(&self, parent: Option<&str>) {
         let record = self.dir.join("codex/orchard.jsonl");
         let title = "Which crates?";
@@ -1821,7 +1822,7 @@ impl CodexWaitPty {
         }
         let start = r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"picking"}}"#;
         let event = serde_json::json!({"type":"event_msg","payload":item});
-        std::fs::write(&record, format!("{start}\n{event}\n")).unwrap();
+        std::fs::write(&record, format!("{}{start}\n{event}\n", self.first_line("orchard"))).unwrap();
         self.install_record(&record, parent);
     }
 
@@ -2249,7 +2250,7 @@ mod quick {
     fn show(menu: &str, batch: &str) -> CodexWaitPty {
         let rig = CodexWaitPty::new(CliKind::Codex, false, menu, false);
         let record = rig.dir.join("codex/orchard.jsonl");
-        std::fs::write(&record, event(json!({"type":"task_started","turn_id":"plots"})) + batch).unwrap();
+        std::fs::write(&record, rig.first_line("orchard") + &event(json!({"type":"task_started","turn_id":"plots"})) + batch).unwrap();
         rig.install_record(&record, None);
         std::fs::write(rig.dir.join("work/open"), LABELS).unwrap();
         rig.question(if menu == FOLDED { "folded" } else { "choice" });

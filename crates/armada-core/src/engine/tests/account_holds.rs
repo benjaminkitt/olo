@@ -385,7 +385,7 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
     let pty = eng.ptys.get("site","api").unwrap();
     let id = olo_armada_proto::new_id();
     let path = if cli == CliKind::Codex {
-        home.join(".codex/sessions").join(format!("rollout-{id}.jsonl"))
+        home.join(".codex/sessions").join(format!("rollout-2026-12-23T00-00-00-{id}.jsonl"))
     } else {
         home.join(".claude/projects").join(crate::harness::claude_project_key(root.to_str().unwrap())).join(format!("{id}.jsonl"))
     };

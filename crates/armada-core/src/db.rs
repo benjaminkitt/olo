@@ -108,6 +108,12 @@ impl DbError {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many of this thread's next reads of one agent fail, as a held database's do.
+    pub(crate) static AGENT_READS_FAIL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn check_harness_change(previous: &AgentManifest, new: &AgentManifest) -> Result<(), DbError> {
     if previous.cli == new.cli {
         return Ok(());
@@ -1258,7 +1264,40 @@ impl Db {
         Ok((agent, changed))
     }
 
+    /// [`Self::update_agent_if`], with the event that tells of the change (`told`: its kind,
+    /// its summary and its payload) kept in the same step: where either can't be written,
+    /// neither is. The event is the caller's to tell. None where nothing was changed.
+    pub(super) fn update_agent_telling(
+        &self,
+        tree_id: &str,
+        handle: &str,
+        change: impl FnOnce(&mut StoredAgent) -> bool,
+        told: impl FnOnce(&StoredAgent) -> (EventKind, String, serde_json::Value),
+    ) -> Result<(StoredAgent, Option<ArmadaEvent>), DbError> {
+        let (agent, event) = {
+            let c = self.conn.lock().unwrap();
+            let tx = write_tx(&c)?;
+            let mut agent = read_agent(&tx, tree_id, handle)?;
+            if !change(&mut agent) {
+                return Ok((agent, None));
+            }
+            agent.updated_at = write_agent(&tx, &agent, self.save_time())?;
+            let (kind, summary, payload) = told(&agent);
+            let event = Self::write_event(&tx, tree_id, Some(&agent.agent_id), Some(handle), kind, summary, payload, None, None)?;
+            tx.commit()?;
+            self.sync_standing_approval(tree_id, handle, &agent.state);
+            self.bump_agent_version(tree_id, handle);
+            (agent, event)
+        };
+        self.event_appended(&event);
+        Ok((agent, Some(event)))
+    }
+
     pub fn get_agent(&self, tree_id: &str, handle: &str) -> Result<StoredAgent, DbError> {
+        #[cfg(test)]
+        if AGENT_READS_FAIL.with(|left| left.replace(left.get().saturating_sub(1))) > 0 {
+            return Err(DbError::Busy);
+        }
         let raw = {
             let c = self.read_conn();
             raw_read_agent(&c, tree_id, handle)?
@@ -1473,6 +1512,47 @@ impl Db {
         };
         self.event_appended(&ev);
         Ok(ev)
+    }
+
+    /// Record a reminder only while the same approval and live PTY still stand.
+    /// The database writer and PTY registry stay held until the event is appended.
+    pub(super) fn append_approval_reraise(
+        &self,
+        ptys: &olo_armada_pty::PtyManager,
+        agent: &StoredAgent,
+        pty_id: &str,
+        approval: &olo_armada_proto::ApprovalBox,
+    ) -> Result<Option<ArmadaEvent>, DbError> {
+        let tree = &agent.manifest.tree_id;
+        let handle = &agent.manifest.handle;
+        let event = {
+            let c = self.conn.lock().unwrap();
+            let current = read_agent(&c, tree, handle)?;
+            if current.agent_id != agent.agent_id
+                || current.manifest.cli != agent.manifest.cli
+                || !matches!(&current.state, AgentState::WaitingApproval(box_) if box_.approval_id == approval.approval_id)
+            {
+                return Ok(None);
+            }
+            ptys.with_current_live(tree, handle, pty_id, || {
+                Self::write_event(
+                    &c,
+                    tree,
+                    Some(&agent.agent_id),
+                    Some(handle),
+                    EventKind::ApprovalReraised,
+                    format!("{handle} still waiting for approval: {}", approval.summary),
+                    serde_json::to_value(approval).unwrap_or_default(),
+                    None,
+                    None,
+                )
+            })
+            .transpose()?
+        };
+        if let Some(event) = &event {
+            self.event_appended(event);
+        }
+        Ok(event)
     }
 
     fn event_appended(&self, ev: &ArmadaEvent) {

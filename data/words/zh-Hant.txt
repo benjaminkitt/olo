@@ -1954,6 +1954,12 @@ Armada 已重新開始
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada 無法儲存其設定：此主機會保留到 Armada 結束；重新開始後會一直保留。
 
+Armada couldn’t confirm which conversation {} is in.
+Armada 無法確認 {} 目前所在的對話。
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada 無法確認 {} 目前所在的對話。請在進階… ▸ 對話中選擇，然後重試。
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada 無法將檔案移到一旁：它無權寫入其資料夾。
 
@@ -7471,6 +7477,9 @@ Handle
 Handle:
 使用者名稱：
 
+Handover:
+交接：
+
 Hang Up
 掛斷
 
@@ -8629,11 +8638,17 @@ No Camera
 No Comments Yet
 還沒有留言
 
+No Conversation
+無對話
+
 No app can use it
 任何 App 都無法使用
 
 No built-in camera
 沒有內建相機
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+未找到舊對話的可讀記錄。新程式將不帶舊對話啟動，並保留提醒。
 
 Not delivered to {}
 未送達 {}
@@ -8731,6 +8746,9 @@ Public Key
 Reading fields…
 正在讀取欄位…
 
+Recorded Conversation · {}
+已記錄的對話 · {}
+
 Recording {}
 正在錄製 {}
 
@@ -8763,6 +8781,9 @@ Reply withheld
 
 Reply withheld by the provider
 提供者扣留了回覆
+
+Reported Conversation · {}
+已回報的對話 · {}
 
 Resolve
 解決
@@ -8836,6 +8857,9 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 保險庫服務和其中的密碼及金鑰會保留在此主機上。
 
+The agent is no longer there.
+代理人已不存在。
+
 The camera stopped as the video started.
 影片開始時相機停止了。
 
@@ -8844,6 +8868,18 @@ The host answered something else.
 
 The link couldn’t be opened.
 無法開啟連結。
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+新程式會收到 Armada 為 {} 記錄的對話：{}。提醒會保留。
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+新程式會收到 {} 回報的目前對話：{}。提醒會保留。
+
+The new harness starts a new conversation.
+新程式會開始一段新對話。
+
+The new harness starts a new conversation. Reminders are kept.
+新程式會開始一段新對話。提醒會保留。
 
 The photo couldn’t be saved: {}
 無法儲存照片：{}
@@ -25356,6 +25392,9 @@ other: {} 將此主機的回溯緩衝區設為 {n} 行。
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} 下次啟動時會使用這些設定：不會為此重新啟動。
+
+{} starts without the old conversation. Its reminders are kept.
+{} 將不帶舊對話啟動。其提醒會保留。
 
 {} stayed in the Trash.
 仍留在垃圾桶中：{}。

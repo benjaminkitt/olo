@@ -1981,6 +1981,12 @@ Armada начала заново
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada не может сохранить свои настройки: этот узел сохраняется до выхода из Armada или навсегда, когда вы начнёте заново.
 
+Armada couldn’t confirm which conversation {} is in.
+Armada не смогла подтвердить, в какой беседе находится {}.
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada не смогла подтвердить, в какой беседе находится {}. Выберите её в разделе «Дополнительно… ▸ Беседа» и повторите попытку.
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada не смогла отложить файл: у неё нет права писать в его папку.
 
@@ -7609,6 +7615,9 @@ Handle
 Handle:
 Псевдоним:
 
+Handover:
+Передача:
+
 Hang Up
 Завершить вызов
 
@@ -8782,11 +8791,17 @@ No Camera
 No Comments Yet
 Комментариев пока нет
 
+No Conversation
+Без беседы
+
 No app can use it
 Недоступна приложениям
 
 No built-in camera
 Нет встроенной камеры
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+Не найдена читаемая запись прежней беседы. Новая программа начнёт работу без неё, а напоминания сохранятся.
 
 Not delivered to {}
 Не доставлено: {}
@@ -8884,6 +8899,9 @@ Public Key
 Reading fields…
 Чтение полей…
 
+Recorded Conversation · {}
+Записанная беседа · {}
+
 Recording {}
 Запись {}
 
@@ -8916,6 +8934,9 @@ Reply withheld
 
 Reply withheld by the provider
 Провайдер задержал ответ
+
+Reported Conversation · {}
+Указанная беседа · {}
 
 Resolve
 Решить
@@ -8998,6 +9019,9 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 Служба сейфа, пароли и ключи останутся на этом хосте.
 
+The agent is no longer there.
+Агента больше нет.
+
 The camera stopped as the video started.
 Камера остановилась в начале видео.
 
@@ -9006,6 +9030,18 @@ The host answered something else.
 
 The link couldn’t be opened.
 Не удалось открыть ссылку.
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+Новая программа получит беседу, которую Armada записала для {}: {}. Напоминания сохранятся.
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+Новая программа получит беседу, которую {} называет текущей: {}. Напоминания сохранятся.
+
+The new harness starts a new conversation.
+Новая программа начнёт новую беседу.
+
+The new harness starts a new conversation. Reminders are kept.
+Новая программа начнёт новую беседу. Напоминания сохранятся.
 
 The photo couldn’t be saved: {}
 Не удалось сохранить фото: {}
@@ -26139,6 +26175,9 @@ other: {}: на этом хосте теперь хранится {n} строк
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} запустится с этим при следующем запуске: ради этого он не перезапускается.
+
+{} starts without the old conversation. Its reminders are kept.
+{} начнёт работу без прежней беседы. Напоминания сохранятся.
 
 {} stayed in the Trash.
 Осталось в корзине: {}.

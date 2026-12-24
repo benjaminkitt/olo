@@ -513,22 +513,20 @@ impl PtySession {
                 }
                 // SAFETY: dup fd so File owns a distinct handle while SpawnedPty retains master.
                 let dup_fd = unsafe { libc::fcntl(read_fd, libc::F_DUPFD_CLOEXEC, 0) };
-                if dup_fd < 0 {
-                    reader_lifetime.reader_done(false);
-                    reader_alive.store(false, Ordering::Relaxed);
-                    reader_term.lock().unwrap_or_else(|e| e.into_inner()).ended();
-                    return;
-                }
-                let mut reader = unsafe {
+                #[cfg(test)]
+                let dup_fd = tests::reader_descriptor(&r_handle, dup_fd);
+                // (None where the account has no descriptor left for it: nothing is read, and
+                // its end is told below as any other's.)
+                let mut reader = (dup_fd >= 0).then(|| unsafe {
                     use std::os::fd::FromRawFd;
                     std::fs::File::from_raw_fd(dup_fd)
-                };
+                });
                 let mut buf = vec![0u8; 64 * 1024];
                 // (A copy's number: from the time, so one of a terminal taken up by the next
                 // build of the daemon is never the number of one made before it.)
                 let mut copies = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
                 let mut last_read_done: Option<Instant> = None;
-                loop {
+                while let Some(reader) = &mut reader {
                     // Asleep until the program writes or ends. Each read is made, put on the
                     // screen and passed on with the hand-over's lock held, and none is made
                     // while a hand-over is under way: the screen saved for the next build has
@@ -710,11 +708,18 @@ impl PtySession {
                 if let (Some(started), Ok(mut l)) = (started_ns, reader_lived.lock()) {
                     *l = Some(Duration::from_nanos(crate::pty::monotonic_ns().saturating_sub(started)));
                 }
-                if let Ok(mut ec) = reader_exit.lock() {
-                    *ec = Some(final_code);
+                // (Ended in one step, once one taken on it as live is done: `with_current_live`.)
+                #[cfg(test)]
+                if reader_exit.try_lock().is_err() {
+                    tests::reader_ends(&r_handle, tests::ReaderEnd::Waits);
                 }
-                reader_exited.notify_all();
+                let mut ending = reader_exit.lock().unwrap_or_else(|e| e.into_inner());
+                *ending = Some(final_code);
                 reader_alive.store(false, Ordering::Relaxed);
+                drop(ending);
+                reader_exited.notify_all();
+                #[cfg(test)]
+                tests::reader_ends(&r_handle, tests::ReaderEnd::Told);
                 reader_term.lock().unwrap_or_else(|e| e.into_inner()).ended();
                 drop(handing);
                 // (What it copied goes with it.)
@@ -772,6 +777,8 @@ impl PtySession {
             if let Some(code) = *code {
                 return code;
             }
+            #[cfg(test)]
+            tests::exit_waited_for(&self.handle);
             code = self.exited.wait(code).unwrap_or_else(|e| e.into_inner());
         }
     }
@@ -2184,6 +2191,16 @@ impl PtyManager {
         self.sessions.lock().unwrap().get(&(tree_id.to_owned(), handle.to_owned())).cloned()
     }
 
+    /// Run a short operation while this live terminal is still registered. Its reader says
+    /// the run ended only after the operation, which must not call back into the PTY manager
+    /// or ask the terminal's exit code.
+    pub fn with_current_live<T>(&self, tree_id: &str, handle: &str, pty_id: &str, f: impl FnOnce() -> T) -> Option<T> {
+        let sessions = self.sessions.lock().unwrap();
+        let session = sessions.get(&(tree_id.to_owned(), handle.to_owned())).filter(|session| session.pty_id == pty_id)?;
+        let _not_ended = session.exit_code.lock().unwrap_or_else(|e| e.into_inner());
+        session.is_alive().then(f)
+    }
+
     pub fn remove(&self, tree_id: &str, handle: &str) -> Option<Arc<PtySession>> {
         self.detach(tree_id, handle, None)
     }
@@ -2978,39 +2995,131 @@ mod tests {
     }
 
     /// Where a test holds a terminal's reader as it has read its program's end
-    /// ([`reader_at_end`]): the terminal's handle, whether its reader came there, whether it
-    /// was let go, and whether it then waited for the hand-over to end.
+    /// ([`reader_at_end`]): whether its reader came there, whether it was let go, whether it
+    /// then waited for the hand-over to end, and whether someone waits for the terminal's exit.
+    #[derive(Clone, Copy, Default)]
     struct AtEnd {
-        handle: Option<String>,
         reached: bool,
         let_go: bool,
         waits: bool,
+        waited_for: bool,
     }
 
     // (The standard library's: a static's lock, made at compile time.)
-    static AT_END: std::sync::Mutex<AtEnd> = std::sync::Mutex::new(AtEnd { handle: None, reached: false, let_go: false, waits: false });
+    /// Of each terminal a test names, by its handle.
+    static AT_END: std::sync::Mutex<BTreeMap<&str, AtEnd>> = std::sync::Mutex::new(BTreeMap::new());
     static AT_END_MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
-    /// The first reader of the terminal a test names in [`AT_END`] held there till let go.
+    /// What [`AT_END`] keeps of terminal `handle`, which a test has named, changed by `f`.
+    fn at_end<T>(handle: &str, f: impl FnOnce(&mut AtEnd) -> T) -> Option<T> {
+        let mut ends = AT_END.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = ends.get_mut(handle).map(f);
+        AT_END_MOVED.notify_all();
+        changed
+    }
+
+    /// The first reader of a terminal a test names in [`AT_END`] held there till let go.
     pub(super) fn reader_at_end(handle: &str) {
-        let mut st = AT_END.lock().unwrap_or_else(|e| e.into_inner());
-        if st.handle.as_deref() != Some(handle) || st.reached {
+        if at_end(handle, |st| std::mem::replace(&mut st.reached, true)) != Some(false) {
             return;
         }
-        st.reached = true;
-        AT_END_MOVED.notify_all();
-        while !st.let_go {
-            st = AT_END_MOVED.wait(st).unwrap_or_else(|e| e.into_inner());
-        }
+        let ends = AT_END.lock().unwrap_or_else(|e| e.into_inner());
+        drop(AT_END_MOVED.wait_while(ends, |ends| !ends[handle].let_go).unwrap_or_else(|e| e.into_inner()));
     }
 
     /// The reader of that terminal waiting, at its end, for the hand-over to end.
     pub(super) fn reader_waits_at_end(handle: &str) {
-        let mut st = AT_END.lock().unwrap_or_else(|e| e.into_inner());
-        if st.handle.as_deref() == Some(handle) {
-            st.waits = true;
-            AT_END_MOVED.notify_all();
+        at_end(handle, |st| st.waits = true);
+    }
+
+    /// Someone about to wait for that terminal's exit, its lock held until they do.
+    pub(super) fn exit_waited_for(handle: &str) {
+        at_end(handle, |st| st.waited_for = true);
+    }
+
+    /// What the reader of the terminal a test names did first as its run ended.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum ReaderEnd {
+        /// It waited for a step taken while the terminal is live.
+        Waits,
+        /// It said the run had ended.
+        Told,
+    }
+
+    static UNREADABLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    /// The descriptor the reader of terminal `handle` was given, or none, as where the account
+    /// has no more of them, for the terminal a test names.
+    pub(super) fn reader_descriptor(handle: &str, given: i32) -> i32 {
+        if UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).as_deref() != Some(handle) {
+            return given;
         }
+        // SAFETY: the reader's own copy, which nothing has taken yet.
+        unsafe { libc::close(given) };
+        -1
+    }
+
+    static READER_END: std::sync::Mutex<(Option<String>, Option<ReaderEnd>)> = std::sync::Mutex::new((None, None));
+    static READER_END_MOVED: std::sync::Condvar = std::sync::Condvar::new();
+
+    pub(super) fn reader_ends(handle: &str, end: ReaderEnd) {
+        let mut st = READER_END.lock().unwrap_or_else(|e| e.into_inner());
+        if st.0.as_deref() == Some(handle) && st.1.is_none() {
+            st.1 = Some(end);
+            READER_END_MOVED.notify_all();
+        }
+    }
+
+    /// A step taken while a terminal is live (an approval's reminder kept) is done before
+    /// anyone sees that its run ended: the program ends inside the step, and its reader waits.
+    #[test]
+    fn a_step_on_a_live_terminal_is_done_before_its_run_ends() {
+        let mgr = PtyManager::new();
+        let session = mgr.spawn("t1".into(), "step".into(), &run_of("exec sleep 3600"), None).expect("spawn pty");
+        *READER_END.lock().unwrap() = (Some("step".into()), None);
+        let live = mgr.with_current_live("t1", "step", &session.pty_id, || {
+            // SAFETY: this test's own child, which nothing has waited for.
+            assert_eq!(unsafe { libc::kill(session.pid as i32, libc::SIGKILL) }, 0);
+            let st = READER_END.lock().unwrap();
+            let (st, late) = READER_END_MOVED.wait_timeout_while(st, Duration::from_secs(75), |st| st.1.is_none()).unwrap();
+            assert!(!late.timed_out(), "its reader never came to its end");
+            drop(st);
+            session.is_alive()
+        });
+        assert_eq!(live, Some(true), "the terminal ended while a step was taken on it as live");
+        assert_eq!(session.wait_exit(), 128 + libc::SIGKILL);
+        assert_eq!(mgr.with_current_live("t1", "step", &session.pty_id, || ()), None, "a terminal whose end is told was still live");
+    }
+
+    /// A terminal whose reader gets no descriptor has ended as far as anyone can tell: whoever
+    /// waits for its end is told, with no code of its program's.
+    #[test]
+    fn a_terminal_that_cannot_be_read_is_told_to_have_ended() {
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        *UNREADABLE.lock().unwrap() = Some("unread".into());
+        AT_END.lock().unwrap().insert("unread", AtEnd::default());
+        let mgr = PtyManager::new();
+        let (told, events) = mpsc::channel();
+        let session = mgr.spawn("t1".into(), "unread".into(), &run_of("exec sleep 3600"), Some(told)).expect("spawn pty");
+        // Someone waits for its end before its reader comes to it.
+        let (woken, end) = mpsc::channel();
+        let waiter = Arc::clone(&session);
+        std::thread::spawn(move || woken.send(waiter.wait_exit()));
+        let ends = AT_END.lock().unwrap();
+        let (ends, late) = AT_END_MOVED.wait_timeout_while(ends, HANG_GUARD, |ends| !(ends["unread"].reached && ends["unread"].waited_for)).unwrap();
+        drop(ends);
+        at_end("unread", |st| st.let_go = true);
+        let waited = end.recv_timeout(HANG_GUARD);
+        let ended = (session.is_alive(), session.exit_code());
+        let (pid, mut status) = (session.pid as i32, 0);
+        // SAFETY: this test's own child, which nothing else waits for.
+        let reaped = unsafe { (libc::kill(pid, libc::SIGKILL), libc::waitpid(pid, &mut status, 0)) };
+        assert!(!late.timed_out(), "its reader and whoever waits for its end never came there");
+        assert_eq!(waited, Ok(-1), "whoever waits for its end was never woken");
+        assert_eq!(ended, (false, Some(-1)), "it isn't live, and has a code");
+        assert_eq!((reaped, libc::WTERMSIG(status)), ((0, pid), libc::SIGKILL), "its program was left a zombie");
+        let event = events.recv_timeout(HANG_GUARD).expect("its end is told");
+        assert!(matches!(&event, PtyEvent::Exited { handle, code: -1, .. } if handle == "unread"), "{event:?}");
     }
 
     /// A run's end is told once, by the build that has it, with its program's own code: one
@@ -3055,9 +3164,9 @@ mod tests {
         let told = mgr.spawn("t1".into(), "told".into(), &cfg("exit 7".into()), None).expect("spawn pty");
         let looked = mgr.spawn("t1".into(), "looked".into(), &cfg("exit 9".into()), None).expect("spawn pty");
         // (Its reader held as it has read its program's end, before it looks for it.)
-        *AT_END.lock().unwrap() = AtEnd { handle: Some("window".into()), reached: false, let_go: false, waits: false };
+        AT_END.lock().unwrap().insert("window", AtEnd::default());
         let window = mgr.spawn("t1".into(), "window".into(), &cfg("exit 8".into()), None).expect("spawn pty");
-        assert!(within(&|| !ended.is_alive() && !told.is_alive() && !looked.is_alive() && AT_END.lock().unwrap().reached), "the four didn't end");
+        assert!(within(&|| !ended.is_alive() && !told.is_alive() && !looked.is_alive() && AT_END.lock().unwrap()["window"].reached), "the four didn't end");
         assert!(told.claim_end(false) && told.claim_end(true), "an end not told yet couldn't be looked at, or claimed");
         assert!(looked.claim_end(false), "an end not told yet couldn't be looked at");
         let mut entries = mgr.prepare_all_handoffs(&dir);
@@ -3066,12 +3175,11 @@ mod tests {
         // (The one running ends now, as the exec is about to come; the reader held at its end
         // goes on, and finds its program's end.)
         std::fs::write(&go, "").unwrap();
-        AT_END.lock().unwrap().let_go = true;
-        AT_END_MOVED.notify_all();
+        at_end("window", |st| st.let_go = true);
         let pid = running.pid as libc::pid_t;
         assert!(within(&|| crate::pty::ended_unwaited(pid, false).is_some()), "the build handing over waited for a run it handed over running, or it didn't end");
         let window_pid = window.pid as libc::pid_t;
-        assert!(within(&|| AT_END.lock().unwrap().waits || crate::pty::ended_unwaited(window_pid, false).is_none()), "its reader neither waited nor went on");
+        assert!(within(&|| AT_END.lock().unwrap()["window"].waits || crate::pty::ended_unwaited(window_pid, false).is_none()), "its reader neither waited nor went on");
         assert!(crate::pty::ended_unwaited(window_pid, false).is_some(), "the build handing over waited for a run whose end its reader had read just before the hand-over");
 
         // The next build's side, in this process: the descriptors as it would inherit them.

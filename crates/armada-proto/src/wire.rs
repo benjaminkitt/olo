@@ -1486,7 +1486,19 @@ pub enum Request {
         #[serde(default)]
         restart_now: bool,
     },
+    /// Confirm a transcript choice. Older daemons reject this method instead of
+    /// applying a harness change without the choice.
+    AgentHarnessChangeWithHandover {
+        tree_id: String,
+        handle: String,
+        choice: crate::harness_change::HarnessChoice,
+        confirmed: crate::harness_change::HarnessPreview,
+        #[serde(default)]
+        restart_now: bool,
+        handover: crate::harness_change::HandoverChoice,
+    },
     /// Import an existing harness session into an agent manifest and prepare verified resume.
+    /// Refused while the agent runs, and for a conversation that is another agent's now.
     SessionImport {
         tree_id: String,
         handle: String,
@@ -2658,6 +2670,21 @@ impl Request {
         }
     }
 
+    /// Use the new request whenever the preview supports choosing a transcript.
+    pub fn harness_change(
+        tree_id: String,
+        handle: String,
+        choice: crate::harness_change::HarnessChoice,
+        confirmed: crate::harness_change::HarnessPreview,
+        restart_now: bool,
+        handover: Option<crate::harness_change::HandoverChoice>,
+    ) -> Self {
+        match handover.or_else(|| confirmed.handover.as_ref().map(crate::harness_change::HandoverPreview::default_choice)) {
+            Some(handover) => Self::AgentHarnessChangeWithHandover { tree_id, handle, choice, confirmed, restart_now, handover },
+            None => Self::AgentHarnessChange { tree_id, handle, choice, confirmed, restart_now },
+        }
+    }
+
     /// How long the daemon may hold its answer, at most, while what was asked happens
     /// first: a pin's source's run asked for now, which its answer says the end of
     /// ([`crate::pin_source::SOURCE_RUN_HELD_MOST_SECS`]); nothing for the rest. Every
@@ -2665,7 +2692,7 @@ impl Request {
     pub fn held_before_answer(&self) -> std::time::Duration {
         match self {
             Request::PinSource { ask: crate::pin_source::SourceAsk::Run, .. } => std::time::Duration::from_secs(crate::pin_source::SOURCE_RUN_HELD_MOST_SECS),
-            Request::AgentHarnessChange { confirmed, .. } if confirmed.changes_harness() => std::time::Duration::from_secs(180),
+            Request::AgentHarnessChange { confirmed, .. } | Request::AgentHarnessChangeWithHandover { confirmed, .. } if confirmed.changes_harness() => std::time::Duration::from_secs(180),
             _ => std::time::Duration::ZERO,
         }
     }
@@ -2835,7 +2862,8 @@ pub fn wire_of(line: &str) -> u32 {
 /// How long the daemon may take to answer the JSON RPC envelope on `line`.
 /// Matches [`Request::answered_within`] without full JSON parsing on ordinary calls.
 pub fn answered_within_line(line: &str) -> std::time::Duration {
-    if !line.contains("\"wait\"") && !line.contains("\"pin_source\"") && !line.contains("\"agent_harness_change\"") && !line.contains("\\u") {
+    if !line.contains("\"wait\"") && !line.contains("\"pin_source\"") && !line.contains("\"agent_harness_change\"") && !line.contains("\"agent_harness_change_with_handover\"") && !line.contains("\\u")
+    {
         return std::time::Duration::from_secs(130);
     }
     #[derive(Deserialize)]
@@ -3477,6 +3505,7 @@ mod pty_output_wire_tests {
             account_connectors_off: false,
             account_connectors_always: false,
             removed: Default::default(),
+            handover: None,
         };
         let cases = [
             Request::DaemonStatus,
@@ -3498,6 +3527,14 @@ mod pty_output_wire_tests {
                 choice: crate::harness_change::HarnessChoice { cli: CliKind::Codex, model: None, effort: Default::default() },
                 confirmed: preview_of(CliKind::Codex, CliKind::Codex),
                 restart_now: false,
+            },
+            Request::AgentHarnessChangeWithHandover {
+                tree_id: "t".into(),
+                handle: "a".into(),
+                choice: crate::harness_change::HarnessChoice { cli: CliKind::Codex, model: None, effort: Default::default() },
+                confirmed: preview_of(CliKind::Claude, CliKind::Codex),
+                restart_now: false,
+                handover: crate::harness_change::HandoverChoice::Fresh,
             },
         ];
         for req in cases {

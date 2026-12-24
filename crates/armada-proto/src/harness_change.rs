@@ -43,6 +43,47 @@ pub struct HarnessPreview {
     pub account_connectors_always: bool,
     #[serde(default)]
     pub removed: RemovedLaunch,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover: Option<HandoverPreview>,
+}
+
+/// Which old transcript a person wants the replacement to receive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoverChoice {
+    Recorded,
+    Reported,
+    Fresh,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverCandidate {
+    pub id: String,
+    pub readable: bool,
+}
+
+/// Stable identities and availability, without the size or time of a live transcript.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverPreview {
+    pub recorded: Option<HandoverCandidate>,
+    pub reported: Option<HandoverCandidate>,
+    pub unsure: bool,
+    pub had_conversation: bool,
+}
+
+impl HandoverPreview {
+    pub fn readable_id(&self, choice: HandoverChoice) -> Option<&str> {
+        let candidate = match choice {
+            HandoverChoice::Recorded => self.recorded.as_ref(),
+            HandoverChoice::Reported => self.reported.as_ref(),
+            HandoverChoice::Fresh => None,
+        };
+        candidate.filter(|candidate| candidate.readable).map(|candidate| candidate.id.as_str())
+    }
+
+    pub fn default_choice(&self) -> HandoverChoice {
+        if !self.unsure && self.readable_id(HandoverChoice::Recorded).is_some() { HandoverChoice::Recorded } else { HandoverChoice::Fresh }
+    }
 }
 
 /// The preview and audit record name the removed settings without their values.

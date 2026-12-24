@@ -96,6 +96,10 @@ fn said_of(agent: &olo_armada_proto::AgentView) -> String {
     format!("{}|{:?}|{}|{unsure}", agent.cli.as_str(), l.conversation_id, left.join(","))
 }
 
+fn can_resume(c: &ConversationInfo, agent: &olo_armada_proto::AgentView) -> bool {
+    !agent.state.is_live() && (!c.current || agent.lineage.unsure.is_some()) && c.there && c.cli.is_none_or(|cli| cli == agent.cli)
+}
+
 /// The list and the selection detail describe the same record.
 fn standing(c: &ConversationInfo, unsure: bool, now: i64, h24: bool) -> String {
     let at = |ms: i64| olo_kit::when::day_at(ms / 1000, now, h24);
@@ -241,7 +245,7 @@ impl AdvancedWindow {
                 self.conversation_shown(cx);
             }
             ConversationMsg::Resume => {
-                if let Some(chosen) = self.conversation_selected().filter(|c| !c.current && c.there && c.cli.is_none_or(|cli| cli == self.agent.cli)).map(|c| (c.id.clone(), c.cli)) {
+                if let Some(chosen) = self.conversation_selected().filter(|c| can_resume(c, &self.agent)).map(|c| (c.id.clone(), c.cli)) {
                     self.conversation_use(Some(chosen), cx);
                 }
             }
@@ -352,7 +356,7 @@ impl AdvancedWindow {
             pane = pane.child(StringView::new(standing(c, self.agent.lineage.unsure.is_some(), now_secs(), olo_kit::when::twenty_four_hour())).small(true).dim(true).wrap(true));
         }
         let foreign = self.conversation_selected().and_then(|c| c.cli).filter(|cli| *cli != self.agent.cli);
-        let chosen = foreign.is_none() && self.conversation_selected().is_some_and(|c| !c.current && c.there);
+        let chosen = self.conversation_selected().is_some_and(|c| can_resume(c, &self.agent));
         let recorded = self.agent.lineage.conversation_id.is_some() || self.agent.lineage.unsure.is_some();
         let can = !running && !self.busy && !self.older;
         let mut buttons = div()

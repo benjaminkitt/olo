@@ -6,24 +6,51 @@ use std::path::Path;
 use olo_armada_proto::CliKind;
 use serde_json::Value;
 
-/// A JSONL record can include an entire image. Keep memory bounded even when the
-/// transcript is large, and leave any record larger than this in the native copy.
-const RECORD_BYTES: usize = 32 << 20;
+use crate::conversations::RECORD_BYTES;
+
 const CALL_CHARS: usize = 320;
 const RESULT_CHARS: usize = 720;
 const RESULT_LINES: usize = 4;
 
-pub(super) fn write(cli: CliKind, source: &Path, out: &mut impl Write) -> io::Result<u64> {
-    copy(cli, source, out, false)
+/// Identity, length and write times of the native file checked after its harness stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TranscriptStamp {
+    dev: u64,
+    ino: u64,
+    bytes: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl TranscriptStamp {
+    pub(super) fn of(metadata: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt as _;
+        Self { dev: metadata.dev(), ino: metadata.ino(), bytes: metadata.len(), modified: (metadata.mtime(), metadata.mtime_nsec()), changed: (metadata.ctime(), metadata.ctime_nsec()) }
+    }
+}
+
+pub(super) fn write(cli: CliKind, source: &Path, stamp: Option<TranscriptStamp>, out: &mut impl Write) -> io::Result<u64> {
+    copy(cli, source, stamp, out, false)
 }
 
 // An account change can leave this as the only record of interrupted
 // work. A placeholder for an unreadable row cannot stand in for it.
 pub(super) fn account_copy(cli: CliKind, source: &Path, out: &mut impl Write) -> io::Result<u64> {
-    copy(cli, source, out, true)
+    copy(cli, source, None, out, true)
 }
 
-fn copy(cli: CliKind, source: &Path, out: &mut impl Write, strict: bool) -> io::Result<u64> {
+#[cfg(test)]
+thread_local! {
+    pub(super) static BEFORE_COPY_OPEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn copy(cli: CliKind, source: &Path, stamp: Option<TranscriptStamp>, out: &mut impl Write, strict: bool) -> io::Result<u64> {
+    #[cfg(test)]
+    BEFORE_COPY_OPEN.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
 
@@ -33,6 +60,10 @@ fn copy(cli: CliKind, source: &Path, out: &mut impl Write, strict: bool) -> io::
     let stat = file.metadata()?;
     if !stat.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the transcript is not a regular file"));
+    }
+    let opened = TranscriptStamp::of(&stat);
+    if stat.len() == 0 || stamp.is_some_and(|expected| expected != opened) {
+        return Err(io::ErrorKind::UnexpectedEof.into());
     }
     let mut input = BufReader::new(file.take(stat.len()));
     let mut line = Vec::new();
@@ -53,6 +84,12 @@ fn copy(cli: CliKind, source: &Path, out: &mut impl Write, strict: bool) -> io::
             }
         }
         line.clear();
+    }
+    if input.get_ref().limit() != 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    if TranscriptStamp::of(&input.get_ref().get_ref().metadata()?) != opened {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the transcript changed while it was read"));
     }
     Ok(stat.len())
 }
@@ -220,7 +257,7 @@ mod tests {
         for (cli, native) in cases {
             std::fs::write(&file, native).unwrap();
             let mut copy = Vec::new();
-            assert_eq!(write(cli, &file, &mut copy).unwrap(), native.len() as u64);
+            assert_eq!(write(cli, &file, None, &mut copy).unwrap(), native.len() as u64);
             let copy = String::from_utf8(copy).unwrap();
             let expected = ["2026-12-11T10:00:01Z · Person", "Review the storefront.", "Tool call · Read", "notes.txt", "Tool result", "First line\nSecond line\nThird line\nFourth line…", "The cards are ready.\nPlease review."];
             let mut tail: &str = &copy;
@@ -229,7 +266,66 @@ mod tests {
             }
             assert!(!copy.contains("private reasoning") && !copy.contains("unread tail"), "{copy}");
             let model = match cli { CliKind::Claude => Some("test-claude-next"), CliKind::Codex => Some("test-codex-next"), CliKind::Pi => Some("test-pi"), _ => None };
-            assert_eq!(crate::harness::reported_model(cli, &file).as_deref(), model);
+            assert_eq!(crate::harness::reported_model(cli, &crate::conversations::RecordFile::named(file.clone())).as_deref(), model);
         }
+    }
+    #[test]
+    fn harness_fix2_copy_rejects_truncation_during_read() {
+        let dir = crate::engine::tests::short_test_dir("handover-shrink");
+        let path = dir.join("record.jsonl");
+        let line = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"a readable turn\"}}\n";
+        std::fs::write(&path, line.repeat(4096)).unwrap();
+        struct Shrink<'a> {
+            source: &'a Path,
+            shrunk: bool,
+        }
+        impl Write for Shrink<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if !self.shrunk {
+                    std::fs::OpenOptions::new().write(true).open(self.source)?.set_len(0)?;
+                    self.shrunk = true;
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut output = Shrink { source: &path, shrunk: false };
+        let result = super::write(CliKind::Claude, &path, None, &mut output);
+        assert!(output.shrunk);
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn harness_fix4_copy_rejects_equal_length_rewrite_during_read() {
+        let dir = crate::engine::tests::short_test_dir("handover-rewrite");
+        let path = dir.join("record.jsonl");
+        let line = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"first turn\"}}\n";
+        let old = line.repeat(4096);
+        let new = old.replace("first turn", "other turn");
+        assert_eq!(old.len(), new.len());
+        std::fs::write(&path, old).unwrap();
+        // Two writes within one tick of the file system's clock are stamped alike.
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        struct Rewrite<'a> {
+            source: &'a Path,
+            replacement: Option<String>,
+        }
+        impl Write for Rewrite<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if let Some(replacement) = self.replacement.take() {
+                    std::fs::write(self.source, replacement)?;
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut output = Rewrite { source: &path, replacement: Some(new) };
+        let result = super::write(CliKind::Claude, &path, None, &mut output);
+        assert!(output.replacement.is_none());
+        assert!(result.is_err(), "{result:?}");
     }
 }

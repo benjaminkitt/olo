@@ -1963,6 +1963,12 @@ Armada ने नए सिरे से शुरू किया
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada अपनी सेटिंग नहीं सहेज सकता: यह होस्ट Armada के बंद होने तक रखा जाता है, या नए सिरे से शुरू करने पर हमेशा के लिए।
 
+Armada couldn’t confirm which conversation {} is in.
+Armada पुष्टि नहीं कर सका कि {} किस बातचीत में है।
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada पुष्टि नहीं कर सका कि {} किस बातचीत में है। उसे उन्नत… ▸ बातचीत में चुनें, फिर दोबारा कोशिश करें।
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada फ़ाइल को अलग नहीं रख सका: उसे अपने फ़ोल्डर में लिखने की अनुमति नहीं है।
 
@@ -7517,6 +7523,9 @@ Handle
 Handle:
 हैंडल:
 
+Handover:
+काम सौंपना:
+
 Hang Up
 कॉल काटें
 
@@ -8680,11 +8689,17 @@ No Camera
 No Comments Yet
 अभी कोई टिप्पणी नहीं
 
+No Conversation
+कोई बातचीत नहीं
+
 No app can use it
 कोई ऐप इसका उपयोग नहीं कर सकता
 
 No built-in camera
 कोई बिल्ट-इन कैमरा नहीं
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+पुरानी बातचीत का कोई पढ़ने योग्य लेखा नहीं मिला। नया प्रोग्राम उसके बिना शुरू होगा और रिमाइंडर बने रहेंगे।
 
 Not delivered to {}
 {} को नहीं पहुँचाया
@@ -8782,6 +8797,9 @@ Public Key
 Reading fields…
 फ़ील्ड पढ़ रहे हैं…
 
+Recorded Conversation · {}
+दर्ज बातचीत · {}
+
 Recording {}
 रिकॉर्डिंग {}
 
@@ -8814,6 +8832,9 @@ Reply withheld
 
 Reply withheld by the provider
 प्रदाता ने जवाब रोक लिया
+
+Reported Conversation · {}
+बताई गई बातचीत · {}
 
 Resolve
 हल करें
@@ -8890,6 +8911,9 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 तिजोरी सेवा, उसके पासवर्ड और कुंजियाँ इस होस्ट पर बने रहेंगे।
 
+The agent is no longer there.
+एजेंट अब मौजूद नहीं है।
+
 The camera stopped as the video started.
 वीडियो शुरू होते ही कैमरा रुक गया।
 
@@ -8898,6 +8922,18 @@ The host answered something else.
 
 The link couldn’t be opened.
 लिंक खोला नहीं जा सका।
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+नए प्रोग्राम को वह बातचीत मिलेगी जो Armada ने {} के लिए दर्ज की थी: {}। रिमाइंडर बने रहेंगे।
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+नए प्रोग्राम को वह बातचीत मिलेगी जिसमें {} के अनुसार वह है: {}। रिमाइंडर बने रहेंगे।
+
+The new harness starts a new conversation.
+नया प्रोग्राम नई बातचीत शुरू करेगा।
+
+The new harness starts a new conversation. Reminders are kept.
+नया प्रोग्राम नई बातचीत शुरू करेगा। रिमाइंडर बने रहेंगे।
 
 The photo couldn’t be saved: {}
 फ़ोटो सहेजी नहीं जा सकी: {}
@@ -25612,6 +25648,9 @@ other: {} ने इस होस्ट का स्क्रॉल इति�
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} अगली बार शुरू होने पर इनके साथ शुरू होगा: इनके लिए उसे फिर से शुरू नहीं किया जाता।
+
+{} starts without the old conversation. Its reminders are kept.
+{} पुरानी बातचीत के बिना शुरू होगा। उसके रिमाइंडर बने रहेंगे।
 
 {} stayed in the Trash.
 रद्दी में रह गया: {}।

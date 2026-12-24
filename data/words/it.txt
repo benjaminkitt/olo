@@ -1963,6 +1963,12 @@ Armada ha ricominciato da zero
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada non riesce a salvare le sue impostazioni: questo host viene conservato finché non si chiude, o per sempre quando ricominci da zero.
 
+Armada couldn’t confirm which conversation {} is in.
+Armada non ha potuto confermare in quale conversazione si trova {}.
+
+Armada couldn’t confirm which conversation {} is in. Choose it in Advanced… ▸ Conversation, then try again.
+Armada non ha potuto confermare in quale conversazione si trova {}. Sceglila in Avanzate… ▸ Conversazione e riprova.
+
 Armada couldn’t put the file aside: it may not write in its folder.
 Armada non è riuscito a mettere da parte il file: non ha il permesso di scrivere nella sua cartella.
 
@@ -7517,6 +7523,9 @@ Identificativo
 Handle:
 Identificativo:
 
+Handover:
+Passaggio di consegne:
+
 Hang Up
 Riaggancia
 
@@ -8680,11 +8689,17 @@ Nessuna fotocamera
 No Comments Yet
 Ancora nessun commento
 
+No Conversation
+Nessuna conversazione
+
 No app can use it
 Nessuna app può usarla
 
 No built-in camera
 Nessuna fotocamera integrata
+
+No readable transcript was found for the old conversation. The new harness starts without it, and reminders are kept.
+Non è stata trovata una trascrizione leggibile della conversazione precedente. Il nuovo programma si avvia senza di essa e i promemoria vengono conservati.
 
 Not delivered to {}
 Non consegnato a {}
@@ -8782,6 +8797,9 @@ Chiave pubblica
 Reading fields…
 Lettura dei campi…
 
+Recorded Conversation · {}
+Conversazione registrata · {}
+
 Recording {}
 Registrazione {}
 
@@ -8814,6 +8832,9 @@ Risposta trattenuta
 
 Reply withheld by the provider
 Risposta trattenuta dal fornitore
+
+Reported Conversation · {}
+Conversazione segnalata · {}
 
 Resolve
 Risolvi
@@ -8890,6 +8911,9 @@ Quella fotocamera non è collegata.
 The Vault service and its passwords and keys stay on this host.
 Il servizio della cassaforte, le password e le chiavi restano su questo host.
 
+The agent is no longer there.
+L’agente non è più presente.
+
 The camera stopped as the video started.
 La fotocamera si è fermata all’inizio del video.
 
@@ -8898,6 +8922,18 @@ L’host ha risposto qualcos’altro.
 
 The link couldn’t be opened.
 Impossibile aprire il collegamento.
+
+The new harness receives the conversation Armada recorded for {}: {}. Reminders are kept.
+Il nuovo programma riceve la conversazione che Armada ha registrato per {}: {}. I promemoria vengono conservati.
+
+The new harness receives the conversation {} says it is in: {}. Reminders are kept.
+Il nuovo programma riceve la conversazione in cui {} dice di trovarsi: {}. I promemoria vengono conservati.
+
+The new harness starts a new conversation.
+Il nuovo programma avvia una nuova conversazione.
+
+The new harness starts a new conversation. Reminders are kept.
+Il nuovo programma avvia una nuova conversazione. I promemoria vengono conservati.
 
 The photo couldn’t be saved: {}
 Impossibile salvare la foto: {}
@@ -25616,6 +25652,9 @@ other: {} ha impostato la cronologia del terminale di questo host a {n} righe.
 
 {} starts with these the next time it starts: it isn’t restarted for them.
 {} partirà con queste impostazioni al prossimo avvio: non viene riavviato per esse.
+
+{} starts without the old conversation. Its reminders are kept.
+{} si avvia senza la conversazione precedente. I suoi promemoria vengono conservati.
 
 {} stayed in the Trash.
 Rimasto nel cestino: {}.

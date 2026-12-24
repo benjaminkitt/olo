@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use olo_armada_proto::{AgentManifest, AgentState, AllowRule, ApprovalBox, ApprovalChoice, CliKind, Effort, QuestionBox, UsageStats, new_id, now_ms};
 use rusqlite::Connection;
 
-use crate::conversations::Store;
+use crate::conversations::{RecordFile, Store};
 use crate::folder_brings::{By, Held};
 
 pub(crate) mod codex_last;
@@ -255,6 +255,15 @@ fn codex_trust_words(screen: &str) -> Option<String> {
 pub struct TurnRecord {
     pub path: PathBuf,
     agy: bool,
+    /// Codex's: the conversation the rollout has to say it is, and the folder that was begun
+    /// in ([`Self::of_conversation`]).
+    its: Option<(String, String)>,
+    /// How the rollout read begins, once it was found to be its conversation's: one written
+    /// over in place begins otherwise.
+    head: Vec<u8>,
+    /// The file at its path as it was found to be another conversation's: nothing of it is
+    /// read, and it is asked whose it is again only once it has changed.
+    refused: Option<quick_record::Stamp>,
     last: codex_last::Last,
     file_id: Option<(u64, u64)>,
     missing: bool,
@@ -353,6 +362,10 @@ impl CodexQuestion {
 /// into memory and parsed every line, at every start.
 pub const RECORD_LOOK_BYTES: u64 = 4 << 20;
 
+/// How much of a rollout's beginning is kept to tell one written over in place: its first
+/// line names its conversation at once.
+const ROLLOUT_HEAD: u64 = 1 << 10;
+
 /// Where the watcher left an open turn at exec. No transcript
 /// text is needed. A long line may still be passing under the reader.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -400,6 +413,14 @@ impl TurnRecord {
         matches!(cli, CliKind::Codex | CliKind::Antigravity).then(|| TurnRecord { path, agy: cli == CliKind::Antigravity, look_bytes: RECORD_LOOK_BYTES, ..TurnRecord::default() })
     }
 
+    /// Codex's: read only where the file opened says it is conversation `id`'s, begun in
+    /// `cwd`. Another conversation's may be put at its path at any time, and its turns and
+    /// their words are not this agent's.
+    pub(crate) fn of_conversation(mut self, id: &str, cwd: &str) -> Self {
+        self.its = (!self.agy).then(|| (id.to_owned(), cwd.to_owned()));
+        self
+    }
+
     /// An unfinished turn from the history of an earlier run stays history.
     pub(crate) fn open_turn(&self) -> Option<(CliKind, OpenTurn)> {
         if !self.begun_seen {
@@ -434,22 +455,58 @@ impl TurnRecord {
         0
     }
 
+    /// Its reader as it is before anything is read.
+    fn begun_again(&mut self) -> TurnRecord {
+        TurnRecord { path: std::mem::take(&mut self.path), agy: self.agy, its: self.its.take(), look_bytes: self.look_bytes, ..TurnRecord::default() }
+    }
+
+    /// The file at its path isn't found to be its conversation's: what was read of that one is
+    /// let go, and nothing of this is read. `refused`: how it is, where it is another's.
+    fn refuse(&mut self, refused: Option<quick_record::Stamp>) -> u64 {
+        self.asked.invalidate();
+        *self = TurnRecord { refused, ..self.begun_again() };
+        0
+    }
+
     pub(crate) fn read_observed(&mut self, observed: std::io::Result<fs::Metadata>) -> u64 {
         use std::io::{Read as _, Seek as _};
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::{FileExt as _, MetadataExt};
         self.accepted.clear();
         let Ok(mut file) = observed else { return self.unavailable() };
         let id = |m: &fs::Metadata| (m.dev(), m.ino());
+        if self.refused.as_ref().is_some_and(|refused| *refused == quick_record::Stamp::of(&file)) {
+            return 0;
+        }
         let mut replaced = !self.agy && self.file_id.is_some_and(|old| old != id(&file));
+        let unknown = self.its.is_some() && self.head.is_empty();
         // A quiet pass only needs the path's metadata. Before using
         // the cursor, check the file we actually opened.
         let mut input = None;
-        if file.len() != self.read_to || replaced {
-            let Ok(opened) = crate::conversations::open_quietly(&self.path) else { return self.unavailable() };
+        let mut head = Vec::new();
+        if file.len() != self.read_to || replaced || (unknown && file.len() > 0) {
+            let cli = if self.agy { CliKind::Antigravity } else { CliKind::Codex };
+            let Ok(opened) = crate::conversations::open_transcript(cli, &self.path) else { return self.unavailable() };
             if !self.agy {
                 let Ok(actual) = opened.metadata() else { return self.unavailable() };
                 replaced |= id(&actual) != id(&file);
                 file = actual;
+                if let Some((conversation, cwd)) = &self.its {
+                    head = vec![0; file.len().min(ROLLOUT_HEAD) as usize];
+                    if opened.read_exact_at(&mut head, 0).is_err() {
+                        return self.unavailable();
+                    }
+                    replaced |= !head.starts_with(&self.head);
+                    if unknown || replaced || file.len() < self.read_to {
+                        match crate::conversations::codex_file_is(&opened, conversation, cwd) {
+                            Ok(Some(true)) => {}
+                            Ok(Some(false)) => return self.refuse(Some(quick_record::Stamp::of(&file))),
+                            // (Its first line is being written: whose it is isn't known yet.)
+                            Ok(None) if unknown => return 0,
+                            Ok(None) => return self.refuse(None),
+                            Err(_) => return self.unavailable(),
+                        }
+                    }
+                }
             }
             input = Some(opened);
         }
@@ -469,8 +526,12 @@ impl TurnRecord {
         }
         if len < self.read_to || replaced {
             self.asked.invalidate();
-            *self = TurnRecord { path: std::mem::take(&mut self.path), agy: self.agy, look_bytes: self.look_bytes, ..TurnRecord::default() };
+            *self = self.begun_again();
         }
+        if !head.is_empty() {
+            self.head = head;
+        }
+        self.refused = None;
         self.missing = false;
         self.file_id = Some(id(&file));
         self.question_file = Some(stamp);
@@ -696,11 +757,15 @@ impl TurnRecord {
         self.has_more
     }
 
-    /// A missing transcript still allows the old terminal-only check.
+    /// A missing transcript still allows the old terminal-only check,
+    /// and so does another conversation's in its place.
     /// A reader partway through a transcript cannot vouch for a page.
     pub(crate) fn question_read_complete(&self) -> bool {
         if self.catching_up || self.passing {
             return false;
+        }
+        if self.refused.is_some() {
+            return true;
         }
         match fs::metadata(&self.path) {
             Ok(file) => file.len() == self.read_to,
@@ -1449,10 +1514,11 @@ pub fn claude_project_key(cwd: &str) -> String {
 }
 
 /// Inspect a harness's real on-disk store for `conversation_id`, where the agent's harness
-/// keeps it (`store`: Codex's in its own `CODEX_HOME` where the agent has one). Nothing of
-/// the record is read: where it is, its size and when it was written (a conversation of
-/// 485 MB was read whole two or three times at each start and turn's end to count its
-/// lines, 2026-12-08).
+/// keeps it (`store`: Codex's in its own `CODEX_HOME` where the agent has one): where it is,
+/// its size and when it was written, never read whole (a conversation of 485 MB was, two or
+/// three times at each start and turn's end, to count its lines, 2026-12-08). Of Codex's the
+/// first line is read, up to [`crate::conversations::RECORD_BYTES`], once its folder of
+/// records is listed: that line says whose the record is.
 pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> ConversationProbe {
     let mut probe = ConversationProbe { conversation_id: conversation_id.to_owned(), ..Default::default() };
     let take = |probe: &mut ConversationProbe, p: PathBuf| {
@@ -1469,8 +1535,8 @@ pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_i
             }
         }
         CliKind::Codex => {
-            if let Some(p) = find_file_containing(&store.codex_sessions(), conversation_id, "jsonl") {
-                take(&mut probe, p);
+            if let Ok(Some(p)) = crate::conversations::codex_record_of(store, cwd, conversation_id) {
+                take(&mut probe, p.path);
             }
         }
         CliKind::Antigravity => {
@@ -1494,6 +1560,23 @@ pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_i
         CliKind::Command => {}
     }
     probe
+}
+
+/// The record [`probe_conversation`] finds of `id`, with the file that was read there where one
+/// was, Codex's. An error is one that couldn't be looked for, which isn't that there is none.
+pub(crate) fn record_of(cli: CliKind, store: &Store, cwd: &str, id: &str) -> std::io::Result<Option<RecordFile>> {
+    Ok(record_and_bytes(cli, store, cwd, id)?.map(|(record, _)| record))
+}
+
+/// [`record_of`], and how many bytes of `id`'s the probe counts.
+pub(crate) fn record_and_bytes(cli: CliKind, store: &Store, cwd: &str, id: &str) -> std::io::Result<Option<(RecordFile, u64)>> {
+    if cli == CliKind::Codex {
+        let Some(record) = crate::conversations::codex_record_of(store, cwd, id)? else { return Ok(None) };
+        let bytes = record.open()?.metadata()?.len();
+        return Ok(Some((record, bytes)));
+    }
+    let probe = probe_conversation(cli, store, cwd, id);
+    Ok(probe.transcript_path.map(|path| (RecordFile::named(path), probe.bytes)))
 }
 
 /// Where Claude Code keeps conversation `id` of an agent working in `cwd`, under `home`.
@@ -1611,27 +1694,35 @@ pub struct Imported {
     pub conversation_id: String,
     /// Its record where the agent's harness finds it.
     pub transcript_path: PathBuf,
-    /// The record was already where the agent's harness finds it, the same file: nothing
-    /// was read or written, only the agent's record is pointed at it.
+    /// The record was already where the agent's harness finds it, the same file: it is left
+    /// as it is, only the agent's record is pointed at it.
     pub same_file: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BEFORE_RECORD_COPIED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Brings a conversation of `cli`'s from `source_home` (begun in `source_cwd`) to where an
 /// agent of `target` working in `target_cwd` finds it, its home and folder rewritten in it.
 ///
 /// No conversation file of a harness is changed: where the source is already where the
-/// agent finds it (the same file, by its path or its device and inode) nothing is read or
-/// written (a record of 478 MB was read into memory whole and written back over itself,
-/// 2026-12-08), and that is refused where its folder would have to be rewritten. Where it
-/// isn't, its record is written line by line beside where it goes and put there whole, by a
-/// name of its own made only if still free: a record of that id already there, another
-/// file, is refused and left as it is, never replaced.
+/// agent finds it (the same file, by its path or its device and inode) it is left as it is (a
+/// record of 478 MB was read into memory whole and written back over itself, 2026-12-08), and
+/// that is refused where its folder would have to be rewritten. Of Codex's, the first line of
+/// the file there is read, as the agent's next start reads it, and what that start would
+/// refuse is refused here. Where it isn't, its record is written line by line beside where it
+/// goes and put there whole, by a name of its own made only if still free: a record of that id
+/// already there, another file, is refused and left as it is, never replaced.
 pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversation_id: &str, source_cwd: &str, target_cwd: &str) -> Result<Imported, String> {
-    let src_home_s = source_home.to_string_lossy().to_string();
-    let dst_home_s = target.home.to_string_lossy().to_string();
-    let rewrite = |line: &str| line.replace(source_cwd, target_cwd).replace(&src_home_s, &dst_home_s);
+    let (src_home_s, dst_home_s) = (source_home.to_string_lossy(), target.home.to_string_lossy());
+    let (src_home_s, dst_home_s) = (folder_named(&src_home_s), folder_named(&dst_home_s));
+    let (source_cwd, target_cwd) = (folder_named(source_cwd), folder_named(target_cwd));
+    let rewrite = |line: &str| paths_moved(line, &[(source_cwd, target_cwd), (src_home_s, dst_home_s)]);
     let moved = source_cwd != target_cwd || src_home_s != dst_home_s;
     let imported = |path: PathBuf, same_file: bool| Imported { conversation_id: conversation_id.to_owned(), transcript_path: path, same_file };
+    let open = |path: &Path| crate::conversations::open_quietly(path).map_err(|e| e.to_string());
     match cli {
         CliKind::Claude => {
             let src_file = claude_transcript(source_home, source_cwd, conversation_id);
@@ -1642,18 +1733,67 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
             if same_file(&src_file, &dst_file) {
                 return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
             }
-            copy_rewritten(&src_file, &dst_file, rewrite)?;
+            copy_rewritten(open(&src_file)?, &dst_file, rewrite, |_| Ok(()))?;
             Ok(imported(dst_file, false))
         }
         CliKind::Codex => {
             let src_root = source_home.join(".codex/sessions");
-            let src_file = find_file_containing(&src_root, conversation_id, "jsonl").ok_or_else(|| format!("source Codex session `{conversation_id}` not found under {}", source_home.display()))?;
+            let named = |sessions: &Path| {
+                crate::conversations::codex_rollouts_of(sessions, conversation_id).map_err(|why| {
+                    format!("not all of Codex’s records under {} could be listed ({why}), so whether another is of session `{conversation_id}` isn’t known. Nothing was imported", sessions.display())
+                })
+            };
+            let mut rollouts = named(&src_root)?;
+            let src_file = rollouts.pop().ok_or_else(|| format!("source Codex session `{conversation_id}` not found under {}", source_home.display()))?;
+            if !rollouts.is_empty() {
+                return Err(format!("{} has {} records named for Codex session `{conversation_id}`, and which one to import can’t be told", src_root.display(), rollouts.len() + 1));
+            }
+            // (What its next start asks of the record: that it is of this session and of the
+            // folder the agent works in. Asked of the bytes that go there.)
+            let unlike = |why: &str| format!("{} can’t be taken for Codex session `{conversation_id}`: {why}. Nothing was imported", src_file.display());
+            let resumed = |said: Result<PathBuf, &'static str>| match said {
+                Ok(folder) if crate::conversations::same_folder(&folder, Path::new(target_cwd)) => Ok(()),
+                Ok(folder) => Err(format!(
+                    "{} would name the folder {}, not {target_cwd}, and the agent couldn’t resume it. Check the folder it was begun in, given as {source_cwd}. Nothing was imported",
+                    src_file.display(),
+                    folder.display()
+                )),
+                Err(why) => Err(unlike(why)),
+            };
+            let says = |file: &fs::File| crate::conversations::codex_file_says(file, conversation_id).map_err(|e| e.to_string());
+            let open = |record: &Path| crate::conversations::open_record(record).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is a link, or gone. Nothing was imported", record.display()));
+            // (Any of its name there but the source itself would leave its next start two to
+            // choose between.)
+            let mut there = named(&target.codex_sessions())?;
+            if let Some(other) = there.iter().find(|there| !same_file(&src_file, there)).or(there.get(1)) {
+                return Err(already_there(other));
+            }
+            if let Some(there) = there.pop() {
+                if moved {
+                    return Err(same_file_moved(&src_file));
+                }
+                // (Asked of the file there, as that start opens it: a link to the source leads
+                // to it, and that start goes through none.)
+                let (its, source) = (open(&there)?, open(&src_file)?);
+                if !one_file(its.metadata(), source.metadata()) {
+                    return Err(already_there(&there));
+                }
+                resumed(says(&its)?)?;
+                return Ok(imported(there, true));
+            }
             let rel = src_file.strip_prefix(&src_root).map_err(|e| e.to_string())?;
             let dst_file = target.codex_sessions().join(rel);
-            if same_file(&src_file, &dst_file) {
-                return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
+            #[cfg(test)]
+            if let Some(hook) = BEFORE_RECORD_COPIED.with(|hook| hook.borrow_mut().take()) {
+                hook();
             }
-            copy_rewritten(&src_file, &dst_file, rewrite)?;
+            // (Its first line as it is, before any of it is rewritten: one longer than a start
+            // reads isn't read whole here either, and is refused though it would be shorter
+            // once written.)
+            let mut source = open(&src_file)?;
+            says(&source)?.map_err(unlike)?;
+            std::io::Seek::rewind(&mut source).map_err(|e| e.to_string())?;
+            copy_rewritten(source, &dst_file, rewrite, |first| resumed(crate::conversations::codex_line_says(first, conversation_id)))?;
             Ok(imported(dst_file, false))
         }
         CliKind::Antigravity => {
@@ -1684,7 +1824,7 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
             }
             let src_log = source_home.join(".gemini/antigravity-cli/brain").join(conversation_id).join(".system_generated/logs/transcript.jsonl");
             if src_log.is_file() {
-                let _ = copy_rewritten(&src_log, &target.agy_log(conversation_id), |line: &str| line.to_owned());
+                let _ = open(&src_log).and_then(|log| copy_rewritten(log, &target.agy_log(conversation_id), |line: &str| line.to_owned(), |_| Ok(())));
             }
             Ok(imported(dst_db, false))
         }
@@ -1699,7 +1839,7 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
             if same_file(&src_file, &dst_file) {
                 return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
             }
-            copy_rewritten(&src_file, &dst_file, rewrite)?;
+            copy_rewritten(open(&src_file)?, &dst_file, rewrite, |_| Ok(()))?;
             Ok(imported(dst_file, false))
         }
         CliKind::Command => Err("session import not applicable to plain command".into()),
@@ -1708,8 +1848,187 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
 
 /// Whether `a` and `b` are one file: the same path, or the same device and inode.
 fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || one_file(fs::metadata(a), fs::metadata(b))
+}
+
+/// Whether what `a` and `b` say is of one file, by its device and inode.
+fn one_file(a: std::io::Result<fs::Metadata>, b: std::io::Result<fs::Metadata>) -> bool {
     use std::os::unix::fs::MetadataExt;
-    a == b || matches!((fs::metadata(a), fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+    matches!((a, b), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+}
+
+/// A folder's path without the `/` after its name, which only the root's keeps.
+pub(crate) fn folder_named(path: &str) -> &str {
+    let name = path.trim_end_matches('/');
+    if name.is_empty() && !path.is_empty() { "/" } else { name }
+}
+
+/// `line`, a line of JSON, with the folders of `moves`, each (from, to) as [`folder_named`] gives
+/// them, moved in its strings.
+fn paths_moved(line: &str, moves: &[(&str, &str)]) -> String {
+    strings_moved(line, false, moves)
+}
+
+/// The strings of `text` moved, each as what it is: one that is a path itself by that path's
+/// folders ([`path_moved`]), one that is JSON of its own (a tool's arguments) by its strings,
+/// and any other wherever a path stands in it ([`text_moved`]). `nested`: `text` is such JSON,
+/// its quotes escaped.
+fn strings_moved(text: &str, nested: bool, moves: &[(&str, &str)]) -> String {
+    let quote = if nested { "\\\"" } else { "\"" };
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut inside, mut last, mut key) = (text, false, "", None);
+    while let Some(end) = quote_at(rest, nested) {
+        let part = &rest[..end];
+        if !inside {
+            key = (part.trim() == ":").then_some(last);
+            out.push_str(&text_moved(part, moves));
+        } else if let Some(moved) = path_moved(part, key, moves) {
+            out.push_str(&moved);
+        } else if !nested && part.trim_start().starts_with(['{', '[']) {
+            out.push_str(&strings_moved(part, true, moves));
+        } else {
+            out.push_str(&text_moved(part, moves));
+        }
+        last = part;
+        out.push_str(quote);
+        (rest, inside) = (&rest[end + quote.len()..], !inside);
+    }
+    out.push_str(&text_moved(rest, moves));
+    out
+}
+
+/// Where the next quote is in `text` that begins or ends a string of it, and is no part of one.
+/// `nested`: of JSON written in a string, where that quote is `\"` and an escaped one `\\\"`.
+fn quote_at(text: &str, nested: bool) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    loop {
+        at += match (nested, *bytes.get(at)?, bytes.get(at + 1)) {
+            (false, b'"', _) | (true, b'\\', Some(b'"')) => return Some(at),
+            // (A backslash of the nested JSON's own, and what it escapes there.)
+            (true, b'\\', Some(b'\\')) if bytes.get(at + 2) == Some(&b'\\') => 4,
+            (true, b'\\', Some(b'\\')) => 3,
+            (_, b'\\', _) => 2,
+            _ => 1,
+        };
+    }
+}
+
+/// `value`, a string of JSON, moved where it is one path: by whole names, whatever they are
+/// written with, so that `/src/site!old` and `/archive/dir!/src/site` aren't `/src/site`. It is
+/// one where its `key` says so, and where it begins as one and has no space or escape in it,
+/// nor another path after what a list is written with. None where it is other text. The root,
+/// which every path is in, is moved only where it is the whole of a `cwd`.
+fn path_moved(value: &str, key: Option<&str>, moves: &[(&str, &str)]) -> Option<String> {
+    let named = key.is_some_and(|key| matches!(key, "cwd" | "workdir" | "path") || key.ends_with("_path") || key.ends_with("Path"));
+    let one = || !value.contains(|c: char| c.is_whitespace() || c == '\\') && ![":/", ",/", ";/"].into_iter().any(|list| value.contains(list));
+    if !value.starts_with('/') || !(named || one()) {
+        return None;
+    }
+    let within = |from: &str| match from {
+        "/" => value == "/" && key == Some("cwd"),
+        _ => !from.is_empty() && value.strip_prefix(from).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
+    };
+    // (The longest, the first of two alike.)
+    let found = moves.iter().filter(|(from, _)| within(from)).min_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+    Some(found.map_or_else(|| value.to_owned(), |(from, to)| format!("{}{}", put_in(to, &value[from.len()..]), &value[from.len()..])))
+}
+
+/// The folder `to` as it is put before `rest`, what is left of a path moved into it: into the
+/// root, that brings the `/` before its name itself.
+fn put_in<'a>(to: &'a str, rest: &str) -> &'a str {
+    if to == "/" && rest.starts_with('/') { "" } else { to }
+}
+
+/// `text` with the folders of `moves` moved wherever a path begins with one, in one pass from
+/// its start: at each place the longest that is there, the first of two alike, and what is put
+/// in is never read again for another (an agent's new folder may be in the home the record
+/// comes from).
+fn text_moved(text: &str, moves: &[(&str, &str)]) -> String {
+    let mut ahead: Vec<_> = moves.iter().map(|(from, _)| path_in(text, 0, from)).collect();
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0);
+    while let Some((found, _, which)) = ahead.iter().enumerate().filter_map(|(which, found)| Some(((*found)?, std::cmp::Reverse(moves[which].0.len()), which))).min() {
+        let (from, to) = moves[which];
+        out.push_str(&text[at..found]);
+        at = found + from.len();
+        out.push_str(put_in(to, &text[at..]));
+        // (Looked for again only where what was found is passed, so that a text is read once
+        // for each path.)
+        for (found, (from, _)) in ahead.iter_mut().zip(moves) {
+            if found.is_some_and(|found| found < at) {
+                *found = path_in(text, at, from);
+            }
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Where the folder `path` first is in `text`, as JSON writes it, from `at` on: a path of its own
+/// or the beginning of one, never a part of a longer name (`/src/site` isn't in
+/// `/archive/src/site`, nor in `/src/site-old`, `/src/site+old` or `/src/site.old`). None of
+/// the root, which every path begins with, nor of an empty path.
+fn path_in(text: &str, mut at: usize, path: &str) -> Option<usize> {
+    let first = path.chars().next().filter(|_| path != "/")?.len_utf8();
+    while let Some(found) = text[at..].find(path).map(|found| at + found) {
+        if !in_a_path(&text[..found]) && !name_goes_on(&text[found + path.len()..]) {
+            return Some(found);
+        }
+        at = found + first;
+    }
+    None
+}
+
+/// Whether what comes after `before` goes on with a path, or a word, that began in it.
+fn in_a_path(before: &str) -> bool {
+    // (A mark put before a path is no part of one: a mention's `@`, a diff's `+` and `-`.)
+    let before = before.trim_end_matches(['@', '+', '-']);
+    let mut back = before.chars().rev();
+    match (back.next(), back.next()) {
+        // (An address with no host is followed by its path: `file:///src/site`.)
+        (Some('/'), _) => !before.ends_with("://"),
+        // (The end of a line or a tab, as JSON writes them: `\n`, or `\\n` in a string of its
+        // own.)
+        (Some('n' | 't' | 'r' | 'b' | 'f'), Some('\\')) => false,
+        // (Before a `/` some end what stands for a name: `../`, `$(pwd)/`, `${HOME}/`, `*/`. And
+        // two end a name after others of it, as in `dir!/`, but not in `#!/`.)
+        (Some(c), last) => {
+            escaped(before.get(before.len().saturating_sub(6)..)).is_none_or(in_a_name)
+                && (in_a_name(c) || matches!(c, '.' | ')' | ']' | '}' | '*' | '?') || (matches!(c, '!' | '$') && last.is_some_and(|last| last != '#' && in_a_name(last))))
+        }
+        (None, _) => false,
+    }
+}
+
+/// Whether the name that `after` follows goes on in it. A `.` that nothing more of a name
+/// follows ends a sentence. Another mark goes on with the name where more of it follows at
+/// once and a `/` ends that, as in `site,old/`, and a `!` wherever more does.
+fn name_goes_on(after: &str) -> bool {
+    let on = after.trim_start_matches('.');
+    match on.chars().next() {
+        Some('/') => on.len() < after.len(),
+        Some('\\') => escaped(on.get(..6)).is_some_and(in_a_name),
+        Some(c) => {
+            let (name, rest) = on.split_at(on.find(|c: char| matches!(c, '/' | '"' | '\\') || c.is_whitespace()).unwrap_or(on.len()));
+            in_a_name(c)
+                || matches!(c, '(' | '[' | '{' | '$')
+                || name.strip_prefix('!').is_some_and(|more| more.starts_with(in_a_name))
+                || (rest.starts_with('/') && name.contains(in_a_name) && in_a_path(name))
+        }
+        None => false,
+    }
+}
+
+/// Whether `c` beside a path is taken for a part of a name in it. A name may hold any other
+/// too, and is taken to end there: at a space, a quote, or what sentences and lists of paths
+/// are written with.
+fn in_a_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '+' | '@' | '%' | '~' | '#' | '^')
+}
+
+/// The character that `text` is JSON's `\uXXXX` for.
+fn escaped(text: Option<&str>) -> Option<char> {
+    char::from_u32(u32::from_str_radix(text?.strip_prefix("\\u")?, 16).ok()?)
 }
 
 fn same_file_moved(record: &Path) -> String {
@@ -1739,8 +2058,8 @@ fn put_in_place(part: &Path, dst: &Path) -> Result<(), String> {
 
 /// `src` written to `dst` line by line, each line as `rewrite` makes it (memory for one line
 /// at a time, whatever the record's size), synced, and put in place whole: never over a
-/// file there ([`put_in_place`]).
-fn copy_rewritten(src: &Path, dst: &Path, rewrite: impl Fn(&str) -> String) -> Result<(), String> {
+/// file there ([`put_in_place`]), nor where `first` refuses its first line as it is written.
+fn copy_rewritten(src: fs::File, dst: &Path, rewrite: impl Fn(&str) -> String, first: impl Fn(&[u8]) -> Result<(), String>) -> Result<(), String> {
     use std::io::{BufRead, Write};
     use std::os::unix::fs::OpenOptionsExt;
     if dst.exists() {
@@ -1750,25 +2069,29 @@ fn copy_rewritten(src: &Path, dst: &Path, rewrite: impl Fn(&str) -> String) -> R
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let part = beside(dst);
-    let written = (|| -> std::io::Result<()> {
-        let mut from = std::io::BufReader::new(crate::conversations::open_quietly(src)?);
-        let mut to = std::io::BufWriter::new(fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part)?);
+    let written = (|| {
+        let said = |e: std::io::Error| e.to_string();
+        let mut from = std::io::BufReader::new(src);
+        let mut to = std::io::BufWriter::new(fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).map_err(said)?);
         let mut line = Vec::new();
-        loop {
+        for at in 0_u64.. {
             line.clear();
-            if from.read_until(b'\n', &mut line)? == 0 {
+            let more = from.read_until(b'\n', &mut line).map_err(said)? != 0;
+            let rewritten = std::str::from_utf8(&line).map(&rewrite);
+            let bytes = rewritten.as_ref().map_or(line.as_slice(), |text| text.as_bytes());
+            if at == 0 {
+                first(bytes)?;
+            }
+            if !more {
                 break;
             }
-            match std::str::from_utf8(&line) {
-                Ok(text) => to.write_all(rewrite(text).as_bytes())?,
-                Err(_) => to.write_all(&line)?,
-            }
+            to.write_all(bytes).map_err(said)?;
         }
-        to.into_inner().map_err(|e| e.into_error())?.sync_all()
+        to.into_inner().map_err(|e| said(e.into_error()))?.sync_all().map_err(said)
     })();
-    if let Err(e) = written {
+    if let Err(why) = written {
         let _ = fs::remove_file(&part);
-        return Err(e.to_string());
+        return Err(why);
     }
     put_in_place(&part, dst)
 }
@@ -1817,9 +2140,9 @@ const WORDS_LOOK_FIRST: u64 = 1 << 20;
 
 /// The latest model named by the harness in the conversation’s own record.
 /// The launcher’s requested model and synthetic messages are not proof.
-pub(crate) fn reported_model(cli: CliKind, path: &Path) -> Option<String> {
+pub(crate) fn reported_model(cli: CliKind, record: &RecordFile) -> Option<String> {
     let mut model = None;
-    let _ = lines_from_end(path, RECORD_LOOK_BYTES, |line| {
+    let _ = lines_from_end(record.open().ok()?, RECORD_LOOK_BYTES, |line| {
         if !line.contains("\"model\"") {
             return false;
         }
@@ -1838,12 +2161,11 @@ pub(crate) fn reported_model(cli: CliKind, path: &Path) -> Option<String> {
     model
 }
 
-/// `path`'s lines from its end, the last first, as far back as `max` bytes, to `take` until
+/// `file`'s lines from its end, the last first, as far back as `max` bytes, to `take` until
 /// it says it has what it wants. Only whole lines: one cut where the reading stopped is
 /// passed over (the last, unended, is given as it is, as a reading of the whole gave it).
-fn lines_from_end(path: &Path, max: u64, mut take: impl FnMut(&str) -> bool) -> std::io::Result<()> {
+fn lines_from_end(mut file: fs::File, max: u64, mut take: impl FnMut(&str) -> bool) -> std::io::Result<()> {
     use std::io::{Read as _, Seek as _};
-    let mut file = crate::conversations::open_quietly(path)?;
     let len = file.metadata()?.len();
     let floor = len.saturating_sub(max);
     let (mut end, mut chunk) = (len, WORDS_LOOK_FIRST);
@@ -1874,15 +2196,16 @@ fn lines_from_end(path: &Path, max: u64, mut take: impl FnMut(&str) -> bool) -> 
     Ok(())
 }
 
-/// Extract the last assistant message from a harness JSONL transcript, whole up to
+/// Extract the last assistant message from `record`, a harness JSONL transcript (the file that
+/// was found to be the conversation's, where one was read), whole up to
 /// [`olo_armada_proto::WORDS_MAX`] (its record keeps their [`preview`]), read from its end
 /// ([`WORDS_LOOK_MAX`] at most), distinguishing mid-turn `tool_use` progress text from a
 /// completed `end_turn` message so the monitor can re-emit `AgentIdle` if Claude flushes the
 /// final `end_turn` text after the screen already looks idle.
-pub fn extract_last_assistant_message_detail(transcript_path: Option<&Path>, fallback_screen: &str) -> Option<ExtractedMessage> {
-    if let Some(path) = transcript_path
-        && path.is_file()
-        && path.extension().and_then(|s| s.to_str()) == Some("jsonl")
+pub(crate) fn extract_last_assistant_message_detail(record: Option<&RecordFile>, fallback_screen: &str) -> Option<ExtractedMessage> {
+    if let Some(record) = record
+        && record.path.extension().and_then(|s| s.to_str()) == Some("jsonl")
+        && let Ok(file) = record.open()
     {
         // (Something the model was given after its last words, a prompt or a tool's result,
         // means its turn's answer isn't written yet: the words found before it are an earlier
@@ -1893,7 +2216,7 @@ pub fn extract_last_assistant_message_detail(transcript_path: Option<&Path>, fal
         let mut tail = codex_last::Tail::default();
         let mut given_since = false;
         let mut found = None;
-        let _ = lines_from_end(path, WORDS_LOOK_MAX, |line| {
+        let _ = lines_from_end(file, WORDS_LOOK_MAX, |line| {
             let t = line.trim();
             if t.is_empty() {
                 return false;
@@ -1942,8 +2265,10 @@ pub fn extract_last_assistant_message_detail(transcript_path: Option<&Path>, fal
 
 /// Extract the last assistant message from a harness JSONL transcript (whole, as
 /// [`extract_last_assistant_message_detail`] gives it), falling back cleanly to recent non-chrome lines on screen when no transcript is available.
-pub fn extract_last_assistant_message(transcript_path: Option<&Path>, fallback_screen: &str) -> Option<String> {
-    extract_last_assistant_message_detail(transcript_path, fallback_screen).map(|m| m.text)
+#[cfg(test)]
+pub(crate) fn extract_last_assistant_message(cli: CliKind, transcript_path: Option<&Path>, fallback_screen: &str) -> Option<String> {
+    let record = transcript_path.and_then(|path| RecordFile::recorded(cli, path.into()).ok().flatten());
+    extract_last_assistant_message_detail(record.as_ref(), fallback_screen).map(|m| m.text)
 }
 
 /// Whether a Claude Code transcript entry is something its model was given to answer: a
@@ -3496,7 +3821,7 @@ mod tests {
         let tool_use_line = r#"{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"Before sending, a final read of the READY report."},{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}"#;
         fs::write(&transcript, format!("{tool_use_line}\n")).unwrap();
 
-        let d1 = extract_last_assistant_message_detail(Some(&transcript), "❯ ").unwrap();
+        let d1 = extract_last_assistant_message_detail(Some(&RecordFile::named(transcript.clone())), "❯ ").unwrap();
         assert_eq!(d1.text, "Before sending, a final read of the READY report.");
         assert!(!d1.is_final_turn, "tool_use progress message must be marked non-final");
 
@@ -3504,7 +3829,7 @@ mod tests {
         let end_turn_line = r#"{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"READY FRM-fix ff7cda7ab\nAll checks passed."}]}}"#;
         fs::write(&transcript, format!("{tool_use_line}\n{end_turn_line}\n")).unwrap();
 
-        let d2 = extract_last_assistant_message_detail(Some(&transcript), "❯ ").unwrap();
+        let d2 = extract_last_assistant_message_detail(Some(&RecordFile::named(transcript.clone())), "❯ ").unwrap();
         assert_eq!(d2.text, "READY FRM-fix ff7cda7ab\nAll checks passed.");
         assert!(d2.is_final_turn, "end_turn message must be marked final");
 
@@ -3515,19 +3840,19 @@ mod tests {
         let read = r#"{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/x"}}]}}"#;
         let result = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"WAKE-MID WAKE-LAST"}]}}"#;
         fs::write(&transcript, format!("{tool_use_line}\n{end_turn_line}\n{prompt}\n{read}\n{result}\n")).unwrap();
-        let d3 = extract_last_assistant_message_detail(Some(&transcript), "❯ ").unwrap();
+        let d3 = extract_last_assistant_message_detail(Some(&RecordFile::named(transcript.clone())), "❯ ").unwrap();
         assert!(!d3.is_final_turn, "the turn before's words taken for this turn's: {}", d3.text);
         // (Its answer written, with Claude Code's own records after it: final.)
         let answer = r#"{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"WAKE-MID WAKE-LAST"}]}}"#;
         let after = r#"{"type":"system","subtype":"stop_hook_summary"}"#;
         fs::write(&transcript, format!("{tool_use_line}\n{end_turn_line}\n{prompt}\n{read}\n{result}\n{answer}\n{after}\n")).unwrap();
-        let d4 = extract_last_assistant_message_detail(Some(&transcript), "❯ ").unwrap();
+        let d4 = extract_last_assistant_message_detail(Some(&RecordFile::named(transcript.clone())), "❯ ").unwrap();
         assert!(d4.is_final_turn && d4.text == "WAKE-MID WAKE-LAST", "{d4:?}");
         // (A slash command's own entries after it are no turn under way: still final.)
         let command = r#"{"type":"user","message":{"role":"user","content":"<command-name>/cost</command-name>"}}"#;
         let output = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Total cost: $0.01</local-command-stdout>"}}"#;
         fs::write(&transcript, format!("{answer}\n{command}\n{output}\n")).unwrap();
-        assert!(extract_last_assistant_message_detail(Some(&transcript), "❯ ").unwrap().is_final_turn, "a slash command taken for a turn under way");
+        assert!(extract_last_assistant_message_detail(Some(&RecordFile::named(transcript.clone())), "❯ ").unwrap().is_final_turn, "a slash command taken for a turn under way");
 
     }
 

@@ -21,7 +21,7 @@ pub(super) struct Ownership {
     #[cfg(test)]
     pub(super) no_other_clients: OnceLock<()>,
     pub(super) programs: OnceLock<super::account_admission::account_pool::Programs>,
-    current: Mutex<Vec<AccountHold>>,
+    pub(super) current: Mutex<Vec<AccountHold>>,
     /// How many times a mode change was saved ([`ArmadaEngine::save_mode_change`]).
     pub(super) mode_saves: std::sync::atomic::AtomicU64,
     refresh: Mutex<Refresh>,

@@ -217,17 +217,7 @@ impl RestartRig {
             panic!("expected HarnessPreview: {prev:?}");
         };
         assert!(confirmed.restart_now, "expected restart_now preview");
-        ask(
-            &self.eng,
-            &CallerContext::operator(),
-            Request::AgentHarnessChange {
-                tree_id: "site".into(),
-                handle: "coder".into(),
-                choice,
-                confirmed,
-                restart_now: true,
-            },
-        )
+        ask(&self.eng, &CallerContext::operator(), Request::AgentHarnessChange { tree_id: "site".into(), handle: "coder".into(), choice, confirmed, restart_now: true })
     }
 }
 
@@ -507,16 +497,9 @@ fn idle_on_box_and_failed_restart_now_send_no_spurious_continuation() {
         let Some(ResponseData::HarnessPreview(confirmed)) = prev.data else { panic!("{prev:?}") };
         // Point Codex override at a non-executable directory so PTY spawn fails inside start_held.
         rig.eng.agy_auth.override_cli(CliKind::Codex, rig.work.clone());
-        let reply = ask(
-            &rig.eng,
-            &CallerContext::operator(),
-            Request::AgentHarnessChange { tree_id: "site".into(), handle: "coder".into(), choice, confirmed, restart_now: true },
-        );
+        let reply = ask(&rig.eng, &CallerContext::operator(), Request::AgentHarnessChange { tree_id: "site".into(), handle: "coder".into(), choice, confirmed, restart_now: true });
         assert!(!reply.ok, "expected start failure");
-        assert!(
-            rig.eng.db.list_undelivered_inbox("site", "coder").unwrap().is_empty(),
-            "failed restart_now must not leave a stray continuation message in inbox"
-        );
+        assert!(rig.eng.db.list_undelivered_inbox("site", "coder").unwrap().is_empty(), "failed restart_now must not leave a stray continuation message in inbox");
     }
 }
 

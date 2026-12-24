@@ -159,12 +159,13 @@ AGENTS:
                                                  next start (-- replaces its flags; -- alone takes them
                                                  away). Never restarts it: oa agent show says while it runs
                                                  with what it started with
-  oa agent harness TREE HANDLE --cli CLI [--model M] [--effort E] [--restart-now] [--yes]
+  oa agent harness TREE HANDLE --cli CLI [--model M] [--effort E] [--handover recorded|reported|fresh] [--restart-now] [--yes]
                                                  A person or the project's named lead can change any
                                                  agent in that project, including the lead. Forks cannot.
                                                  The same harness takes the settings at its next start,
                                                  or Codex resumes now with an explicit model.
                                                  Another harness takes over the same agent with a handover.
+                                                 If the old conversation is unsure, the default is fresh.
   oa lead launch TREE --cli CLI --cwd DIR [--handle lead] [--model M] [--effort E]
                [--full-permissions] [--auto-approve] [--keep-going]
   oa assist TREE HANDLE [--auto-approve on|off] [--keep-going on|off] [--full-permissions on|off]

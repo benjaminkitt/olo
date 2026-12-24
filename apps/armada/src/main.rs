@@ -14771,6 +14771,70 @@ mod tree_rows {
     }
 
     #[test]
+    fn harness_change_conversation_pane_can_confirm_the_recorded_one() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut shown = agent("a", AgentState::Stopped);
+        shown.lineage.conversation_id = Some("recorded".into());
+        shown.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some("reported".into()), at_ms: 1, why: "Unsure".into(), passed_over: false });
+        let dir = crate::test_dir::TestDir::new("conversation-review");
+        let sock = dir.join("d.sock");
+        let host_agent = shown.clone();
+        let asked = crate::projects::test_host::serve(&sock, move |req| match req {
+            Request::AgentSetAdvanced { .. } => Ok(ResponseData::Agent(host_agent.clone())),
+            Request::InboxList { .. } => Ok(ResponseData::Inbox(Vec::new())),
+            Request::SessionList { .. } => Ok(ResponseData::Conversations(vec![
+                olo_armada_proto::ConversationInfo { id: "recorded".into(), cli: Some(CliKind::Claude), current: true, there: true, first_words: Some("Recorded work".into()), ..Default::default() },
+                olo_armada_proto::ConversationInfo { id: "reported".into(), cli: Some(CliKind::Claude), reported: true, there: true, first_words: Some("Reported work".into()), ..Default::default() },
+            ])),
+            Request::SessionUse { .. } => Ok(ResponseData::Ok),
+            other => panic!("unexpected {other:?}"),
+        });
+        let user = UserIdentity { handle: "zoe".into(), display_name: String::new(), email: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: ADVANCED_HANG_GUARD });
+        let advanced = advanced::AdvancedWindow::open(conn, HostName::Here, shown, PoolStatus::default(), Vec::new());
+        let applied = ask_with_guard(&advanced, ADVANCED_HANG_GUARD, |w, _| w.opening.1.take().unwrap());
+        let (mut probe, mut reminders) = (false, false);
+        while !probe || !reminders {
+            match applied.recv_timeout(ADVANCED_HANG_GUARD).unwrap() {
+                advanced::Asked::Probe => probe = true,
+                advanced::Asked::Reminders => reminders = true,
+                _ => unreachable!(),
+            }
+        }
+        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Show), cx));
+        let until = std::time::Instant::now() + ADVANCED_HANG_GUARD;
+        loop {
+            if olo_kit::lint::nodes(&advanced).iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work"))) {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "conversations were not listed");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let rows = olo_kit::lint::nodes(&advanced);
+        let row = |name: &str| rows.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|words| words.contains(name))).expect("conversation row");
+        assert_eq!(row("Reported work").selected, Some(true));
+        let recorded = row("Recorded work");
+        let at = point(px(recorded.x + 12.0), px(recorded.y + recorded.height / 2.0));
+        ask(&advanced, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
+        ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).unwrap();
+        let nodes = olo_kit::lint::nodes(&advanced);
+        assert!(nodes.iter().any(|node| node.role == "Row" && node.name.as_deref().is_some_and(|name| name.contains("Recorded work")) && node.selected == Some(true)), "{nodes:?}");
+        let button = nodes.into_iter().find(|node| node.name.as_deref() == Some("Resume This One")).expect("Resume This One");
+        assert!(button.enabled);
+        ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::Conversation(advanced::ConversationMsg::Resume), cx));
+        let until = std::time::Instant::now() + WAIT;
+        loop {
+            if let Request::SessionUse { conversation_id, conversation_cli, .. } = asked.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).expect("SessionUse") {
+                assert_eq!(conversation_id.as_deref(), Some("recorded"));
+                assert_eq!(conversation_cli, Some(CliKind::Claude));
+                break;
+            }
+        }
+        advanced.close();
+    }
+
+    #[test]
     fn an_old_host_says_why_it_cannot_change_an_agents_harness() {
         let _lint = olo_kit::lint::Lint::new();
         let window = files_window();
