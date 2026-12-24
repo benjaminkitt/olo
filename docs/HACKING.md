@@ -19152,7 +19152,13 @@ messed up / scrambled"; driver 615.71). So:
 - **Apps aren't offered linear buffers for such a GPU's displays**
   (`get_surface_dmabuf_feedback`): an app drawing with Intel's would
   take the offer (linear is the one layout both know), draw slower for
-  it, and gain nothing.
+  it, and gain nothing. **They're offered Intel's own layouts beside
+  NVIDIA's, in the same tranche** (`layouts_without_linear`): Mesa's
+  Vulkan driver reads only the first tranche that has its format. With
+  NVIDIA's layouts alone in it, `vkCreateSwapchainKHR` failed with
+  `ERROR_OUT_OF_HOST_MEMORY` and the window stayed on its last frame
+  (driver 595.112, Mesa 26.1.8). Mesa's EGL tries each tranche in turn,
+  so OpenGL programs weren't affected.
 
 **`olo-app-server --probe-shared [FOLDER [SIZES]]`** is how it was
 found and is how to check it, with no display plugged in: for each pair

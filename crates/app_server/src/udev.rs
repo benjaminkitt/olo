@@ -2220,6 +2220,16 @@ enum DeviceAddError {
     PrimaryGpuMissing,
 }
 
+/// What apps are offered for a display whose GPU they mostly don't draw
+/// with, linear left out: that GPU's layouts and the primary GPU's, in one
+/// tranche. Mesa's Vulkan driver reads only the first tranche that has its
+/// format and never looks further, so with the display's layouts alone in
+/// it an app on the primary GPU can't make a swapchain, and its window
+/// stays on the last frame it drew.
+fn layouts_without_linear(primary: &FormatSet, display: &FormatSet) -> FormatSet {
+    display.iter().chain(primary.iter()).filter(|f| f.modifier != Modifier::Linear).copied().collect()
+}
+
 fn get_surface_dmabuf_feedback(
     primary_gpu: DrmNode,
     render_node: Option<DrmNode>,
@@ -2236,15 +2246,11 @@ fn get_surface_dmabuf_feedback(
         // (NVIDIA's: `GlesRenderer::linear_rows`): apps aren't offered
         // linear buffers for it. An app drawing with the primary GPU
         // would take the offer (linear is the one layout both know), draw
-        // slower for it, and its window come out sheared at most widths;
-        // without it the app keeps its own layout and the frame is copied
-        // into a buffer that GPU reads. An app drawing with that GPU
-        // itself never chose linear (it can't draw into it).
-        if render_node != primary_gpu && AsMut::<GlesRenderer>::as_mut(&mut renderer).linear_rows() > 1 {
-            formats.iter().filter(|f| f.modifier != Modifier::Linear).copied().collect()
-        } else {
-            formats
-        }
+        // slower for it, and its window come out sheared at most widths.
+        // It's offered the primary GPU's own layouts instead, and the
+        // frame is copied into a buffer that GPU reads. An app drawing
+        // with that GPU itself never chose linear (it can't draw into it).
+        if render_node != primary_gpu && AsMut::<GlesRenderer>::as_mut(&mut renderer).linear_rows() > 1 { layouts_without_linear(&primary_formats, &formats) } else { formats }
     } else {
         FormatSet::default()
     };
@@ -4139,6 +4145,26 @@ impl<'a> smithay::backend::renderer::element::RenderElement<UdevRenderer<'a>> fo
 #[cfg(test)]
 mod tests {
     use super::{ConnectorAction, ConnectorChange};
+
+    /// Apps draw with Intel's GPU and the display is on NVIDIA's, which
+    /// have only linear in common. Every format has to come with a layout
+    /// each GPU can draw into, and linear stays out.
+    #[test]
+    fn a_display_on_another_gpu_offers_layouts_both_can_draw() {
+        use super::{FormatSet, Modifier, SUPPORTED_FORMATS};
+        use smithay::backend::allocator::Format;
+        let set = |modifiers: &[Modifier]| SUPPORTED_FORMATS.iter().flat_map(|&code| modifiers.iter().map(move |&modifier| Format { code, modifier })).collect::<FormatSet>();
+        let intel = [Modifier::I915_x_tiled, Modifier::I915_y_tiled];
+        let nvidia = [Modifier::Nvidia_16bx2_block_four_gob];
+        let with_linear = |own: &[Modifier]| set(&[&[Modifier::Linear], own].concat());
+
+        let offered = super::layouts_without_linear(&with_linear(&intel), &with_linear(&nvidia));
+
+        for own in [&intel[..], &nvidia[..]] {
+            assert!(set(own).iter().all(|f| offered.contains(f)), "{own:?} missing from {offered:?}");
+        }
+        assert!(offered.iter().all(|f| f.modifier != Modifier::Linear));
+    }
 
     /// A display's mode is kept at a restart (`OLO_KEEP_MODES`) when the
     /// CRTC shows its timings, whatever the kernel's type bits and name
