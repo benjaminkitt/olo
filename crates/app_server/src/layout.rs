@@ -308,6 +308,12 @@ fn trees_path() -> Option<PathBuf> {
     path().map(|p| p.with_extension("tiles.json"))
 }
 
+/// Where the DRM backend keeps the monitor last seen on each connector,
+/// beside the layout (`udev::seen_monitors`).
+pub(crate) fn monitors_path() -> Option<PathBuf> {
+    path().map(|p| p.with_extension("monitors.json"))
+}
+
 /// The auto-tiling trees saved with the layout, if it was saved moments
 /// ago (`load` comes first and says).
 pub fn load_trees() -> Vec<crate::shell::autotile::SavedTree> {

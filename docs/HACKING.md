@@ -10147,10 +10147,24 @@ say yet (no EDID: Apple's DCP has it about a second after a new
 app_server takes the displays over, as on an upgrade, so all of them
 came up "Unknown", their saved places, scales and workspaces weren't
 found, and the windows scattered) isn't set up until it can, for up to
-`udev::IDENTIFY_WAIT` (3 s; returning windows wait for it). One set up
-without (the wait over) is looked at for its EDID for a minute, and
-when it comes, `display_identified` makes its settings, place and
-workspace its monitor's, its windows going with it.
+`udev::IDENTIFY_WAIT` (3 s; returning windows wait for it). A display
+set up once the wait is over is settled as one found at once is
+(`displays_settled`: its saved place, the main display, and the windows
+that left it when it was unplugged back on it). One set up without its
+EDID is looked at for its EDID for a minute, and when the EDID comes,
+`display_identified` makes its settings, place, workspace and the main
+role its monitor's, and its windows come back to it. An HDMI monitor on
+Apple's DCP drops its connection for about a second when it goes into
+standby, and the kernel sometimes brings it back with no EDID and keeps
+it that way until the cable is plugged in again. Known by its connector,
+the monitor lost its place, its scale and the main role, and its windows
+stayed on the built-in panel (2026-12-24). So the DRM backend remembers
+the monitor last seen on each connector during the login, with the
+modes the connector listed for it (`udev::seen_monitors`, in
+`olo-layout-$WAYLAND_DISPLAY.monitors.json` beside the layout, so a
+reload knows them too). A connector that comes back without an EDID but
+lists exactly those modes is set up as that monitor, and the backend
+keeps looking for the EDID in case it names another.
 A monitor that takes its picture in tiles (a 5K or 6K display over two
 DisplayPort streams: Apple's Studio Display, LG's UltraFine 5K) is a
 connector per tile, each with the kernel's `TILE` property; most offer

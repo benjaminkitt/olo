@@ -3274,8 +3274,9 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// `output`'s monitor told who it is only after the display was set up
     /// by its connector (its EDID came late): from now on its settings,
-    /// its place among the displays and its workspace are its monitor's,
-    /// its windows going with it.
+    /// its place among the displays, the main role and its workspace are
+    /// its monitor's, its windows going with it. The windows that left the
+    /// monitor when it was last unplugged come back to it too.
     pub fn display_identified(&mut self, output: &Output, make: String, model: String, serial: String) {
         let was = self.showing_raw(output);
         output.user_data().insert_if_missing(|| Identity(RefCell::new(None)));
@@ -3287,19 +3288,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         // Its saved workspace, switched to from the one it showed.
         let saved = self.showing.insert(key, was);
         self.apply_output_settings(output);
-        // Its saved Off (or mirroring), kept by who it is, not its port:
-        // known only now.
-        self.apply_mirroring();
-        let pointer = self.pointer.current_location();
-        fixup_positions(&mut self.space, &self.settings.display, pointer);
+        // Its saved place, Off or mirroring and the main role are kept
+        // under its monitor's name, not its port's, so they apply only now.
+        // The windows that left it when it was unplugged come back now too
+        // (`windows_back_home`): they wait for the monitor's name, and the
+        // display came back under its connector's.
+        self.displays_settled();
         self.rehome_windows();
         if let Some(ws) = saved.filter(|ws| *ws != was) {
             self.switch_workspace_on(output, ws);
         }
-        self.swipe_displays_changed();
         self.tell_workspaces();
-        self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
-        self.tell_usable_areas();
     }
 
     /// Something of app_server's own is moving (a scroll being paced or

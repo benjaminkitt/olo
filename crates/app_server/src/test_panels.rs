@@ -148,9 +148,13 @@ impl Rig {
 
     /// A stand-in monitor of its own size, plugged in.
     pub(crate) fn attach_sized(&mut self, name: &str, width: i32, height: i32) -> Output {
-        let output = Output::new(name.into(), PhysicalProperties {
-            size: (300, 200).into(), subpixel: Subpixel::Unknown, make: "Test".into(), model: "Monitor".into(), serial_number: name.into(),
-        });
+        self.attach_as(name, width, height, ("Test", "Monitor", name))
+    }
+
+    /// A stand-in monitor that tells this make, model and serial number
+    /// ("Unknown" for one that gives no EDID), plugged in.
+    pub(crate) fn attach_as(&mut self, name: &str, width: i32, height: i32, (make, model, serial): (&str, &str, &str)) -> Output {
+        let output = Output::new(name.into(), PhysicalProperties { size: (300, 200).into(), subpixel: Subpixel::Unknown, make: make.into(), model: model.into(), serial_number: serial.into() });
         let mode = Mode { size: (width, height).into(), refresh: 60_000 };
         output.change_current_state(Some(mode), Some(Transform::Normal), Some(Scale::Integer(1)), None);
         output.set_preferred(mode);
