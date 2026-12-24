@@ -343,6 +343,7 @@ impl Row {
                 news_after: None,
                 sort: None,
                 skip: 0,
+                counts: false,
             };
             let Ok(ResponseData::Activity(page)) = activity::request(e, &access::Who::Person, caller, page) else { return Err(()) };
             let Some(last) = page.items.last() else { break };

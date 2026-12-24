@@ -225,6 +225,7 @@ A screen is a whole Olo desktop of an agent’s own on the host, with Chrome rea
 A screen is a whole Olo desktop of an agent’s own, drawn in software on the host. This installs Mesa’s software renderer and the system libraries it needs (about 150 MB); Olo itself is put under the account later, from the Agent Screens tab.
 A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting it up fetches Olo there (about 600 MB).
 A script of {} failed (code {}).
+A search takes up to 32 words and filters. Use fewer or shorter words.
 A setting comes before any [repository].
 A shell, in its folder
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
@@ -1423,6 +1424,7 @@ Copied!
 Copies the olo-armadad this app carries into a new folder of root’s, checks the copy against its SHA-256 checksum, installs /usr/local/bin/olo-armadad from it, and links /usr/local/bin/oa.
 Copr project
 Copy
+Copy Activity Reference
 Copy Address
 Copy Code
 Copy Command
@@ -2697,6 +2699,7 @@ Inbox
 Inches
 Inches of Mercury
 Include passwords and sign-ins, sealed with a password
+Includes {n} files.
 Includes {}. Built {}. Your windows stay open.
 Includes {}. Choose one item alone to preview it.
 Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
@@ -3541,6 +3544,7 @@ Mapped
 Mappings
 Mar
 Mark
+Mark Activity as Read or Unread
 Mark All as Read
 Mark This Moment
 Mark as Done
@@ -3780,6 +3784,7 @@ New Group…
 New Incognito Window
 New Instance
 New Item
+New Items
 New Key
 New List
 New List…
@@ -3867,6 +3872,8 @@ No Item Selected
 No Job Chosen
 No Jobs Yet
 No Keypad
+No Matching Items
+No Matching Items Yet
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Go Back and check the removal box if you want to delete it.
 No Olo Agent Armada binaries or systemd services are installed. The olo-agent-armada account and /home/olo-agent-armada were kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete them.
@@ -4630,6 +4637,8 @@ Passwords: Command line
 Passwords: Locking
 Passwords: Syncing with 1Password
 Passwords’ password is used now: try again.
+Past Month
+Past Week
 Paste
 Paste Password…
 Paste as Attachment
@@ -5275,6 +5284,7 @@ Save As
 Save As…
 Save Changes
 Save File
+Save Files
 Save Group
 Save Log
 Save Log As…
@@ -5359,10 +5369,12 @@ Scrolling
 Scrolling speed
 Search
 Search domains:
+Search is too long
 Search:
 Search: name, command, status:, by:, slot:, lock:
 Search: name, command, user:, state:, kind:
 Search: names, CVEs, kind:, severity:, repo:
+Search: words, kind:, by:
 Search: words, kind:, result:, since:
 Search: words, program:, level:, since:
 Searching…
@@ -5381,6 +5393,7 @@ Security Keys
 Security Updates
 Security:
 Security…
+Seen Items
 Sees this computer in
 Segment size
 Select
@@ -5389,6 +5402,7 @@ Select All Chats
 Select All Conversations
 Select All Screens
 Select Last Output
+Select No Activity
 Select None
 Select a line to read it whole.
 Select a program.
@@ -6191,6 +6205,7 @@ The host didn’t say what kind of computer it is.
 The host didn’t show its terminal.
 The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
+The host is still reading its older history, once after an update. This search runs again when that is done.
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 The host ran it again but didn’t say as what.
 The host reads its history once after an update, to list it here: {}% read.
@@ -6855,20 +6870,29 @@ Update Now
 Update Now…
 Update Olo host helper
 Update Olo on the host to attach files to a pin.
+Update Olo on the host to copy a reference to an item.
+Update Olo on the host to mark items read.
 Update Olo on the host to place pins.
+Update Olo on the host to search Activity.
 Update Olo on this computer
 Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
+Update Olo on this computer to copy a reference to an item.
 Update Olo on this computer to manage servers for Antigravity.
 Update Olo on this computer to manage servers for Pi.
+Update Olo on this computer to mark items read.
 Update Olo on this computer to place pins.
+Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
 Update Olo on {}
 Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
+Update Olo on {} to copy a reference to an item.
 Update Olo on {} to manage servers for Antigravity.
 Update Olo on {} to manage servers for Pi.
+Update Olo on {} to mark items read.
 Update Olo on {} to place pins.
+Update Olo on {} to search Activity.
 Update Olo on “{}” to clear a screen’s history from here.
 Update Olo on “{}” to delete a screen from here.
 Update Olo on “{}” to stop a screen from here.
@@ -7850,6 +7874,7 @@ the last {n} minutes
 the last {n} seconds
 the login service didn’t answer in time
 the newest {}
+the newest {} found
 the package {}
 the phone didn't take it: {}
 the power profiles daemon, through {}
@@ -7978,6 +8003,7 @@ your own picture
 {n} agents need you: an approval, a question or a sign-in
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 {n} archived items aren’t
+{n} are new.
 {n} backups
 {n} backups chosen.
 {n} banked resets
@@ -8033,6 +8059,7 @@ your own picture
 {n} more lines aren’t shown: it isn’t offered to copy.
 {n} more waiting
 {n} need you
+{n} new
 {n} new items in Activity
 {n} new items on Agent Pins
 {n} new notifications
@@ -8242,6 +8269,7 @@ your own picture
 {} for each
 {} for the next hour
 {} for the next {} hours
+{} found so far
 {} found · {} items searched · {}
 {} frames a second
 {} frames dropped in the last minute

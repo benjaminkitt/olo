@@ -745,7 +745,7 @@ fn checking_an_activity_picture_reserves_its_save_until_the_file_is_written() {
     let writer = ask(&app, |app, _| app.activity.saved.writer());
     let recorded = writer.record(first.key.clone(), missing.clone());
     let save_menu = |app: &ArmadaApp| {
-        app.activity_actions(Menu::new("Activity"))
+        app.activity_item_menu(Menu::new("Item"), crate::activity_tab::ItemPlace::Bar)
             .entries("olo.armada")
             .entries
             .into_iter()

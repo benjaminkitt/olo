@@ -21,7 +21,7 @@ impl ArmadaApp {
                 && let Some(project) = self.navigation.other_mode.iter().chain(h.places().0[..h.places().1].iter().rev()).find(|p| p.helm.is_none() && self.available(p)).cloned()
             {
                 h.visit(project);
-                self.prepare(Pending { visits: h, by: 0 }, cx);
+                self.prepare(Pending::new(h, 0), cx);
             } else {
                 self.navigation.leaving_mode(true);
                 self.helm.active = false;
@@ -184,12 +184,13 @@ impl ArmadaApp {
             entries,
             job_filter: String::new(),
             activity_filter: Filter::All,
+            activity_query: None,
             screen_filter: String::new(),
             focus: Focus::Page,
             anchor: None,
             pin_offset: None,
         });
-        self.prepare(Pending { visits, by: 0 }, cx);
+        self.prepare(Pending::new(visits, 0), cx);
     }
 
     pub(super) fn confirm_jump(&self, key: &Key, snap: Option<&FullSnapshot>, job: Option<&JobRecord>) -> bool {

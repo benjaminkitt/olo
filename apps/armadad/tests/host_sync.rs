@@ -268,16 +268,7 @@ impl ScratchHost {
 
     fn activity_items(&self) -> ActivityPage {
         let reply = self
-            .ask(Request::ActivityList {
-                tree_id: "p".into(),
-                kinds: Vec::new(),
-                archived: false,
-                before_seq: None,
-                limit: 50,
-                news_after: None,
-                sort: None,
-                skip: 0,
-            })
+            .ask(Request::ActivityList { tree_id: "p".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 50, news_after: None, sort: None, skip: 0, counts: false })
             .expect("daemon answers ActivityList");
         assert!(reply.ok, "ActivityList failed: {:?}", reply.error);
         match reply.data {

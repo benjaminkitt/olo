@@ -685,6 +685,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 {} की स्क्रिप्ट विफल रही (कोड {})।
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+एक खोज में अधिकतम 32 शब्द और फ़िल्टर हो सकते हैं। कम या छोटे शब्द इस्तेमाल करें।
+
 A setting comes before any [repository].
 पहले [repository] खंड से पहले एक सेटिंग लिखी है।
 
@@ -4303,6 +4306,9 @@ Copr प्रोजेक्ट
 
 Copy
 कॉपी करें
+
+Copy Activity Reference
+गतिविधि का संदर्भ कॉपी करें
 
 Copy Address
 पता कॉपी करें
@@ -8149,6 +8155,10 @@ Inches of Mercury
 Include passwords and sign-ins, sealed with a password
 पासवर्ड और लॉगिन शामिल करें, पासवर्ड से सुरक्षित रखें
 
+Includes {n} files.
+one: इसमें {n} फ़ाइल शामिल है।
+other: इसमें {n} फ़ाइलें शामिल हैं।
+
 Includes {}. Built {}. Your windows stay open.
 इसमें {} शामिल हैं। बिल्ड {}। आपकी विंडो खुली रहेंगी।
 
@@ -10698,6 +10708,9 @@ Mar
 Mark
 निशान
 
+Mark Activity as Read or Unread
+गतिविधि को पढ़ा हुआ या अपठित चिह्नित करें
+
 Mark All as Read
 सभी पढ़ा हुआ चिह्नित करें
 
@@ -11415,6 +11428,9 @@ New Instance
 New Item
 नया आइटम
 
+New Items
+नए आइटम
+
 New Key
 नई कुंजी
 
@@ -11675,6 +11691,12 @@ No Jobs Yet
 
 No Keypad
 बिना कीपैड
+
+No Matching Items
+कोई मिलता-जुलता आइटम नहीं
+
+No Matching Items Yet
+अभी तक कोई मिलता-जुलता आइटम नहीं
 
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Olo Agent Armada की कोई बाइनरी या systemd सेवा इंस्टॉल नहीं है। मौजूदा स्टेट डेटा आपके कहे अनुसार रखा गया। इस कंप्यूटर से यह प्रविष्टि हटाने के लिए “होस्ट हटाएँ” पर क्लिक करें, या उसे मिटाने के लिए “पीछे” जाकर हटाने वाला बॉक्स चुनें।
@@ -13965,6 +13987,12 @@ Passwords: 1Password से सिंक
 Passwords’ password is used now: try again.
 अब Passwords का पासवर्ड इस्तेमाल होता है। फिर कोशिश करें।
 
+Past Month
+पिछला महीना
+
+Past Week
+पिछला हफ़्ता
+
 Paste
 पेस्ट करें
 
@@ -15905,6 +15933,9 @@ Save Changes
 Save File
 फ़ाइल सहेजें
 
+Save Files
+फ़ाइलें सहेजें
+
 Save Group
 समूह सहेजें
 
@@ -16160,6 +16191,9 @@ Search
 Search domains:
 खोज डोमेन:
 
+Search is too long
+खोज बहुत लंबी है
+
 Search:
 खोजें:
 
@@ -16171,6 +16205,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 खोजें: नाम, CVE, kind:, severity:, repo:
+
+Search: words, kind:, by:
+खोजें: शब्द, kind:, by:
 
 Search: words, kind:, result:, since:
 खोजें: शब्द, kind:, result:, since:
@@ -16226,6 +16263,9 @@ Security:
 Security…
 सुरक्षा…
 
+Seen Items
+देखे गए आइटम
+
 Sees this computer in
 इस कंप्यूटर को पहचानने का समय
 
@@ -16249,6 +16289,9 @@ Select All Screens
 
 Select Last Output
 पिछला आउटपुट चुनें
+
+Select No Activity
+कोई गतिविधि न चुनें
 
 Select None
 चयन हटाएँ
@@ -18665,6 +18708,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 होस्ट फ़ाइलों की सूची का इंतज़ार कर रहा था। अपलोड फिर शुरू करें।
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+होस्ट अभी अपना पुराना इतिहास पढ़ रहा है, जो अपडेट के बाद एक बार होता है। पढ़ना पूरा होने पर यह खोज फिर से चलेगी।
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 अपलोड पूरा होते समय कनेक्शन टूट गया। फ़ोल्डर में अपलोड की गई फ़ाइलें देखें।
 
@@ -20670,8 +20716,17 @@ Olo होस्ट सहायक अपडेट करें
 Update Olo on the host to attach files to a pin.
 पिन में फ़ाइलें संलग्न करने के लिए होस्ट पर Olo अपडेट करें।
 
+Update Olo on the host to copy a reference to an item.
+किसी आइटम का संदर्भ कॉपी करने के लिए होस्ट पर Olo अपडेट करें।
+
+Update Olo on the host to mark items read.
+आइटम पढ़ा हुआ चिह्नित करने के लिए होस्ट पर Olo अपडेट करें।
+
 Update Olo on the host to place pins.
 पिन रखने के लिए होस्ट पर Olo अपडेट करें।
+
+Update Olo on the host to search Activity.
+गतिविधि खोजने के लिए होस्ट पर Olo अपडेट करें।
 
 Update Olo on this computer
 इस कंप्यूटर पर Olo अपडेट करें
@@ -20682,14 +20737,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 इन्हें यहाँ बदलने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
+Update Olo on this computer to copy a reference to an item.
+किसी आइटम का संदर्भ कॉपी करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
 Update Olo on this computer to manage servers for Antigravity.
 Antigravity के सर्वर प्रबंधित करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
 Update Olo on this computer to manage servers for Pi.
 Pi के सर्वर प्रबंधित करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
+Update Olo on this computer to mark items read.
+आइटम पढ़ा हुआ चिह्नित करने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
 Update Olo on this computer to place pins.
 पिन रखने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Update Olo on this computer to search Activity.
+गतिविधि खोजने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
 Update Olo on this host to export non-adjacent actions.
 बीच में अंतर वाली कार्रवाइयाँ निर्यात करने के लिए इस होस्ट पर Olo अपडेट करें।
@@ -20703,14 +20767,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 इन्हें यहाँ बदलने के लिए {} पर Olo अपडेट करें।
 
+Update Olo on {} to copy a reference to an item.
+किसी आइटम का संदर्भ कॉपी करने के लिए {} पर Olo अपडेट करें।
+
 Update Olo on {} to manage servers for Antigravity.
 Antigravity के सर्वर प्रबंधित करने के लिए {} पर Olo अपडेट करें।
 
 Update Olo on {} to manage servers for Pi.
 Pi के सर्वर प्रबंधित करने के लिए {} पर Olo अपडेट करें।
 
+Update Olo on {} to mark items read.
+आइटम पढ़ा हुआ चिह्नित करने के लिए {} पर Olo अपडेट करें।
+
 Update Olo on {} to place pins.
 पिन रखने के लिए {} पर Olo अपडेट करें।
+
+Update Olo on {} to search Activity.
+गतिविधि खोजने के लिए {} पर Olo अपडेट करें।
 
 Update Olo on “{}” to clear a screen’s history from here.
 यहाँ से किसी स्क्रीन का इतिहास साफ़ करने के लिए “{}” पर Olo अपडेट करें।
@@ -23676,6 +23749,9 @@ the login service didn’t answer in time
 the newest {}
 नवीनतम {}
 
+the newest {} found
+नवीनतम {} मिले
+
 the package {}
 पैकेज {}
 
@@ -24084,6 +24160,10 @@ other: {n} एजेंटों के सॉकेट एक लॉगिन �
 one: {n} संग्रहित आइटम शामिल नहीं है
 other: {n} संग्रहित आइटम शामिल नहीं हैं
 
+{n} are new.
+one: {n} नया है।
+other: {n} नए हैं।
+
 {n} backups
 one: {n} बैकअप
 other: {n} बैकअप
@@ -24301,6 +24381,10 @@ other: {n} और प्रतीक्षा में
 {n} need you
 one: {n} को आपकी ज़रूरत है
 other: {n} को आपकी ज़रूरत है
+
+{n} new
+one: {n} नया
+other: {n} नए
 
 {n} new items in Activity
 one: गतिविधि में {n} नया आइटम
@@ -24989,6 +25073,9 @@ other: {n} कार्यरत
 
 {} for the next {} hours
 अगले {1} घंटे {0}
+
+{} found so far
+अब तक {} मिले
 
 {} found · {} items searched · {}
 {} मिले · {} आइटम खोजे गए · {}

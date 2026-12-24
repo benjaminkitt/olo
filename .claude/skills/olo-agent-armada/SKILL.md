@@ -618,9 +618,20 @@ oa activity <TREE_ID>                       # newest first: the lead sees the tr
 oa activity <TREE_ID> --kind wants --kind job --json   # file, pin, wants, agent, job, people
 oa activity <TREE_ID> --before <SEQ>        # older ones
 oa activity <TREE_ID> --sort who [--down] [--skip <N>]   # in an order of the app's: when (oldest first), who (by name) or what (by kind, then words); --down the other way
+oa activity <TREE_ID> --find 'deploy "release notes" -draft kind:files by:b-api when:week'   # search the whole history, past what the list reaches
+oa activity <TREE_ID> show <SEQ>…           # items whole: what, who, when, how each stands, its file, the whole words and the answer
 ```
-What a person has seen or archived is theirs (`oa activity TREE mark SEQ… --seen|--archive`, a
-person's alone). A pin's changes are told at most once a minute, and a pin's changes in a row are
+A person may paste you a reference copied from Activity: `site/activity/4127 (project “Site”,
+file by b-api, 2026-12-21 14:02 UTC, host “build-1”). oa activity site show 4127`. Run the
+command it ends with to read the item. An item gone, or not yours to see, is said not shown.
+Files a person's message carried are in your own folder, and `show` names it.
+A search takes words and `"phrases"`, `-word` to leave one out, `kind:` (`files`, `pins`,
+`wants-you`, `agents`, `people`, `archived`; `kind:files,pins` for either), `by:` (an agent's
+handle or a person's name; `who:` is the same), `when:` (`today`, `yesterday`, `week`, `month`).
+Give at most 32 words and filters: a longer search is refused.
+What a person has seen or archived is theirs (`oa activity TREE mark SEQ… --seen|--unseen|--archive`,
+a person's alone; `--unseen` keeps an item new for them until they read, open or archive it, and an
+archived one stays seen until they unarchive it). A pin's changes are told at most once a minute, and a pin's changes in a row are
 one item that counts them, so set its data as often as it changes: the person isn't flooded.
 
 A person can send you files with a message (`oa send TREE HANDLE [TEXT] --attach PATH…`, or the

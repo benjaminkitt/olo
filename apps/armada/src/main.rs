@@ -10,6 +10,7 @@
 mod accent;
 #[cfg(test)]
 mod account_tests;
+mod activity_marks;
 mod activity_preview;
 mod activity_tab;
 mod advanced;
@@ -223,6 +224,9 @@ struct SavedWindowState {
     /// older build saved).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activity_sort: Option<olo_armada_proto::activity::ActivitySort>,
+    /// What Activity's search asks (none in what an older build saved: the whole list).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    activity_query: String,
     /// Activity's preview pane: its height and whether it was put away (none in what an
     /// older build saved).
     #[serde(default)]
@@ -406,7 +410,7 @@ enum Msg {
     Helm(helm::Message),
     Go(isize),
     ResumeVisit(u64, bool),
-    VisitReady(u64, std::sync::Weak<ArmadaConn>, Result<Option<Box<navigation::Loaded>>, ()>),
+    VisitReady(u64, std::sync::Weak<ArmadaConn>, Result<navigation::Visited, ()>),
     /// The status line's people pressed, where they are: the list of who is here.
     WhosHere(Bounds<Pixels>),
     /// A person chosen from that list (their handle): what they have in front of them now,
@@ -1566,7 +1570,13 @@ impl ArmadaApp {
             pictures: Default::default(),
             pins_pane: crate::pins::PinsPane::sorted(saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default()),
             pin_drawing: Default::default(),
-            activity: crate::activity_tab::ActivityPane::new(files.activity_saved.clone(), saved.as_ref().and_then(|s| s.activity_sort), saved.as_ref().and_then(|s| s.activity_split), cx),
+            activity: crate::activity_tab::ActivityPane::new(
+                files.activity_saved.clone(),
+                saved.as_ref().and_then(|s| s.activity_sort),
+                saved.as_ref().and_then(|s| s.activity_split),
+                saved.as_ref().map(|s| s.activity_query.clone()).unwrap_or_default(),
+                cx,
+            ),
             files,
             settings_unread,
             settings_notice: SettingsNotice::Unread,
@@ -1980,6 +1990,9 @@ impl ArmadaApp {
         }
         if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs && !self.jobs.is_empty() && self.jobs_pane.search_focused(cx) {
             return Some(EditTarget::Search(self.jobs_pane.search_view()));
+        }
+        if self.tab == MainTab::Activity && self.activity.search.read(cx).is_focused(cx) {
+            return Some(EditTarget::Search(&self.activity.search));
         }
         if self.tab == MainTab::Screens && self.screens_ready() && self.screens_pane.has_any_screens() && self.screens_pane.search_focused(cx) {
             return Some(EditTarget::Search(self.screens_pane.search_view()));
@@ -4112,11 +4125,15 @@ impl ArmadaApp {
         let later_msg = active_bar.is_some_and(|from| self.can_step_history(from, 1));
         let edit_menu = Menu::new("Edit").item("Copy", "terminal.copy").key("c").enabled(copy).item("Paste", "terminal.paste").key("v").enabled(paste);
         let edit_menu = if files_shown && !paste { self.upload_menu_note(edit_menu) } else { edit_menu };
+        // (Select None, over Activity's list: Escape never lets its selection go.)
+        let activity_shown = self.tab == MainTab::Activity && !editing_field;
         let edit_menu = edit_menu
             .separator()
             .item("Select All", "terminal.select_all")
             .key("a")
             .enabled(select_all)
+            .item("Select None", "activity.select_none")
+            .enabled(activity_shown && !self.activity.selected.is_empty())
             .separator()
             .item("Find…", "edit.find")
             .key("f")
@@ -4280,6 +4297,11 @@ impl ArmadaApp {
         let mut all = vec![armada_menu, edit_menu];
         if jobs_shown {
             all.push(self.job_bar(cx));
+        }
+        // (Activity's Item menu: what can be done with the items selected, as over a row and
+        // under its footer's More.)
+        if self.tab == MainTab::Activity {
+            all.push(self.activity_item_menu(Menu::new("Item"), crate::activity_tab::ItemPlace::Bar));
         }
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
@@ -5734,6 +5756,7 @@ impl View for ArmadaApp {
             table_sorts: self.table_sorts.iter().chain(&self.pins_pane.sorts).map(|(id, sort)| (id.clone(), sort.clone())).collect(),
             jobs: Some(self.jobs_pane.kept()),
             activity_sort: self.activity.sort,
+            activity_query: self.activity.query.clone(),
             activity_split: Some((self.activity.split.height(), self.activity.split.collapsed())),
             message_drafts: self.agent_message.drafts(cx),
             status_drafts: self.status_message.drafts(cx),
@@ -5874,6 +5897,8 @@ impl View for ArmadaApp {
                 }
                 if self.tab == MainTab::Board && self.board_pane.view == crate::board::BoardView::Jobs && !self.jobs.is_empty() {
                     self.jobs_pane.focus_search(cx);
+                } else if self.tab == MainTab::Activity && self.activity_searches() {
+                    self.activity.search.update(cx, |s, cx| s.focus(cx));
                 } else if self.tab == MainTab::Screens && self.screens_ready() && self.screens_pane.has_any_screens() {
                     self.screens_pane.focus_search(cx);
                 } else if self.tab == MainTab::Integrations && self.integrations.filter_drawn {
@@ -6670,6 +6695,9 @@ impl ArmadaApp {
                 }
                 self.sync_screens_visibility(cx);
                 self.activity_looked(cx);
+                if was != MainTab::Activity && self.tab == MainTab::Activity {
+                    self.activity_come_back(cx);
+                }
                 self.pins_looked(cx);
                 self.close_fill_sheet();
                 self.sheet = InlineSheet::None;
@@ -11046,6 +11074,9 @@ fn main() {
         main.manage_hosts = windows.iter().find_map(|s| serde_json::from_str(s).ok());
         serde_json::to_string(&main).ok()
     });
+    // (Marks on Activity's items still on their way go first, as they do before the app ends.)
+    olo_kit::upgrade_waits_while(activity_marks::hold_upgrade);
+    olo_kit::on_upgrade_failed(activity_marks::upgrade_failed);
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
     olo_kit::run(APP_ID, move |_app| {
@@ -11056,6 +11087,7 @@ fn main() {
         let opts = WindowOptions { min_size: Some((MIN_WIDTH, MIN_HEIGHT)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
         open_window(opts, move |cx| ArmadaApp::new(restored, cx));
     });
+    activity_marks::finish(activity_marks::MOST);
 }
 
 /// The tree's rows, pressed as news arrives (the lead's live run, 2026-12-08: a press on
@@ -13677,6 +13709,8 @@ mod tree_rows {
             seen: true,
             archived: false,
             counted_to: None,
+            kept_unread: false,
+            uncounted: false,
             file: None,
         };
         let answered = ActivityItem {
@@ -13693,7 +13727,10 @@ mod tree_rows {
         let page = ActivityPage { total: items.len() as u32, items, marked: true, ..ActivityPage::default() };
         ask(&window, move |app, cx| {
             let conn = Arc::downgrade(app.conn.as_ref().unwrap());
-            app.message(Msg::Activity(activity_tab::ActivityMsg::Listed(conn, activity_tab::Asked { tree: "t".into(), filter: activity_tab::Filter::All, sort: None, past: false }, Ok(page))), cx);
+            app.message(
+                Msg::Activity(activity_tab::ActivityMsg::Listed(conn, activity_tab::Asked { wanted: app.activity.wanted, sort: None, past: false, restart: false, fresh: Vec::new() }, Ok(page))),
+                cx,
+            );
         });
         ask(&window, |_, _| ());
         let nodes = olo_kit::lint::nodes(&window);
@@ -16790,7 +16827,7 @@ mod projects_shown {
     /// Activity in front, listing two files shop-builder sent (notes.txt and plan.txt, seqs
     /// 1 and 2), the first chosen with a click on its row.
     fn activity_lists_two_files(window: &WindowHandle<ArmadaApp>) {
-        use crate::activity_tab::{ActivityMsg, Asked, Filter};
+        use crate::activity_tab::{ActivityMsg, Asked};
         press_row(window, olo_kit::words::tr("Activity"));
         ask(window, |app, cx| {
             let file = |seq: u64, id: &str, name: &str| -> olo_armada_proto::activity::ActivityItem {
@@ -16803,7 +16840,7 @@ mod projects_shown {
             };
             let page = olo_armada_proto::activity::ActivityPage { total: 2, items: vec![file(1, "f1", "notes.txt"), file(2, "f2", "plan.txt")], marked: true, ..Default::default() };
             let from = Arc::downgrade(app.conn.as_ref().unwrap());
-            app.message(Msg::Activity(ActivityMsg::Listed(from, Asked { tree: "shop".into(), filter: Filter::All, sort: None, past: false }, Ok(page))), cx);
+            app.message(Msg::Activity(ActivityMsg::Listed(from, Asked { wanted: app.activity.wanted, sort: None, past: false, restart: false, fresh: Vec::new() }, Ok(page))), cx);
         });
         ask(window, |_, _| ());
         let row = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|said| said.contains("notes.txt"))).expect("notes.txt's row");
@@ -16840,8 +16877,13 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("activity-back");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        // (Remove File…, from the footer's More.)
+        let remove = || {
+            click_node(&window, "Button", olo_kit::words::tr("More"));
+            assert!(ask(&window, |_, cx| olo_kit::menu::choose_shown(cx, "activity.remove")), "no Remove File… under More");
+        };
         activity_lists_two_files(&window);
-        click_node(&window, "Button", olo_kit::words::tr("Remove File…"));
+        remove();
         assert!(ask(&window, |app, _| app.activity.confirm.is_some()), "Remove File… asked nothing");
         ask(&window, |_, cx| olo_kit::widgets::sidebar::focus(cx, shell::PAGES));
         let mut walked = Vec::new();
@@ -16854,7 +16896,7 @@ mod projects_shown {
         let focused = |window: &WindowHandle<ArmadaApp>| olo_kit::lint::nodes(window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name));
         for case in ["Cancel clicked", "Space on Cancel", "Return", "Escape", "Remove File"] {
             activity_lists_two_files(&window);
-            click_node(&window, "Button", olo_kit::words::tr("Remove File…"));
+            remove();
             assert!(ask(&window, |app, _| app.activity.confirm.is_some()), "{case}: Remove File… asked nothing");
             match case {
                 "Cancel clicked" => click_node(&window, "Button", olo_kit::words::tr("Cancel")),
@@ -17163,6 +17205,324 @@ mod projects_shown {
             assert!(std::time::Instant::now() < until, "Back never came to {page:?}");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// Back within Activity brings the search `is:new` with the rows still drawn new, the one
+    /// chosen there among them, though the tab has marked them seen on the host. (Fault: the
+    /// host was asked for them by its marks alone and found none, so Back took the place for
+    /// gone and went past it.)
+    #[test]
+    fn back_within_activity_brings_is_new_with_the_rows_drawn_new() {
+        use crate::activity_tab::{
+            ActivityMsg,
+            tests::{activity_answer, item},
+        };
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-is-new");
+        let sock = dir.join("a.sock");
+        let stopped = |seq: u64| olo_armada_proto::activity::ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), seen: seq == 1, ..item(seq) };
+        let items = Arc::new(Mutex::new(vec![stopped(3), stopped(2), stopped(1)]));
+        let answers = host_answers(Arc::new(Mutex::new(vec![project("shop", "Shop", 0)])), Vec::new(), true, None);
+        let on_host = items.clone();
+        let _asked = serve(&sock, move |request| {
+            if let Some(answer) = activity_answer(request, &mut on_host.lock().unwrap()) {
+                return Ok(answer);
+            }
+            let mut answer = answers(request);
+            if let Ok(ResponseData::Hello { status, .. } | ResponseData::DaemonStatus(status)) = &mut answer {
+                (status.activity, status.activity_sort, status.activity_search, status.activity_unread) = (true, true, true, true);
+            }
+            answer
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let window = window_on(vec![local_host("a", &sock)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "Shop isn't shown");
+        ask(&window, |_, cx| cx.headless_active(true));
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Activity.index()), cx));
+        let listed = |what: &str| {
+            olo_kit::lint::until_drawn(&window, what, |app, _| app.activity.listed && !app.activity.asking);
+            ask(&window, |app, _| (app.activity.query.clone(), app.activity.items.iter().map(|i| i.seq).collect::<Vec<_>>()))
+        };
+        assert_eq!(listed("the list").1, [3, 2, 1]);
+        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        assert_eq!(listed("what is new").1, [3, 2]);
+        let choose = |seq: u64| {
+            ask(&window, move |app, cx| {
+                app.activity_select(seq, cx);
+                app.message(Msg::Activity(ActivityMsg::Picked), cx);
+            })
+        };
+        choose(3);
+        ask(&window, |app, cx| app.activity_search_for(String::new(), cx));
+        assert_eq!(listed("the whole list").1, [3, 2, 1]);
+        choose(1);
+        assert!(ask(&window, |app, cx| app.command("back", cx)));
+        olo_kit::lint::until_drawn(&window, "Back to a search", |app, _| !app.activity.query.is_empty());
+        assert_eq!(listed("what is new, gone back to"), ("is:new".to_owned(), vec![3, 2]));
+        assert_eq!(ask(&window, |app, _| app.activity.selected.iter().copied().collect::<Vec<_>>()), [3]);
+        // (Activity left, its rows are new no longer. Back comes to the search all the same,
+        // with nothing chosen, and Forward goes to Status again.)
+        let ask_again = |what: &str| {
+            ask(&window, |app, cx| app.message(Msg::Activity(ActivityMsg::Ask), cx));
+            listed(what).1
+        };
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Board.index()), cx));
+        assert_eq!(ask_again("what is new once Activity is left"), Vec::<u64>::new());
+        for _ in 0..2 {
+            back_to(&window, MainTab::Activity);
+            assert_eq!(listed("the search with nothing new"), ("is:new".to_owned(), vec![]));
+            assert_eq!(ask(&window, |app, _| (app.activity.selected.len(), app.activity.want)), (0, None));
+            assert!(ask(&window, |app, cx| app.command("forward", cx)));
+            olo_kit::lint::until_drawn(&window, "Status, gone forward to", |app, _| app.tab == MainTab::Board);
+        }
+        back_to(&window, MainTab::Activity);
+        // (In front with that same search, a place whose row is gone changes nothing on
+        // screen: Back passes it by, to the search before.)
+        items.lock().unwrap().splice(0..0, [stopped(9), stopped(8)]);
+        assert_eq!(ask_again("two new ones"), [9, 8]);
+        choose(8);
+        choose(9);
+        items.lock().unwrap().retain(|i| i.seq != 8);
+        assert_eq!(ask_again("one gone"), [9]);
+        let back = |what: &str, came: fn(&ArmadaApp) -> bool| {
+            assert!(ask(&window, |app, cx| app.command("back", cx)));
+            olo_kit::lint::until_drawn(&window, what, move |app, _| came(app));
+        };
+        back("the search, the row gone passed by", |app| app.activity.selected.is_empty());
+        back("the whole list before it", |app| app.activity.query.is_empty());
+        // (Without `is:`, a place whose row is gone is passed by, wherever Back comes from.)
+        assert_eq!(listed("the whole list, gone back to").1, [9, 3, 2, 1]);
+        choose(1);
+        for tab in [MainTab::Vault, MainTab::Activity, MainTab::Board] {
+            ask(&window, move |app, cx| app.message(Msg::SelectTab(tab.index()), cx));
+        }
+        items.lock().unwrap().retain(|i| i.seq != 1);
+        assert_eq!(ask_again("the list without it"), [9, 3, 2]);
+        back_to(&window, MainTab::Vault);
+        window.close();
+    }
+
+    /// A window on Shop's Activity, its host answering for `items` as they are by then, each
+    /// request once `waits` returns; and what is asked of the host.
+    fn window_on_activity(
+        dir: &crate::test_dir::TestDir,
+        items: Arc<Mutex<Vec<olo_armada_proto::activity::ActivityItem>>>,
+        waits: impl Fn(&Request) + Send + Sync + 'static,
+    ) -> (WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>) {
+        let sock = dir.join("a.sock");
+        let answers = host_answers(Arc::new(Mutex::new(vec![project("shop", "Shop", 0)])), Vec::new(), true, None);
+        let asked = serve(&sock, move |request| {
+            waits(request);
+            if let Some(answer) = crate::activity_tab::tests::activity_answer(request, &mut items.lock().unwrap()) {
+                return Ok(answer);
+            }
+            let mut answer = answers(request);
+            if let Ok(ResponseData::Hello { status, .. } | ResponseData::DaemonStatus(status)) = &mut answer {
+                (status.activity, status.activity_sort, status.activity_search, status.activity_unread) = (true, true, true, true);
+            }
+            answer
+        });
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let window = window_on(vec![local_host("a", &sock)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "Shop isn't shown");
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Activity.index()), cx));
+        (window, asked)
+    }
+
+    /// Item `seq` chosen in Activity's list, as a click on its row does.
+    fn choose_item(window: &WindowHandle<ArmadaApp>, seq: u64) {
+        ask(window, move |app, cx| {
+            app.activity_select(seq, cx);
+            app.message(Msg::Activity(crate::activity_tab::ActivityMsg::Picked), cx);
+        });
+    }
+
+    /// Back to an item just brought back from the archive waits till its host has that, then
+    /// shows it, in an `is:` search too; and gone elsewhere while it waits, or searching for
+    /// something else, the person stays there. (Fault: the host asked before it had the mark,
+    /// the item was taken for gone, and Back passed it by, or came back to an `is:` search with
+    /// nothing selected; and what was typed as it waited gave way to the search gone back to.)
+    #[test]
+    fn back_to_an_item_being_brought_back_waits_for_it_unless_the_person_goes_elsewhere() {
+        use crate::activity_tab::tests::{Held, hold, item, let_go};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-brought-back");
+        let row = |seq: u64| olo_armada_proto::activity::ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), seen: true, ..item(seq) };
+        let items = Arc::new(Mutex::new((1..=4).rev().map(row).collect::<Vec<_>>()));
+        let (fours, twos) = (Held::default(), Held::default());
+        let (window, asked) = window_on_activity(&dir, items.clone(), {
+            let (fours, twos) = (fours.clone(), twos.clone());
+            move |request| match request {
+                Request::ActivityMark { seqs, .. } if seqs[..] == [4] => let_go(&fours),
+                Request::ActivityMark { .. } => let_go(&twos),
+                _ => {}
+            }
+        });
+        let shown = |what: &str| {
+            olo_kit::lint::until_drawn(&window, what, |app, _| app.activity.listed && !app.activity.asking);
+            ask(&window, |app, _| (app.activity.query.clone(), app.activity.items.iter().map(|i| i.seq).collect::<Vec<_>>(), app.activity.selected.iter().copied().collect::<Vec<_>>()))
+        };
+        assert_eq!(shown("the list").1, [4, 3, 2, 1]);
+        choose_item(&window, 2);
+        let line = ask(&window, |app, _| app.connections.route("a").and_then(|c| c.navigation_line()).expect("the host's line"));
+        // (4 and 2 archived elsewhere, found in the archive where 4 is chosen, brought back one
+        // after the other, and Back pressed. 4's mark is held till the list 2 was chosen in is
+        // asked for too: marks go one at a time, so the host is asked for it before it has 2's.)
+        let goes_back = || {
+            items.lock().unwrap().iter_mut().filter(|i| i.seq % 2 == 0).for_each(|i| i.archived = true);
+            ask(&window, |app, cx| app.activity_search_for("kind:archived".into(), cx));
+            assert_eq!(shown("the archive").1, [4, 2]);
+            choose_item(&window, 4);
+            hold(&fours, true);
+            hold(&twos, true);
+            let (_, sent) = (asked.try_iter().count(), line.sent(0));
+            ask(&window, |app, cx| {
+                for seq in [4, 2] {
+                    app.activity_select(seq, cx);
+                    assert!(app.command("activity.archive", cx));
+                }
+                assert!(app.command("back", cx));
+            });
+            line.sent(sent + 2);
+            hold(&fours, false);
+            while !matches!(asked.recv_timeout(WAIT).expect("Back asks the host for the list"), Request::ActivityList { .. } | Request::ActivitySearch { .. }) {}
+        };
+        let comes_back_to = |search: &'static str, what: &str| {
+            olo_kit::lint::until_drawn(&window, what, move |app, _| app.activity.query == search);
+            assert_eq!(shown(what), (search.into(), vec![4, 3, 2, 1], vec![2]), "{what}");
+        };
+        let comes_back = |what: &str| comes_back_to("", what);
+        let brought_back = || {
+            hold(&twos, false);
+            olo_kit::lint::until_drawn(&window, "both brought back", |app, _| app.activity_marks_settled(&app.activity.host, "shop").is_some());
+        };
+        goes_back();
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Board.index()), cx));
+        brought_back();
+        assert!(ask(&window, |app, _| app.tab == MainTab::Board), "gone to Status, the person was taken back to Activity");
+        back_to(&window, MainTab::Activity);
+        assert!(ask(&window, |app, cx| app.command("back", cx)), "nothing to go back to from the archive");
+        comes_back("2, gone back to from the archive");
+        // (A search typed as it waits, or a kind chosen in View ▸ Show, is what they stay with.)
+        type Does = fn(&mut ArmadaApp, &mut Cx<ArmadaApp>);
+        let typed: Does = |app, cx| app.activity.search.update(cx, |s, cx| s.choose("b-3", cx));
+        let filtered: Does = |app, cx| assert!(app.command("activity.files", cx));
+        for (search, does) in [("b-3", typed), ("kind:files", filtered)] {
+            goes_back();
+            ask(&window, does);
+            olo_kit::lint::until_drawn(&window, search, move |app, _| app.activity.query == search);
+            brought_back();
+            assert_eq!(ask(&window, |app, _| (app.activity.query.clone(), app.navigation.waiting_for_test())), (search.into(), false), "searching for {search}, the person was taken back");
+            assert!(ask(&window, |app, cx| app.command("back", cx)), "nothing to go back to from {search}");
+            comes_back(search);
+        }
+        goes_back();
+        hold(&twos, false);
+        comes_back("2, gone back to as it was brought back");
+        ask(&window, |app, cx| app.activity_search_for("is:seen".into(), cx));
+        shown("what is seen");
+        choose_item(&window, 1);
+        choose_item(&window, 2);
+        goes_back();
+        hold(&twos, false);
+        comes_back_to("is:seen", "2, gone back to in a search of what is seen");
+        window.close();
+    }
+
+    /// Back comes to an item however far down the list it is by then. (Fault: the list was
+    /// read no further than its newest 5,000, which an item kept unread is listed past: it was
+    /// taken for gone, and Back passed it by.)
+    #[test]
+    fn back_comes_to_an_item_kept_unread_below_five_thousand_newer() {
+        use crate::activity_tab::tests::item;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-far-down");
+        let kept = olo_armada_proto::activity::ActivityItem { by: Some("b-1".into()), line: "b-1 stopped".into(), kept_unread: true, ..item(1) };
+        let items = Arc::new(Mutex::new(vec![kept]));
+        let (window, _asked) = window_on_activity(&dir, items.clone(), |_| ());
+        olo_kit::lint::until_drawn(&window, "the list", |app, _| app.activity.listed && !app.activity.items.is_empty());
+        choose_item(&window, 1);
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Board.index()), cx));
+        let newer = olo_armada_proto::activity::ACTIVITY_REACH as u64 + 300;
+        items.lock().unwrap().splice(0..0, (2..=newer).rev().map(|seq| olo_armada_proto::activity::ActivityItem { seen: true, ..item(seq) }));
+        ask(&window, |app, cx| app.message(Msg::Activity(crate::activity_tab::ActivityMsg::Ask), cx));
+        olo_kit::lint::until_drawn(&window, "the newer ones", |app, _| !app.activity.asking && !app.activity.items.iter().any(|i| i.seq == 1));
+        back_to(&window, MainTab::Activity);
+        assert_eq!(ask(&window, |app, _| app.activity.selected.iter().copied().collect::<Vec<_>>()), [1]);
+        window.close();
+    }
+
+    /// Back and Forward between a host that searches Activity and an older one that doesn't
+    /// ask each what it can answer, whichever is in front; and the counts beside the filters
+    /// are the host's shown, none left of the last one's. (Fault: the host in front decided.
+    /// Back to the newer host brought its whole list in place of the search, Forward to the
+    /// older one was refused, and the last project's counts stayed beside Kind and By.)
+    #[test]
+    fn back_between_a_host_that_searches_and_an_older_one_asks_each_its_own() {
+        use crate::activity_tab::{
+            ActivityMsg,
+            tests::{activity_answer, item},
+        };
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("back-two-hosts");
+        let row = |seq: u64, seen: bool| olo_armada_proto::activity::ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), seen, ..item(seq) };
+        let host = |name: &str, tree: TreeSummary, rows: Vec<olo_armada_proto::activity::ActivityItem>, searches: bool| {
+            let sock = dir.join(name);
+            let answers = host_answers(Arc::new(Mutex::new(vec![tree])), Vec::new(), true, None);
+            let rows = Mutex::new(rows);
+            let asked = serve(&sock, move |request| {
+                if !searches && matches!(request, Request::ActivitySearch { .. }) {
+                    return Err(("invalid_json".into(), "unknown variant `activity_search`".into()));
+                }
+                if let Some(answer) = activity_answer(request, &mut rows.lock().unwrap()) {
+                    return Ok(answer);
+                }
+                let mut answer = answers(request);
+                if let Ok(ResponseData::Hello { status, .. } | ResponseData::DaemonStatus(status)) = &mut answer {
+                    (status.activity, status.activity_sort, status.activity_search, status.activity_unread) = (true, true, searches, searches);
+                }
+                answer
+            });
+            crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+            (sock, asked)
+        };
+        let (sock_a, _a) = host("a.sock", project("shop", "Shop", 0), vec![row(3, false), row(2, true), row(1, true)], true);
+        let (sock_b, _b) = host("b.sock", project("yard", "Yard", 0), vec![row(9, false), row(8, true)], false);
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "Shop isn't shown");
+        ask(&window, |app, cx| app.message(Msg::SelectTab(MainTab::Activity.index()), cx));
+        let listed = |host: &'static str, what: &str| {
+            olo_kit::lint::until_drawn(&window, what, move |app, _| app.connected_host_id.as_deref() == Some(host) && app.activity.listed && !app.activity.asking);
+            ask(&window, |app, _| {
+                (app.activity.items.iter().map(|i| i.seq).collect::<Vec<_>>(), app.activity.selected.iter().copied().collect::<Vec<_>>(), app.activity.counts.as_ref().map(|c| c.all))
+            })
+        };
+        let choose = |seq: u64| {
+            ask(&window, move |app, cx| {
+                app.activity_select(seq, cx);
+                app.message(Msg::Activity(ActivityMsg::Picked), cx);
+            })
+        };
+        assert_eq!(listed("a", "Shop's list").0, [3, 2, 1]);
+        ask(&window, |app, cx| app.activity_search_for("is:seen".into(), cx));
+        assert_eq!(listed("a", "what is seen").0, [2, 1]);
+        choose(2);
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        assert!(comes_to(&window, "b", Some("yard")), "Yard isn't shown");
+        // (The older host lists by kind alone, and counts nothing.)
+        assert_eq!(listed("b", "Yard's list"), (vec![9, 8], vec![], None));
+        choose(8);
+        // (Yard's list with nothing selected is a place between them.)
+        let go = |by: isize| ask(&window, move |app, cx| app.message(Msg::Go(by), cx));
+        go(-1);
+        assert_eq!(listed("b", "Yard's list, with nothing selected"), (vec![9, 8], vec![], None));
+        go(-1);
+        assert_eq!(listed("a", "Shop's search, gone back to"), (vec![2, 1], vec![2], Some(3)));
+        go(1);
+        assert_eq!(listed("b", "Yard's list, gone forward to"), (vec![9, 8], vec![], None));
+        go(1);
+        assert_eq!(listed("b", "Yard's item, gone forward to"), (vec![9, 8], vec![8], None));
+        window.close();
     }
 
     /// Back from a page chosen by its row brings the agents' filter as it was left: typed

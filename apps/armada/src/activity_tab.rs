@@ -13,21 +13,25 @@
 //! Activity: its files are listed alone, by what it does have (`DeliveryList`), and a line
 //! says so.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use olo_armada_proto::activity::{
-    ACTIVITY_PAGE_MAX, ACTIVITY_REACH, ActivityItem, ActivityKind, ActivityPage, ActivityReading, ActivitySort, ActivitySortBy, ActivityState, ActivityTarget, PinCounted, act, activity_of,
+    ACTIVITY_PAGE_MAX, ActivityCounts, ActivityFind, ActivityItem, ActivityKind, ActivityPage, ActivityReading, ActivitySort, ActivitySortBy, ActivityState, ActivityTarget, FIND_KEYS, FIND_MOST,
+    NoSearch, PinCounted, act, activity_of,
 };
 use olo_armada_proto::files::{Delivery, DeliveryKind, size_said};
-use olo_armada_proto::{Request, ResponseData};
-use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, MenuField, StringView};
+use olo_armada_proto::{DaemonStatus, Request, ResponseData};
 use olo_kit::menu::Menu;
+use olo_kit::search::{Facet, FilterBar, SearchEvent, SearchField, search_field};
+use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, StringView};
 use olo_kit::{Cx, Element, FontWeight, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View as _, div, metrics as m, px, style, theme};
 
+use crate::activity_marks::{self, Marks};
 use crate::arrivals::Arrival;
 use crate::saving::{self, Progress, save_folder, save_items};
 use crate::transport::ArmadaConn;
@@ -77,6 +81,27 @@ impl Filter {
         }
     }
 
+    /// Its value in a search's `kind:` (none: every kind).
+    fn kind_word(self) -> Option<&'static str> {
+        match self {
+            Filter::All => None,
+            Filter::Files => Some("files"),
+            Filter::Pins => Some("pins"),
+            Filter::WantsYou => Some("wants-you"),
+            Filter::AgentsAndJobs => Some("agents"),
+            Filter::People => Some("people"),
+            Filter::Archived => Some("archived"),
+        }
+    }
+
+    /// The choice a search's `kind:` makes of `kinds` and the archived, where it makes one
+    /// of the seven (`kind:files,pins` makes none).
+    fn of(kinds: &[ActivityKind], archived: bool) -> Option<Filter> {
+        // (In any order: `kind:jobs,agents` is Agents & Jobs.)
+        let same = |of: Vec<ActivityKind>| of.len() == kinds.len() && of.iter().all(|k| kinds.contains(k));
+        Filter::ALL.into_iter().find(|f| same(f.kinds()) && (*f == Filter::Archived) == archived)
+    }
+
     /// The kinds the daemon is asked for (none: every kind).
     fn kinds(self) -> Vec<ActivityKind> {
         match self {
@@ -105,7 +130,31 @@ pub struct ActivityPane {
     pub listed: bool,
     /// The newest event listed: what comes after it, unseen, is said in a note.
     pub newest: u64,
-    pub filter: Filter,
+    /// The search as typed (words, `kind:`, `by:`, `when:`, `is:`), kept with the window:
+    /// the list is what it finds. Its field, and the first of its filters' menus.
+    pub query: String,
+    pub search: olo_kit::Child<SearchField>,
+    /// The field holds a search too long to ask for ([`TooLong`]): `query` stays the last one
+    /// asked, and so does what is listed.
+    pub too_long: bool,
+    pub first_filter: olo_kit::FocusHandle,
+    /// The whole history's counts as the host last said them: what the filters show beside
+    /// their values and the heading's "8 of 340". None from an older host, and till this one
+    /// has counted its older items; while it counts them again, the last ones stay.
+    pub counts: Option<ActivityCounts>,
+    /// The last search found more than it lists: "the newest 5,000 found".
+    pub capped: bool,
+    /// The host was still storing its older history's words as it searched them: "8 found so
+    /// far". Asked again as it says it is done.
+    pub so_far: bool,
+    /// Which list is wanted: another once the project, the search, or an item by the person's
+    /// own mark has changed. An answer to what was asked before that is let go.
+    pub(crate) wanted: u64,
+    /// The first of them of the project shown: an answer to an earlier one is another's.
+    since: u64,
+    /// The search changed since the list was last asked for: the next asks for a page, not
+    /// as many as are listed.
+    restart: bool,
     pub list: ListModel,
     /// What is selected, by item (its newest event's seq): the rows move as items come.
     pub selected: BTreeSet<u64>,
@@ -113,7 +162,16 @@ pub struct ActivityPane {
     /// the column is as wide as the longest.
     pub who_names: BTreeSet<(String, bool)>,
     /// Items unseen when the tab was last shown in front: drawn new until it is left.
-    pub fresh: BTreeSet<u64>,
+    pub fresh: Looked,
+    /// Marks the person put on items by a command, on their way to their hosts; and what is
+    /// said as each is answered, by the host and project it is of, in the order they were
+    /// made.
+    marking: Marks,
+    marks: BTreeMap<activity_marks::Of, VecDeque<String>>,
+    /// How many were made.
+    marked: u64,
+    /// The files being opened by Open File, whose items are read once they are.
+    opening: Vec<Weak<Opening>>,
     /// An item to select once it is listed (a note pressed).
     pub want: Option<u64>,
     /// Remove File… asked of these files (their ids), waiting for the person's word.
@@ -158,10 +216,18 @@ impl ActivityPane {
         self.presence_pending.len()
     }
 
-    /// Its pane, keeping where it saved each item in `saved_at`.
-    pub fn new(saved_at: PathBuf, sort: Option<ActivitySort>, split_kept: Option<(f32, bool)>, cx: &mut Cx<ArmadaApp>) -> Self {
+    /// Its pane, keeping where it saved each item in `saved_at`, and the search the window
+    /// kept (`query`).
+    pub fn new(saved_at: PathBuf, sort: Option<ActivitySort>, split_kept: Option<(f32, bool)>, query: String, cx: &mut Cx<ArmadaApp>) -> Self {
         let split = olo_kit::widgets::Split::new(crate::activity_preview::PREVIEW_HEIGHT, crate::activity_preview::PREVIEW_LEAST)
             .restored(split_kept.map(|(h, _)| h), split_kept.is_some_and(|(_, away)| away));
+        let search = search_field(cx, "Search: words, kind:, by:");
+        search.update(cx, |s, cx| s.set_text(query.clone(), cx));
+        cx.subscribe(&search, |app: &mut ArmadaApp, e: &SearchEvent, cx| {
+            if let SearchEvent::Changed = e {
+                app.message(Msg::Activity(ActivityMsg::Searched), cx);
+            }
+        });
         ActivityPane {
             tree_id: None,
             host: String::new(),
@@ -172,10 +238,23 @@ impl ActivityPane {
             more: false,
             listed: false,
             newest: 0,
-            filter: Filter::All,
+            query,
+            search,
+            too_long: false,
+            first_filter: Default::default(),
+            counts: None,
+            capped: false,
+            so_far: false,
+            wanted: 0,
+            since: 0,
+            restart: false,
             list: ListModel::new(true),
             selected: BTreeSet::new(),
-            fresh: BTreeSet::new(),
+            fresh: Looked::default(),
+            marking: Marks::default(),
+            marks: BTreeMap::new(),
+            marked: 0,
+            opening: Vec::new(),
             want: None,
             confirm: None,
             saving: None,
@@ -210,14 +289,150 @@ fn column_of(by: ActivitySortBy) -> &'static str {
     }
 }
 
-/// What a list was asked for: the tree, the filter and the order it was asked in; the
-/// page after those listed, to be put after them, where `past`.
+/// What a list was asked for: which was wanted ([`ActivityPane::wanted`]) and the order it was
+/// asked in; the page after those listed, to be put after them, where `past`; the first page
+/// alone of a search just changed, where `restart`; and the rows said to be drawn new still
+/// ([`ArmadaApp::activity_still_new`]).
 #[derive(Clone, Debug)]
 pub struct Asked {
-    pub tree: String,
-    pub filter: Filter,
+    pub wanted: u64,
     pub sort: Option<ActivitySort>,
     pub past: bool,
+    pub restart: bool,
+    pub fresh: Vec<u64>,
+}
+
+/// The rows the person has looked at since they came to the tab, drawn new till they leave
+/// it, in the order they were looked at: the last [`FIND_MOST`], as many as one list has and
+/// as a search by `is:` is told of. A row that goes is drawn read, and no search takes it for
+/// new.
+#[derive(Default)]
+pub struct Looked {
+    order: VecDeque<u64>,
+    rows: HashSet<u64>,
+}
+
+impl Looked {
+    pub(crate) fn contains(&self, seq: &u64) -> bool {
+        self.rows.contains(seq)
+    }
+
+    /// `rows` looked at now, together: past the most kept, those looked at longest ago go
+    /// first, and of rows looked at together the oldest.
+    fn look(&mut self, mut rows: Vec<u64>) {
+        rows.sort_unstable();
+        self.forget(&rows);
+        self.rows.extend(&rows);
+        self.order.extend(rows);
+        while self.order.len() > FIND_MOST
+            && let Some(first) = self.order.pop_front()
+        {
+            self.rows.remove(&first);
+        }
+    }
+
+    /// `rows` drawn new no longer.
+    fn forget(&mut self, rows: &[u64]) {
+        let had = self.rows.len();
+        for seq in rows {
+            self.rows.remove(seq);
+        }
+        if self.rows.len() < had {
+            self.order.retain(|seq| self.rows.contains(seq));
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Looked::default();
+    }
+
+    /// Each, oldest first.
+    fn sorted(&self) -> Vec<u64> {
+        let mut rows: Vec<u64> = self.order.iter().copied().collect();
+        rows.sort_unstable();
+        rows
+    }
+}
+
+/// What the list asks of the host for the search typed ([`ArmadaApp::activity_shown`]):
+/// the kinds and whether the archived, by its `kind:`; and the whole search, where it asks
+/// for anything and the host searches its whole history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Shown {
+    pub kinds: Vec<ActivityKind>,
+    pub archived: bool,
+    pub find: Option<ActivityFind>,
+}
+
+/// Whether a host whose daemon says `status` searches Activity's whole history.
+pub(crate) fn searches(status: Option<&DaemonStatus>) -> bool {
+    status.is_some_and(|s| s.activity && s.activity_search)
+}
+
+/// The order `chosen` as a host whose daemon says `status` lists in it: none, newest first,
+/// where it sorts nothing.
+pub(crate) fn order_on(chosen: Option<ActivitySort>, status: Option<&DaemonStatus>) -> Option<ActivitySort> {
+    chosen.filter(|_| status.is_some_and(|s| s.activity && s.activity_sort))
+}
+
+impl Shown {
+    /// What search `query` shows at `now` of a host whose daemon says `status`.
+    pub(crate) fn of(query: &str, status: Option<&DaemonStatus>, now: i64) -> Shown {
+        let find = find_of(query, now).unwrap_or_default();
+        Shown { kinds: find.kinds.clone(), archived: find.archived, find: (!find.is_empty() && searches(status)).then_some(find) }
+    }
+
+    /// Whether it shows less than the whole list: a kind, the archived, or a search.
+    pub(crate) fn narrows(&self) -> bool {
+        !self.kinds.is_empty() || self.archived || self.find.is_some()
+    }
+
+    /// Whether it is a search for more than kinds: words, who, when, or what is new.
+    fn searches(&self) -> bool {
+        self.find.as_ref().is_some_and(|f| !f.only_kinds())
+    }
+}
+
+/// The search that shows `filter` alone (a place an older build kept, by its filter).
+pub(crate) fn query_of(filter: Filter) -> String {
+    filter.kind_word().map(|k| format!("kind:{k}")).unwrap_or_default()
+}
+
+/// A search with more words and filters than the host takes, or one of them too long.
+#[derive(Debug)]
+pub(crate) struct TooLong;
+
+/// The search `query` as the host takes it, on this computer's clock at `now`: the parts it
+/// can't take (`when:soon`, `-kind:files`) left out, as the field draws them in red; none of it
+/// where it is too long.
+fn find_of(query: &str, now: i64) -> Result<ActivityFind, TooLong> {
+    let offset_at = |at: i64| chrono::DateTime::from_timestamp_millis(at).map_or(0, |t| i64::from(t.with_timezone(&chrono::Local).offset().local_minus_utc()));
+    let parse = |text: &str| ActivityFind::parse(text, now, offset_at);
+    parse(query).or_else(|_| {
+        let tokens = olo_kit::search::tokens(query, FIND_KEYS);
+        let kept: Vec<&str> = tokens.iter().map(|t| &query[t.range.clone()]).filter(|t| !matches!(parse(t), Err(NoSearch::Unknown(_)))).collect();
+        match parse(&kept.join(" ")) {
+            Ok(find) => Ok(find),
+            Err(NoSearch::TooLong(_)) => Err(TooLong),
+            Err(NoSearch::Unknown(_)) => Ok(ActivityFind::default()),
+        }
+    })
+}
+
+/// What an older host can't do, said in a menu or a tip as Olo to update.
+#[derive(Clone, Copy, Debug)]
+enum OlderHost {
+    Search,
+    Mark,
+    Reference,
+}
+
+/// Where the Item menu is shown: on the menu bar, over a row, or from the footer's More.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ItemPlace {
+    Bar,
+    Row,
+    More,
 }
 
 /// Items being saved: how far, and the way to stop.
@@ -231,6 +446,24 @@ pub struct Saving {
 pub(crate) struct FileVisit {
     host: String,
     project: u64,
+    /// What Open File was asked of.
+    opening: Option<Arc<Opening>>,
+}
+
+/// The items kept unread as Open File was asked of their files: read once the file is open,
+/// wherever the person has gone since, but for those they mark unread again meanwhile.
+#[derive(Debug)]
+pub(crate) struct Opening {
+    of: activity_marks::Of,
+    conn: Weak<ArmadaConn>,
+    rows: Mutex<Vec<OpeningRow>>,
+}
+
+#[derive(Clone, Debug)]
+struct OpeningRow {
+    file: String,
+    seq: u64,
+    seqs: Vec<u64>,
 }
 
 struct SaveCheck {
@@ -271,6 +504,15 @@ pub enum ActivityMsg {
     /// A column's title clicked: the list sorted by it (again: the other way).
     Sorted,
     Filter(usize),
+    /// The search's text changed (typed, or a filter chosen).
+    Searched,
+    /// A command of the Item menu chosen over a row or from the footer's More: done where
+    /// that menu, made again, has it on.
+    Command(ItemPlace, String),
+    /// Mark as Read (true) or Mark as Unread (false), of what is selected.
+    MarkRead(bool),
+    CopyReference,
+    SelectNone,
     Picked,
     /// A row opened (a double click, Return): a file saved, or opened once saved; anything
     /// else shown where it is.
@@ -283,7 +525,8 @@ pub enum ActivityMsg {
     ShowInFolder,
     PathsChecked(Vec<(SavedProbe, bool)>),
     FilesChecked(FileVisit, Option<u64>, FileAction, Vec<CheckedFile>),
-    FilesOpened(FileVisit, FileAction, Result<(), String>),
+    /// The files opened, by their ids, and why one couldn't be.
+    FilesOpened(FileVisit, FileAction, Vec<String>, Result<(), String>),
     Archive(bool),
     RemoveFiles,
     ConfirmRemove,
@@ -294,8 +537,11 @@ pub enum ActivityMsg {
     Saved(SavedReceipt),
     /// Saving ended, with the actual folder used or why it stopped short.
     SavingEnded(SavingEnd),
-    /// The host's answer to an archive or a removal, and what to say of it.
+    /// The host's answer to a removal or to marks put on as the person looks, what to say of
+    /// it, and which telling of pins seen it answers ([`ArmadaApp::pins_told`]).
     Done(u64, Result<(), String>, String, Option<u64>),
+    /// A host's answer to the first of a project's marks on their way.
+    Marked((String, String), Result<(), String>),
     /// The preview split divider was dragged or double-clicked.
     SplitMoved,
     /// An async preview load finished or a picture preview was clicked.
@@ -938,7 +1184,7 @@ fn translated_activity(item: &ActivityItem) -> Option<String> {
 
 impl ArmadaApp {
     fn activity_file_visit(&self) -> FileVisit {
-        FileVisit { host: self.activity.host.clone(), project: self.project_generation }
+        FileVisit { host: self.activity.host.clone(), project: self.project_generation, opening: None }
     }
 
     fn activity_file_visit_is_current(&self, visit: &FileVisit) -> bool {
@@ -985,15 +1231,59 @@ impl ArmadaApp {
         }
     }
 
-    pub(super) fn activity_actions(&self, mut menu: Menu) -> Menu {
+    /// What the list shows now, by its search ([`Shown`]).
+    pub(crate) fn activity_shown(&self) -> Shown {
+        Shown::of(&self.activity.query, self.status.as_ref(), olo_armada_proto::now_ms())
+    }
+
+    /// The one of View ▸ Show the search chooses, else All.
+    pub(crate) fn activity_filter(&self) -> Filter {
+        let shown = self.activity_shown();
+        Filter::of(&shown.kinds, shown.archived).unwrap_or_default()
+    }
+
+    /// Whether the host searches Activity's whole history (an older one lists by kind alone).
+    pub(crate) fn activity_searches(&self) -> bool {
+        searches(self.status.as_ref())
+    }
+
+    /// What to say of what an older host can't do: "Update Olo on {host} to …".
+    fn update_olo_to(&self, to: OlderHost) -> String {
+        use crate::HostName::{Here, Named, Unknown};
+        match (to, self.connection_name()) {
+            (OlderHost::Search, Here) => olo_kit::tr!("Update Olo on this computer to search Activity.").to_owned(),
+            (OlderHost::Search, Named(host)) => olo_kit::tr!("Update Olo on {} to search Activity.", host),
+            (OlderHost::Search, Unknown) => olo_kit::tr!("Update Olo on the host to search Activity.").to_owned(),
+            (OlderHost::Mark, Here) => olo_kit::tr!("Update Olo on this computer to mark items read.").to_owned(),
+            (OlderHost::Mark, Named(host)) => olo_kit::tr!("Update Olo on {} to mark items read.", host),
+            (OlderHost::Mark, Unknown) => olo_kit::tr!("Update Olo on the host to mark items read.").to_owned(),
+            (OlderHost::Reference, Here) => olo_kit::tr!("Update Olo on this computer to copy a reference to an item.").to_owned(),
+            (OlderHost::Reference, Named(host)) => olo_kit::tr!("Update Olo on {} to copy a reference to an item.", host),
+            (OlderHost::Reference, Unknown) => olo_kit::tr!("Update Olo on the host to copy a reference to an item.").to_owned(),
+        }
+    }
+
+    /// View ▸ Show: the list's kind, as the search's `kind:` says it, the rest of the search
+    /// kept.
+    pub(super) fn activity_show_menu(&self) -> Menu {
         let a = &self.activity;
-        let archived = a.filter == Filter::Archived;
+        let shown = self.activity_shown();
+        let chosen = Filter::of(&shown.kinds, shown.archived);
+        let mut menu = Menu::new("Show");
+        for (filter, command) in Filter::ALL.into_iter().zip(FILTER_COMMANDS) {
+            menu = menu.item(filter.label(), command).checked(chosen == Some(filter)).enabled(!a.older);
+        }
+        menu
+    }
+
+    /// The Item menu: what can be done with the items selected. One list, the same on the
+    /// menu bar, over a row and from the footer's More; Stop Saving is on the bar always (off
+    /// while nothing is saved), elsewhere only while something is.
+    pub(crate) fn activity_item_menu(&self, menu: Menu, place: ItemPlace) -> Menu {
+        let a = &self.activity;
         let ready = a.confirm.is_none() && self.conn.is_some();
         let idle = a.saving.is_none() && ready;
         let can_save = !self.activity_save_busy() && ready;
-        for (filter, command) in Filter::ALL.into_iter().zip(FILTER_COMMANDS) {
-            menu = menu.item(filter.label(), command).checked(a.filter == filter).enabled(!a.older && !self.activity_save_busy() && a.confirm.is_none());
-        }
         let mut files = 0;
         let mut saved = 0;
         let mut local_row = false;
@@ -1011,25 +1301,72 @@ impl ArmadaApp {
                 saved += usize::from(here);
             }
         }
-        menu.separator()
+        let chosen = self.activity_chosen();
+        // (Read or unread: Mark as Read where any of them is drawn new; else Mark as Unread,
+        // of those that aren't what people did.)
+        let new = chosen.iter().any(|i| !i.archived && self.activity_drawn_new(i));
+        let unreadable = chosen.iter().any(|i| !i.archived && !is_persons(i));
+        let status = self.status.as_ref();
+        let marks = status.is_some_and(|s| s.activity_unread);
+        let refers = status.is_some_and(|s| s.activity_show);
+        let mut menu = menu
             .item("Open Selected Activity", "activity.visit")
             .enabled(a.selected.len() == 1 && (idle || (local_row && a.confirm.is_none() && !self.leaving_host())))
             .separator()
-            .item("Save File", "activity.save")
+            .item(if files - saved > 1 { "Save Files" } else { "Save File" }, "activity.save")
             .enabled(can_save && files > saved)
             .item("Save All Files", "activity.save_all")
             .enabled(can_save && unsaved)
             .item("Open File", "activity.open")
             .enabled(idle && saved > 0)
             .item("Show File in Folder", "activity.show")
-            .enabled(idle && saved > 0)
-            .item("Stop Saving", "activity.stop")
-            .enabled(a.saving.is_some())
-            .separator()
-            .item(if archived { "Unarchive" } else { "Archive" }, "activity.archive")
+            .enabled(idle && saved > 0);
+        if place == ItemPlace::Bar || a.saving.is_some() {
+            menu = menu.item("Stop Saving", "activity.stop").enabled(a.saving.is_some());
+        }
+        menu = menu.separator().item(if new { "Mark as Read" } else { "Mark as Unread" }, "activity.read").enabled(marks && ready && !a.older && (new || unreadable));
+        if !marks && self.status.is_some() {
+            menu = menu.detail(self.update_olo_to(OlderHost::Mark));
+        }
+        menu = menu.item("Copy Reference", "activity.copy_reference").enabled(refers && !a.older && !chosen.is_empty());
+        if !refers && self.status.is_some() {
+            menu = menu.detail(self.update_olo_to(OlderHost::Reference));
+        }
+        menu.separator()
+            .item(if self.activity_to_archive() { "Archive" } else { "Unarchive" }, "activity.archive")
             .enabled(can_save && !a.older && !a.selected.is_empty())
             .item(if files > 1 { "Remove Files…" } else { "Remove File…" }, "activity.remove")
             .enabled(can_save && files > 0)
+    }
+
+    /// Whether what is selected is to be archived, else brought back: by the items
+    /// themselves, as the last search's stay listed till this one's are here. With none
+    /// selected, by the search.
+    fn activity_to_archive(&self) -> bool {
+        match self.activity_chosen()[..] {
+            [] => !self.activity_shown().archived,
+            ref chosen => chosen.iter().any(|i| !i.archived),
+        }
+    }
+
+    /// Whether `item` is drawn new: unseen, or seen since the tab was shown.
+    pub(crate) fn activity_drawn_new(&self, item: &ActivityItem) -> bool {
+        olo_armada_proto::activity::is_new(item.seen, item.archived, self.activity.fresh.contains(&item.seq))
+    }
+
+    /// The rows still drawn new though marked seen ([`Looked`]). A search by `is:` names
+    /// them to the host, whose marks alone would find none of them. Empty where `shown` is
+    /// any other list.
+    pub(crate) fn activity_still_new(&self, shown: &Shown) -> Vec<u64> {
+        if shown.find.as_ref().is_some_and(ActivityFind::asks_seen) { self.activity.fresh.sorted() } else { Vec::new() }
+    }
+
+    /// The person has come back to Activity from another tab. A search by `is:` is asked
+    /// again, because the rows drawn new when they left are no longer new.
+    pub(crate) fn activity_come_back(&mut self, cx: &mut Cx<Self>) {
+        if self.activity_shown().find.is_some_and(|f| f.asks_seen()) {
+            self.activity_ask(false, cx);
+        }
     }
 
     pub(super) fn activity_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
@@ -1043,8 +1380,14 @@ impl ArmadaApp {
             "activity.open" => ActivityMsg::Open,
             "activity.show" => ActivityMsg::ShowInFolder,
             "activity.stop" => ActivityMsg::Stop,
-            "activity.archive" => ActivityMsg::Archive(self.activity.filter != Filter::Archived),
+            "activity.archive" => ActivityMsg::Archive(self.activity_to_archive()),
             "activity.remove" => ActivityMsg::RemoveFiles,
+            "activity.read" => {
+                let new = self.activity_chosen().iter().any(|i| self.activity_drawn_new(i));
+                ActivityMsg::MarkRead(new)
+            }
+            "activity.copy_reference" => ActivityMsg::CopyReference,
+            "activity.select_none" => ActivityMsg::SelectNone,
             _ => {
                 let Some(i) = FILTER_COMMANDS.iter().position(|&id| id == command) else { return false };
                 ActivityMsg::Filter(i)
@@ -1063,14 +1406,20 @@ impl ArmadaApp {
         if self.activity.host != host || self.activity.save_check.as_ref().is_some_and(|check| check.picture.is_none()) {
             self.cancel_activity_save_check(cx);
         }
+        // (Nothing of the last project's is shown for this one's: its counts, nor an answer
+        // still on its way. Marks on their way to it go on, and hold nothing of this one's.)
         self.activity.asking = false;
         self.activity.again = false;
+        self.activity.wanted += 1;
+        self.activity.since = self.activity.wanted;
         self.activity.tree_id = self.active_tree.clone();
         self.activity.host = host;
         self.activity.items.clear();
         self.activity.listed = false;
         self.activity.newest = 0;
         self.activity.unseen = 0;
+        (self.activity.total, self.activity.more) = (0, false);
+        (self.activity.counts, self.activity.capped, self.activity.so_far) = (None, false, false);
         self.pins_new_gone();
         self.activity.selected.clear();
         self.activity.fresh.clear();
@@ -1120,17 +1469,18 @@ impl ArmadaApp {
         })
     }
 
-    /// The daemon told of something that may change the list (an event of the tree shown,
-    /// a file removed, the board changed): asked for again a moment after, once.
-    /// Pin `name`'s counted changes are news (`ServerPush::PinNews`): asked again where its
-    /// changes' row is drawn seen, or the pin has no dot on Agent Pins. Once it is new in both,
-    /// or drawn new while the tab is in front, nothing more is asked for it. (That row is the
-    /// pin's newest: its first change was written at once, after the pin was made. Its "pinned"
-    /// row is no reason to ask. Seen on Agent Pins, its dot goes and its row here is as it was
-    /// listed, or not listed at all under a filter.)
+    /// Pin `name`'s counted changes are news (`ServerPush::PinNews`): asked again unless its
+    /// changes' row is listed as new already, or drawn new while the tab is in front, and the
+    /// pin has its dot on Agent Pins. Listed seen, they are new now; not listed, a search may
+    /// find them now (`is:new`), and the tab's count has them. (Its other rows, that it was
+    /// pinned or asks the person for a look, say nothing of them. Seen on Agent Pins, its dot
+    /// goes and its row here is as it was listed.) A search by what the row says, its words,
+    /// who or when, is asked again all the same: the row may be one it finds no more.
     pub(crate) fn activity_pin_news(&mut self, tree_id: &str, name: &str, cx: &mut Cx<Self>) {
-        let newest = self.activity.items.iter().find(|i| matches!(&i.target, ActivityTarget::Pin { name: n } if n == name));
-        if newest.is_some_and(|i| i.seen && !self.activity.fresh.contains(&i.seq) && i.state == ActivityState::Open) || self.pin_shows_seen(name) {
+        use olo_armada_proto::activity::ActivityWording;
+        let changes = |i: &ActivityItem| matches!(&i.target, ActivityTarget::Pin { name: n } if n == name) && matches!(i.wording.as_deref(), Some(ActivityWording::PinChanged { .. }));
+        let by_what_it_says = self.activity_shown().find.is_some_and(|f| f.reads_words() || f.since_ms.is_some() || f.until_ms.is_some());
+        if by_what_it_says || self.pin_shows_seen(name) || !self.activity.items.iter().any(|i| changes(i) && self.activity_drawn_new(i)) {
             self.activity_poke(tree_id, cx);
         }
     }
@@ -1148,6 +1498,8 @@ impl ArmadaApp {
         }
     }
 
+    /// The daemon told of something that may change the list (an event of the tree shown,
+    /// a file removed, the board changed): asked for again a moment after, once.
     pub(crate) fn activity_poke(&mut self, tree_id: &str, cx: &mut Cx<Self>) {
         if self.activity.tree_id.as_deref() != Some(tree_id) || std::mem::replace(&mut self.activity.due, true) {
             return;
@@ -1163,45 +1515,74 @@ impl ArmadaApp {
 
     /// The order the list is asked in: the person's, where the host sorts.
     pub(super) fn activity_order(&self) -> Option<ActivitySort> {
-        self.activity.sort.filter(|_| self.activity_sorts())
+        order_on(self.activity.sort, self.status.as_ref())
     }
 
     /// The list asked of the host on a worker: the first page, or where `past`, the one
-    /// after those listed. One at a time: asked while one is out, it is asked again after.
+    /// after those listed. One at a time, and after the marks the person put on this project's
+    /// items: asked while one is out, or they are on their way, it is asked again after.
     fn activity_ask(&mut self, past: bool, cx: &mut Cx<Self>) {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return };
-        if self.activity.asking {
+        if self.activity.asking || self.activity_marks_settled(&self.activity.host, &tree).is_none() {
             self.activity.again = true;
             return;
         }
         self.activity.asking = true;
         self.activity.asks += 1;
-        let filter = self.activity.filter;
+        let wanted = self.activity.wanted;
+        let shown = self.activity_shown();
+        let sort = self.activity_order();
+        // (A row read since stays listed until the list is asked again, but `is:new` no longer
+        // finds it.)
+        let found = match &shown.find {
+            Some(find) if sort.is_some() => self.activity.items.iter().filter(|i| find.matches_seen(!self.activity_drawn_new(i))).count(),
+            _ => self.activity.items.len(),
+        };
+        // (And where a sorted search finds more than it lists, an older one takes its place,
+        // anywhere in the order: the list is asked for again, with a page more.)
+        let refill = past && self.activity.capped && found < self.activity.items.len();
+        let past = past && !refill;
         // (Asked again, as many as are loaded, so a list scrolled down stays as it was: past a
-        // page's most, the rest after it, a page at a time.)
-        let loaded = self.activity.items.len() as u32;
+        // page's most, the rest after it, a page at a time. A search just changed: a page.)
+        let restart = std::mem::take(&mut self.activity.restart) && !past;
+        let loaded = if restart { 0 } else { self.activity.items.len() as u32 + if refill { PAGE } else { 0 } };
         let limit = if past { PAGE } else { loaded.clamp(PAGE, ACTIVITY_PAGE_MAX) };
         // (What is new since the last list, whatever the filter shows: its notes.)
         let news_after = (self.activity.listed && !past).then_some(self.activity.newest);
-        let sort = self.activity_order();
-        let after = if past { page_after(&self.activity.items, sort.is_some()) } else { (None, 0) };
+        let fresh = self.activity_still_new(&shown);
+        // (A sorted list is asked for past as many rows as the host still finds.)
+        let after = match (past, sort.is_some()) {
+            (false, _) => (None, 0),
+            (true, true) => (None, found as u32),
+            (true, false) => page_after(&self.activity.items, false),
+        };
         // (A sort just chosen: the list asked on till the row it follows is in it.)
         let reach = self.activity.resort.flatten().filter(|_| !past);
         let older = !self.status.as_ref().is_some_and(|s| s.activity);
+        // (The whole list's counts, for the filters and the heading, with a first page, from
+        // a host that has them.)
+        let counted = self.activity_searches() && !past;
         let weak = Arc::downgrade(&conn);
-        let asked_tree = tree.clone();
+        let asked_fresh = fresh.clone();
         cx.work(
             move || {
                 if older {
                     // (A daemon with no Activity: its files, as items, all of them seen.)
                     return match conn.call(Request::DeliveryList { tree_id: tree }) {
-                        Ok(ResponseData::Deliveries(files)) => Ok(files_alone(files, filter)),
+                        Ok(ResponseData::Deliveries(files)) => Ok(files_alone(files, &shown)),
                         Ok(_) => Err(olo_kit::tr!("The host’s answer wasn’t understood.").to_owned()),
                         Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
                     };
                 }
+                let first = std::cell::Cell::new(counted);
                 let ask = |(before_seq, skip): (Option<u64>, u32), limit: u32, news_after: Option<u64>| {
-                    let request = Request::ActivityList { tree_id: tree.clone(), kinds: filter.kinds(), archived: filter == Filter::Archived, before_seq, limit, news_after, sort, skip };
+                    let (tree_id, counts) = (tree.clone(), first.replace(false));
+                    let request = match &shown.find {
+                        Some(find) => {
+                            Request::ActivitySearch { tree_id, find: find.clone(), kinds: Vec::new(), archived: false, before_seq, limit, news_after, sort, skip, counts, fresh: fresh.clone() }
+                        }
+                        None => Request::ActivityList { tree_id, kinds: shown.kinds.clone(), archived: shown.archived, before_seq, limit, news_after, sort, skip, counts },
+                    };
                     match conn.call(request) {
                         Ok(ResponseData::Activity(page)) => Ok(page),
                         Ok(_) => Err(olo_kit::tr!("The host’s answer wasn’t understood.").to_owned()),
@@ -1214,25 +1595,34 @@ impl ArmadaApp {
                 }
                 filled(page, loaded, reach, sort.is_some(), |listed, n| ask(page_after(listed, sort.is_some()), n, None))
             },
-            move |page| Msg::Activity(ActivityMsg::Listed(weak, Asked { tree: asked_tree, filter, sort, past }, page)),
+            move |page| Msg::Activity(ActivityMsg::Listed(weak, Asked { wanted, sort, past, restart, fresh: asked_fresh }, page)),
         );
     }
 
     fn activity_listed(&mut self, conn: Weak<ArmadaConn>, asked: Asked, page: Result<ActivityPage, String>, cx: &mut Cx<Self>) {
-        let Asked { tree, filter, sort, past } = asked;
-        if !self.still_connected_by(&conn) {
+        let Asked { wanted, sort, past, restart, fresh } = asked;
+        // (Another project's, or this one's from before the person left it and came back: it
+        // has been asked for since.)
+        if !self.still_connected_by(&conn) || wanted < self.activity.since {
             return;
         }
         self.activity.asking = false;
-        if self.activity.tree_id.as_deref() == Some(tree.as_str()) && self.activity.filter == filter && self.activity_order() == sort {
+        let wanted = self.activity.wanted == wanted && self.activity_order() == sort;
+        // (The person has looked at rows since this was asked. It was found by what was new
+        // then, so it could take away rows still drawn new. It is let go, and asked for again.)
+        let stale = wanted && self.activity_still_new(&self.activity_shown()) != fresh;
+        if stale || !wanted {
+            self.activity.restart |= restart;
+        } else {
             match page {
                 Ok(page) => self.activity_took(page, past, cx),
                 // (Said where the list is; the last list stays.)
                 Err(why) => self.toast = Some((olo_kit::tr!("Activity couldn’t be read: {}", why), true)),
             }
         }
-        if std::mem::take(&mut self.activity.again) {
-            self.activity_ask(false, cx);
+        let again = std::mem::take(&mut self.activity.again);
+        if again || stale {
+            self.activity_ask(past && !again, cx);
         }
         cx.invalidate();
     }
@@ -1292,6 +1682,13 @@ impl ArmadaApp {
         }
         pane.older = !self.status.as_ref().is_some_and(|s| s.activity);
         pane.total = page.total;
+        if let Some(counts) = page.counts.take() {
+            pane.counts = Some(counts);
+        }
+        if !past {
+            pane.capped = page.found.is_some_and(|f| f.capped);
+            pane.so_far = page.found.is_some_and(|f| f.reading.is_some());
+        }
         if past {
             // (A page that brings nothing new ends the paging till the list is asked again:
             // its end still in view, the same page would be asked for by itself, for ever.)
@@ -1302,6 +1699,7 @@ impl ArmadaApp {
             pane.items.extend(next);
             self.activity_sync_rows();
             self.refresh_activity_paths(false, cx);
+            self.activity_seen(cx);
             return;
         }
         pane.more = page.more;
@@ -1382,15 +1780,23 @@ impl ArmadaApp {
         if self.helm.active || self.tab != MainTab::Activity || !cx.is_window_active() || self.activity.older {
             return;
         }
-        let unseen: Vec<&ActivityItem> = self.activity.items.iter().filter(|i| !i.seen && !i.archived).collect();
-        if !unseen.is_empty() {
+        // (Not what the person keeps unread: that stays new till they read it.)
+        let looked = |i: &ActivityItem| !i.seen && !i.archived && !i.kept_unread;
+        // (Those drawn new still are looked at again, whatever else is listed.)
+        let drawn: Vec<u64> = self.activity.items.iter().filter(|i| looked(i) || self.activity.fresh.contains(&i.seq)).map(|i| i.seq).collect();
+        if !drawn.is_empty() {
+            self.activity.fresh.look(drawn);
+        }
+        let unseen: Vec<&ActivityItem> = self.activity.items.iter().filter(|i| looked(i)).collect();
+        if !unseen.is_empty()
+            && let Some(under_way) = activity_marks::UnderWay::begin()
+        {
             let seqs: Vec<u64> = unseen.iter().flat_map(|i| i.seqs.iter().copied()).collect();
-            let shown: Vec<u64> = unseen.iter().map(|i| i.seq).collect();
-            let to = counted_in(unseen);
-            self.activity.fresh.extend(shown);
-            let n = self.activity.items.iter_mut().filter(|i| !i.seen && !i.archived).map(|i| i.seen = true).count() as u32;
+            let to = counted_in(unseen.iter().copied());
+            let n = unseen.iter().filter(|i| counted(i)).count() as u32;
+            self.activity.items.iter_mut().filter(|i| looked(i)).for_each(|i| i.seen = true);
             self.activity.unseen = self.activity.unseen.saturating_sub(n);
-            self.activity_mark(seqs, Some(true), None, to, None, None, cx);
+            self.activity_mark_seen(seqs, to, None, under_way, cx);
         }
         self.arrivals_seen(MainTab::Activity, cx);
     }
@@ -1400,21 +1806,86 @@ impl ArmadaApp {
         self.activity.fresh.clear();
     }
 
-    /// The person's marks put on events `seqs` on a worker; said, where `said`. They are of the
+    /// Events `seqs` marked seen on a worker, as the person looks at them: at once, whatever
+    /// else is on its way, as the host leaves what they keep unread as it is. They are of the
     /// pins' counted changes as far as `counted_to`: those the person was shown, in the items
-    /// marked or in the pins drawn (`told`: which telling of pins seen, [`Self::pins_told`]).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn activity_mark(&mut self, seqs: Vec<u64>, seen: Option<bool>, archived: Option<bool>, counted_to: Vec<PinCounted>, said: Option<String>, told: Option<u64>, cx: &mut Cx<Self>) {
+    /// listed or in the pins drawn (`told`: which telling of pins seen, [`Self::pins_told`]).
+    pub(crate) fn activity_mark_seen(&mut self, seqs: Vec<u64>, counted_to: Vec<PinCounted>, told: Option<u64>, under_way: activity_marks::UnderWay, cx: &mut Cx<Self>) {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return };
         let project = self.project_generation;
-        cx.work(
-            move || match conn.call(Request::ActivityMark { tree_id: tree, seqs, seen, archived, counted_to: Some(counted_to) }) {
-                Ok(ResponseData::Ok) => Ok(()),
-                Ok(_) => Err(olo_kit::tr!("The host’s answer wasn’t understood.").to_owned()),
-                Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
-            },
-            move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said.unwrap_or_default(), told)),
-        );
+        cx.work(move || activity_marks::looked(conn, &tree, seqs, counted_to, under_way), move |answer| Msg::Activity(ActivityMsg::Done(project, answer, String::new(), told)));
+    }
+
+    /// Marks the person made on items (events `seqs`) by a command, put on their host after
+    /// the ones they made before: a list asked for before them is let go, and asked for again
+    /// once they are on. `said` then. They are of the pins' counted changes as far as
+    /// `counted_to`, as the items were listed ([`counted_in`]).
+    #[allow(clippy::too_many_arguments)]
+    fn activity_mark(
+        &mut self,
+        seqs: Vec<u64>,
+        counted_to: Vec<PinCounted>,
+        seen: Option<bool>,
+        archived: Option<bool>,
+        unread: Option<bool>,
+        under_way: activity_marks::UnderWay,
+        said: String,
+        cx: &mut Cx<Self>,
+    ) {
+        let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return };
+        if seqs.is_empty() {
+            return;
+        }
+        // (An older host knows no such mark: asked without it.)
+        let unread = unread.filter(|_| self.status.as_ref().is_some_and(|s| s.activity_unread));
+        self.activity.wanted += 1;
+        // (Archived or brought back, what the counts beside the search are of has changed.)
+        self.activity.again |= self.activity.asking || archived.is_some();
+        let of = (self.activity.host.clone(), tree);
+        self.activity_send_mark(of, activity_marks::Mark { conn, seqs, counted_to, seen, archived, unread, under_way }, said, cx);
+    }
+
+    /// `mark` sent after those of project `of` made before it, by a thread of the marks' own:
+    /// this window may close before it is.
+    fn activity_send_mark(&mut self, of: activity_marks::Of, mark: activity_marks::Mark, said: String, cx: &mut Cx<Self>) {
+        self.activity.marked += 1;
+        self.activity.marks.entry(of.clone()).or_default().push_back(said);
+        let to = cx.messenger();
+        self.activity.marking.put(of.clone(), mark, move |answer| {
+            to.send(Msg::Activity(ActivityMsg::Marked(of, answer)));
+        });
+    }
+
+    /// The first of project `of`'s marks answered by its host. With none left, the list that
+    /// waited for them is asked for, and a visit that did goes on. One that failed says so,
+    /// and the list is asked for again, for the rows and the count to be as the host has them.
+    fn activity_marked(&mut self, of: activity_marks::Of, answer: Result<(), String>, cx: &mut Cx<Self>) {
+        let Some(marks) = self.activity.marks.get_mut(&of) else { return };
+        let said = marks.pop_front().unwrap_or_default();
+        if marks.is_empty() {
+            self.activity.marks.remove(&of);
+            self.visit_after_marks(&of, cx);
+        }
+        if (Some(&of.1), &of.0) != (self.activity.tree_id.as_ref(), &self.activity.host) {
+            return;
+        }
+        if let Err(why) = answer {
+            self.activity.again = true;
+            self.toast = Some((why, true));
+        } else if !said.is_empty() {
+            self.toast = Some((said, false));
+        }
+        if !self.activity.marks.contains_key(&of) && std::mem::take(&mut self.activity.again) {
+            self.activity_ask(false, cx);
+        }
+        cx.invalidate();
+    }
+
+    /// How many marks the person had made by commands as those on items of `tree`, on `host`
+    /// (as [`ArmadaApp::host_key`] says it), were all put on it; none while any is on its way.
+    /// A list read since then has them.
+    pub(crate) fn activity_marks_settled(&self, host: &str, tree: &str) -> Option<u64> {
+        (!self.activity.marks.contains_key(&(host.to_owned(), tree.to_owned()))).then_some(self.activity.marked)
     }
 
     /// How many items the person hasn't seen (the tab's slate count).
@@ -1434,45 +1905,19 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
-    /// A row's own menu: what the footer's buttons do for the selection, there too where
-    /// the window is too narrow for them (a quarter has no Show in Folder or Remove File…).
-    /// A row not selected is selected alone first.
+    /// A row's own menu: the Item menu, as on the menu bar and under the footer's More. A
+    /// row not selected is selected alone first.
     fn activity_context(&mut self, row: usize, at: olo_kit::Point<olo_kit::Pixels>, cx: &mut Cx<Self>) {
         let Some(seq) = self.activity.items.get(row).map(|i| i.seq) else { return };
         if !self.activity.selected.contains(&seq) {
+            self.navigation.cancel_visit();
             self.activity.selected = BTreeSet::from([seq]);
             self.activity_sync_rows();
         }
-        let archived = self.activity.filter == Filter::Archived;
-        let ready = self.activity.confirm.is_none() && self.conn.is_some();
-        let idle = self.activity.saving.is_none() && ready;
-        let can_save = !self.activity_save_busy() && ready;
-        let files = self.activity_chosen_files();
-        let saved = files.iter().filter(|f| self.activity_saved_path(&f.item_id).is_some()).count();
-        let (unsaved, files) = (files.len() - saved, files.len());
-        let menu = Menu::new("Item")
-            .item("Save File", "save")
-            .enabled(unsaved > 0 && can_save)
-            .item("Open File", "open")
-            .enabled(saved > 0 && idle)
-            .item("Show File in Folder", "show")
-            .enabled(saved > 0 && idle)
-            .separator()
-            .item(if archived { "Unarchive" } else { "Archive" }, "archive")
-            .enabled(can_save && !self.activity.older)
-            .item("Remove File…", "remove")
-            .enabled(files > 0 && can_save);
+        let menu = self.activity_item_menu(Menu::new("Item"), ItemPlace::Row);
         let view = cx.view_ref();
         olo_kit::menu::context_menu(cx, menu, at, move |command, wcx| {
-            let msg = match command {
-                "save" => ActivityMsg::Save,
-                "open" => ActivityMsg::Open,
-                "show" => ActivityMsg::ShowInFolder,
-                "archive" => ActivityMsg::Archive(!archived),
-                "remove" => ActivityMsg::RemoveFiles,
-                _ => return,
-            };
-            view.send(wcx, Msg::Activity(msg));
+            view.send(wcx, Msg::Activity(ActivityMsg::Command(ItemPlace::Row, command.to_owned())));
         });
         cx.invalidate();
     }
@@ -1503,8 +1948,17 @@ impl ArmadaApp {
         }
     }
 
+    /// Edit ▸ Select None: nothing selected in the list (Escape leaves what is).
+    pub(crate) fn activity_select_none(&mut self, cx: &mut Cx<Self>) {
+        self.navigation.cancel_visit();
+        self.activity.selected.clear();
+        self.activity_sync_rows();
+        cx.invalidate();
+    }
+
     /// Edit ▸ Select All, over the list.
     pub(crate) fn activity_select_all(&mut self, cx: &mut Cx<Self>) {
+        self.navigation.cancel_visit();
         self.activity.selected = self.activity.items.iter().map(|i| i.seq).collect();
         self.activity_sync_rows();
         cx.invalidate();
@@ -1610,7 +2064,10 @@ impl ArmadaApp {
     }
 
     fn check_activity_files(&mut self, action: FileAction, files: Vec<(String, Option<Delivery>)>, cx: &mut Cx<Self>) {
-        let visit = self.activity_file_visit();
+        let mut visit = self.activity_file_visit();
+        if action == FileAction::Open {
+            visit.opening = self.activity_opening();
+        }
         if files.is_empty() || !self.activity_file_visit_is_current(&visit) {
             return;
         }
@@ -1677,8 +2134,8 @@ impl ArmadaApp {
                 changed |= self.activity.saved.observe(probe, exists, true);
             }
             if let Some(path) = self.activity_saved_path(&file.item) {
-                let name = file.delivery.map(|f| f.name).unwrap_or_else(|| path.file_name().map_or(file.item, |n| n.to_string_lossy().into_owned()));
-                present.push((path, name));
+                let name = file.delivery.map(|f| f.name).unwrap_or_else(|| path.file_name().map_or(file.item.clone(), |n| n.to_string_lossy().into_owned()));
+                present.push((file.item, path, name));
             } else if let Some(delivery) = file.delivery {
                 missing.push(delivery);
             }
@@ -1702,12 +2159,14 @@ impl ArmadaApp {
             }
             FileAction::Open | FileAction::OpenRow | FileAction::Show if !present.is_empty() => cx.work(
                 move || {
+                    let mut opened = Vec::new();
                     if action == FileAction::Show {
-                        return saving::show_in_folder(&present[0].0);
+                        return (opened, saving::show_in_folder(&present[0].1));
                     }
-                    present.into_iter().try_for_each(|(path, name)| saving::open_saved(&path, &name))
+                    let result = present.into_iter().try_for_each(|(item, path, name)| saving::open_saved(&path, &name).map(|()| opened.push(item)));
+                    (opened, result)
                 },
-                move |result| Msg::Activity(ActivityMsg::FilesOpened(visit, action, result)),
+                move |(opened, result)| Msg::Activity(ActivityMsg::FilesOpened(visit, action, opened, result)),
             ),
             _ => {}
         }
@@ -1718,9 +2177,49 @@ impl ArmadaApp {
         self.host_label().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| "olo-armadad".into())
     }
 
-    /// Where pressing `item` goes: its file saved or opened; the rest shown where it is.
+    /// `item` opened by the person, from its row or from the preview's button: its file saved
+    /// or opened, the rest shown where it is; and read.
     pub(crate) fn activity_show_item(&mut self, item: ActivityItem, cx: &mut Cx<Self>) {
+        self.activity_opened(|i| i.seq == item.seq, cx);
         self.activity_show(item, cx);
+    }
+
+    /// The items of Open File: of those selected, the ones kept unread that have a file.
+    fn activity_opening(&mut self) -> Option<Arc<Opening>> {
+        let file = |i: &ActivityItem| if let ActivityTarget::File { item_id } = &i.target { Some(item_id.clone()) } else { None };
+        let rows: Vec<OpeningRow> = self.activity_chosen().into_iter().filter(|i| i.kept_unread).filter_map(|i| Some(OpeningRow { file: file(i)?, seq: i.seq, seqs: i.seqs.clone() })).collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let (conn, tree) = (self.conn.as_ref()?, self.activity.tree_id.clone()?);
+        let opening = Arc::new(Opening { of: (self.activity.host.clone(), tree), conn: Arc::downgrade(conn), rows: Mutex::new(rows) });
+        self.activity.opening.retain(|o| o.strong_count() > 0);
+        self.activity.opening.push(Arc::downgrade(&opening));
+        Some(opening)
+    }
+
+    /// Files `opened` are open, of those of `opening`: their items kept unread no longer,
+    /// listed still or not.
+    fn activity_files_opened(&mut self, opening: &Opening, opened: &[String], cx: &mut Cx<Self>) {
+        let rows: Vec<OpeningRow> = opening.rows.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|r| opened.contains(&r.file)).cloned().collect();
+        let here = (Some(&opening.of.1), &opening.of.0) == (self.activity.tree_id.as_ref(), &self.activity.host);
+        let (listed, gone): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| here && self.activity.items.iter().any(|i| i.seq == r.seq));
+        self.activity_opened(|i| listed.iter().any(|r| r.seq == i.seq), cx);
+        let Some(conn) = opening.conn.upgrade().filter(|_| !gone.is_empty()) else { return };
+        let Some(under_way) = activity_marks::UnderWay::begin() else { return };
+        // (Counted by the tab, though not listed: the list says so once it is asked again.)
+        if here {
+            self.activity.wanted += 1;
+            self.activity.again = true;
+        }
+        let seqs = gone.into_iter().flat_map(|r| r.seqs).collect();
+        self.activity_send_mark(opening.of.clone(), activity_marks::Mark { conn, seqs, counted_to: Vec::new(), seen: Some(true), archived: None, unread: Some(false), under_way }, String::new(), cx);
+    }
+
+    /// The person opened the items `which` picks: kept unread no longer.
+    pub(crate) fn activity_opened(&mut self, which: impl Fn(&ActivityItem) -> bool, cx: &mut Cx<Self>) {
+        let kept: Vec<u64> = self.activity.items.iter().filter(|i| i.kept_unread && which(i)).map(|i| i.seq).collect();
+        self.activity_mark_items_read(&kept, cx);
     }
 
     fn activity_show(&mut self, item: ActivityItem, cx: &mut Cx<Self>) {
@@ -1767,18 +2266,62 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
+    /// View ▸ Show's `filter`: the search's `kind:` set to it, the rest of the search kept.
     pub(crate) fn activity_set_filter(&mut self, filter: Filter, cx: &mut Cx<Self>) {
-        if self.activity.filter != filter {
-            self.activity.filter = filter;
-            self.activity.items.clear();
-            self.activity.selected.clear();
-            self.activity.confirm = None;
-            self.activity_sync_rows();
-            // The old filter's reply is discarded before the new list is fetched.
-            self.activity.again = self.activity.asking;
-            self.activity_ask(false, cx);
+        let mut query = self.activity.query.clone();
+        olo_kit::search::set_filter(&mut query, FIND_KEYS, "kind", filter.kind_word().as_slice());
+        self.activity_search_for(query, cx);
+    }
+
+    /// The search put back as `query` (a place gone back to), as its field shows it, with
+    /// the list already found for it: nothing asked.
+    pub(crate) fn activity_put_query(&mut self, query: String, cx: &mut Cx<Self>) {
+        let to = query.clone();
+        self.activity.search.update(cx, |s, cx| s.set_text(to, cx));
+        (self.activity.query, self.activity.too_long) = (query, false);
+        // (An answer on its way was asked for before this one: asked for again after it.)
+        self.activity.wanted += 1;
+        self.activity.again |= self.activity.asking;
+    }
+
+    /// The search put back as `query`, its field showing it, and the list asked for it.
+    pub(crate) fn activity_search_for(&mut self, query: String, cx: &mut Cx<Self>) {
+        let to = query.clone();
+        self.activity.search.update(cx, |s, cx| s.set_text(to, cx));
+        self.activity_set_query(query, cx);
+    }
+
+    /// The search now `query`: the list asked for again where what it asks changed (not for
+    /// a space, or a filter half typed). The last list stays till the new one comes. One too
+    /// long to ask for changes nothing but what is said beside the field: the last search
+    /// stays, with its list. Whatever it is now, a Back or Forward still on its way would put
+    /// another in its place, and goes no further.
+    pub(crate) fn activity_set_query(&mut self, query: String, cx: &mut Cx<Self>) {
+        if self.activity.too_long || self.activity.query != query {
+            self.navigation.cancel_visit();
+        }
+        let now = olo_armada_proto::now_ms();
+        let too_long = find_of(&query, now).is_err();
+        if std::mem::replace(&mut self.activity.too_long, too_long) != too_long {
             cx.invalidate();
         }
+        if too_long || self.activity.query == query {
+            return;
+        }
+        // (Both at one time: "the past week" is another a moment later.)
+        let was = Shown::of(&self.activity.query, self.status.as_ref(), now);
+        self.activity.query = query;
+        if Shown::of(&self.activity.query, self.status.as_ref(), now) == was {
+            cx.invalidate();
+            return;
+        }
+        self.activity.confirm = None;
+        self.activity.restart = true;
+        self.activity.wanted += 1;
+        // The last search's reply is let go of when it comes, and the new list asked for.
+        self.activity.again = self.activity.asking;
+        self.activity_ask(false, cx);
+        cx.invalidate();
     }
 
     pub(crate) fn activity_message(&mut self, msg: ActivityMsg, cx: &mut Cx<Self>) {
@@ -1810,8 +2353,22 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
-            ActivityMsg::Filter(_) | ActivityMsg::Archive(_) | ActivityMsg::RemoveFiles | ActivityMsg::ConfirmRemove if self.activity_save_busy() => {}
+            ActivityMsg::Archive(_) | ActivityMsg::RemoveFiles | ActivityMsg::ConfirmRemove if self.activity_save_busy() => {}
             ActivityMsg::Filter(i) => self.activity_set_filter(Filter::ALL.get(i).copied().unwrap_or_default(), cx),
+            ActivityMsg::Searched => {
+                let query = self.activity.search.read(cx).text(cx).to_owned();
+                self.activity_set_query(query, cx);
+            }
+            // (Asked again of the menu as it is now: a menu left open while a save began, or the
+            // host went, sent what was on when it opened.)
+            ActivityMsg::Command(place, command) => {
+                if self.activity_item_menu(Menu::new("Item"), place).find_action(&command).is_some_and(|a| a.enabled) {
+                    self.activity_command(&command, cx);
+                }
+            }
+            ActivityMsg::MarkRead(read) => self.activity_mark_read(read, cx),
+            ActivityMsg::CopyReference => self.activity_copy_reference(cx),
+            ActivityMsg::SelectNone => self.activity_select_none(cx),
             ActivityMsg::Context(row, at) => self.activity_context(row, at, cx),
             ActivityMsg::Picked => {
                 let rows: Vec<u64> = self.activity.items.iter().map(|i| i.seq).collect();
@@ -1822,7 +2379,7 @@ impl ArmadaApp {
             }
             ActivityMsg::Opened(row) => {
                 if let Some(item) = self.activity.items.get(row).cloned() {
-                    self.activity_show(item, cx);
+                    self.activity_show_item(item, cx);
                 }
             }
             ActivityMsg::Save | ActivityMsg::SaveAll if self.activity_save_busy() => {}
@@ -1888,10 +2445,15 @@ impl ArmadaApp {
                 }
             }
             ActivityMsg::FilesChecked(visit, reserved, action, files) => self.checked_activity_files(visit, reserved, action, files, cx),
-            ActivityMsg::FilesOpened(visit, action, result) => {
-                if self.activity_file_visit_is_current(&visit)
-                    && let Err(why) = result
-                {
+            ActivityMsg::FilesOpened(visit, action, opened, result) => {
+                // (A row opened was read as it was: marked unread since, it stays so.)
+                if let Some(opening) = &visit.opening {
+                    self.activity_files_opened(opening, &opened, cx);
+                }
+                if !self.activity_file_visit_is_current(&visit) {
+                    return;
+                }
+                if let Err(why) = result {
                     if action == FileAction::OpenRow {
                         self.toast = Some((why, true));
                         cx.invalidate();
@@ -1901,11 +2463,18 @@ impl ArmadaApp {
                 }
             }
             ActivityMsg::Archive(archived) => {
-                let chosen = self.activity_chosen();
+                // (Those that aren't already: one brought back is seen, which none kept
+                // unread may be made by this.)
+                let mut chosen = self.activity_chosen();
+                chosen.retain(|i| i.archived != archived);
                 let n = chosen.len() as u64;
+                if n == 0 {
+                    return;
+                }
+                let Some(under_way) = activity_marks::UnderWay::begin() else { return };
                 let seqs: Vec<u64> = chosen.iter().flat_map(|i| i.seqs.iter().copied()).collect();
                 let shown: BTreeSet<u64> = chosen.iter().map(|i| i.seq).collect();
-                let unseen_gone = chosen.iter().filter(|i| !i.seen).count() as u32;
+                let unseen_gone = chosen.iter().filter(|i| counted(i)).count() as u32;
                 let to = counted_in(chosen.iter().copied());
                 let said = if archived {
                     olo_kit::words::count(n, "1 item archived: it is under Archived.", "{n} items archived: they are under Archived.")
@@ -1917,9 +2486,11 @@ impl ArmadaApp {
                 self.activity.items.retain(|i| !shown.contains(&i.seq));
                 self.activity.total = self.activity.total.saturating_sub(shown.len() as u32);
                 self.activity.unseen = self.activity.unseen.saturating_sub(unseen_gone);
+                // (Drawn new no longer: brought back, it is seen.)
+                self.activity.fresh.forget(&shown.iter().copied().collect::<Vec<_>>());
                 self.activity.selected.clear();
                 self.activity_sync_rows();
-                self.activity_mark(seqs, Some(true), Some(archived), to, Some(said), None, cx);
+                self.activity_mark(seqs, to, Some(true), Some(archived), None, under_way, said, cx);
                 cx.invalidate();
             }
             ActivityMsg::RemoveFiles => {
@@ -1979,6 +2550,7 @@ impl ArmadaApp {
                     SavingEnd::Saved(folder) => say(self, olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
                 }
             }
+            ActivityMsg::Marked(of, answer) => self.activity_marked(of, answer, cx),
             ActivityMsg::Done(project, answer, said, told) => {
                 if let Some(nth) = told {
                     self.pins_told(nth, answer.is_ok(), cx);
@@ -1993,6 +2565,71 @@ impl ArmadaApp {
             ActivityMsg::SplitMoved => cx.invalidate(),
             ActivityMsg::Preview(pmsg) => self.activity_preview_message(pmsg, cx),
         }
+    }
+
+    /// Mark as Read (`read`) or Mark as Unread, of what is selected (not the archived; what
+    /// people did is never kept unread). Kept unread, an item stays new, and counted, till
+    /// the person reads it, opens it or archives it.
+    fn activity_mark_read(&mut self, read: bool, cx: &mut Cx<Self>) {
+        let chosen: Vec<u64> = self.activity_chosen().iter().filter(|i| !i.archived && (read || !is_persons(i))).map(|i| i.seq).collect();
+        if read {
+            self.activity_mark_items_read(&chosen, cx);
+            return;
+        }
+        self.activity_mark_items(&chosen, false, cx);
+    }
+
+    /// Items `chosen` (by their seq) read: seen, kept unread no longer, and drawn read.
+    fn activity_mark_items_read(&mut self, chosen: &[u64], cx: &mut Cx<Self>) {
+        self.activity_mark_items(chosen, true, cx);
+    }
+
+    /// Items `chosen` (by their seq) read, or kept unread; drawn so, and the tab's count
+    /// with them. Kept unread, each is counted, one the count had left out too.
+    fn activity_mark_items(&mut self, chosen: &[u64], read: bool, cx: &mut Cx<Self>) {
+        if chosen.is_empty() {
+            return;
+        }
+        let Some(under_way) = activity_marks::UnderWay::begin() else { return };
+        let of: HashSet<u64> = chosen.iter().copied().collect();
+        let to = counted_in(self.activity.items.iter().filter(|i| of.contains(&i.seq)));
+        let mut seqs = Vec::new();
+        for item in self.activity.items.iter_mut().filter(|i| of.contains(&i.seq)) {
+            let was = counted(item);
+            (item.seen, item.kept_unread) = (read, !read);
+            item.uncounted &= read;
+            match (was, counted(item)) {
+                (true, false) => self.activity.unseen = self.activity.unseen.saturating_sub(1),
+                (false, true) => self.activity.unseen += 1,
+                _ => {}
+            }
+            seqs.extend(item.seqs.iter().copied());
+        }
+        self.activity.fresh.forget(chosen);
+        // (Unread again, no file being opened reads it.)
+        for opening in self.activity.opening.iter().filter(|_| !read).filter_map(Weak::upgrade) {
+            if (Some(&opening.of.1), &opening.of.0) == (self.activity.tree_id.as_ref(), &self.activity.host) {
+                opening.rows.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| !of.contains(&r.seq));
+            }
+        }
+        self.activity_mark(seqs, to, Some(read), None, Some(!read), under_way, String::new(), cx);
+        cx.invalidate();
+    }
+
+    /// Copy Reference: a line for each item selected that an agent or a person can paste
+    /// anywhere, naming it and the command that shows it whole (`oa activity TREE show SEQ`).
+    fn activity_copy_reference(&mut self, cx: &mut Cx<Self>) {
+        let Some(tree) = self.activity.tree_id.clone() else { return };
+        let project = self.trees.iter().find(|t| t.tree_id == tree).map_or(tree.as_str(), |t| t.name.as_str()).to_owned();
+        let host = self.connected_host_id.as_deref().and_then(|id| self.config.hosts.iter().find(|h| h.id == id && !h.is_local())).map(crate::config::HostEntry::shown_label);
+        let chosen = self.activity_chosen();
+        if chosen.is_empty() {
+            return;
+        }
+        let n = chosen.len() as u64;
+        let text = chosen.iter().map(|item| olo_armada_proto::activity::reference(&tree, &project, item, host.as_deref())).collect::<Vec<_>>().join("\n");
+        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
+        self.say(olo_kit::words::count(n, "Copied a reference to 1 item.", "Copied references to {n} items."), false, cx);
     }
 
     /// `files` saved from the host, one after another, on a thread of their own.
@@ -2045,31 +2682,70 @@ impl ArmadaApp {
     pub(crate) fn build_activity_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
         let p = theme::palette();
         let rows = self.activity.items.len();
-        let archived = self.activity.filter == Filter::Archived;
+        let shown = self.activity_shown();
+        let archived = shown.archived;
+        let inner_w = avail_w - self.page_insets();
 
-        // The heading: what this is, the filter, and the count, right-aligned.
-        let mut head = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().flex_shrink_0();
+        // The heading: the search, 360 points wide where there is room, and the count,
+        // right-aligned; its filters' menus under it where the page is tall enough, else
+        // offered by the search as it is typed.
+        let searches = self.activity_searches();
+        let disabled_why = (!searches && self.status.is_some()).then(|| self.update_olo_to(OlderHost::Search));
+        let facets = self.activity_facets();
+        self.activity.search.update(cx, |s, cx| {
+            s.set_facets(facets.clone(), cx);
+            s.set_enabled(searches, cx);
+        });
+        let mut head = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().h(px(m::CONTROL_HEIGHT)).flex_shrink_0();
         if self.back_in_page() {
             head = head.child(olo_kit::widgets::ArrowButton::back("Show Agent Tree").on_click(cx.msg(Msg::ShowSidebar)));
         }
-        let filters: Vec<SharedString> = Filter::ALL.iter().map(|f| SharedString::from(f.label())).collect();
-        let chosen_filter = Filter::ALL.iter().position(|f| *f == self.activity.filter).unwrap_or(0);
-        let menu = MenuField::new("activity-filter", filters, chosen_filter)
-            .enabled(!self.activity.older && !self.activity_save_busy())
-            .on_change(cx.msg_with(|i: &usize| Msg::Activity(ActivityMsg::Filter(*i))));
-        head = head.child(div().flex_shrink_0().child(menu));
+        // (Its own width, given up only where the row is short of it: growing beside the
+        // spacer it took half the room, and moved as the count's words changed.)
+        let field = div().w(px(360.0)).flex_shrink().min_w_0().child(&self.activity.search).into_element();
+        head = head.child(match &disabled_why {
+            Some(why) => olo_kit::tip::on(field, "activity-search-older", why.clone()),
+            None => field,
+        });
         head = head.child(div().flex_1().min_w_0());
-        if self.activity.listed && rows > 0 {
-            let total = self.activity.total.max(rows as u32) as u64;
-            // (New as the rows draw it: unseen, or seen since the tab was shown. What people did
-            // is drawn new, never counted: as the tab's count isn't.)
-            let new = self.activity.items.iter().filter(|i| i.kind != ActivityKind::People && !i.archived && (!i.seen || self.activity.fresh.contains(&i.seq))).count() as u64;
-            let count = if new > 0 && !archived { olo_kit::tr!("{} new · {}", new, total) } else { total.to_string() };
-            head = head.child(StringView::new(count).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
+        if let Some(count) = self.activity_count_said(rows, &shown) {
+            let (text, tip) = match count {
+                CountSaid::Plain(said) => (StringView::new(said).dim(true), None),
+                CountSaid::SoFar(said) => (StringView::new(said).dim(true), Some(olo_kit::words::tr(SO_FAR))),
+                CountSaid::TooLong => (
+                    StringView::new("Search is too long").color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))),
+                    Some(olo_kit::words::tr("A search takes up to 32 words and filters. Use fewer or shorter words.")),
+                ),
+            };
+            let text = div().flex_shrink_0().child(text.small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW)).into_element();
+            head = head.child(match tip {
+                Some(tip) => olo_kit::tip::on(text, "activity-count", tip),
+                None => text,
+            });
         }
+        let roomy = avail_h >= 420.0;
+        let bar = roomy.then(|| {
+            let bar = FilterBar::new("activity-filters", self.activity.query.clone(), facets.clone())
+                .focus_first(&self.activity.first_filter)
+                .no_clear()
+                .max_width(inner_w)
+                .enabled(searches)
+                .drives(&self.activity.search)
+                .into_element();
+            match &disabled_why {
+                Some(why) => olo_kit::tip::on(div().w_full().child(bar).into_element(), "activity-filters-older", why.clone()),
+                None => div().w_full().child(bar).into_element(),
+            }
+        });
+        // (Its rows: the bar's menus, wrapped where they don't fit across.)
+        let bar_h = if roomy {
+            let rows = if FilterBar::width(&self.activity.query, &facets) > inner_w { 2.0 } else { 1.0 };
+            rows * m::CONTROL_HEIGHT + (rows - 1.0) * m::TIGHT + m::TIGHT
+        } else {
+            0.0
+        };
 
         // The list: new, the kind's icon, what, who, when; who and when go as it narrows.
-        let inner_w = avail_w - self.page_insets();
         let table_w = inner_w - 4.0 - olo_kit::widgets::SCROLL_BAR;
         const NEW_W: f32 = 14.0;
         const ICON_W: f32 = 24.0;
@@ -2098,21 +2774,21 @@ impl ArmadaApp {
         // (The list's order shown by its column's arrow, newest first where the person chose
         // none; none where the host sorts nothing, or the column isn't shown at this width.)
         let sorts = self.activity_sorts();
-        let shown = sorts.then(|| self.activity.sort.unwrap_or(NEWEST)).and_then(|s| names.iter().position(|n| *n == column_of(s.by)).map(|at| (at, s.up)));
+        let arrow = sorts.then(|| self.activity.sort.unwrap_or(NEWEST)).and_then(|s| names.iter().position(|n| *n == column_of(s.by)).map(|at| (at, s.up)));
         if self.activity.columns != names {
             self.activity.columns = names.clone();
         }
         {
             let mut state = self.activity.list.state_mut();
-            if state.sort != shown {
-                state.sort = shown;
+            if state.sort != arrow {
+                state.sort = arrow;
             }
         }
         let table = ColumnListView::new(cx, "activity-items", &self.activity.list, cols, rows, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
             let Some(item) = this.activity.items.get(cell.row) else { return };
             let p = theme::palette();
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
-            let new = !item.archived && (!item.seen || this.activity.fresh.contains(&item.seq));
+            let new = this.activity_drawn_new(item);
             match names.get(cell.column).copied().unwrap_or_default() {
                 "new" => {
                     if new {
@@ -2172,9 +2848,12 @@ impl ArmadaApp {
         let table = if self.activity.confirm.is_none() { table.on_open(cx.msg_with(|row: &usize| Msg::Activity(ActivityMsg::Opened(*row)))) } else { table };
         let table = if sorts { table.on_sort(cx.msg(Msg::Activity(ActivityMsg::Sorted))) } else { table };
 
-        let show_split = rows > 0 && self.activity.reading.is_none() && (self.conn.is_none() || self.activity.listed);
+        // (A search that found nothing keeps the preview, which says nothing is selected.)
+        let searched = shown.searches();
+        let show_split = (rows > 0 || searched) && self.activity.reading.is_none() && (self.conn.is_none() || self.activity.listed);
         let requests = self.signing_row(cx);
         let chrome_h = 2.0 * (m::CONTROL_HEIGHT + m::STACK)
+            + bar_h
             + if requests.is_some() { m::CONTROL_HEIGHT + self.signing_gap(cx) } else { 0. }
             + if self.activity.older { 2.0 * m::LABEL_ROW + m::STACK } else { 0.0 }
             + if self.activity.saving.is_some() { m::CONTROL_HEIGHT + 16.0 + m::STACK } else { 0.0 }
@@ -2192,9 +2871,13 @@ impl ArmadaApp {
             crate::armada_empty_well_for("notifications", "Reading Activity…", said, list_h)
         } else if self.conn.is_some() && !self.activity.listed {
             crate::armada_empty_well_for("notifications", "Reading Activity…", "", list_h)
+        } else if rows == 0 && searched && self.activity.so_far {
+            crate::armada_empty_well_for("notifications", "No Matching Items Yet", SO_FAR, list_h)
+        } else if rows == 0 && searched {
+            crate::armada_empty_well_for("notifications", "No Matching Items", "", list_h)
         } else if rows == 0 && archived {
             crate::armada_empty_well_for("archive", "Nothing Archived", "An item archived leaves the list and the tab’s count, and is kept here till you bring it back.", list_h)
-        } else if rows == 0 && self.activity.filter != Filter::All {
+        } else if rows == 0 && shown.narrows() {
             crate::armada_empty_well_for("notifications", "Nothing Here", "Nothing of this kind has happened in this tree yet.", list_h)
         } else if rows == 0 {
             crate::armada_empty_well_for("notifications", "Nothing Yet", "Files your agents send, pins they make, and what they need from you appear here.", list_h)
@@ -2215,8 +2898,9 @@ impl ArmadaApp {
             div().flex_1().min_h_0().w_full().child(list).into_element()
         };
 
+        let heading = div().flex().flex_col().w_full().flex_shrink_0().gap(px(m::TIGHT)).child(head).children(bar);
         let mut page =
-            div().size_full().flex().flex_col().gap(px(m::STACK)).child(div().flex().flex_col().w_full().flex_shrink_0().gap(px(self.signing_gap(cx))).child(head).children(requests)).child(middle);
+            div().size_full().flex().flex_col().gap(px(m::STACK)).child(div().flex().flex_col().w_full().flex_shrink_0().gap(px(self.signing_gap(cx))).child(heading).children(requests)).child(middle);
         if let Some(agent) = self.agents.iter().find(|agent| self.selected_agent.as_ref() == Some(&agent.handle) && agent.codex_wait_menu_dismissals != 0) {
             page = page.child(StringView::new(olo_kit::tr!("{} · Faster-model menus dismissed · {}", agent.handle, agent.codex_wait_menu_dismissals)).small(true).dim(true).wrap(true));
         }
@@ -2254,49 +2938,32 @@ impl ArmadaApp {
             page = page.child(crate::beos_alert_card("activity-remove-alert", "warning", WARNING_AMBER, title, vec![StringView::new(detail).small(true).dim(true).wrap(true).into_element()], actions));
         }
 
-        // The footer, in the rules' order: what acts on the selection, then the time the
-        // list was checked.
+        // The footer: Save, the default, Save All, and More, the Item menu; then the time the
+        // list was checked. As the page narrows the time goes first, then Save All: More has
+        // all of it.
         let ready = self.activity.confirm.is_none() && self.conn.is_some();
-        let idle = self.activity.saving.is_none() && ready;
         let can_save = !self.activity_save_busy() && ready;
-        let any = !chosen.is_empty();
         let files: Vec<&Delivery> = chosen.iter().filter_map(|i| i.file.as_ref()).collect();
-        let saved_any = files.iter().any(|f| self.activity_saved_path(&f.item_id).is_some());
         let unsaved_files = files.iter().filter(|f| self.activity_saved_path(&f.item_id).is_none()).count();
         let unsaved_all = self.activity.items.iter().filter_map(|i| i.file.as_ref()).filter(|f| self.activity_saved_path(&f.item_id).is_none()).count();
         let mut footer = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0();
         let save_label = if unsaved_files > 1 { olo_kit::words::count(unsaved_files as u64, "Save {n} File", "Save {n} Files") } else { olo_kit::tr!("Save").to_owned() };
         let save_default = unsaved_files > 0 && can_save && self.page_default();
         let checked = self.activity.checked.map(|at| olo_kit::tr!("Checked {}", crate::hhmm(at)));
-        let (archive, archive_tip) = if archived { ("Unarchive", "Back to the list and its count.") } else { ("Archive", "Out of the list and the tab’s count, for you alone: under Archived.") };
-        // (What else the footer holds, in the order it gives way as the page narrows: the
-        // time checked, then each button, every one only where it fits whole beside Save and
-        // all before it, as wide as it measures in the language shown. By widths sized for
-        // English, a folded page 284 to 300 points wide set German's "Geprüft um 7:10 PM"
-        // 7.5 points past its side, found-6 c. The page's own width: `inner_w`.)
+        // (Each part only where it fits whole beside Save and More, as wide as it measures in
+        // the language shown: Save All kept longer than the time. The page's own width:
+        // `inner_w`.)
         let shows = {
-            let button = |label: &'static str| olo_kit::widgets::button_width(label, false);
-            // (Save, its ring where it is the default, and the gap before the room between.
-            // Its label is in the language shown already, as `Button::new` shows it: measured
-            // as it is, never looked up again.)
-            let mut room = inner_w - olo_kit::widgets::button_width_of(save_label.clone(), false) - if save_default { 2.0 * olo_kit::widgets::DEFAULT_RING } else { 0.0 } - m::TIGHT;
+            let more_w = olo_kit::widgets::button_width("More", false) + olo_kit::widgets::MENU_MARK_ROOM;
+            let mut room =
+                inner_w - olo_kit::widgets::button_width_of(save_label.clone(), false) - if save_default { 2.0 * olo_kit::widgets::DEFAULT_RING } else { 0.0 } - m::TIGHT - more_w - m::TIGHT;
+            let save_all = olo_kit::widgets::button_width("Save All", false) + m::TIGHT <= room;
+            if save_all {
+                room -= olo_kit::widgets::button_width("Save All", false) + m::TIGHT;
+            }
             let checked_w = checked.as_ref().map(|c| f32::from(style::text_width(c.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil());
-            let mut fits = true;
-            let mut next = |width: Option<f32>| {
-                let Some(width) = width else { return false };
-                fits = fits && width + m::TIGHT <= room;
-                if fits {
-                    room -= width + m::TIGHT;
-                }
-                fits
-            };
-            let checked = next(checked_w);
-            let open = next(Some(button("Open")));
-            let save_all = next(Some(button("Save All")));
-            let archive = next(Some(button(archive)));
-            let folder = next(Some(button("Show in Folder")));
-            let remove = next(Some(button("Remove File…")));
-            FooterShows { checked, open, save_all, archive, folder, remove }
+            let checked = save_all && checked_w.is_some_and(|w| w + m::TIGHT <= room);
+            FooterShows { checked, save_all }
         };
         footer = footer.child(
             Button::new(save_label)
@@ -2313,30 +2980,114 @@ impl ArmadaApp {
                     .on_click(cx.msg(Msg::Activity(ActivityMsg::SaveAll))),
             );
         }
-        if shows.open {
-            let open_tip = if files.is_empty() { "Select a saved file to open it." } else if !saved_any { "Save it first: it is opened from this computer." } else { "Opens with this computer’s app for its kind; a program is never opened." };
-            footer = footer.child(Button::new("Open").enabled(saved_any && idle).tip(open_tip).on_click(cx.msg(Msg::Activity(ActivityMsg::Open))));
-        }
-        if shows.folder {
-            footer = footer.child(Button::new("Show in Folder").enabled(saved_any && idle).on_click(cx.msg(Msg::Activity(ActivityMsg::ShowInFolder))));
-        }
-        if shows.archive {
-            footer = footer.child(Button::new(archive).enabled(any && can_save && !self.activity.older).tip(archive_tip).on_click(cx.msg(Msg::Activity(ActivityMsg::Archive(!archived)))));
-        }
-        if shows.remove {
-            footer = footer.child(
-                Button::new("Remove File…")
-                    .enabled(!files.is_empty() && can_save)
-                    .tip("Deletes the selected files from the host, for everyone.")
-                    .on_click(cx.msg(Msg::Activity(ActivityMsg::RemoveFiles))),
-            );
-        }
+        let more_menu = self.activity_item_menu(Menu::new("More"), ItemPlace::More);
+        let view = cx.view_ref();
+        let more = Button::new("More").menu().on_click(move |_: &olo_kit::ClickEvent, wcx| {
+            let at = wcx.listener_bounds();
+            olo_kit::menu::popup(wcx, more_menu.clone(), at, olo_kit::Corner::BottomLeft, move |command, wcx| {
+                view.send(wcx, Msg::Activity(ActivityMsg::Command(ItemPlace::More, command.to_owned())));
+            });
+        });
+        footer = footer.child(more);
         footer = footer.child(div().flex_1().min_w_0());
         if let Some(checked) = checked.filter(|_| shows.checked) {
             footer = footer.child(StringView::new(checked).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
         }
         page.child(footer).into_element()
     }
+
+    /// What the heading counts, right of the search: "12 new · 340"; narrowed by the search,
+    /// "8 of 340", or "the newest 5,000 found" where it found more, or "8 found so far" while
+    /// the host still stores what it searches; with several selected, "12 of 340 selected"
+    /// while the list has more than is loaded (Select All takes the rows loaded), else "12
+    /// selected". Before all of them, that the field holds a search too long to ask for.
+    /// Nothing before the first list, or with none.
+    fn activity_count_said(&self, rows: usize, shown: &Shown) -> Option<CountSaid> {
+        use CountSaid::{Plain, SoFar, TooLong};
+        let a = &self.activity;
+        if a.too_long {
+            return Some(TooLong);
+        }
+        if !a.listed {
+            return None;
+        }
+        let number = |n: u64| style::thousands(n as usize);
+        let total = a.total.max(rows as u32) as u64;
+        if a.selected.len() >= 2 {
+            let selected = number(a.selected.len() as u64);
+            return Some(Plain(if a.more && !a.capped { olo_kit::tr!("{} of {} selected", selected, number(total)) } else { olo_kit::tr!("{} selected", selected) }));
+        }
+        if shown.narrows() {
+            if a.capped {
+                return Some(Plain(olo_kit::tr!("the newest {} found", number(FIND_MOST as u64))));
+            }
+            if a.so_far {
+                return Some(SoFar(olo_kit::tr!("{} found so far", number(total))));
+            }
+            // (Fewer than it found: from before the host counted what was just archived.)
+            let whole = a.counts.as_ref().map(|c| if shown.archived { c.archived } else { c.all }).filter(|n| u64::from(*n) >= total);
+            return Some(Plain(match whole {
+                Some(whole) => olo_kit::tr!("{} of {}", number(total), number(u64::from(whole))),
+                None => number(total),
+            }));
+        }
+        if rows == 0 {
+            return None;
+        }
+        // (New as the rows draw it: unseen, or seen since the tab was shown. What people did,
+        // or is listed for the record, is drawn new and not counted: nor is it by the tab.)
+        let new = a.items.iter().filter(|i| countable(i) && self.activity_drawn_new(i)).count() as u64;
+        Some(Plain(if new > 0 { olo_kit::tr!("{} new · {}", number(new), number(total)) } else { number(total) }))
+    }
+
+    /// The search's filters, each value with how many items of the whole list have it, as
+    /// the host last counted them: the kind (the archived apart, last) and who.
+    fn activity_facets(&self) -> Rc<Vec<Facet>> {
+        let tr = olo_kit::words::tr;
+        let counts = self.activity.counts.as_ref();
+        let of = |kinds: &[ActivityKind]| counts.map(|c| c.kinds.iter().filter(|(k, _)| kinds.contains(k)).map(|(_, n)| *n as usize).sum());
+        let mut kind = Facet::new("kind", tr("Kind")).any(tr("All Kinds")).multiple();
+        for filter in &Filter::ALL[1..6] {
+            kind = kind.value(filter.kind_word().unwrap_or_default(), tr(filter.label()), of(&filter.kinds()));
+        }
+        kind = kind.value("archived", tr("Archived"), counts.map(|c| c.archived as usize));
+        let mut by = Facet::new("by", tr("By")).also("who").any(tr("Anyone")).multiple();
+        for (who, n) in counts.map_or(&[][..], |c| c.by.as_slice()) {
+            by = by.value(who.clone(), who.clone(), Some(*n as usize));
+        }
+        // (Typed and suggested: when, and whether the person has seen it.)
+        let when = Facet::new("when", tr("When")).typed_only().value("today", tr("Today"), None).value("yesterday", tr("Yesterday"), None).value("week", tr("Past Week"), None).value(
+            "month",
+            tr("Past Month"),
+            None,
+        );
+        let is = Facet::new("is", tr("Status")).typed_only().value("new", tr("New Items"), None).value("seen", tr("Seen Items"), None);
+        Rc::new(vec![kind, by, when, is])
+    }
+}
+
+/// What stands right of the search ([`ArmadaApp::activity_count_said`]).
+#[derive(Debug, PartialEq)]
+enum CountSaid {
+    Plain(String),
+    /// What a host still storing its history's words has found.
+    SoFar(String),
+    /// The field holds a search too long to ask for.
+    TooLong,
+}
+
+/// Why what a search found isn't all of it, and what comes of it.
+const SO_FAR: &str = "The host is still reading its older history, once after an update. This search runs again when that is done.";
+
+/// Whether the tab's count of what isn't seen can have `item`: not what people did, nor what
+/// the host says it leaves out.
+fn countable(item: &ActivityItem) -> bool {
+    item.kind != ActivityKind::People && !item.uncounted
+}
+
+/// Whether the tab's count of what isn't seen has `item` now.
+fn counted(item: &ActivityItem) -> bool {
+    countable(item) && !item.seen && !item.archived
 }
 
 /// The neutral ink of what is new: slate, never a status colour.
@@ -2396,8 +3147,8 @@ pub(super) fn who_cell(g: &mut Painter, cell: &mut Cell, person: Option<olo_kit:
 
 /// A host's files as items, where its daemon has no Activity: newest first, each seen
 /// (the host keeps no marks to say otherwise), under All and Files alone.
-fn files_alone(files: Vec<Delivery>, filter: Filter) -> ActivityPage {
-    if !matches!(filter, Filter::All | Filter::Files) {
+fn files_alone(files: Vec<Delivery>, shown: &Shown) -> ActivityPage {
+    if shown.archived || !(shown.kinds.is_empty() || shown.kinds.contains(&ActivityKind::File)) {
         return ActivityPage::default();
     }
     let mut files: Vec<Delivery> = files.into_iter().filter(|f| f.owner.is_sent()).collect();
@@ -2427,7 +3178,9 @@ fn files_alone(files: Vec<Delivery>, filter: Filter) -> ActivityPage {
                 count: 1,
                 seen: true,
                 archived: false,
+                kept_unread: false,
                 counted_to: None,
+                uncounted: false,
                 file: Some(f),
             }
         })
@@ -2457,7 +3210,9 @@ fn counted_in<'a>(items: impl IntoIterator<Item = &'a ActivityItem>) -> Vec<PinC
 /// where it goes on to `reach`: a host that gives a few at a time leaves the rest to the
 /// scroll.
 fn filled<E>(mut page: ActivityPage, want: u32, reach: Option<u64>, sorted: bool, mut ask: impl FnMut(&[ActivityItem], u32) -> Result<ActivityPage, E>) -> Result<ActivityPage, E> {
-    let most = if reach.is_some() { want.max(ACTIVITY_REACH as u32) } else { want };
+    // (As many pages as the row followed may be down: a list goes past its reach for what is
+    // still asked or kept unread there.)
+    let most = if reach.is_some() { want.max(page.total) } else { want };
     for _ in 0..=most.div_ceil(ACTIVITY_PAGE_MAX) {
         let had = page.items.len() as u32;
         let reaching = reach.is_some_and(|seq| !page.items.iter().any(|i| i.seq == seq));
@@ -2493,21 +3248,48 @@ fn next_part(listed: &[ActivityItem], sorted: bool, page: ActivityPage) -> (Vec<
 
 // Locate the exact event before moving the window. Activity groups
 // messages and other events, so a former row can now be part of another.
-pub(super) fn visit_page(conn: &ArmadaConn, tree_id: String, filter: Filter, sort: Option<ActivitySort>, seq: u64) -> Result<Option<ActivityPage>, ()> {
+// `fresh`: the rows drawn new still, as the list itself tells the host; `counts`: the host
+// says the whole history's counts, for the filters. The list down to the event, and whether
+// it is in it: where it isn't, the first page.
+pub(super) fn visit_page(conn: &ArmadaConn, tree_id: String, shown: Shown, fresh: Vec<u64>, sort: Option<ActivitySort>, counts: bool, seq: u64) -> Result<(ActivityPage, bool), ()> {
+    let first = std::cell::Cell::new(counts);
     let ask = |before_seq, skip| {
-        let req = Request::ActivityList { tree_id: tree_id.clone(), kinds: filter.kinds(), archived: filter == Filter::Archived, before_seq, limit: ACTIVITY_PAGE_MAX, news_after: None, sort, skip };
+        let counts = first.replace(false);
+        let req = match &shown.find {
+            Some(find) => Request::ActivitySearch {
+                tree_id: tree_id.clone(),
+                find: find.clone(),
+                kinds: Vec::new(),
+                archived: false,
+                before_seq,
+                limit: ACTIVITY_PAGE_MAX,
+                news_after: None,
+                sort,
+                skip,
+                counts,
+                fresh: fresh.clone(),
+            },
+            None => {
+                Request::ActivityList { tree_id: tree_id.clone(), kinds: shown.kinds.clone(), archived: shown.archived, before_seq, limit: ACTIVITY_PAGE_MAX, news_after: None, sort, skip, counts }
+            }
+        };
         match conn.call(req) {
             Ok(ResponseData::Activity(page)) if page.reading.is_none() => Ok(page),
             _ => Err(()),
         }
     };
     let mut page = ask(None, 0)?;
+    let (one, more) = (page.items.len(), page.more);
     loop {
         if page.items.iter().any(|i| i.seq == seq || i.seqs.contains(&seq)) {
-            return Ok(Some(page));
+            return Ok((page, true));
         }
-        if !page.more || page.items.is_empty() || page.items.len() >= ACTIVITY_REACH {
-            return Ok(None);
+        // (To its end: a list goes past its reach for what is still asked or kept unread
+        // there, and a search stops where the host does.)
+        if !page.more || page.items.is_empty() {
+            page.items.truncate(one);
+            page.more = more;
+            return Ok((page, false));
         }
         let (before, skip) = page_after(&page.items, sort.is_some());
         let (next, more) = next_part(&page.items, sort.is_some(), ask(before, skip)?);
@@ -2539,14 +3321,11 @@ fn many_new(arrivals: &[Arrival]) -> (String, String) {
     (title, body)
 }
 
-/// Which of the Activity page's footer's parts it has room for (Save it always has).
+/// Which of the Activity page's footer's parts it has room for (Save and More it always
+/// has).
 struct FooterShows {
     checked: bool,
-    open: bool,
     save_all: bool,
-    archive: bool,
-    folder: bool,
-    remove: bool,
 }
 
 #[cfg(test)]
@@ -2699,9 +3478,1041 @@ pub(crate) mod tests {
             count: 1,
             seen: false,
             archived: false,
+            kept_unread: false,
             counted_to: None,
+            uncounted: false,
             file: None,
         }
+    }
+
+    /// What a daemon that keeps the person's marks answers of Activity's `items`, given newest
+    /// first: a page of them, past the ones the window has, the archived where it asks for
+    /// them; a search's by its words, who, and its `is:` (new is what isn't seen, or what the
+    /// window says it still draws new, never the archived);
+    /// and a mark, an item kept unread marked seen only by Mark as Read, one archived seen.
+    /// None for any other request.
+    pub(crate) fn activity_answer(request: &Request, items: &mut [ActivityItem]) -> Option<ResponseData> {
+        let (find, archived, before, skip, limit, counts, fresh) = match request {
+            Request::ActivityList { archived, before_seq, skip, limit, counts, .. } => (None, *archived, before_seq, skip, limit, counts, None),
+            Request::ActivitySearch { find, archived, before_seq, skip, limit, counts, fresh, .. } => (Some(find), *archived || find.archived, before_seq, skip, limit, counts, Some(fresh)),
+            Request::ActivityMark { seqs, seen, archived, unread, .. } => {
+                for item in items.iter_mut().filter(|i| seqs.contains(&i.seq)) {
+                    item.archived = archived.unwrap_or(item.archived);
+                    if item.archived {
+                        (item.seen, item.kept_unread) = (true, false);
+                        continue;
+                    }
+                    match (seen, unread) {
+                        (_, Some(true)) => (item.seen, item.kept_unread) = (false, true),
+                        (Some(seen), Some(false)) => (item.seen, item.kept_unread) = (*seen, false),
+                        (Some(seen), None) if !item.kept_unread => item.seen = *seen,
+                        _ => {}
+                    }
+                }
+                return Some(ResponseData::Ok);
+            }
+            _ => return None,
+        };
+        let new = |i: &ActivityItem| !i.archived && (!i.seen || fresh.is_some_and(|f| f.contains(&i.seq)));
+        let said = |f: &ActivityFind, i: &ActivityItem| {
+            f.terms.iter().all(|t| match t.key.as_deref() {
+                None => t.any.iter().any(|w| i.line.to_lowercase().contains(w)) != t.not,
+                Some("by") => t.any.iter().any(|w| i.by.as_ref() == Some(w)) != t.not,
+                Some(_) => true,
+            })
+        };
+        let found: Vec<ActivityItem> = items.iter().filter(|i| i.archived == archived && find.is_none_or(|f| f.matches_seen(!new(i)) && said(f, i))).cloned().collect();
+        let mut rest = found.iter().filter(|i| before.is_none_or(|b| i.seq < b)).skip(*skip as usize);
+        let listed: Vec<ActivityItem> = rest.by_ref().take(*limit as usize).cloned().collect();
+        Some(ResponseData::Activity(ActivityPage {
+            total: found.len() as u32,
+            unseen: items.iter().filter(|i| !i.seen && i.kind != ActivityKind::People).count() as u32,
+            more: rest.next().is_some(),
+            items: listed,
+            marked: true,
+            counts: counts.then(|| {
+                let mut by: BTreeMap<String, u32> = BTreeMap::new();
+                items.iter().filter_map(|i| i.by.clone()).for_each(|who| *by.entry(who).or_default() += 1);
+                ActivityCounts { all: items.len() as u32, by: by.into_iter().collect(), ..ActivityCounts::default() }
+            }),
+            ..ActivityPage::default()
+        }))
+    }
+
+    /// Whether a test's host holds the searches it is asked, till the test lets them go.
+    pub(crate) type Held = Arc<(Mutex<bool>, std::sync::Condvar)>;
+
+    pub(crate) fn hold(held: &Held, holds: bool) {
+        *held.0.lock().unwrap() = holds;
+        held.1.notify_all();
+    }
+
+    /// A window on Activity whose host answers for `items` as [`activity_answer`] does. What
+    /// the window asked of it comes on the receiver.
+    fn marking_window(name: &str, items: Vec<ActivityItem>) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>, crate::test_dir::TestDir) {
+        marking_window_held(name, items, Held::default())
+    }
+
+    /// Waits while `held` holds.
+    pub(crate) fn let_go(held: &Held) {
+        drop(held.1.wait_while(held.0.lock().unwrap(), |holds| *holds).unwrap());
+    }
+
+    /// [`marking_window`], a search answered from the items as they are once `held` lets it go.
+    fn marking_window_held(name: &str, items: Vec<ActivityItem>, held: Held) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>, crate::test_dir::TestDir) {
+        let host = Mutex::new(items);
+        window_on_host(name, move |request| {
+            if matches!(request, Request::ActivitySearch { .. }) {
+                let_go(&held);
+            }
+            Ok(activity_answer(request, &mut host.lock().unwrap()).unwrap_or(ResponseData::Ok))
+        })
+    }
+
+    /// A window on Activity whose host, with everything this build asks of one, answers as
+    /// `answer` does. What the window asked of it comes on the receiver, once answered.
+    fn window_on_host(
+        name: &str,
+        answer: impl Fn(&Request) -> crate::projects::test_host::Answer + Send + Sync + 'static,
+    ) -> (olo_kit::WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>, crate::test_dir::TestDir) {
+        use crate::projects::test_host::{ask, serve};
+        let dir = crate::test_dir::TestDir::new(name);
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, answer);
+        let conn = file_control_conn(sock);
+        let status: olo_armada_proto::DaemonStatus = serde_json::from_value(serde_json::json!({
+            "version": "test", "protocol_version": olo_armada_proto::PROTOCOL_VERSION, "pid": 1, "user": "person", "home": "/home/person",
+            "uptime_secs": 1, "trees": 1, "live_agents": 0, "connected_users": 1, "activity": true, "activity_sort": true, "activity_detail": true,
+            "activity_search": true, "activity_show": true, "activity_unread": true
+        }))
+        .unwrap();
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 1000.0, 720.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, move |app, cx| {
+            (app.connecting, app.conn, app.status) = (false, Some(conn), Some(status));
+            (app.active_tree, app.activity.tree_id, app.tab) = (Some("t".into()), Some("t".into()), MainTab::Activity);
+            app.activity_ask(false, cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the list to come", |app, _| app.activity.listed);
+        no_list_asked(&window, "the list drawn");
+        (window, asked, dir)
+    }
+
+    /// Waits till no list is asked for, nor the next page of the one listed, which is asked for
+    /// as that is first drawn.
+    fn no_list_asked(window: &olo_kit::WindowHandle<ArmadaApp>, what: &str) {
+        for _ in 0..2 {
+            olo_kit::lint::until_drawn(window, what, |app, _| !app.activity.asking);
+            crate::projects::test_host::ask(window, |_, _| ());
+        }
+    }
+
+    /// The next mark the window asked of the host: its seqs, seen and unread (what was
+    /// asked before it let go).
+    fn next_mark(asked: &std::sync::mpsc::Receiver<Request>) -> (Vec<u64>, Option<bool>, Option<bool>) {
+        loop {
+            match asked.recv_timeout(crate::projects::test_host::WAIT).expect("a mark reaches the host") {
+                Request::ActivityMark { seqs, seen, unread, .. } => return (seqs, seen, unread),
+                _ => continue,
+            }
+        }
+    }
+
+    /// The rows listed once the marks made are on the host and the list has come after them,
+    /// each with whether it is drawn new.
+    fn rows_settled(window: &olo_kit::WindowHandle<ArmadaApp>, what: &str) -> Vec<(u64, bool)> {
+        olo_kit::lint::until_drawn(window, what, |app, _| app.activity.marks.is_empty() && !app.activity.asking && !app.activity.again);
+        rows_new(window, what)
+    }
+
+    /// Each menu item as a person reads it: its words, its command and whether it is on.
+    fn said(menu: &Menu) -> Vec<(String, String, bool)> {
+        menu.entries("olo.armada").entries.into_iter().map(|e| (e.label, e.command, e.enabled)).collect()
+    }
+
+    /// The Item menu is one list, the same on the menu bar, over a row and under the
+    /// footer's More, for the same selection: the bar's Stop Saving aside, there to be found
+    /// while nothing is saved. (Fault it catches: a command added to one place and not the
+    /// others, or on in one and off in another, as the context menu and the footer were
+    /// before: the row's menu had no Open Selected Activity and the footer no Copy.)
+    #[test]
+    fn the_item_menu_is_the_same_on_the_bar_over_a_row_and_under_more() {
+        use crate::projects::test_host::{WAIT, ask};
+        use olo_kit::{MouseButton, point, px};
+        let _lint = olo_kit::lint::Lint::new();
+        let items = vec![
+            file_control_row(3, "a", "a.txt", b"a"),
+            ActivityItem { by: Some("b-1".into()), line: "b-1 stopped".into(), ..item(2) },
+            ActivityItem { kind: ActivityKind::People, person: Some("dana".into()), line: "dana added deploy".into(), ..item(1) },
+        ];
+        let (window, _asked, _dir) = marking_window("activity-item-menus", items);
+        ask(&window, |app, cx| {
+            app.activity.selected = BTreeSet::from([3, 2]);
+            app.activity_sync_rows();
+            cx.invalidate();
+        });
+        let bar = ask(&window, |app, cx| app.menus(cx).into_iter().find(|m| m.title == "Item").map(|m| said(&m)).expect("an Item menu on the bar"));
+        ask(&window, |app, cx| app.activity_message(ActivityMsg::Context(0, point(px(200.0), px(200.0))), cx));
+        let row = ask(&window, |_, cx| olo_kit::menu::shown(cx).map(|m| said(&m)).expect("the row's menu is shown"));
+        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        let more = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("More")).expect("More in the footer");
+        let at = point(px(more.x + more.width / 2.0), px(more.y + more.height / 2.0));
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        for pressed in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, pressed)).recv_timeout(WAIT).unwrap();
+        }
+        let under_more = ask(&window, |_, cx| olo_kit::menu::shown(cx).map(|m| said(&m)).expect("More's menu is shown"));
+        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        let not_saving: Vec<_> = bar.iter().filter(|(_, command, _)| command != "activity.stop").cloned().collect();
+        assert_eq!(bar.iter().find(|e| e.1 == "activity.stop").map(|e| e.2), Some(false), "the bar's Stop Saving is there, off");
+        assert_eq!(row, not_saving, "over a row");
+        assert_eq!(under_more, not_saving, "under More");
+        let commands: Vec<&str> = not_saving.iter().map(|e| e.1.as_str()).collect();
+        assert_eq!(
+            commands,
+            ["activity.visit", "activity.save", "activity.save_all", "activity.open", "activity.show", "activity.read", "activity.copy_reference", "activity.archive", "activity.remove"]
+        );
+        window.close();
+    }
+
+    /// ⌥⌘W R (Mark as Read or Unread), pressed with each platform's keys, says and does
+    /// what the selection asks: Mark as Unread on an item read, kept unread on the host,
+    /// new again and counted; then Mark as Read, read on the host. What people did is never
+    /// kept unread: with only theirs selected it is off. (Fault it catches: the chord doing
+    /// the other of what the menu says, or reaching nothing in Activity's chord group, or
+    /// marking a person's row unread, which the tab never counts.)
+    #[test]
+    fn mark_as_read_and_unread_says_and_does_what_the_selection_asks() {
+        use crate::projects::test_host::{WAIT, ask};
+        use olo_protocol::shortcuts::Platform;
+        let Some(platform) = crate::command_keys::keys_of_run("activity_tab::tests::mark_as_read_and_unread_says_and_does_what_the_selection_asks") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let items = vec![
+            ActivityItem { by: Some("b-1".into()), line: "b-1 stopped".into(), seen: true, ..item(2) },
+            ActivityItem { kind: ActivityKind::People, person: Some("dana".into()), line: "dana added deploy".into(), seen: true, ..item(1) },
+        ];
+        let (window, asked, _dir) = marking_window("activity-mark-read", items);
+        let read_item = |window: &olo_kit::WindowHandle<ArmadaApp>| {
+            ask(window, |app, cx| {
+                let menu = app.menus(cx).into_iter().find(|m| m.title == "Item").unwrap();
+                said(&menu).into_iter().find(|e| e.1 == "activity.read").map(|e| (e.0, e.2)).unwrap()
+            })
+        };
+        // (⌥⌘W, as the platform's keys send it to a terminal-style window, the command key
+        // with Shift; then R alone.)
+        let press = |window: &olo_kit::WindowHandle<ArmadaApp>| {
+            ask(window, move |_, cx| if platform == Platform::Windows { cx.headless_key("ctrl-alt-w") } else { cx.headless_command_key("ctrl-alt-shift-w") }).recv_timeout(WAIT).unwrap();
+            ask(window, |_, cx| cx.headless_key("r")).recv_timeout(WAIT).unwrap();
+            ask(window, |_, _| ());
+        };
+        ask(&window, |app, cx| {
+            app.activity_select(2, cx);
+            app.activity.list.focus(cx);
+        });
+        let _ = asked.try_iter().count();
+        assert_eq!(read_item(&window), ("Mark as Unread".to_owned(), true), "a read item is offered unread");
+        press(&window);
+        assert_eq!(next_mark(&asked), (vec![2], Some(false), Some(true)), "Mark as Unread, asked of the host");
+        let (new, unseen) = ask(&window, |app, _| (app.activity_drawn_new(&app.activity.items[0]), app.activity_unseen()));
+        assert_eq!((new, unseen, read_item(&window).0.as_str()), (true, 1, "Mark as Read"));
+        press(&window);
+        assert_eq!(next_mark(&asked), (vec![2], Some(true), Some(false)), "Mark as Read, asked of the host");
+        assert_eq!((ask(&window, |app, _| app.activity_unseen()), read_item(&window).0.as_str()), (0, "Mark as Unread"));
+        // (What people did alone: never kept unread.)
+        ask(&window, |app, cx| app.activity_select(1, cx));
+        assert_eq!(read_item(&window), ("Mark as Unread".to_owned(), false));
+        window.close();
+    }
+
+    /// An item kept unread stays new and counted in the tab's count as the person goes to
+    /// another tab and comes back, and the host is told nothing that reads it: the marks
+    /// put on what the person looks at leave it. (Fault it catches: coming back to the tab
+    /// marked everything listed seen, so Mark as Unread lasted till the next look.)
+    #[test]
+    fn an_item_kept_unread_stays_new_and_counted_across_tabs() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let items = vec![ActivityItem { by: Some("b-1".into()), line: "b-1 stopped".into(), seen: true, ..item(2) }, ActivityItem { by: Some("b-2".into()), line: "b-2 stopped".into(), ..item(1) }];
+        let (window, asked, _dir) = marking_window("activity-kept-unread", items);
+        ask(&window, |app, cx| {
+            app.activity_select(2, cx);
+            app.command("activity.read", cx);
+        });
+        // (Kept unread on the host before the list is asked again; what was asked till then
+        // let go: only what comes after counts.)
+        assert_eq!(next_mark(&asked), (vec![2], Some(false), Some(true)));
+        // (In front, as the window a person uses is: a look marks the other item, and it alone.)
+        ask(&window, |_, cx| cx.headless_active(true));
+        assert_eq!(next_mark(&asked), (vec![1], Some(true), None));
+        let _ = asked.try_iter().count();
+        for tab in [MainTab::Agent, MainTab::Activity, MainTab::Board, MainTab::Activity] {
+            ask(&window, move |app, cx| app.message(Msg::SelectTab(tab.index()), cx));
+            ask(&window, |app, cx| app.activity_ask(false, cx));
+            olo_kit::lint::until_drawn(&window, "the list asked again", |app, _| !app.activity.asking);
+        }
+        let read_it = asked.try_iter().any(|r| matches!(r, Request::ActivityMark { seqs, seen: Some(true), .. } if seqs.contains(&2)));
+        let (kept, new, unseen) = ask(&window, |app, _| {
+            let item = app.activity.items.iter().find(|i| i.seq == 2).unwrap().clone();
+            (item.kept_unread, app.activity_drawn_new(&item), app.activity_unseen())
+        });
+        assert!(!read_it, "a look at the tab marked the item kept unread seen");
+        assert_eq!((kept, new), (true, true));
+        assert!(unseen >= 1, "the tab's count left out the item kept unread");
+        window.close();
+    }
+
+    /// View ▸ Show ▸ Files changes the search's `kind:` alone: the words and who stay, and
+    /// the host is asked to search files for them; Show ▸ All takes `kind:` out. It does so
+    /// while files are saved too, as the search field does, and while Remove File asks, whose
+    /// question goes with nothing removed. (Fault it catches: choosing a kind cleared the
+    /// search, left the list asked by the last kind, or did nothing during a save.)
+    #[test]
+    fn show_files_changes_only_the_searchs_kind() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, _dir) = marking_window("activity-show-kind", vec![ActivityItem { by: Some("b-1".into()), line: "b-1 stopped".into(), ..item(1) }]);
+        ask(&window, |app, cx| app.activity_search_for("deploy by:b-1 kind:pins".into(), cx));
+        olo_kit::lint::until_drawn(&window, "the search asked", |app, _| !app.activity.asking);
+        let _ = asked.try_iter().count();
+        let query = ask(&window, |app, cx| {
+            app.command("activity.files", cx);
+            app.activity.query.clone()
+        });
+        assert_eq!(query, "deploy by:b-1 kind:files");
+        olo_kit::lint::until_drawn(&window, "the files searched", |app, _| !app.activity.asking);
+        let find = asked.try_iter().find_map(|r| if let Request::ActivitySearch { find, .. } = r { Some(find) } else { None }).expect("the host searched again");
+        let words: Vec<(Option<String>, Vec<String>)> = find.terms.iter().map(|t| (t.key.clone(), t.any.clone())).collect();
+        assert_eq!((find.kinds, words), (vec![ActivityKind::File], vec![(None, vec!["deploy".to_owned()]), (Some("by".to_owned()), vec!["b-1".to_owned()])]));
+        let (query, shown) = ask(&window, |app, cx| {
+            app.command("activity.all", cx);
+            (app.activity.query.clone(), app.activity.search.read(cx).text(cx).to_owned())
+        });
+        assert_eq!((query.as_str(), shown.as_str()), ("deploy by:b-1", "deploy by:b-1"));
+        let on = |app: &ArmadaApp| said(&app.activity_show_menu()).iter().all(|(_, _, on)| *on);
+        let saving = ask(&window, move |app, cx| {
+            let progress = Progress { name: "a.txt".into(), index: 1, count: 2, done: 0, total: 2 };
+            app.activity.saving = Some(Saving { picture: None, stop: Arc::default(), progress });
+            let on = on(app);
+            app.command("activity.files", cx);
+            (on, app.activity.query.clone(), app.activity.saving.take().is_some())
+        });
+        assert_eq!(saving, (true, "deploy by:b-1 kind:files".to_owned(), true), "while files are saved");
+        let asking = ask(&window, move |app, cx| {
+            app.activity.confirm = Some(vec!["a".into()]);
+            let on = on(app);
+            app.command("activity.pins", cx);
+            (on, app.activity.query.clone(), app.activity.confirm.is_some())
+        });
+        assert_eq!(asking, (true, "deploy by:b-1 kind:pins".to_owned(), false), "while Remove File asks");
+        olo_kit::lint::until_drawn(&window, "the pins searched", |app, _| !app.activity.asking);
+        assert!(!asked.try_iter().any(|r| matches!(r, Request::DeliveryRemove { .. })), "a file was removed unasked");
+        window.close();
+    }
+
+    /// Each row listed, once no list is asked for: its seq, and whether it is drawn new.
+    fn rows_new(window: &olo_kit::WindowHandle<ArmadaApp>, what: &str) -> Vec<(u64, bool)> {
+        no_list_asked(window, what);
+        crate::projects::test_host::ask(window, |app, _| app.activity.items.iter().map(|i| (i.seq, app.activity_drawn_new(i))).collect())
+    }
+
+    /// `is:new` lists the rows drawn new, and keeps them as the list is asked again, though
+    /// the tab marked them seen on the host as the person looked. An answer asked for before
+    /// that look, and given after it, takes none of them away. A row read stays, drawn read,
+    /// till the list is asked again; and coming back to the tab asks again, for what is new
+    /// now. (Fault it catches: "No Matching Items" for `is:new` over rows drawn new, or rows
+    /// going from under the person as the list refreshed.)
+    #[test]
+    fn is_new_keeps_the_rows_drawn_new_till_read_or_the_tab_is_left() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let stopped = |seq: u64| ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), ..item(seq) };
+        let did = ActivityItem { kind: ActivityKind::People, person: Some("kim".into()), line: "kim added deploy".into(), ..item(3) };
+        let items = vec![stopped(5), stopped(4), did, ActivityItem { kept_unread: true, ..stopped(2) }, ActivityItem { seen: true, ..stopped(1) }];
+        let held = Held::default();
+        let (window, asked, _dir) = marking_window_held("activity-is-new", items, held.clone());
+        let new = vec![(5, true), (4, true), (3, true), (2, true)];
+        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        assert_eq!(rows_new(&window, "what is new"), new);
+        // (Asked again, and held on the host till the person's look is marked there.)
+        hold(&held, true);
+        ask(&window, |app, cx| app.activity_ask(false, cx));
+        ask(&window, |_, cx| cx.headless_active(true));
+        assert_eq!(next_mark(&asked), (vec![5, 4, 3], Some(true), None));
+        hold(&held, false);
+        assert_eq!(rows_new(&window, "the answer asked for before the look"), new);
+        ask(&window, |app, cx| app.activity_ask(false, cx));
+        assert_eq!(rows_new(&window, "the list asked again"), new);
+        for seen in ["is:seen", "-is:new"] {
+            ask(&window, move |app, cx| app.activity_search_for(seen.into(), cx));
+            assert_eq!(rows_new(&window, "what is seen"), vec![(1, false)], "{seen}");
+        }
+        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        assert_eq!(rows_new(&window, "what is new, after another search"), new);
+        ask(&window, |app, cx| {
+            app.activity_select(4, cx);
+            app.command("activity.read", cx);
+        });
+        assert_eq!(next_mark(&asked), (vec![4], Some(true), Some(false)));
+        assert_eq!(rows_new(&window, "the row read"), vec![(5, true), (4, false), (3, true), (2, true)]);
+        ask(&window, |app, cx| app.activity_ask(false, cx));
+        assert_eq!(rows_new(&window, "the list without it"), vec![(5, true), (3, true), (2, true)]);
+        for tab in [MainTab::Board, MainTab::Activity] {
+            ask(&window, move |app, cx| app.message(Msg::SelectTab(tab.index()), cx));
+        }
+        assert_eq!(rows_new(&window, "what is new, back on the tab"), vec![(2, true)]);
+        window.close();
+    }
+
+    /// The next page of a sorted `is:new` list misses none, though rows of the first were
+    /// marked seen as it came, and some read since; and its own rows are looked at in turn.
+    /// (Faults it catches: the page asked for past as many rows as are listed, of a list the
+    /// host has made shorter: as many rows were passed over, and listed nowhere; a page added
+    /// below was never marked seen, and stayed on the tab's count.)
+    #[test]
+    fn the_next_page_of_a_sorted_is_new_list_misses_none_after_mark_as_read() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let most = PAGE as u64 + 30;
+        let items: Vec<ActivityItem> = (1..=most).rev().map(|seq| ActivityItem { by: Some("b-1".into()), line: format!("b-1 stopped {seq}"), ..item(seq) }).collect();
+        let (window, asked, _dir) = marking_window("activity-is-new-pages", items);
+        ask(&window, |app, cx| {
+            app.activity.sort = Some(ActivitySort { by: ActivitySortBy::Who, up: true });
+            app.activity_search_for("is:new".into(), cx);
+        });
+        assert_eq!(rows_new(&window, "the first page").len(), PAGE as usize);
+        ask(&window, |_, cx| cx.headless_active(true));
+        assert_eq!(next_mark(&asked).0.len(), PAGE as usize);
+        ask(&window, move |app, cx| {
+            app.activity.selected = (most - 2..=most).collect();
+            app.activity_sync_rows();
+            app.command("activity.read", cx);
+        });
+        assert_eq!(next_mark(&asked), (vec![most, most - 1, most - 2], Some(true), Some(false)));
+        // (Asked for before the mark is answered, a page is asked for after it, from the first.)
+        olo_kit::lint::until_drawn(&window, "the mark put on", |app, _| app.activity_marks_settled(&app.activity.host, app.activity.tree_id.as_deref().unwrap_or_default()).is_some());
+        ask(&window, |app, cx| app.activity_ask(true, cx));
+        let listed: Vec<u64> = rows_new(&window, "the next page").into_iter().map(|(seq, _)| seq).collect();
+        assert_eq!(listed, (1..=most).rev().collect::<Vec<_>>());
+        // (Its rows are looked at as the first page's were: seen on the host, new here still.)
+        assert_eq!(next_mark(&asked).0.len(), most as usize - PAGE as usize);
+        ask(&window, |app, cx| app.activity_ask(false, cx));
+        assert_eq!(rows_new(&window, "both pages asked for again"), (1..=most - 3).rev().map(|seq| (seq, true)).collect::<Vec<_>>());
+        window.close();
+    }
+
+    /// An item of agent `b-SEQ`, stopped, not seen.
+    fn stopped(seq: u64) -> ActivityItem {
+        ActivityItem { by: Some(format!("b-{seq}")), line: format!("b-{seq} stopped"), ..item(seq) }
+    }
+
+    /// Whether `request` asks for the list, or a search of it.
+    fn asks_list(request: &Request) -> bool {
+        matches!(request, Request::ActivityList { .. } | Request::ActivitySearch { .. })
+    }
+
+    /// A search given another space, or its case changed, asks for the same: the answer on its
+    /// way is taken, and none asked for again. (Fault: the answer was let go as another
+    /// search's with no other asked for, and the list stayed the last search's.)
+    #[test]
+    fn a_search_typed_with_a_space_more_takes_the_answer_on_its_way() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let held = Held::default();
+        let (window, asked, _dir) = marking_window_held("activity-same-search", vec![stopped(2), ActivityItem { seen: true, ..stopped(1) }], held.clone());
+        for (first, then, finds) in [("is:seen", "is:SEEN ", 1), ("is:new when:week", "is:new  when:week", 2)] {
+            let _ = asked.try_iter().count();
+            hold(&held, true);
+            ask(&window, move |app, cx| app.activity_search_for(first.into(), cx));
+            ask(&window, move |app, cx| app.activity_search_for(then.into(), cx));
+            hold(&held, false);
+            let rows: Vec<u64> = rows_new(&window, then).into_iter().map(|(seq, _)| seq).collect();
+            assert_eq!((rows, asked.try_iter().filter(asks_list).count()), (vec![finds], 1), "“{first}”, then “{then}”");
+        }
+        window.close();
+    }
+
+    /// What a person marks holds. An answer the host made before the mark doesn't undo it;
+    /// marks are put on the host one after another, as they were made; one the host refuses
+    /// goes back to what the host has; and one still out keeps no other project's list
+    /// waiting. (Faults: a list on its way made an item just marked unread read again, and
+    /// took it off the tab's count; Mark as Read and Mark as Unread pressed one after the
+    /// other reached the host in either order; a refused mark stayed drawn.)
+    #[test]
+    fn a_persons_marks_hold_over_answers_on_their_way_and_go_in_order() {
+        use crate::projects::test_host::{WAIT, ask, drained};
+        use std::sync::atomic::AtomicBool;
+        let _lint = olo_kit::lint::Lint::new();
+        let (lists, marks, refuses) = (Held::default(), Held::default(), Arc::new(AtomicBool::new(false)));
+        let (came, comes) = std::sync::mpsc::channel();
+        let (came, host) = (Mutex::new(came), Mutex::new(vec![ActivityItem { seen: true, ..stopped(2) }]));
+        let (window, asked, _dir) = window_on_host("activity-marks-in-order", {
+            let (lists, marks, refuses) = (lists.clone(), marks.clone(), refuses.clone());
+            move |request| {
+                let mark = matches!(request, Request::ActivityMark { .. });
+                if mark {
+                    let _ = came.lock().unwrap().send(());
+                    let_go(&marks);
+                    if refuses.load(Ordering::SeqCst) {
+                        return Err(("busy".into(), "the host is busy".into()));
+                    }
+                }
+                let answer = activity_answer(request, &mut host.lock().unwrap()).unwrap_or(ResponseData::Ok);
+                if matches!(request, Request::ActivityList { tree_id, .. } if tree_id == "t") {
+                    let _ = came.lock().unwrap().send(());
+                    let_go(&lists);
+                }
+                Ok(answer)
+            }
+        });
+        let reaches = || comes.recv_timeout(WAIT).expect("the host is asked");
+        reaches();
+        ask(&window, |app, cx| app.activity_select(2, cx));
+        // (The list asked for, and answered as the item was; then Mark as Unread.)
+        hold(&lists, true);
+        ask(&window, |app, cx| app.activity_ask(false, cx));
+        reaches();
+        ask(&window, |app, cx| app.command("activity.read", cx));
+        assert_eq!(next_mark(&asked), (vec![2], Some(false), Some(true)));
+        reaches();
+        hold(&lists, false);
+        assert_eq!((rows_new(&window, "the list asked for before the mark"), ask(&window, |app, _| app.activity_unseen())), (vec![(2, true)], 1));
+        // (Mark as Read held on the host, and Mark as Unread after it.)
+        let _ = (asked.try_iter().count(), comes.try_iter().count());
+        hold(&marks, true);
+        ask(&window, |app, cx| app.command("activity.read", cx));
+        reaches();
+        ask(&window, |app, cx| app.command("activity.read", cx));
+        let _ = drained(&asked);
+        assert_eq!(comes.try_iter().count(), 0, "a mark was sent beside one the host hadn't answered");
+        hold(&marks, false);
+        assert_eq!((next_mark(&asked), next_mark(&asked)), ((vec![2], Some(true), Some(false)), (vec![2], Some(false), Some(true))));
+        ask(&window, |app, cx| app.activity_ask(false, cx));
+        assert_eq!(rows_new(&window, "read, then unread"), vec![(2, true)]);
+        // (Refused.)
+        refuses.store(true, Ordering::SeqCst);
+        ask(&window, |app, cx| app.command("activity.read", cx));
+        olo_kit::lint::until_drawn(&window, "the refusal said", |app, _| app.toast.is_some());
+        assert_eq!((rows_new(&window, "a refused mark"), ask(&window, |app, _| app.activity_unseen())), (vec![(2, true)], 1));
+        refuses.store(false, Ordering::SeqCst);
+        // (Another project chosen while a mark is out.)
+        hold(&marks, true);
+        ask(&window, |app, cx| app.command("activity.read", cx));
+        ask(&window, |app, cx| {
+            app.active_tree = Some("u".into());
+            app.activity_tree(cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the other project's list", |app, _| app.activity.listed && !app.activity.asking);
+        hold(&marks, false);
+        window.close();
+    }
+
+    /// The rows drawn new after a look are the newest 5,000 looked at, the ones looked at
+    /// longest ago drawn read first, and `is:new` finds the same ones: an old row looked at
+    /// last among them. (Fault: past 5,000 the window drew one set new and named another to
+    /// the host, so a row just looked at was drawn new and `is:new` left it out.)
+    #[test]
+    fn the_rows_drawn_new_are_the_last_five_thousand_looked_at() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let most = FIND_MOST as u64;
+        let first = ActivityItem { line: "first".into(), ..stopped(most + 100) };
+        let old = ActivityItem { line: "old".into(), ..stopped(1) };
+        let between: Vec<ActivityItem> = (2..most + 2).rev().map(stopped).collect();
+        let host: Vec<ActivityItem> = [first.clone()].into_iter().chain(between.clone()).chain([old]).collect();
+        let (window, asked, _dir) = marking_window("activity-looked-at", host);
+        let look = |items: Vec<ActivityItem>| {
+            let n = items.len();
+            ask(&window, move |app, cx| app.activity_took(ActivityPage { items, marked: true, ..ActivityPage::default() }, false, cx));
+            ask(&window, |_, cx| cx.headless_active(true));
+            assert_eq!(next_mark(&asked).0.len(), n);
+        };
+        look(vec![first]);
+        look(between);
+        ask(&window, |app, cx| app.activity_search_for("old".into(), cx));
+        assert_eq!(next_mark(&asked).0, vec![1]);
+        assert_eq!(rows_new(&window, "the old one"), vec![(1, true)]);
+        for (search, finds) in [("old is:new", vec![(1, true)]), ("old is:seen", vec![]), ("first is:new", vec![]), ("first is:seen", vec![(most + 100, false)])] {
+            ask(&window, move |app, cx| app.activity_search_for(search.into(), cx));
+            assert_eq!(rows_new(&window, search), finds, "{search}");
+        }
+        // (3 is now the one looked at longest ago. Listed again and looked at, it is not: one
+        // more takes the place of 4.)
+        ask(&window, |app, cx| app.activity_search_for(String::new(), cx));
+        rows_new(&window, "the list");
+        ask(&window, |app, cx| {
+            let items = vec![ActivityItem { seen: true, ..stopped(3) }];
+            app.activity_took(ActivityPage { items, marked: true, ..ActivityPage::default() }, false, cx);
+        });
+        look(vec![stopped(most + 200)]);
+        for (search, finds) in [("\"b-3 stopped\" is:new", vec![(3, true)]), ("\"b-4 stopped\" is:new", vec![])] {
+            ask(&window, move |app, cx| app.activity_search_for(search.into(), cx));
+            assert_eq!(rows_new(&window, search), finds, "{search}");
+        }
+        window.close();
+    }
+
+    /// A new item archived, then brought back with the tab still in front, is seen: `is:new`
+    /// doesn't find it. (Fault: the window told the host it still drew the item new, and
+    /// `is:new` listed it beside those that are.)
+    #[test]
+    fn an_item_brought_back_from_the_archive_is_new_no_longer() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, _dir) = marking_window("activity-brought-back", vec![stopped(2), stopped(1)]);
+        ask(&window, |_, cx| cx.headless_active(true));
+        assert_eq!(next_mark(&asked).0.len(), 2);
+        let archive = |search: &'static str, what: &str| {
+            ask(&window, move |app, cx| {
+                app.activity_select(2, cx);
+                assert!(app.command("activity.archive", cx));
+                app.activity_search_for(search.into(), cx);
+            });
+            rows_settled(&window, what)
+        };
+        assert_eq!(archive("kind:archived", "the archive"), vec![(2, false)]);
+        assert_eq!(archive("is:new", "what is new, one brought back"), vec![(1, true)]);
+        ask(&window, |app, cx| app.activity_search_for(String::new(), cx));
+        assert_eq!(rows_settled(&window, "the list, one brought back"), vec![(2, false), (1, true)]);
+        window.close();
+    }
+
+    /// Archive or Unarchive is what the items selected can be, and only those are asked: with
+    /// the archive asked for and not here yet, a live item kept unread is archived. (Fault: it
+    /// was offered Unarchive, by the search typed, which marked it read and left it where it
+    /// was.)
+    #[test]
+    fn an_item_is_archived_or_brought_back_by_what_it_is_not_by_the_search() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let held = Held::default();
+        let items = vec![ActivityItem { kept_unread: true, ..stopped(2) }, ActivityItem { seen: true, archived: true, ..stopped(1) }];
+        let (window, asked, _dir) = marking_window_held("activity-archive-by-item", items, held.clone());
+        hold(&held, true);
+        // The Item menu's word for `seq` once it is selected, and what choosing it asks.
+        let choose = |seq: u64| {
+            let word = ask(&window, move |app, cx| {
+                app.activity_select(seq, cx);
+                let item = app.menus(cx).into_iter().find(|m| m.title == "Item").expect("an Item menu");
+                let word = said(&item).into_iter().find(|e| e.1 == "activity.archive").expect("Archive or Unarchive").0;
+                assert!(app.command("activity.archive", cx));
+                word
+            });
+            loop {
+                if let Request::ActivityMark { seqs, archived, .. } = asked.recv_timeout(WAIT).expect("the mark reaches the host") {
+                    break (word, seqs, archived);
+                }
+            }
+        };
+        ask(&window, |app, cx| app.activity_search_for("kind:archived".into(), cx));
+        assert_eq!(choose(2), ("Archive".to_owned(), vec![2], Some(true)));
+        hold(&held, false);
+        assert_eq!(rows_settled(&window, "the archive"), vec![(2, false), (1, false)]);
+        hold(&held, true);
+        ask(&window, |app, cx| app.activity_search_for("is:seen".into(), cx));
+        assert_eq!(choose(1), ("Unarchive".to_owned(), vec![1], Some(false)));
+        hold(&held, false);
+        window.close();
+    }
+
+    /// `is:new` sorted, at the most a search gives: one row of it read lets an older one in,
+    /// which the next page brings, wherever it sorts, in place of the one read. (Fault: the
+    /// next page was asked for past the rows left, so the older one, sorted before them, was
+    /// in no page, and the one read stayed.)
+    #[test]
+    fn a_row_read_in_a_sorted_search_at_its_most_lets_an_older_one_in() {
+        use crate::projects::test_host::ask;
+        use olo_armada_proto::activity::ActivityFound;
+        let _lint = olo_kit::lint::Lint::new();
+        let newest = FIND_MOST as u64 + 1;
+        let host = Mutex::new((1..=newest).rev().map(stopped).collect::<Vec<_>>());
+        let (window, asked, _dir) = window_on_host("activity-search-full", move |request| {
+            let mut host = host.lock().unwrap();
+            let Request::ActivitySearch { fresh, .. } = request else { return Ok(activity_answer(request, &mut host).unwrap_or(ResponseData::Ok)) };
+            // (The newest that are new, as many as a search gives, oldest first.)
+            let mut found: Vec<ActivityItem> = host.iter().filter(|i| !i.seen || fresh.contains(&i.seq)).take(FIND_MOST).cloned().collect();
+            found.reverse();
+            let Some(ResponseData::Activity(page)) = activity_answer(request, &mut found) else { panic!("no page for {request:?}") };
+            Ok(ResponseData::Activity(ActivityPage { found: Some(ActivityFound { capped: true, reading: None }), ..page }))
+        });
+        ask(&window, |app, cx| {
+            app.activity.sort = Some(ActivitySort { by: ActivitySortBy::When, up: true });
+            app.activity_search_for("is:new".into(), cx);
+        });
+        let page = u64::from(PAGE);
+        assert_eq!(rows_new(&window, "the first page"), (2..page + 2).map(|seq| (seq, true)).collect::<Vec<_>>());
+        ask(&window, |app, cx| {
+            app.activity_select(2, cx);
+            app.command("activity.read", cx);
+        });
+        assert_eq!(next_mark(&asked), (vec![2], Some(true), Some(false)));
+        olo_kit::lint::until_drawn(&window, "the mark put on", |app, _| app.activity.marks.is_empty());
+        ask(&window, |app, cx| app.activity_ask(true, cx));
+        let listed = rows_new(&window, "a page more");
+        assert_eq!(listed, [1].into_iter().chain(3..2 * page + 2).map(|seq| (seq, true)).collect::<Vec<_>>());
+        window.close();
+    }
+
+    /// Changes of a pin the host has counted (`ServerPush::PinNews`) bring the pin to a search
+    /// it wasn't in, whatever else of the pin is new in it; once its changes are listed as
+    /// new, more of them ask nothing, but of a search by what the row says, which it may be
+    /// in no more. (Fault: the list was asked for again only where the pin was in it, so
+    /// `is:new` stayed empty; then not where another row of the pin was new; and a search by
+    /// who kept a pin someone else had changed since.)
+    #[test]
+    fn a_pins_counted_changes_bring_it_to_a_search_it_was_not_in() {
+        use crate::projects::test_host::{ask, drained};
+        use olo_armada_proto::{ServerPush, activity::ActivityWording};
+        let _lint = olo_kit::lint::Lint::new();
+        // (New beside it: the pin's agent asks the person to look at it.)
+        let of_pin = |seq: u64, wording: ActivityWording| ActivityItem { target: ActivityTarget::Pin { name: "build".into() }, wording: Some(Box::new(wording)), ..stopped(seq) };
+        let asks = ActivityItem { kind: ActivityKind::WantsYou, ..of_pin(2, ActivityWording::PinAsked { title: "build".into(), waits: None, why: "It is done".into() }) };
+        let pin = ActivityItem { kind: ActivityKind::Pin, seen: true, ..of_pin(1, ActivityWording::PinChanged { title: "build".into(), last: String::new(), multiple: false }) };
+        let host = Arc::new(Mutex::new(vec![asks, pin]));
+        let on_host = host.clone();
+        let (window, asked, _dir) = window_on_host("activity-pin-news", move |request| Ok(activity_answer(request, &mut on_host.lock().unwrap()).unwrap_or(ResponseData::Ok)));
+        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        assert_eq!(rows_new(&window, "its changes seen"), vec![(2, true)]);
+        let changed = || ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::PinNews { tree_id: "t".into(), name: "build".into() })), cx));
+        host.lock().unwrap()[1].seen = false;
+        changed();
+        olo_kit::lint::until_drawn(&window, "the pin changed", |app, _| app.activity.items.iter().any(|i| i.seq == 1));
+        let _ = drained(&asked);
+        changed();
+        assert!(!ask(&window, |app, _| app.activity.due), "listed as new, it was asked for again");
+        host.lock().unwrap()[1].by = Some("b-1".into());
+        ask(&window, |app, cx| app.activity_search_for("by:b-1".into(), cx));
+        olo_kit::lint::until_drawn(&window, "found by who changed it", |app, _| app.activity.items.iter().map(|i| i.seq).eq([1]));
+        host.lock().unwrap()[1].by = Some("b-2".into());
+        changed();
+        olo_kit::lint::until_drawn(&window, "b-2 changed it since", |app, _| app.activity.items.is_empty());
+        window.close();
+    }
+
+    /// The By filter is what the search says by either of its names: `who:b-1` typed, its menu
+    /// has b-1 chosen, and b-2 chosen there is found beside it. Typed by both, b-1 is one
+    /// choice, and chosen again there it goes from both. (Fault: By said Anyone, and b-2
+    /// chosen made `who:b-1 by:b-2`, which finds nothing; then By said "b-1 +1" of the one
+    /// name, which chosen again stayed.)
+    #[test]
+    fn who_typed_in_a_search_is_the_by_filters_choice() {
+        use crate::projects::test_host::{WAIT, ask};
+        use olo_kit::{MouseButton, point, px};
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = marking_window("activity-by-who", vec![stopped(3), stopped(2), stopped(1)]);
+        ask(&window, |app, cx| app.activity_search_for("stopped who:b-1".into(), cx));
+        assert_eq!(rows_new(&window, "b-1's"), vec![(1, true)]);
+        ask(&window, |_, _| ());
+        let by = || olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("By")).expect("the By filter");
+        assert!(by().value.is_some_and(|v| v.contains("b-1")), "{:?}", by().value);
+        let choose = |command: &'static str| {
+            let at = point(px(by().x + by().width / 2.0), px(by().y + by().height / 2.0));
+            ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+            for pressed in [true, false] {
+                ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, pressed)).recv_timeout(WAIT).unwrap();
+            }
+            assert!(ask(&window, move |_, cx| olo_kit::menu::choose_shown(cx, command)), "{command} isn't in By's menu");
+        };
+        choose("v:b-2");
+        olo_kit::lint::until_drawn(&window, "b-2 chosen", |app, _| app.activity.query.contains("b-2") && !app.activity.asking);
+        assert_eq!(rows_new(&window, "b-1's and b-2's"), vec![(2, true), (1, true)]);
+        ask(&window, |app, cx| app.activity_search_for("stopped who:b-1 by:B-1".into(), cx));
+        assert_eq!(rows_new(&window, "b-1's, said twice"), vec![(1, true)]);
+        assert_eq!(by().value.as_deref(), Some("By: b-1"));
+        choose("v:b-1");
+        olo_kit::lint::until_drawn(&window, "b-1 let go", |app, _| app.activity.query == "stopped" && !app.activity.asking);
+        window.close();
+    }
+
+    /// While an upgrade replaces the app no mark is taken: what the person archives or looks
+    /// at then stays as its host has it, for the new version to show. If it fails, marks are
+    /// taken again. (Fault: made once the upgrade had seen nothing on its way, a mark was
+    /// drawn as put on, and went with the process.)
+    #[test]
+    fn no_mark_is_taken_while_an_upgrade_replaces_the_app() {
+        use crate::activity_marks::{self, tests::Reopens};
+        use crate::projects::test_host::ask;
+        let (_lint, _reopens) = (olo_kit::lint::Lint::new(), Reopens);
+        let (window, asked, _dir) = marking_window("activity-upgrading", vec![stopped(3), stopped(2), ActivityItem { seen: true, ..stopped(1) }]);
+        let archives = || {
+            ask(&window, |app, cx| {
+                app.activity_select(1, cx);
+                app.command("activity.archive", cx);
+            })
+        };
+        let rows = || ask(&window, |app, _| app.activity.items.iter().map(|i| (i.seq, i.seen)).collect::<Vec<_>>());
+        assert!(!activity_marks::hold_upgrade(), "nothing is on its way");
+        archives();
+        ask(&window, |_, cx| cx.headless_active(true));
+        olo_kit::lint::until_drawn(&window, "the window in front", |_, cx| cx.is_window_active());
+        ask(&window, |app, cx| app.activity_looked(cx));
+        assert_eq!(rows(), [(3, false), (2, false), (1, true)], "marked as the app is replaced");
+        activity_marks::upgrade_failed();
+        archives();
+        ask(&window, |app, cx| app.activity_looked(cx));
+        // (A look goes at once, beside what the person marks: either may come first.)
+        let mut marks = [next_mark(&asked).0, next_mark(&asked).0];
+        marks.sort();
+        assert_eq!(marks, [vec![1], vec![3, 2]]);
+        assert_eq!(rows(), [(3, true), (2, true)]);
+        window.close();
+    }
+
+    /// Marks made one after another all reach the host though the window closes with the
+    /// first still on its way. (Fault: the rest were the window's to send, and were lost with
+    /// it: items archived and the window closed at once came back.)
+    #[test]
+    fn marks_reach_the_host_though_the_window_closes() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let marks = Held::default();
+        let (came, comes) = std::sync::mpsc::channel();
+        let (came, host) = (Mutex::new(came), Mutex::new(vec![stopped(3), stopped(2), stopped(1)]));
+        let (window, _asked, _dir) = window_on_host("activity-marks-after-close", {
+            let marks = marks.clone();
+            move |request| {
+                if let Request::ActivityMark { seqs, archived, .. } = request {
+                    came.lock().unwrap().send((seqs.clone(), *archived)).unwrap();
+                    let_go(&marks);
+                }
+                Ok(activity_answer(request, &mut host.lock().unwrap()).unwrap_or(ResponseData::Ok))
+            }
+        });
+        hold(&marks, true);
+        ask(&window, |app, cx| {
+            for seq in [3, 2] {
+                app.activity_select(seq, cx);
+                app.command("activity.archive", cx);
+            }
+        });
+        let next = || comes.recv_timeout(WAIT).expect("the mark reaches the host");
+        assert_eq!(next(), (vec![3], Some(true)));
+        window.close();
+        let until = std::time::Instant::now() + WAIT;
+        while window.is_open() {
+            assert!(std::time::Instant::now() < until, "the window never closed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        hold(&marks, false);
+        assert_eq!(next(), (vec![2], Some(true)));
+    }
+
+    /// A search too long to ask for (more than 32 words and filters, or one too long) asks the
+    /// host nothing: the last search, its rows and what is selected stay, refreshes ask for
+    /// that one, and the count beside the field gives way to "Search is too long" till the
+    /// field holds one that can run. Show ▸ Files then puts the last search with that kind in
+    /// the field. (Fault: the whole list was asked for in its place, and its rows marked seen.)
+    #[test]
+    fn a_search_too_long_keeps_the_last_one_and_says_so() {
+        use crate::projects::test_host::{ask, comes_to_show, drained, shows};
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, _dir) = marking_window("activity-too-long", vec![stopped(2), ActivityItem { seen: true, ..stopped(1) }]);
+        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        assert_eq!(rows_new(&window, "what is new"), vec![(2, true)]);
+        ask(&window, |app, cx| app.activity_select(2, cx));
+        let _ = drained(&asked);
+        let typed = |text: String| {
+            ask(&window, move |app, cx| app.activity.search.update(cx, |s, cx| s.choose(text, cx)));
+            ask(&window, |_, _| ());
+        };
+        let words = |n: usize| (1..=n).map(|n| format!("w{n}")).collect::<Vec<_>>().join(" ");
+        let long = "x".repeat(olo_armada_proto::activity::FIND_VALUE_MOST + 1);
+        for text in [words(33), format!("is:new {long}"), long, format!("{} kind:files", words(32))] {
+            typed(text.clone());
+            assert_eq!(drained(&asked).iter().filter(|r| asks_list(r)).count(), 0, "asked for {text}");
+            let kept = ask(&window, |app, _| (app.activity.query.clone(), app.activity.selected.iter().copied().collect::<Vec<_>>()));
+            assert_eq!((kept, rows_new(&window, "the last search's rows")), (("is:new".to_owned(), vec![2]), vec![(2, true)]), "{text}");
+            assert!(comes_to_show(&window, olo_kit::words::tr("Search is too long")), "{text}");
+        }
+        ask(&window, |app, cx| app.activity_ask(false, cx));
+        let refreshed = asked.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        assert!(matches!(&refreshed, Request::ActivitySearch { find, .. } if find.asks_seen() && find.terms.len() == 1), "{refreshed:?}");
+        ask(&window, |app, cx| app.command("activity.files", cx));
+        assert_eq!(ask(&window, |app, cx| app.activity.search.read(cx).text(cx).to_owned()), "is:new kind:files");
+        assert!(!shows(&window, olo_kit::words::tr("Search is too long")));
+        // (The last search typed again asks for nothing; one short enough is asked for.)
+        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        let _ = (rows_new(&window, "the first search again"), drained(&asked));
+        typed(words(33));
+        typed("is:new".into());
+        assert_eq!(drained(&asked).iter().filter(|r| asks_list(r)).count(), 0);
+        ask(&window, |_, _| ());
+        assert!(!shows(&window, olo_kit::words::tr("Search is too long")));
+        typed(words(33));
+        typed(words(32));
+        let short = asked.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        assert!(matches!(&short, Request::ActivitySearch { find, .. } if find.terms.len() == 32), "{short:?}");
+        window.close();
+    }
+
+    /// A search the host answers while it still stores its older history's words says that
+    /// what it found isn't all, and with none that there may be some yet; and as the host
+    /// tells the apps it is done, the search is asked for again by itself, the counts of the
+    /// filters with it. While the host counts again, more found than it last counted is of no
+    /// number. (Faults: "No Matching Items" for what the host hadn't read, for good; "2 of 0"
+    /// for old items just archived.)
+    #[test]
+    fn a_search_of_a_host_still_reading_says_so_and_is_asked_again_as_it_ends() {
+        use crate::projects::test_host::{ask, comes_to_show, shows};
+        use olo_armada_proto::activity::ActivityFound;
+        let _lint = olo_kit::lint::Lint::new();
+        let reads = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let host = Arc::new(Mutex::new(vec![stopped(2), stopped(1)]));
+        let (window, asked, _dir) = window_on_host("activity-host-reads", {
+            let (reads, host) = (reads.clone(), host.clone());
+            move |request| {
+                let mut answer = activity_answer(request, &mut host.lock().unwrap()).unwrap_or(ResponseData::Ok);
+                if let (Request::ActivitySearch { find, .. }, ResponseData::Activity(page)) = (request, &mut answer) {
+                    let part = reads.load(Ordering::SeqCst);
+                    if part {
+                        page.items.retain(|i| i.seq == 2);
+                        page.total = page.items.len() as u32;
+                    }
+                    page.found = Some(ActivityFound { capped: false, reading: part.then_some(ActivityReading { read: 3, of: 9 }) });
+                    page.counts = page.counts.take().filter(|_| !find.archived);
+                }
+                Ok(answer)
+            }
+        });
+        ask(&window, |app, cx| app.activity_search_for("stopped".into(), cx));
+        assert!(comes_to_show(&window, &olo_kit::tr!("{} found so far", "1")), "what it found was said to be all");
+        ask(&window, |app, cx| app.activity_search_for("b-1".into(), cx));
+        assert!(comes_to_show(&window, olo_kit::words::tr("No Matching Items Yet")), "none found was said to be all");
+        let _ = asked.try_iter().count();
+        reads.store(false, Ordering::SeqCst);
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::ActivityRead { read: 9, of: 9 })), cx));
+        olo_kit::lint::until_drawn(&window, "the search asked for again", |app, _| app.activity.items.iter().map(|i| i.seq).eq([1]));
+        assert!(!shows(&window, olo_kit::words::tr("No Matching Items Yet")));
+        assert!(asked.try_iter().any(|r| matches!(r, Request::ActivitySearch { counts: true, .. })), "the filters' counts weren't asked for again");
+        host.lock().unwrap().iter_mut().for_each(|i| i.archived = true);
+        ask(&window, |app, cx| app.activity_search_for("stopped kind:archived".into(), cx));
+        olo_kit::lint::until_drawn(&window, "the archived found", |app, _| app.activity.items.len() == 2);
+        let said = ask(&window, |app, _| app.activity_count_said(2, &app.activity_shown()));
+        assert_eq!(said, Some(CountSaid::Plain("2".into())), "of the archived counted before");
+        window.close();
+    }
+
+    /// An item kept unread is read once the person opens it, whichever way: the preview's
+    /// Show Agent and Show in Jobs, as a double click on its row; and Item ▸ Open File, for
+    /// the files that did open. (Fault: opened from the preview or by Open File, it stayed
+    /// new, and counted.)
+    #[test]
+    fn opening_an_item_any_way_reads_it() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let kept = |i: ActivityItem| ActivityItem { seen: false, kept_unread: true, ..i };
+        let agent = kept(ActivityItem { target: ActivityTarget::Agent { handle: "b-4".into() }, ..stopped(4) });
+        let job = kept(ActivityItem { kind: ActivityKind::Job, target: ActivityTarget::Job { job_id: "j-1".into() }, ..stopped(3) });
+        let items = vec![agent.clone(), job.clone(), kept(file_control_row(2, "a", "a.txt", b"a")), kept(file_control_row(1, "gone", "gone.txt", b"b"))];
+        let (window, asked, dir) = marking_window("activity-opened", items);
+        for item in [agent, job] {
+            let seq = item.seq;
+            ask(&window, move |app, cx| app.activity_show_item(item, cx));
+            assert_eq!(next_mark(&asked), (vec![seq], Some(true), Some(false)));
+        }
+        // (Two files saved here, one of them deleted since.)
+        let (path, gone) = (dir.join("a.txt"), dir.join("gone.txt"));
+        std::fs::write(&path, b"a").unwrap();
+        let opened = crate::saving::test_open::watch(path.clone());
+        ask(&window, move |app, cx| {
+            app.message(Msg::SelectTab(MainTab::Activity.index()), cx);
+            let (writer, host) = (app.activity.saved.writer(), app.activity.host.clone());
+            for (id, at) in [("a", path), ("gone", gone)] {
+                app.activity.saved.recorded(writer.record(SavedKey { host: host.clone(), tree: "t".into(), item: id.into() }, at));
+            }
+            app.activity.selected = BTreeSet::from([2, 1]);
+            app.activity_sync_rows();
+            app.command("activity.open", cx);
+        });
+        assert!(!opened.recv_timeout(crate::projects::test_host::WAIT).expect("the file is opened"));
+        assert_eq!(next_mark(&asked), (vec![2], Some(true), Some(false)));
+        ask(&window, |_, _| ());
+        assert_eq!(ask(&window, |app, _| app.activity.items.iter().filter(|i| i.kept_unread).map(|i| i.seq).collect::<Vec<_>>()), [1]);
+        window.close();
+    }
+
+    /// The tab's count changes by the items that are in it: looking at an old one a search
+    /// found, past those the count is of, or archiving it, leaves the count as it is; kept
+    /// unread, it is counted, till it is read. (Fault: looking at an old hit took one off the
+    /// count of the new items.)
+    #[test]
+    fn an_old_item_found_leaves_the_tabs_count_till_it_is_kept_unread() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, asked, _dir) = marking_window("activity-old-hit", vec![stopped(1)]);
+        ask(&window, |_, cx| cx.headless_active(true));
+        assert_eq!(next_mark(&asked).0, vec![1]);
+        let old = |seq: u64| -> ActivityItem {
+            let mut said = serde_json::to_value(stopped(seq)).unwrap();
+            said["uncounted"] = true.into();
+            serde_json::from_value(said).unwrap()
+        };
+        let page = ActivityPage { items: vec![old(3), old(2)], unseen: 7, marked: true, ..ActivityPage::default() };
+        ask(&window, move |app, cx| app.activity_took(page, false, cx));
+        let count = || ask(&window, |app, _| app.activity_unseen());
+        assert_eq!(count(), 7, "looked at");
+        ask(&window, |app, cx| app.activity_select(2, cx));
+        for (counts, what) in [(8, "Mark as Unread"), (7, "Mark as Read"), (8, "Mark as Unread")] {
+            // (Drawn new since the look, it is offered read first.)
+            if what == "Mark as Unread" && ask(&window, |app, _| app.activity_drawn_new(&app.activity.items[1])) {
+                ask(&window, |app, cx| app.command("activity.read", cx));
+            }
+            ask(&window, |app, cx| app.command("activity.read", cx));
+            assert_eq!(count(), counts, "{what}");
+        }
+        // (Both at once: the list is asked for again after, and this host has neither item.)
+        let left = ask(&window, |app, cx| {
+            [2, 3].map(|seq| {
+                app.activity_select(seq, cx);
+                app.command("activity.archive", cx);
+                app.activity_unseen()
+            })
+        });
+        assert_eq!(left, [7, 7], "Archive, then Archive of one it never counted");
+        window.close();
+    }
+
+    /// Select All takes the 40 rows loaded, and the count says of how many while the list has
+    /// more to load. Edit ▸ Select None lets go of them all; Escape, with the keyboard in the
+    /// list, keeps them. (Fault it catches: 40 rows of 335 said as though they were the whole
+    /// list, before an Archive of them; a stray Escape dropping a selection of many rows
+    /// built up by hand; or Select None leaving one.)
+    #[test]
+    fn select_none_clears_forty_rows_and_escape_keeps_them() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let items: Vec<ActivityItem> = (1..=40).rev().map(|seq| ActivityItem { by: Some("b-1".into()), line: format!("b-1 stopped {seq}"), seen: true, ..item(seq) }).collect();
+        let (window, _asked, _dir) = marking_window("activity-select-none", items);
+        let edit = |window: &olo_kit::WindowHandle<ArmadaApp>| {
+            ask(window, |app, cx| {
+                let edit = app.menus(cx).into_iter().find(|m| m.title == "Edit").unwrap();
+                edit.entries("olo.armada").entries.into_iter().find(|e| e.command == "activity.select_none").map(|e| e.enabled).unwrap()
+            })
+        };
+        assert!(!edit(&window), "Select None is on with nothing selected");
+        let selected = ask(&window, |app, cx| {
+            app.command("terminal.select_all", cx);
+            app.activity.list.focus(cx);
+            app.activity.selected.len()
+        });
+        assert_eq!((selected, edit(&window)), (40, true));
+        let said = ask(&window, |app, _| {
+            let shown = app.activity_shown();
+            let whole = app.activity_count_said(40, &shown);
+            let (more, total) = (std::mem::replace(&mut app.activity.more, true), std::mem::replace(&mut app.activity.total, 335));
+            let part = app.activity_count_said(40, &shown);
+            (app.activity.more, app.activity.total) = (more, total);
+            (whole, part)
+        });
+        let plain = |said: &str| Some(CountSaid::Plain(said.into()));
+        assert_eq!(said, (plain("40 selected"), plain("40 of 335 selected")));
+        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        assert_eq!(ask(&window, |app, _| (app.activity.selected.len(), app.activity.list.state().selected.len())), (40, 40), "Escape let the selection go");
+        let left = ask(&window, |app, cx| {
+            app.command("activity.select_none", cx);
+            (app.activity.selected.len(), app.activity.list.state().selected.len())
+        });
+        assert_eq!(left, (0, 0));
+        window.close();
     }
 
     #[test]
@@ -2734,6 +4545,69 @@ pub(crate) mod tests {
         assert_eq!(targets, [WEB]);
     }
 
+    /// Open File reads the items it was asked of once their files are open, wherever the list
+    /// is by then; and nothing the person marks unread meanwhile, by it or by a double click.
+    /// (Faults: a search typed as the file opened hid its item, which stayed unread; one
+    /// opened by a double click, then marked unread, was marked read again as it opened.)
+    #[test]
+    fn a_file_opened_reads_what_it_was_asked_of_and_nothing_marked_since() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let kept = |seq: u64, id: &str| ActivityItem { seen: false, kept_unread: true, ..file_control_row(seq, id, &format!("{id}.txt"), b"a") };
+        let (window, asked, dir) = marking_window("activity-opening", vec![kept(3, "c"), kept(2, "b"), kept(1, "a")]);
+        let paths: Vec<(&str, PathBuf)> = ["a", "b", "c"].map(|id| (id, dir.join(format!("{id}.txt")))).into();
+        let opened: Vec<_> = paths
+            .iter()
+            .map(|(_, path)| {
+                std::fs::write(path, b"a").unwrap();
+                crate::saving::test_open::watch(path.clone())
+            })
+            .collect();
+        let hold = crate::saving::test_open::hold;
+        let mark = |seq: u64, read: bool| {
+            ask(&window, move |app, cx| {
+                app.activity_select(seq, cx);
+                app.command("activity.read", cx);
+            });
+            assert_eq!(next_mark(&asked), (vec![seq], Some(read), Some(!read)));
+        };
+        // (A double click on 1, marked unread as its file opens.)
+        let opening = hold();
+        ask(&window, move |app, cx| {
+            app.message(Msg::SelectTab(MainTab::Activity.index()), cx);
+            let (writer, host) = (app.activity.saved.writer(), app.activity.host.clone());
+            for (id, at) in paths {
+                app.activity.saved.recorded(writer.record(SavedKey { host: host.clone(), tree: "t".into(), item: id.into() }, at));
+            }
+            let first = app.activity.items.iter().find(|i| i.seq == 1).cloned().unwrap();
+            app.activity_show_item(first, cx);
+        });
+        assert_eq!(next_mark(&asked), (vec![1], Some(true), Some(false)));
+        mark(1, false);
+        drop(opening);
+        let opens = |file: &std::sync::mpsc::Receiver<bool>| assert!(!file.recv_timeout(WAIT).expect("the file is opened"));
+        opens(&opened[0]);
+        // (Open File on 3 and 2: 3 read and marked unread as they open, then both gone from
+        // the list.)
+        let opening = hold();
+        ask(&window, |app, cx| {
+            app.activity.selected = BTreeSet::from([3, 2]);
+            app.activity_sync_rows();
+            app.command("activity.open", cx);
+        });
+        mark(3, true);
+        mark(3, false);
+        ask(&window, |app, cx| app.activity_search_for("nothing of theirs".into(), cx));
+        assert_eq!(rows_settled(&window, "a search with none of them"), vec![]);
+        drop(opening);
+        opened[1..].iter().for_each(opens);
+        assert_eq!(next_mark(&asked), (vec![2], Some(true), Some(false)));
+        ask(&window, |app, cx| app.activity_search_for(String::new(), cx));
+        rows_settled(&window, "the list");
+        assert_eq!(ask(&window, |app, _| app.activity.items.iter().map(|i| (i.seq, i.kept_unread)).collect::<Vec<_>>()), [(3, true), (2, false), (1, true)]);
+        window.close();
+    }
+
     /// A refresh asks the host no further than it gives: one that answers "more" with
     /// nothing older (nothing at all, or what the list has already) is asked once and the
     /// list then says there is no more, so its end in view asks nothing by itself (the
@@ -2760,8 +4634,8 @@ pub(crate) mod tests {
         assert_eq!((asked, page.items.len(), page.more), (3, 5, true));
     }
 
-    /// Pins' changes are marked as seen as far as the page that brought each row had counted
-    /// them. Faults caught: a change a pin of the second page had before that page came left
+    /// Pins' changes are marked as seen, and archived, as far as the page that brought each row
+    /// had counted them. Faults caught: a change a pin of the second page had before that page came left
     /// new, marked as far as the first page counted; one the person was never shown, marked as
     /// far as a later page counted.
     #[test]
@@ -2812,13 +4686,20 @@ pub(crate) mod tests {
             app.tab = MainTab::Activity;
             cx.headless_active(true);
         });
-        let marked = loop {
-            if let Request::ActivityMark { seqs, counted_to, .. } = asked.recv_timeout(WAIT).expect("the rows are marked as seen") {
+        let marked = || loop {
+            if let Request::ActivityMark { seqs, counted_to, .. } = asked.recv_timeout(WAIT).expect("the rows are marked") {
                 break (seqs, counted_to.unwrap_or_default().into_iter().map(|c| (c.name, c.to)).collect::<Vec<_>>());
             }
         };
+        let seen = marked();
+        ask(&window, |app, cx| {
+            app.activity.selected = [5, 10].into();
+            assert!(app.command("activity.archive", cx));
+        });
+        let archived = marked();
         window.close();
-        assert_eq!(marked, (vec![10, 5], vec![("build".to_owned(), 3), ("print".to_owned(), 9)]));
+        let both = (vec![10, 5], vec![("build".to_owned(), 3), ("print".to_owned(), 9)]);
+        assert_eq!((seen, archived), (both.clone(), both));
     }
 
     /// A title of Activity's list clicked sorts it on the host, as the person chose: Who,
@@ -3095,7 +4976,7 @@ pub(crate) mod tests {
             cx.invalidate();
         });
         let checked = olo_kit::tr!("Checked {}", crate::hhmm(chrono::NaiveTime::from_hms_opt(22, 10, 0).unwrap()));
-        let labels = ["Save", "Save All", "Open", "Show in Folder", "Archive", "Remove File…"].map(olo_kit::words::tr);
+        let labels = ["Save", "Save All", "More"].map(olo_kit::words::tr);
         // (The footer's parts as drawn, left to right: its buttons, on Save's line, and the
         // time checked.)
         let footer = |nodes: &[olo_kit_base::commands::UiNode]| -> Vec<olo_kit_base::commands::UiNode> {
@@ -3139,7 +5020,7 @@ pub(crate) mod tests {
             assert!(was.iter().all(|name| now.contains(name)), "on a wider page ({width}), the footer lost a part: {was:?} to {now:?}");
             was = now;
         }
-        assert_eq!(was.len(), 7, "at 1000 not every part of the footer: {was:?}");
+        assert_eq!(was.len(), 4, "at 1000 not every part of the footer: {was:?}");
         // (The counts gone, so that the tabs unfold in a window the panel's sides wider than
         // the widest they fold in, as `folded_and_not` asks.)
         ask(&window, |app, cx| {
@@ -3326,7 +5207,7 @@ pub(crate) mod tests {
         entered.recv_timeout(WAIT).unwrap();
         let guarded = ask(&app, |app, cx| {
             app.activity.selected.insert(2);
-            let menu = app.activity_actions(Menu::new("Activity")).entries("olo.armada");
+            let menu = app.activity_item_menu(Menu::new("Item"), ItemPlace::Bar).entries("olo.armada");
             let enabled = menu.entries.iter().find(|row| row.command == "activity.remove").unwrap().enabled;
             app.activity_message(ActivityMsg::RemoveFiles, cx);
             let opened = app.activity.confirm.is_some();
@@ -3591,7 +5472,7 @@ pub(crate) mod tests {
             app.connecting = true;
             app.tab = MainTab::Activity;
             app.activity_select(1, cx);
-            let actions = app.activity_actions(Menu::new("Activity")).entries("olo.armada");
+            let actions = app.activity_item_menu(Menu::new("Item"), ItemPlace::Bar).entries("olo.armada");
             assert!(actions.entries.iter().any(|row| row.command == "activity.visit" && row.enabled));
             app.activity_message(ActivityMsg::Opened(0), cx);
         });

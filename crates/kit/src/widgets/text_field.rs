@@ -507,6 +507,12 @@ impl TextField {
         cx.notify();
     }
 
+    /// The parts of its text drawn in colours of their own ([`Self::set_colors`]).
+    #[cfg(test)]
+    pub(crate) fn coloured(&self) -> Vec<Range<usize>> {
+        self.colors.as_ref().map_or_else(Vec::new, |f| f(&self.text, &theme::palette()).into_iter().map(|(range, _)| range).collect())
+    }
+
     fn caret(&self) -> usize {
         if self.reversed { self.selected.start } else { self.selected.end }
     }

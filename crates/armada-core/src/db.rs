@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use olo_armada_proto::activity::{act, activity_of};
+use olo_armada_proto::activity::{ActivityFind, act, activity_of};
 use olo_armada_proto::{
     AgentManifest, AgentState, AgentView, ArmadaEvent, BoardEntry, BoardSection, DeliveryRoad, EventKind, InboxItem, InboxKind, JobRecord, KeptBecause, MessageEnvelope, QueuedNotification,
     RemoteScreenInfo, ResourceStats, SessionLineage, SlotInfo, TreeManifest, TreeSummary, UsageStats, UserIdentity, UserProfile, VaultItemSummary, WaitState, new_id, now_ms,
@@ -150,9 +150,25 @@ pub struct PinEvent {
     /// has not had. What is done of its source says the pin's last instead, and this one only
     /// where no event of the pin is left that says one.
     pub to: u64,
-    /// Each person's marks on it: seen or not, archived or not, where given.
-    pub marks: Vec<(String, Option<bool>, Option<bool>)>,
+    /// Each person's marks on it.
+    pub marks: Vec<PinMark>,
 }
+
+/// A person's marks on what was done of a pin, kept with it till it is written: seen or not,
+/// archived or not, kept unread or not, where given ([`Db::mark_activity`]); and whether they
+/// looked at it on a row they keep unread ([`LOOKED`]).
+#[derive(Clone, Debug, Default)]
+pub struct PinMark {
+    pub person: String,
+    pub seen: Option<bool>,
+    pub archived: Option<bool>,
+    pub unread: Option<bool>,
+    pub looked: bool,
+}
+
+/// `activity_marks.unread` where the person keeps an item unread and has looked at it since. It
+/// is 1 till they look: the item is new either way, and its pin is only till then.
+const LOOKED: i64 = 2;
 
 /// Look, lock, look again: what `look` reads with no lock decides only whether the write
 /// lock is taken ([`write_tx`]); where it is, `look` reads again under it, and what that
@@ -266,11 +282,21 @@ pub struct Db {
     fill_first: std::sync::atomic::AtomicI64,
     fill_next: std::sync::atomic::AtomicI64,
     fill_end: std::sync::atomic::AtomicI64,
+    /// The events still to be given their words for a search of Activity
+    /// ([`Db::fill_activity_text_step`]): ranges of seqs, newest first, as kept in
+    /// `daemon_meta`; and how many seqs they spanned when they were begun ([`TEXT_OF`]: how
+    /// far the filling has come is said against it).
+    text_todo: std::sync::Mutex<Vec<(i64, i64)>>,
+    /// Counts of the events past a list's reach ([`Db::activity_older`]).
+    older: std::sync::Mutex<Older>,
+    text_of: std::sync::atomic::AtomicI64,
     /// Told of every event appended (its tree and agent) once it is written and the
     /// database's lock let go: the waits and watches it may be news to are woken by it,
     /// whatever road made it (an agent's look, a job, a pin's change). ARMADA-HOST-5: a job's
     /// end and a pin's change, appended where `emit` wasn't, woke no `oa watch`.
     appended: std::sync::OnceLock<Appended>,
+    /// What each tree's retention takes its events in.
+    retention: std::sync::OnceLock<Retention>,
     /// In a test, this database counted open till its connection has closed (the last field:
     /// dropped after `conn`). [`open_dbs`].
     #[cfg(test)]
@@ -321,6 +347,9 @@ pub(crate) mod open_dbs {
 
 /// What is told of every event appended ([`Db::on_appended`]): its tree and its agent.
 type Appended = Box<dyn Fn(&str, Option<&str>) + Send + Sync>;
+/// What a tree's retention takes its events in ([`Db::on_retention`]): told the tree, and given
+/// what takes them, to do once. That says whether any went.
+type Retention = Box<dyn Fn(&str, &mut dyn FnMut() -> bool) + Send + Sync>;
 /// `daemon_meta`'s key, before a handle, that says the account's Activity marks were
 /// carried over to that person of this computer ([`Db::carry_marks`]).
 const MARKS_CARRIED: &str = "activity_marks_carried:";
@@ -342,6 +371,100 @@ const FILL_END: &str = "activity_fill_end";
 /// Events read for Activity in one of the reading's steps ([`Db::fill_activity_step`]): one
 /// transaction, the database's lock held for it alone.
 pub const FILL_BATCH: u64 = 2_000;
+
+/// `daemon_meta`'s keys for the words a search of Activity reads (`activity_text`,
+/// [`Db::activity_find_step`]): the ranges of events still to be given theirs, newest
+/// first, as JSON ([`Db::fill_activity_text_step`]); and the newest event there was as a
+/// build that writes them last opened the database. Every listed event that build writes
+/// after it has its words, so what is between it and the newest at the next opening was
+/// written by a build before (an update undone, then made again) and is filled then.
+const TEXT_TODO: &str = "activity_text_todo";
+const TEXT_CHECKED: &str = "activity_text_checked";
+/// How many seqs the ranges to do spanned when they were begun ([`TEXT_TODO`]): how far
+/// the filling has come is said against it, from one start to the next.
+const TEXT_OF: &str = "activity_text_of";
+
+/// How many items there are of an act, of an agent, by a who that isn't one (the name the
+/// words stored for searching have; empty where they have none, or an agent's handle is it).
+pub type ActCounts = HashMap<(String, Option<String>, String), u32>;
+
+/// What [`Db::count_activity_older`] counted, of each tree, for everyone and of what each
+/// person archived: up to which seq, and how many. Kept till one of the events counted changes
+/// ([`Db::forget_older`]); what is written since is newer than all of them, and is added.
+#[derive(Default)]
+struct Older {
+    of: HashMap<OlderOf, (u64, ActCounts)>,
+    /// The counts under way, each by a number of its own.
+    under_way: HashMap<u64, OlderCount>,
+    last: u64,
+    /// What is being counted now by a thread, by the tree and the person it is for.
+    counting: std::collections::HashSet<OlderOf>,
+}
+
+/// Whose older items are counted: a tree's, all of them or those a person archived.
+type OlderOf = (String, Option<String>);
+
+/// A count of older items under way: whose, up to which seq it has read (or is reading), and
+/// whether one of those changed since. What changes past there is read as it is by then.
+struct OlderCount {
+    of: OlderOf,
+    to: u64,
+    spoiled: bool,
+}
+
+/// Listed events one read of [`Db::count_older`] counts, its connection given back between.
+const OLDER_STEP: i64 = 10_000;
+
+/// The acts a list of Activity reaches ([`LISTED`]), each.
+const LISTED_ACTS: [&str; 6] = [act::FILE, act::PIN, act::WANTS, act::AGENT, act::JOB, act::PEOPLE];
+
+/// How many seqs `ranges` span.
+fn spanned(ranges: &[(i64, i64)]) -> i64 {
+    ranges.iter().map(|(lo, hi)| (hi - lo + 1).max(0)).sum()
+}
+
+/// The table of the words a search of Activity reads, made where there is none, and the
+/// events still to be given theirs ([`TEXT_TODO`]): every event of a database made before it
+/// (newest first, by a thread once the daemon answers: [`Db::fill_activity_text_step`]), and
+/// those written since this build last opened it by a build before (none of a new one); and
+/// how many seqs they spanned when they were begun ([`TEXT_OF`]).
+fn init_activity_text(c: &Connection) -> Result<(Vec<(i64, i64)>, i64), DbError> {
+    let made = !c.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'activity_text'")?.exists([])?;
+    let tx = write_tx(c)?;
+    // (Its words go with their event, whatever removes it: a tree's retention, a test. A
+    // build before knows no such table, and the trigger takes its words for it too.)
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS activity_text (
+            seq INTEGER PRIMARY KEY,
+            tree_id TEXT NOT NULL,
+            who TEXT NOT NULL,
+            who_key TEXT NOT NULL,
+            words TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS activity_text_go AFTER DELETE ON events
+            BEGIN DELETE FROM activity_text WHERE seq = OLD.seq; END;",
+    )?;
+    let meta = |key: &str| -> rusqlite::Result<Option<String>> { tx.query_row("SELECT value FROM daemon_meta WHERE key = ?1", params![key], |r| r.get(0)).optional() };
+    let mut todo: Vec<(i64, i64)> = if made { Vec::new() } else { meta(TEXT_TODO)?.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default() };
+    let mut of = if todo.is_empty() { 0 } else { meta(TEXT_OF)?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0).max(spanned(&todo)) };
+    // (Each its own query: as one, SQLite reads a whole index for them.)
+    let first: Option<i64> = tx.query_row("SELECT MIN(seq) FROM events", [], |r| r.get(0))?;
+    let last: Option<i64> = tx.query_row("SELECT MAX(seq) FROM events", [], |r| r.get(0))?;
+    if let (Some(first), Some(last)) = (first, last) {
+        let checked = if made { None } else { meta(TEXT_CHECKED)?.and_then(|v| v.parse::<i64>().ok()) };
+        let from = checked.map_or(first, |c| c + 1).max(first);
+        if from <= last {
+            todo.insert(0, (from, last));
+            of += last - from + 1;
+        }
+    }
+    tx.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![TEXT_CHECKED, last.unwrap_or(0).to_string()])?;
+    for (key, value) in [(TEXT_TODO, serde_json::to_string(&todo)?), (TEXT_OF, of.to_string())] {
+        tx.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])?;
+    }
+    tx.commit()?;
+    Ok((todo, of))
+}
 
 /// A pin's run as its newest event leaves it: whether that is a change (else the pin made or
 /// removed, which a change after begins a run again), the run's count so far, where it
@@ -453,6 +576,7 @@ impl Db {
         conn.pragma_update(None, "mmap_size", 67_108_864i64)?;
         conn.busy_timeout(BUSY_WAIT)?;
         init_schema(&conn)?;
+        let (text_todo, text_of) = init_activity_text(&conn)?;
         // (Where another connection held the write lock past BUSY_WAIT: said in the log, and
         // the start goes on. The next start forgets them, and a name marked so is forgotten
         // as it is used again, `put_agent`: nothing of the old one's is taken up meanwhile.)
@@ -498,7 +622,11 @@ impl Db {
             fill_first: at(fill_first),
             fill_next: at(fill_next),
             fill_end: at(fill_end),
+            text_of: at(text_of),
+            text_todo: std::sync::Mutex::new(text_todo),
+            older: Default::default(),
             appended: std::sync::OnceLock::new(),
+            retention: std::sync::OnceLock::new(),
             #[cfg(test)]
             open: open_dbs::Open::new(),
         })
@@ -608,12 +736,15 @@ impl Db {
             0
         } else {
             tx.execute(
-                "INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived) SELECT seq, ?2, tree_id, seen_at, archived FROM activity_marks WHERE person = ?1",
+                "INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived, unread) SELECT seq, ?2, tree_id, seen_at, archived, unread FROM activity_marks WHERE person = ?1",
                 params![account, handle],
             )?
         };
         tx.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, if own { "own" } else { "carried" }])?;
         tx.commit()?;
+        if carried > 0 {
+            self.forget_older(0, |_, person| person == Some(handle));
+        }
         Ok(carried > 0)
     }
 
@@ -1456,6 +1587,12 @@ impl Db {
         let _ = self.appended.set(Box::new(tell));
     }
 
+    /// Each tree's events taken away by its retention in `within` from now on
+    /// ([`Db::purge_retention`]), called outside the database's lock. One is kept, as above.
+    pub fn on_retention(&self, within: impl Fn(&str, &mut dyn FnMut() -> bool) + Send + Sync + 'static) {
+        let _ = self.retention.set(Box::new(within));
+    }
+
     /// The reset agent `handle`'s running out of quota was last told with, where its harness
     /// said it in words `detail` (its limit's line): what the first look after a restart reads
     /// that line by, its own reckoning lost. None where it was told no reset, or other words.
@@ -1508,7 +1645,12 @@ impl Db {
     ) -> Result<ArmadaEvent, DbError> {
         let ev = {
             let c = self.conn.lock().unwrap();
-            Self::write_event(&c, tree_id, agent_id, handle, kind, summary, payload, last_message, words)?
+            // (The event, its marks and the words a search reads of it: all or none, in one
+            // commit.)
+            let tx = write_tx(&c)?;
+            let ev = Self::write_event(&tx, tree_id, agent_id, handle, kind, summary, payload, last_message, words)?;
+            tx.commit()?;
+            ev
         };
         self.event_appended(&ev);
         Ok(ev)
@@ -1556,6 +1698,12 @@ impl Db {
     }
 
     fn event_appended(&self, ev: &ArmadaEvent) {
+        // (Asked again, the asking before it is listed no longer.)
+        if let Some((act::WANTS, key)) = activity_of(ev.kind, ev.handle.as_deref(), &ev.payload)
+            && let Some(before) = self.asked_before(&ev.tree_id, &key, ev.seq).unwrap_or(Some(0))
+        {
+            self.forget_older(before, |tree, _| tree == ev.tree_id);
+        }
         if let Some(tell) = self.appended.get() {
             tell(&ev.tree_id, ev.agent_id.as_deref());
         }
@@ -1606,17 +1754,31 @@ impl Db {
             && !others
             && let Some(person) = payload.get("by_person").and_then(|v| v.as_str()).filter(|p| !p.is_empty())
         {
-            c.execute("INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived) VALUES(?1, ?2, ?3, ?4, 0)", params![seq as i64, person, tree_id, ts])?;
+            // (A pin's change goes on a row as it stands for them: one they archived stays so,
+            // and one that is new to them with what others changed isn't read by it.)
+            let (seen, archived) = match act_from {
+                None => (true, false),
+                Some(_) => c
+                    .prepare_cached(
+                        "SELECT m.seen_at IS NOT NULL, COALESCE(m.archived, 0) FROM events b LEFT JOIN activity_marks m ON m.seq = b.seq AND m.person = ?4
+                         WHERE b.tree_id = ?1 AND b.act_key = ?2 AND b.act = 'pin_changed' AND b.seq < ?3 ORDER BY b.seq DESC LIMIT 1",
+                    )?
+                    .query_row(params![tree_id, act_key, seq as i64, person], |r| Ok((r.get(0)?, r.get(1)?)))?,
+            };
+            if seen {
+                c.execute("INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived) VALUES(?1, ?2, ?3, ?4, ?5)", params![seq as i64, person, tree_id, ts, archived])?;
+            }
         }
         // (A turn's end told again with its words, written by its record after its screen
         // showed it at rest (`corrects`: the one told before), is that turn's end to a person:
-        // each person's marks on the one before are theirs on it, seen and archived.)
+        // each person's marks on the one before are theirs on it, seen, archived and kept
+        // unread.)
         if act == Some(act::IDLE)
             && let (Some(key), Some(before)) = (&act_key, payload.get("corrects").and_then(|v| v.as_u64()))
         {
             c.execute(
-                "INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived)
-                 SELECT ?1, m.person, m.tree_id, m.seen_at, m.archived FROM activity_marks m JOIN events e ON e.seq = m.seq
+                "INSERT OR IGNORE INTO activity_marks(seq, person, tree_id, seen_at, archived, unread)
+                 SELECT ?1, m.person, m.tree_id, m.seen_at, m.archived, m.unread FROM activity_marks m JOIN events e ON e.seq = m.seq
                  WHERE m.seq = ?2 AND e.tree_id = ?3 AND e.act = 'idle' AND e.act_key = ?4",
                 params![seq as i64, before as i64, tree_id, key],
             )?;
@@ -1624,7 +1786,27 @@ impl Db {
         if let Some(words) = words {
             c.execute("INSERT OR REPLACE INTO turn_words(seq, words) VALUES(?1, ?2)", params![seq as i64, words])?;
         }
-        Ok(ArmadaEvent { seq, ts, tree_id: tree_id.to_owned(), agent_id: agent_id.map(str::to_owned), handle: handle.map(str::to_owned), kind, summary, payload, last_message })
+        let ev = ArmadaEvent { seq, ts, tree_id: tree_id.to_owned(), agent_id: agent_id.map(str::to_owned), handle: handle.map(str::to_owned), kind, summary, payload, last_message };
+        // (What a search of Activity reads of it, written with it: a listed event's words.)
+        if let (Some(act), Some(key)) = (act.filter(|a| LISTED_ACTS.contains(a)), act_key.as_deref()) {
+            let sent = Self::sent_file(c, act, key, tree_id)?;
+            let (who, words) = crate::engine::activity::search_text(&ev, act, key, sent.as_ref());
+            c.execute(
+                "INSERT INTO activity_text(seq, tree_id, who, who_key, words) VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(seq) DO NOTHING",
+                params![seq as i64, tree_id, who, who.to_lowercase(), words],
+            )?;
+        }
+        Ok(ev)
+    }
+
+    /// The file an event of `act` [`act::FILE`] sent (item `item`), while it is on the host:
+    /// its row says its size and note with its name.
+    fn sent_file(c: &Connection, act: &str, item: &str, tree_id: &str) -> Result<Option<olo_armada_proto::files::Delivery>, DbError> {
+        if act != act::FILE {
+            return Ok(None);
+        }
+        let json: Option<String> = c.prepare_cached("SELECT delivery_json FROM deliveries WHERE item_id = ?1 AND tree_id = ?2")?.query_row(params![item, tree_id], |r| r.get(0)).optional()?;
+        Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
     }
 
     /// The newest `limit` events of `tree_id` a list reaches back through ([`LISTED`]: a pin's
@@ -1632,7 +1814,7 @@ impl Db {
     /// their own index, never past them, whatever else the tree has done.
     pub fn activity_reach(&self, tree_id: &str, person: &str, limit: usize) -> Result<Vec<ActRow>, DbError> {
         let sql = format!(
-            "SELECT e.seq, e.ts, e.handle, e.act, e.act_key, m.seen_at IS NOT NULL, COALESCE(m.archived, 0) FROM events e
+            "SELECT {ACT_COLS} FROM events e
              LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
              WHERE e.tree_id = ?1 AND e.act IN {LISTED} ORDER BY e.seq DESC LIMIT ?3"
         );
@@ -1649,11 +1831,11 @@ impl Db {
             return Ok(Vec::new());
         }
         let c = self.read_conn();
-        let mut stmt = c.prepare_cached(
-            "SELECT e.seq, e.ts, e.handle, e.act, e.act_key, m.seen_at IS NOT NULL, COALESCE(m.archived, 0) FROM events e
+        let mut stmt = c.prepare_cached(&format!(
+            "SELECT {ACT_COLS} FROM events e
              LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
-             WHERE e.tree_id = ?1 AND e.act_key = ?3 AND e.act = ?4 ORDER BY e.seq DESC LIMIT 1",
-        )?;
+             WHERE e.tree_id = ?1 AND e.act_key = ?3 AND e.act = ?4 ORDER BY e.seq DESC LIMIT 1"
+        ))?;
         let mut out = Vec::new();
         for key in keys {
             if let Some(row) = stmt.query_row(params![tree_id, person, key, act], act_row).optional()? {
@@ -1663,28 +1845,362 @@ impl Db {
         Ok(out)
     }
 
+    /// Event `seq` of `tree_id` as Activity reads it, with `person`'s marks, where it is
+    /// something to Activity (a pin's change and a turn's end too, which a list says in rows
+    /// of their own): what [`crate::activity`]'s `show` says, however far back.
+    pub fn activity_row(&self, tree_id: &str, person: &str, seq: u64) -> Result<Option<ActRow>, DbError> {
+        let c = self.read_conn();
+        Ok(c.prepare_cached(&format!(
+            "SELECT {ACT_COLS} FROM events e
+             LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
+             WHERE e.seq = ?3 AND e.tree_id = ?1 AND e.act IS NOT NULL AND e.act_key IS NOT NULL"
+        ))?
+        .query_row(params![tree_id, person, seq as i64], act_row)
+        .optional()?)
+    }
+
+    /// One step of a search of `tree_id`'s Activity: of the next `batch` events a list
+    /// reaches below `below` (newest first, by the list's own index), those `find` matches
+    /// by their words and who (`activity_text`, read only where it asks for either: an event
+    /// of an older database is found by its kind, when and marks before its words are
+    /// stored) and when, of `acts` (none: every listed one) and archived by `person` or not
+    /// as `archived` says, with `person`'s marks. Of an
+    /// approval or a question asked again, its newest asking alone, as a list has it. One
+    /// read on a connection of the readers' ([`Db::read_conn`]), given back between steps, so
+    /// a search of a long history keeps none from the others for long.
+    /// Where the next step begins, or none after the last. (What it is to the person,
+    /// `is:`, is judged after: an archived job's items are seen by everyone.)
+    #[allow(clippy::too_many_arguments)]
+    pub fn activity_find_step(&self, tree_id: &str, person: &str, find: &ActivityFind, acts: &[&str], archived: bool, below: u64, batch: usize) -> Result<(Vec<ActRow>, Option<u64>), DbError> {
+        use rusqlite::types::Value;
+        let below = below.min(i64::MAX as u64) as i64;
+        let text = if find.reads_words() { "JOIN activity_text t ON t.seq = e.seq" } else { "" };
+        let mut sql = format!(
+            "SELECT {ACT_COLS} FROM events e
+             {text}
+             LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
+             WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq < ?3 AND e.seq >= ?4 AND COALESCE(m.archived, 0) = ?5
+               AND {NEWEST_ASKING}"
+        );
+        let mut values: Vec<Value> = vec![Value::Null; 5];
+        let mut bind = |sql: &mut String, v: Value| {
+            values.push(v);
+            sql.push_str(&format!("?{}", values.len()));
+        };
+        if !acts.is_empty() {
+            sql.push_str(" AND e.act IN (");
+            for (i, a) in acts.iter().enumerate() {
+                if i > 0 {
+                    sql.push_str(", ");
+                }
+                bind(&mut sql, Value::Text((*a).to_owned()));
+            }
+            sql.push(')');
+        }
+        if let Some(since) = find.since_ms {
+            sql.push_str(" AND e.ts >= ");
+            bind(&mut sql, Value::Integer(since));
+        }
+        if let Some(until) = find.until_ms {
+            sql.push_str(" AND e.ts < ");
+            bind(&mut sql, Value::Integer(until));
+        }
+        for term in &find.terms {
+            let column = match term.key.as_deref() {
+                None => "words",
+                Some("by" | "who") => "who",
+                _ => continue,
+            };
+            sql.push_str(if term.not { " AND NOT (" } else { " AND (" });
+            for (i, value) in term.any.iter().enumerate() {
+                if i > 0 {
+                    sql.push_str(" OR ");
+                }
+                // (Words anywhere in an item's, ignoring case: both lower-cased, as
+                // `ActivityFind::matches` has them; who whole.)
+                if column == "words" {
+                    sql.push_str("instr(t.words, ");
+                    bind(&mut sql, Value::Text(value.to_lowercase()));
+                    sql.push_str(") > 0");
+                } else {
+                    sql.push_str("t.who_key = ");
+                    bind(&mut sql, Value::Text(value.to_lowercase()));
+                }
+            }
+            sql.push(')');
+        }
+        sql.push_str(" ORDER BY e.seq DESC");
+        let c = self.read_conn();
+        // (Where the step ends: the `batch`th listed event below it, read by the index alone.)
+        let floor: Option<i64> = c
+            .prepare_cached(&format!("SELECT seq FROM events WHERE tree_id = ?1 AND act IN {LISTED} AND seq < ?2 ORDER BY seq DESC LIMIT 1 OFFSET ?3"))?
+            .query_row(params![tree_id, below, batch.max(1) as i64 - 1], |r| r.get(0))
+            .optional()?;
+        values[0] = Value::Text(tree_id.to_owned());
+        values[1] = Value::Text(person.to_owned());
+        values[2] = Value::Integer(below);
+        values[3] = Value::Integer(floor.unwrap_or(0));
+        values[4] = Value::Integer(i64::from(archived));
+        let rows = c.prepare_cached(&sql)?.query_map(rusqlite::params_from_iter(values), act_row)?.collect::<Result<Vec<_>, _>>()?;
+        Ok((rows, floor.filter(|f| *f > 0).map(|f| f as u64)))
+    }
+
+    /// The events below `below` that `person` keeps unread, of those a list of `tree_id`
+    /// reaches back through: listed however far back they are, as what is still asked of them
+    /// is. Read by the marks that keep them, few whatever the history.
+    pub fn activity_kept_unread(&self, tree_id: &str, person: &str, below: u64) -> Result<Vec<ActRow>, DbError> {
+        let c = self.read_conn();
+        let mut stmt = c.prepare_cached(&format!(
+            "SELECT {ACT_COLS} FROM activity_marks m JOIN events e ON e.seq = m.seq
+             WHERE m.tree_id = ?1 AND m.person = ?2 AND m.unread > 0 AND m.seq < ?3 AND m.seen_at IS NULL AND m.archived = 0
+               AND e.act IN {LISTED} AND {NEWEST_ASKING} ORDER BY m.seq DESC"
+        ))?;
+        let rows = stmt.query_map(params![tree_id, person, below.min(i64::MAX as u64) as i64], act_row)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// How many items of `tree_id` there are below `below`, a list's oldest, as a search of
+    /// its whole history would find them: all of them, or those `archived_by` a person. By
+    /// what [`Db::count_activity_older`] keeps and what has come below since, which is added
+    /// to it, one step of it at most. None where nothing is kept, or more than that has come:
+    /// [`Db::count_activity_older`] is to count it first, on a thread, as a list waits for this.
+    pub fn activity_older(&self, tree_id: &str, archived_by: Option<&str>, below: u64) -> Result<Option<ActCounts>, DbError> {
+        let of = (tree_id.to_owned(), archived_by.map(str::to_owned));
+        let to = match self.older.lock().unwrap_or_else(|e| e.into_inner()).of.get(&of) {
+            Some((to, counts)) if *to == below => return Ok(Some(counts.clone())),
+            Some((to, _)) if *to < below => *to,
+            _ => return Ok(None),
+        };
+        if self.older_step(tree_id, to as i64, below.min(i64::MAX as u64) as i64)?.is_some() {
+            return Ok(None);
+        }
+        // (Forgotten since: to be counted whole, not here.)
+        self.count_older(of, below, Some(to))
+    }
+
+    /// Counts what [`Db::activity_older`] says of `tree_id`, to be kept: on from what is kept
+    /// already, or whole. Read from the disk, a long history takes seconds.
+    pub fn count_activity_older(&self, tree_id: &str, archived_by: Option<&str>, below: u64) -> Result<(), DbError> {
+        self.count_older((tree_id.to_owned(), archived_by.map(str::to_owned)), below, None).map(|_| ())
+    }
+
+    /// The listed event of `tree_id` a step past `from`, where there is one before `below`.
+    fn older_step(&self, tree_id: &str, from: i64, below: i64) -> Result<Option<i64>, DbError> {
+        Ok(self
+            .read_conn()
+            .prepare_cached(&format!("SELECT seq FROM events WHERE tree_id = ?1 AND act IN {LISTED} AND seq >= ?2 AND seq < ?3 ORDER BY seq LIMIT 1 OFFSET ?4"))?
+            .query_row(params![tree_id, from, below, OLDER_STEP], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The items below `below` counted, on from what is kept of them, and kept, unless one
+    /// already read changed meanwhile. `only_from`: only where they are kept up to there or
+    /// further, else none are counted.
+    fn count_older(&self, of: OlderOf, below: u64, only_from: Option<u64>) -> Result<Option<ActCounts>, DbError> {
+        // (Taken up in one hold with what it goes on from: a change after is told of it.)
+        let (id, from, counts) = {
+            let mut older = self.older.lock().unwrap_or_else(|e| e.into_inner());
+            let (from, counts) = match older.of.get(&of) {
+                Some((to, counts)) if *to <= below && only_from.is_none_or(|from| *to >= from) => (*to, counts.clone()),
+                _ if only_from.is_some() => return Ok(None),
+                _ => (0, ActCounts::new()),
+            };
+            older.last += 1;
+            let id = older.last;
+            older.under_way.insert(id, OlderCount { of: of.clone(), to: from, spoiled: false });
+            (id, from, counts)
+        };
+        let counted = self.count_older_steps(id, &of, from, below, counts);
+        let mut older = self.older.lock().unwrap_or_else(|e| e.into_inner());
+        let spoiled = older.under_way.remove(&id).is_none_or(|c| c.spoiled);
+        let counts = counted?;
+        if !spoiled {
+            older.of.insert(of, (below, counts.clone()));
+        }
+        Ok(Some(counts))
+    }
+
+    /// `counts` with the items from `from` up to `below` added, a step at a time, by count
+    /// `id` of those under way.
+    fn count_older_steps(&self, id: u64, (tree_id, archived_by): &OlderOf, from: u64, below: u64, mut counts: ActCounts) -> Result<ActCounts, DbError> {
+        let (mut from, below) = (from as i64, below.min(i64::MAX as u64) as i64);
+        let of = match archived_by {
+            None => "events e",
+            Some(_) => "activity_marks m CROSS JOIN events e ON e.seq = m.seq AND m.tree_id = ?1 AND m.person = ?4 AND m.archived = 1 AND m.seq >= ?2 AND m.seq < ?3",
+        };
+        // (An agent's handle says who; the words stored for the rest do.)
+        let named = "(e.act = 'people' OR e.handle IS NULL OR substr(e.handle, 1, 1) = '@')";
+        let sql = format!(
+            "SELECT e.act, e.handle, COALESCE(t.who, ''), COUNT(*) FROM {of}
+             LEFT JOIN activity_text t ON t.seq = e.seq AND {named}
+             WHERE e.tree_id = ?1 AND e.act IN {LISTED} AND e.seq >= ?2 AND e.seq < ?3 AND ?4 IS ?4 AND {NEWEST_ASKING} GROUP BY 1, 2, 3"
+        );
+        while from < below {
+            let to = self.older_step(tree_id, from, below)?.unwrap_or(below);
+            // (Said before it is read: one of these changed as it is read may be counted as
+            // it was.)
+            if let Some(count) = self.older.lock().unwrap_or_else(|e| e.into_inner()).under_way.get_mut(&id) {
+                count.to = to as u64;
+            }
+            let c = self.read_conn();
+            let mut stmt = c.prepare_cached(&sql)?;
+            let mut rows = stmt.query(params![tree_id, from, to, archived_by])?;
+            while let Some(r) = rows.next()? {
+                *counts.entry((r.get(0)?, r.get(1)?, r.get(2)?)).or_default() += r.get::<_, i64>(3)?.max(0) as u32;
+            }
+            from = to;
+        }
+        Ok(counts)
+    }
+
+    /// Whether the older items of `tree_id`, and those `person` archived, are to be counted by
+    /// who asks: not where another counts them already, till [`Db::older_counted`].
+    pub fn older_to_count(&self, tree_id: &str, person: Option<&str>) -> bool {
+        self.older.lock().unwrap_or_else(|e| e.into_inner()).counting.insert((tree_id.to_owned(), person.map(str::to_owned)))
+    }
+
+    pub fn older_counted(&self, tree_id: &str, person: Option<&str>) {
+        self.older.lock().unwrap_or_else(|e| e.into_inner()).counting.remove(&(tree_id.to_owned(), person.map(str::to_owned)));
+    }
+
+    /// Event `oldest`, and maybe later ones, changed in what [`Db::activity_older`] counts
+    /// them by, once that is committed: what it keeps of each tree and person `of` names is
+    /// counted again, where that event is in it, and so is a count of theirs under way that
+    /// has read it.
+    fn forget_older(&self, oldest: u64, of: impl Fn(&str, Option<&str>) -> bool) {
+        let mut older = self.older.lock().unwrap_or_else(|e| e.into_inner());
+        for count in older.under_way.values_mut().filter(|c| c.to > oldest && of(&c.of.0, c.of.1.as_deref())) {
+            count.spoiled = true;
+        }
+        older.of.retain(|(tree, person), (to, _)| *to <= oldest || !of(tree, person.as_deref()));
+    }
+
+    /// The asking before event `seq` of what `key` of `tree_id` is about.
+    fn asked_before(&self, tree_id: &str, key: &str, seq: u64) -> Result<Option<u64>, DbError> {
+        let c = self.read_conn();
+        let last: Option<i64> =
+            c.prepare_cached("SELECT MAX(seq) FROM events WHERE tree_id = ?1 AND act_key = ?2 AND act = 'wants' AND seq < ?3")?.query_row(params![tree_id, key, seq as i64], |r| r.get(0))?;
+        Ok(last.map(|s| s as u64))
+    }
+
+    /// Who each of events `seqs` is of, as a list's Who column says it (an agent's handle, a
+    /// person's name), where its words for a search are stored: what a list's counts by who
+    /// read for the items no agent's handle says (what people did).
+    pub fn activity_whos(&self, seqs: &[u64]) -> Result<HashMap<u64, String>, DbError> {
+        if seqs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let c = self.read_conn();
+        let mut stmt = c.prepare_cached("SELECT t.seq, t.who FROM json_each(?1) j JOIN activity_text t ON t.seq = j.value WHERE t.who <> ''")?;
+        let whos = stmt.query_map(params![serde_json::to_string(seqs)?], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)))?.collect::<Result<_, _>>()?;
+        Ok(whos)
+    }
+
+    /// How far the words a search of Activity reads have been stored for an older
+    /// database's events ([`Db::fill_activity_text_step`]): seqs gone through, of how many.
+    /// None where every event has its words.
+    pub fn activity_text_reading(&self) -> Option<(u64, u64)> {
+        let todo = self.text_todo.lock().unwrap_or_else(|e| e.into_inner());
+        if todo.is_empty() {
+            return None;
+        }
+        let of = self.text_of.load(std::sync::atomic::Ordering::Acquire).max(1);
+        let left = spanned(&todo).min(of);
+        Some(((of - left) as u64, of as u64))
+    }
+
+    /// One step of storing the words a search of Activity reads, for events written before
+    /// a build that writes them with each (newest first, so a search finds the newest at
+    /// once): the next `batch` seqs of the newest range still to do, each listed event among
+    /// them without its words given them, and where the filling stands kept with them, in
+    /// one transaction. Their words are made between two holds of the lock, never under it.
+    /// Whether more is left.
+    pub fn fill_activity_text_step(&self, batch: u64) -> Result<bool, DbError> {
+        type Raw = (i64, String, Option<String>, Option<String>, String, String, String, Option<String>, i64, String, String, Option<String>);
+        let Some((lo, hi)) = self.text_todo.lock().unwrap_or_else(|e| e.into_inner()).first().copied() else { return Ok(false) };
+        let from = (hi - batch.max(1) as i64 + 1).max(lo);
+        let raw: Vec<Raw> = {
+            let c = self.read_conn();
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT e.seq, e.tree_id, e.agent_id, e.handle, e.kind, e.summary, e.payload_json, e.last_message, e.ts, e.act, COALESCE(e.act_key, ''),
+                        CASE WHEN e.act = 'file' THEN (SELECT d.delivery_json FROM deliveries d WHERE d.item_id = e.act_key AND d.tree_id = e.tree_id) END
+                 FROM events e LEFT JOIN activity_text t ON t.seq = e.seq
+                 WHERE e.seq BETWEEN ?1 AND ?2 AND e.act IN {LISTED} AND t.seq IS NULL"
+            ))?;
+            stmt.query_map(params![from, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let said: Vec<(i64, String, String)> = raw
+            .into_iter()
+            .map(|(seq, tree_id, agent_id, handle, kind, summary, payload, last_message, ts, act, key, sent)| {
+                let kind: EventKind = serde_json::from_str(&kind).unwrap_or(EventKind::Unknown);
+                let payload = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
+                let ev = ArmadaEvent { seq: seq as u64, ts, tree_id, agent_id, handle, kind, summary, payload, last_message };
+                let sent: Option<olo_armada_proto::files::Delivery> = sent.and_then(|j| serde_json::from_str(&j).ok());
+                let (who, words) = crate::engine::activity::search_text(&ev, &act, &key, sent.as_ref());
+                (seq, who, words)
+            })
+            .collect();
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut todo = self.text_todo.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = write_tx(&c)?;
+        {
+            // (Only where its event is still there: one a retention took meanwhile leaves
+            // none behind.)
+            let mut put = tx.prepare_cached("INSERT INTO activity_text(seq, tree_id, who, who_key, words) SELECT seq, tree_id, ?2, ?3, ?4 FROM events WHERE seq = ?1 ON CONFLICT(seq) DO NOTHING")?;
+            for (seq, who, words) in &said {
+                put.execute(params![seq, who, who.to_lowercase(), words])?;
+            }
+        }
+        let mut left = todo.clone();
+        if from <= lo {
+            left.remove(0);
+        } else {
+            left[0].1 = from - 1;
+        }
+        tx.execute("INSERT INTO daemon_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![TEXT_TODO, serde_json::to_string(&left)?])?;
+        if left.is_empty() {
+            tx.execute("DELETE FROM daemon_meta WHERE key = ?1", params![TEXT_OF])?;
+        }
+        tx.commit()?;
+        *todo = left;
+        // (Every item has its who now.)
+        if todo.is_empty() {
+            self.forget_older(0, |_, _| true);
+        }
+        Ok(!todo.is_empty())
+    }
+
     /// Pin `name`'s changes in a row, where its newest event is one of them: the newest, how
     /// many changes the run has, and of them those after the newest `person` has seen (and
     /// where those begin).
     pub fn pin_run(&self, tree_id: &str, person: &str, name: &str) -> Result<Option<PinRun>, DbError> {
+        self.pin_run_to(tree_id, person, name, i64::MAX as u64)
+    }
+
+    /// [`Db::pin_run`] as it was when event `to` was the pin's newest.
+    pub fn pin_run_to(&self, tree_id: &str, person: &str, name: &str, to: u64) -> Result<Option<PinRun>, DbError> {
         let c = self.read_conn();
         let head = c
-            .prepare_cached(
-                "SELECT e.seq, e.ts, e.handle, e.act, e.act_key, m.seen_at IS NOT NULL, COALESCE(m.archived, 0), COALESCE(e.act_n, 1), COALESCE(e.act_from, e.seq), e.act_by, COALESCE(e.act_by_from, e.seq),
-                 CASE e.act WHEN 'pin_changed' THEN json_extract(e.payload_json, '$.counted_to') END FROM events e
+            .prepare_cached(&format!(
+                "SELECT {ACT_COLS}, COALESCE(e.act_n, 1), COALESCE(e.act_from, e.seq), e.act_by, COALESCE(e.act_by_from, e.seq),
+                     CASE WHEN e.handle IS NULL THEN json_extract(e.payload_json, '$.by_person') END,
+                     CASE e.act WHEN 'pin_changed' THEN json_extract(e.payload_json, '$.counted_to') END FROM events e
                  LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2
-                 WHERE e.tree_id = ?1 AND e.act_key = ?3 AND e.act IN ('pin', 'pin_changed') ORDER BY e.seq DESC LIMIT 1",
-            )?
-            .query_row(params![tree_id, person, name], |r| Ok((act_row(r)?, r.get::<_, i64>(7)?, r.get::<_, i64>(8)?, r.get::<_, Option<String>>(9)?, r.get::<_, i64>(10)?, r.get::<_, Option<i64>>(11)?)))
+                 WHERE e.tree_id = ?1 AND e.act_key = ?3 AND e.act IN ('pin', 'pin_changed') AND e.seq <= ?4 ORDER BY e.seq DESC LIMIT 1"
+            ))?
+            .query_row(params![tree_id, person, name, to as i64], |r| {
+                Ok((act_row(r)?, r.get::<_, i64>(8)?, r.get::<_, i64>(9)?, r.get::<_, Option<String>>(10)?, r.get::<_, i64>(11)?, r.get::<_, Option<String>>(12)?, r.get::<_, Option<i64>>(13)?))
+            })
             .optional()?;
-        let Some((head, total, from, by, by_from, to)) = head.filter(|(h, ..)| h.act == act::PIN_CHANGED) else { return Ok(None) };
+        let Some((head, total, from, by, by_from, by_person, number)) = head.filter(|(h, ..)| h.act == act::PIN_CHANGED) else { return Ok(None) };
         // (Seen up to its newest seen: what came after is news, however many.)
         let seen: Option<(i64, i64)> = c
             .prepare_cached(
                 "SELECT e.seq, COALESCE(e.act_n, 1) FROM events e JOIN activity_marks m ON m.seq = e.seq AND m.person = ?2 AND m.seen_at IS NOT NULL
-                 WHERE e.tree_id = ?1 AND e.act_key = ?3 AND e.act = 'pin_changed' AND e.seq >= ?4 ORDER BY e.seq DESC LIMIT 1",
+                 WHERE e.tree_id = ?1 AND e.act_key = ?3 AND e.act = 'pin_changed' AND e.seq BETWEEN ?4 AND ?5 ORDER BY e.seq DESC LIMIT 1",
             )?
-            .query_row(params![tree_id, person, name, from], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(params![tree_id, person, name, from, to as i64], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         let (seen_seq, seen_n) = seen.unwrap_or((from - 1, 0));
         let unseen_from: Option<i64> = if seen_seq >= head.seq as i64 {
@@ -1694,14 +2210,62 @@ impl Db {
         };
         Ok(Some(PinRun {
             head,
+            by_person,
             total: total.max(1) as u64,
             from: from as u64,
             by,
             by_from: by_from as u64,
-            to: to.map(|to| to as u64),
+            to: number.map(|to| to as u64),
             unseen: (total - seen_n).max(0) as u64,
             unseen_from: unseen_from.map(|s| s as u64),
         }))
+    }
+
+    /// The last of pin `name`'s changes written straight after event `seq` that a person was
+    /// given on its row while they were counted, where any were: as their events say
+    /// (`shown_on`), or are still to (`unsaid`).
+    pub fn pin_changes_shown_on(&self, tree_id: &str, name: &str, seq: u64, unsaid: &HashSet<u64>) -> Result<Option<u64>, DbError> {
+        let c = self.read_conn();
+        let mut after = c.prepare_cached(
+            "SELECT e.seq, EXISTS(SELECT 1 FROM json_each(e.payload_json, '$.shown_on') WHERE value = ?3) FROM events e
+             WHERE e.tree_id = ?1 AND e.act_key = ?2 AND e.act IN ('pin', 'pin_changed') AND e.seq > ?3 ORDER BY e.seq",
+        )?;
+        let mut after = after.query(params![tree_id, name, seq as i64])?;
+        let mut last = None;
+        while let Some(r) = after.next()? {
+            let change = r.get::<_, i64>(0)? as u64;
+            if !r.get::<_, bool>(1)? && !unsaid.contains(&change) {
+                break;
+            }
+            last = Some(change);
+        }
+        Ok(last)
+    }
+
+    /// Pins' changes that a person was given on another event's row, said so only once they were
+    /// written: that event, and each one's own (`shown_on`, [`Db::pin_changes_shown_on`]). One
+    /// that is refused leaves the rest written: those refused, and why.
+    pub fn pin_changes_were_on(&self, shown: &[(u64, u64)]) -> Result<HashMap<(u64, u64), DbError>, DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = write_tx(&c)?;
+        let mut refused = HashMap::new();
+        for (on, seq) in shown {
+            let said = tx
+                .prepare_cached(
+                    "UPDATE events SET payload_json = json_set(payload_json, '$.shown_on', json_insert(COALESCE(json_extract(payload_json, '$.shown_on'), '[]'), '$[#]', ?2))
+                     WHERE seq = ?1 AND NOT EXISTS(SELECT 1 FROM json_each(payload_json, '$.shown_on') WHERE value = ?2)",
+                )?
+                .execute(params![*seq as i64, *on as i64]);
+            if let Err(e) = said {
+                // (A full disk, say, ends the whole transaction: none of them is written.)
+                if tx.is_autocommit() {
+                    return Err(e.into());
+                }
+                refused.insert((*on, *seq), e.into());
+            }
+        }
+        tx.commit()?;
+        Ok(refused)
     }
 
     /// How far an older database's reading for Activity has come, where one is under way:
@@ -1941,8 +2505,9 @@ impl Db {
     /// was made is in though it isn't, to where the pin was removed, made again or given a
     /// source. What was done of its source has the number the pin had then: given by a mark from
     /// before the pin was made again, it is left out with the pin. An older build's events have
-    /// no number: they are taken as given.
-    pub fn pin_events_shown(&self, tree_id: &str, person: &str, seqs: &[u64], counted_to: &[olo_armada_proto::activity::PinCounted]) -> Result<Vec<u64>, DbError> {
+    /// no number: they are taken as given. And, by pin, the first change after those it takes,
+    /// where there is one ([`Self::mark_activity_before`]'s `past`).
+    pub fn pin_events_shown(&self, tree_id: &str, person: &str, seqs: &[u64], counted_to: &[olo_armada_proto::activity::PinCounted]) -> Result<(Vec<u64>, HashMap<String, u64>), DbError> {
         struct Of {
             seq: i64,
             change: bool,
@@ -1968,6 +2533,7 @@ impl Db {
         let mut back = c.prepare_cached(&format!("{OF} AND seq <= ?3 ORDER BY seq DESC"))?;
         let mut on = c.prepare_cached(&format!("{OF} AND seq > ?3 ORDER BY seq"))?;
         let mut taken: Vec<u64> = seqs.to_vec();
+        let mut past = HashMap::new();
         for counted in counted_to {
             let Some(given) = given.get(&counted.name) else { continue };
             let newest = given.iter().copied().max().unwrap_or(0);
@@ -1981,7 +2547,7 @@ impl Db {
                     break;
                 }
             }
-            let (mut seen, mut last) = (counted.to, 0);
+            let (mut seen, mut last, mut next) = (counted.to, 0, None);
             let mut takes = |e: &Of| {
                 let shown = e.to.is_none_or(|to| e.all_own || to.saturating_sub(e.own) <= seen);
                 if shown {
@@ -1989,6 +2555,8 @@ impl Db {
                     if e.change {
                         taken.push(e.seq as u64);
                     }
+                } else if e.change {
+                    next = Some(e.seq as u64);
                 }
                 shown
             };
@@ -2001,10 +2569,11 @@ impl Db {
                 }
             }
             taken.retain(|&seq| seq as i64 <= last || !given.contains(&(seq as i64)));
+            past.extend(next.map(|next| (counted.name.clone(), next)));
         }
         taken.sort_unstable();
         taken.dedup();
-        Ok(taken)
+        Ok((taken, past))
     }
 
     /// What was done of pin `name` of `tree_id` written, in its order, each with the marks people
@@ -2022,8 +2591,16 @@ impl Db {
                 let last = if of_source { Self::pin_numbers_in(&tx, tree_id, &[name.to_owned()])?.get(name).copied().filter(|&last| last > 0) } else { None };
                 payload["counted_to"] = last.unwrap_or(to).into();
                 let ev = Self::write_event(&tx, tree_id, agent_id.as_deref(), handle.as_deref(), kind, summary, payload, None, None)?;
-                for (person, seen, archived) in marks {
-                    Self::mark_in(&tx, tree_id, &person, &[ev.seq], seen, archived)?;
+                let mut looked = Vec::new();
+                for mark in marks {
+                    Self::mark_in(&tx, tree_id, &mark.person, &[ev.seq], mark.seen, mark.archived, mark.unread, &HashMap::new())?;
+                    looked.extend(mark.looked.then_some(mark.person));
+                }
+                // (What they did or looked at while it was counted reads nothing they keep
+                // unread.)
+                Self::keep_pin_run_unread(&tx, ev.seq)?;
+                for person in looked {
+                    Self::looked_at(&tx, tree_id, &person, ev.seq)?;
                 }
                 written.push(ev);
             }
@@ -2034,65 +2611,201 @@ impl Db {
     }
 
     /// `person`'s marks put on events `seqs` of `tree_id` (any of another tree's left alone):
-    /// seen or not, archived or not, where given. How many were marked.
-    pub fn mark_activity(&self, tree_id: &str, person: &str, seqs: &[u64], seen: Option<bool>, archived: Option<bool>) -> Result<usize, DbError> {
+    /// seen or not, archived or not, kept unread or not, where given. Kept unread, an event
+    /// is marked seen only where `unread` says it is read (false): an app's marks as the
+    /// person looks give none. Archived, it is seen and kept unread no longer, whatever else
+    /// is asked with it; and one archived already is neither made unseen nor kept unread
+    /// unless it is brought back with that. What people did is never kept unread. The events
+    /// marked: `seqs`, but for those left alone, and what is one item with them.
+    pub fn mark_activity(&self, tree_id: &str, person: &str, seqs: &[u64], seen: Option<bool>, archived: Option<bool>, unread: Option<bool>) -> Result<Vec<u64>, DbError> {
+        self.mark_activity_before(tree_id, person, seqs, seen, archived, unread, &HashMap::new())
+    }
+
+    /// [`Self::mark_activity`], of marks that waited: `past` is, by pin, the first event of
+    /// the changes made after they came. Read or archived, none from there on is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mark_activity_before(
+        &self,
+        tree_id: &str,
+        person: &str,
+        seqs: &[u64],
+        seen: Option<bool>,
+        archived: Option<bool>,
+        unread: Option<bool>,
+        past: &HashMap<String, u64>,
+    ) -> Result<Vec<u64>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = write_tx(&c)?;
-        let marked = Self::mark_in(&tx, tree_id, person, seqs, seen, archived)?;
+        let marked = Self::mark_in(&tx, tree_id, person, seqs, seen, archived, unread, past)?;
         tx.commit()?;
+        // (Nothing marked, no count is of anything else.)
+        if let Some(oldest) = marked.iter().copied().min().filter(|_| archived.is_some()) {
+            self.forget_older(oldest, |tree, by| tree == tree_id && by == Some(person));
+        }
         Ok(marked)
     }
 
-    fn mark_in(tx: &Connection, tree_id: &str, person: &str, seqs: &[u64], seen: Option<bool>, archived: Option<bool>) -> Result<usize, DbError> {
+    #[allow(clippy::too_many_arguments)]
+    fn mark_in(tx: &Connection, tree_id: &str, person: &str, seqs: &[u64], seen: Option<bool>, archived: Option<bool>, unread: Option<bool>, past: &HashMap<String, u64>) -> Result<Vec<u64>, DbError> {
         let now = now_ms();
-        let mut marked = 0;
+        let (seen, unread) = if archived == Some(true) { (Some(true), Some(false)) } else { (seen, unread) };
+        let anew = seen == Some(false) || unread == Some(true);
+        // (By the marks as they stand now, whatever the app listed them as. The events asked
+        // for lead each read here, CROSS JOIN: SQLite may else go through the tree's, and
+        // through those asked for again for each.)
+        let mut seqs: Vec<u64> = tx
+            .prepare_cached(
+                "SELECT DISTINCT e.seq FROM json_each(?1) j CROSS JOIN events e ON e.seq = j.value AND e.tree_id = ?2
+                 LEFT JOIN activity_marks m ON m.seq = e.seq AND m.person = ?3 WHERE ?4 OR COALESCE(m.archived, 0) = 0",
+            )?
+            .query_map(params![serde_json::to_string(seqs)?, tree_id, person, !anew || archived == Some(false)], |r| r.get::<_, i64>(0))?
+            .map(|s| s.map(|s| s as u64))
+            .collect::<Result<_, _>>()?;
         // (A pin's changes in a row are one item, marked on its newest: made new again, the
-        // whole run is.)
-        let mut seqs = seqs.to_vec();
-        if seen == Some(false) {
-            let mut run = tx.prepare_cached(
-                "SELECT r.seq FROM events h JOIN events r ON r.tree_id = h.tree_id AND r.act_key = h.act_key AND r.act = 'pin_changed' AND r.seq >= COALESCE(h.act_from, h.seq) AND r.seq < h.seq
-                 WHERE h.seq = ?1 AND h.tree_id = ?2 AND h.act = 'pin_changed'",
+        // whole run is, with what was written of it since the app listed it. Its newest
+        // archived meanwhile, the item is. Those of the run archived before stay seen.
+        // Read or archived, so is what was written since and is kept unread, by the mark
+        // before this one or as the next of what was kept so. Seen in any way, so are the
+        // person's own since, no news to them, up to anyone else's. What nobody marked is news
+        // still, and what came after a mark that waited is, kept unread no longer. And brought
+        // back, what was archived since is.)
+        let (read, back, sees) = (unread == Some(false), archived == Some(false), seen == Some(true) && !anew);
+        let mut news: Vec<u64> = Vec::new();
+        if anew || read || back || sees {
+            let mut runs = tx.prepare_cached(
+                "SELECT e.act_key, COALESCE(e.act_from, e.seq), MIN(e.seq), MAX(e.seq) FROM json_each(?1) j CROSS JOIN events e ON e.seq = j.value AND e.tree_id = ?2
+                 WHERE e.act = 'pin_changed' GROUP BY 1, 2",
             )?;
-            let mut more = Vec::new();
-            for seq in &seqs {
-                more.extend(run.query_map(params![*seq as i64, tree_id], |r| r.get::<_, i64>(0).map(|s| s as u64))?.collect::<Result<Vec<_>, _>>()?);
+            // (A run ends where the pin's next event isn't of it: read no further.)
+            let mut changes = tx.prepare_cached(
+                "SELECT r.seq, r.act = 'pin_changed' AND COALESCE(r.act_from, r.seq) = ?4, COALESCE(m.archived, 0), COALESCE(m.unread, 0), r.handle IS NULL AND r.act_by IS ?3 FROM events r
+                 LEFT JOIN activity_marks m ON m.seq = r.seq AND m.person = ?3
+                 WHERE r.tree_id = ?1 AND r.act_key = ?2 AND r.act IN ('pin', 'pin_changed') AND r.seq >= ?5 ORDER BY r.seq",
+            )?;
+            // (Each run once, however many of its changes are asked for: whole to make it new,
+            // from the first of them on to read it, and for a look only what came after them.)
+            let looks = sees && !read && !back;
+            let runs = runs
+                .query_map(params![serde_json::to_string(&seqs)?, tree_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(if looks { 3 } else { 2 })?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut items: BTreeSet<u64> = seqs.iter().copied().collect();
+            for (key, from, first) in runs {
+                let mut run: Vec<(i64, bool, bool, bool)> = Vec::new();
+                let mut rows = changes.query(params![tree_id, key, person, from, if anew { from } else { first }])?;
+                while let Some(r) = rows.next()?.filter(|r| r.get(1) == Ok(true)) {
+                    run.push((r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?));
+                }
+                let gone = run.last().is_some_and(|(_, archived, ..)| *archived);
+                // (Their own as far as nobody else's news comes between.)
+                let mut next = true;
+                for (seq, archived, kept, own) in run {
+                    let before = past.get(&key).is_none_or(|past| (seq as u64) < *past);
+                    let marked = if anew { back || !(gone || archived) } else { seq > first && (before && (read && kept || sees && own && next) || back && archived) };
+                    next = marked || items.contains(&(seq as u64)) || next && archived;
+                    if marked {
+                        items.insert(seq as u64);
+                    } else if anew {
+                        items.remove(&(seq as u64));
+                    } else if read && kept && !before {
+                        news.push(seq as u64);
+                    }
+                }
             }
-            drop(run);
-            seqs.extend(more);
+            seqs = items.into_iter().collect();
+        }
+        for seq in news {
+            tx.execute("UPDATE activity_marks SET unread = 0 WHERE seq = ?1 AND person = ?2 AND tree_id = ?3", params![seq as i64, person, tree_id])?;
         }
         // (A turn's end told again (`corrects`) is that turn's end: a mark put on the one
         // before, by an app that listed it before the second came, is put on the second too,
-        // and on one that corrects that. The second is its agent's next turn's end, so each
-        // marked is looked past once, by its key's index, in one statement.)
+        // and on one that corrects that; not made new where that one is archived. The second
+        // is its agent's next turn's end, so each marked is looked past once, by its key's
+        // index, in one statement.)
         {
             let mut again = tx.prepare_cached(
-                "SELECT c.seq FROM json_each(?1) j JOIN events h ON h.seq = j.value AND h.tree_id = ?2 AND h.act = 'idle'
+                "SELECT c.seq FROM json_each(?1) j CROSS JOIN events h ON h.seq = j.value AND h.tree_id = ?2 AND h.act = 'idle'
                  JOIN events c ON c.seq = (SELECT MIN(n.seq) FROM events n WHERE n.tree_id = h.tree_id AND n.act_key = h.act_key AND n.seq > h.seq AND n.act = 'idle')
-                 WHERE json_extract(c.payload_json, '$.corrects') = h.seq",
+                 WHERE json_extract(c.payload_json, '$.corrects') = h.seq
+                   AND (?4 OR NOT EXISTS (SELECT 1 FROM activity_marks m WHERE m.seq = c.seq AND m.person = ?3 AND m.archived = 1))",
             )?;
             let mut asked = seqs.clone();
+            let mut marked: HashSet<u64> = seqs.iter().copied().collect();
             while !asked.is_empty() {
-                let found: Vec<u64> = again.query_map(params![serde_json::to_string(&asked)?, tree_id], |r| r.get::<_, i64>(0).map(|s| s as u64))?.collect::<Result<_, _>>()?;
-                asked = found.into_iter().filter(|s| !seqs.contains(s)).collect();
+                let found: Vec<u64> =
+                    again.query_map(params![serde_json::to_string(&asked)?, tree_id, person, !anew || archived == Some(false)], |r| r.get::<_, i64>(0).map(|s| s as u64))?.collect::<Result<_, _>>()?;
+                asked = found.into_iter().filter(|s| marked.insert(*s)).collect();
                 seqs.extend(&asked);
             }
         }
         for seq in &seqs {
-            marked += tx.execute(
+            tx.execute(
                 "INSERT INTO activity_marks(seq, person, tree_id, seen_at, archived)
                  SELECT seq, ?2, tree_id, NULL, 0 FROM events WHERE seq = ?1 AND tree_id = ?3
                  ON CONFLICT(seq, person) DO NOTHING",
                 params![*seq as i64, person, tree_id],
             )?;
-            if let Some(seen) = seen {
-                tx.execute("UPDATE activity_marks SET seen_at = ?3 WHERE seq = ?1 AND person = ?2 AND tree_id = ?4", params![*seq as i64, person, seen.then_some(now), tree_id])?;
+            let seq = *seq as i64;
+            if unread == Some(false) {
+                tx.execute("UPDATE activity_marks SET unread = 0 WHERE seq = ?1 AND person = ?2 AND tree_id = ?3", params![seq, person, tree_id])?;
+            }
+            if unread == Some(true) {
+                tx.execute(
+                    "UPDATE activity_marks SET unread = 1, seen_at = NULL WHERE seq = ?1 AND person = ?2 AND tree_id = ?3 AND (SELECT act FROM events WHERE seq = ?1) <> 'people'",
+                    params![seq, person, tree_id],
+                )?;
+            }
+            if let Some(seen) = seen.filter(|_| unread != Some(true)) {
+                // (Seen as the person looks: not where they keep it unread. Unseen always.)
+                tx.execute(
+                    "UPDATE activity_marks SET seen_at = ?3 WHERE seq = ?1 AND person = ?2 AND tree_id = ?4 AND (?3 IS NULL OR unread = 0 OR seen_at IS NOT NULL)",
+                    params![seq, person, seen.then_some(now), tree_id],
+                )?;
+                if seen && unread.is_none() {
+                    Self::looked_at(tx, tree_id, person, seq as u64)?;
+                }
             }
             if let Some(archived) = archived {
-                tx.execute("UPDATE activity_marks SET archived = ?3 WHERE seq = ?1 AND person = ?2 AND tree_id = ?4", params![*seq as i64, person, archived as i64, tree_id])?;
+                tx.execute("UPDATE activity_marks SET archived = ?3 WHERE seq = ?1 AND person = ?2 AND tree_id = ?4", params![seq, person, archived as i64, tree_id])?;
             }
         }
-        Ok(marked)
+        Ok(seqs)
+    }
+
+    /// The pins whose changes are among events `seqs` of `tree_id`, by name.
+    pub fn pins_changed_in(&self, tree_id: &str, seqs: &[u64]) -> Result<Vec<String>, DbError> {
+        let c = self.read_conn();
+        let mut stmt = c.prepare_cached("SELECT DISTINCT e.act_key FROM json_each(?1) j CROSS JOIN events e ON e.seq = j.value AND e.tree_id = ?2 WHERE e.act = 'pin_changed'")?;
+        Ok(stmt.query_map(params![serde_json::to_string(seqs)?, tree_id], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    /// Who has archived event `seq`.
+    pub fn archived_by(&self, seq: u64) -> Result<HashSet<String>, DbError> {
+        let c = self.read_conn();
+        let mut stmt = c.prepare_cached("SELECT person FROM activity_marks WHERE seq = ?1 AND archived = 1")?;
+        Ok(stmt.query_map(params![seq as i64], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    /// `person` looked at event `seq`: where they keep it unread it stays so, and says they did.
+    fn looked_at(c: &Connection, tree_id: &str, person: &str, seq: u64) -> Result<(), DbError> {
+        c.prepare_cached("UPDATE activity_marks SET unread = ?4 WHERE seq = ?1 AND person = ?2 AND tree_id = ?3 AND unread > 0 AND seen_at IS NULL")?
+            .execute(params![seq as i64, person, tree_id, LOOKED])?;
+        Ok(())
+    }
+
+    /// Event `seq`, a pin's changes just written, kept unread by each person who keeps the
+    /// changes before it in the same run so: a run is one item, marked on its newest. (Not by
+    /// one who has archived it since.) They haven't looked at it yet, but where they made it
+    /// themselves and had looked at what came before.
+    fn keep_pin_run_unread(c: &Connection, seq: u64) -> Result<(), DbError> {
+        c.prepare_cached(
+            "INSERT INTO activity_marks(seq, person, tree_id, seen_at, archived, unread)
+             SELECT e.seq, m.person, m.tree_id, NULL, 0, CASE WHEN e.handle IS NULL AND e.act_by IS m.person THEN m.unread ELSE 1 END FROM events e JOIN activity_marks m
+                 ON m.seq = (SELECT MAX(b.seq) FROM events b WHERE b.tree_id = e.tree_id AND b.act_key = e.act_key AND b.act = 'pin_changed' AND b.seq < e.seq AND b.seq >= COALESCE(e.act_from, e.seq))
+             WHERE e.seq = ?1 AND e.act = 'pin_changed' AND m.unread > 0 AND m.seen_at IS NULL
+             ON CONFLICT(seq, person) DO UPDATE SET unread = excluded.unread, seen_at = NULL WHERE archived = 0",
+        )?
+        .execute(params![seq as i64])?;
+        Ok(())
     }
 
     pub fn list_events_since(&self, tree_id: &str, since_seq: u64, kinds: &[EventKind], limit: usize) -> Result<Vec<ArmadaEvent>, DbError> {
@@ -3620,11 +4333,64 @@ impl Db {
     /// instruction, given again after each compaction). How many of each: events,
     /// notifications, messages.
     pub fn purge_retention(&self, tree_id: &str, cutoff: i64) -> Result<(usize, usize, usize), DbError> {
+        let mut events = Ok(0);
+        let mut take = || {
+            events = self.purge_events(tree_id, cutoff);
+            matches!(events, Ok(gone) if gone > 0)
+        };
+        match self.retention.get() {
+            Some(within) => within(tree_id, &mut take),
+            None => _ = take(),
+        }
+        let events = events?;
         let c = self.conn.lock().unwrap();
-        let events = c.execute("DELETE FROM events WHERE tree_id = ?1 AND ts < ?2", params![tree_id, cutoff])?;
         let notices = c.execute("DELETE FROM notifications WHERE tree_id = ?1 AND delivered = 1 AND ts < ?2", params![tree_id, cutoff])?;
         let messages = c.execute("DELETE FROM inbox WHERE tree_id = ?1 AND pinned = 0 AND delivered_at IS NOT NULL AND delivered_at < ?2", params![tree_id, cutoff])?;
         Ok((events, notices, messages))
+    }
+
+    /// Its events. Where the host's clock was set back between a pin's changes, a later one goes
+    /// before an earlier one does. The earlier is then the newest of their row, and has the marks
+    /// people put on it. And while a change from before a pin was last made or removed stays, so
+    /// does the event that says that: without it, the pin's next changes would be on the row of an
+    /// earlier pin by its name.
+    fn purge_events(&self, tree_id: &str, cutoff: i64) -> Result<usize, DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = write_tx(&c)?;
+        {
+            // (Each run of changes with one that goes: the newest that does, and the newest
+            // before that which stays. `+ts`: found by the pin, never through all the tree's.)
+            let mut runs = tx.prepare_cached(
+                "SELECT g.act_key, g.newest, (SELECT MAX(e.seq) FROM events e WHERE e.tree_id = ?1 AND e.act_key = g.act_key AND e.act = 'pin_changed' AND e.seq BETWEEN g.first AND g.newest AND +e.ts >= ?2)
+                 FROM (SELECT act_key, COALESCE(act_from, seq) AS first, MAX(seq) AS newest FROM events WHERE tree_id = ?1 AND ts < ?2 AND act = 'pin_changed' GROUP BY 1, 2) g",
+            )?;
+            // (Each mark in its turn, the newest last: seen up to it, archived or kept unread as
+            // it says.)
+            let mut marks = tx.prepare_cached(
+                "INSERT INTO activity_marks(seq, person, tree_id, seen_at, archived, unread)
+                 SELECT ?3, m.person, m.tree_id, m.seen_at, m.archived, m.unread FROM events e JOIN activity_marks m ON m.seq = e.seq
+                 WHERE e.tree_id = ?1 AND e.act_key = ?2 AND e.act = 'pin_changed' AND e.seq > ?3 AND e.seq <= ?4 ORDER BY e.seq
+                 ON CONFLICT(seq, person) DO UPDATE SET seen_at = CASE WHEN excluded.unread = 0 THEN COALESCE(excluded.seen_at, seen_at) END,
+                     archived = excluded.archived, unread = excluded.unread",
+            )?;
+            let runs = runs.query_map(params![tree_id, cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(String, i64, Option<i64>)>, _>>()?;
+            for (pin, goes, stays) in runs {
+                if let Some(stays) = stays {
+                    marks.execute(params![tree_id, pin, stays, goes])?;
+                }
+            }
+        }
+        let events = tx.execute(
+            "DELETE FROM events WHERE tree_id = ?1 AND ts < ?2 AND NOT (act IS 'pin'
+                 AND seq = (SELECT MAX(p.seq) FROM events p WHERE p.tree_id = ?1 AND p.act_key = events.act_key AND p.act = 'pin')
+                 AND EXISTS (SELECT 1 FROM events e WHERE e.tree_id = ?1 AND e.act_key = events.act_key AND e.act = 'pin_changed' AND e.seq < events.seq AND +e.ts >= ?2))",
+            params![tree_id, cutoff],
+        )?;
+        tx.commit()?;
+        if events > 0 {
+            self.forget_older(0, |tree, _| tree == tree_id);
+        }
+        Ok(events)
     }
 }
 
@@ -4115,6 +4881,18 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
         "CREATE INDEX IF NOT EXISTS idx_jobs_archived ON jobs(tree_id, updated_at) WHERE {JOB_ARCHIVED};
          CREATE INDEX IF NOT EXISTS idx_jobs_not_archived ON jobs(tree_id, updated_at) WHERE {JOB_NOT_ARCHIVED};"
     ))?;
+    // (An Activity item a person keeps unread till they read it, #191: a column of its own,
+    // which a build from before neither reads nor writes. A seen mark it puts on one says
+    // the person has read it: `ACT_COLS`.)
+    if !c.prepare("SELECT 1 FROM pragma_table_info('activity_marks') WHERE name = 'unread'")?.exists([])? {
+        c.execute_batch("ALTER TABLE activity_marks ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")?;
+    }
+    // (What a person keeps unread, or archived, past a list's reach: a few of their marks,
+    // found without reading the rest.)
+    c.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_activity_marks_kept ON activity_marks(tree_id, person, seq) WHERE unread > 0;
+         CREATE INDEX IF NOT EXISTS idx_activity_marks_archived ON activity_marks(tree_id, person, seq) WHERE archived = 1;",
+    )?;
     // (What waits keep, after Activity's step (ARMADA-HOST-5 after 2 B). Its index of each
     // agent's events is made once, at the first start after an update: 1.2 s on 1.35M
     // events, measured on a database of this host's size; 0.05 ms at a start after.)
@@ -4267,6 +5045,10 @@ impl BoardBy<'_> {
 /// apart: a pin's run is read by pin, a turn's end by agent; a person's doings, ARMADA-HOST-7).
 pub const LISTED: &str = "('file', 'pin', 'wants', 'agent', 'job', 'people')";
 
+/// Of an approval, a question or a decision asked again, its newest asking alone, as a list
+/// has it: as SQL, of an event `e`.
+const NEWEST_ASKING: &str = "(e.act <> 'wants' OR e.seq = (SELECT MAX(n.seq) FROM events n WHERE n.tree_id = e.tree_id AND n.act_key = e.act_key AND n.act = 'wants'))";
+
 /// An event as a tree's Activity first reads it, before its words: where and whose it is,
 /// what it is to Activity and about, and the asking person's marks on it.
 #[derive(Clone, Debug)]
@@ -4278,9 +5060,19 @@ pub struct ActRow {
     pub key: String,
     pub seen: bool,
     pub archived: bool,
+    /// The person keeps it unread ([`Db::mark_activity`]'s `unread`).
+    pub kept_unread: bool,
+    /// They have looked at it since ([`LOOKED`]).
+    pub looked: bool,
 }
 
+/// What [`act_row`] reads, of an event `e` and the person's marks on it `m`. Kept unread
+/// where it is marked so and no seen mark was put on it since (an older build's, which
+/// knows no such mark, says the person has read it).
+const ACT_COLS: &str = "e.seq, e.ts, e.handle, e.act, e.act_key, m.seen_at IS NOT NULL, COALESCE(m.archived, 0), CASE WHEN m.seen_at IS NULL THEN COALESCE(m.unread, 0) ELSE 0 END";
+
 fn act_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ActRow> {
+    let unread = r.get::<_, i64>(7)?;
     Ok(ActRow {
         seq: r.get::<_, i64>(0)? as u64,
         ts: r.get(1)?,
@@ -4289,6 +5081,8 @@ fn act_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ActRow> {
         key: r.get(4)?,
         seen: r.get::<_, i64>(5)? != 0,
         archived: r.get::<_, i64>(6)? != 0,
+        kept_unread: unread != 0,
+        looked: unread == LOOKED,
     })
 }
 
@@ -4297,13 +5091,15 @@ fn act_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ActRow> {
 pub struct PinRun {
     /// The newest, with the person's marks.
     pub head: ActRow,
+    /// The person who made the newest, where one did.
+    pub by_person: Option<String>,
     /// Changes in the run, and where it began.
     pub total: u64,
     pub from: u64,
     /// Who made the newest of them alone, and from which on (each of those theirs alone).
     pub by: Option<String>,
     pub by_from: u64,
-    /// The number of the newest ([`Db::pin_number`]). None where an older build wrote it.
+    /// The number of the newest ([`Db::pin_numbers`]). None where an older build wrote it.
     pub to: Option<u64>,
     /// Of them, those after the newest the person has seen, and the first of those.
     pub unseen: u64,
@@ -4825,9 +5621,9 @@ mod tests {
 
         let seq = db.append_event("elsewhere", None, None, EventKind::DaemonNotice, "noticed", serde_json::Value::Null, None).unwrap().seq;
         let meanwhile = written_meanwhile(&path, &format!("UPDATE events SET tree_id = 'site' WHERE seq = {seq}"));
-        let marked = db.mark_activity("site", "acct", &[seq], Some(true), None);
+        let marked = db.mark_activity("site", "acct", &[seq], Some(true), None, None);
         meanwhile.join().unwrap();
-        assert_eq!(marked.unwrap(), 1, "an event moved into the project meanwhile wasn't marked");
+        assert_eq!(marked.unwrap(), [seq], "an event moved into the project meanwhile wasn't marked");
         let meanwhile = written_meanwhile(&path, &format!("INSERT INTO daemon_meta(key, value) VALUES('{MARKS_CARRIED}sam', 'carried')"));
         let carried = db.carry_marks("acct", "sam");
         meanwhile.join().unwrap();

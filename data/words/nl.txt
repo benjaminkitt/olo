@@ -685,6 +685,9 @@ Een scherm is een eigen Olo-bureaublad van een agent op de host, met Chrome. Ins
 A script of {} failed (code {}).
 Een script van {} is mislukt (code {}).
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+Een zoekopdracht kan maximaal 32 woorden en filters bevatten. Gebruik minder of kortere woorden.
+
 A setting comes before any [repository].
 Er staat een instelling vóór de eerste sectie [repository].
 
@@ -4303,6 +4306,9 @@ Copr-project
 
 Copy
 Kopiëren
+
+Copy Activity Reference
+Verwijzing naar activiteit kopiëren
 
 Copy Address
 Adres kopiëren
@@ -8149,6 +8155,10 @@ Inch kwik
 Include passwords and sign-ins, sealed with a password
 Wachtwoorden en logins met wachtwoordbeveiliging meenemen
 
+Includes {n} files.
+one: Bevat {n} bestand.
+other: Bevat {n} bestanden.
+
 Includes {}. Built {}. Your windows stay open.
 Bevat {}. Gebouwd {}. Uw vensters blijven open.
 
@@ -10698,6 +10708,9 @@ mrt.
 Mark
 Markering
 
+Mark Activity as Read or Unread
+Activiteit als gelezen of ongelezen markeren
+
 Mark All as Read
 Alles als gelezen markeren
 
@@ -11415,6 +11428,9 @@ Nieuwe instantie
 New Item
 Nieuw onderdeel
 
+New Items
+Nieuwe onderdelen
+
 New Key
 Nieuwe sleutel
 
@@ -11675,6 +11691,12 @@ Nog geen jobs
 
 No Keypad
 Geen toetsenblok
+
+No Matching Items
+Geen overeenkomende onderdelen
+
+No Matching Items Yet
+Nog geen overeenkomende onderdelen
 
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Er zijn geen binaire bestanden of systemd-diensten van Olo Agent Armada geïnstalleerd. De bestaande statusgegevens zijn op verzoek bewaard. Klik op Host verwijderen om dit item van deze computer te verwijderen, of klik op Terug en vink het verwijdervakje aan om ze te wissen.
@@ -13965,6 +13987,12 @@ Passwords: synchronisatie met 1Password
 Passwords’ password is used now: try again.
 Voer nu het wachtwoord van Passwords in en probeer het opnieuw.
 
+Past Month
+Afgelopen maand
+
+Past Week
+Afgelopen week
+
 Paste
 Plakken
 
@@ -15905,6 +15933,9 @@ Wijzigingen opslaan
 Save File
 Bestand opslaan
 
+Save Files
+Bestanden opslaan
+
 Save Group
 Groep opslaan
 
@@ -16160,6 +16191,9 @@ Zoeken
 Search domains:
 Zoekdomeinen:
 
+Search is too long
+Zoekopdracht is te lang
+
 Search:
 Zoeken:
 
@@ -16171,6 +16205,9 @@ Zoeken: naam, opdracht, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 Zoeken: namen, CVE’s, kind:, severity:, repo:
+
+Search: words, kind:, by:
+Zoeken: woorden, kind:, by:
 
 Search: words, kind:, result:, since:
 Zoek: woorden, kind:, result:, since:
@@ -16226,6 +16263,9 @@ Beveiliging:
 Security…
 Beveiliging…
 
+Seen Items
+Geziene onderdelen
+
 Sees this computer in
 Ziet deze computer in
 
@@ -16249,6 +16289,9 @@ Alle schermen selecteren
 
 Select Last Output
 Laatste uitvoer selecteren
+
+Select No Activity
+Geen activiteit selecteren
 
 Select None
 Selectie opheffen
@@ -18665,6 +18708,9 @@ De host verwachtte een keuze. Start de upload opnieuw.
 The host expected the list of files to upload. Start the upload again.
 De host verwachtte de lijst met bestanden. Start de upload opnieuw.
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+De host leest nog zijn oudere geschiedenis, één keer na een update. Deze zoekopdracht wordt opnieuw uitgevoerd als dat klaar is.
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 De verbinding viel weg bij het afronden van de upload. Controleer de map op geüploade bestanden.
 
@@ -20670,8 +20716,17 @@ Olo-hosthulpprogramma bijwerken
 Update Olo on the host to attach files to a pin.
 Werk Olo bij op de host om bestanden aan een pin toe te voegen.
 
+Update Olo on the host to copy a reference to an item.
+Werk Olo bij op de host om een verwijzing naar een onderdeel te kopiëren.
+
+Update Olo on the host to mark items read.
+Werk Olo bij op de host om onderdelen als gelezen te markeren.
+
 Update Olo on the host to place pins.
 Werk Olo bij op de host om pins te plaatsen.
+
+Update Olo on the host to search Activity.
+Werk Olo bij op de host om Activiteit te doorzoeken.
 
 Update Olo on this computer
 Werk Olo bij op deze computer
@@ -20682,14 +20737,23 @@ Werk Olo op deze computer bij om bestanden aan een pin toe te voegen.
 Update Olo on this computer to change these here.
 Werk Olo bij op deze computer om dit hier te wijzigen.
 
+Update Olo on this computer to copy a reference to an item.
+Werk Olo op deze computer bij om een verwijzing naar een onderdeel te kopiëren.
+
 Update Olo on this computer to manage servers for Antigravity.
 Werk Olo bij op deze computer om servers voor Antigravity te beheren.
 
 Update Olo on this computer to manage servers for Pi.
 Werk Olo bij op deze computer om servers voor Pi te beheren.
 
+Update Olo on this computer to mark items read.
+Werk Olo op deze computer bij om onderdelen als gelezen te markeren.
+
 Update Olo on this computer to place pins.
 Werk Olo op deze computer bij om pins te plaatsen.
+
+Update Olo on this computer to search Activity.
+Werk Olo op deze computer bij om Activiteit te doorzoeken.
 
 Update Olo on this host to export non-adjacent actions.
 Werk Olo bij op deze host om niet-aaneengesloten acties te exporteren.
@@ -20703,14 +20767,23 @@ Werk Olo bij op {} om bestanden aan een pin toe te voegen.
 Update Olo on {} to change these here.
 Werk Olo bij op {} om dit hier te wijzigen.
 
+Update Olo on {} to copy a reference to an item.
+Werk Olo bij op {} om een verwijzing naar een onderdeel te kopiëren.
+
 Update Olo on {} to manage servers for Antigravity.
 Werk Olo bij op {} om servers voor Antigravity te beheren.
 
 Update Olo on {} to manage servers for Pi.
 Werk Olo bij op {} om servers voor Pi te beheren.
 
+Update Olo on {} to mark items read.
+Werk Olo bij op {} om onderdelen als gelezen te markeren.
+
 Update Olo on {} to place pins.
 Werk Olo bij op {} om pins te plaatsen.
+
+Update Olo on {} to search Activity.
+Werk Olo bij op {} om Activiteit te doorzoeken.
 
 Update Olo on “{}” to clear a screen’s history from here.
 Werk Olo bij op ‘{}’ om de geschiedenis van een scherm van hieruit te wissen.
@@ -23676,6 +23749,9 @@ de aanmeldservice antwoordde niet op tijd
 the newest {}
 de nieuwste {}
 
+the newest {} found
+de nieuwste {} gevonden
+
 the package {}
 het pakket {}
 
@@ -24084,6 +24160,10 @@ other: De sockets van {n} agents staan in de runtimemap van een aanmelding, en d
 one: {n} gearchiveerd onderdeel is overgeslagen
 other: {n} gearchiveerde onderdelen zijn overgeslagen
 
+{n} are new.
+one: {n} is nieuw.
+other: {n} zijn nieuw.
+
 {n} backups
 one: {n} back-up
 other: {n} back-ups
@@ -24302,6 +24382,10 @@ other: nog {n} in afwachting
 {n} need you
 one: {n} heeft u nodig
 other: {n} hebben u nodig
+
+{n} new
+one: {n} nieuw
+other: {n} nieuw
 
 {n} new items in Activity
 one: {n} nieuw item in Activiteit
@@ -24993,6 +25077,9 @@ inspanning {}
 
 {} for the next {} hours
 {} in de komende {} uur
+
+{} found so far
+tot nu toe {} gevonden
 
 {} found · {} items searched · {}
 {} gevonden · {} onderdelen doorzocht · {}

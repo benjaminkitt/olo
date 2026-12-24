@@ -682,6 +682,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 {}のスクリプトが失敗しました（コード{}）。
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+検索に使える単語とフィルターは合わせて32個までです。単語を減らすか、短くしてください。
+
 A setting comes before any [repository].
 最初の[repository]より前に設定があります。
 
@@ -4275,6 +4278,9 @@ Coprプロジェクト
 
 Copy
 コピー
+
+Copy Activity Reference
+アクティビティの参照をコピー
 
 Copy Address
 アドレスをコピー
@@ -8098,6 +8104,9 @@ Inches of Mercury
 Include passwords and sign-ins, sealed with a password
 パスワードとログイン情報をパスワードで保護して含める
 
+Includes {n} files.
+other: {n}個のファイルを含みます。
+
 Includes {}. Built {}. Your windows stay open.
 対象: {}。ビルド日時: {}。ウィンドウは開いたままです。
 
@@ -10630,6 +10639,9 @@ Mar
 Mark
 マーク
 
+Mark Activity as Read or Unread
+アクティビティを既読または未読にする
+
 Mark All as Read
 すべて既読にする
 
@@ -11347,6 +11359,9 @@ New Instance
 New Item
 新規項目
 
+New Items
+新しい項目
+
 New Key
 新しい鍵
 
@@ -11607,6 +11622,12 @@ No Jobs Yet
 
 No Keypad
 キーパッドなし
+
+No Matching Items
+一致する項目はありません
+
+No Matching Items Yet
+一致する項目はまだありません
 
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Olo Agent Armada のバイナリも systemd サービスもインストールされていません。既存の状態データは指定どおり残しました。このコンピューターからこの項目を削除するには「ホストを削除」をクリックし、状態データも削除するには「戻る」で削除のチェックボックスをオンにしてください。
@@ -13897,6 +13918,12 @@ Passwords：1Passwordとの同期
 Passwords’ password is used now: try again.
 Passwordsのパスワードで、もう一度お試しください。
 
+Past Month
+過去 1 か月
+
+Past Week
+過去 1 週間
+
 Paste
 貼り付け
 
@@ -15832,6 +15859,9 @@ Save Changes
 Save File
 ファイルを保存
 
+Save Files
+ファイルを保存
+
 Save Group
 グループを保存
 
@@ -16084,6 +16114,9 @@ Search
 Search domains:
 検索ドメイン:
 
+Search is too long
+検索が長すぎます
+
 Search:
 検索:
 
@@ -16095,6 +16128,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 検索：パッケージ名、CVE、kind:、severity:、repo:
+
+Search: words, kind:, by:
+検索：語句、kind:、by:
 
 Search: words, kind:, result:, since:
 検索：語句、kind:、result:、since:
@@ -16150,6 +16186,9 @@ Security:
 Security…
 セキュリティ…
 
+Seen Items
+確認済みの項目
+
 Sees this computer in
 このコンピューターの検出時間
 
@@ -16173,6 +16212,9 @@ Select All Screens
 
 Select Last Output
 直前の出力を選択
+
+Select No Activity
+アクティビティの選択を解除
 
 Select None
 選択を解除
@@ -18580,6 +18622,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 ホストがファイル一覧を待っています。アップロードをやり直してください。
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+ホストは更新後に一度だけ行う古い履歴の読み込みを続けています。完了すると、この検索をもう一度実行します。
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 アップロードの完了時に接続が切れました。フォルダにアップロード済みのファイルがあるか確認してください。
 
@@ -20572,8 +20617,17 @@ Olo ホストヘルパーを更新
 Update Olo on the host to attach files to a pin.
 ピンにファイルを添付するには、ホストの Olo を更新してください。
 
+Update Olo on the host to copy a reference to an item.
+項目への参照をコピーするには、ホストの Olo を更新してください。
+
+Update Olo on the host to mark items read.
+項目を既読にするには、ホストの Olo を更新してください。
+
 Update Olo on the host to place pins.
 ピンを配置するには、ホストの Olo を更新してください。
+
+Update Olo on the host to search Activity.
+アクティビティを検索するには、ホストの Olo を更新してください。
 
 Update Olo on this computer
 このコンピューターの Olo を更新してください
@@ -20584,14 +20638,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 ここで変更するには、このコンピューターの Olo を更新してください。
 
+Update Olo on this computer to copy a reference to an item.
+項目への参照をコピーするには、このコンピューターの Olo を更新してください。
+
 Update Olo on this computer to manage servers for Antigravity.
 Antigravity のサーバーを管理するには、このコンピューターの Olo を更新してください。
 
 Update Olo on this computer to manage servers for Pi.
 Pi のサーバーを管理するには、このコンピューターの Olo を更新してください。
 
+Update Olo on this computer to mark items read.
+項目を既読にするには、このコンピューターの Olo を更新してください。
+
 Update Olo on this computer to place pins.
 ピンを配置するには、このコンピューターの Olo を更新してください。
+
+Update Olo on this computer to search Activity.
+アクティビティを検索するには、このコンピューターの Olo を更新してください。
 
 Update Olo on this host to export non-adjacent actions.
 連続していない操作を書き出すには、このホストの Olo を更新してください。
@@ -20605,14 +20668,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 ここで変更するには、{}の Olo を更新してください。
 
+Update Olo on {} to copy a reference to an item.
+項目への参照をコピーするには、{}の Olo を更新してください。
+
 Update Olo on {} to manage servers for Antigravity.
 Antigravity のサーバーを管理するには、{}の Olo を更新してください。
 
 Update Olo on {} to manage servers for Pi.
 Pi のサーバーを管理するには、{}の Olo を更新してください。
 
+Update Olo on {} to mark items read.
+項目を既読にするには、{}の Olo を更新してください。
+
 Update Olo on {} to place pins.
 ピンを配置するには、{}の Olo を更新してください。
+
+Update Olo on {} to search Activity.
+アクティビティを検索するには、{}の Olo を更新してください。
 
 Update Olo on “{}” to clear a screen’s history from here.
 ここから画面の履歴を消去するには、「{}」の Olo をアップデートしてください。
@@ -23557,6 +23629,9 @@ the login service didn’t answer in time
 the newest {}
 最新の{}
 
+the newest {} found
+見つかった最新の{}件
+
 the package {}
 パッケージ「{}」
 
@@ -23941,6 +24016,9 @@ other: エージェント{n}件のソケットがログインのランタイム�
 {n} archived items aren’t
 other: アーカイブ済みの{n}件はコピー対象外です
 
+{n} are new.
+other: {n} 件が新着です。
+
 {n} backups
 other: {n}件のバックアップ
 
@@ -24105,6 +24183,9 @@ other: ほか{n}件待機中
 
 {n} need you
 other: {n} 確認待ち
+
+{n} new
+other: {n} 件の新着
 
 {n} new items in Activity
 other: アクティビティに新しい項目が {n} 件
@@ -24732,6 +24813,9 @@ other: {n} 作業中
 
 {} for the next {} hours
 今後{1}時間は{0}
+
+{} found so far
+これまでに{}件見つかりました
 
 {} found · {} items searched · {}
 {}件見つかりました · {}件検索 · {}

@@ -1823,6 +1823,11 @@ impl ArmadaEngine {
         // made it: a job's end and a pin's change are appended where `emit` isn't.)
         let waits = Arc::clone(&engine.waits);
         engine.db.on_appended(move |tree, agent| waits.wake(tree, agent));
+        let weak = Arc::downgrade(&engine);
+        engine.db.on_retention(move |tree, take| match weak.upgrade() {
+            Some(engine) => engine.retention_takes(tree, take),
+            None => _ = take(),
+        });
         {
             // (Each job's end told to the agent that asked for it: kept as its end is saved,
             // given once its step has ended. The runner holds the engine weakly, as the engine
@@ -4690,6 +4695,8 @@ impl ArmadaEngine {
                 | Request::DeliveryList { .. }
                 | Request::ActivityList { .. }
                 | Request::ActivityDetail { .. }
+                | Request::ActivitySearch { .. }
+                | Request::ActivityShow { .. }
                 | Request::ProfileGet { .. }
                 | Request::ProfileSave { .. }
                 | Request::PresenceUpdate { .. }
@@ -4809,7 +4816,9 @@ impl ArmadaEngine {
                     }
                     result
                 }
-                req @ (Request::ActivityList { .. } | Request::ActivityDetail { .. }) => activity::request(self, &who, &env.caller, req),
+                req @ (Request::ActivityList { .. } | Request::ActivityDetail { .. } | Request::ActivitySearch { .. } | Request::ActivityShow { .. }) => {
+                    activity::request(self, &who, &env.caller, req)
+                }
                 // (Its own hook's word, of itself alone: never a person's, who has no hooks.)
                 Request::AgentHook { harness, report } => self.hook_answer(&env.caller, harness, &report, place),
                 request => self.dispatch(&env.caller, request),
@@ -7075,7 +7084,9 @@ impl ArmadaEngine {
             Request::DeliveryList { .. } | Request::DeliveryRemove { .. } | Request::PastedList { .. } | Request::PastedRemove { .. } => {
                 Err(("bad_request".into(), "what was sent and pasted is answered by `files`".into()))
             }
-            Request::ActivityList { .. } | Request::ActivityMark { .. } | Request::ActivityDetail { .. } => Err(("bad_request".into(), "Activity is answered by `activity`".into())),
+            Request::ActivityList { .. } | Request::ActivityMark { .. } | Request::ActivityDetail { .. } | Request::ActivitySearch { .. } | Request::ActivityShow { .. } => {
+                Err(("bad_request".into(), "Activity is answered by `activity`".into()))
+            }
         }
     }
 
@@ -7324,7 +7335,7 @@ impl ArmadaEngine {
                     self.source_taken_off(&tree_id, &name, &pin.title, &by, Some((from, to)));
                 }
                 match was {
-                    None => self.pin_told(&tree_id, &name, &pin.title, EventKind::PinAdded, &by),
+                    None => self.pin_made(&tree_id, &name, &pin.title, &by),
                     // (Its owner given to another, or where it would sit, changes nothing on
                     // it.)
                     Some(was) if shows_other(&was, &pin) => self.pin_changed(&tree_id, &name, &pin.title, by.clone()),
@@ -7599,7 +7610,7 @@ impl ArmadaEngine {
                     self.thread_gone(&tree_id, &name);
                 }
                 if let Some(pin) = &there {
-                    self.pin_told(&tree_id, &name, &pin.title, EventKind::PinRemoved, &self.actor_of(caller, asking.as_ref()));
+                    self.pin_removed(&tree_id, &name, &pin.title, &self.actor_of(caller, asking.as_ref()));
                 }
                 // (Its pictures and its files go with it, and those drawn of it for its agents,
                 // and its source.)
@@ -10272,6 +10283,9 @@ impl ArmadaEngine {
             activity: true,
             activity_sort: true,
             activity_detail: true,
+            activity_search: true,
+            activity_show: true,
+            activity_unread: true,
             message_files: true,
             sent_about: true,
             message_history: true,
@@ -12500,7 +12514,7 @@ for i in range(0, len(args), 2):
     fn activity_of_tree(eng: &Arc<ArmadaEngine>, tree: &str) -> Vec<(olo_armada_proto::activity::ActivityKind, String, olo_armada_proto::activity::ActivityState)> {
         let user = olo_armada_proto::UserIdentity { handle: "zoe".into(), email: String::new(), display_name: "zoe".into(), auth_level: olo_armada_proto::AuthLevel::VerifiedKey { fingerprint: "SHA256:zoe".into() } };
         let caller = CallerContext { user: Some(user), ..CallerContext::operator() };
-        let request = Request::ActivityList { tree_id: tree.into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+        let request = Request::ActivityList { tree_id: tree.into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
         match eng.handle(RpcEnvelope { id: 2, caller, request }).data {
             Some(ResponseData::Activity(page)) => page.items.into_iter().map(|i| (i.kind, i.line, i.state)).collect(),
             other => panic!("no page: {other:?}"),
@@ -17911,7 +17925,7 @@ esac
             eng.handle(RpcEnvelope { id: 4, caller, request: Request::PinAttention { tree_id: "website".into(), name: name.into(), why: why.map(str::to_owned) } })
         };
         let wants = || -> Vec<ActivityItem> {
-            let request = Request::ActivityList { tree_id: "website".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+            let request = Request::ActivityList { tree_id: "website".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
             match eng.handle(RpcEnvelope { id: 5, caller: person.clone(), request }).data {
                 Some(ResponseData::Activity(page)) => page.items.into_iter().filter(|i| i.kind == ActivityKind::WantsYou).collect(),
                 other => panic!("no page: {other:?}"),
@@ -17953,7 +17967,14 @@ esac
         assert!(items[0].line.ends_with("asks you to look at the pin “standup”: Now, please"), "{}", items[0].line);
         // Seen, it still asks.
         let seqs: Vec<u64> = wants().iter().flat_map(|i| i.seqs.clone()).collect();
-        assert!(eng.handle(RpcEnvelope { id: 6, caller: person.clone(), request: Request::ActivityMark { tree_id: "website".into(), seqs, seen: Some(true), archived: None, counted_to: None } }).ok);
+        assert!(
+            eng.handle(RpcEnvelope {
+                id: 6,
+                caller: person.clone(),
+                request: Request::ActivityMark { tree_id: "website".into(), seqs, seen: Some(true), archived: None, counted_to: None, unread: None }
+            })
+            .ok
+        );
         assert!(pin_of("standup").attention.is_some(), "seen ended the ask");
         // Ended by a press: answered, by the person who pressed.
         assert!(press("standup").ok);
@@ -25380,7 +25401,7 @@ done"#;
         assert!(cx.state == AgentState::Exited { code: 1 } && cx.last_message.as_deref() == Some(refused), "{:?} {:?}", cx.state, cx.last_message);
         let exited = events_of(&eng, EventKind::AgentExited);
         assert!(exited.len() == 1 && exited[0].last_message.as_deref() == Some(refused) && exited[0].payload["at_start"] == true, "{exited:?}");
-        let asked = Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+        let asked = Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
         let page = match eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: asked }).data {
             Some(ResponseData::Activity(page)) => page,
             other => panic!("no page: {other:?}"),
@@ -26300,10 +26321,11 @@ while chunk := os.read(0, 4096):
         };
         let refusals = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["codex_flag_refused"] == true).count();
         let exits = || events_of(&eng, EventKind::AgentExited).into_iter().filter(|e| e.handle.as_deref() == Some("cx")).count();
-        let named = || match ask(Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 }).data {
-            Some(ResponseData::Activity(page)) => page.items.iter().filter(|i| i.person.is_some()).count(),
-            other => panic!("no page: {other:?}"),
-        };
+        let named =
+            || match ask(Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false }).data {
+                Some(ResponseData::Activity(page)) => page.items.iter().filter(|i| i.person.is_some()).count(),
+                other => panic!("no page: {other:?}"),
+            };
 
         // (Dana starts it; its program said yes, and its run refuses the flag.)
         let log = fake_codex(&eng, &dir, "yes", true);
@@ -27047,7 +27069,7 @@ exec cat > "$PWD/keys""#;
         assert!(matches!(&now.state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)) && now.auto_answer.is_none(), "{:?} {:?}", now.state, now.auto_answer);
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap_or_default(), "");
         // The watcher must give Activity the same question it showed in the terminal.
-        let page = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+        let page = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
         let Some(ResponseData::Activity(page)) = ask(&eng, &person("sam"), page).data else { panic!("no Activity page") };
         let AgentState::WaitingQuestion(q) = &now.state else { unreachable!() };
         let prompt = hooks::one_line(&q.prompt, 200);

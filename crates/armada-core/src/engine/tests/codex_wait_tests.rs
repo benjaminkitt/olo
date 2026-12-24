@@ -991,6 +991,7 @@ fn codex_rate_limit_keeps_the_model_and_delivers_the_waiting_message() {
                 news_after: None,
                 sort: None,
                 skip: 0,
+                counts: false,
             },
         );
         let Some(ResponseData::Activity(page)) = reply.data else { panic!("expected Activity: {:?}", reply.error) };

@@ -682,6 +682,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 {} 的脚本运行失败（代码 {}）。
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+一次搜索最多可包含 32 个字词和筛选条件。请减少字词或使用较短的字词。
+
 A setting comes before any [repository].
 有一项设置出现在第一个 [repository] 段之前。
 
@@ -4275,6 +4278,9 @@ Copr 项目
 
 Copy
 复制
+
+Copy Activity Reference
+复制活动引用
 
 Copy Address
 复制地址
@@ -8098,6 +8104,9 @@ Inches of Mercury
 Include passwords and sign-ins, sealed with a password
 包含密码和登录信息，使用密码加密
 
+Includes {n} files.
+other: 包含 {n} 个文件。
+
 Includes {}. Built {}. Your windows stay open.
 包含 {}。构建于 {}。打开的窗口会保留。
 
@@ -10630,6 +10639,9 @@ Mar
 Mark
 标记
 
+Mark Activity as Read or Unread
+将活动标为已读或未读
+
 Mark All as Read
 全部标为已读
 
@@ -11347,6 +11359,9 @@ New Instance
 New Item
 新建项目
 
+New Items
+新项目
+
 New Key
 新密钥
 
@@ -11607,6 +11622,12 @@ No Jobs Yet
 
 No Keypad
 隐藏键盘区
+
+No Matching Items
+没有匹配的项目
+
+No Matching Items Yet
+尚无匹配的项目
 
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 未安装任何 Olo Agent Armada 二进制文件或 systemd 服务。已按要求保留现有的状态数据。点击“移除主机”可从这台电脑移除此条目，或点击“后退”并勾选移除框来删除它。
@@ -13897,6 +13918,12 @@ Passwords：与 1Password 同步
 Passwords’ password is used now: try again.
 现在使用 Passwords 的密码，请重试。
 
+Past Month
+过去一个月
+
+Past Week
+过去一周
+
 Paste
 粘贴
 
@@ -15832,6 +15859,9 @@ Save Changes
 Save File
 保存文件
 
+Save Files
+保存文件
+
 Save Group
 保存组
 
@@ -16084,6 +16114,9 @@ Search
 Search domains:
 搜索域：
 
+Search is too long
+搜索内容过长
+
 Search:
 搜索：
 
@@ -16095,6 +16128,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 搜索：名称、CVE、kind:、severity:、repo:
+
+Search: words, kind:, by:
+搜索：字词、kind:、by:
 
 Search: words, kind:, result:, since:
 搜索：词语、kind:、result:、since:
@@ -16150,6 +16186,9 @@ Security:
 Security…
 安全性…
 
+Seen Items
+已查看的项目
+
 Sees this computer in
 发现本机所需时间
 
@@ -16173,6 +16212,9 @@ Select All Screens
 
 Select Last Output
 选中上次输出
+
+Select No Activity
+取消选择活动
 
 Select None
 取消全选
@@ -18580,6 +18622,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 主机需要待上传文件列表。请重新上传。
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+主机仍在读取较早的历史记录（更新后会读取一次）。读取完成后，将重新运行此搜索。
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 完成上传时连接中断。请在文件夹中检查已上传的文件。
 
@@ -20572,8 +20617,17 @@ Update Olo host helper
 Update Olo on the host to attach files to a pin.
 在主机上更新 Olo 即可向固定项附加文件。
 
+Update Olo on the host to copy a reference to an item.
+在主机上更新 Olo 即可复制对项目的引用。
+
+Update Olo on the host to mark items read.
+在主机上更新 Olo 即可将项目标为已读。
+
 Update Olo on the host to place pins.
 在主机上更新 Olo 即可放置固定项。
+
+Update Olo on the host to search Activity.
+在主机上更新 Olo 即可搜索活动。
 
 Update Olo on this computer
 在这台电脑上更新 Olo
@@ -20584,14 +20638,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 在这台电脑上更新 Olo 即可在此更改这些设置。
 
+Update Olo on this computer to copy a reference to an item.
+在此电脑上更新 Olo 即可复制对项目的引用。
+
 Update Olo on this computer to manage servers for Antigravity.
 在这台电脑上更新 Olo 即可管理 Antigravity 的服务器。
 
 Update Olo on this computer to manage servers for Pi.
 在这台电脑上更新 Olo 即可管理 Pi 的服务器。
 
+Update Olo on this computer to mark items read.
+在此电脑上更新 Olo 即可将项目标为已读。
+
 Update Olo on this computer to place pins.
 请更新此电脑上的 Olo 以放置置顶项。
+
+Update Olo on this computer to search Activity.
+在此电脑上更新 Olo 即可搜索活动。
 
 Update Olo on this host to export non-adjacent actions.
 要导出不连续的操作，请更新此主机上的 Olo。
@@ -20605,14 +20668,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 在 {} 上更新 Olo 即可在此更改这些设置。
 
+Update Olo on {} to copy a reference to an item.
+在 {} 上更新 Olo 即可复制对项目的引用。
+
 Update Olo on {} to manage servers for Antigravity.
 在 {} 上更新 Olo 即可管理 Antigravity 的服务器。
 
 Update Olo on {} to manage servers for Pi.
 在 {} 上更新 Olo 即可管理 Pi 的服务器。
 
+Update Olo on {} to mark items read.
+在 {} 上更新 Olo 即可将项目标为已读。
+
 Update Olo on {} to place pins.
 在 {} 上更新 Olo 即可放置固定项。
+
+Update Olo on {} to search Activity.
+在 {} 上更新 Olo 即可搜索活动。
 
 Update Olo on “{}” to clear a screen’s history from here.
 请更新“{}”上的 Olo，才能从这里清除屏幕的历史记录。
@@ -23557,6 +23629,9 @@ the login service didn’t answer in time
 the newest {}
 最新的 {}
 
+the newest {} found
+找到的最新 {} 项
+
 the package {}
 软件包 {}
 
@@ -23941,6 +24016,9 @@ other: {n} 个智能体的套接字位于某个登录的运行时文件夹中，
 {n} archived items aren’t
 other: 另有 {n} 个已归档项目不在其中
 
+{n} are new.
+other: {n} 项是新的。
+
 {n} backups
 other: {n} 份备份
 
@@ -24105,6 +24183,9 @@ other: 另有 {n} 项正在等待
 
 {n} need you
 other: {n} 个待处理
+
+{n} new
+other: {n} 项新内容
 
 {n} new items in Activity
 other: “活动”中有 {n} 个新项目
@@ -24732,6 +24813,9 @@ other: {n} 个工作中
 
 {} for the next {} hours
 未来 {1} 小时{0}
+
+{} found so far
+目前找到 {} 项
 
 {} found · {} items searched · {}
 已找到 {} 项 · 已搜索 {} 项 · {}

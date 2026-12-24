@@ -391,6 +391,20 @@ pub struct DaemonStatus {
     /// Activity item. (False from an older daemon, which the app never asks for it.)
     #[serde(default)]
     pub activity_detail: bool,
+    /// It answers [`Request::ActivitySearch`]: Activity's whole history searched. (False
+    /// from an older daemon: the app's search is off, and `oa` says the host is older.)
+    #[serde(default)]
+    pub activity_search: bool,
+    /// It answers [`Request::ActivityShow`]: an item whole by its `seq`, what a reference
+    /// copied from Activity names. (False from an older daemon: the app copies none.)
+    #[serde(default)]
+    pub activity_show: bool,
+    /// It keeps an Activity item unread for a person till they read it
+    /// ([`Request::ActivityMark`]'s `unread`), and counts a list's items by kind and who
+    /// ([`Request::ActivityList`]'s `counts`). (False from an older daemon: the app's Mark
+    /// as Unread is off.)
+    #[serde(default)]
+    pub activity_unread: bool,
     /// It shows a person the home of its account ([`crate::folders`]: the folders stream,
     /// and [`crate::files::FileAsk::HomeGet`]). (None from a daemon older: the app's file
     /// manager says the host is to be updated.)
@@ -2138,14 +2152,25 @@ pub enum Request {
         sort: Option<crate::activity::ActivitySort>,
         #[serde(default, skip_serializing_if = "none_skipped")]
         skip: u32,
+        /// Its page says how many items the tree keeps of each kind and each who, past the
+        /// list's reach too ([`crate::activity::ActivityPage::counts`]): what a search's
+        /// filters show, and what it found is of. (An
+        /// older daemon reads past it, and says none.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        counts: bool,
     },
     /// The asking person's marks on items (by their events' `seqs`): seen or not, archived
     /// or not, where given. A person's alone. `counted_to`: how far the person had been shown
     /// each pin's changes ([`crate::activity::PinCounted`]), so that one they weren't stays new,
     /// though `seqs` has its event, and one written since is marked with those before it. Of a
     /// pin not in it, the events given are marked and none of what is counted since. Left out
-    /// (`oa`, an older app), all counted by now are taken as seen; an older daemon reads none
-    /// of it and takes all.
+    /// (`oa`, an older app), all counted as the mark came are taken as seen, but for what no
+    /// list can have had yet; an older daemon reads none of it and takes all. Marked seen with `unread` not given (what an app marks as the
+    /// person looks), an item they keep unread stays so; `unread` true keeps them unread till
+    /// they say they have read it (`unread` false), open it or archive it. Archived, an item is
+    /// seen and kept unread no longer, whatever `seen` and `unread` ask with it. What people
+    /// did takes no such mark. (An older daemon reads past `unread`: the app offers it only
+    /// where [`DaemonStatus::activity_unread`] says so.)
     ActivityMark {
         tree_id: String,
         seqs: Vec<u64>,
@@ -2155,12 +2180,63 @@ pub enum Request {
         archived: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         counted_to: Option<Vec<crate::activity::PinCounted>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unread: Option<bool>,
     },
     /// Full preview detail for one Activity item (its newest event's `seq`): whole words of
     /// an approval, question, decision, person's action or agent event, and what was answered.
     ActivityDetail {
         tree_id: String,
         seq: u64,
+    },
+    /// A search of the tree's Activity, its whole history as far as the tree keeps it, not
+    /// the newest [`crate::activity::ACTIVITY_REACH`] a list reaches: the items `find`
+    /// matches, at most [`crate::activity::FIND_MOST`], then as [`Request::ActivityList`]
+    /// (`sort` and its pages; `news_after` and the counts of what isn't seen are the whole
+    /// list's, as the tab's count and notes are). The kinds are named by `kinds` or by the
+    /// search's own `kind:`, not both (`bad_find`); the archived are asked for by either.
+    /// Its page says what it
+    /// found ([`crate::activity::ActivityPage::found`]). A request of its own, not a field
+    /// of the list's: an older daemon would read the list without it and answer that. The
+    /// app asks for it only where [`DaemonStatus::activity_search`] says so; `oa` says an
+    /// older host's refusal in words.
+    ActivitySearch {
+        tree_id: String,
+        find: crate::activity::ActivityFind,
+        #[serde(default)]
+        kinds: Vec<crate::activity::ActivityKind>,
+        #[serde(default)]
+        archived: bool,
+        #[serde(default)]
+        before_seq: Option<u64>,
+        #[serde(default)]
+        limit: u32,
+        #[serde(default)]
+        news_after: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<crate::activity::ActivitySort>,
+        #[serde(default, skip_serializing_if = "none_skipped")]
+        skip: u32,
+        /// As [`Request::ActivityList`]'s: of everything the tree keeps, not of the search.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        counts: bool,
+        /// The items the app still draws new, for a search by `is:`. The app marks what it
+        /// lists seen as the person looks and draws it new until they leave the tab, so the
+        /// search takes these for new too, unless they are archived
+        /// ([`crate::activity::is_new`]). Each is named by its `seq`, at most
+        /// [`crate::activity::FIND_MOST`] of them. `oa` names none and goes by the person's
+        /// marks.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fresh: Vec<u64>,
+    },
+    /// Items of the tree's Activity whole, by their `seq` (at most
+    /// [`crate::activity::SHOW_MOST`]): each its row and its detail, however far back, as
+    /// the asker may see it (`oa activity TREE show SEQ`, what a reference copied from
+    /// Activity ends with). The app copies a reference only where
+    /// [`DaemonStatus::activity_show`] says so; `oa` says an older host's refusal in words.
+    ActivityShow {
+        tree_id: String,
+        seqs: Vec<u64>,
     },
     /// Something pressed on a pin by a person: said to the agent that owns it, with what
     /// the pin's fields held (`values`, by each field's id), and the files attached to its
@@ -3046,6 +3122,8 @@ pub enum ResponseData {
     Activity(crate::activity::ActivityPage),
     /// Full preview detail for one Activity item ([`Request::ActivityDetail`]).
     ActivityDetail(crate::activity::ActivityDetail),
+    /// Activity items whole ([`Request::ActivityShow`]).
+    ActivityShown(crate::activity::ActivityShowing),
     Deliveries(Vec<crate::files::Delivery>),
     /// What people pasted into an agent's own folder, newest first, and how many days the
     /// tree keeps them (0: till removed).
@@ -3249,8 +3327,9 @@ pub enum ServerPush {
         items: Vec<crate::files::Delivery>,
     },
     /// Pin `name`'s changes, counted and not yet written as one event, are news to
-    /// someone its Activity row was seen by: an app showing that row seen asks its list
-    /// again. Sent once as they become news, not for each change. (An app older than it
+    /// someone its Activity row was seen by, or the row says another title or another's
+    /// name by them: an app showing that row seen, or a search by what rows say, asks its
+    /// list again. Sent once as they become so, not for each change. (An app older than it
     /// skips it, and hears of them as they are written, a minute at most after.)
     PinNews {
         tree_id: String,
@@ -3265,8 +3344,10 @@ pub enum ServerPush {
     },
     /// How far the host has come reading its older history for Activity, once after an
     /// update ([`crate::activity::ActivityReading`]): sent at most once a second while it
-    /// reads, and once as it ends (`read == of`), when an app asks its list again. (An app
-    /// older than it skips it.)
+    /// reads, and once as it ends (`read == of`), when an app asks its list again. Sent so
+    /// once more as the words a search reads are all stored, and not while they are; and as
+    /// the items older than a list reaches have been counted ([`crate::activity::ActivityPage::counts`]).
+    /// (An app older than it skips it.)
     ActivityRead {
         read: u64,
         of: u64,

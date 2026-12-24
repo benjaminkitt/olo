@@ -136,6 +136,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Helm's tiles use the terminal colours you chose](2026-12-22/011221-helm-s-tiles-use-the-terminal-colours-you-chose.png)
 
+### Armada: one Item menu for Activity
+
+*00:23* — The menu bar's Item menu, a row's own menu and the footer's new More hold the same commands. Mark as Unread and Copy Reference are new, and each command acts on every item selected.
+
+![Armada: one Item menu for Activity](2026-12-22/002335-armada-one-item-menu-for-activity.png)
+
+### Armada: Activity searches its whole history
+
+*00:23* — Activity has a search field and two filters, Kind and By. The search reads every item the project keeps, past the newest 5,000 the list reaches, and the count says how many it found: 13 of 332 here.
+
+![Armada: Activity searches its whole history](2026-12-22/002334-armada-activity-searches-its-whole-history.png)
+
 ## 2026-12-21
 
 ### MCP servers for Antigravity and Pi

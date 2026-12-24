@@ -50,10 +50,20 @@ struct Place {
     entries: Vec<String>,
     job_filter: String,
     activity_filter: Filter,
+    /// Activity's search there (none where an older build kept the place: its filter).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activity_query: Option<String>,
     screen_filter: String,
     focus: Focus,
     anchor: Option<String>,
     pin_offset: Option<f32>,
+}
+
+impl Place {
+    /// Activity's search at this place: as kept, else its filter's.
+    fn activity_query(&self) -> String {
+        self.activity_query.clone().unwrap_or_else(|| crate::activity_tab::query_of(self.activity_filter))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -86,6 +96,26 @@ pub(super) struct Navigation {
 struct Pending {
     visits: History<Place>,
     by: isize,
+    /// The place's row wasn't listed, with marks of the person's on their way to its host:
+    /// looked for again once these are answered.
+    after: Option<crate::activity_marks::Of>,
+}
+
+impl Pending {
+    fn new(visits: History<Place>, by: isize) -> Self {
+        Pending { visits, by, after: None }
+    }
+}
+
+/// What came of reading what a place shows.
+#[derive(Clone)]
+pub(super) enum Visited {
+    Here(Box<Loaded>),
+    /// What it is of is gone.
+    Gone,
+    /// Its Activity row isn't listed, as read after these marks of the person's
+    /// ([`ArmadaApp::activity_marks_settled`]). Gone back to all the same, it shows this.
+    NotListed(Option<u64>, Option<Box<Loaded>>),
 }
 
 impl Navigation {
@@ -277,7 +307,8 @@ impl ArmadaApp {
             folds: Some(folds),
             entries: self.selected_board_entries.clone(),
             job_filter: self.jobs_pane.query.clone(),
-            activity_filter: self.activity.filter,
+            activity_filter: self.activity_filter(),
+            activity_query: Some(self.activity.query.clone()),
             screen_filter: self.screens_pane.query().to_owned(),
             focus: if self.agent_list.is_focused(cx) || self.pages_keys.contains_focused(cx) {
                 Focus::Agents
@@ -412,6 +443,8 @@ pub(super) struct Loaded {
     held: bool,
     project: Option<FullSnapshot>,
     activity: Option<olo_armada_proto::activity::ActivityPage>,
+    // The person's marks that page was read after (`activity_marks_settled`).
+    marks: Option<u64>,
     job: Option<JobRecord>,
 }
 
@@ -430,7 +463,7 @@ impl ArmadaApp {
         if by == 0 || visits.step(by, |p| self.available(p)).is_none() {
             return;
         }
-        self.prepare(Pending { visits, by }, cx);
+        self.prepare(Pending::new(visits, by), cx);
     }
 
     fn prepare(&mut self, pending: Pending, cx: &mut Cx<Self>) {
@@ -460,7 +493,8 @@ impl ArmadaApp {
         let front = self.connected_host_id.as_ref() == Some(&d.host);
         let listed = if front { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
         let tree = d.tree.as_ref().filter(|tree| p.source.is_some() || Some(*tree) != listed).cloned();
-        let activity = d.activity.filter(|seq| !front || listed != d.tree.as_ref() || self.activity.filter != p.activity_filter || !self.activity.items.iter().any(|i| i.seq == *seq || i.seqs.contains(seq)));
+        let activity =
+            d.activity.filter(|seq| !front || listed != d.tree.as_ref() || self.activity.query != p.activity_query() || !self.activity.items.iter().any(|i| i.seq == *seq || i.seqs.contains(seq)));
         let job = d.job.clone().filter(|id| !self.listed_jobs(&d.host).iter().any(|j| j.job_id == *id) || tree.is_some());
         if tree.is_none() && activity.is_none() && job.is_none() {
             self.arrive(pending, Loaded::default(), cx);
@@ -479,8 +513,21 @@ impl ArmadaApp {
                 return;
             }
         }
-        let filter = p.activity_filter;
-        let order = self.activity_order();
+        // (As the host gone to can be asked, not the one in front.)
+        let status = if front { self.status.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.status.as_ref()) };
+        let query = p.activity_query();
+        let shown = crate::activity_tab::Shown::of(&query, status, olo_armada_proto::now_ms());
+        let here = front && listed == d.tree.as_ref();
+        // (Only the project listed has rows drawn new. A search of another goes by the marks.)
+        let fresh = if here { self.activity_still_new(&shown) } else { Vec::new() };
+        let order = crate::activity_tab::order_on(self.activity.sort, status);
+        let counts = crate::activity_tab::searches(status);
+        // (A place whose row is gone is passed by, but for one by `is:`: its row left the list
+        // as it was read or left, and the search is what the person goes back to. Not where
+        // that very search is in front already: nothing would change.)
+        let same = here && self.tab == MainTab::Activity && !self.helm.active && self.activity.query == query;
+        let pass_by = p.source.is_some() || same || !shown.find.as_ref().is_some_and(|f| f.asks_seen());
+        let marks = d.tree.as_ref().and_then(|tree| self.activity_marks_settled(&format!("{}\n{}", d.host, d.address), tree));
         let project = d.tree.clone();
         let check_lead = matches!(p.source.as_ref().map(|s| &s.link), Some(helm::Link::Project(_)));
         let from = Arc::downgrade(&conn);
@@ -501,16 +548,18 @@ impl ArmadaApp {
                     let reply = conn.call_reply(Request::JobShow { job_id }).map_err(|_| ())?;
                     match reply.data {
                         Some(ResponseData::Job(job)) if reply.ok => loaded.job = Some(job),
-                        _ if reply.error_code.as_deref() == Some("no_job") => return Ok(None),
+                        _ if reply.error_code.as_deref() == Some("no_job") => return Ok(Visited::Gone),
                         _ => return Err(()),
                     }
                 }
                 if let Some(seq) = activity {
-                    let page = crate::activity_tab::visit_page(&conn, project.ok_or(())?, filter, order, seq)?;
-                    let Some(page) = page else { return Ok(None) };
-                    loaded.activity = Some(page);
+                    let (page, found) = crate::activity_tab::visit_page(&conn, project.ok_or(())?, shown, fresh, order, counts, seq)?;
+                    (loaded.activity, loaded.marks) = (Some(page), marks);
+                    if !found {
+                        return Ok(Visited::NotListed(marks, (!pass_by).then(|| Box::new(loaded))));
+                    }
                 }
-                Ok(Some(Box::new(loaded)))
+                Ok(Visited::Here(Box::new(loaded)))
             },
             move |reply| Msg::VisitReady(serial, from, reply),
         );
@@ -549,22 +598,49 @@ impl ArmadaApp {
         }
     }
 
-    pub(super) fn visit_ready(&mut self, serial: u64, from: std::sync::Weak<ArmadaConn>, result: Result<Option<Box<Loaded>>, ()>, cx: &mut Cx<Self>) {
+    pub(super) fn visit_ready(&mut self, serial: u64, from: std::sync::Weak<ArmadaConn>, result: Result<Visited, ()>, cx: &mut Cx<Self>) {
         if serial != self.navigation.serial {
             return;
         }
-        let Some(pending) = self.navigation.pending.take() else { return };
+        let Some(mut pending) = self.navigation.pending.take() else { return };
         let p = pending.visits.here();
         if self.navigation_blocked() || self.connections.route(&p.to.host).is_none_or(|c| !from.ptr_eq(&Arc::downgrade(&c))) {
             return;
         }
         match result {
-            Ok(Some(loaded)) => self.arrive(pending, *loaded, cx),
-            Ok(None) => self.try_step(pending.visits, pending.by, cx),
+            Ok(Visited::Here(loaded)) => self.arrive(pending, *loaded, cx),
+            Ok(Visited::NotListed(marks, stays)) => {
+                // (Brought back or marked by the person as it was read, it may be listed now,
+                // or once their marks are on the host. Nothing waits here but the visit, and
+                // going anywhere else, or another search or selection, ends that.)
+                let of = (format!("{}\n{}", p.to.host, p.to.address), p.to.tree.clone().unwrap_or_default());
+                match self.activity_marks_settled(&of.0, &of.1) {
+                    None => {
+                        pending.after = Some(of);
+                        self.navigation.pending = Some(pending);
+                    }
+                    now if now != marks => self.prepare(pending, cx),
+                    _ => match stays {
+                        Some(loaded) => self.arrive(pending, *loaded, cx),
+                        None => self.try_step(pending.visits, pending.by, cx),
+                    },
+                }
+            }
+            Ok(Visited::Gone) => self.try_step(pending.visits, pending.by, cx),
             Err(()) => {
                 self.toast = Some((olo_kit::words::tr("Unreachable").to_owned(), true));
                 cx.invalidate();
             }
+        }
+    }
+
+    /// The marks on their way to project `of` are answered: a visit that waited for them
+    /// looks for its row again.
+    pub(super) fn visit_after_marks(&mut self, of: &crate::activity_marks::Of, cx: &mut Cx<Self>) {
+        let Some(mut pending) = self.navigation.pending.take_if(|p| p.after.as_ref() == Some(of)) else { return };
+        pending.after = None;
+        if !self.navigation_blocked() && self.available(pending.visits.here()) {
+            self.prepare(pending, cx);
         }
     }
 
@@ -619,7 +695,13 @@ impl ArmadaApp {
         }
         self.navigation.installing = None;
         if self.landed(d) {
+            // (Read before a mark the person made on its items since, the list is asked for
+            // again.)
+            let old = loaded.activity.is_some() && d.tree.as_ref().is_some_and(|tree| loaded.marks.is_none() || loaded.marks != self.activity_marks_settled(&self.activity.host, tree));
             self.restore_visit(p.clone(), loaded.activity, loaded.job, cx);
+            if old {
+                self.activity_message(crate::activity_tab::ActivityMsg::Ask, cx);
+            }
             if loaded.held {
                 // Leave room for the first agent click from Status. On a slow
                 // link the whole job list could get ahead of the terminal.
@@ -691,6 +773,7 @@ impl ArmadaApp {
     }
 
     fn restore_visit(&mut self, p: Place, page: Option<olo_armada_proto::activity::ActivityPage>, job: Option<JobRecord>, cx: &mut Cx<Self>) {
+        let query = p.activity_query();
         let d = p.to;
         self.sidebar_query = p.search.clone();
         self.sidebar_search.update(cx, |s, cx| s.set_text(p.search, cx));
@@ -719,16 +802,19 @@ impl ArmadaApp {
             self.restore_pin(name, p.pin_offset, cx);
         }
         if d.tab == MainTab::Activity {
+            let read = page.is_some();
             if let Some(page) = page {
-                self.activity.filter = p.activity_filter;
+                self.activity_put_query(query, cx);
                 self.activity_took(page, false, cx);
             } else {
-                self.activity_set_filter(p.activity_filter, cx);
+                self.activity_search_for(query, cx);
             }
             self.activity.want = None;
             self.activity.selected.clear();
             self.activity_sync_rows();
-            if let Some(seq) = d.activity {
+            // (Its row selected, or waited for where the list is still to come. In a list
+            // read for this without it, it is gone.)
+            if let Some(seq) = d.activity.filter(|seq| !read || self.activity.items.iter().any(|i| i.seq == *seq || i.seqs.contains(seq))) {
                 self.activity_select(seq, cx);
             }
         }
@@ -801,15 +887,16 @@ fn activity_history_restores_its_filter_during_a_save_check() {
             },
             cx,
         );
-        visit.activity_filter = Filter::Files;
+        // (A place an older build kept: its filter, no search.)
+        (visit.activity_filter, visit.activity_query) = (Filter::Files, None);
         assert!(app.reserve_activity_save(None, cx).is_some());
         app.restore_visit(visit.clone(), None, None, cx);
-        let without_page = app.activity.filter;
-        app.activity.filter = Filter::All;
+        let without_page = app.activity.query.clone();
+        app.activity.query = String::new();
         app.restore_visit(visit, Some(ActivityPage::default()), None, cx);
-        (without_page, app.activity.filter)
+        (without_page, app.activity.query.clone())
     });
-    assert_eq!(filters, (Filter::Files, Filter::Files));
+    assert_eq!(filters, ("kind:files".to_owned(), "kind:files".to_owned()));
     let kinds = loop {
         if let Request::ActivityList { kinds, .. } = asked.recv_timeout(WAIT).expect("history should request the Files list")
             && !kinds.is_empty()

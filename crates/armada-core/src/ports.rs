@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(own.creator, "@sam");
         assert!(ask(&eng, &sam, app_cmd(FromApp::Stop { tree_id: "site".into(), id: own.id })).ok);
         assert!(snapshot(&mut app).1.is_empty());
-        let activity = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+        let activity = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
         let Some(ResponseData::Activity(page)) = ask(&eng, &sam, activity).data else { panic!("no Activity") };
         let rows: Vec<_> = page.items.iter().filter(|i| i.line.ends_with(" for sam.")).collect();
         assert_eq!(rows.len(), 5);

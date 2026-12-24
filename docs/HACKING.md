@@ -4081,9 +4081,13 @@ list, then clears, then lets go. The filter bar: a pill per facet
 (`Facet::typed_only` keeps one out), "Label: Any ▾" or what's chosen
 (bold, tinted), whose menu has Any and each value with its count where
 a shortcut would be; choosing one rewrites the query's text
-(`search::set_filter`), so the field, the bar and agents typing a query
-always agree. Facets are built from the data (values and counts) and
-kept until it changes, not made every frame.
+(`Facet::set`), so the field, the bar and agents typing a query
+always agree. A filter with two names is one facet:
+`Facet::new("by", …).also("who")` is typed as either, its menu has
+checked what either says (a value typed twice is one choice), and a
+choice there is written as `by:` in place of both. Facets are built from
+the data (values and counts) and kept until it changes, not made every
+frame.
 
 In the kit: `search_field(cx, hint)` makes a `Child<SearchField>`
 (coloured filters through `TextField::set_colors`, suggestions drawn
@@ -4103,7 +4107,9 @@ its text as shaped in the window, and a pixel more, so rounding to
 device pixels never cuts it short); its menus are kit popups, each
 a Tab stop that Space opens, its words underlined while it has the
 keyboard, as a menu field's (Clear too; the Jobs view's four had been
-passed over, 2026-12-10). In less
+passed over, 2026-12-10). `enabled(false)` greys its menus and takes
+no press, for a search `set_enabled(false)` turned off (Armada's
+Activity on an older host). In less
 room across than its menus take (`max_width`: a window a third of a
 screen wide), they go on in rows under it, each whole (one wider than
 the room alone cut to it), each row's last menu widened so every row
@@ -52429,7 +52435,10 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
 - **How far it reaches:** those newest 5,000, and past them whatever is
   still asked of the person or still there for them: a decision under
   Decisions, an approval or a question its agent stands on, a file on
-  the host. The reach deletes nothing: events go by the tree's
+  the host, and what the person keeps unread (found by its mark,
+  `idx_activity_marks_kept`). A list of one kind or of the archived has
+  no such end where the daemon searches: it is a search ("Searching the
+  whole history", below). The reach deletes nothing: events go by the tree's
   retention alone, and each person's marks with them (a trigger on
   `events`, whatever removes them).
 - **Pages:** the app asks for 100 items (as many as it has, asked
@@ -52465,6 +52474,131 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   (`DaemonStatus.activity_sort`); on an older one the app's titles take
   no press and the list comes newest first. `oa activity TREE --sort
   when|who|what [--down] [--skip N]` asks for the same.
+- **Searching the whole history** (`Request::ActivitySearch`,
+  `ActivityFind`, issue #172). A search reaches every event the tree
+  keeps, past the 5,000 a list reaches. It takes the search language
+  of every Olo app (`olo_kit_base::search`), with its tokenizer copied
+  into the protocol's crate as `natural_cmp` is: words and phrases
+  anywhere in an item, `-word` to leave one out, `kind:files`, `pins`,
+  `wants-you`, `agents` (agents and jobs), `people` or `archived`
+  (several, `kind:files,pins`, are either; `archived` alone is what is
+  archived, and with a kind, what of that kind is archived; `-kind:` is
+  refused), `by:HANDLE` (`who:` too: an agent's handle or a person's
+  name, whole, either case), `when:today`, `yesterday`, `week` or
+  `month`, and `is:new` or `is:seen` (a person's alone; an agent
+  asking by them is refused). `is:new` finds the rows the app draws
+  new (`activity::is_new`): not archived, and not seen yet, or marked
+  seen by the app as the person looked and drawn new till they leave
+  the tab. The app's request names the rows it still draws new
+  (`fresh`, at most `FIND_MOST` seqs). `oa` names none and goes by the
+  person's marks.
+  The app's facets and Show menu write
+  `kind:` into the search, so a list a kind narrows is a search too, and
+  reads the whole history. `oa activity`'s kinds and `--archived` do the
+  same beside `--find`; kinds given both ways are refused.
+  `when:` is turned into times by
+  the asker, whose clock and time zone say when today began: the time
+  zone is asked for each day itself, since a clock change between then
+  and now moves its midnight (`activity::day_begins`). A search takes up
+  to 32 words and filters, `kind:` and `when:` among them, each of at
+  most 256 bytes (`ActivityFind::check`), and one with more is
+  refused whole (`NoSearch::TooLong`). Search is
+  a request of its own and not a field on `ActivityList`, because an
+  older daemon ignores a field it doesn't know and would answer a
+  search with the whole list. `DaemonStatus.activity_search` says a
+  daemon has it.
+  - *Its words are stored once.* Each listed event's words go in
+    `activity_text` (seq, tree, who, who_key, words; `who_key` is who
+    lower-cased, what `by:` matches) as the event is written:
+    the line a list says for it as written, its summary, what it names
+    (a file's name and note, a pin's title, what an approval or a
+    question asks, a message), and who did it. They are lower-cased,
+    one part a line, and a part another line already holds is left
+    out. They are in English: the kinds a list says in other words are
+    chosen by the Show menu. A stall's screen and held message, which
+    only its agent's lead may read, are never stored, so no one finds
+    the stall by words they can't read. A trigger on `events` removes
+    an event's words with it.
+  - *An older database's words are stored after the daemon answers*,
+    on the thread that reads the history for Activity, once that
+    reading ends: newest first, 2,000 seqs a step, the lock let go
+    between steps (`Db::fill_activity_text_step`). What is left is kept
+    in `daemon_meta` (`activity_text_todo`), so a start goes on from
+    where the last stopped. `activity_text_checked` is the newest event
+    there was as this build last opened the database: events a build
+    from before wrote after it (an update undone, then made again) are
+    given their words at the next start. Meanwhile a search by words or
+    by who finds what has them and says how far the rest has come
+    (`ActivityFound.reading`), read before it searches. One by `kind:`,
+    `when:` or `is:` alone reads no words, so it is whole from the start
+    and says nothing of it. As the last words are stored the apps are
+    told once (`ServerPush::ActivityRead`, `read` the same as `of`), and
+    ask again.
+  - *A search costs a few milliseconds a step.* It reads 2,000 listed
+    events at a time, newest first, by `idx_events_listed`, each step
+    one read on a connection from the readers' pool (`Db::read_conn`;
+    the writer's where none is free), given back between steps: the
+    step's end found by the index alone,
+    then those events joined to their kinds, times, who, the person's
+    marks and, for a search that reads them, their words. Of an approval or a question asked again, only
+    its newest asking is read, as the list has it. A pin's run and an
+    agent waiting, which no one event makes, are said as the list says
+    them and matched in Rust (`ActivityFind::matches`). What an agent
+    may see and what an archived job's items are to a person are held
+    to as in the list (`rows_seen_by`). A search finds at most the
+    newest 5,000 (`FIND_MOST`, what one mark takes) and says so where
+    more match (`ActivityFound.capped`). Pages, orders and counts go
+    as the list's. The tab's count and notes stay the whole list's.
+  - *What the facets count.* `counts: true` on a list or a search's
+    first page brings `ActivityCounts`: of everything the tree keeps
+    that the asker may see and that isn't archived, how many items each
+    kind has and each who (an agent by its handle, a person by name, in
+    the order of `natural_cmp`), and how many are archived. They are
+    counted over the whole history, whatever the search: they say what
+    there is to narrow to, not what a search found. The app asks for
+    them with each first page it asks for (never with an older page),
+    and puts them on the facets' menus and in the count's "of 340". A
+    page can come without them (below): the app keeps the last ones
+    then, and leaves out an "of" smaller than what the search found.
+  - *The history is counted once.* The items a list reaches are counted
+    one by one each time. Those older than its newest 5,000 are counted
+    in SQL, 10,000 a step, by kind and who, and that is kept in memory
+    (`Db::activity_older`): one count of them all, and one of those each
+    person archived. A long history not read since the host started
+    takes seconds to count (100,000 items took 2.5 s and 5.6 s on a busy
+    disk, and 0.13 s once in memory), so no list waits for it. A thread
+    counts it (`armada-activity-count`), lists are answered without
+    `counts` until it has, and `ServerPush::ActivityRead` with `read`
+    the same as `of` then tells the apps to ask again. What passes out
+    of the 5,000 later is added to what is kept, so a new event discards
+    nothing: as a list is answered where it is one step or less, else by
+    the thread. A change to an event already
+    counted does (`Db::forget_older`), whether what counted it is kept
+    or still under way; no other change does. Archiving and unarchiving discard
+    that person's count alone. An approval or a question asked again and
+    events removed by the tree's retention discard the tree's, and the
+    last of an older database's words discards every count.
+- **An item whole, by its reference** (`Request::ActivityShow`, issue
+  #185). Copy Reference on an Activity item puts a line on the
+  clipboard naming where the item is and what it is
+  (`activity::reference`): `TREE/activity/SEQ (project “NAME”, KIND by
+  WHO, YYYY-MM-DD HH:MM UTC, host “HOST”). oa activity TREE show SEQ`.
+  It holds none of the item's own words, since a line can quote a
+  message: an agent the reference is pasted to reads the item through
+  `oa`, as what it may see. `oa activity TREE show SEQ…` (at most 100)
+  says each item however far back it is: its row as a list says it (a
+  pin's change as its run where it is the newest of the pin's; where the
+  row had later changes while they were only counted, as the run with
+  those, both before and after they are written, their events naming it in
+  `shown_on`, also where the pin is removed before they are; a turn's end
+  as its agent waiting where it still is), its detail (`ActivityDetail`),
+  its file (name, size, SHA-256, item id,
+  whether still on the host), and, to the agent a person's message was
+  sent to, the folder its attached files are in (`files_in`). No file's
+  bytes are sent. An item gone by the tree's retention and one the asker
+  may not see are both said missing, and told apart by nothing.
+  `DaemonStatus.activity_show` says a daemon has it; `oa` tells a person
+  whose host is older to update it.
 - **Marks are a person's** (`activity_marks`: seen, archived; at most
   `ACTIVITY_REACH` events a request, refused in words past it), by the
   person the daemon knows the connection as (`person_of`): the one a
@@ -52482,12 +52616,84 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   account's, the account's marks are carried over to it, once
   (`Db::carry_marks`, kept in `daemon_meta` as
   `activity_marks_carried:HANDLE`), where that handle has none of its
-  own; what was recorded before stays as written (a pin or a decision
-  of the account's says the account). Nothing of this changes what is a
-  person's alone for a refusal (a pin's press, a message's files, the
-  sessions and projects stay a person's by the connection, never by a
-  name). What a person did themselves comes to them seen. An agent has
-  no marks: `ActivityMark` from one is refused.
+  own, and hold for what is counted too (`carry_marks_to`); what was
+  recorded before stays as written (a pin or a decision of the account's
+  says the account). Nothing of this changes what is a person's alone
+  for a refusal (a pin's press, a message's files, the sessions and
+  projects stay a person's by the connection, never by a name). What a
+  person did themselves comes to them seen. An agent has no marks:
+  `ActivityMark` from one is refused.
+- **Kept unread** (`ActivityMark.unread`, `activity_marks.unread`,
+  issue #191). Mark as Unread makes an item new again for the person
+  and keeps it so: what they look at is marked seen as ever, but an
+  item kept unread is passed over (`seen: true` without `unread` leaves
+  it), so it stays new, and counted in the tab's count and the
+  project's, across tabs, windows and restarts, however old it is or
+  grows. Only Mark as Read (`unread: Some(false)`), opening it or
+  archiving it reads it again: opened by its row, by the preview's
+  button, or as its picture or its files are. Open File reads the items
+  it was asked of once their files are open, listed by then or not, but
+  for one marked unread since. Archived is seen, whatever
+  else a request asks with it or later, until it is brought back
+  (`Db::mark_activity` goes by the marks stored, not by what the app
+  had listed); `oa` refuses `--archive` with `--unseen`.
+  A pin's changes in a row are one item, marked on its newest: a change
+  written after it was kept unread keeps it so (`Db::keep_pin_run_unread`),
+  and one written between the app's list and its Mark as Unread is
+  marked with those the app named. Mark as Read and Archive go as far as
+  the changes the app had listed (`ActivityMark.counted_to`), and take
+  the person's own after those. What anyone else changed since stays
+  new, but is kept unread no longer. Marks take turns in the order they
+  came (`PinChanges::marks_turn`), so of two that undo each other the
+  later stands. One that comes as the counted changes are being written
+  waits for that, and is on them too. A mark that names no number (from
+  `oa`, or an older app) also reads or archives what was written since
+  its list and is kept unread. It is on no change made after it came,
+  counted or written by then (`Marking.since` and `past`), nor on one no
+  list had shown as it came: one being written at once, or one counted
+  while others were being written, with the row given to no person by
+  then (`Counts.unlisted`), also on a row kept unread.
+  A person is given it by a list that has the pin's row or names it in
+  `pins_new`, or by `show`; what an agent reads never counts. Until that
+  answer is given (`Answer`), changes made since it read the pin stay
+  apart from those it read. Once it is given with the pin's row, a mark
+  takes those it read, and a reference to that row shows them
+  (`shown_on`). By then they may still be counted (`Counts.answering`) or
+  be written (`Waiting.unsaid`, `Db::pin_changes_were_on`): written first, they are events the mark
+  isn't on, and stay new. An answer that ends in an error, or leaves the
+  row out, gives none of them. A reference shows only what a person was
+  given on its row (`Counts.on`), so a change made after the last answer
+  isn't on it. What the host refuses to add to a written event is kept
+  (`Waiting.shown`), and tried again after the next write, as the next
+  such answer ends and as the daemon hands itself over (`say_shown`).
+  One event it can't add to holds up no other's
+  (`Db::pin_changes_were_on`). A reference to an older row reads what is
+  kept with what is written, and writes nothing to the database
+  (`pin_run_shown`). It can still wait while changes are being written.
+  A person's answer that reads changes no one was given on that row yet
+  tries once to write what is kept, as it ends (`Answer::ends`).
+  A list asked for as changes are written waits for
+  those, so a look at it reads nothing it didn't show. Changes someone
+  else makes after the person archived the row bring it back at once, as
+  new, and the person's own don't. Any other change written since the
+  list that nobody marked stays news. What people did is never kept
+  unread (the daemon passes their rows by, as the app's menu does). An
+  item kept unread says so (`ActivityItem.kept_unread`).
+  A pin whose row is kept unread is new on Agent Pins too (`pins_new`),
+  so its dot is back, till the person looks at it there. From then on it
+  isn't, until someone else changes it, and the row in Activity stays new
+  all along. The host keeps that with the mark (`activity_marks.unread`
+  is 2 once they have looked, `LOOKED`), and with what is counted since
+  (`Mark.looked`).
+  An item the tab's count leaves out whether it is seen or not says that
+  too (`ActivityItem.uncounted`): an old one a search found, or a
+  finished update of the host's Olo. The app never lowers its count for
+  it; kept unread, it is counted. A build from before writes `seen_at`
+  alone, which reads as read: the row's `unread` counts only while
+  `seen_at` is empty. `DaemonStatus.activity_unread` says a daemon keeps
+  it; on an older one Mark as Read and Unread is off, its detail saying
+  to update Olo there. `oa activity TREE mark SEQ… --unseen` keeps items
+  unread as the app does.
 - **What people did** (`ActivityKind::People`, `act::PEOPLE`): every
   event a person's request makes carries `by_person` (its
   `person_of`) and `by_known` (`Actor::said_in`), and those of them
@@ -52580,53 +52786,93 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   unseen (those after the newest the person saw); its count of the
   unseen ones while there are any, of all of them otherwise; its time
   the newest's, "since" the oldest's. What is still counted is on it
-  too; a person who marks that item has their marks put on the events
-  the counted changes are written as, before any app hears of it
-  (`pin_changes_marked`): what they saw as one event, seen, and what
-  came after it as another, so a count they saw is no news to them and
-  the changes after it are, alone. The daemon numbers a pin's changes,
-  and its making and removal: each number is higher than any before it
-  of a pin of that name, whatever the clock says and whatever of the pin
-  Activity still keeps. All pins take theirs from one row of numbers, its
-  highest kept in memory (`Numbers`). Each run of the daemon numbers from
-  a range of its own (2³² numbers, the runs counted in the database),
-  since one that ended without writing what it had counted has told people
-  those numbers; a run that can't be counted yet gives none and writes
-  nothing of a pin till it is. What is done of a pin's source shows
-  nothing new on it and has the pin's last number, read as it is written,
-  or one of its own where retention has taken every event that said one.
+  too, as it will be once written: writing it moves no row and changes
+  no dot.
+
+  The daemon numbers a pin's changes, and its making and removal: each
+  number is higher than any before it of a pin of that name, whatever
+  the clock says and whatever of the pin Activity still keeps. All pins
+  take theirs from one row of numbers, its highest kept in memory
+  (`Numbers`). Each run of the daemon numbers from a range of its own
+  (2³² numbers, the runs counted in the database), since one that ended
+  without writing what it had counted has told people those numbers; a
+  run that can't be counted yet gives none and writes nothing of a pin
+  till it is. What is done of a pin's source shows nothing new on it and
+  has the pin's last number, read as it is written, or one of its own
+  where retention has taken every event that said one. The row says how
+  far it counted, written or not (`ActivityItem::counted_to`), and the
+  mark brings that back. It is on what the person was shown and on their
+  own changes after that, and never on another's: that one is not seen,
+  not archived with the row, and its "since" is its own time. A mark
+  that says no number (from `oa`, or an older app) is on what was counted
+  as it came, except what no list can have had yet (`Counts.unlisted`).
+
+  Writing, marks and retention take turns, and lists share one
+  (`PinChanges::turn`), so a list or a mark finds each change either
+  counted or written. A person's marks are put on in the order they came
+  (`marks_turn`). A look, which an app sends for whatever it shows, is
+  kept with the count (`Counts.marked`). Any other mark (Archive,
+  Unarchive, Mark as Read or Unread) writes what is counted first and is
+  put on those events (`write_marked`). What the person had seen is
+  written as one event, seen before any app hears of it, and what came
+  after it as another (`Counts::ends`), so a count they saw is no news to
+  them and the changes after it are, alone. A mark that comes once the
+  changes are written finds the events it is of by the same number (each
+  event's `counted_to`: `Db::pin_events_shown`), as far as the pin's
+  removal: one made again by its name is another pin. An event that has a
+  change past the mark in it stays new as a whole, even where the mark
+  names it: the list may say a change before the pin that shows it has
+  come.
+
   What can't be written (a full disk, a number that can't be read) waits
-  in its order, on the row it was counted on, the marks put on it too
-  (`Pending`), and is tried again once its minute has passed or the pin's
-  next request comes. Until it is written the daemon refuses every request
-  that would change the pin and lets go what a run of its source printed
+  in its order, on the row it was counted on, with the marks put on it,
+  Archive and Mark as Unread among them (`Pending`). It is tried again
+  once its minute has passed or the pin's next request comes, all of it in
+  one transaction (`Db::append_pin_events`), and the apps are told of it
+  after that. Until it is written the daemon refuses every request that
+  would change the pin and lets go what a run of its source printed
   (`pin_writable`), so what waits is never more than a minute's changes
-  and one request's. It is written
-  in one transaction (`Db::append_pin_events`), and the apps are told of
-  it after that. The row says how far it counted, written or not
-  (`ActivityItem::counted_to`), and the mark brings that back. The
-  person's own changes after what they saw are taken by the mark too,
-  and another's never is: not seen, not archived with the row, and its
-  "since" is its own time. A mark that comes once the changes are
-  written finds the events it is of by the same number (each event's
-  `counted_to`: `Db::pin_events_shown`), as far as the pin's removal:
-  one made again by its name is another pin. An event that has a change
-  past the mark in it stays new as a whole, even where the mark names it:
-  the list may say a change before the pin that shows it has come. A
-  person's own changes come to them
-  seen, and a run of them with another's in it is not theirs alone
-  (`by_others_too`). Its line names one changer only where every change
-  it counts is theirs ("b-1 changed the pin “build” 12 times": `act_by`
-  from `act_by_from` on, and what is counted, `Pending.alone`); else
-  whose was the last ("The pin “build” was changed 2 times, last by
-  ben"): no one is given another's. Made new again, the whole run is.
-  Changes still counted when their minute has passed (the writer not
-  yet woken, or never started) are written before the next change,
-  which begins the next minute. A pin's place is no change;
-  its view, title or data are. What is counted is written as the daemon
-  hands itself over to its next build (`write_counted_pin_changes`);
-  **a daemon stopped any other way loses those counts** (the pins
-  themselves are kept), and none is held across.
+  and one request's, and none of it is ever a later pin's by the same
+  name. For the same reason an agent's answer is saved and told of under
+  one hold of `pin_writes`. The row comes back to a person who had
+  archived it if anyone else made any of what waits.
+
+  Where the project's retention takes the event that changes are counted
+  on, the daemon writes them at once (`retention_takes`), also where an
+  older one of the pin's is left. Where they can't be written then, the
+  older one has them, or the newest that the next list reads (`counting`)
+  where the host couldn't read which is left. A mark on the event that
+  went still takes them (`Pending.were_on`, `write_marked`), whether it
+  has its turn by then, waits for it or comes later. It is on the row that
+  is left too (`on_rows_now`), for the row the person saw had both. An older change outlasts a newer one only where the host's
+  clock was set back between them. It then takes over the marks people
+  put on the newer one (`Db::purge_events`), so a row they read or
+  archived stays that way. And while a change from before the pin was
+  last made or removed is left, the event that says so stays too, or the
+  pin's next changes would go on the row of an earlier pin by its name.
+
+  A change someone else makes to a row the person has archived is written
+  at once (`Pending.archived`), one more event for each Archive, and so
+  is any while the host can't read who has archived it. A person's own
+  changes come to them seen, and archived where the row is. On a row
+  that is new to them with another's change they read nothing, and are
+  counted with the rest till that is read: then they are read too, up to
+  the next by anyone else. Those they made first are written apart from
+  what anyone else made after (`Made::own_from`). A run of them with
+  another's in it is not theirs alone (`by_others_too`). Its line names
+  one changer only where every change it counts is theirs ("b-1 changed
+  the pin “build” 12 times": `act_by` from `act_by_from` on, and what is
+  counted, `Made::alone`); else whose was the last ("The pin “build” was
+  changed 2 times, last by ben"): no one is given another's. Its who,
+  title and time are the newest change's, counted (`Latest`) or written
+  (`last_ms`), and it is found and counted by those. Made new again, the
+  whole run is. Changes still counted when their minute has passed (the
+  writer not yet woken, or never started) are written before the next
+  change, which begins the next minute. A pin's place is no change; its
+  view, title or data are. What is counted is written as the daemon hands
+  itself over to its next build (`write_counted_pin_changes`); **a daemon
+  stopped any other way loses those counts** (the pins themselves are
+  kept), and none is held across.
 - **A tree's pins are pushed to the apps at most once a second**
   (`PINS_PUSHED_EVERY`, `pins_told`): the first change at once, the
   newest of the rest read and pushed when the second is up, by the same
@@ -52689,11 +52935,77 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   The row the keyboard is on (else the first selected) stays selected
   through a sort: the list is asked on till it comes, and it is shown
   there (`ActivityPane.resort`), with the preview following it; with none
-  selected the list shows from its top; a
-  `MenuField` filter (All, Files, Pins, Wants You, Agents & Jobs,
-  People, Archived); the count right-aligned on the heading ("3 new ·
-  41": unseen, or seen since the tab was shown; what people did is
-  drawn new, never counted). An answered item says "answered by sam"
+  selected the list shows from its top. Over it, in a row of the
+  control height: the back arrow, the kit's `SearchField` ("Search:
+  words, kind:, by:", 360 points wide, less only where the row is
+  short of it; ⌘F) and the count,
+  right-aligned ("3 new · 41": unseen, or seen since the tab was shown;
+  what people did, or the host leaves out of the tab's count, is drawn
+  new, never counted; "8 of 340" when a search or a kind narrows it,
+  "the newest 5,000 found" past `FIND_MOST`, "8 found so far" while the
+  host still stores the words it searches,
+  "12 selected" with two or more selected, "100 of 335 selected" while
+  the list has more to load: ⌘A takes the rows loaded, as Save All
+  does). A search too long to ask for (more than 32 words and filters)
+  changes nothing but this: "Search is too long" stands there in the
+  failure's ink, its tip saying what a search takes, and the last search
+  and its list stay till the field holds one that can be asked for.
+  Under it, where the pane is
+  420 points tall or more, a `FilterBar` (`no_clear`, driving the
+  field) of Kind (Files, Pins, Wants You, Agents & Jobs, People,
+  Archived; several at once) and By (the agents and people the host
+  counted, `ActivityCounts`; `who:` typed is the same filter); in a
+  shorter pane the field's
+  suggestions offer the same. `when:` and `is:` are typed, and
+  suggested once typed. The rows looked at since the tab was shown are
+  drawn new till it is left, the last 5,000 of them (`Looked`): past
+  that, the ones looked at longest ago are drawn read. A row listed and
+  still drawn new is looked at again each time the list comes, a page
+  added below as the first; one archived is taken out. An `is:new` list
+  keeps a row until the person
+  reads or archives it or leaves the tab: one marked read is drawn read
+  at once, and goes when the list is next asked for. Coming back to the
+  tab asks for an `is:` search again. An answer asked for before the
+  search, the rows drawn new (`Asked.fresh`) or a mark of the person's
+  changed is let go and asked for again. The marks a person makes by a
+  command (Mark as Read or Unread, Archive) go to their project's own
+  host one after another, and that project's list
+  is asked for after the last. Another project's lists and marks wait
+  for none of them. A thread of theirs sends them
+  (`activity_marks::Marks`), not the window, which may close first. The
+  app ends with its last window and an upgrade replaces it, so `main`
+  and `upgrade_waits_while` wait for the marks still on their way, 10 s
+  at most (`activity_marks::MOST`): a host that hasn't answered by then
+  never gets those left, and the log says so. Once one call gets no
+  answer in that wait, the rest for that connection aren't tried. Once
+  an upgrade has nothing left to wait for, or has waited its 10 s, no
+  mark is taken (`activity_marks::UnderWay::begin`), not even those made
+  as the person looks: the items stay as their host has them, for the
+  new version to show. If the upgrade fails, marks are taken again.
+  Archive or Unarchive goes by the items selected, not by the search,
+  whose list may not have come yet. And
+  the next page of a sorted list is asked for past the rows the search
+  still finds, not past all those listed. Where the search finds more
+  than `FIND_MOST`, a row read lets an older one in, anywhere in the
+  order: the list is then asked for again from its top, a page longer. View ▸ Show (All, Files, Pins,
+  Wants You, Agents & Jobs, People, Archived) sets the search's `kind:`
+  and keeps the rest of it. Like the search field, it works while files
+  are saved, and while Remove Files asks, whose question it closes. The
+  search is kept with the window
+  (`SavedWindowState.activity_query`) and with each place in the
+  window's history (`Place.activity_query`; an older place's filter is
+  read as its `kind:`). Back and Forward pass by a place whose item is
+  gone, except one whose search has an `is:` in it: that search comes
+  back with what it finds now, and nothing selected where the item isn't
+  among it. An item not listed while marks of the person's are on their
+  way to its host isn't taken for gone: the visit waits for them and
+  looks again (`navigation::Visited::NotListed`), unless the person goes
+  somewhere else first, searches for something else or changes what is
+  selected. A search with no match shows a "No Matching Items" well, or,
+  while the host still stores the words it searches, "No Matching Items
+  Yet" with why, and the preview "No Item Selected". An older host's
+  field and bar are off, their tip saying to update Olo there. An
+  answered item says "answered by sam"
   where a person answered. Under the list sits **a resizable preview
   pane** (`apps/armada/src/activity_preview.rs`) using the same kit
   `Split` and `split_divider` pattern as Status's reader
@@ -52716,14 +53028,27 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   `Request::ActivityDetail` (gated by `DaemonStatus.activity_detail`,
   with live standing fallback for open boxes); a job shows its ended
   status, ANSI-stripped last lines from `open_job_log`, and a "Show in
-  Jobs" button. Its footer: Save, Save All, Open, Show in Folder
-  (files, saved in Downloads ▸ Olo Agent Armada ▸ HOST, checked
-  against size and SHA-256, never runnable: `saving.rs`), Archive, and
-  Remove File… (asked once for all), then "Checked HH:MM" (in the
+  Jobs" button. With several selected it says "{n} Items Selected",
+  how many are files and how many new, and "Choose one item alone to
+  preview it."; under 200 points tall, one line, whole parts dropped
+  from its end.
+  **The Item menu** (`activity_item_menu`) is one list shown in three
+  places: on the menu bar while Activity is in front, over a row (a
+  right click), and under the footer's More. Open Selected Activity;
+  Save File (Save Files), Save All Files, Open File, Show File in
+  Folder, and Stop Saving (on the bar always, off while nothing is
+  saved; in the other two only while saving); Mark as Read or Mark as
+  Unread (Read where any selected item is new; ⌥⌘W R) and Copy
+  Reference (⌥⌘W C); Archive or Unarchive and Remove File… (asked once
+  for all). Files are saved in Downloads ▸ Olo Agent Armada ▸ HOST,
+  checked against size and SHA-256, never runnable (`saving.rs`). What
+  a command does is checked again as it is chosen from a menu shown
+  before the selection changed. Edit ▸ Select All (⌘A) and Select None
+  (⌥⌘W N) choose the rows; Escape never lets a selection go. The
+  footer: Save (default), Save All, More, then "Checked HH:MM" (in the
   Deskbar clock's hours, as the app's every "Updated" is now:
-  `current_hhmm`). As the window narrows the footer drops Remove File…,
-  Show in Folder, Archive, Save All and Open in that order; a row's own
-  menu (a right click) has them all still. A row opened
+  `current_hhmm`). As the window narrows the footer drops "Checked",
+  then Save All. A row opened
   saves or opens its file, or shows the rest where they are (an agent's
   terminal, the Board, Agent Pins). The list is asked for when the tree
   is shown and once more 400 ms after something that may change it: an
@@ -52734,13 +53059,15 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   (`activity_agent_changed`), a decision it lists open moved off
   Decisions (`activity_board_changed`), a file removed, a pin it shows
   seen, here or on Agent Pins, whose changes, still counted (a minute at
-  most before they are one event), are news (`ServerPush::PinNews`, which the daemon sends
-  once as they become news to someone: the first counted, one by
-  another than the person who made the rest, one after a person saw the
-  row; a person's own are not news to them). Nothing is asked at rest. In front, what it lists is marked seen on
-  the host: the tab's slate count goes, and the rows keep their dot
-  until the tab is left. What comes while it isn't in front is said in
-  a desktop note (`arrivals.rs`), one for what comes within 1.2 s,
+  most before they are one event), are news (`ServerPush::PinNews`, which
+  the daemon sends when the row first has any, when they give it another
+  title or another changer, and for the first by anyone else after a
+  person saw it). With a search by words, who or when open, the app asks
+  again though the row is new already, since the search may not find it
+  any more. Nothing is asked at rest. In front, what it lists is marked
+  seen on the host: the tab's slate count goes, and the rows keep their
+  dot until the tab is left. What comes while it isn't in front is said
+  in a desktop note (`arrivals.rs`), one for what comes within 1.2 s,
   whatever the filter shows; none for what the person is looking at
   already (an approval or a question of the agent selected on the Agent
   tab, a pin with Agent Pins in front, a decision with the Board). An
@@ -57161,7 +57488,8 @@ in it is a fixture, a demo or a painted stand-in):
   `WHERE` is the query's own words, `JOB_ARCHIVED`). The app asks for
   both and lists the archived only where its Status filter names
   Archived. Activity counts an archived job's line as seen for every
-  person (`activity_page`). `DaemonStatus::job_archive` says a daemon
+  person who doesn't keep it unread (`rows_seen_by`).
+  `DaemonStatus::job_archive` says a daemon
   archives: the app and `oa` refuse in words where it doesn't, and an
   older daemon reads the app's `listed` as nothing (it has none
   archived).
@@ -59322,9 +59650,11 @@ in it is a fixture, a demo or a painted stand-in):
   the newest `PINS_NEW_MOST` (500), each with two events at most (its
   newest pinning, and its run of changes, whose newest marked seen marks
   the run: `Db::pin_run`), so one mark takes them all and those past them
-  come on the next page. Each has a dot by its title (`BBox::marked`,
-  "New since you last looked" or "Changed since you last looked"), and
-  the tab's head and the sidebar count them from the same place
+  come on the next page. A pin whose row they keep unread in Activity is
+  new till they look at it, and again when someone else changes it. Each
+  has a dot by its title (`BBox::marked`, "New since you last looked" or
+  "Changed since you last looked"), and the tab's head and the sidebar
+  count them from the same place
   (`ArmadaApp::pins_changed`). A pin is seen once it has been on screen
   and unfolded for `SEEN_FOR` (1.5 s, one timer for all that came on
   screen together) with Agent Pins in front in the window the person

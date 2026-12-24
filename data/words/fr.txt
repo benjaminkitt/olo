@@ -685,6 +685,9 @@ Un écran est un bureau Olo propre à un agent sur l’hôte, avec Chrome. Le co
 A script of {} failed (code {}).
 Un script de {} a échoué (code {}).
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+Une recherche accepte jusqu’à 32 mots et filtres. Utilisez moins de mots ou des mots plus courts.
+
 A setting comes before any [repository].
 Un réglage vient avant tout [dépôt].
 
@@ -4303,6 +4306,9 @@ Projet Copr
 
 Copy
 Copier
+
+Copy Activity Reference
+Copier la référence de l’activité
 
 Copy Address
 Copier l’adresse
@@ -8149,6 +8155,10 @@ Pouces de mercure
 Include passwords and sign-ins, sealed with a password
 Inclure les mots de passe et connexions, scellés par un mot de passe
 
+Includes {n} files.
+one: Inclut {n} fichier.
+other: Inclut {n} fichiers.
+
 Includes {}. Built {}. Your windows stay open.
 Inclut {}. Compilée {}. Vos fenêtres restent ouvertes.
 
@@ -10698,6 +10708,9 @@ mars
 Mark
 Marquer
 
+Mark Activity as Read or Unread
+Marquer l’activité comme lue ou non lue
+
 Mark All as Read
 Tout marquer comme lu
 
@@ -11415,6 +11428,9 @@ Nouvelle instance
 New Item
 Nouvel élément
 
+New Items
+Nouveaux éléments
+
 New Key
 Nouvelle clé
 
@@ -11675,6 +11691,12 @@ Pas encore de tâches
 
 No Keypad
 Sans pavé numérique
+
+No Matching Items
+Aucun élément correspondant
+
+No Matching Items Yet
+Aucun élément correspondant pour l’instant
 
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Aucun binaire ni service systemd d’Olo Agent Armada n’est installé. L’état existant a été conservé, comme demandé. Cliquez sur Retirer l’hôte pour retirer cette entrée de cet ordinateur, ou cliquez sur Précédent et cochez la case de suppression pour le supprimer.
@@ -13965,6 +13987,12 @@ Passwords : synchro avec 1Password
 Passwords’ password is used now: try again.
 Le mot de passe de Passwords est utilisé maintenant : réessayez.
 
+Past Month
+Mois passé
+
+Past Week
+Semaine passée
+
 Paste
 Coller
 
@@ -15905,6 +15933,9 @@ Enregistrer les modifications
 Save File
 Enregistrer le fichier
 
+Save Files
+Enregistrer les fichiers
+
 Save Group
 Enregistrer le groupe
 
@@ -16160,6 +16191,9 @@ Rechercher
 Search domains:
 Domaines de recherche :
 
+Search is too long
+Recherche trop longue
+
 Search:
 Rechercher :
 
@@ -16171,6 +16205,9 @@ Rechercher : nom, commande, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 Rechercher : noms, CVE, kind:, severity:, repo:
+
+Search: words, kind:, by:
+Rechercher : mots, kind:, by:
 
 Search: words, kind:, result:, since:
 Rechercher : mots, kind:, result:, since:
@@ -16226,6 +16263,9 @@ Sécurité :
 Security…
 Sécurité…
 
+Seen Items
+Éléments vus
+
 Sees this computer in
 Voit cet ordinateur à
 
@@ -16249,6 +16289,9 @@ Sélectionner tous les écrans
 
 Select Last Output
 Sélectionner la dernière sortie
+
+Select No Activity
+Ne sélectionner aucune activité
 
 Select None
 Ne rien sélectionner
@@ -18665,6 +18708,9 @@ L’hôte attendait un choix. Relancez le téléversement.
 The host expected the list of files to upload. Start the upload again.
 L’hôte attendait la liste des fichiers. Relancez le téléversement.
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+L’hôte lit encore son historique plus ancien, une fois après une mise à jour. Cette recherche sera relancée quand il aura terminé.
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 La connexion a été coupée à la fin du téléversement. Vérifiez les fichiers dans le dossier.
 
@@ -20670,8 +20716,17 @@ Mettre à jour l’auxiliaire d’hôte Olo
 Update Olo on the host to attach files to a pin.
 Mettez Olo à jour sur l’hôte pour joindre des fichiers à une épingle.
 
+Update Olo on the host to copy a reference to an item.
+Mettez Olo à jour sur l’hôte pour copier une référence à un élément.
+
+Update Olo on the host to mark items read.
+Mettez Olo à jour sur l’hôte pour marquer les éléments comme lus.
+
 Update Olo on the host to place pins.
 Mettez Olo à jour sur l’hôte pour placer les épingles.
+
+Update Olo on the host to search Activity.
+Mettez Olo à jour sur l’hôte pour rechercher dans l’activité.
 
 Update Olo on this computer
 Mettez Olo à jour sur cet ordinateur
@@ -20682,14 +20737,23 @@ Mettez Olo à jour sur cet ordinateur pour joindre des fichiers à une épingle.
 Update Olo on this computer to change these here.
 Mettez Olo à jour sur cet ordinateur pour modifier ces réglages ici.
 
+Update Olo on this computer to copy a reference to an item.
+Mettez Olo à jour sur cet ordinateur pour copier une référence à un élément.
+
 Update Olo on this computer to manage servers for Antigravity.
 Mettez Olo à jour sur cet ordinateur pour gérer les serveurs d’Antigravity.
 
 Update Olo on this computer to manage servers for Pi.
 Mettez Olo à jour sur cet ordinateur pour gérer les serveurs de Pi.
 
+Update Olo on this computer to mark items read.
+Mettez Olo à jour sur cet ordinateur pour marquer les éléments comme lus.
+
 Update Olo on this computer to place pins.
 Mettez Olo à jour sur cet ordinateur pour placer les épingles.
+
+Update Olo on this computer to search Activity.
+Mettez Olo à jour sur cet ordinateur pour rechercher dans l’activité.
 
 Update Olo on this host to export non-adjacent actions.
 Mettez Olo à jour sur cet hôte pour exporter des actions non consécutives.
@@ -20703,14 +20767,23 @@ Mettez Olo à jour sur {} pour joindre des fichiers à une épingle.
 Update Olo on {} to change these here.
 Mettez Olo à jour sur {} pour modifier ces réglages ici.
 
+Update Olo on {} to copy a reference to an item.
+Mettez Olo à jour sur {} pour copier une référence à un élément.
+
 Update Olo on {} to manage servers for Antigravity.
 Mettez Olo à jour sur {} pour gérer les serveurs d’Antigravity.
 
 Update Olo on {} to manage servers for Pi.
 Mettez Olo à jour sur {} pour gérer les serveurs de Pi.
 
+Update Olo on {} to mark items read.
+Mettez Olo à jour sur {} pour marquer les éléments comme lus.
+
 Update Olo on {} to place pins.
 Mettez Olo à jour sur {} pour placer les épingles.
+
+Update Olo on {} to search Activity.
+Mettez Olo à jour sur {} pour rechercher dans l’activité.
 
 Update Olo on “{}” to clear a screen’s history from here.
 Mettez à jour Olo sur « {} » pour effacer l’historique d’un écran d’ici.
@@ -23676,6 +23749,9 @@ le service de connexion n’a pas répondu à temps
 the newest {}
 les {} les plus récentes
 
+the newest {} found
+les {} plus récents trouvés
+
 the package {}
 le paquet {}
 
@@ -24084,6 +24160,10 @@ other: Les sockets de {n} agents sont dans le dossier d’exécution d’une ses
 one: {n} élément archivé n’est pas copié
 other: {n} éléments archivés ne sont pas copiés
 
+{n} are new.
+one: {n} est nouveau.
+other: {n} sont nouveaux.
+
 {n} backups
 one: {n} sauvegarde
 other: {n} sauvegardes
@@ -24302,6 +24382,10 @@ other: {n} autres en attente
 {n} need you
 one: {n} vous attend
 other: {n} vous attendent
+
+{n} new
+one: {n} nouveau
+other: {n} nouveaux
 
 {n} new items in Activity
 one: {n} nouvel élément dans Activité
@@ -24993,6 +25077,9 @@ effort {}
 
 {} for the next {} hours
 {} pendant les {} prochaines heures
+
+{} found so far
+Trouvés pour l’instant : {}
 
 {} found · {} items searched · {}
 {} trouvés · {} éléments parcourus · {}

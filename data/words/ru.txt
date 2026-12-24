@@ -691,6 +691,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 Скрипт {} завершился с ошибкой (код {}).
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+В запросе может быть не более 32 слов и фильтров. Используйте меньше слов или слова короче.
+
 A setting comes before any [repository].
 Параметр указан до первого раздела [repository].
 
@@ -4359,6 +4362,9 @@ Copr project
 
 Copy
 Копировать
+
+Copy Activity Reference
+Скопировать ссылку на активность
 
 Copy Address
 Копировать адрес
@@ -8251,6 +8257,12 @@ Inches of Mercury
 Include passwords and sign-ins, sealed with a password
 Включить пароли и данные входа, защитив их паролем
 
+Includes {n} files.
+one: Включает {n} файл.
+few: Включает {n} файла.
+many: Включает {n} файлов.
+other: Включает {n} файла.
+
 Includes {}. Built {}. Your windows stay open.
 Включает {}. Собрано {}. Ваши окна останутся открытыми.
 
@@ -10834,6 +10846,9 @@ Mar
 Mark
 Отметить
 
+Mark Activity as Read or Unread
+Отметить активность как прочитанную или непрочитанную
+
 Mark All as Read
 Отметить все как прочитанные
 
@@ -11551,6 +11566,9 @@ New Instance
 New Item
 Новая запись
 
+New Items
+Новые элементы
+
 New Key
 Новый ключ
 
@@ -11811,6 +11829,12 @@ No Jobs Yet
 
 No Keypad
 Без клавиатуры
+
+No Matching Items
+Нет подходящих элементов
+
+No Matching Items Yet
+Подходящих элементов пока нет
 
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 Программы и службы systemd Olo Agent Armada не установлены. Имеющееся состояние сохранено, как вы просили. Нажмите «Удалить узел», чтобы удалить эту запись с этого компьютера, или вернитесь «Назад» и отметьте флажок удаления, чтобы удалить его.
@@ -14101,6 +14125,12 @@ Passwords: синхронизация с 1Password
 Passwords’ password is used now: try again.
 Теперь используется пароль приложения Passwords. Попробуйте снова.
 
+Past Month
+Последний месяц
+
+Past Week
+Последняя неделя
+
 Paste
 Вставить
 
@@ -16051,6 +16081,9 @@ Save Changes
 Save File
 Сохранить файл
 
+Save Files
+Сохранить файлы
+
 Save Group
 Сохранить группу
 
@@ -16312,6 +16345,9 @@ Search
 Search domains:
 Домены поиска:
 
+Search is too long
+Запрос слишком длинный
+
 Search:
 Поиск:
 
@@ -16323,6 +16359,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 Поиск: имена, CVE, kind:, severity:, repo:
+
+Search: words, kind:, by:
+Поиск: слова, kind:, by:
 
 Search: words, kind:, result:, since:
 Поиск: слова, kind:, result:, since:
@@ -16378,6 +16417,9 @@ Security:
 Security…
 Безопасность…
 
+Seen Items
+Просмотренные элементы
+
 Sees this computer in
 Обнаружение компьютера за
 
@@ -16401,6 +16443,9 @@ Select All Screens
 
 Select Last Output
 Выделить последний вывод
+
+Select No Activity
+Снять выделение в активности
 
 Select None
 Снять выделение
@@ -18835,6 +18880,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 Хост ожидал список файлов. Начните загрузку заново.
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+Хост ещё читает более старую историю, один раз после обновления. Когда чтение закончится, этот поиск выполнится снова.
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 Соединение оборвалось при завершении загрузки. Проверьте файлы в папке.
 
@@ -20866,8 +20914,17 @@ Update Olo host helper
 Update Olo on the host to attach files to a pin.
 Обновите Olo на узле, чтобы прикреплять файлы к пину.
 
+Update Olo on the host to copy a reference to an item.
+Обновите Olo на узле, чтобы копировать ссылку на элемент.
+
+Update Olo on the host to mark items read.
+Обновите Olo на узле, чтобы отмечать элементы прочитанными.
+
 Update Olo on the host to place pins.
 Обновите Olo на узле, чтобы размещать пины.
+
+Update Olo on the host to search Activity.
+Обновите Olo на узле, чтобы искать в активности.
 
 Update Olo on this computer
 Обновите Olo на этом компьютере
@@ -20878,14 +20935,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 Обновите Olo на этом компьютере, чтобы менять это здесь.
 
+Update Olo on this computer to copy a reference to an item.
+Обновите Olo на этом компьютере, чтобы копировать ссылку на элемент.
+
 Update Olo on this computer to manage servers for Antigravity.
 Обновите Olo на этом компьютере, чтобы управлять серверами Antigravity.
 
 Update Olo on this computer to manage servers for Pi.
 Обновите Olo на этом компьютере, чтобы управлять серверами Pi.
 
+Update Olo on this computer to mark items read.
+Обновите Olo на этом компьютере, чтобы отмечать элементы прочитанными.
+
 Update Olo on this computer to place pins.
 Обновите Olo на этом компьютере, чтобы размещать закрепы.
+
+Update Olo on this computer to search Activity.
+Обновите Olo на этом компьютере, чтобы искать в активности.
 
 Update Olo on this host to export non-adjacent actions.
 Обновите Olo на этом хосте, чтобы экспортировать несмежные действия.
@@ -20899,14 +20965,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 Обновите Olo на {}, чтобы менять это здесь.
 
+Update Olo on {} to copy a reference to an item.
+Обновите Olo на {}, чтобы копировать ссылку на элемент.
+
 Update Olo on {} to manage servers for Antigravity.
 Обновите Olo на {}, чтобы управлять серверами Antigravity.
 
 Update Olo on {} to manage servers for Pi.
 Обновите Olo на {}, чтобы управлять серверами Pi.
 
+Update Olo on {} to mark items read.
+Обновите Olo на {}, чтобы отмечать элементы прочитанными.
+
 Update Olo on {} to place pins.
 Обновите Olo на {}, чтобы размещать пины.
+
+Update Olo on {} to search Activity.
+Обновите Olo на {}, чтобы искать в активности.
 
 Update Olo on “{}” to clear a screen’s history from here.
 Обновите Olo на «{}», чтобы очищать историю экрана отсюда.
@@ -23914,6 +23989,9 @@ the login service didn’t answer in time
 the newest {}
 последние {}
 
+the newest {} found
+последние {} найденных
+
 the package {}
 пакет {}
 
@@ -24373,6 +24451,12 @@ few: Не удалось скопировать {n} записи из архив
 many: Не удалось скопировать {n} записей из архива
 other: Не удалось скопировать {n} записи из архива
 
+{n} are new.
+one: {n} новый элемент.
+few: {n} новых элемента.
+many: {n} новых элементов.
+other: {n} новых элемента.
+
 {n} backups
 one: {n} резервная копия
 few: {n} резервные копии
@@ -24699,6 +24783,12 @@ one: {n} ждёт вас
 few: {n} ждут вас
 many: {n} ждут вас
 other: {n} ждут вас
+
+{n} new
+one: {n} новый
+few: {n} новых
+many: {n} новых
+other: {n} новых
 
 {n} new items in Activity
 one: {n} новый элемент в «Активности»
@@ -25518,6 +25608,9 @@ Armada удалён: {}
 
 {} for the next {} hours
 {} в ближайшие {} ч
+
+{} found so far
+пока найдено: {}
 
 {} found · {} items searched · {}
 Найдено: {} · просмотрено: {} · {}

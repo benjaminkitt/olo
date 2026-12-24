@@ -644,6 +644,7 @@ impl ArmadaConn {
                 | Request::BoardMove { .. }
                 | Request::DeliveryList { .. }
                 | Request::ActivityList { .. }
+                | Request::ActivitySearch { .. }
                 | Request::ActivityMark { .. }
                 | Request::ActivityDetail { .. }
                 | Request::ProfileGet { .. }

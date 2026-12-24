@@ -1595,6 +1595,11 @@ impl ArmadaApp {
         if self.conn.is_none() || self.activity.tree_id.is_none() {
             return;
         }
+        // (None marked, the app stays free to be upgraded: nothing is begun.)
+        if !names.iter().any(|name| self.pins_pane.marks.get(name).is_some_and(|p| !p.seqs.is_empty())) {
+            return;
+        }
+        let Some(under_way) = crate::activity_marks::UnderWay::begin() else { return };
         // (One not shown as changed yet keeps its dot: its host marks what is shown of it.)
         let seen = |name: &String| if self.pin_behind(name) { self.pins_pane.marks.get(name).cloned() } else { self.pins_pane.marks.remove(name) };
         let pins: Vec<PinNew> = names.iter().filter_map(seen).collect();
@@ -1604,7 +1609,7 @@ impl ArmadaApp {
             let nth = self.pins_pane.tellings;
             let to: Vec<PinCounted> = self.pins.iter().filter(|p| names.contains(&p.name)).filter_map(|p| Some(PinCounted { name: p.name.clone(), to: p.counted_to? })).collect();
             self.pins_pane.told_seen.push(Told { nth, pins, to: to.clone(), heard: None });
-            self.activity_mark(seqs, Some(true), None, to, None, Some(nth), cx);
+            self.activity_mark_seen(seqs, to, Some(nth), under_way, cx);
             cx.invalidate();
         }
     }

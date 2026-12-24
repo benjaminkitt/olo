@@ -553,7 +553,7 @@ mod tests {
         let sam = super::super::tests::person("sam");
         let told = || eng.db.list_events_since("site", 0, &[EventKind::PinAsked], 100).unwrap();
         let wants = || -> Vec<olo_armada_proto::activity::ActivityItem> {
-            let request = Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
+            let request = Request::ActivityList { tree_id: "site".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
             match ask(&eng, &sam, request).data {
                 Some(ResponseData::Activity(page)) => page.items.into_iter().filter(|i| i.kind == ActivityKind::WantsYou).collect(),
                 other => panic!("no page: {other:?}"),

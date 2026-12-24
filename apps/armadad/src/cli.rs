@@ -11,7 +11,7 @@ use olo_armada_proto::{
     AgentManifest, AgentState, AgyLoginSession, AgyLoginState, AuthLevel, BoardSection, CallerContext, CliKind, DEFAULT_HOST_USER, ENV_AGENT, ENV_SESSION, ENV_TREE, Effort, MessageEnvelope, Request, ResponseData,
     RpcEnvelope, RpcReply, ScreenFillDestination, TargetSelector, TreeManifest, UserIdentity, VaultFieldPayload, WaitState, new_id, now_ms,
 };
-use olo_armada_proto::activity::{ActivityKind, ActivitySort, ActivitySortBy, ActivityState};
+use olo_armada_proto::activity::{ActivityFind, ActivityKind, ActivitySort, ActivitySortBy, ActivityState};
 use olo_screen_fill_wire::{Find as FillFind, REFUSED_EXIT as FILL_REFUSED, Refusal as FillRefusal, Report as FillReport};
 
 use crate::provision::{format_authorized_key, setup_host};
@@ -444,8 +444,23 @@ an agent stopped or out of quota, a failed job, and what each person did; the ap
                                                  In the order of a column of the app's: oldest first,
         by name, or by kind (files, pins, wants, agents, jobs, people) then words; --down the
         other way; alike, newest first. Pages past the first N with --skip
+  oa activity TREE --find TEXT [--sort …] [--before SEQ] [--limit N]
+                                                 Search the whole history the tree keeps, past what
+        the list reaches: words and \"phrases\" anywhere in an item, -word to leave out,
+        kind:files|pins|wants-you|agents|people|archived, by:HANDLE (or a person's name),
+        when:today|yesterday|week|month (this computer's clock), is:new|seen (a person's); at
+        most 32 words and filters. Finds the newest 5,000 at most. Pages and orders as the list.
+        A search that begins with -- is written with an =: --find='--force'
+  oa activity TREE show SEQ… [--json]            Items whole, however old: what, who, when (here and
+        in UTC), how each stands now, its file (name, size, SHA-256, item id, whether still on
+        the host), the whole words and the answer, and the files a person's message carried
+        (where they are, to the agent they were sent to). What a reference copied from
+        Activity ends with; an item gone or not yours to see is said not shown
   oa activity TREE mark SEQ… --seen|--unseen|--archive|--unarchive
-                                                 A person's own marks (an agent has none)
+                                                 A person's own marks (an agent has none): --unseen
+        keeps an item unread in the app till they mark it seen, open it or archive it
+        (--archive marks it seen too, so the two aren't given together, and an archived item
+        stays seen until it is unarchived)
 
 FILES BOTH WAYS (send a file to the person; a file the person pasted):
   oa file send PATH… [--note TEXT]               Send files to the people of your tree: kept on the
@@ -856,6 +871,17 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         send_with_files(&sock, &env, put).map_err(RpcFailure::BeforeRequest)
     };
     match reply.map(|mut reply| {
+        // (A host from before search and show doesn't know the request: said so.)
+        if matches!(env.request, Request::ActivitySearch { .. } | Request::ActivityShow { .. })
+            && reply.error_code.as_deref() == Some("invalid_json")
+            && reply.error.as_deref().is_some_and(|e| e.contains("unknown variant"))
+        {
+            reply = olo_armada_proto::RpcReply::err(
+                env.id,
+                "host_too_old",
+                "This host’s Armada is older than searching Activity and showing an item whole (oa activity --find, oa activity show). Update Olo Agent Armada on the host and try again.",
+            );
+        }
         if let Some(ResponseData::Events { standing_boxes, waiting_for_lead, events, .. }) = reply.data.as_mut().filter(|_| !watched.is_empty()) {
             standing_boxes.retain(|a| watched.contains(&a.handle));
             waiting_for_lead.retain(|a| watched.contains(&a.handle));
@@ -2383,10 +2409,28 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             }
         }
         Some("activity") => {
-            let tree_id = a(1).ok_or("usage: oa activity TREE [--kind K]… [--archived] | oa activity TREE mark SEQ… --seen|--unseen|--archive|--unarchive")?.to_owned();
-            let has = |flag: &str| args.iter().any(|x| x == flag);
+            let tree_id = a(1)
+                .ok_or("usage: oa activity TREE [--find TEXT] [--kind K]… [--archived] | oa activity TREE show SEQ… | oa activity TREE mark SEQ… --seen|--unseen|--archive|--unarchive")?
+                .to_owned();
+            // (Items' SEQs, and options which take no value.)
+            let named = |bare: &[&str]| -> Result<(Vec<u64>, Given), String> {
+                let (options, seqs): (Vec<String>, Vec<String>) = args[3..].iter().cloned().partition(|x| x.starts_with("--"));
+                let seqs = seqs.iter().map(|x| x.parse::<u64>().map_err(|_| format!("`{x}` isn't an item's SEQ"))).collect::<Result<Vec<_>, _>>()?;
+                Ok((seqs, options_given(&options, &[], &[], bare)?))
+            };
+            if a(2) == Some("show") {
+                let (seqs, _) = named(&[])?;
+                if seqs.is_empty() {
+                    return Err("usage: oa activity TREE show SEQ… (each item's SEQ, as oa activity TREE lists it)".into());
+                }
+                if seqs.len() > olo_armada_proto::activity::SHOW_MOST {
+                    return Err(format!("at most {} items are shown at once", olo_armada_proto::activity::SHOW_MOST));
+                }
+                return Ok(Request::ActivityShow { tree_id, seqs });
+            }
             if a(2) == Some("mark") {
-                let seqs = args[3..].iter().filter(|x| !x.starts_with("--")).map(|x| x.parse::<u64>().map_err(|_| format!("`{x}` isn't an item's SEQ"))).collect::<Result<Vec<_>, _>>()?;
+                let (seqs, given) = named(&["--seen", "--unseen", "--archive", "--unarchive"])?;
+                let has = |flag: &str| given.once.contains_key(flag);
                 let either = |yes: &str, no: &str| match (has(yes), has(no)) {
                     (true, true) => Err(format!("{yes} or {no}, not both")),
                     (y, n) => Ok((y || n).then_some(y)),
@@ -2396,50 +2440,64 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 if seqs.is_empty() || (seen.is_none() && archived.is_none()) {
                     return Err("usage: oa activity TREE mark SEQ… --seen|--unseen|--archive|--unarchive".into());
                 }
-                return Ok(Request::ActivityMark { tree_id, seqs, seen, archived, counted_to: None });
+                if archived == Some(true) && seen == Some(false) {
+                    return Err("--archive or --unseen, not both: an item archived is seen".into());
+                }
+                // (A person's own word: read clears what they keep unread, unseen keeps it so.)
+                return Ok(Request::ActivityMark { tree_id, seqs, seen, archived, counted_to: None, unread: seen.map(|seen| !seen) });
             }
-            let kinds = args
-                .iter()
-                .enumerate()
-                .filter(|(_, x)| *x == "--kind")
-                .map(|(i, _)| match args.get(i + 1).map(String::as_str) {
-                    Some("file") => Ok(ActivityKind::File),
-                    Some("pin") => Ok(ActivityKind::Pin),
-                    Some("wants") => Ok(ActivityKind::WantsYou),
-                    Some("agent") => Ok(ActivityKind::Agent),
-                    Some("job") => Ok(ActivityKind::Job),
-                    Some("people") => Ok(ActivityKind::People),
-                    Some(other) => Err(format!("no kind `{other}`: file, pin, wants, agent, job or people")),
-                    None => Err("--kind takes a kind: file, pin, wants, agent, job or people".to_owned()),
+            // (Each option and its value read once: what is searched for is never an option.)
+            let given = options_given(&args[2..], &["--find", "--sort", "--before", "--skip", "--limit"], &["--kind"], &["--archived", "--down"]).map_err(|why| match why.as_str() {
+                "--find needs a value" => {
+                    "--find takes what to search for: words, \"a phrase\", who:HANDLE, when:today|yesterday|week|month, is:new|seen. For text that begins with --, write --find='--TEXT'".to_owned()
+                }
+                "--find is given twice" => "--find is given once: put every word and filter in it (\"--find 'deploy who:b-api'\")".into(),
+                "--sort needs a value" => "--sort takes an order: when, who or what".into(),
+                "--kind needs a value" => "--kind takes a kind: file, pin, wants, agent, job or people".into(),
+                _ => why,
+            })?;
+            let (has, value) = (|flag: &str| given.once.contains_key(flag), |flag: &str| given.once.get(flag).map(String::as_str));
+            let kinds = given
+                .many
+                .get("--kind")
+                .into_iter()
+                .flatten()
+                .map(|kind| match kind.as_str() {
+                    "file" => Ok(ActivityKind::File),
+                    "pin" => Ok(ActivityKind::Pin),
+                    "wants" => Ok(ActivityKind::WantsYou),
+                    "agent" => Ok(ActivityKind::Agent),
+                    "job" => Ok(ActivityKind::Job),
+                    "people" => Ok(ActivityKind::People),
+                    other => Err(format!("no kind `{other}`: file, pin, wants, agent, job or people")),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             // (In an order of the app's columns: oldest first and A to Z, or --down the
             // other way; its pages by --skip, the newest-first list's by --before.)
-            let by = match args.windows(2).find(|w| w[0] == "--sort").map(|w| w[1].as_str()) {
+            let by = match value("--sort") {
                 Some("when") => Some(ActivitySortBy::When),
                 Some("who") => Some(ActivitySortBy::Who),
                 Some("what") => Some(ActivitySortBy::What),
                 Some(other) => return Err(format!("no order `{other}`: when, who or what")),
-                None if args.last().is_some_and(|x| x == "--sort") => return Err("--sort takes an order: when, who or what".into()),
                 None => None,
             };
             let sort = by.map(|by| ActivitySort { by, up: !has("--down") });
-            let (before_seq, skip) = (number(args, "--before")?, number::<u32>(args, "--skip")?);
+            let (before_seq, skip) = (whole("--before", value("--before").as_slice())?, whole::<u32>("--skip", value("--skip").as_slice())?);
             match (sort.is_some(), before_seq.is_some(), skip.is_some(), has("--down")) {
                 (true, true, _, _) => return Err("--before pages the newest-first list; a sorted one's pages go by --skip N".into()),
                 (false, _, true, _) => return Err("--skip pages a sorted list: give --sort when|who|what".into()),
                 (false, _, _, true) => return Err("--down turns a sorted list: give --sort when|who|what".into()),
                 _ => {}
             }
-            Ok(Request::ActivityList {
-                tree_id,
-                kinds,
-                archived: has("--archived"),
-                before_seq,
-                limit: number::<u64>(args, "--limit")?.map_or(0, |n| n.min(u64::from(u32::MAX)) as u32),
-                news_after: None,
-                sort,
-                skip: skip.unwrap_or(0),
+            let limit = whole::<u64>("--limit", value("--limit").as_slice())?.map_or(0, |n| n.min(u64::from(u32::MAX)) as u32);
+            let archived = has("--archived");
+            let skip = skip.unwrap_or(0);
+            // (A search of the whole history, in the app's words; `when:` by this computer's
+            // clock and time zone.)
+            let find = value("--find").map(|text| ActivityFind::parse_given(text, now_ms(), local_offset_secs)).transpose()?;
+            Ok(match find {
+                Some(find) => Request::ActivitySearch { tree_id, find, kinds, archived, before_seq, limit, news_after: None, sort, skip, counts: false, fresh: Vec::new() },
+                None => Request::ActivityList { tree_id, kinds, archived, before_seq, limit, news_after: None, sort, skip, counts: false },
             })
         }
         Some("pin") => {
@@ -2819,6 +2877,157 @@ fn showing_said(s: &olo_armada_proto::presence::Showing) -> String {
     }
 }
 
+/// An Activity item's detail ([`olo_armada_proto::activity::ActivityDetail`]): its whole
+/// words, a pin's press, an unknown screen's, the command and the answer, with who gave it.
+fn print_activity_detail(detail: &olo_armada_proto::activity::ActivityDetail) {
+    use olo_armada_proto::activity::{DetailAnswer, DetailAnsweredBy};
+    if let Some(press) = &detail.pin_press {
+        println!("pressed “{}” on pin “{}”", press.action, press.title);
+        for (k, v) in &press.fields {
+            println!("{k}: {v}");
+        }
+    }
+    if let Some(stalled) = &detail.unknown_screen {
+        println!("{} kept behind an unknown screen", if stalled.kept == 1 { "1 message".into() } else { format!("{} messages", stalled.kept) });
+        if !stalled.first_words.is_empty() {
+            println!("first kept message: {}", stalled.first_words);
+        }
+        if !stalled.screen_tail.is_empty() {
+            println!("screen:\n{}", stalled.screen_tail);
+        } else if stalled.screen_blank {
+            println!("screen: (blank)");
+        }
+    }
+    if !detail.body.is_empty() {
+        println!("{}", detail.body);
+    }
+    match &detail.tool {
+        Some(olo_armada_proto::activity::DetailTool::Named { name }) => println!("tool: {name}"),
+        Some(olo_armada_proto::activity::DetailTool::FolderTrust) => println!("tool: trust this folder"),
+        _ => {}
+    }
+    if let Some(cmd) = &detail.command {
+        println!("command: {cmd}");
+    }
+    for choice in &detail.choices {
+        println!("offered: {choice}");
+    }
+    if let Some(ans) = &detail.answer {
+        let said = match ans {
+            DetailAnswer::Text { text } => text.clone(),
+            DetailAnswer::Yes => "yes".into(),
+            DetailAnswer::No => "no".into(),
+            DetailAnswer::Choice { index } => format!("choice {index}"),
+            DetailAnswer::Dismissed => "dismissed".into(),
+            DetailAnswer::MovedTo { section } => format!("moved to {}", section.label()),
+            DetailAnswer::PinPressed { action } => format!("pressed “{action}”"),
+            DetailAnswer::GotIt => "got it".into(),
+            DetailAnswer::ResumedConversation { conversation } => format!("resumed {conversation}"),
+            DetailAnswer::NewConversation => "started a new conversation".into(),
+            DetailAnswer::Unknown => "answered".into(),
+        };
+        match &detail.answered_by {
+            Some(DetailAnsweredBy::Person { name, .. }) => println!("answer: {said} (by {name})"),
+            Some(DetailAnsweredBy::Agent { handle }) => println!("answer: {said} (by {handle})"),
+            Some(DetailAnsweredBy::AutoApprove) => println!("answer: {said} (by Auto Approve)"),
+            Some(DetailAnsweredBy::AllowRule) => println!("answer: {said} (by Allow rule)"),
+            _ => println!("answer: {said}"),
+        }
+    }
+}
+
+/// Items of a tree's Activity whole (`oa activity TREE show SEQ…`): each item's row, where
+/// its file is, its detail, and where the files a person's message carried are, for the
+/// agent whose own folder holds them; then those it can't show.
+fn print_activity_shown(showing: &olo_armada_proto::activity::ActivityShowing) {
+    use olo_armada_proto::activity::{ActivityTarget, DetailNote};
+    for (n, shown) in showing.items.iter().enumerate() {
+        let i = &shown.item;
+        if n > 0 {
+            println!();
+        }
+        let kind = match i.kind {
+            ActivityKind::File => "file",
+            ActivityKind::Pin => "pin",
+            ActivityKind::WantsYou => "wants",
+            ActivityKind::Agent => "agent",
+            ActivityKind::Job => "job",
+            ActivityKind::People => "people",
+            ActivityKind::Unknown => "?",
+        };
+        println!("{}  {kind}: {}", i.seq, i.line);
+        if let Some(who) = i.by.as_deref().or(i.person.as_deref()).filter(|w| !w.is_empty()) {
+            println!("who: {who}");
+        }
+        println!("when: {} ({}, {})", local_said(i.at_ms), olo_armada_proto::activity::utc_said(i.at_ms), ago(i.at_ms));
+        if i.count > 1 {
+            println!("changes: {} since {}", i.count, local_said(i.since_ms));
+        }
+        let state = match (i.state, i.answered_by.as_ref()) {
+            (ActivityState::Answered, Some(by)) => Some(format!("answered by {}", by.name)),
+            (ActivityState::Answered, None) => Some("answered".to_owned()),
+            (ActivityState::Removed, _) => Some("removed".to_owned()),
+            (ActivityState::RunningAgain, _) => Some("running again".to_owned()),
+            (ActivityState::AsItStood, _) => Some("as it stood when it happened".to_owned()),
+            _ => None,
+        };
+        if let Some(state) = state {
+            println!("now: {state}");
+        }
+        if i.archived {
+            println!("archived");
+        }
+        match (&i.file, &i.target) {
+            (Some(d), _) => {
+                println!("file: {} ({}), item {}, on the host", d.name, olo_armada_proto::files::size_said(d.size), d.item_id);
+                println!("sha256: {}", d.sha256);
+                if !d.note.is_empty() {
+                    println!("note: {}", d.note);
+                }
+            }
+            (None, ActivityTarget::File { item_id }) => println!("file: item {item_id}, no longer on the host"),
+            _ => {}
+        }
+        if let Some(detail) = &shown.detail {
+            print_activity_detail(detail);
+            for note in &detail.notes {
+                match note {
+                    DetailNote::AttachedFiles { files } => {
+                        for f in files {
+                            match &shown.files_in {
+                                Some(dir) => println!("attached: {dir}/{} ({})", f.name, olo_armada_proto::files::size_said(f.size)),
+                                None => println!("attached: {} ({})", f.name, olo_armada_proto::files::size_said(f.size)),
+                            }
+                        }
+                    }
+                    DetailNote::FilesAttached { count } => println!("{count} attached"),
+                    _ => {}
+                }
+            }
+        }
+    }
+    if !showing.missing.is_empty() {
+        let seqs: Vec<String> = showing.missing.iter().map(u64::to_string).collect();
+        println!("{}not shown (gone, or not yours to see): {}", if showing.items.is_empty() { "" } else { "\n" }, seqs.join(", "));
+    }
+}
+
+/// How far this computer's time zone is ahead of UTC at `at_ms`, in seconds (`localtime_r`'s
+/// `tm_gmtoff`), which its clocks' changes move: what an item's time is said by, and a search's
+/// `when:today` begins by. 0 where it can't be told.
+pub(crate) fn local_offset_secs(at_ms: i64) -> i64 {
+    let at = at_ms.div_euclid(1000) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: `at` and `tm` are valid for the call, which writes `tm` alone.
+    if unsafe { libc::localtime_r(&at, &mut tm) }.is_null() { 0 } else { tm.tm_gmtoff as i64 }
+}
+
+/// `at_ms` in this computer's time zone, to the minute: "2026-12-21 06:02".
+fn local_said(at_ms: i64) -> String {
+    let said = olo_armada_proto::activity::utc_said(at_ms + local_offset_secs(at_ms) * 1000);
+    said.trim_end_matches(" UTC").to_owned()
+}
+
 pub(crate) fn ago(at_ms: i64) -> String {
     match now_ms().saturating_sub(at_ms).max(0) / 1000 {
         s if s < 60 => "just now".to_owned(),
@@ -2909,7 +3118,10 @@ fn options_given(words: &[String], valued: &[&str], repeated: &[&str], bare: &[&
             }
         } else {
             let all: Vec<&str> = valued.iter().chain(repeated).chain(bare).copied().collect();
-            return Err(format!("`{word}` isn’t one of this command’s options ({})", all.join(", ")));
+            return Err(match all[..] {
+                [] => format!("`{word}`: this command takes no options"),
+                _ => format!("`{word}` isn’t one of this command’s options ({})", all.join(", ")),
+            });
         };
         if repeated.contains(&name) {
             given.many.entry(name.to_owned()).or_default().push(value);
@@ -3543,56 +3755,19 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                 None => format!(" (older ones: --before {})", page.items.last().map_or(0, |i| i.seq)),
             };
             let unseen = if page.marked { format!(", {} not seen", page.unseen_here) } else { String::new() };
-            println!("{} listed of {}{unseen}{more}", page.items.len(), page.total);
-        }
-        ResponseData::ActivityDetail(detail) => {
-            use olo_armada_proto::activity::{DetailAnswer, DetailAnsweredBy};
-            if let Some(press) = &detail.pin_press {
-                println!("pressed “{}” on pin “{}”", press.action, press.title);
-                for (k, v) in &press.fields {
-                    println!("{k}: {v}");
-                }
-            }
-            if let Some(stalled) = &detail.unknown_screen {
-                println!("{} kept behind an unknown screen", if stalled.kept == 1 { "1 message".into() } else { format!("{} messages", stalled.kept) });
-                if !stalled.first_words.is_empty() {
-                    println!("first kept message: {}", stalled.first_words);
-                }
-                if !stalled.screen_tail.is_empty() {
-                    println!("screen:\n{}", stalled.screen_tail);
-                } else if stalled.screen_blank {
-                    println!("screen: (blank)");
-                }
-            }
-            if !detail.body.is_empty() {
-                println!("{}", detail.body);
-            }
-            if let Some(cmd) = &detail.command {
-                println!("command: {cmd}");
-            }
-            if let Some(ans) = &detail.answer {
-                let said = match ans {
-                    DetailAnswer::Text { text } => text.clone(),
-                    DetailAnswer::Yes => "yes".into(),
-                    DetailAnswer::No => "no".into(),
-                    DetailAnswer::Choice { index } => format!("choice {index}"),
-                    DetailAnswer::Dismissed => "dismissed".into(),
-                    DetailAnswer::MovedTo { section } => format!("moved to {}", section.label()),
-                    DetailAnswer::PinPressed { action } => format!("pressed “{action}”"),
-                    DetailAnswer::GotIt => "got it".into(),
-                    DetailAnswer::ResumedConversation { conversation } => format!("resumed {conversation}"),
-                    DetailAnswer::NewConversation => "started a new conversation".into(),
-                    DetailAnswer::Unknown => "answered".into(),
-                };
-                match &detail.answered_by {
-                    Some(DetailAnsweredBy::Person { name, .. }) => println!("answer: {said} (by {name})"),
-                    Some(DetailAnsweredBy::Agent { handle }) => println!("answer: {said} (by {handle})"),
-                    Some(DetailAnsweredBy::AutoApprove) => println!("answer: {said} (by Auto Approve)"),
-                    Some(DetailAnsweredBy::AllowRule) => println!("answer: {said} (by Allow rule)"),
-                    _ => println!("answer: {said}"),
+            match &page.found {
+                None => println!("{} listed of {}{unseen}{more}", page.items.len(), page.total),
+                Some(found) => {
+                    let most = if found.capped { " (the newest found: add words or filters to reach older ones)" } else { "" };
+                    println!("{} listed of {} found{most}{unseen}{more}", page.items.len(), page.total);
+                    if let Some(reading) = found.reading {
+                        println!("the host is still storing older events' words for searching, once after an update: {}% done; older items may be missing", reading.percent());
+                    }
                 }
             }
         }
+        ResponseData::ActivityShown(showing) => print_activity_shown(showing),
+        ResponseData::ActivityDetail(detail) => print_activity_detail(detail),
         ResponseData::Deliveries(items) => {
             if items.is_empty() {
                 println!("nothing sent (an agent sends a file to the person with: oa file send PATH --note TEXT)");
@@ -4691,5 +4866,99 @@ mod tests {
         for refused in [&["--sort", "size"][..], &["--sort"], &["--sort", "who", "--before", "9"], &["--skip", "5"], &["--down"]] {
             assert!(parse_request(&args(refused)).is_err(), "{refused:?}");
         }
+    }
+
+    /// `oa activity TREE --find TEXT` asks the host to search the whole history, its words
+    /// and filters as the app's search field takes them, beside the list's own flags; a
+    /// filter's value the host doesn't know is refused here, before anything is asked.
+    #[test]
+    fn activity_find_is_asked_as_a_search() {
+        let args = |rest: &[&str]| ["activity", "site"].iter().chain(rest).map(|s| (*s).to_owned()).collect::<Vec<String>>();
+        match parse_request(&args(&["--find", "Deploy \"release notes\" -draft who:b-api,b-web when:week", "--kind", "file", "--sort", "who"])) {
+            Ok(Request::ActivitySearch { find, kinds, sort, .. }) => {
+                let said: Vec<(Option<&str>, Vec<&str>, bool)> = find.terms.iter().map(|t| (t.key.as_deref(), t.any.iter().map(String::as_str).collect(), t.not)).collect();
+                assert_eq!(said, vec![(None, vec!["deploy"], false), (None, vec!["release notes"], false), (None, vec!["draft"], true), (Some("by"), vec!["b-api", "b-web"], false)]);
+                assert!(find.since_ms.is_some_and(|s| s < now_ms()) && find.until_ms.is_none(), "{find:?}");
+                assert_eq!((kinds, sort), (vec![ActivityKind::File], Some(ActivitySort { by: ActivitySortBy::Who, up: true })));
+            }
+            other => panic!("{other:?}"),
+        }
+        for refused in [&["--find"][..], &["--find", "-when:today"], &["--find", "when:soon"], &["--find", "is:old"], &["--find", "a", "--find", "b"]] {
+            assert!(parse_request(&args(refused)).is_err(), "{refused:?}");
+        }
+        // (What is searched for may read as an option. Written apart from it, it may be one
+        // whose value was forgotten: refused, saying how it is written. Its quotes are of it.)
+        for text in ["--sort", "--archived", "--find", "--sort=\"when\"", "--\"sort\""] {
+            let refused = parse_request(&args(&["--find", text])).expect_err(text);
+            assert!(refused.contains("--find='--TEXT'"), "{text}: {refused}");
+            for find in [format!("--find={text}"), format!("--find= {text}")] {
+                match parse_request(&args(&[&find, "--down", "--sort=when"])) {
+                    Ok(Request::ActivitySearch { find: asked, archived, sort, .. }) => {
+                        let said: Vec<(Option<&str>, &[String], bool)> = asked.terms.iter().map(|t| (t.key.as_deref(), t.any.as_slice(), t.not)).collect();
+                        assert_eq!((said, archived, sort), (vec![(None, &[text.to_owned()][..], false)], false, Some(ActivitySort { by: ActivitySortBy::When, up: false })), "{find}");
+                    }
+                    other => panic!("{find}: {other:?}"),
+                }
+            }
+        }
+        // (No search, the list as before.)
+        assert!(matches!(parse_request(&args(&[])), Ok(Request::ActivityList { .. })));
+    }
+
+    /// `oa activity TREE mark SEQ --archive --unseen` is refused in words, an archived item
+    /// being seen; each alone is asked. (Fault: the item was archived and kept unread, and
+    /// came back from the archive as new.)
+    #[test]
+    fn activity_archived_and_unseen_at_once_is_refused() {
+        let args = |rest: &[&str]| ["activity", "site", "mark", "7"].iter().chain(rest).map(|s| (*s).to_owned()).collect::<Vec<String>>();
+        assert!(parse_request(&args(&["--archive", "--unseen"])).is_err_and(|e| e.contains("--archive") && e.contains("--unseen")));
+        for (rest, wants) in [(&["--archive"][..], (None, Some(true), None)), (&["--unseen"], (Some(false), None, Some(true))), (&["--unarchive", "--unseen"], (Some(false), Some(false), Some(true)))]
+        {
+            match parse_request(&args(rest)) {
+                Ok(Request::ActivityMark { seen, archived, unread, .. }) => assert_eq!((seen, archived, unread), wants, "{rest:?}"),
+                other => panic!("{rest:?}: {other:?}"),
+            }
+        }
+    }
+
+    /// What Copy Reference puts on the clipboard for an Activity item ends with a command an
+    /// agent runs as it is: it asks for that item whole.
+    #[test]
+    fn an_activity_reference_ends_with_the_command_that_shows_it() {
+        let item = olo_armada_proto::activity::ActivityItem {
+            seq: 4127,
+            seqs: vec![4127],
+            at_ms: 1_766_325_720_000,
+            since_ms: 1_766_325_720_000,
+            kind: ActivityKind::File,
+            by: Some("b-api".into()),
+            person: None,
+            known_by: None,
+            answered_by: None,
+            line: "b-api sent “notes.md”".into(),
+            wording: None,
+            target: olo_armada_proto::activity::ActivityTarget::File { item_id: "f-1".into() },
+            state: ActivityState::Open,
+            count: 1,
+            seen: false,
+            archived: false,
+            counted_to: None,
+            kept_unread: false,
+            uncounted: false,
+            file: None,
+        };
+        let said = olo_armada_proto::activity::reference("site", "Site “2”", &item, Some("build-1"));
+        assert_eq!(said, "site/activity/4127 (project “Site “2””, file by b-api, 2025-12-21 14:02 UTC, host “build-1”). oa activity site show 4127");
+        let command: Vec<String> = said.rsplit_once(". oa ").unwrap().1.split_whitespace().map(str::to_owned).collect();
+        match parse_request(&command) {
+            Ok(Request::ActivityShow { tree_id, seqs }) => assert_eq!((tree_id.as_str(), seqs), ("site", vec![4127])),
+            other => panic!("{other:?}"),
+        }
+        assert!(parse_request(&args_of(&["activity", "site", "show"])).is_err());
+        assert!(parse_request(&args_of(&["activity", "site", "show", "x1"])).is_err());
+    }
+
+    fn args_of(words: &[&str]) -> Vec<String> {
+        words.iter().map(|s| (*s).to_owned()).collect()
     }
 }

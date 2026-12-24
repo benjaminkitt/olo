@@ -421,6 +421,11 @@ pub(crate) mod test_open {
         received
     }
 
+    /// Whatever opens or shows a file waits till this is let go.
+    pub(crate) fn hold() -> std::sync::MutexGuard<'static, HashMap<PathBuf, mpsc::Sender<std::thread::ThreadId>>> {
+        THREADS.lock().unwrap()
+    }
+
     pub(super) fn record(path: &Path, reveal: bool) -> bool {
         if let Some(by) = THREADS.lock().unwrap().get(path) {
             let _ = by.send(std::thread::current().id());

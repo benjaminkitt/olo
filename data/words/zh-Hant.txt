@@ -682,6 +682,9 @@ A screen is an Olo desktop of an agent’s own on the host, with Chrome. Setting
 A script of {} failed (code {}).
 {} 的指令稿執行失敗（代碼 {}）。
 
+A search takes up to 32 words and filters. Use fewer or shorter words.
+一次搜尋最多可包含 32 個字詞和篩選條件。請減少字詞或使用較短的字詞。
+
 A setting comes before any [repository].
 有一項設定出現在第一個 [repository] 區段之前。
 
@@ -4275,6 +4278,9 @@ Copr 專案
 
 Copy
 複製
+
+Copy Activity Reference
+複製活動參照
 
 Copy Address
 複製位址
@@ -8098,6 +8104,9 @@ Inches of Mercury
 Include passwords and sign-ins, sealed with a password
 包含密碼和登入資料，使用密碼加密
 
+Includes {n} files.
+other: 包含 {n} 個檔案。
+
 Includes {}. Built {}. Your windows stay open.
 包含 {}。建置於 {}。開啟的視窗會保留。
 
@@ -10630,6 +10639,9 @@ Mar
 Mark
 標記
 
+Mark Activity as Read or Unread
+將活動標為已讀或未讀
+
 Mark All as Read
 全部標為已讀
 
@@ -11347,6 +11359,9 @@ New Instance
 New Item
 新增項目
 
+New Items
+新項目
+
 New Key
 新金鑰
 
@@ -11607,6 +11622,12 @@ No Jobs Yet
 
 No Keypad
 隱藏鍵盤區
+
+No Matching Items
+沒有符合的項目
+
+No Matching Items Yet
+尚無符合的項目
 
 No Olo Agent Armada binaries or systemd services are installed. Existing state was kept as requested. Click Remove Host to remove this entry from this computer, or go Back and check the removal box to delete it.
 未安裝任何 Olo Agent Armada 二進位檔或 systemd 服務。已依要求保留現有的狀態資料。按一下「移除主機」可從這台電腦移除此項目，或按一下「後退」並勾選移除方塊來刪除它。
@@ -13897,6 +13918,12 @@ Passwords：與 1Password 同步
 Passwords’ password is used now: try again.
 現在使用 Passwords 的密碼，請再試一次。
 
+Past Month
+過去一個月
+
+Past Week
+過去一週
+
 Paste
 貼上
 
@@ -15832,6 +15859,9 @@ Save Changes
 Save File
 儲存檔案
 
+Save Files
+儲存檔案
+
 Save Group
 儲存群組
 
@@ -16084,6 +16114,9 @@ Search
 Search domains:
 搜尋網域：
 
+Search is too long
+搜尋內容過長
+
 Search:
 搜尋：
 
@@ -16095,6 +16128,9 @@ Search: name, command, user:, state:, kind:
 
 Search: names, CVEs, kind:, severity:, repo:
 搜尋：名稱、CVE、kind:、severity:、repo:
+
+Search: words, kind:, by:
+搜尋：字詞、kind:、by:
 
 Search: words, kind:, result:, since:
 搜尋：詞語、kind:、result:、since:
@@ -16150,6 +16186,9 @@ Security:
 Security…
 安全性…
 
+Seen Items
+已檢視的項目
+
 Sees this computer in
 發現本機所需時間
 
@@ -16173,6 +16212,9 @@ Select All Screens
 
 Select Last Output
 選取上次輸出
+
+Select No Activity
+取消選取活動
 
 Select None
 取消全選
@@ -18580,6 +18622,9 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 主機需要待上傳檔案清單。請重新上傳。
 
+The host is still reading its older history, once after an update. This search runs again when that is done.
+主機仍在讀取較早的歷史記錄（更新後會讀取一次）。讀取完成後，將重新執行此搜尋。
+
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 完成上傳時連線中斷。請在資料夾中檢查已上傳的檔案。
 
@@ -20572,8 +20617,17 @@ Update Olo host helper
 Update Olo on the host to attach files to a pin.
 在主機上更新 Olo 即可向固定項附加檔案。
 
+Update Olo on the host to copy a reference to an item.
+在主機上更新 Olo 即可複製對項目的參照。
+
+Update Olo on the host to mark items read.
+在主機上更新 Olo 即可將項目標為已讀。
+
 Update Olo on the host to place pins.
 在主機上更新 Olo 即可放置固定項。
+
+Update Olo on the host to search Activity.
+在主機上更新 Olo 即可搜尋活動。
 
 Update Olo on this computer
 在這台電腦上更新 Olo
@@ -20584,14 +20638,23 @@ Update Olo on this computer to attach files to a pin.
 Update Olo on this computer to change these here.
 在這台電腦上更新 Olo 即可在此變更這些設定。
 
+Update Olo on this computer to copy a reference to an item.
+在這部電腦上更新 Olo 即可複製對項目的參照。
+
 Update Olo on this computer to manage servers for Antigravity.
 在這台電腦上更新 Olo 即可管理 Antigravity 的伺服器。
 
 Update Olo on this computer to manage servers for Pi.
 在這台電腦上更新 Olo 即可管理 Pi 的伺服器。
 
+Update Olo on this computer to mark items read.
+在這部電腦上更新 Olo 即可將項目標為已讀。
+
 Update Olo on this computer to place pins.
 請更新這部電腦上的 Olo 以放置釘選項目。
+
+Update Olo on this computer to search Activity.
+在這部電腦上更新 Olo 即可搜尋活動。
 
 Update Olo on this host to export non-adjacent actions.
 若要匯出不連續的操作，請更新此主機上的 Olo。
@@ -20605,14 +20668,23 @@ Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
 在 {} 上更新 Olo 即可在此變更這些設定。
 
+Update Olo on {} to copy a reference to an item.
+在 {} 上更新 Olo 即可複製對項目的參照。
+
 Update Olo on {} to manage servers for Antigravity.
 在 {} 上更新 Olo 即可管理 Antigravity 的伺服器。
 
 Update Olo on {} to manage servers for Pi.
 在 {} 上更新 Olo 即可管理 Pi 的伺服器。
 
+Update Olo on {} to mark items read.
+在 {} 上更新 Olo 即可將項目標為已讀。
+
 Update Olo on {} to place pins.
 在 {} 上更新 Olo 即可放置固定項。
+
+Update Olo on {} to search Activity.
+在 {} 上更新 Olo 即可搜尋活動。
 
 Update Olo on “{}” to clear a screen’s history from here.
 請更新「{}」上的 Olo，才能從這裡清除螢幕的歷史記錄。
@@ -23557,6 +23629,9 @@ the login service didn’t answer in time
 the newest {}
 最新的 {}
 
+the newest {} found
+找到的最新 {} 項
+
 the package {}
 套件 {}
 
@@ -23941,6 +24016,9 @@ other: {n} 個代理的通訊端位於某個登入的執行階段資料夾中，
 {n} archived items aren’t
 other: {n} 個封存項目
 
+{n} are new.
+other: {n} 項是新的。
+
 {n} backups
 other: {n} 份備份
 
@@ -24105,6 +24183,9 @@ other: 另有 {n} 項正在等待
 
 {n} need you
 other: {n} 個待處理
+
+{n} new
+other: {n} 項新內容
 
 {n} new items in Activity
 other: 「活動」中有 {n} 個新項目
@@ -24732,6 +24813,9 @@ other: {n} 個工作中
 
 {} for the next {} hours
 未來 {1} 小時{0}
+
+{} found so far
+目前找到 {} 項
 
 {} found · {} items searched · {}
 已找到 {} 項 · 已搜尋 {} 項 · {}
