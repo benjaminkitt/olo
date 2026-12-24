@@ -9683,6 +9683,14 @@ polling) stops the session and removes its folder if the tool ends
 first, killed or not, so a tool cut short leaves no app_server running
 for a day.
 
+A viewer whose window changes size can start `olo-app-server --headless`
+with `OLO_HEADLESS_RESIZE=1`. Its usual `ConfigureOutput` request can
+then give any of the startup screens an exact size in physical pixels
+at 60 or 120 Hz (`refresh` is 60000 or 120000 in millihertz). The width
+can be 320 to 6144, the height 240 to 6144, with at most 16,777,216
+pixels. The original modes stay available, plus the current size while
+it differs. Without the variable only the original modes are accepted.
+
 Each headless screen draws at its mode's rate (60 or 120 Hz), on time:
 check anything that moves at 120 Hz too. Every kit app's `{"frames":true}`
 (on its `olo-menus-PID.sock`) answers with each frame it drew since the
