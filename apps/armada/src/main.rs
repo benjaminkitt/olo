@@ -352,6 +352,10 @@ enum AttachAnswer {
     Denied(String),
     /// No terminal to show: what is said in its place.
     Said(String),
+    /// The agent has no terminal, `why` in the host's words. The run shown keeps its last
+    /// screen where this asked for what was missed of it; otherwise `instead` is said in its
+    /// place, known as it was asked for an agent that wasn't running.
+    Gone { instead: Option<String>, why: String },
     /// No answer at all, or a fault said on the status line.
     Failed,
 }
@@ -3386,6 +3390,7 @@ impl ArmadaApp {
                 t.begin_attach(agent.pty_id.as_deref(), picture.as_deref(), cx);
             }
         });
+        self.mark_run(cx);
         if !refresh && !another {
             return;
         }
@@ -3440,10 +3445,12 @@ impl ArmadaApp {
         // laid out, or while rows of it are lent to an alert, it is left as it is, and the
         // view says its size once the snapshot is in.)
         let (cols, rows) = self.terminal.read(cx).attach_grid();
-        let live = agent.state.is_live();
+        let not_running = (!agent.state.is_live()).then(|| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle)));
         // (A start waiting for Codex has no terminal yet: said where it will be, with when
         // and why, never the daemon's "no live PTY" in red.)
         let waits = agent.start_waits.as_ref().map(|wait| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} starts at {}: {}.", handle, start_wait_time(wait), wait.why)));
+        let starts = waits.is_some();
+        let instead = waits.or(not_running);
         let packed = self.status.as_ref().is_some_and(|s| s.helm_preview >= olo_armada_proto::helm_preview::VERSION);
         let (tree, who) = (tree_id.clone(), handle.clone());
         let (visit, project) = (self.connect_generation, self.project_generation);
@@ -3479,7 +3486,8 @@ impl ArmadaApp {
                 // host, has no screen to show: said where its screen would be. It was
                 // the daemon's "agent `big/w1` has no live PTY", in red in the status
                 // line, for choosing a tree whose first agent wasn't running.)
-                Ok(Err(_)) if !live || waits.is_some() => (AttachAnswer::Said(waits.unwrap_or_else(|| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle)))), None),
+                Ok(Err((code, why))) if !starts && code == "no_live_pty" => (AttachAnswer::Gone { instead, why }, None),
+                Ok(Err(_)) if instead.is_some() => (AttachAnswer::Said(instead.unwrap_or_default()), None),
                 // (Its program in the middle of drawing past the host's wait: shown when it
                 // next writes, said quietly over the pane, never "invalid value" in red.)
                 Ok(Err((code, _))) if code == "snapshot_err" => (AttachAnswer::Refused, None),
@@ -3510,11 +3518,8 @@ impl ArmadaApp {
                     // The header can now offer Unlock even if the host
                     // already gave us the terminal ID in the agent list.
                     cx.invalidate();
-                    // (One whose program has ended, kept to show why: no cursor, which
-                    // said it could be typed in.)
-                    let ended = self.current_agent_ref().is_some_and(|a| !a.state.is_live());
                     let ready = self.term_sync.take_ready();
-                    let run = self.term_sync.numbered_pty();
+                    let run = self.term_sync.screen_pty().filter(|_| numbered);
                     self.terminal.update(cx, |t, cx| {
                         if let Some(term) = ready {
                             t.install_agent(term, run, cx);
@@ -3522,9 +3527,6 @@ impl ArmadaApp {
                             t.load_host(&bytes, cx);
                         } else {
                             t.load_content(&bytes, cx);
-                        }
-                        if ended {
-                            t.write_vt(b"\x1b[?25l", cx);
                         }
                     });
                 }
@@ -3555,13 +3557,13 @@ impl ArmadaApp {
         if self.term_sync.denied() || self.active_tree.as_deref() != Some(tree) || self.agent_in_front() != Some(handle) {
             return None;
         }
-        Some((tree, handle, self.term_sync.attached_pty()?))
+        Some((tree, handle, self.term_sync.input_pty()?))
     }
 
     fn write_terminal(&self, bytes: Vec<u8>, typed: bool, prediction: u64, keys: Vec<olo_armada_proto::PtyKey>) -> bool {
         let Some((tree, handle, pty)) = self.agent_terminal_target() else { return false };
         // (Its program has ended: what is typed or pasted reaches nothing there.)
-        if self.run_over(pty) {
+        if self.shown_over() {
             return false;
         }
         self.pty_tx.send(PtyWrite {
@@ -7423,6 +7425,7 @@ impl ArmadaApp {
                 // (Ended, as the answer or the agent's record says, whichever came first: the
                 // answer is the run's last screen.)
                 let ended = over.is_some()
+                    || (matches!(answer, AttachAnswer::Gone { .. }) && self.term_sync.missed().is_some())
                     || self.agents.iter().any(|a| a.tree_id == tree && a.handle == handle && !a.state.is_live())
                     || matches!(&answer, AttachAnswer::Snapshot { pty_id, .. } if self.run_over(pty_id));
                 // (Known before the answer is taken: its last screen is shown, and nothing
@@ -7430,6 +7433,22 @@ impl ArmadaApp {
                 if let Some(pty) = over {
                     self.pty_ended(pty, cx);
                 }
+                let answer = match answer {
+                    AttachAnswer::Gone { instead, why } => match (self.term_sync.gone(), instead) {
+                        // (Stopped while this app was behind on it. Said to be not running,
+                        // those words took its last screen's place.)
+                        (Some(run), _) => {
+                            self.pty_ended(run, cx);
+                            AttachAnswer::Failed
+                        }
+                        (None, Some(words)) => AttachAnswer::Said(words),
+                        (None, None) => {
+                            self.say(why, true, cx);
+                            AttachAnswer::Failed
+                        }
+                    },
+                    answer => answer,
+                };
                 let answer = match answer {
                     AttachAnswer::Snapshot { pty_id, seq, bytes } => term_sync::Answer::Snapshot { pty_id, seq, bytes },
                     AttachAnswer::Denied(why) => {
@@ -7456,7 +7475,7 @@ impl ArmadaApp {
                         });
                         term_sync::Answer::Failed
                     }
-                    AttachAnswer::Failed => term_sync::Answer::Failed,
+                    AttachAnswer::Gone { .. } | AttachAnswer::Failed => term_sync::Answer::Failed,
                 };
                 let numbered = matches!(answer, term_sync::Answer::Snapshot { seq: Some(_), .. });
                 let denied = self.term_sync.denied();
@@ -7484,7 +7503,7 @@ impl ArmadaApp {
                 }
                 // (What was held for a run that is over is let go, with the clipboard's text
                 // still asked for it.)
-                let run = self.term_sync.attached_pty().filter(|pty| !self.run_over(pty)).map(str::to_owned);
+                let run = self.term_sync.input_pty().filter(|_| !self.shown_over()).map(str::to_owned);
                 let waiting = self.term_sync.waiting();
                 let held = self.terminal.update(cx, |t, cx| t.finish_picture(&dos, run.as_deref(), waiting, cx));
                 self.apply_term(dos, cx);
@@ -7900,8 +7919,6 @@ impl ArmadaApp {
                                 self.term_sync.show(None);
                             }
                             self.sync_terminal_for_selected(cx);
-                        } else if ended_shown {
-                            self.terminal.update(cx, |t, cx| t.write_vt(b"\x1b[?25l", cx));
                         }
                         // (Its news may say the run shown has ended before the host's push does,
                         // or where an older host sends none.)

@@ -158,11 +158,11 @@ impl TerminalView {
     // different run changes the destination. Inspect the deadline here
     // and on input so a quiet pane never needs a timer. While an attach
     // asked again by itself is `waiting` (a change after the snapshot is
-    // missing), what was typed stays held for the same run, its deadline
-    // from its first key.
+    // missing, so there is no `pty` yet to type into), what was typed
+    // stays held for the same run, its deadline from its first key.
     pub(crate) fn finish_picture(&mut self, dos: &[crate::term_sync::Do], pty: Option<&str>, waiting: bool, cx: &mut Cx<Self>) -> Option<Held> {
         let loaded = matches!(dos.first(), Some(crate::term_sync::Do::Load { .. }));
-        if !loaded && waiting {
+        if waiting && (!loaded || pty.is_none()) {
             return None;
         }
         let allowed = self.may_send(Sent::Typed);

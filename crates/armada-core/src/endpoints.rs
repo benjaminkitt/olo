@@ -32,15 +32,29 @@ const MAX_CONNECTIONS: usize = 64;
 /// A line of at most `max` bytes from `reader`, without its newline; None at its end, or
 /// for one too long (the connection is then dropped: nothing is read past the limit).
 pub fn read_line_bounded(reader: &mut impl std::io::BufRead, max: usize) -> Option<Vec<u8>> {
+    read_line_or_end(reader, max).ok()
+}
+
+/// Why a reader has no next line.
+pub enum LineEnd {
+    Closed,
+    TooLong,
+    Failed(std::io::Error),
+}
+
+/// [`read_line_bounded`], or why there is none.
+pub(crate) fn read_line_or_end(reader: &mut impl std::io::BufRead, max: usize) -> Result<Vec<u8>, LineEnd> {
     let mut line = Vec::new();
-    let n = reader.take(max as u64 + 1).read_until(b'\n', &mut line).ok()?;
-    if n == 0 || n > max {
-        return None;
+    match reader.take(max as u64 + 1).read_until(b'\n', &mut line) {
+        Ok(0) => return Err(LineEnd::Closed),
+        Ok(n) if n > max => return Err(LineEnd::TooLong),
+        Ok(_) => {}
+        Err(e) => return Err(LineEnd::Failed(e)),
     }
     if line.last() == Some(&b'\n') {
         line.pop();
     }
-    Some(line)
+    Ok(line)
 }
 
 /// Whether `dir` is a folder fit to keep sockets in: a real folder (not a link), the

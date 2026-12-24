@@ -57177,16 +57177,90 @@ in it is a fixture, a demo or a painted stand-in):
     (`ServerPush::to_json_line(true)`, about 4/3 the byte count plus
     fixed JSON framing). Older apps and raw `SUBSCRIBE_PUSH` still get
     every agent's PTY pushes as JSON integer arrays.
-  - Each presence channel has a 4 MiB queue budget. Scoped terminal
-    output costs its byte count with a 1 KiB minimum, so a redraw can
-    arrive in up to 4,096 short writes. Other pushes cost 8 KiB each,
-    keeping their previous limit of 512 (`PUSH_QUEUE_CAP`). The writer
-    returns the credit as it takes each push. When the budget runs out,
-    the sender collects the full channel under the push lock and evicts
-    it after releasing every lock, shutting down its socket so
-    `serve_presence` exits cleanly. The client sees EOF, reconnects,
-    re-attaches, and redraws from a fresh terminal snapshot.
-    On SSH, a snapshot can occupy thousands of packets on one JSON
+  - A scoped presence channel has two lanes (`presence_queue.rs`,
+    issue #246), and its writer empties the first before it takes from
+    the second. The **control** lane has every push but a terminal's
+    numbered changes. A push costs the length of its line, and the lane
+    holds 8 MiB or 4,096 pushes. A list told whole (`PinsUpdated`,
+    `TreesUpdated`, `PresenceUpdated` and the like) takes the place of
+    the same list still queued. These lists have 64 MiB of their own,
+    because one project's pins can be larger than the whole lane. When
+    either budget is full, the sender evicts the channel after releasing
+    every lock. The app sees EOF and reconnects. The **output** lane has
+    `PtyOutput`, `PtyResized` and `PtyScrollback`, up to 4 MiB or 8,192
+    changes, taken from each terminal in turn. It takes changes only of
+    a run the app asked for with `PtyAttach`, until the app leaves that
+    terminal or asks for another run of it. `PtyExited` is in the
+    control lane, and what the program wrote last still follows it.
+  - A push is queued for every channel in one hold of the push lock, and
+    weighed after it (`queue_for_all`, `Queue::weigh`). Weighing makes
+    the push's line, which can be megabytes, so never do it under a lock
+    that terminal output waits for. Never do it before the push is
+    queued either: a newer and shorter list then overtakes an older one,
+    which takes its place when it comes.
+  - A full output lane never closes the channel. The terminal's further
+    changes are let go until the app asks for its screen, and only the
+    newest is kept, one for each terminal beside the lane. Once what was
+    queued is written and a wait is over, the app is told that newest
+    change. `TermSync` sees the missing numbers and sends one
+    `PtyAttachPacked`. The attach clears the terminal's lane before the
+    snapshot is read, so that the changes after the snapshot follow it
+    with none missing. A channel without `scoped_pty` can't find a gap:
+    it keeps one lane of 512 pushes of any size (`PUSH_QUEUE_CAP`) and
+    is evicted when that is full.
+  - The daemon waits before it tells an app that it fell behind
+    (`Terminal::due`). An app from before #246 throws away a snapshot
+    with a change missing after it. Told of a gap before each answer
+    came, it would show nothing new for as long as the program wrote.
+    The daemon can't see an answer arrive, but the app attaches again
+    only once it was told and its last answer is in. So no answer takes
+    longer than from one attach to the next, and an attach long after
+    the app was told means that the answer was late by about that much
+    (`Late`). The next three waits (`HELD_ASKS`) last until a quarter
+    past that longest time, 45 s at most after the attach. None goes on
+    for longer after the gap than 200 ms and four times as long as the
+    answer was late. The wait after those three is short again, and
+    measures the link anew. The daemon forgets the measure of a
+    terminal that was in step for 45 s, or that is asked for as another
+    run.
+  - `TermSync` shows every snapshot that is newer than the screen, also
+    where a change after it is missing, and then asks again. Changes can
+    come faster than snapshots over a link that never fills the output
+    lane: 3 MiB a second for the 4 s a snapshot takes is more than the
+    8 MiB the app keeps (`KEPT_MOST`). Such a copy is not whole
+    (`attached_pty` is none), and nothing is sent to its program. An
+    agent's pane holds what is typed meanwhile for up to 2 s from the
+    first key, and sends it once the copy of the same run is whole
+    (`TerminalView::hold_input`). A job's terminal holds nothing: it
+    takes no typing until its copy is whole (`set_nothing_reads`).
+  - An agent can stop while its app is behind on it. The host then has
+    no terminal to answer the attach with (`no_live_pty`), and the app
+    keeps the last whole screen it has (`TermSync::gone`). A listing of
+    the stopped agent names no run, and leaves that screen too. The run
+    shown and the run that takes typing are therefore two things:
+    `screen_pty` and `input_pty`. Ask `ArmadaApp::shown_over` whether
+    the run shown has ended. The view hides the cursor of such a run
+    (`TerminalView::set_cursor_shown`) and sends nothing to it. Never
+    write an escape sequence of our own into a live copy: the program's
+    last write can end in the middle of a sequence, and the next one
+    goes on with it.
+  - Only output still in the daemon's queue can be passed. What the
+    writer has handed to the socket, the bridge and QUIC arrives in
+    order, up to the stream's window. On QUIC the bridge sends `RPC`,
+    `KEYS` and `ACCOUNT_LOGIN` streams first (priority 10). All the
+    others take turns (0), `PRESENT` among them: it holds the terminals'
+    output, and streams that waited behind that ran into time limits
+    (`FILES` 60 s, `HELM_PREVIEW` 30 s, the last lines of a job's log
+    15 s). Look for such a limit before you give a stream a lower
+    priority than `PRESENT`. An app that stops taking a `PRESENT` stream
+    ends it, also while the host has nothing to say on it.
+  - **Why a connection ended is in the logs.** The daemon logs one
+    warning for each presence channel that ends, with its number, its
+    person's handle, the cause and what was queued. The QUIC bridge logs
+    a connection or a `PRESENT` or `RPC` stream that failed. The app
+    logs the same of its own ends, and repeats what its QUIC bridge
+    logged. No line has a terminal's text or a token in it.
+  - On SSH, a snapshot can occupy thousands of packets on one JSON
     line. The client looks for a newline only in the new bytes and
     decodes text once the line is complete.
   - Live personal terminals (`role == TERMINAL_ROLE`) show a green dot

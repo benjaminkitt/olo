@@ -1134,17 +1134,15 @@ impl ArmadaConn {
                 return None;
             }
         };
+        let held = Arc::new(());
+        let holding = Arc::downgrade(&held);
         let read = std::thread::Builder::new().name("armada-present".into()).spawn(move || {
             let _ended = ended;
-            for line in BufReader::new(reader).lines().map_while(Result::ok) {
-                if let Ok(push) = serde_json::from_str::<ServerPush>(&line) {
-                    on_push(push);
-                }
-            }
+            read_pushes(reader, &holding, "a host's presence channel", on_push);
         });
         let (tx, rx) = std::sync::mpsc::channel::<olo_armada_proto::presence::PresenceSays>();
         let write = std::thread::Builder::new().name("armada-present-out".into()).spawn(move || say_places(stream, &rx));
-        (read.is_ok() && write.is_ok()).then_some(PresenceOut { tx, quick })
+        (read.is_ok() && write.is_ok()).then_some(PresenceOut { quick, _held: held, tx })
     }
 
     /// The host's pushes on this connection, to `on_push` till they stop (`on_end`): on
@@ -1310,26 +1308,49 @@ impl ArmadaConn {
                 return None;
             }
         };
+        let held = Arc::new(());
+        let holding = Arc::downgrade(&held);
         let read = std::thread::Builder::new().name("armada-push".into()).spawn(move || {
             let _ended = ended;
-            for line in BufReader::new(reader).lines().map_while(Result::ok) {
-                if let Ok(push) = serde_json::from_str::<ServerPush>(&line) {
-                    on_push(push);
-                }
-            }
+            read_pushes(reader, &holding, "a host's push stream", on_push);
         });
-        read.is_ok().then_some(PushStream(stream))
+        read.is_ok().then_some(PushStream { stream, held: Some(held) })
     }
 }
 
 /// An older daemon's push stream, as the app holds it ([`ArmadaConn::spawn_push_listener`]):
 /// let go, it ends, on the host too, and the thread that reads it with it.
 #[must_use = "let go, the stream ends"]
-pub struct PushStream(std::os::unix::net::UnixStream);
+pub struct PushStream {
+    stream: std::os::unix::net::UnixStream,
+    held: Option<Arc<()>>,
+}
 
 impl Drop for PushStream {
     fn drop(&mut self) {
-        let _ = self.0.shutdown(std::net::Shutdown::Both);
+        self.held = None;
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// The host's pushes off `from`, each to `on_push`, till they stop. The log keeps why they
+/// did, unless the app let the stream go (nothing is `holding` it): its window says only
+/// that it connects again.
+fn read_pushes(from: std::os::unix::net::UnixStream, holding: &std::sync::Weak<()>, what: &str, on_push: impl Fn(ServerPush)) {
+    let mut lines = BufReader::new(from).lines();
+    let why = loop {
+        match lines.next() {
+            Some(Ok(line)) => {
+                if let Ok(push) = serde_json::from_str::<ServerPush>(&line) {
+                    on_push(push);
+                }
+            }
+            Some(Err(e)) => break format!("reading it failed: {e}"),
+            None => break "it was closed".to_owned(),
+        }
+    };
+    if holding.strong_count() > 0 {
+        tracing::warn!("{what} ended: {why}");
     }
 }
 
@@ -1350,6 +1371,8 @@ impl<F: FnOnce()> Drop for Ended<F> {
 #[derive(Clone)]
 pub struct PresenceOut {
     pub(super) quick: u8,
+    /// Let go before `tx`, whose end closes the channel ([`read_pushes`]).
+    _held: Arc<()>,
     tx: std::sync::mpsc::Sender<olo_armada_proto::presence::PresenceSays>,
 }
 
@@ -1381,7 +1404,7 @@ impl PresenceOut {
     #[cfg(test)]
     pub fn heard() -> (PresenceOut, std::sync::mpsc::Receiver<olo_armada_proto::presence::PresenceSays>) {
         let (tx, rx) = std::sync::mpsc::channel();
-        (PresenceOut { tx, quick: 0 }, rx)
+        (PresenceOut { quick: 0, _held: Arc::default(), tx }, rx)
     }
 }
 
@@ -1886,14 +1909,31 @@ enum RecvToAppOutcome {
     LocalWriteFailed,
 }
 
-async fn pump_recv_to_app(
-    recv_buf: &mut tokio::io::BufReader<&mut quinn::RecvStream>,
-    to_app: &mut tokio::net::unix::OwnedWriteHalf,
-) -> RecvToAppOutcome {
+/// Why QUIC ended the stream for `what`, in the log: its reader sees only its end. Nothing is
+/// said of a stream either side let go, which is the code 0, nor of a connection this app
+/// closed.
+fn note_quic_end(what: &str, e: &std::io::Error) {
+    use quinn::{ConnectionError, ReadError, WriteError};
+    let Some(why) = e.get_ref() else { return };
+    let failed = match (why.downcast_ref(), why.downcast_ref()) {
+        (Some(ReadError::Reset(code)), _) | (_, Some(WriteError::Stopped(code))) => *code != 0u32.into(),
+        (Some(ReadError::ConnectionLost(e)), _) | (_, Some(WriteError::ConnectionLost(e))) => !matches!(e, ConnectionError::LocallyClosed),
+        (read, write) => read.is_some() || write.is_some(),
+    };
+    if failed {
+        tracing::warn!("the QUIC stream for {what} ended: {e}");
+    }
+}
+
+async fn pump_recv_to_app(what: &str, recv_buf: &mut tokio::io::BufReader<&mut quinn::RecvStream>, to_app: &mut tokio::net::unix::OwnedWriteHalf) -> RecvToAppOutcome {
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
     loop {
         match recv_buf.fill_buf().await {
-            Ok([]) | Err(_) => return RecvToAppOutcome::PeerEndedOrErrored,
+            Ok([]) => return RecvToAppOutcome::PeerEndedOrErrored,
+            Err(e) => {
+                note_quic_end(what, &e);
+                return RecvToAppOutcome::PeerEndedOrErrored;
+            }
             Ok(chunk) => {
                 let len = chunk.len();
                 if to_app.write_all(chunk).await.is_err() {
@@ -1918,12 +1958,26 @@ fn quic_stream_with_cancel(
     rt.spawn(async move {
         use tokio::io::AsyncWriteExt as _;
         let Ok(theirs) = tokio::net::UnixStream::from_std(theirs) else { return };
+        // (The header's one word that names the stream. The token before it is a secret.)
+        let what = header.strip_prefix("AUTH ").and_then(|rest| rest.split_whitespace().nth(1)).unwrap_or("a request");
+        let note = |copied: &std::io::Result<u64>| {
+            if let Err(e) = copied {
+                note_quic_end(what, e);
+            }
+        };
         let opened = tokio::select! {
             biased;
             () = wait_stream_cancelled(&cancel) => return,
             res = conn.open_bi() => res,
         };
-        let Ok((mut send, mut recv)) = opened else { return };
+        let (mut send, mut recv) = match opened {
+            Ok(both) => both,
+            Err(quinn::ConnectionError::LocallyClosed) => return,
+            Err(e) => {
+                tracing::warn!("no QUIC stream could be opened for {what}: {e}");
+                return;
+            }
+        };
         let (from_app, mut to_app) = theirs.into_split();
         let mut recv_buf = tokio::io::BufReader::with_capacity(128 << 10, &mut recv);
         let mut app_buf = tokio::io::BufReader::with_capacity(128 << 10, from_app);
@@ -1931,18 +1985,19 @@ fn quic_stream_with_cancel(
             biased;
             () = wait_stream_cancelled(&cancel) => PumpFinish::ResetBoth,
             outcome = async {
-                if send.write_all(header.as_bytes()).await.is_err() {
+                if let Err(e) = send.write_all(header.as_bytes()).await {
+                    note_quic_end(what, &e.into());
                     return PumpFinish::ResetBoth;
                 }
                 match close {
                     QuicClose::HalfCloseBoth => {
                         tokio::join!(
                             async {
-                                let _ = tokio::io::copy_buf(&mut recv_buf, &mut to_app).await;
+                                note(&tokio::io::copy_buf(&mut recv_buf, &mut to_app).await);
                                 let _ = to_app.shutdown().await;
                             },
                             async {
-                                let _ = tokio::io::copy_buf(&mut app_buf, &mut send).await;
+                                note(&tokio::io::copy_buf(&mut app_buf, &mut send).await);
                                 let _ = send.finish();
                             }
                         );
@@ -1953,9 +2008,10 @@ fn quic_stream_with_cancel(
                         let recv_res = tokio::select! {
                             biased;
                             res = &mut to_peer => {
+                                note(&res);
                                 return if res.is_ok() { PumpFinish::FinishSendStopRecv } else { PumpFinish::ResetBoth };
                             }
-                            res = pump_recv_to_app(&mut recv_buf, &mut to_app) => res,
+                            res = pump_recv_to_app(what, &mut recv_buf, &mut to_app) => res,
                         };
                         match recv_res {
                             // Peer output hit a closed local reader (e.g. `EPIPE` on `to_app`
@@ -1978,8 +2034,14 @@ fn quic_stream_with_cancel(
                     QuicClose::DrainReplyOnPeerReset => {
                         let mut from_peer = std::pin::pin!(tokio::io::copy_buf(&mut recv_buf, &mut to_app));
                         let send_done = tokio::select! {
-                            _ = &mut from_peer => None,
-                            res = tokio::io::copy_buf(&mut app_buf, &mut send) => Some(res),
+                            res = &mut from_peer => {
+                                note(&res);
+                                None
+                            }
+                            res = tokio::io::copy_buf(&mut app_buf, &mut send) => {
+                                note(&res);
+                                Some(res)
+                            }
                         };
                         match send_done {
                             None => PumpFinish::Done,
@@ -2005,10 +2067,16 @@ fn quic_stream_with_cancel(
                     }
                     QuicClose::ResetOnLocalEof => {
                         tokio::select! {
-                            _ = tokio::io::copy_buf(&mut recv_buf, &mut to_app) => PumpFinish::Done,
+                            res = tokio::io::copy_buf(&mut recv_buf, &mut to_app) => {
+                                note(&res);
+                                PumpFinish::Done
+                            }
                             // Local socket closed before peer finished (e.g. read timeout on a
                             // download): reset both QUIC halves immediately so nothing leaks.
-                            _ = tokio::io::copy_buf(&mut app_buf, &mut send) => PumpFinish::ResetBoth,
+                            res = tokio::io::copy_buf(&mut app_buf, &mut send) => {
+                                note(&res);
+                                PumpFinish::ResetBoth
+                            }
                         }
                     }
                 }
@@ -3189,6 +3257,11 @@ async fn ssh_probe_reply(channel: &mut russh::Channel<russh::client::Msg>, cmd: 
     Ok(Err(ExecOutput { exit_code: exit_code.unwrap_or(0), stdout: stdout.finish(&mut |_: &str| {}), stderr: stderr.finish(&mut |_: &str| {}) }))
 }
 
+/// How many lines of a QUIC bridge's log this app's log keeps for each connection, and how
+/// many characters of each.
+const BRIDGE_LINES_KEPT: usize = 64;
+const BRIDGE_LINE_MOST: usize = 512;
+
 async fn try_bootstrap_quic(
     handle: Arc<russh::client::Handle<SshClientHandler>>,
     peer: IpAddr,
@@ -3217,7 +3290,7 @@ async fn try_bootstrap_quic(
         display_name: local_user.display_name.clone(),
         auth_level: AuthLevel::VerifiedKey { fingerprint: key_info.fingerprint.clone() },
     };
-    let (channel, established) = loop {
+    let (mut channel, established) = loop {
         let flags = older.load(Ordering::Relaxed);
         let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
         let (cmd, hello) = bridge_start("quic", &person, Some(&key_info.fingerprint), None, flags);
@@ -3314,9 +3387,27 @@ async fn try_bootstrap_quic(
             });
         }
     };
-    // Keep SSH handle & bridge channel alive for the duration of the QUIC connection.
+    // Keep SSH handle & bridge channel alive for the duration of the QUIC connection, and
+    // read what the bridge logs there, why the connection failed among it. (Unread, its
+    // hundred and first message would stop every other channel of the SSH session.)
     tokio::spawn(async move {
-        let _keep = (handle, channel);
+        let _keep = handle;
+        let (mut said, mut left) = (ReplyLines::default(), BRIDGE_LINES_KEPT);
+        while let Some(message) = channel.wait().await {
+            let russh::ChannelMsg::ExtendedData { data, .. } = message else { continue };
+            if left == 0 {
+                continue;
+            }
+            said.receive(&data);
+            while let Some(line) = said.next_line().filter(|_| left > 0) {
+                left -= 1;
+                let line: String = olo_armada_proto::job_log::plain_text(line).trim().chars().take(BRIDGE_LINE_MOST).collect();
+                tracing::warn!("the host's QUIC bridge: {line}");
+            }
+            if said.bytes.len() - said.start > 16 * BRIDGE_LINE_MOST {
+                said = ReplyLines::default();
+            }
+        }
         futures_util_keep().await;
     });
 

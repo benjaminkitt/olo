@@ -2,7 +2,9 @@
 //! what the host pushes of its screen is numbered (each write of its program, each change of
 //! its size or of the lines it keeps, `seq`), and so is the snapshot an attach answers with
 //! (the number of the last change it holds). The copy loads the snapshot, applies what was
-//! pushed after it in order, and asks for the snapshot again where a number is missing.
+//! pushed after it in order, and asks for the snapshot again where a number is missing. It
+//! shows what it has till then, a snapshot with a change missing after it too: over a link
+//! that brings changes faster than a snapshot, each one had some missing (issue #246).
 //! (Unnumbered, output pushed between the host's snapshot and the app's load of it was lost,
 //! output the app had before it was applied twice, and a size another window set was never
 //! the copy's: a program drawing only what changed left the picture wrong until a resize had
@@ -67,6 +69,10 @@ impl Decode {
 /// Past it the oldest go; where what went was after the snapshot, the snapshot is asked
 /// for again once it is answered (never before: one at a time).
 pub const KEPT_MOST: usize = 8 << 20;
+
+/// Where the copy of a run stands that is gone from its host: past any change that still
+/// comes of it.
+const GONE: u64 = u64::MAX;
 
 /// A change of the host's screen, as pushed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +143,12 @@ pub struct TermSync {
     agent: Option<Owner>,
     /// The run whose screen the agent pane still shows, even during recovery.
     screen: Option<String>,
+    /// The last change of `screen` shown, where one after it is missing.
+    reached: u64,
+    /// The run of `screen` once its host said that it ended: its last screen stays, and
+    /// nothing typed is sent to it. (Kept here for as long as that is shown: the window
+    /// remembers only so many ended runs.)
+    ended: Option<String>,
     /// Asks made, and the one waiting for its answer.
     asks: u64,
     asked: Option<u64>,
@@ -198,7 +210,10 @@ impl TermSync {
             _ => None,
         };
         let owner = Owner { host, socket, viewer: conn.map(|c| c.user().clone()), agent_id: agent.agent_id.clone() };
-        if self.agent.as_ref() != Some(&owner) || (self.screen.is_some() && self.screen != agent.pty_id) {
+        // (A stopped agent is listed with no run: the last one's screen stays. One that starts
+        // has none yet either, and is another.)
+        let another_run = self.screen.is_some() && self.screen != agent.pty_id && (agent.pty_id.is_some() || agent.state.is_live());
+        if self.agent.as_ref() != Some(&owner) || another_run {
             self.show(None);
         }
         let changed = self.show(Some((agent.tree_id.clone(), agent.handle.clone())));
@@ -219,6 +234,7 @@ impl TermSync {
             shown: self.shown.take(),
             agent: self.agent.take(),
             screen: self.screen.take(),
+            ended: self.ended.take(),
             asks: self.asks,
             ..TermSync::default()
         };
@@ -244,12 +260,27 @@ impl TermSync {
         self.screen.as_deref()
     }
 
+    /// The run the copy is a whole one of, also once that run has ended.
     pub fn attached_pty(&self) -> Option<&str> {
         self.numbered_pty().or(self.unnumbered.as_deref())
     }
 
+    /// The run what is typed goes to: the one attached, till it ends.
+    pub fn input_pty(&self) -> Option<&str> {
+        self.attached_pty().filter(|_| !self.over())
+    }
+
     pub fn attached_to(&self, pty: &str) -> bool {
-        self.attached_pty() == Some(pty)
+        self.input_pty() == Some(pty)
+    }
+
+    /// The host said that the run shown has ended.
+    pub fn end(&mut self) {
+        self.ended = self.screen.clone();
+    }
+
+    pub fn over(&self) -> bool {
+        self.ended.is_some() && self.ended == self.screen
     }
 
     /// A notice has replaced the terminal. No later write can build on it.
@@ -276,6 +307,23 @@ impl TermSync {
         self.asked == Some(n)
     }
 
+    /// The run whose last screen is shown while a change of it is missing.
+    pub fn missed(&self) -> Option<&str> {
+        let (pty, _) = self.let_go.as_ref()?;
+        self.screen_pty().filter(|shown| shown == pty)
+    }
+
+    /// That run is gone from its host, and what was missed with it: its last screen stays as
+    /// it is, and nothing that still comes of it is written there.
+    pub fn gone(&mut self) -> Option<String> {
+        let run = self.missed()?.to_owned();
+        self.clear_kept();
+        self.refused = false;
+        self.at = Some((run.clone(), GONE));
+        self.end();
+        Some(run)
+    }
+
     /// Whether the last attach was refused, and none is asked since.
     pub fn refused(&self) -> bool {
         self.refused && self.asked.is_none()
@@ -285,7 +333,9 @@ impl TermSync {
     /// so, or the record of its agent or job), the answer is its last screen, and an ask made
     /// while this one was out isn't made again. (Made, it was answered that the run has no
     /// terminal, and those words took the last screen's place.) A change missing after the
-    /// answer has it asked for once more all the same: an incomplete copy is never shown.
+    /// answer has it asked for once more all the same. What the answer holds is shown
+    /// meanwhile, up to the missing change: nothing after it is ever written there, and
+    /// nothing typed is sent, till the copy is whole.
     pub fn answered(&mut self, n: u64, answer: Answer, ended: bool) -> Vec<Do> {
         if self.asked != Some(n) {
             return Vec::new();
@@ -326,18 +376,22 @@ impl TermSync {
                     out.push(Do::Apply(change));
                 }
                 self.kept_bytes = 0;
+                // An answer asked for before the gap can be older than the
+                // screen, which must never go back.
+                let newer = whole || self.screen.as_ref() != Some(&pty_id) || at > self.reached;
+                if newer {
+                    (self.screen, self.reached) = (Some(pty_id.clone()), at);
+                } else {
+                    out.clear();
+                }
                 if whole {
-                    self.screen = Some(pty_id.clone());
                     self.at = Some((pty_id, at));
                 } else {
-                    // Never install an incomplete replay, even for one frame.
-                    // Ask once for a fresh base covering the missed changes.
-                    out.clear();
                     self.let_go = Some((pty_id, through));
                     self.at = None;
                     // A peer that gives us the same stale snapshot twice
                     // must not provoke an endless attach loop.
-                    again |= had_pushes;
+                    again |= had_pushes || newer;
                     self.refused = !again;
                 }
             }
@@ -407,8 +461,11 @@ impl TermSync {
         // again for it: what it pushed after that snapshot is applied from the kept, and
         // asked again only where a number is missing then. Asked again for each, a
         // terminal streaming while its snapshot came asked for it without end.)
-        if let Some(position) = self.at.take() {
-            self.let_go = Some(position);
+        if let Some((pty, at)) = self.at.take()
+            && at != GONE
+        {
+            self.reached = at;
+            self.let_go = Some((pty, at));
         }
         self.unnumbered = None;
         self.keep(pty_id, seq, change);
@@ -477,8 +534,8 @@ mod tests {
     /// missing after it, the answer is its last screen, and the ask made meanwhile isn't made
     /// again, a failure's either. (Asked again, the host answered that the run has no
     /// terminal, and those words took its last screen's place.) Where a change after it is
-    /// missing, or more came than is kept, nothing is loaded and it is asked for once more: an
-    /// incomplete copy is never shown.
+    /// missing, or more came than is kept, it is shown and asked for once more, and the same
+    /// answer again changes nothing.
     #[test]
     fn an_ended_run_is_asked_for_again_only_where_a_change_is_missing_after_its_answer() {
         let load = || Do::Load { bytes: b"x".to_vec(), numbered: true };
@@ -502,8 +559,9 @@ mod tests {
             for (seq, change) in pushed {
                 assert!(s.pushed(Some("p1"), Some(seq), change).is_empty());
             }
-            let [Do::Attach(retry)] = s.answered(n, snapshot(10), true)[..] else { panic!("an ended run's answer with changes missing up to {last} was shown, or not asked for again") };
-            assert!(s.answered(retry, snapshot(10), true).is_empty(), "the same answer again was shown, or asked for without end");
+            let answered = s.answered(n, snapshot(10), true);
+            let [Do::Load { .. }, Do::Attach(retry)] = answered[..] else { panic!("an ended run's answer with changes missing up to {last} wasn't shown, or not asked for again: {answered:?}") };
+            assert!(s.answered(retry, snapshot(10), true).is_empty(), "the same answer again was loaded again, or asked for without end");
             assert_eq!(s.attached_pty(), None);
             let n = s.ask().expect("shown again");
             assert_eq!(s.answered(n, snapshot(last), true), [load()], "the whole last screen");
@@ -532,6 +590,37 @@ mod tests {
         assert!(s.refused());
         let [Do::Attach(retry)] = s.pushed(Some("p1"), Some(17), out(b"?"))[..] else { panic!("no fresh base after a gap") };
         assert_eq!(s.answered(retry, snapshot(16), false), [Do::Load { bytes: b"x".to_vec(), numbered: true }, Do::Apply(out(b"?"))]);
+    }
+
+    /// A program that writes 3 MiB a second, all of it brought here, while each snapshot takes
+    /// 4 seconds to come: more is pushed meanwhile than is kept. Each snapshot is shown as it
+    /// comes, newer than the last, with one ask waiting at a time; and once the program
+    /// pauses, the next is whole. (Each was thrown away for the changes missing after it, and
+    /// the pane stayed blank for as long as the program wrote.)
+    #[test]
+    fn a_program_that_outruns_its_snapshots_is_shown_as_each_one_comes() {
+        const WRITE: usize = 64 << 10;
+        const MEANWHILE: usize = 4 * (3 << 20) / WRITE;
+        const { assert!(MEANWHILE * WRITE > KEPT_MOST) };
+        let mut s = TermSync::default();
+        s.show(Some(("t".into(), "a".into())));
+        let mut ask = s.ask().expect("the first ask");
+        let mut written = 0;
+        let screen = |seq: u64| Answer::Snapshot { pty_id: "p1".into(), seq: Some(seq), bytes: seq.to_string().into_bytes() };
+        for _ in 0..5 {
+            let holds = written;
+            for _ in 0..MEANWHILE {
+                written += 1;
+                assert!(s.pushed(Some("p1"), Some(written), out(&[b'.'; WRITE])).is_empty(), "written with no screen, or asked for again while one is asked");
+            }
+            let done = s.answered(ask, screen(holds), false);
+            let [Do::Load { bytes, numbered: true }, Do::Attach(next)] = &done[..] else { panic!("the screen up to change {holds} came and wasn't shown: {} steps", done.len()) };
+            assert_eq!(*bytes, holds.to_string().into_bytes());
+            assert_eq!(s.attached_pty(), None, "typed into with changes missing");
+            ask = *next;
+        }
+        assert_eq!(s.answered(ask, screen(written), false), [Do::Load { bytes: written.to_string().into_bytes(), numbered: true }]);
+        assert_eq!(s.pushed(Some("p1"), Some(written + 1), out(b"$")), [Do::Apply(out(b"$"))]);
     }
 }
 

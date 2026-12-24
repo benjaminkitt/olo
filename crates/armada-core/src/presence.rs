@@ -9,11 +9,7 @@ use std::{
     collections::BTreeMap,
     io::{BufReader, BufWriter, Write as _},
     os::unix::net::UnixStream,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc,
-    },
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -23,27 +19,15 @@ use olo_armada_proto::{
 };
 use olo_sync::Mutex;
 
-use super::{ArmadaEngine, PUSH_QUEUE_CAP, quick_channel::Channel};
+#[path = "presence_queue.rs"]
+mod queue;
+
+use super::{ArmadaEngine, quick_channel::Channel};
+use crate::endpoints::{LineEnd, read_line_or_end};
 use olo_armada_proto::quick::{self, Notice};
+use queue::{Inlet, OnDrain, Queue, Writer};
 
 type Subs = crate::engine::PushSubs;
-
-// A terminal can repaint one short row at a time. Charging 1 KiB minimum
-// evicted scoped viewers after 4,097 tiny lines (~160 KiB of text). Charge
-// actual payload size with a 64-byte minimum per frame (matching compact
-// framing overhead) while keeping the 4 MiB total byte budget and a bounded
-// pointer slot cap so bursts cannot disconnect viewers or grow unboundedly.
-const SLOT: usize = 8 << 10;
-const BUDGET: usize = PUSH_QUEUE_CAP * SLOT;
-const SMALLEST: usize = 64;
-const PRESENCE_SLOTS: usize = 16_384;
-
-fn charge(push: &ServerPush, scoped: bool) -> usize {
-    match push {
-        ServerPush::PtyOutput { bytes, .. } if scoped => bytes.len().max(SMALLEST),
-        _ => SLOT,
-    }
-}
 
 type WireSlot = Arc<std::sync::OnceLock<Option<Arc<str>>>>;
 type WireCache = Vec<((u32, bool), WireSlot)>;
@@ -84,7 +68,7 @@ impl WirePush {
 pub(crate) enum Sender {
     Plain(mpsc::SyncSender<ServerPush>),
     Wire(mpsc::SyncSender<Arc<WirePush>>),
-    Presence { tx: mpsc::SyncSender<Arc<WirePush>>, left: Arc<OutputQueue>, scoped: bool },
+    Presence(Arc<Inlet>),
 }
 
 impl From<mpsc::SyncSender<ServerPush>> for Sender {
@@ -94,17 +78,37 @@ impl From<mpsc::SyncSender<ServerPush>> for Sender {
 }
 
 impl Sender {
+    /// Queues `push` and weighs it, for one app told alone.
     pub(super) fn try_send(&self, push: &Arc<WirePush>) -> Result<(), ()> {
+        self.queue_up(push)?;
+        self.weigh(push)
+    }
+
+    /// Queues `push`, in the order the calls come. Refused, its app is to be let go. What
+    /// [`Self::weighs`] is to be given to [`Self::weigh`] next.
+    pub(crate) fn queue_up(&self, push: &Arc<WirePush>) -> Result<(), ()> {
         match self {
             Self::Plain(tx) => tx.try_send(push.push.clone()).map_err(|_| ()),
             Self::Wire(tx) => tx.try_send(push.clone()).map_err(|_| ()),
-            Self::Presence { tx, left, scoped } => {
-                let cost = charge(&push.push, *scoped);
-                left.credit.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(cost)).map_err(|_| ())?;
-                tx.try_send(push.clone()).map_err(|_| {
-                    left.release(cost);
-                })
-            }
+            Self::Presence(inlet) => inlet.0.push(push, Instant::now()),
+        }
+    }
+
+    /// Whether `push`, queued, is still to be counted for what its line weighs.
+    pub(crate) fn weighs(&self, push: &WirePush) -> bool {
+        self.queue().is_some_and(|queue| queue.weighs(push))
+    }
+
+    /// Counts it so, and makes its line, with none of the locks held that others wait for.
+    /// Refused, its app is to be let go.
+    pub(crate) fn weigh(&self, push: &Arc<WirePush>) -> Result<(), ()> {
+        self.queue().map_or(Ok(()), |queue| queue.weigh(push))
+    }
+
+    fn queue(&self) -> Option<&Arc<Queue>> {
+        match self {
+            Self::Presence(inlet) => Some(&inlet.0),
+            Self::Plain(_) | Self::Wire(_) => None,
         }
     }
 }
@@ -152,6 +156,22 @@ struct Conn {
     quick: Option<Arc<Channel>>,
 }
 
+/// The terminals of one app's channel, as the app attaches to them and lets them go.
+pub(super) struct Terminals(Arc<Queue>);
+
+impl Terminals {
+    /// The app asks for the screen of the terminal's run `pty_id`: to be said before that is
+    /// read, and with its viewers held, so that two asks are taken in the order they came.
+    /// Only that run's changes are sent from here, till the app asks for another or leaves.
+    pub(super) fn asked(&self, tree_id: &str, handle: &str, pty_id: &str) {
+        self.0.asked(tree_id, handle, pty_id, Instant::now());
+    }
+
+    pub(super) fn left(&self, tree_id: &str, handle: &str) {
+        self.0.left(tree_id, handle);
+    }
+}
+
 /// Which app is asked to draw a pin of a tree ([`People::drawer`]).
 pub(crate) enum Drawer {
     /// This channel's, whose person is `user`.
@@ -165,96 +185,33 @@ pub(crate) enum Drawer {
 }
 
 #[cfg(test)]
-pub(crate) fn stalled_output() -> (OutputBudget, impl Fn(), impl FnOnce(), Arc<AtomicUsize>) {
-    let queue = OutputQueue::new();
+pub(crate) fn stalled_output() -> (OutputBudget, impl Fn(), impl FnOnce(), Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let queue = Queue::new(WIRE_LEVEL, true);
     let count = Arc::new(AtomicUsize::new(0));
     let n = count.clone();
     let budget = OutputBudget { queue: queue.clone(), wake: Arc::new(move || { n.fetch_add(1, Ordering::Relaxed); }) };
-    let (tx, rx) = mpsc::sync_channel(2);
-    let sender = Sender::Presence { tx, left: queue.clone(), scoped: true };
+    let sender = Sender::Presence(Arc::new(Inlet(queue.clone())));
     let writer = Writer(queue.clone());
     let sample = Arc::new(WirePush::new(ServerPush::SlotsChanged));
     sender.try_send(&sample).unwrap();
     let drain = move || {
-        queue.release(charge(&rx.try_recv().unwrap().push, true));
+        queue.take(Instant::now()).unwrap();
+        queue.written();
         sender.try_send(&sample).unwrap();
     };
     (budget, drain, move || drop(writer), count)
 }
 
-type OnDrain = dyn Fn() + Send + Sync;
-
-pub(crate) struct OutputQueue {
-    credit: AtomicUsize,
-    closed: AtomicBool,
-    armed: AtomicBool,
-    waiters: Mutex<Vec<std::sync::Weak<OnDrain>>>,
-}
-
-impl OutputQueue {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            credit: AtomicUsize::new(BUDGET),
-            closed: AtomicBool::new(false),
-            armed: AtomicBool::new(false),
-            waiters: Mutex::new(Vec::new()),
-        })
-    }
-
-    fn release(&self, cost: usize) {
-        if self.credit.fetch_add(cost, Ordering::SeqCst) + cost == BUDGET {
-            self.drained();
-        }
-    }
-
-    fn drained(&self) {
-        if self.armed.load(Ordering::SeqCst) {
-            let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
-            self.armed.store(false, Ordering::SeqCst);
-            for wake in waiters.drain(..).filter_map(|w| w.upgrade()) {
-                wake();
-            }
-        }
-    }
-}
-
-// Dropping the writer also releases workers when a failed write leaves
-// pushes in the channel or the writer thread could not start.
-struct Writer(Arc<OutputQueue>);
-
-impl Drop for Writer {
-    fn drop(&mut self) {
-        self.0.closed.store(true, Ordering::SeqCst);
-        self.0.drained();
-    }
-}
-
+/// Whether an app's channel still has something to write, for the previews that wait on it.
 pub(crate) struct OutputBudget {
-    queue: Arc<OutputQueue>,
+    queue: Arc<Queue>,
     wake: Arc<OnDrain>,
 }
 
 impl OutputBudget {
     pub(crate) fn defer(&self) -> bool {
-        let q = &self.queue;
-        let busy = || !q.closed.load(Ordering::SeqCst) && q.credit.load(Ordering::SeqCst) < BUDGET;
-        if !busy() {
-            return false;
-        }
-        let mut waiters = q.waiters.lock().unwrap_or_else(|e| e.into_inner());
-        // Arm before checking again. A concurrent drain either sees this
-        // flag or has already returned the credit we read below.
-        q.armed.store(true, Ordering::SeqCst);
-        if !busy() {
-            q.armed.store(!waiters.is_empty(), Ordering::SeqCst);
-            return false;
-        }
-        let wake = Arc::downgrade(&self.wake);
-        waiters.retain(|w| w.strong_count() != 0);
-        if !waiters.iter().any(|w| w.ptr_eq(&wake)) {
-            waiters.push(wake);
-        }
-        true
+        self.queue.defer(&self.wake)
     }
 }
 
@@ -262,13 +219,9 @@ impl ArmadaEngine {
     pub(crate) fn preview_budget(&self, conn: u64, handle: &str) -> Option<OutputBudget> {
         let reg = self.people.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
         let c = reg.conns.get(&conn)?;
-        match &c.tx {
-            Sender::Presence { left, .. } if c.user.handle == handle => {
-                let worker = std::thread::current();
-                Some(OutputBudget { queue: left.clone(), wake: Arc::new(move || worker.unpark()) })
-            }
-            _ => None,
-        }
+        let queue = c.tx.queue().filter(|_| c.user.handle == handle)?.clone();
+        let worker = std::thread::current();
+        Some(OutputBudget { queue, wake: Arc::new(move || worker.unpark()) })
     }
 }
 
@@ -290,24 +243,28 @@ impl People {
     /// Sends `push` to each of `handle`'s apps here: whether any is. Channels whose queue is
     /// full or closed are collected under the lock and evicted outside it.
     pub(crate) fn tell(&self, handle: &str, push: &ServerPush) -> bool {
-        let (told, evict) = {
-            let wire = Arc::new(WirePush::new(push.clone()));
+        let wire = Arc::new(WirePush::new(push.clone()));
+        let (mut told, mut evict) = (Vec::new(), Vec::new());
+        {
             let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
-            let mut told = false;
-            let mut evict = Vec::new();
             for (&id, conn) in reg.conns.iter().filter(|(_, c)| c.user.handle == handle) {
-                if conn.tx.try_send(&wire).is_ok() {
-                    told = true;
-                } else {
-                    evict.push(id);
+                match conn.tx.queue_up(&wire) {
+                    Ok(()) => told.push((id, conn.tx.clone())),
+                    Err(()) => evict.push(id),
                 }
             }
-            (told, evict)
-        };
+        }
+        told.retain(|(id, tx)| {
+            let stays = tx.weigh(&wire).is_ok();
+            if !stays {
+                evict.push(*id);
+            }
+            stays
+        });
         if !evict.is_empty() {
             self.evict(&evict);
         }
-        told
+        !told.is_empty()
     }
 
     /// The app to ask to draw a pin of `tree_id`: one that draws pins, not asked in the
@@ -349,6 +306,12 @@ impl People {
         self.shared.reg.lock().unwrap_or_else(|e| e.into_inner()).conns.get(&conn).is_some_and(|c| c.scoped_pty)
     }
 
+    /// What waits to be written to channel `conn`, where the app asked for scoped terminals.
+    pub(super) fn terminals(&self, conn: u64) -> Option<Terminals> {
+        let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
+        reg.conns.get(&conn)?.tx.queue().filter(|queue| queue.scoped).cloned().map(Terminals)
+    }
+
     pub(super) fn quick(&self, conn: u64) -> Option<Arc<Channel>> {
         self.shared.reg.lock().unwrap().conns.get(&conn)?.quick.clone()
     }
@@ -382,10 +345,8 @@ impl People {
     /// Sends `push` to channel `conn` alone: whether it took it.
     pub(crate) fn send_to(&self, conn: u64, push: ServerPush) -> bool {
         let wire = Arc::new(WirePush::new(push));
-        let ok = {
-            let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
-            reg.conns.get(&conn).is_some_and(|c| c.tx.try_send(&wire).is_ok())
-        };
+        // (A pin to draw can be large: its line is made with no lock held.)
+        let ok = self.quick_sender(conn).is_some_and(|tx| tx.try_send(&wire).is_ok());
         if !ok {
             self.evict(&[conn]);
         }
@@ -395,14 +356,18 @@ impl People {
     /// Sends `push` to each channel in `conns` under one registry lock, returning those that
     /// were missing, closed, or full so the caller can evict them outside every lock.
     pub(crate) fn send_to_many(&self, conns: &[u64], push: &Arc<WirePush>) -> Vec<u64> {
-        let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
-        let mut failed = Vec::new();
-        for &conn in conns {
-            let ok = reg.conns.get(&conn).is_some_and(|c| c.tx.try_send(push).is_ok());
-            if !ok {
-                failed.push(conn);
+        let (mut failed, mut weigh) = (Vec::new(), Vec::new());
+        {
+            let reg = self.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
+            for &conn in conns {
+                match reg.conns.get(&conn).map(|c| &c.tx).filter(|tx| tx.queue_up(push).is_ok()) {
+                    Some(tx) if tx.weighs(push) => weigh.push((conn, tx.clone())),
+                    Some(_) => {}
+                    None => failed.push(conn),
+                }
             }
         }
+        failed.extend(weigh.into_iter().filter(|(_, tx)| tx.weigh(push).is_err()).map(|(conn, _)| conn));
         failed
     }
 
@@ -493,6 +458,9 @@ impl People {
                 && reg.conns.get(&old).is_some_and(|c| c.user.handle == user.handle)
                 && let Some(old_conn) = reg.conns.remove(&old)
             {
+                if let Some(queue) = old_conn.tx.queue() {
+                    queue.end("its app connected again");
+                }
                 replaced_sub = Some(old_conn.sub_id);
                 evicted.push(old_conn);
             }
@@ -606,35 +574,10 @@ fn close_evicted(evicted: Vec<Conn>, extra_sockets: Vec<Arc<UnixStream>>) {
 /// because their push queue was full so the caller shuts down their sockets outside `reg`.
 fn push_now(shared: &Shared, reg: &mut Registry) -> (Vec<Conn>, Vec<Arc<UnixStream>>) {
     reg.pushed_at = Some(Instant::now());
-    let list = entries_of(reg);
-    let mut evict_ids = Vec::new();
-    let mut extra_sockets = Vec::new();
+    let wire = Arc::new(WirePush::new(ServerPush::PresenceUpdated(entries_of(reg))));
     // (With the registry still held: two changes are pushed in the order they were made.)
-    let wire = Arc::new(WirePush::new(ServerPush::PresenceUpdated(list)));
-    {
-        let mut subs = shared.subs.lock().unwrap_or_else(|e| e.into_inner());
-        subs.retain(|sub| {
-            let super::PushSink::Stream(tx) = &sub.tx else { return true };
-            if tx.try_send(&wire).is_ok() {
-                true
-            } else {
-                if let Some(conn) = sub.present {
-                    evict_ids.push(conn);
-                }
-                if let Some(sock) = sub.on_full.clone() {
-                    extra_sockets.push(sock);
-                }
-                false
-            }
-        });
-    }
-    let mut evicted = Vec::new();
-    for id in evict_ids {
-        if let Some(c) = reg.conns.remove(&id) {
-            evicted.push(c);
-        }
-    }
-    (evicted, extra_sockets)
+    let (evict, extra_sockets) = crate::engine::queue_for_all(&shared.subs, &wire, |sub| matches!(sub.tx, super::PushSink::Stream(_)));
+    (evict.iter().filter_map(|id| reg.conns.remove(id)).collect(), extra_sockets)
 }
 
 /// A place changed: pushed now, where none was pushed in the last
@@ -711,11 +654,8 @@ impl ArmadaEngine {
         };
         let Ok(writer) = out.try_clone() else { return };
         let shutdown_sock = out.try_clone().ok().map(Arc::new);
-        // Reserve pointers only. Even a quiet viewer used to reserve room for
-        // 512 copies of the largest ServerPush variant.
-        let (tx, rx) = mpsc::sync_channel(PRESENCE_SLOTS);
-        let left = OutputQueue::new();
-        let tx = Sender::Presence { tx, left: left.clone(), scoped: presenting.scoped_pty };
+        let queue = Queue::new(presenting.wire, presenting.scoped_pty);
+        let tx = Sender::Presence(Arc::new(Inlet(queue.clone())));
         let draws_pins = presenting.draws.iter().any(|d| d == olo_armada_proto::presence::DRAWS_PIN);
         let scoped_pty = presenting.scoped_pty;
         let handle = user.handle.clone();
@@ -723,17 +663,27 @@ impl ArmadaEngine {
         if presenting.quick == quick::VERSION && let Some(actor) = presenting.user {
             self.people.enable_answers(conn, actor, presenting.via.unwrap_or_default());
         }
-        self.ports_join(conn, handle, presenting.ports, presenting.via.unwrap_or_default());
+        self.ports_join(conn, handle.clone(), presenting.ports, presenting.via.unwrap_or_default());
         // (Pushes on a thread of their own, as they come; this one reads what the app says.)
         // Buffer writes and flush once the channel drains so bursts batch syscalls while
         // preserving every sequence number in order and adding zero latency when idle.
-        let budget = Writer(left);
-        let wire = presenting.wire;
-        let wrote = std::thread::Builder::new().name("armada-present".into()).spawn(move || {
-            drain_present_writer(rx, writer, wire, scoped_pty, budget);
-        });
-        if wrote.is_ok() {
-            while let Some(line) = crate::endpoints::read_line_bounded(&mut reader, SAYS_LINE_MOST) {
+        let waiting = Writer(queue.clone());
+        let wrote = std::thread::Builder::new().name("armada-present".into()).spawn(move || drain_present_writer(writer, waiting));
+        if let Err(e) = wrote {
+            queue.end(format!("no thread could be started to write it: {e}"));
+        } else {
+            loop {
+                let line = match read_line_or_end(&mut reader, SAYS_LINE_MOST) {
+                    Ok(line) => line,
+                    Err(end) => {
+                        queue.end(match end {
+                            LineEnd::Closed => "its app closed it".to_owned(),
+                            LineEnd::TooLong => format!("its app wrote a line of more than {SAYS_LINE_MOST} bytes"),
+                            LineEnd::Failed(e) => format!("reading from its app failed: {e}"),
+                        });
+                        break;
+                    }
+                };
                 match serde_json::from_slice::<PresenceSays>(&line) {
                     Ok(PresenceSays::Viewing { place, visit, showing }) => {
                         let Some(app) = self.people.quick(conn) else { continue };
@@ -760,6 +710,22 @@ impl ArmadaEngine {
         }
         // (Closed first: its writer, woken by the push of who is here now, ends at once.)
         let _ = out.shutdown(std::net::Shutdown::Both);
+        // (Once for each channel, however it ended: an app whose connection dropped every few
+        // seconds left no word here of what dropped it.)
+        if let Some(ended) = queue.ended() {
+            tracing::warn!(
+                conn,
+                user = %handle,
+                scoped_pty,
+                control = ended.control,
+                control_bytes = ended.control_bytes,
+                output = ended.frames,
+                output_bytes = ended.frame_bytes,
+                terminals_behind = ended.behind,
+                "a presence channel ended: {}",
+                ended.why
+            );
+        }
         self.clear_viewers(conn);
         self.ports_left(conn);
         self.people.left(conn);
@@ -779,34 +745,31 @@ impl ArmadaEngine {
     }
 }
 
-/// Drain push messages into a 64 KiB `BufWriter`, flushing once each burst empties and
-/// unconditionally shutting down the underlying Unix socket on exit even after a flush error.
-fn drain_present_writer(rx: mpsc::Receiver<Arc<WirePush>>, out: UnixStream, wire: u32, scoped_pty: bool, budget: Writer) {
+/// Writes what is queued on a channel into a 64 KiB buffer, flushed whenever nothing more is
+/// due, till its senders are gone or a write fails. The socket is shut down however it ends,
+/// after a failed flush too.
+fn drain_present_writer(out: UnixStream, waiting: Writer) {
+    let queue = &waiting.0;
     let mut writer = BufWriter::with_capacity(64 * 1024, out);
-    while let Ok(first) = rx.recv() {
-        let mut current = first;
-        let mut write_failed = false;
-        loop {
-            budget.0.release(charge(&current.push, scoped_pty));
-            if let Some(line) = current.line(wire, scoped_pty)
-                && writer.write_all(line.as_bytes()).is_err()
+    let wrote = loop {
+        if let Some(push) = queue.take(Instant::now()) {
+            if let Some(line) = push.line(queue.wire, queue.scoped)
+                && let Err(e) = writer.write_all(line.as_bytes())
             {
-                write_failed = true;
-                break;
+                break Err(e);
             }
-            match rx.try_recv() {
-                Ok(next) => current = next,
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    let _ = writer.flush();
-                    write_failed = true;
-                    break;
-                }
-            }
+            continue;
         }
-        if write_failed || writer.flush().is_err() {
-            break;
+        if let Err(e) = writer.flush() {
+            break Err(e);
         }
+        queue.written();
+        if !queue.wait() {
+            break Ok(());
+        }
+    };
+    if let Err(e) = wrote {
+        queue.end(format!("writing to its app failed: {e}"));
     }
     let _ = writer.get_ref().shutdown(std::net::Shutdown::Both);
 }
@@ -814,6 +777,7 @@ fn drain_present_writer(rx: mpsc::Receiver<Arc<WirePush>>, out: UnixStream, wire
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::PUSH_QUEUE_CAP;
 
     /// A channel's number one daemon told an app is never another's: an app connected again
     /// to a daemon started since, saying which channel of its own it replaces, puts out none
@@ -839,9 +803,9 @@ mod tests {
 
     #[test]
     fn scoped_presence_survives_5000_tiny_pty_chunks_and_caches_wire_push_lines() {
-        let (tx, _rx) = mpsc::sync_channel(PRESENCE_SLOTS);
-        let left = OutputQueue::new();
-        let sender = Sender::Presence { tx, left, scoped: true };
+        let queue = Queue::new(WIRE_LEVEL, true);
+        queue.asked("site", "worker", "p1", Instant::now());
+        let sender = Sender::Presence(Arc::new(Inlet(queue)));
         for seq in 1..=5000u64 {
             let wp = Arc::new(WirePush::new(ServerPush::PtyOutput { tree_id: "site".into(), handle: "worker".into(), bytes: vec![b'x'; 40], pty_id: Some("p1".into()), seq: Some(seq) }));
             assert!(sender.try_send(&wp).is_ok(), "scoped presence evicted early at chunk {seq}");
@@ -867,6 +831,55 @@ mod tests {
         }
     }
 
+    /// Two lists of one project's pins, sent one after the other, the first still being made
+    /// into a line. The second is sent without waiting for that, and is what the app is told.
+    /// An app that takes nothing is let go once such lists weigh too much. (The first was made
+    /// into a line before it was queued: it came after the second and took its place, and pins
+    /// that had been removed came back.)
+    #[test]
+    fn a_newer_list_neither_waits_for_an_older_one_being_made_nor_is_undone_by_it() {
+        const HUNG: Duration = Duration::from_secs(75);
+        let list = |tree: &str, pins: usize, bytes: usize| {
+            let pin = serde_json::from_value(serde_json::json!({
+                "tree_id": tree, "name": "status", "title": "Status", "owner": "lead",
+                "data": "r".repeat(bytes), "created_at": 0, "updated_at": 0, "data_updated_at": 0,
+            }));
+            Arc::new(WirePush::new(ServerPush::PinsUpdated { tree_id: tree.into(), pins: vec![pin.unwrap(); pins], bands: Vec::new() }))
+        };
+        let subs = Subs::default();
+        let queue = Queue::new(WIRE_LEVEL, true);
+        let tx = super::super::PushSink::Stream(Sender::Presence(Arc::new(Inlet(queue.clone()))));
+        subs.lock().unwrap().push(crate::engine::PushSub { id: 1, tx, present: Some(7), scoped_pty: true, on_full: None });
+        let (older, newer) = (list("t", 2, 1), list("t", 1, 1));
+        // (Held, the older one's line can't be begun. Each is sent on a thread of its own, as
+        // this one is never to hold that lock and the subscribers' both.)
+        let held = older.lines.lock().unwrap();
+        let send = |push: &Arc<WirePush>, begun: mpsc::Sender<()>, done: mpsc::Sender<()>| {
+            let (subs, push) = (subs.clone(), push.clone());
+            std::thread::spawn(move || {
+                crate::engine::send_push_subs_wire(&subs, &push, |_| begun.send(()).is_ok());
+                let _ = done.send(());
+            })
+        };
+        let (begun, first_begun) = mpsc::channel();
+        let first = send(&older, begun, mpsc::channel().0);
+        first_begun.recv_timeout(HUNG).unwrap();
+        let ((begun, _second_begun), (done, second_done)) = (mpsc::channel(), mpsc::channel());
+        let second = send(&newer, begun, done);
+        let came = second_done.recv_timeout(HUNG);
+        drop(held);
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(came.is_ok(), "a list waited for another's line to be made");
+        let told: Vec<usize> =
+            std::iter::from_fn(|| queue.take(Instant::now())).filter_map(|push| if let ServerPush::PinsUpdated { pins, .. } = &push.push { Some(pins.len()) } else { None }).collect();
+        assert_eq!(told, [1], "the pins told last are not the newest");
+
+        let let_go = (0..64).map(|n| crate::engine::send_push_subs_wire(&subs, &list(&format!("b-{n}"), 1, 4 << 20), |_| true)).find(|conns| !conns.is_empty());
+        assert_eq!(let_go, Some(vec![7]), "an app that takes nothing was never let go");
+        assert!(subs.lock().unwrap().is_empty(), "it is still sent to");
+    }
+
     #[test]
     fn buffered_writer_get_ref_shutdown_wakes_peer_even_when_flush_fails() {
         use std::io::Read as _;
@@ -883,14 +896,13 @@ mod tests {
             a_reader.read(&mut buf)
         });
 
-        let (tx, rx) = mpsc::sync_channel(8);
-        let left = OutputQueue::new();
+        let queue = Queue::new(WIRE_LEVEL, true);
         let wp = Arc::new(WirePush::new(ServerPush::SlotsChanged));
-        let sender = Sender::Presence { tx, left: left.clone(), scoped: true };
+        let sender = Sender::Presence(Arc::new(Inlet(queue.clone())));
         assert!(sender.try_send(&wp).is_ok());
         drop(sender);
 
-        drain_present_writer(rx, a, WIRE_LEVEL, true, Writer(left));
+        drain_present_writer(a, Writer(queue));
         // `b` is still alive with its write half open; `a_reader` only sees EOF because
         // `drain_present_writer` shut down `a`'s read half unconditionally.
         let n = reader_thread.join().unwrap().expect("reader on a must wake with EOF rather than timing out");

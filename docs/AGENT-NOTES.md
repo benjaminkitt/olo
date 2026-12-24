@@ -2119,6 +2119,16 @@ Debug builds check lock order (tracing_mutex): the PTY's are hand-over, then scr
 subscribers or wishes; size, then screen; typing, then hand-over. A test that takes them in
 another order panics in a debug build only, so `jato test -p olo-armada-pty` finds it first.
 
+### An SSH channel nobody reads stops its whole session at 100 messages (2026-12-24, #246)
+
+russh keeps up to 100 messages for each open channel. When the next one comes for a channel that
+nobody reads, the session's one task waits, and every other channel of the session with it. So
+a channel held only to keep a program alive must still be read, or its reading half let go
+(`Closing::end` does that). Armada's QUIC bridge writes its log to standard error, which is such
+a channel. The app reads it since #246. An app of 2026.12.23 or before does not, so a bridge
+writes at most 32 warnings in all (`note` in `quic_server.rs`). Keep that bound when you add a log
+line to the bridge.
+
 ### A view drawn offscreen in a test is laid out, not drawn (2026-12-09, ARMADA-HOST-3)
 
 `olo_kit::offscreen::draw` (an Agent Armada pin drawn for its agent) needs a Blade context:

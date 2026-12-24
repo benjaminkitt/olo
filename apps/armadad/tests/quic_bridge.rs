@@ -658,6 +658,221 @@ fn quick_answers_cross_the_quic_bridge_as_its_person() {
     served.join().unwrap();
 }
 
+/// How long a test waits for what is to come: past it, something hung.
+const HUNG: Duration = Duration::from_secs(75);
+
+/// A QUIC bridge of `sam`'s to the daemon at `sock`, and what it said of itself as it was
+/// ready. It ends with this.
+struct QuicBridge(std::process::Child, serde_json::Value);
+
+impl QuicBridge {
+    fn start(dir: &std::path::Path, sock: &std::path::Path) -> QuicBridge {
+        let child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+            .args(["bridge", "quic", "--sock"])
+            .arg(sock)
+            .env("HOME", dir)
+            .env("OLO_ARMADA_STATE_DIR", dir)
+            .env("OLO_ARMADA_SOCK", sock)
+            .env("XDG_RUNTIME_DIR", dir)
+            .env("OLO_ARMADA_QUIC_BIND", "127.0.0.1:0")
+            .env_remove("OLO_ARMADA_KEY_FP")
+            .env_remove("RUST_LOG")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // (Its own from here, so that it ends with this whatever fails next.)
+        let mut bridge = QuicBridge(child, serde_json::Value::Null);
+        bridge.0.stdin.as_mut().unwrap().write_all(hello("sam", "sam@example.org", "Sam", None).as_bytes()).unwrap();
+        let out = bridge.0.stdout.take().unwrap();
+        let (tx, ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = BufReader::new(out).read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        bridge.1 = serde_json::from_str(&ready.recv_timeout(HUNG).expect("the bridge never said it was ready")).unwrap();
+        bridge
+    }
+
+    fn token(&self) -> &str {
+        self.1["token"].as_str().unwrap()
+    }
+
+    async fn connect(&self) -> (quinn::Endpoint, quinn::Connection) {
+        let there = connected(self.1["port"].as_u64().unwrap() as u16, self.1["cert_sha384"].as_str().unwrap().to_owned());
+        tokio::time::timeout(HUNG, there).await.expect("the bridge took no connection")
+    }
+
+    /// A stream of the app's own on `conn`, begun with `header`.
+    async fn stream(&self, conn: &quinn::Connection, header: &str) -> (quinn::SendStream, quinn::RecvStream) {
+        let begun = async {
+            let (mut send, recv) = conn.open_bi().await.unwrap();
+            send.write_all(format!("AUTH {} {header}", self.token()).as_bytes()).await.unwrap();
+            (send, recv)
+        };
+        tokio::time::timeout(HUNG, begun).await.expect("the bridge took no stream")
+    }
+
+    /// The first line of its log that has `words`, or all it wrote there till it ended or
+    /// [`HUNG`] had passed.
+    fn logged(&mut self, words: &str) -> Result<String, String> {
+        let log = BufReader::new(self.0.stderr.take().unwrap());
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || log.lines().map_while(Result::ok).try_for_each(|line| tx.send(line)));
+        let deadline = Instant::now() + HUNG;
+        let mut all = String::new();
+        while let Ok(line) = lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if line.contains(words) {
+                return Ok(line);
+            }
+            all = all + &line + "\n";
+        }
+        Err(all)
+    }
+}
+
+impl Drop for QuicBridge {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The next connection a bridge makes to the daemon, no wait on it past [`HUNG`], and its
+/// first line read. (A bridge's requests are said yes to, and the first of them read.)
+fn accepted(daemon: &std::os::unix::net::UnixListener) -> (std::os::unix::net::UnixStream, String) {
+    daemon.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + HUNG;
+    let conn = loop {
+        match daemon.accept() {
+            Ok((conn, _)) => break conn,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
+            Err(e) => panic!("the bridge never reached the daemon: {e}"),
+        }
+    };
+    conn.set_nonblocking(false).unwrap();
+    conn.set_read_timeout(Some(HUNG)).unwrap();
+    conn.set_write_timeout(Some(HUNG)).unwrap();
+    let mut said = BufReader::new(&conn);
+    let mut first = String::new();
+    said.read_line(&mut first).unwrap();
+    if first.starts_with("BRIDGE_RPC ") {
+        (&conn).write_all(b"OK\n").unwrap();
+        said.read_line(&mut first).unwrap();
+    }
+    drop(said);
+    (conn, first)
+}
+
+/// Opens a stream for each of `asked` (its header and how many bytes the daemon says on it),
+/// has them all wait in the bridge together, the first there first, and then reads them.
+/// How many bytes of the first had come once the others were whole.
+fn come_before_the_rest(name: &str, asked: &[(String, usize)]) -> usize {
+    use std::os::fd::AsRawFd as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = test_dir::TestDir::within(name, 107 - "/d.sock".len());
+    let sock = dir.join("d.sock");
+    let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let bridge = QuicBridge::start(&dir, &sock);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let (_endpoint, conn) = bridge.connect().await;
+        let mut streams = Vec::new();
+        for (header, bytes) in asked {
+            let (send, recv) = bridge.stream(&conn, header).await;
+            // (Each reaches the daemon before the next is opened, so that they are told apart.)
+            let accepting = daemon.try_clone().unwrap();
+            let (said, _) = tokio::task::spawn_blocking(move || accepted(&accepting)).await.unwrap();
+            streams.push((send, recv, said, *bytes));
+        }
+        // (Nothing here is read or acknowledged while this thread waits, so the bridge can send
+        // no more than a first few packets: the rest waits in the bridge.)
+        let deadline = Instant::now() + HUNG;
+        for (_, _, conn, bytes) in &streams {
+            let mut said = vec![b'x'; *bytes];
+            said[bytes - 1] = b'\n';
+            (&*conn).write_all(&said).unwrap();
+            loop {
+                let mut unread: libc::c_int = 0;
+                // SAFETY: SIOCOUTQ writes the bytes its reader hasn't taken yet to one int.
+                assert_eq!(unsafe { libc::ioctl(conn.as_raw_fd(), libc::TIOCOUTQ, &mut unread) }, 0);
+                if unread == 0 {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the bridge took {unread} bytes too few");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let first_came = AtomicUsize::new(0);
+        let read = async |recv: &mut quinn::RecvStream, bytes: usize, count: &AtomicUsize| {
+            while count.load(Ordering::Relaxed) < bytes {
+                let chunk = tokio::time::timeout(HUNG, recv.read_chunk(usize::MAX, true)).await.unwrap().unwrap().expect("a stream ended early");
+                count.fetch_add(chunk.bytes.len(), Ordering::Relaxed);
+            }
+        };
+        let [(_, first, _, bytes), rest @ ..] = &mut streams[..] else { panic!("nothing asked") };
+        let ahead = async {
+            // (Each has come whole once it is read, whichever is read first.)
+            for (_, recv, _, bytes) in rest {
+                read(recv, *bytes, &AtomicUsize::new(0)).await;
+            }
+            first_came.load(Ordering::Relaxed)
+        };
+        let (before, ()) = tokio::join!(ahead, read(first, *bytes, &first_came));
+        before
+    })
+}
+
+/// Where the link can't carry all of a terminal's flood, an answer and the word that the
+/// app's keys can be used go ahead of what is left of it, and a file and a job's last lines
+/// take turns with it. (In turn with the flood, the screen that ends it took twice as long to
+/// come; behind it, the app gave up the keys and the job's lines after 15 seconds, and the
+/// daemon the file after 60.)
+#[test]
+fn a_terminals_flood_holds_back_nothing_an_app_waits_for() {
+    use olo_armada_proto::job_log::{JOB_LOG_HEADER, JobLogAsk};
+    const EACH: usize = 1 << 20;
+    let flood = || ("PRESENT\n{}\n".to_owned(), EACH);
+    let before = come_before_the_rest("ahead", &[flood(), ("RPC\n{\"id\":1}\n".into(), EACH), (format!("KEYS {}\n", olo_armada_proto::new_id()), 40)]);
+    assert!(before < EACH / 2, "{before} bytes of the flood came before 1 MiB of an answer and the keys");
+
+    let log = serde_json::to_string(&JobLogAsk { job_id: "job-1".into(), tail_lines: None, follow: false, resume: None }).unwrap();
+    let file = serde_json::json!({ "ask": { "do": "get", "tree_id": "t", "item_id": "i" } });
+    let before = come_before_the_rest("turns", &[flood(), (format!("{JOB_LOG_HEADER}\n{log}\n"), 40), (format!("{}\n{file}\n", olo_armada_proto::files::FILES_HEADER), 40)]);
+    assert!(before < EACH / 2, "{before} bytes of the flood came before a job's last lines and a file");
+}
+
+/// An app that no longer takes what the host says, its own half of the stream still open and
+/// the host quiet: the daemon's channel ends, and the bridge's log has why. (The daemon kept
+/// it, and the person as here, for as long as the app had the other half open: at first
+/// whatever was said, and then till something was.)
+#[test]
+fn a_presence_channel_ends_with_the_half_the_host_says_things_on() {
+    let dir = test_dir::TestDir::within("half", 107 - "/d.sock".len());
+    let sock = dir.join("d.sock");
+    let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let mut bridge = QuicBridge::start(&dir, &sock);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let (_endpoint, conn) = bridge.connect().await;
+        let (send, mut recv) = bridge.stream(&conn, "PRESENT\n{}\n").await;
+        let ended = tokio::task::spawn_blocking(move || {
+            let (mut conn, _) = accepted(&daemon);
+            conn.write_all(b"{\"push\":\"slots_changed\"}\n").unwrap();
+            // (Nothing more is said on it.)
+            std::io::Read::read(&mut conn, &mut [0])
+        });
+        tokio::time::timeout(HUNG, recv.read_chunk(usize::MAX, true)).await.unwrap().unwrap().expect("the host's word never came");
+        recv.stop(7u32.into()).unwrap();
+        assert!(matches!(ended.await.unwrap(), Ok(0)), "the daemon's channel outlived the app's");
+        drop(send);
+    });
+    let why = bridge.logged("presence stream").unwrap_or_else(|log| panic!("the bridge didn't say why: {log}"));
+    assert!(why.contains("error 7"), "{why}");
+}
+
 #[test]
 fn helm_preview_bridges_stamp_the_operator_and_preserve_the_watch() {
     use olo_armada_proto::helm_preview::{HELM_PREVIEW_HEADER, Reply, Request};

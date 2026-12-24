@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use olo_armada_core::endpoints::LineEnd;
 use olo_armada_proto::{AuthLevel, QUIC_ALPN, RpcEnvelope, RpcReply, UserIdentity, new_id};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
@@ -106,8 +107,14 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
         let conn = incoming.await.map_err(|e| format!("QUIC handshake failed: {e}"))?;
 
         loop {
-            let Ok((mut send, recv)) = conn.accept_bi().await else {
-                break;
+            let (mut send, recv) = match conn.accept_bi().await {
+                Ok(stream) => stream,
+                Err(e) => {
+                    if !app_closed(&e) {
+                        note(&identity, "QUIC connection", &e);
+                    }
+                    break;
+                }
             };
             let expected_tok = token.clone();
             let sock = sock_path.clone();
@@ -117,7 +124,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                 let mut header = String::new();
                 // (Who is asking, said at once and in a line of a header's length: before the
                 // token was checked, a line that never ended grew the bridge with what came.)
-                if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, MAX_HEADER, &mut header)).await, Ok(Some(()))) {
+                if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, MAX_HEADER, &mut header)).await, Ok(Ok(()))) {
                     let _ = send.finish();
                     return;
                 }
@@ -131,6 +138,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                         let _ = send.finish();
                         return;
                     }
+                    let _ = send.set_priority(priority(mode));
                     // (The app run's keys channel: the daemon's lines out, its answers in.)
                     if mode == "KEYS" {
                         let writer = parts.next().unwrap_or("").to_owned();
@@ -145,18 +153,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                         if daemon.write_all(format!("{} {writer}\n", olo_armada_proto::keys::KEYS_HEADER).as_bytes()).await.is_err() {
                             return;
                         }
-                        let (from_daemon, mut to_daemon) = daemon.into_split();
-                        let mut from_app = reader;
-                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
-                        let inward = async {
-                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
-                            let _ = to_daemon.shutdown().await;
-                        };
-                        let outward = async {
-                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
-                            let _ = send.finish();
-                        };
-                        tokio::join!(inward, outward);
+                        relay(reader, send, daemon, Halves::Apart).await;
                         return;
                     }
                     // (A file's bytes, or a person's file manager over the host's home: its
@@ -167,7 +164,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                     if mode == files::FILES_HEADER || mode == folders::FOLDERS_HEADER || mode == ports::HEADER || mode == account_login::HEADER || helm_stream {
                         let most = if mode == account_login::HEADER { account_login::MAX_HEADER } else if mode == files::FILES_HEADER { files::MAX_FILES_HEADER } else { folders::MAX_ASK };
                         let mut said = String::new();
-                        if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, most as u64, &mut said)).await, Ok(Some(()))) {
+                        if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, most as u64, &mut said)).await, Ok(Ok(()))) {
                             let _ = send.finish();
                             return;
                         }
@@ -199,18 +196,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let _ = send.finish();
                             return;
                         }
-                        let (from_daemon, mut to_daemon) = daemon.into_split();
-                        let mut from_app = reader;
-                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
-                        let inward = async {
-                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
-                            let _ = to_daemon.shutdown().await;
-                        };
-                        let outward = async {
-                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
-                            let _ = send.finish();
-                        };
-                        tokio::join!(inward, outward);
+                        relay(reader, send, daemon, Halves::Apart).await;
                         return;
                     }
                     // (A job's log, as `oa job log` has it on the host: its ask on the next
@@ -218,7 +204,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                     if mode == olo_armada_proto::job_log::JOB_LOG_HEADER {
                         use olo_armada_proto::job_log::{JOB_LOG_HEADER, JobLogAsk, MAX_ASK};
                         let mut said = String::new();
-                        if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, MAX_ASK as u64, &mut said)).await, Ok(Some(()))) {
+                        if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, MAX_ASK as u64, &mut said)).await, Ok(Ok(()))) {
                             let _ = send.finish();
                             return;
                         }
@@ -231,18 +217,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let _ = send.finish();
                             return;
                         }
-                        let (from_daemon, mut to_daemon) = daemon.into_split();
-                        let mut from_app = reader;
-                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
-                        let inward = async {
-                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
-                            let _ = to_daemon.shutdown().await;
-                        };
-                        let outward = async {
-                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
-                            let _ = send.finish();
-                        };
-                        tokio::join!(inward, outward);
+                        relay(reader, send, daemon, Halves::Apart).await;
                         return;
                     }
                     // (A person's app's presence channel: its header on the next line, of
@@ -251,7 +226,7 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                     if mode == olo_armada_proto::presence::PRESENT_HEADER {
                         use olo_armada_proto::presence::{PRESENT_HEADER, PresenceVia, Presenting};
                         let mut said = String::new();
-                        if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, MAX_HEADER, &mut said)).await, Ok(Some(()))) {
+                        if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, MAX_HEADER, &mut said)).await, Ok(Ok(()))) {
                             let _ = send.finish();
                             return;
                         }
@@ -274,18 +249,9 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let _ = send.finish();
                             return;
                         }
-                        let (from_daemon, mut to_daemon) = daemon.into_split();
-                        let mut from_app = reader;
-                        let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
-                        let inward = async {
-                            let _ = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
-                            let _ = to_daemon.shutdown().await;
-                        };
-                        let outward = async {
-                            let _ = tokio::io::copy_buf(&mut from_daemon, &mut send).await;
-                            let _ = send.finish();
-                        };
-                        tokio::join!(inward, outward);
+                        if let Some(e) = relay(reader, send, daemon, Halves::Together).await {
+                            note(&ident, "presence stream", &e);
+                        }
                         return;
                     }
                     if mode == "PUSH" {
@@ -343,15 +309,21 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                 let mut persistent: Option<(BufReader<tokio::net::unix::OwnedReadHalf>, tokio::net::unix::OwnedWriteHalf)> = None;
                 let mut bridge_supported: Option<bool> = None;
                 let mut line = String::new();
-                while bounded_line(&mut reader, olo_armada_core::endpoints::MAX_REQUEST_LINE as u64, &mut line).await.is_some() {
+                let ended = loop {
+                    match bounded_line(&mut reader, olo_armada_core::endpoints::MAX_REQUEST_LINE as u64, &mut line).await {
+                        Ok(()) => {}
+                        Err(LineEnd::Closed) => break None,
+                        Err(LineEnd::TooLong) => break Some(std::io::Error::other("a request longer than the most there is")),
+                        Err(LineEnd::Failed(e)) => break Some(e),
+                    }
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
                         if !trimmed.starts_with('{') {
                             let reply = RpcReply::err(0, "invalid_json", "malformed RPC envelope: expected JSON object");
                             if let Ok(mut out) = serde_json::to_string(&reply) {
                                 out.push('\n');
-                                if send.write_all(out.as_bytes()).await.is_err() {
-                                    break;
+                                if let Err(e) = send.write_all(out.as_bytes()).await {
+                                    break Some(e.into());
                                 }
                             }
                             line.clear();
@@ -362,8 +334,8 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             let rpc_wait = olo_armada_proto::answered_within_line(trimmed);
                             match quic_bridge_rpc_call(&sock, &ident_json, trimmed, &mut persistent, &mut bridge_supported, AUTH_WAIT, rpc_wait).await {
                                 QuicBridgeCall::Reply(ans) => {
-                                    if send.write_all(&ans).await.is_err() {
-                                        break;
+                                    if let Err(e) = send.write_all(&ans).await {
+                                        break Some(e.into());
                                     }
                                     handled = true;
                                 }
@@ -372,8 +344,8 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                                     let reply = RpcReply::err(id, "daemon_unreachable", err);
                                     if let Ok(mut out) = serde_json::to_string(&reply) {
                                         out.push('\n');
-                                        if send.write_all(out.as_bytes()).await.is_err() {
-                                            break;
+                                        if let Err(e) = send.write_all(out.as_bytes()).await {
+                                            break Some(e.into());
                                         }
                                     }
                                     handled = true;
@@ -396,18 +368,109 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             };
                             if let Ok(mut out) = serde_json::to_string(&reply) {
                                 out.push('\n');
-                                if send.write_all(out.as_bytes()).await.is_err() {
-                                    break;
+                                if let Err(e) = send.write_all(out.as_bytes()).await {
+                                    break Some(e.into());
                                 }
                             }
                         }
                     }
                     line.clear();
+                };
+                if let Some(e) = ended.filter(|e| !app_let_go(e)) {
+                    note(&ident, "request stream", &e);
                 }
                 let _ = send.finish();
             });
         }
         Ok(())
+    }
+}
+
+/// How soon a stream's bytes go where the link can't carry all of them: those of a higher
+/// number first, and in turn at the same one. What is short and waited for goes first: an
+/// answer (a terminal's screen is one), the app's keys, a sign-in. All the rest take turns.
+/// What the host says is among them, as it holds the terminals' output, which can fill a link
+/// for minutes: whatever went behind it was given up meanwhile (a job's last lines after 15
+/// seconds, a Helm preview after 30, a file after 60).
+fn priority(mode: &str) -> i32 {
+    use olo_armada_proto::{account_login, keys};
+    if matches!(mode, "RPC" | keys::KEYS_HEADER | account_login::HEADER) { 10 } else { 0 }
+}
+
+/// What the failure of one way of a [`relay`] is to the other.
+#[derive(PartialEq)]
+enum Halves {
+    /// Nothing: a forwarded port's program can go on sending with nobody reading its peer.
+    Apart,
+    /// Its end too. An app that no longer takes what the host says, its own way open and
+    /// quiet, kept a channel of the daemon's that nothing could be said on.
+    Together,
+}
+
+/// Bytes both ways between an app's stream and the daemon till each way has ended, its end
+/// passed on; and what failed, unless the app let the stream go.
+async fn relay(mut from_app: BufReader<quinn::RecvStream>, mut to_app: quinn::SendStream, daemon: tokio::net::UnixStream, halves: Halves) -> Option<std::io::Error> {
+    use quinn::{StoppedError, WriteError};
+    let (from_daemon, mut to_daemon) = daemon.into_split();
+    let mut from_daemon = BufReader::with_capacity(64 * 1024, from_daemon);
+    let stopped = to_app.stopped();
+    let inward = async {
+        let copied = tokio::io::copy_buf(&mut from_app, &mut to_daemon).await;
+        let _ = to_daemon.shutdown().await;
+        copied
+    };
+    let outward = async {
+        let copied = tokio::io::copy_buf(&mut from_daemon, &mut to_app).await;
+        let _ = to_app.finish();
+        copied
+    };
+    if halves == Halves::Together {
+        // (While the host is quiet nothing is written that would fail: that the app takes no
+        // more is heard by itself.)
+        let refused = async {
+            match stopped.await {
+                Ok(Some(code)) => WriteError::Stopped(code),
+                Err(StoppedError::ConnectionLost(e)) => WriteError::ConnectionLost(e),
+                // (The app has all there was to say: its own way can still be open.)
+                Ok(None) | Err(StoppedError::ZeroRttRejected) => std::future::pending().await,
+            }
+        };
+        let failed = tokio::select! {
+            both = async { tokio::try_join!(inward, outward) } => both.err(),
+            e = refused => Some(e.into()),
+        };
+        return failed.filter(|e| !app_let_go(e));
+    }
+    let (inward, outward) = tokio::join!(inward, outward);
+    [inward, outward].into_iter().filter_map(Result::err).find(|e| !app_let_go(e))
+}
+
+/// Why something of an app's ended, in the bridge's log. That is its standard error, which its
+/// SSH channel carries to the app. An app of 2026.12.23 or before reads nothing there once
+/// it is connected, and its SSH library stops the whole session at a hundred messages
+/// unread: a bridge says less than that in all.
+fn note(user: &UserIdentity, what: &str, why: &dyn std::fmt::Display) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const MOST: usize = 32;
+    static SAID: AtomicUsize = AtomicUsize::new(0);
+    if SAID.fetch_add(1, Ordering::Relaxed) < MOST {
+        tracing::warn!(user = %user.handle, "an app's {what} ended: {why}");
+    }
+}
+
+/// Whether the app closed the connection itself, as it does when it quits or leaves a host.
+fn app_closed(e: &quinn::ConnectionError) -> bool {
+    matches!(e, quinn::ConnectionError::ApplicationClosed(close) if close.error_code == 0u32.into())
+}
+
+/// Whether a stream failed only as the app let it go: it ends one with the code 0.
+fn app_let_go(e: &std::io::Error) -> bool {
+    use quinn::{ReadError, WriteError};
+    let Some(why) = e.get_ref() else { return false };
+    match (why.downcast_ref(), why.downcast_ref()) {
+        (Some(ReadError::Reset(code)), _) | (_, Some(WriteError::Stopped(code))) => *code == 0u32.into(),
+        (Some(ReadError::ConnectionLost(e)), _) | (_, Some(WriteError::ConnectionLost(e))) => app_closed(e),
+        _ => false,
     }
 }
 
@@ -500,12 +563,16 @@ async fn quic_bridge_rpc_call(
     }
 }
 
-/// The next line of `reader` into `out`, of at most `max` bytes with its end: None at the
-/// end, on an error, or where it is longer.
-async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, max: u64, out: &mut String) -> Option<()> {
+/// The next line of `reader` into `out`, of at most `max` bytes with its end, or why there
+/// is none.
+async fn bounded_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, max: u64, out: &mut String) -> Result<(), LineEnd> {
     out.clear();
-    let n = (&mut *reader).take(max).read_line(out).await.ok()?;
-    (n > 0 && (out.ends_with('\n') || (n as u64) < max)).then_some(())
+    match (&mut *reader).take(max).read_line(out).await {
+        Ok(0) => Err(LineEnd::Closed),
+        Ok(n) if out.ends_with('\n') || (n as u64) < max => Ok(()),
+        Ok(_) => Err(LineEnd::TooLong),
+        Err(e) => Err(LineEnd::Failed(e)),
+    }
 }
 
 fn build_quic_server_config(cert: &olo_pqc::tls::MlDsa87Cert) -> Result<quinn::ServerConfig, String> {
@@ -524,6 +591,10 @@ fn build_quic_server_config(cert: &olo_pqc::tls::MlDsa87Cert) -> Result<quinn::S
     // Larger stream and connection receive windows sustain throughput over high-BDP WAN links.
     transport.stream_receive_window(quinn::VarInt::from_u32(8 * 1024 * 1024));
     transport.receive_window(quinn::VarInt::from_u32(32 * 1024 * 1024));
+    // (Every stream's bytes the app hasn't acknowledged count against this one bound, those
+    // not sent yet too. Two bulk streams that waited their turn could fill the default of
+    // 10 MB, and what goes first then had no room to be written at all.)
+    transport.send_window(32 * 1024 * 1024);
     server_cfg.transport_config(Arc::new(transport));
     Ok(server_cfg)
 }

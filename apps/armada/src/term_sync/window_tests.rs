@@ -222,6 +222,14 @@ fn push(window: &WindowHandle<ArmadaApp>, push: ServerPush) {
     ask(window, move |app, cx| app.message(Msg::Push(Box::new(push)), cx));
 }
 
+/// The project's listing, with `agent` in it, applied as a refresh of the project shown.
+fn listed(window: &WindowHandle<ArmadaApp>, agent: AgentView) {
+    ask(window, move |app, cx| {
+        let snap = crate::FullSnapshot { active_tree: Some("t".into()), agents: vec![agent], project_only: true, ..Default::default() };
+        app.apply_snapshot(snap, false, cx);
+    });
+}
+
 fn output(handle: &str, pty: &str, seq: u64, bytes: &[u8]) -> ServerPush {
     ServerPush::PtyOutput { tree_id: "t".into(), handle: handle.into(), bytes: bytes.to_vec(), pty_id: Some(pty.into()), seq: Some(seq) }
 }
@@ -431,8 +439,9 @@ fn the_same_agent_shown_again_keeps_what_its_program_wrote_meanwhile() {
 }
 
 /// However much is pushed while the snapshot is asked for, one attach waits at a time: past
-/// what is kept, it is asked again once, when the one waiting is answered, and not again once
-/// a whole one is in. (A terminal flooding over a slow link must not ask in a loop.)
+/// what is kept, it is shown, and asked again once, when the one waiting is answered, and not
+/// again once a whole one is in. (A terminal flooding over a slow link must not ask in a
+/// loop, nor leave the pane blank.)
 #[test]
 fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
     let _lint = olo_kit::lint::Lint::new();
@@ -448,7 +457,8 @@ fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
     }
     ask(&window, |_, _| ());
     assert_eq!(host.attaches_in(2, Duration::from_millis(500)), 1, "asked again while one waited");
-    host.snapshot(0, "p1", "", 0);
+    host.snapshot(0, "p1", "so far", 0);
+    assert_eq!(copy_comes_to(&window, "so far"), "so far", "the screen that came wasn't shown");
     assert_eq!(host.attaches(2), 2, "what was let go of was never asked for again");
     // (Its program writing on while the snapshot is asked: what it wrote after it applied
     // from the kept, and nothing asked again for it.)
@@ -1124,6 +1134,208 @@ fn late_output_cannot_attach_a_hidden_terminal() {
     }
 }
 
+/// A program's last words can come after the news that it ended (the host tells its news
+/// first where the link is behind), and they show the cursor again, as most programs do as
+/// they end. The words are shown whole, a sequence and a letter cut between two of them
+/// too, with no cursor that says the terminal can be typed in. The terminal's own end
+/// says as much before its agent's news does; the agent's next run has its cursor.
+#[test]
+fn an_ended_agents_last_words_show_no_cursor() {
+    let _lint = olo_kit::lint::Lint::new();
+    for by_the_terminal in [false, true] {
+        let (window, mut host, _dir) = window("last-words", &["a"]);
+        show(&window, "a");
+        assert_eq!(host.attaches(1), 1);
+        host.snapshot(0, "p1", "Ready", 1);
+        assert_eq!(copy_comes_to(&window, "Ready"), "Ready");
+        let cursor = |window: &WindowHandle<ArmadaApp>| ask(window, |app, cx| app.terminal.read(cx).draws_cursor());
+        assert!(cursor(&window));
+        let end = if by_the_terminal {
+            ServerPush::PtyExited { tree_id: "t".into(), handle: "a".into(), code: 0, pty_id: Some("p1".into()) }
+        } else {
+            ServerPush::AgentUpdated(agent("a", AgentState::Stopped))
+        };
+        push(&window, end);
+        for (bytes, seq) in [&b"\x1b[?25h\x1b[2"[..], b"J\x1b[HCaf\xc3", b"\xa9 closed"].into_iter().zip(2..) {
+            push(&window, output("a", "p1", seq, bytes));
+            assert!(!cursor(&window), "by_the_terminal {by_the_terminal}: an ended terminal has a cursor to type at");
+        }
+        assert_eq!(copy(&window).0, "Café closed", "by_the_terminal {by_the_terminal}");
+
+        let mut next = agent("a", AgentState::Working);
+        next.pty_id = Some("p2".into());
+        push(&window, ServerPush::AgentUpdated(next));
+        assert_eq!(host.attaches(2), 2);
+        host.snapshot(1, "p2", "Again", 1);
+        assert_eq!(copy_comes_to(&window, "Again"), "Again");
+        assert!(cursor(&window), "by_the_terminal {by_the_terminal}: the next run has no cursor");
+        window.close();
+    }
+}
+
+/// An agent stopped while its app was behind on its terminal: what the app missed is gone
+/// with the run, and its last whole screen stays, with no cursor and nothing sent to it.
+/// Whether the stop is news by the time the app asks for what it missed or not, and whether
+/// the project is listed anew before the host's answer or after it, the pane isn't told that
+/// the agent isn't running, nor the person in red that it has no terminal. (A stopped agent
+/// is listed with no run: that was taken for another one, and the screen emptied for it.)
+#[test]
+fn a_run_stopped_while_its_app_was_behind_keeps_its_last_screen() {
+    let _lint = olo_kit::lint::Lint::new();
+    for (known, listing) in [(true, ""), (false, ""), (true, "before"), (false, "before"), (true, "after"), (false, "after")] {
+        let case = format!("known {known}, listed {listing}");
+        let (window, mut host, _dir) = window("stopped-behind", &["a"]);
+        show(&window, "a");
+        assert_eq!(host.attaches(1), 1);
+        host.snapshot(0, "p1", "Ready", 1);
+        assert_eq!(copy_comes_to(&window, "Ready"), "Ready");
+        let before = ask(&window, |app, _| app.toast.clone());
+        let stopped = || agent("a", AgentState::Stopped);
+        if known {
+            push(&window, ServerPush::AgentUpdated(stopped()));
+        }
+        push(&window, output("a", "p1", 2, b" steady"));
+        push(&window, output("a", "p1", 9, b"never seen"));
+        assert_eq!(host.attaches(2), 2, "a change missing asked nothing");
+        if listing == "before" {
+            listed(&window, stopped());
+        }
+        host.answer(true, 1, Err("no_live_pty"));
+        answered_all(&window);
+        if !known {
+            push(&window, ServerPush::AgentUpdated(stopped()));
+        }
+        if listing == "after" {
+            listed(&window, stopped());
+        }
+        push(&window, output("a", "p1", 10, b"late"));
+        assert_eq!(copy(&window).0, "Ready steady", "{case}");
+        assert_eq!(host.attaches_in(3, Duration::from_millis(100)), 2, "{case}: asked again for a run that is gone");
+        let (after, cursor, gone) = ask(&window, |app, cx| (app.toast.clone(), app.terminal.read(cx).draws_cursor(), app.run_over("p1")));
+        assert_eq!(after, before, "{case}");
+        assert!(!cursor && gone, "{case}: the ended terminal looks as if it could be typed in");
+        window.close();
+    }
+}
+
+/// The last screen of an agent that has stopped stays in its unlocked pane, and nothing
+/// typed or pasted there is sent: whether a listing or its news says so before the host says
+/// that its terminal ended, or its app was behind and heard that there is no terminal, or the
+/// terminal's end came first and so many others ended since that the window forgot this one.
+/// What is typed reaches the agent's next run. (A listing names no run for a stopped agent:
+/// the pane kept its screen, with no cursor, and still sent what was typed.)
+#[test]
+fn nothing_typed_at_a_stopped_agents_last_screen_is_sent() {
+    let _lint = olo_kit::lint::Lint::new();
+    for ends in ["listed", "told", "gone", "exited"] {
+        let (window, mut host, _dir) = window("stopped-input", &["a"]);
+        let shell = |state: AgentState, run: Option<&str>| {
+            let mut a = agent("a", state);
+            (a.cli, a.pty_id) = (CliKind::Command, run.map(str::to_owned));
+            a
+        };
+        let exited = |pty: String| ServerPush::PtyExited { tree_id: "t".into(), handle: "a".into(), code: 0, pty_id: Some(pty) };
+        let (tx, writer) = mpsc::channel();
+        let running = shell(AgentState::Working, Some("p1"));
+        ask(&window, move |app, _| (app.pty_tx, app.agents[0]) = (tx, running));
+        let types = || {
+            ask(&window, |app, cx| {
+                app.terminal.update(cx, |t, cx| {
+                    t.take_keyboard(cx);
+                    t.paste_text("one".into(), cx);
+                })
+            });
+            ask(&window, |_, cx| cx.headless_key_event(olo_kit::KeyDownEvent { keystroke: olo_kit::Keystroke::parse("enter").unwrap(), is_held: false })).recv_timeout(WAIT).unwrap();
+            ask(&window, |_, _| ());
+        };
+        let sent = |run: &str| {
+            for bytes in [&b"one"[..], b"\r"] {
+                let batch = writer.recv_timeout(WAIT).unwrap();
+                assert_eq!((batch.pty_id.as_deref(), &batch.bytes[..]), (Some(run), bytes), "{ends}");
+            }
+        };
+        show(&window, "a");
+        assert_eq!(host.attaches(1), 1);
+        host.snapshot(0, "p1", "Ready", 1);
+        assert_eq!(copy_comes_to(&window, "Ready"), "Ready");
+        types();
+        sent("p1");
+
+        match ends {
+            "listed" => listed(&window, shell(AgentState::Stopped, None)),
+            "told" => push(&window, ServerPush::AgentUpdated(shell(AgentState::Stopped, None))),
+            "gone" => {
+                push(&window, output("a", "p1", 9, b"never seen"));
+                assert_eq!(host.attaches(2), 2);
+                host.answer(true, 1, Err("no_live_pty"));
+                answered_all(&window);
+            }
+            _ => push(&window, exited("p1".into())),
+        }
+        if matches!(ends, "gone" | "exited") {
+            for n in 0..crate::transfers::ENDED_KEPT {
+                push(&window, exited(format!("other-{n}")));
+            }
+        }
+        types();
+        assert!(writer.try_recv().is_err(), "{ends}: what was typed at a stopped agent's last screen was sent");
+        assert_eq!(copy(&window).0, "Ready", "{ends}");
+        assert!(!ask(&window, |app, cx| app.terminal.read(cx).draws_cursor()), "{ends}: it has a cursor to type at");
+
+        let asked = host.attaches(1);
+        push(&window, ServerPush::AgentUpdated(shell(AgentState::Working, Some("p2"))));
+        assert_eq!(host.attaches(asked + 1), asked + 1, "{ends}");
+        host.snapshot(asked, "p2", "Again", 1);
+        assert_eq!(copy_comes_to(&window, "Again"), "Again", "{ends}");
+        types();
+        sent("p2");
+        window.close();
+    }
+}
+
+/// An agent started again after a stop that left its last screen in the pane: that screen
+/// goes, and the pane says how the agent stands and then shows its next run, whichever comes
+/// first of its news and that run's output. (That run's first change had the last one count
+/// as missed again: told that there was no terminal, the pane kept the old screen.)
+#[test]
+fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
+    let _lint = olo_kit::lint::Lint::new();
+    for (news_first, says) in [(true, "a starts at"), (false, "a isn't running")] {
+        let (window, mut host, _dir) = window("started-again", &["a"]);
+        show(&window, "a");
+        assert_eq!(host.attaches(1), 1);
+        host.snapshot(0, "p1", "Ready", 1);
+        assert_eq!(copy_comes_to(&window, "Ready"), "Ready");
+        push(&window, output("a", "p1", 9, b"never seen"));
+        assert_eq!(host.attaches(2), 2);
+        host.answer(true, 1, Err("no_live_pty"));
+        answered_all(&window);
+        push(&window, ServerPush::AgentUpdated(agent("a", AgentState::Stopped)));
+        assert_eq!(copy(&window).0, "Ready");
+
+        if news_first {
+            let mut waits = agent("a", AgentState::Starting);
+            waits.start_waits = Some(olo_armada_proto::StartWait { at_ms: 0, why: "Codex is busy".into() });
+            push(&window, ServerPush::AgentUpdated(waits));
+        } else {
+            push(&window, output("a", "p2", 1, b"Again"));
+        }
+        assert_eq!(host.attaches(3), 3, "news_first {news_first}: the next run was never asked for");
+        host.answer(true, 2, Err("no_live_pty"));
+        answered_all(&window);
+        let said = copy(&window).0;
+        assert!(said.starts_with(says), "news_first {news_first}: {said}");
+
+        let mut next = agent("a", AgentState::Working);
+        next.pty_id = Some("p2".into());
+        push(&window, ServerPush::AgentUpdated(next));
+        assert_eq!(host.attaches(4), 4);
+        host.snapshot(3, "p2", "Again", 1);
+        assert_eq!(copy_comes_to(&window, "Again"), "Again", "news_first {news_first}");
+        window.close();
+    }
+}
+
 /// What is typed while an agent's terminal is coming is held across an attach asked again
 /// by itself (a change missing from the snapshot) and reaches the same run in order once the
 /// snapshot is in; nothing typed before a failed attach reaches it. (Asked again for a gap,
@@ -1150,6 +1362,7 @@ fn input_held_across_a_retry_reaches_the_same_run_and_none_crosses_a_failed_atta
         if gap {
             push(&window, output("a", "p1", 3, b"gap"));
             host.snapshot(0, "p1", "stale", 1);
+            assert_eq!(copy_comes_to(&window, "stale"), "stale");
         } else {
             host.answer(true, 0, Err("snapshot_err"));
             answered_all(&window);
@@ -1878,14 +2091,6 @@ mod clipboard {
             assert_eq!((write.pty_id.as_deref(), write.bytes.as_slice()), (Some("a2"), b"z".as_slice()), "{end}");
             w.close();
         }
-    }
-
-    /// The project's listing, with `agent` in it, applied as a refresh of the project shown.
-    fn listed(w: &Window, agent: AgentView) {
-        ask(w, move |app, cx| {
-            let snap = crate::FullSnapshot { active_tree: Some("t".into()), agents: vec![agent], project_only: true, ..Default::default() };
-            app.apply_snapshot(snap, false, cx);
-        });
     }
 
     /// A listing that says the run attached is running lets typing through at once, with no

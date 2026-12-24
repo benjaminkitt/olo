@@ -140,7 +140,7 @@ pub(crate) enum PushSink {
 impl PushSink {
     fn deliver(&self, push: &Arc<presence::WirePush>) -> bool {
         match self {
-            Self::Stream(tx) => tx.try_send(push).is_ok(),
+            Self::Stream(tx) => tx.queue_up(push).is_ok(),
             Self::Preview(wake) => {
                 if matches!(push.push, ServerPush::TreesUpdated(_) | ServerPush::AgentUpdated(_) | ServerPush::AgentRemoved { .. } | ServerPush::PtyExited { .. }) {
                     wake.changed();
@@ -185,31 +185,51 @@ pub(crate) fn send_push_subs(subs: &PushSubs, push: &ServerPush, include: impl F
 }
 
 pub(crate) fn send_push_subs_wire(subs: &PushSubs, push: &Arc<presence::WirePush>, include: impl Fn(&PushSub) -> bool) -> Vec<u64> {
-    let mut evicted_conns = Vec::new();
-    let mut evicted_sockets = Vec::new();
-    {
-        let mut guard = subs.lock().unwrap_or_else(|e| e.into_inner());
-        guard.retain(|sub| {
-            if !include(sub) {
-                return true;
-            }
-            if sub.tx.deliver(push) {
-                true
-            } else {
-                if let Some(conn) = sub.present {
-                    evicted_conns.push(conn);
-                }
-                if let Some(sock) = sub.on_full.clone() {
-                    evicted_sockets.push(sock);
-                }
-                false
-            }
-        });
-    }
-    for sock in evicted_sockets {
+    let (conns, sockets) = queue_for_all(subs, push, include);
+    for sock in sockets {
         let _ = sock.shutdown(std::net::Shutdown::Both);
     }
-    evicted_conns
+    conns
+}
+
+/// Queues `push` for every subscriber in `subs` matching `include` at once, so that each is
+/// told what is sent in the order it is sent, and drops those who can take no more: their
+/// presence channels, and the sockets for the caller to shut down with no lock held.
+///
+/// A project's pins can be megabytes. Their line is made and weighed with `subs` let go again:
+/// every terminal's output waits for that lock.
+pub(crate) fn queue_for_all(subs: &PushSubs, push: &Arc<presence::WirePush>, include: impl Fn(&PushSub) -> bool) -> (Vec<u64>, Vec<Arc<std::os::unix::net::UnixStream>>) {
+    let (mut conns, mut sockets) = (Vec::new(), Vec::new());
+    let mut let_go = |sub: &PushSub| {
+        conns.extend(sub.present);
+        sockets.extend(sub.on_full.clone());
+    };
+    let mut to_weigh = Vec::new();
+    subs.lock().unwrap_or_else(|e| e.into_inner()).retain(|sub| {
+        if !include(sub) {
+            return true;
+        }
+        let queued = sub.tx.deliver(push);
+        if !queued {
+            let_go(sub);
+        } else if let PushSink::Stream(tx) = &sub.tx
+            && tx.weighs(push)
+        {
+            to_weigh.push((sub.id, tx.clone()));
+        }
+        queued
+    });
+    let over: Vec<u64> = to_weigh.into_iter().filter(|(_, tx)| tx.weigh(push).is_err()).map(|(id, _)| id).collect();
+    if !over.is_empty() {
+        subs.lock().unwrap_or_else(|e| e.into_inner()).retain(|sub| {
+            let stays = !over.contains(&sub.id);
+            if !stays {
+                let_go(sub);
+            }
+            stays
+        });
+    }
+    (conns, sockets)
 }
 
 #[derive(Clone, Default)]
@@ -289,16 +309,20 @@ struct AgentViewers {
 }
 
 impl AgentViewers {
-    fn attach(&mut self, conn: u64, key: (String, String), view_seq: Option<u64>, terminal: Option<Arc<std::sync::OnceLock<String>>>) {
+    /// Whether it was applied (not older than what the channel shows), and the agent the
+    /// channel was moved off by it.
+    fn attach(&mut self, conn: u64, key: (String, String), view_seq: Option<u64>, terminal: Option<Arc<std::sync::OnceLock<String>>>) -> (bool, Option<(String, String)>) {
+        let mut moved_off = None;
         if let Some(seq) = view_seq {
             if let Some((last_seq, prev)) = self.by_channel.get(&conn) {
                 if seq <= *last_seq {
-                    return;
+                    return (false, None);
                 }
                 if let Some(prev_key) = prev.clone()
                     && prev_key != key
                 {
                     self.remove_from_agent(&prev_key, conn);
+                    moved_off = Some(prev_key);
                 }
             }
             self.by_channel.insert(conn, (seq, Some(key.clone())));
@@ -312,14 +336,16 @@ impl AgentViewers {
         if !conns.contains(&conn) {
             conns.push(conn);
         }
+        (true, moved_off)
     }
 
-    fn detach(&mut self, conn: u64, key: &(String, String), view_seq: Option<u64>) {
+    /// Whether it was applied (not older than what the channel shows).
+    fn detach(&mut self, conn: u64, key: &(String, String), view_seq: Option<u64>) -> bool {
         if let Some(seq) = view_seq {
             if let Some((last_seq, _)) = self.by_channel.get(&conn)
                 && seq <= *last_seq
             {
-                return;
+                return false;
             }
             let remaining = match self.by_channel.get(&conn).and_then(|(_, cur)| cur.as_ref()) {
                 Some(cur) if cur != key => Some(cur.clone()),
@@ -329,6 +355,7 @@ impl AgentViewers {
         }
         self.attached.remove(&conn);
         self.remove_from_agent(key, conn);
+        true
     }
 
     fn remove_from_agent(&mut self, key: &(String, String), conn: u64) {
@@ -6484,17 +6511,30 @@ impl ArmadaEngine {
                         let conn = present.filter(|conn| self.people.user_of(*conn).is_some_and(|whose| Some(whose.as_str()) == mine)).ok_or_else(|| {
                             ("no_channel".to_owned(), format!("job `{}`’s terminal is shown on the asking app’s own presence channel, which this request didn’t name: the app is older than jobs on a terminal, or its channel has closed", job.name))
                         })?;
+                        let terminals = self.people.terminals(conn);
                         let mut viewers = self.job_viewers.lock().unwrap_or_else(|e| e.into_inner());
                         let conns = viewers.entry(job.job_id.clone()).or_default();
                         if !conns.contains(&conn) {
                             conns.push(conn);
                         }
+                        if let Some(terminals) = terminals {
+                            terminals.asked(&tree_id, &handle, &target.sess().pty_id);
+                        }
                     }
                     PtyTarget::Agent(_) => {
                         let mine = caller.user.as_ref().map(|u| u.handle.as_str());
                         if let Some(conn) = present.filter(|conn| self.people.is_scoped_pty(*conn) && self.people.user_of(*conn).is_some_and(|whose| Some(whose.as_str()) == mine)) {
+                            let terminals = self.people.terminals(conn);
                             let mut viewers = self.agent_viewers.lock().unwrap_or_else(|e| e.into_inner());
-                            viewers.attach(conn, (tree_id.clone(), handle.clone()), view_seq, terminal.clone());
+                            let (applied, moved_off) = viewers.attach(conn, (tree_id.clone(), handle.clone()), view_seq, terminal.clone());
+                            if let Some(terminals) = terminals {
+                                if let Some((tree, agent)) = moved_off {
+                                    terminals.left(&tree, &agent);
+                                }
+                                if applied {
+                                    terminals.asked(&tree_id, &handle, &target.sess().pty_id);
+                                }
+                            }
                         }
                     }
                 }
@@ -6602,6 +6642,7 @@ impl ArmadaEngine {
                 if self.people.user_of(present).is_none_or(|whose| Some(whose.as_str()) == mine)
                     && self.people.quick(present).is_none_or(|app| caller.user.as_ref().is_some_and(|user| app.belongs_to(user)))
                 {
+                    let terminals = self.people.terminals(present);
                     if let Some(job_id) = olo_armada_pty::job::job_of(&handle) {
                         let mut viewers = self.job_viewers.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(conns) = viewers.get_mut(job_id) {
@@ -6610,9 +6651,17 @@ impl ArmadaEngine {
                                 viewers.remove(job_id);
                             }
                         }
+                        if let Some(terminals) = terminals {
+                            terminals.left(&tree_id, &handle);
+                        }
                     } else {
+                        let key = (tree_id, handle);
                         let mut viewers = self.agent_viewers.lock().unwrap_or_else(|e| e.into_inner());
-                        viewers.detach(present, &(tree_id, handle), view_seq);
+                        if viewers.detach(present, &key, view_seq)
+                            && let Some(terminals) = terminals
+                        {
+                            terminals.left(&key.0, &key.1);
+                        }
                     }
                 }
                 Ok(ResponseData::Ok)
@@ -30423,6 +30472,15 @@ while True:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Channel `conn` attached to run `pty_id` of agent `handle` of tree `t`, which has no
+    /// terminal here to ask for.
+    fn shows(eng: &ArmadaEngine, conn: u64, handle: &str, pty_id: &str) {
+        eng.agent_viewers.lock().unwrap().attach(conn, ("t".into(), handle.into()), Some(1), None);
+        if let Some(terminals) = eng.people.terminals(conn) {
+            terminals.asked("t", handle, pty_id);
+        }
+    }
+
     #[test]
     fn a_redraw_in_small_writes_keeps_the_viewer_connected() {
         let (eng, _dir) = test_engine();
@@ -30430,7 +30488,7 @@ while True:
         socket2::SockRef::from(&served).set_send_buffer_size(8192).unwrap();
         let header = olo_armada_proto::presence::Presenting { user: person("dana").user, scoped_pty: true, ..Default::default() };
         let mut app = Present::over(&eng, header, stream, served);
-        eng.agent_viewers.lock().unwrap().attach(app.conn, ("t".into(), "panel".into()), Some(1), None);
+        shows(&eng, app.conn, "panel", "p");
         let row = |seq| format!("Row {seq:06}\r\n").into_bytes();
         // Let the host finish each redraw before the viewer reads anything.
         // Each one has far more writes than the socket can accept.
@@ -30454,127 +30512,290 @@ while True:
         app.close();
     }
 
-    /// When a viewed agent floods past `PUSH_QUEUE_CAP` and a slow presence channel stops
-    /// reading, the daemon evicts the channel cleanly outside every send lock (removing it
-    /// from `People` and `agent_viewers` and closing its socket so the client hits EOF rather
-    /// than sitting as a zombie). Reconnecting and re-attaching restores the full screen
-    /// matching the daemon's.
-    #[test]
-    fn overflowing_presence_channel_evicts_cleanly_and_reconnect_restores_full_screen() {
-        let (eng, dir) = test_engine();
-        project(&eng, "site");
+    /// An app's copy of a terminal, kept as the app keeps it: each numbered change applied
+    /// after the last, and the whole screen asked for again where one is missing.
+    struct Copied<'a> {
+        eng: &'a Arc<ArmadaEngine>,
+        who: CallerContext,
+        handle: &'a str,
+        conn: u64,
+        term: olo_rex_vt::GhosttyTerminal,
+        at: u64,
+        asks: u64,
+        /// Whether no change after the last screen asked for has come yet.
+        fresh: bool,
+    }
+
+    impl<'a> Copied<'a> {
+        fn attach(eng: &'a Arc<ArmadaEngine>, who: &CallerContext, handle: &'a str, conn: u64) -> Copied<'a> {
+            let mut copy = Copied { eng, who: who.clone(), handle, conn, term: olo_rex_vt::GhosttyTerminal::new(80, 24).unwrap(), at: 0, asks: 0, fresh: true };
+            copy.ask();
+            copy
+        }
+
+        fn ask(&mut self) {
+            self.asks += 1;
+            let reply = ask(self.eng, &self.who, Request::PtyAttach { tree_id: "site".into(), handle: self.handle.into(), cols: 80, rows: 24, present: Some(self.conn), view_seq: Some(self.asks) });
+            let Some(ResponseData::PtyAttached { snapshot, seq: Some(at), .. }) = reply.data else { panic!("attach {} failed: {reply:?}", self.asks) };
+            self.term = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(snapshot, false, None).expect("the snapshot decodes").0;
+            (self.at, self.fresh) = (at, true);
+        }
+
+        fn take(&mut self, push: ServerPush) {
+            let (ServerPush::PtyOutput { seq: Some(seq), .. } | ServerPush::PtyResized { seq, .. } | ServerPush::PtyScrollback { seq, .. }) = push else { return };
+            if seq > self.at && std::mem::take(&mut self.fresh) {
+                assert_eq!(seq, self.at + 1, "what follows the screen of ask {} is missing its first change", self.asks);
+            }
+            if seq > self.at + 1 {
+                self.ask();
+            } else if seq == self.at + 1 {
+                self.at = seq;
+                if let ServerPush::PtyOutput { bytes, .. } = push {
+                    self.term.vt_write(&bytes);
+                }
+            }
+        }
+
+        fn screen(term: &olo_rex_vt::GhosttyTerminal) -> String {
+            term.format(olo_rex_vt::FormatKind::Plain, false, true).unwrap_or_default()
+        }
+
+        /// What `app` hears applied till the copy shows `words`, and then the host's screen.
+        fn follow(&mut self, app: &mut Present, words: &str) {
+            let deadline = Instant::now() + PTY_TEST_HANG_GUARD;
+            while !Self::screen(&self.term).contains(words) {
+                assert!(Instant::now() < deadline, "the copy never showed {words}, after {} asks", self.asks);
+                self.take(next_push(&mut app.reader).expect("the channel ended"));
+            }
+            let shot = self.eng.ptys.get("site", self.handle).unwrap().snapshot(olo_armada_pty::SNAPSHOT_WAIT).unwrap();
+            let (host, _) = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(shot.bytes, false, None).unwrap();
+            assert_eq!(Self::screen(&self.term), Self::screen(&host), "the copy isn't the host's screen");
+        }
+    }
+
+    /// A program that writes `lines` lines of 3.8 KB and then FINAL-AFTER-FLOOD-N when told
+    /// "flood" the Nth time, and one line at any other word: an agent's terminal in project
+    /// `site`.
+    fn flooding_agent(eng: &Arc<ArmadaEngine>, dir: &std::path::Path, lines: usize) {
+        project(eng, "site");
         let work = dir.join("work");
         std::fs::create_dir_all(&work).unwrap();
-        let cwd = work.to_string_lossy().into_owned();
-
-        let flood_py = r#"import sys
-sys.stdout.write("FLOOD-READY\r\n")
-sys.stdout.flush()
+        let program = format!(
+            r#"import sys
+print("FLOOD-READY", flush=True)
+floods = 0
 for line in sys.stdin:
-    cmd = line.strip()
-    if cmd == "flood":
-        pad = "X" * 3800
-        for i in range(1400):
-            sys.stdout.write(f"FL-{i:04d}-{pad}\r\n")
-            sys.stdout.flush()
-        sys.stdout.write("FINAL-AFTER-FLOOD\r\n")
-        sys.stdout.flush()
-    elif cmd == "after":
-        sys.stdout.write("RECONNECTED-LIVE-LINE\r\n")
-        sys.stdout.flush()
-"#;
-        let mut m = AgentManifest::minimal("site", "flood", CliKind::Command, &cwd);
-        m.flags = vec!["python3".into(), "-u".into(), "-c".into(), flood_py.into()];
+    if line.strip() == "flood":
+        floods += 1
+        for i in range({lines}):
+            print(f"FL-{{i:05d}}-" + "X" * 3800, flush=True)
+        print(f"FINAL-AFTER-FLOOD-{{floods}}", flush=True)
+    else:
+        print("LIVE-" + line.strip().upper(), flush=True)
+"#
+        );
+        let mut m = AgentManifest::minimal("site", "flood", CliKind::Command, work.to_string_lossy().into_owned());
+        m.flags = vec!["python3".into(), "-u".into(), "-c".into(), program];
         m.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
-        assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: m, start_now: true }).ok);
-        until("flood ready", PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", "flood").is_some_and(|s| s.active_bottom_text(20).contains("FLOOD-READY")));
+        assert!(ask(eng, &CallerContext::operator(), Request::AgentUpsert { manifest: m, start_now: true }).ok);
+        until("the program ready", PTY_TEST_HANG_GUARD_SECS, &|| host_shows(eng, "FLOOD-READY"));
+    }
 
-        let dana_caller = person("dana");
-        let dana = dana_caller.user.clone().unwrap();
-        let mut slow = Present::open_scoped(&eng, &dana, None);
-        slow.stream.set_read_timeout(Some(PTY_TEST_HANG_GUARD)).unwrap();
-        let slow_conn = slow.conn;
-        assert!(ask(&eng, &dana_caller, Request::PtyAttach { tree_id: "site".into(), handle: "flood".into(), cols: 80, rows: 24, present: Some(slow_conn), view_seq: Some(1) }).ok);
-        assert_eq!(eng.agent_viewers_of("site", "flood"), vec![slow_conn]);
+    fn host_shows(eng: &Arc<ArmadaEngine>, words: &str) -> bool {
+        eng.ptys.get("site", "flood").is_some_and(|s| s.active_bottom_text(24).contains(words))
+    }
 
-        // Stop reading `slow` and trigger a ~5.3 MB flood from the viewed terminal itself.
-        assert!(
-            ask(
-                &eng,
-                &dana_caller,
-                Request::PtyInput { tree_id: "site".into(), handle: "flood".into(), bytes: b"flood\n".to_vec(), writer: None, seq: 0, typed: false, pty_id: None, keys: Vec::new() }
-            )
-            .ok
-        );
+    fn type_to_flood(eng: &Arc<ArmadaEngine>, who: &CallerContext, words: &str) {
+        let bytes = format!("{words}\n").into_bytes();
+        assert!(ask(eng, who, Request::PtyInput { tree_id: "site".into(), handle: "flood".into(), bytes, writer: None, seq: 0, typed: false, pty_id: None, keys: Vec::new() }).ok);
+    }
 
-        // Wait until the daemon evicts `slow_conn` from People and agent_viewers.
-        until("slow presence channel evicted on overflow", PTY_TEST_HANG_GUARD_SECS, &|| {
-            !eng.people.entries().iter().any(|p| p.places.iter().any(|pl| pl.conn == slow_conn))
-                && !eng.agent_viewers_of("site", "flood").contains(&slow_conn)
-        });
-        until("flood finished on daemon PTY", PTY_TEST_HANG_GUARD_SECS, &|| eng.ptys.get("site", "flood").is_some_and(|s| s.active_bottom_text(24).contains("FINAL-AFTER-FLOOD")));
+    fn here(eng: &ArmadaEngine, conn: u64) -> bool {
+        eng.people.entries().iter().any(|p| p.places.iter().any(|place| place.conn == conn))
+    }
 
-        // Draining `slow`'s socket must reach true EOF (never hang or mistake a timeout for EOF).
-        let mut eof = false;
-        let deadline = Instant::now() + PTY_TEST_HANG_GUARD;
-        while Instant::now() < deadline {
-            match slow.next_raw_line() {
-                Ok(Some(_)) => continue,
-                Ok(None) => {
-                    eof = true;
-                    break;
+    /// The terminal an app shows writes 7.6 MB while the app's link takes nothing, and then
+    /// is quiet. The app stays connected, hears at once of what else happened, finds that it
+    /// missed output, asks for the screen once and has the host's, to its last line. What is
+    /// written next follows with nothing missing. (Its channel was closed instead, and the
+    /// whole host's connection with it, every few seconds: #246.)
+    #[test]
+    fn a_flooded_viewer_stays_connected_and_catches_up_with_one_ask() {
+        let _removed: Removed;
+        let (eng, dir) = test_engine();
+        _removed = Removed(dir.clone());
+        flooding_agent(&eng, &dir, 2000);
+        let dana = person("dana");
+        let mut app = Present::open_scoped(&eng, dana.user.as_ref().unwrap(), None);
+        app.stream.set_read_timeout(Some(PTY_TEST_HANG_GUARD)).unwrap();
+        let mut copy = Copied::attach(&eng, &dana, "flood", app.conn);
+
+        type_to_flood(&eng, &dana, "flood");
+        until("the flood over on the host", PTY_TEST_HANG_GUARD_SECS, &|| host_shows(&eng, "FINAL-AFTER-FLOOD-1"));
+        assert!(here(&eng, app.conn), "the flood put its viewer out");
+        assert_eq!(eng.agent_viewers_of("site", "flood"), [app.conn]);
+
+        eng.broadcast(ServerPush::RemindersChanged { tree_id: "site".into(), handle: "flood".into() });
+        let mut before = 0;
+        loop {
+            match next_push(&mut app.reader).expect("the channel ended") {
+                ServerPush::RemindersChanged { .. } => break,
+                push => {
+                    if let ServerPush::PtyOutput { bytes, .. } = &push {
+                        before += bytes.len();
+                    }
+                    copy.take(push);
                 }
-                Err(e) => panic!("evicted presence channel read failed before EOF: {e}"),
             }
         }
-        assert!(eof, "evicted presence channel did not close its socket with EOF");
-        slow.close();
+        // (What the socket and the writer's buffer already had, and no more.)
+        assert!(before < 1 << 20, "the host's news waited behind {before} bytes of the terminal's");
 
-        // Reconnect, re-attach, and verify snapshot + live output match the daemon's screen.
-        let mut fresh = Present::open_scoped(&eng, &dana, Some(slow_conn));
-        fresh.stream.set_read_timeout(Some(PTY_TEST_HANG_GUARD)).unwrap();
-        let reply = ask(&eng, &dana_caller, Request::PtyAttach { tree_id: "site".into(), handle: "flood".into(), cols: 80, rows: 24, present: Some(fresh.conn), view_seq: Some(2) });
-        let Some(ResponseData::PtyAttached { snapshot, cols: _, rows: _, seq: Some(at), .. }) = reply.data else {
-            panic!("re-attach failed: {reply:?}");
+        copy.follow(&mut app, "FINAL-AFTER-FLOOD-1");
+        assert_eq!(copy.asks, 2, "one ask as it opened, and one to catch up");
+        type_to_flood(&eng, &dana, "after");
+        copy.follow(&mut app, "LIVE-AFTER");
+        assert_eq!(copy.asks, 2, "a change went missing once the app had caught up");
+        app.close();
+    }
+
+    /// A terminal that floods again and again, its viewer reading nothing till each flood is
+    /// over: each time the app hears the host's other news first, finds that it missed
+    /// output, asks for the screen once and has the host's, with the terminal's next change
+    /// right after it, on the same channel all along.
+    #[test]
+    fn a_viewer_behind_again_and_again_keeps_its_channel_and_hears_the_hosts_news_first() {
+        let _removed: Removed;
+        let (eng, dir) = test_engine();
+        _removed = Removed(dir.clone());
+        flooding_agent(&eng, &dir, 2000);
+        let dana = person("dana");
+        let mut app = Present::open_scoped(&eng, dana.user.as_ref().unwrap(), None);
+        app.stream.set_read_timeout(Some(PTY_TEST_HANG_GUARD)).unwrap();
+        let mut copy = Copied::attach(&eng, &dana, "flood", app.conn);
+        for round in 1..=4 {
+            let last = format!("FINAL-AFTER-FLOOD-{round}");
+            type_to_flood(&eng, &dana, "flood");
+            until("the flood over on the host", PTY_TEST_HANG_GUARD_SECS, &|| host_shows(&eng, &last));
+            assert!(here(&eng, app.conn), "round {round}: the flood put its viewer out");
+            eng.broadcast(ServerPush::SlotsChanged);
+            let asks = copy.asks;
+            loop {
+                match next_push(&mut app.reader).expect("the channel ended") {
+                    ServerPush::SlotsChanged => break,
+                    push => copy.take(push),
+                }
+            }
+            assert_eq!(copy.asks, asks, "round {round}: the host's news came after all that was kept of the terminal's");
+            copy.follow(&mut app, &last);
+            assert_eq!(copy.asks, asks + 1, "round {round}: asks to catch up");
+            type_to_flood(&eng, &dana, &format!("after-{round}"));
+            copy.follow(&mut app, &format!("LIVE-AFTER-{round}"));
+            assert_eq!(copy.asks, asks + 1, "round {round}: a change went missing once the app had caught up");
+        }
+        app.close();
+    }
+
+    /// An agent stopped with its viewer far behind: the app hears of the end, then of what was
+    /// queued, and finds that it missed something of a terminal the host no longer has. It is
+    /// told so by the code it knows this by, and keeps its last screen
+    /// (`a_run_stopped_while_its_app_was_behind_keeps_its_last_screen`).
+    #[test]
+    fn a_viewer_behind_as_its_agent_is_stopped_hears_the_end_and_that_nothing_is_left_to_ask() {
+        let _removed: Removed;
+        let (eng, dir) = test_engine();
+        _removed = Removed(dir.clone());
+        flooding_agent(&eng, &dir, 2000);
+        let dana = person("dana");
+        let mut app = Present::open_scoped(&eng, dana.user.as_ref().unwrap(), None);
+        app.stream.set_read_timeout(Some(PTY_TEST_HANG_GUARD)).unwrap();
+        let copy = Copied::attach(&eng, &dana, "flood", app.conn);
+        type_to_flood(&eng, &dana, "flood");
+        until("the flood over on the host", PTY_TEST_HANG_GUARD_SECS, &|| host_shows(&eng, "FINAL-AFTER-FLOOD-1"));
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "flood".into(), tree_subtree: false }).ok);
+        let (mut ended, mut at) = (false, copy.at);
+        loop {
+            match next_push(&mut app.reader).expect("the channel ended") {
+                ServerPush::AgentUpdated(agent) => ended = !agent.state.is_live(),
+                ServerPush::PtyOutput { seq: Some(seq), .. } if seq > at + 1 => break,
+                ServerPush::PtyOutput { seq: Some(seq), .. } => at = seq,
+                _ => {}
+            }
+        }
+        assert!(ended, "the end waited behind the output");
+        let reply = ask(&eng, &dana, Request::PtyAttach { tree_id: "site".into(), handle: "flood".into(), cols: 80, rows: 24, present: Some(app.conn), view_seq: Some(9) });
+        assert_eq!(reply.error_code.as_deref(), Some("no_live_pty"));
+        assert!(here(&eng, app.conn));
+        app.close();
+    }
+
+    /// A link that stalls for a moment on a busy host is no reason to let its app go: a
+    /// thousand small changes of the host's agents and forty of a project's megabyte of
+    /// pins wait, and come when it goes on, the pins as they are last. (Each counted for the
+    /// same 8 KiB, 513 of any kind closed the channel.)
+    #[test]
+    fn a_stalled_app_of_a_busy_host_is_told_all_it_missed() {
+        let (eng, _dir) = test_engine();
+        let mut app = Present::open_scoped(&eng, person("dana").user.as_ref().unwrap(), None);
+        app.stream.set_read_timeout(Some(PTY_TEST_HANG_GUARD)).unwrap();
+        let pin = |n: usize| -> olo_armada_proto::PinInfo {
+            serde_json::from_value(serde_json::json!({
+                "tree_id": "site", "name": "status", "title": "Status", "owner": "lead",
+                "data": { "n": n, "rows": "r".repeat(1 << 20) }, "created_at": 0, "updated_at": 0, "data_updated_at": 0,
+            }))
+            .unwrap()
         };
-        assert_eq!(eng.agent_viewers_of("site", "flood"), vec![fresh.conn]);
-
-        let (mut term, _) = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(snapshot, false, None).expect("snapshot decodes");
-        let screen_of = |t: &olo_rex_vt::GhosttyTerminal| t.format(olo_rex_vt::FormatKind::Plain, false, true).unwrap_or_default();
-        assert!(
-            screen_of(&term).contains("FINAL-AFTER-FLOOD"),
-            "re-attached snapshot missed FINAL-AFTER-FLOOD: {:?}",
-            screen_of(&term)
-        );
-
-        assert!(
-            ask(
-                &eng,
-                &dana_caller,
-                Request::PtyInput { tree_id: "site".into(), handle: "flood".into(), bytes: b"after\n".to_vec(), writer: None, seq: 0, typed: false, pty_id: None, keys: Vec::new() }
-            )
-            .ok
-        );
-        let mut last_seq = at;
-        let deadline = Instant::now() + PTY_TEST_HANG_GUARD;
-        while !screen_of(&term).contains("RECONNECTED-LIVE-LINE") {
-            assert!(Instant::now() < deadline, "reconnected channel never received live output after snapshot");
-            if let Some(ServerPush::PtyOutput { handle, bytes, seq: Some(q), .. }) = next_push(&mut fresh.reader)
-                && handle == "flood"
-                && q > last_seq
-            {
-                assert_eq!(q, last_seq + 1, "missing seq between {last_seq} and {q}");
-                term.vt_write(&bytes);
-                last_seq = q;
+        for n in 0..1000 {
+            eng.broadcast(ServerPush::RemindersChanged { tree_id: "site".into(), handle: format!("a-{n}") });
+            if n % 25 == 24 {
+                eng.broadcast(ServerPush::PinsUpdated { tree_id: "site".into(), pins: vec![pin(n / 25)], bands: Vec::new() });
             }
         }
-        let host_shot = eng.ptys.get("site", "flood").unwrap().snapshot(olo_armada_pty::SNAPSHOT_WAIT).unwrap();
-        let (host_term, _) = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(host_shot.bytes, false, None).expect("host snapshot decodes");
-        assert_eq!(screen_of(&term), screen_of(&host_term), "reconnected terminal copy did not match daemon's screen");
+        assert!(here(&eng, app.conn), "a stalled app was let go");
+        let (mut agents, mut pins) = (0, None);
+        while agents < 1000 || pins != Some(39) {
+            match next_push(&mut app.reader).expect("the channel ended") {
+                ServerPush::RemindersChanged { handle, .. } => {
+                    assert_eq!(handle, format!("a-{agents}"), "the host's news out of order");
+                    agents += 1;
+                }
+                ServerPush::PinsUpdated { pins: told, .. } => pins = told[0].data["n"].as_u64(),
+                _ => {}
+            }
+        }
+        app.close();
+    }
 
-        fresh.close();
-        drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
+    /// An app that reads nothing at all is still let go once the host's news fills its lane,
+    /// and one from before scoped terminals once its only lane is full of output, which it
+    /// has no way to miss and find again. Each reads the end of its channel, and is no longer
+    /// here, with no lock held as it goes (a debug build panics at one).
+    #[test]
+    fn an_app_that_reads_nothing_and_an_older_one_flooded_are_let_go() {
+        for scoped in [true, false] {
+            let (eng, _dir) = test_engine();
+            let dana = person("dana").user.unwrap();
+            let mut app = if scoped { Present::open_scoped(&eng, &dana, None) } else { Present::open(&eng, &dana, None, None) };
+            app.stream.set_read_timeout(Some(PTY_TEST_HANG_GUARD)).unwrap();
+            let conn = app.conn;
+            shows(&eng, conn, "a", "p");
+            let output = |seq| ServerPush::PtyOutput { tree_id: "t".into(), handle: "a".into(), pty_id: Some("p".into()), seq: Some(seq), bytes: vec![b'x'; 4096] };
+            let mut pushed = 0;
+            while here(&eng, conn) {
+                pushed += 1;
+                assert!(pushed < 20_000, "scoped {scoped}: an app that reads nothing is never let go");
+                eng.to_agent_viewers(output(pushed));
+                if scoped {
+                    eng.broadcast(ServerPush::SlotsChanged);
+                }
+            }
+            assert_eq!(eng.agent_viewers_of("t", "a"), Vec::<u64>::new(), "scoped {scoped}");
+            while app.next_raw_line().expect("its channel's end, not a silence").is_some() {}
+            let again = Present::open_opts(&eng, &dana, None, Some(conn), Vec::new(), scoped);
+            assert!(here(&eng, again.conn));
+            again.close();
+            app.close();
+        }
     }
 
     #[test]

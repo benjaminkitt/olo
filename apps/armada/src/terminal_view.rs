@@ -517,9 +517,14 @@ impl TerminalView {
 
     /// Whether its program's cursor is drawn. A job's kept output has none (its
     /// writer never had a terminal, and nobody types into it): a box after its last
-    /// words said nothing.
-    pub fn set_cursor_shown(&mut self, shown: bool) {
-        self.cursor_shown = shown;
+    /// words said nothing. An ended run's last screen has none either, whatever its program
+    /// left on: the terminal itself is never told, as what is written to it can end in the
+    /// middle of a sequence that the next write goes on with.
+    pub fn set_cursor_shown(&mut self, shown: bool, cx: &mut Cx<Self>) {
+        if self.cursor_shown != shown {
+            self.cursor_shown = shown;
+            cx.invalidate();
+        }
     }
 
     /// Makes the terminal read only, or ends that (a sign-in whose program has ended).
@@ -715,9 +720,16 @@ impl TerminalView {
     pub fn install_agent(&mut self, term: GhosttyTerminal, run: Option<&str>, cx: &mut Cx<Self>) {
         let keep = run.is_some() && self.run.as_deref() == run && term.dec_mode(2026);
         let previous = keep.then(|| (std::mem::take(&mut self.drawn.get_mut().frame), self.updating_since));
+        // (Held still where a change after this screen is missing: it goes to the same run
+        // once the copy is whole.)
+        let held = self.held.take().filter(|held| run == Some(&held.pty));
         self.paths.forget();
         self.install(term, run.is_some(), cx);
         self.run = run.map(str::to_owned);
+        if held.is_some() {
+            self.held = held;
+            self.held_rev = self.held_rev.wrapping_add(1);
+        }
         if let Some((frame, since)) = previous {
             self.drawn.get_mut().frame = frame;
             self.held_from_previous = true;
@@ -1066,6 +1078,12 @@ impl TerminalView {
     #[cfg(test)]
     pub(crate) fn copy_text(&self) -> String {
         self.drawn.borrow().term.format(olo_rex_vt::FormatKind::Plain, false, true).unwrap_or_default()
+    }
+
+    /// Whether a cursor is drawn where the copy's program shows one.
+    #[cfg(test)]
+    pub(crate) fn draws_cursor(&self) -> bool {
+        self.cursor_shown && self.drawn.borrow().term.dec_mode(25)
     }
 
     /// How many of the copy's top rows the last paint left out above the pane, at its
