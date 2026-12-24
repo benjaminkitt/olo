@@ -2220,16 +2220,6 @@ enum DeviceAddError {
     PrimaryGpuMissing,
 }
 
-/// What apps are offered for a display whose GPU they mostly don't draw
-/// with, linear left out: that GPU's layouts and the primary GPU's, in one
-/// tranche. Mesa's Vulkan driver reads only the first tranche that has its
-/// format and never looks further, so with the display's layouts alone in
-/// it an app on the primary GPU can't make a swapchain, and its window
-/// stays on the last frame it drew.
-fn layouts_without_linear(primary: &FormatSet, display: &FormatSet) -> FormatSet {
-    display.iter().chain(primary.iter()).filter(|f| f.modifier != Modifier::Linear).copied().collect()
-}
-
 fn get_surface_dmabuf_feedback(
     primary_gpu: DrmNode,
     render_node: Option<DrmNode>,
@@ -2238,47 +2228,82 @@ fn get_surface_dmabuf_feedback(
     surface: &DrmSurface,
 ) -> Option<SurfaceDmabufFeedback> {
     let primary_formats = gpus.single_renderer(&primary_gpu).ok()?.dmabuf_formats();
-    let render_formats = if let Some(render_node) = render_node {
+    let composer = if let Some(render_node) = render_node {
         let mut renderer = gpus.single_renderer(&render_node).ok()?;
-        let formats = renderer.dmabuf_formats();
-        // A display on a GPU apps don't draw with, whose driver reads a
-        // linear buffer only where its rows are a length it takes
-        // (NVIDIA's: `GlesRenderer::linear_rows`): apps aren't offered
-        // linear buffers for it. An app drawing with the primary GPU
-        // would take the offer (linear is the one layout both know), draw
-        // slower for it, and its window come out sheared at most widths.
-        // It's offered the primary GPU's own layouts instead, and the
-        // frame is copied into a buffer that GPU reads. An app drawing
-        // with that GPU itself never chose linear (it can't draw into it).
-        if render_node != primary_gpu && AsMut::<GlesRenderer>::as_mut(&mut renderer).linear_rows() > 1 { layouts_without_linear(&primary_formats, &formats) } else { formats }
+        let linear_rows = AsMut::<GlesRenderer>::as_mut(&mut renderer).linear_rows();
+        Some(Composer { device: render_node.dev_id(), formats: renderer.dmabuf_formats(), linear_rows })
     } else {
-        FormatSet::default()
+        None
     };
+    let planes = Planes {
+        device: surface.device_fd().dev_id().unwrap(),
+        node: scanout_node.dev_id(),
+        formats: surface.plane_info().formats.iter().copied().chain(surface.planes().overlay.iter().flat_map(|p| p.formats.iter().copied())).collect(),
+    };
+    Some(surface_dmabuf_feedback(primary_gpu.dev_id(), primary_formats, composer, planes))
+}
 
+/// The GPU that composes a display's frames, for what its windows are
+/// offered: what it reads, and how long it wants a linear buffer's rows
+/// (`GlesRenderer::linear_rows`).
+struct Composer {
+    device: libc::dev_t,
+    formats: FormatSet,
+    linear_rows: u32,
+}
+
+/// A display's planes, for what its windows are offered.
+struct Planes {
+    device: libc::dev_t,
+    node: libc::dev_t,
+    formats: FormatSet,
+}
+
+/// The buffers the windows on a display are offered to draw into, best
+/// first: while they're composed, and when one could go on a plane.
+fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet, composer: Option<Composer>, planes: Planes) -> SurfaceDmabufFeedback {
+    let builder = DmabufFeedbackBuilder::new(primary_gpu, primary_formats.clone());
+
+    // A display on a GPU apps don't draw with, whose driver reads a
+    // linear buffer only where its rows are a length it takes (NVIDIA's):
+    // apps are offered what the primary GPU reads, and no more. It checks
+    // every buffer that comes in, and the frame is copied into one that
+    // GPU reads. That GPU's own layouts first (as this was) left an app
+    // on the primary GPU nothing to draw into: Mesa's Vulkan driver reads
+    // no further than the first tranche with its format, so making a
+    // swapchain failed and the window stayed on the last frame it drew.
+    // Nor can both GPUs' layouts share a tranche: it says which GPU will
+    // read the buffer, and neither reads the other's.
+    if let Some(composer) = &composer
+        && composer.device != primary_gpu
+        && composer.linear_rows > 1
+    {
+        let feedback = builder.build().unwrap();
+        return SurfaceDmabufFeedback { render_feedback: feedback.clone(), scanout_feedback: feedback };
+    }
+
+    let (render_device, render_formats) = composer.map(|c| (c.device, c.formats)).unzip();
+    let render_formats = render_formats.unwrap_or_default();
     let all_render_formats = primary_formats.iter().chain(render_formats.iter()).copied().collect::<FormatSet>();
-
-    let planes = surface.planes().clone();
 
     // We limit the scan-out tranche to formats we can also render from
     // so that there is always a fallback render path available in case
     // the supplied buffer can not be scanned out directly
-    let planes_formats =
-        surface.plane_info().formats.iter().copied().chain(planes.overlay.into_iter().flat_map(|p| p.formats)).collect::<FormatSet>().intersection(&all_render_formats).copied().collect::<FormatSet>();
+    let planes_formats = planes.formats.intersection(&all_render_formats).copied().collect::<FormatSet>();
 
-    let builder = DmabufFeedbackBuilder::new(primary_gpu.dev_id(), primary_formats);
-    let render_feedback = if let Some(render_node) = render_node {
-        builder.clone().add_preference_tranche(render_node.dev_id(), zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6).build().unwrap()
+    let render_feedback = if let Some(render_device) = render_device {
+        builder.clone().add_preference_tranche(render_device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats.clone(), 3u32..=6).build().unwrap()
     } else {
         builder.clone().build().unwrap()
     };
 
     let scanout_feedback = builder
-        .add_preference_tranche(surface.device_fd().dev_id().unwrap(), zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6)
-        .add_preference_tranche(scanout_node.dev_id(), zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6)
+        .add_preference_tranche(planes.device, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Scanout, planes_formats, 4u32..=6)
+        .add_preference_tranche(planes.node, zwp_linux_dmabuf_feedback_v1::TrancheFlags::Sampling, render_formats, 4u32..=6)
         .build()
         .unwrap();
 
-    Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
+    SurfaceDmabufFeedback { render_feedback, scanout_feedback }
 }
 
 #[derive(Default)]
@@ -4146,26 +4171,6 @@ impl<'a> smithay::backend::renderer::element::RenderElement<UdevRenderer<'a>> fo
 mod tests {
     use super::{ConnectorAction, ConnectorChange};
 
-    /// Apps draw with Intel's GPU and the display is on NVIDIA's, which
-    /// have only linear in common. Every format has to come with a layout
-    /// each GPU can draw into, and linear stays out.
-    #[test]
-    fn a_display_on_another_gpu_offers_layouts_both_can_draw() {
-        use super::{FormatSet, Modifier, SUPPORTED_FORMATS};
-        use smithay::backend::allocator::Format;
-        let set = |modifiers: &[Modifier]| SUPPORTED_FORMATS.iter().flat_map(|&code| modifiers.iter().map(move |&modifier| Format { code, modifier })).collect::<FormatSet>();
-        let intel = [Modifier::I915_x_tiled, Modifier::I915_y_tiled];
-        let nvidia = [Modifier::Nvidia_16bx2_block_four_gob];
-        let with_linear = |own: &[Modifier]| set(&[&[Modifier::Linear], own].concat());
-
-        let offered = super::layouts_without_linear(&with_linear(&intel), &with_linear(&nvidia));
-
-        for own in [&intel[..], &nvidia[..]] {
-            assert!(set(own).iter().all(|f| offered.contains(f)), "{own:?} missing from {offered:?}");
-        }
-        assert!(offered.iter().all(|f| f.modifier != Modifier::Linear));
-    }
-
     /// A display's mode is kept at a restart (`OLO_KEEP_MODES`) when the
     /// CRTC shows its timings, whatever the kernel's type bits and name
     /// say (a CRTC's mode and its connector's list differ in those).
@@ -4940,6 +4945,200 @@ mod tests {
             _: &wayland_client::QueueHandle<Self>,
         ) {
         }
+    }
+
+    /// A tranche as a client hears it.
+    #[derive(Debug, Default, Clone, PartialEq)]
+    struct Tranche {
+        device: libc::dev_t,
+        flags: u32,
+        formats: Vec<smithay::backend::allocator::Format>,
+    }
+
+    /// A client asking what it is offered: the device named as the main
+    /// one (to version 5), the table, and the tranches in their order.
+    #[derive(Default)]
+    struct FeedbackClient {
+        global: Option<u32>,
+        main_device: Option<libc::dev_t>,
+        table: Vec<smithay::backend::allocator::Format>,
+        pending: Tranche,
+        tranches: Vec<Tranche>,
+        done: bool,
+    }
+
+    impl wayland_client::Dispatch<wayland_client::protocol::wl_registry::WlRegistry, ()> for FeedbackClient {
+        fn event(
+            state: &mut Self,
+            _: &wayland_client::protocol::wl_registry::WlRegistry,
+            event: wayland_client::protocol::wl_registry::Event,
+            _: &(),
+            _: &wayland_client::Connection,
+            _: &wayland_client::QueueHandle<Self>,
+        ) {
+            if let wayland_client::protocol::wl_registry::Event::Global { name, interface, .. } = event
+                && interface == "zwp_linux_dmabuf_v1"
+            {
+                state.global = Some(name);
+            }
+        }
+    }
+
+    wayland_client::delegate_noop!(FeedbackClient: ignore wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1);
+
+    impl wayland_client::Dispatch<wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, ()> for FeedbackClient {
+        fn event(
+            state: &mut Self,
+            _: &wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1,
+            event: wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_feedback_v1::Event,
+            _: &(),
+            _: &wayland_client::Connection,
+            _: &wayland_client::QueueHandle<Self>,
+        ) {
+            use std::os::unix::fs::FileExt as _;
+            use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_feedback_v1::Event;
+            let device = |bytes: Vec<u8>| libc::dev_t::from_ne_bytes(bytes.try_into().unwrap());
+            match event {
+                Event::MainDevice { device: named } => state.main_device = Some(device(named)),
+                Event::FormatTable { fd, size } => {
+                    let mut table = vec![0; size as usize];
+                    std::fs::File::from(fd).read_exact_at(&mut table, 0).unwrap();
+                    let format = |row: &[u8; 16]| smithay::backend::allocator::Format {
+                        code: u32::from_ne_bytes(row[..4].try_into().unwrap()).try_into().unwrap(),
+                        modifier: u64::from_ne_bytes(row[8..].try_into().unwrap()).into(),
+                    };
+                    state.table = table.as_chunks().0.iter().map(format).collect();
+                }
+                Event::TrancheTargetDevice { device: named } => state.pending.device = device(named),
+                Event::TrancheFlags { flags } => state.pending.flags = flags.into(),
+                Event::TrancheFormats { indices } => {
+                    state.pending.formats = indices.as_chunks().0.iter().map(|&i| state.table[u16::from_ne_bytes(i) as usize]).collect();
+                }
+                Event::TrancheDone => state.tranches.push(std::mem::take(&mut state.pending)),
+                Event::Done => state.done = true,
+                _ => {}
+            }
+        }
+    }
+
+    /// What a client of this version of linux-dmabuf hears of `feedback`.
+    fn heard(feedback: &smithay::wayland::dmabuf::DmabufFeedback, version: u32) -> FeedbackClient {
+        let mut display: super::Display<DmabufTestServer> = super::Display::new().unwrap();
+        let mut display_handle = display.handle();
+        let mut dmabuf_state = super::DmabufState::new();
+        let global = dmabuf_state.create_global_with_default_feedback::<DmabufTestServer>(&display_handle, feedback);
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        display_handle.insert_client(ours, std::sync::Arc::new(crate::state::ClientState::default())).unwrap();
+        let mut server = DmabufTestServer { display_handle, dmabuf_state: Some((dmabuf_state, global)) };
+
+        let conn = wayland_client::Connection::from_socket(theirs).unwrap();
+        let mut queue = conn.new_event_queue::<FeedbackClient>();
+        let qh = queue.handle();
+        let registry = conn.display().get_registry(&qh, ());
+        let mut client = FeedbackClient::default();
+        let mut turn = |client: &mut FeedbackClient| {
+            conn.flush().unwrap();
+            display.dispatch_clients(&mut server).unwrap();
+            display.flush_clients().unwrap();
+            queue.prepare_read().unwrap().read().unwrap();
+            queue.dispatch_pending(client).unwrap();
+        };
+        turn(&mut client);
+        let dmabuf = registry.bind::<wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _, _>(client.global.unwrap(), version, &qh, ());
+        dmabuf.get_default_feedback(&qh, ());
+        turn(&mut client);
+        assert!(client.done, "version {version} didn't hear it all");
+        client
+    }
+
+    const INTEL: libc::dev_t = libc::makedev(226, 128);
+    const NVIDIA: libc::dev_t = libc::makedev(226, 129);
+    const NVIDIA_CARD: libc::dev_t = libc::makedev(226, 1);
+
+    fn formats(of: &[(super::Fourcc, &[super::Modifier])]) -> super::FormatSet {
+        of.iter().flat_map(|&(code, modifiers)| modifiers.iter().map(move |&modifier| smithay::backend::allocator::Format { code, modifier })).collect()
+    }
+
+    /// Two GPUs with only linear in common. Intel's has a format with no
+    /// layout of its own (`Abgr2101010`), and NVIDIA's one Intel's hasn't
+    /// (`Rgb565`).
+    fn intel_formats() -> super::FormatSet {
+        use super::{Fourcc, Modifier};
+        let own = [Modifier::Linear, Modifier::I915_x_tiled, Modifier::I915_y_tiled, Modifier::Invalid];
+        formats(&[(Fourcc::Argb8888, &own), (Fourcc::Xrgb8888, &own), (Fourcc::Abgr2101010, &[Modifier::Linear, Modifier::Invalid])])
+    }
+
+    fn nvidia_formats() -> super::FormatSet {
+        use super::{Fourcc, Modifier};
+        let own = [Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear, Modifier::Invalid];
+        formats(&[(Fourcc::Argb8888, &own), (Fourcc::Xrgb8888, &own), (Fourcc::Abgr2101010, &own), (Fourcc::Rgb565, &own)])
+    }
+
+    /// What the windows on a display of NVIDIA's are offered, its planes
+    /// taking only NVIDIA's own layouts.
+    fn on_nvidias_display(linear_rows: u32) -> super::SurfaceDmabufFeedback {
+        use super::{Composer, Fourcc, Modifier, Planes};
+        let planes = formats(&[(Fourcc::Argb8888, &[Modifier::Nvidia_16bx2_block_four_gob]), (Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob])]);
+        super::surface_dmabuf_feedback(
+            INTEL,
+            intel_formats(),
+            Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }),
+            Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: planes },
+        )
+    }
+
+    /// Apps draw with Intel's GPU and the display is on NVIDIA's: they're
+    /// offered what Intel's reads, said to be for Intel's, and nothing
+    /// before it, whether the window is composed or could go on a plane.
+    /// So the first tranche with a format, where Mesa's Vulkan driver
+    /// stops, has a layout the app can draw into.
+    #[test]
+    fn windows_on_another_gpus_display_are_offered_the_primary_gpus_layouts() {
+        use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
+        let super::SurfaceDmabufFeedback { render_feedback, scanout_feedback } = on_nvidias_display(32);
+        for (which, feedback) in [("render", render_feedback), ("scanout", scanout_feedback)] {
+            for version in 4..=6 {
+                let heard = heard(&feedback, version);
+                for code in intel_formats().iter().map(|f| f.code) {
+                    let first = heard.tranches.iter().find(|t| t.formats.iter().any(|f| f.code == code)).unwrap();
+                    let drawable = |f: &smithay::backend::allocator::Format| f.code == code && f.modifier != super::Modifier::Invalid && intel_formats().contains(f);
+                    assert!(first.formats.iter().any(drawable), "{which}, version {version}: Intel's GPU can't draw {code:?} in {first:?}");
+                }
+                for tranche in &heard.tranches {
+                    let read = if tranche.device == INTEL { intel_formats() } else { nvidia_formats() };
+                    assert!(tranche.formats.iter().all(|f| read.contains(f)), "{which}, version {version}: a layout the GPU named doesn't read in {tranche:?}");
+                }
+                // (Version 6 names no main device, and says what each
+                // tranche's device is for.)
+                let (main_device, flags) = if version < 6 { (Some(INTEL), 0) } else { (None, TrancheFlags::Sampling.bits()) };
+                assert_eq!(heard.main_device, main_device, "{which}, version {version}");
+                assert_eq!(heard.tranches, [Tranche { device: INTEL, flags, formats: intel_formats().iter().copied().collect() }], "{which}, version {version}");
+            }
+        }
+    }
+
+    /// A display's GPU that reads any linear buffer goes on being offered
+    /// first, its planes before it: a buffer both GPUs know is shown with
+    /// no copy.
+    #[test]
+    fn a_gpu_that_reads_any_linear_buffer_has_its_layouts_offered_first() {
+        let super::SurfaceDmabufFeedback { render_feedback, scanout_feedback } = on_nvidias_display(1);
+        let devices = |feedback| heard(feedback, 6).tranches.iter().map(|t| t.device).collect::<Vec<_>>();
+        assert_eq!(devices(&render_feedback), [NVIDIA, INTEL]);
+        assert_eq!(devices(&scanout_feedback), [NVIDIA_CARD, NVIDIA_CARD, INTEL]);
+    }
+
+    /// Nor does the primary GPU's own display change, however long its
+    /// driver wants a linear buffer's rows: its planes come first.
+    #[test]
+    fn the_primary_gpus_own_display_offers_its_planes_first() {
+        use super::{Composer, Fourcc, Modifier, Planes};
+        let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
+        let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows: 32 };
+        let feedback = super::surface_dmabuf_feedback(NVIDIA, nvidia_formats(), Some(composer), planes);
+        let scanout = heard(&feedback.scanout_feedback, 6).tranches;
+        assert_eq!((scanout[0].device, scanout[0].formats.len()), (NVIDIA_CARD, 2));
+        assert_eq!(heard(&feedback.render_feedback, 6).tranches.iter().map(|t| t.device).collect::<Vec<_>>(), [NVIDIA]);
     }
 
     /// A Wayland client connecting while the compositor waits for seat
