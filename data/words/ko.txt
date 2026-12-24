@@ -33361,6 +33361,9 @@ Keep only the latest matching notification
 Layout
 배치
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+옆 가장자리에서 놓으면 화면 절반, 모서리에서는 ¼, 위쪽에서는 화면 전체를 차지합니다.
+
 Main windows:
 기본 창 수:
 
@@ -33420,6 +33423,9 @@ Show the placement guide when dragging a tab
 
 Skip spacing for a single auto-tiled window
 자동 타일 배치된 창이 하나면 여백 없애기
+
+Snap at screen edges
+화면 가장자리에 맞춤
 
 Spacing
 간격

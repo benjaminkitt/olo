@@ -33680,6 +33680,9 @@ Conserva solo l’ultima notifica identica
 Layout
 Disposizione
 
+Let go at a side for half the screen, in a corner for a quarter, or at the top for all of it.
+Rilascia su un lato per metà schermo, in un angolo per un quarto o in alto per tutto lo schermo.
+
 Main windows:
 Finestre principali:
 
@@ -33739,6 +33742,9 @@ Mostra la guida al posizionamento quando trascini una scheda
 
 Skip spacing for a single auto-tiled window
 Nessuno spazio per una sola finestra affiancata automaticamente
+
+Snap at screen edges
+Aggancia ai bordi dello schermo
 
 Spacing
 Spaziatura

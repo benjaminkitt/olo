@@ -1422,7 +1422,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// The smallest frame `window`'s app draws it at (its group's), with
     /// no floor of Olo's.
-    fn least_frame(&self, window: &WindowElement) -> Size<i32, Logical> {
+    pub(super) fn least_frame(&self, window: &WindowElement) -> Size<i32, Logical> {
         use smithay::wayland::{compositor::with_states, shell::xdg::SurfaceCachedState};
         let least = |w: &WindowElement| w.wl_surface().map(|s| with_states(&s, |st| st.cached_state.get::<SurfaceCachedState>().current().min_size)).unwrap_or_default();
         // (Its group's as it is about to be: windows coming back from

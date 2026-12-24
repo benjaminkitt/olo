@@ -59,6 +59,11 @@ pub struct PointerMoveSurfaceGrab<BackendData: Backend + 'static> {
     /// How many times its window had been put away as the grab began
     /// (`WindowMeta::parkings`): `put_away` tells by it.
     pub parkings: u64,
+    /// A finger works the pointer that moves it: it made the press that
+    /// reached the seat, the first of that button's, and not a mouse
+    /// beside a finger resting on the screen. Its band at the screen's
+    /// edges is a finger's, as for a window that takes touch.
+    pub finger: bool,
 }
 
 /// `delta` is past `distance` (a move, not a click).
@@ -504,7 +509,7 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             // pointer (taken from inside, the pointer where it was on it).
             // One with no places (`snap_begin`), zoomed, unzooms as it's
             // taken away, under the pointer.
-            match data.snap_begin(&self.window, from, self.start_data.location, event.location, self.inside) {
+            match data.snap_begin(&self.window, from, self.start_data.location, event.location, self.inside, self.finger) {
                 Some(at) => self.initial_window_location = at,
                 None => {
                     if data.unzoom_to_move(&self.window) {
@@ -528,7 +533,9 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
         // the pointer is back where it took hold.
         let new_location = if self.inside { data.below_display_top(moved, event.location) } else { moved };
         // Move the guide to another display if the pointer crossed onto
-        // one; pointer position never places or resizes the window.
+        // one; pointer position never places or resizes the window (at an
+        // edge of the screen, with “Snap at screen edges” on, it shows
+        // where letting go puts it).
         data.snap_motion(&self.window, event.location);
 
         // (Still on its way back under the pointer, out of a place: there
@@ -543,8 +550,9 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             return;
         }
         // Over another of its app's windows (a window let go on another's
-        // tab strip becomes tabs there): its app is told.
-        let over = data.own_window_under(&self.window, event.location);
+        // tab strip becomes tabs there): its app is told. Not while an
+        // edge's outline shows, since letting go puts it there.
+        let over = if data.snap_at_edge(&self.window) { None } else { data.own_window_under(&self.window, event.location) };
         if over.is_some() || self.over.is_some() {
             crate::window_drop::tell(&self.window, over.as_ref().map(|(w, at)| (w, *at)), false);
         }
@@ -675,18 +683,20 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
         // Let go where it was taken: a move by hand, counted
         // (`WindowMeta::counted_move`).
         self.window.meta().counted_move();
-        // Placed by a drag-guide key: it's there (`snap`).
+        // Placed by a drag-guide key, or let go at an edge's outline:
+        // it's there (`snap`).
+        // (Over another window's tab, while it shows so: an edge's zone
+        // shown with the pointer still takes that away, `snap_relay`.)
+        let hovering = self.window.meta().ghost.replace(false);
         if data.snap_end(&self.window, super::snap::End::Dropped) {
-            self.window.meta().ghost.set(false);
-            if self.over.take().is_some() {
+            if self.over.take().is_some() && hovering {
                 crate::window_drop::tell(&self.window, None, false);
             }
             return;
         }
-        if let Some((onto, at)) = self.over.take() {
+        if let Some((onto, at)) = self.over.take().filter(|_| hovering) {
             crate::window_drop::tell(&self.window, Some((&onto, at)), true);
         }
-        self.window.meta().ghost.set(false);
         data.auto_dropped(&self.window, self.last_location);
     }
 }
@@ -784,7 +794,7 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
             // (Its places come up, as when it's moved by the pointer:
             // `snap`.)
             let from = data.space.element_geometry(&self.window).unwrap_or_default();
-            match data.snap_begin(&self.window, from, self.start_data.location, event.location, false) {
+            match data.snap_begin(&self.window, from, self.start_data.location, event.location, false, true) {
                 Some(at) => self.initial_window_location = at,
                 None => {
                     if data.unzoom_to_move(&self.window) {
@@ -845,8 +855,8 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
             self.abandon(data);
             return;
         }
-        // Let go in a place's pad: it's there; taken away: as it was
-        // (`snap`).
+        // Placed by a key, or let go at an edge's outline: it's there;
+        // taken away: as it was (`snap`).
         let how = if cancelled { super::snap::End::Cancelled } else { super::snap::End::Dropped };
         if !cancelled {
             self.window.meta().counted_move();

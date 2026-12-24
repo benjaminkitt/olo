@@ -2563,6 +2563,9 @@ pub struct Settings {
     /// their defaults (read once, into `keyboard.profile`: [`Settings::migrate`]).
     #[serde(skip_serializing)]
     pub shortcuts: Option<ShortcutSettings>,
+    /// Left out altogether by a client, it keeps the settings a client
+    /// may leave out inside it (`TilingSettings::deserialized_omitted`).
+    #[serde(default = "TilingSettings::deserialized_omitted")]
     pub tiling: TilingSettings,
     pub tracker: TrackerSettings,
     /// Olo's Google Chrome (Preferences ▸ Google Chrome).
@@ -4780,14 +4783,24 @@ pub struct SnapInfo {
     /// display and while idle).
     #[serde(default)]
     pub pictures_made: u64,
-    /// Total guide render elements placed into frames since app_server
-    /// started (stays unchanged while no window is being moved).
+    /// Total guide and outline render elements placed into frames since
+    /// app_server started (stays unchanged while no window is being moved).
     #[serde(default)]
     pub elements_placed: u64,
     /// The guide came up by its shortcut (`show-places`), not a move: the
     /// window stays where it is until a key on the guide is pressed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keyboard: bool,
+    /// With “Snap at screen edges” on, the place the edge under the
+    /// pointer gives the window being moved, named as [`SnapPad::place`]
+    /// names it (`Left`, `TopLeft`, `Whole`…). Let go now, the window goes
+    /// there. None while the pointer is at no such edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// Where the outline shown for [`SnapInfo::zone`] says the window will
+    /// go, gaps and margins included, global logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Frame>,
 }
 
 /// One key entry listed on the drag guide.
@@ -4805,8 +4818,9 @@ pub struct SnapPad {
     pub y: i32,
     pub width: i32,
     pub height: i32,
-    /// Always `false`: pointer motion never selects a place (kept for wire
-    /// compatibility with older tools).
+    /// The key of the place [`SnapInfo::zone`] gives, drawn pressed while
+    /// the outline shows. Otherwise false: away from the screen's edges,
+    /// pointer motion selects no place.
     pub inside: bool,
     /// True in auto-tiling mode when pressing this key locks the window
     /// into that slot while remaining windows auto-tile around it.

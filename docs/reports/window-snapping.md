@@ -2,6 +2,8 @@
 
 > **Superseded 2026-12-10 (`drag-guide`, request 103).** Ben, 2026-12-10: "please get rid of the auto-snap to hotspot stuff when dragging windows. and, instead of showing hotspot regions all over the screen, show a little box in the bottom right when dragging with a screen and each region on it with a letter. the idea being you drag and press a key to do that instead of hotspot snapping (and the thing in the bottom right is just like a guide to remind you what key to press)". `crates/app_server/src/shell/snap.rs` now shows a single non-interactive guide panel in the bottom right of the tiling area while a window is dragged, with the nine placement keys (`Q W E / A S D / Z X C`), `U` to unlock in Auto-Tiling, and swap keys (`J K L …`) as the only way to place a window during a drag. See [docs/HACKING.md](../HACKING.md), "Drag-time placement guide and gliding".
 
+> **An opt-in way back to the screen's edges (issue #231).** With Preferences ▸ Windows ▸ Placement & Dragging ▸ "Snap at screen edges" on (off by default), the open edges of a display are places again: the left and right edges give the halves, the corners the quarters and the top edge the whole screen, each shown first as an outline under the dragged window. The bottom edge's middle and the other windows are still not hot, and the keys work as before. See "Snap at screen edges" in [docs/HACKING.md](../HACKING.md).
+
 Ben, 2026-11-18: "add support for window "snapping" when dragging so
 that e.g. if i drag to different areas of the screen it takes that tile
 location while dragging but isn't "saved" until i let go, e.g. like if i

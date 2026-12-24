@@ -1137,6 +1137,37 @@ fn escape_ends_a_fingers_move_and_holds_the_finger() {
     });
 }
 
+/// With “Snap at screen edges” on, a finger working the pointer takes a
+/// window by its tab to the screen's edge, where the outline shows, and
+/// the touch screen calls the finger off: the window goes back where it
+/// was, as Escape puts it, and isn't placed at the edge.
+#[test]
+fn a_finger_called_off_at_an_edge_puts_the_window_back() {
+    isolated("input_handler::press_drag_tests::a_finger_called_off_at_an_edge_puts_the_window_back", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.edge_snap = Some(true);
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 200, y: 100, width: 300, height: 200 });
+        let home = frame(&rig, &window);
+        let tab = window.decoration().tab_layout(&window.window_label(), window.content_size());
+        let on_tab = (f64::from(home.loc.x + tab.x + tab.width / 2), f64::from(home.loc.y + 8));
+        finger_down(&mut rig, &screen, on_tab);
+        finger_to(&mut rig, &screen, (on_tab.0 + 10.0, on_tab.1 + 5.0));
+        rig.step();
+        finger_to(&mut rig, &screen, (on_tab.0 + 30.0, on_tab.1 + 20.0));
+        assert_eq!(rig.state.moving_in_hand().as_ref(), Some(&window), "the finger isn't moving the window by its tab");
+        finger_to(&mut rig, &screen, (10.0, f64::from(HEIGHT) / 2.0));
+        assert_eq!(rig.state.snap_info().zone.as_deref(), Some("Left"), "the finger 10 points from the left edge shows its outline");
+
+        let event = Ev { device: screen.clone(), time: 2000, data: crate::input_thread::TouchOf { slot: smithay::backend::input::TouchSlot::from(Some(0)) } };
+        rig.state.on_touch_cancel::<Threaded>(screen.touch_id(), event);
+        settle(&mut rig, &mut app, &window);
+        assert!(rig.state.snap_info().window.is_none(), "the outline outlived the finger");
+        assert_eq!(frame(&rig, &window), home, "called off at the edge, the window isn't back where it was");
+    });
+}
+
 #[test]
 fn escape_over_a_resize_put_away_reaches_no_app() {
     isolated("input_handler::press_drag_tests::escape_over_a_resize_put_away_reaches_no_app", || {
