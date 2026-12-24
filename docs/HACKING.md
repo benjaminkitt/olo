@@ -8987,11 +8987,17 @@ with `--revert-plymouth`.
   has queues made too). Nothing else the session starts has any of it,
   and a step that can't be read back ends that program before it starts
   anything. What holds it can't be looked into by the account's other
-  programs (its `/proc/PID/fd`, `exe`, `maps`, `io`): the supervisor
-  and Doctor know the display's session by its published process and
-  its compositor as that one's child on the seat, and Activity Monitor
-  says what it couldn't read. Taking the file away is for the next
-  login: a session running keeps what it was given.
+  programs (its `/proc/PID/fd`, `exe`, `environ`, `maps`, `io`): the
+  supervisor and Doctor know the display's session by its published
+  process and its compositor as that one's child on the seat, and
+  Activity Monitor says what it couldn't read. Agent Screens reads each
+  session's environment before it starts a screen, to see who uses an
+  old settings file. It passes over the desktop, known by `--tty-udev`
+  on its command line or by the capability in its status
+  (`is_desktop_session` in `crates/screen-pane/src/screens.rs`), and
+  won't start the screen while another session can't be read. Taking
+  the choice's file away is for the next login: a session running keeps
+  what it was given.
   **What the driver gives is asked of the driver.** Holding the
   capability isn't yet having the priority (the kernel's security
   module can refuse what it allows, and EGL says High whatever

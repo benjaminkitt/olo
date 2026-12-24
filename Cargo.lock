@@ -10188,6 +10188,7 @@ dependencies = [
  "olo-screen-codec",
  "olo-screen-fill-wire",
  "olo-sync",
+ "olo-system",
  "olo-theme",
  "olo-video",
  "olo-xdg",

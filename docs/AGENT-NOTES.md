@@ -6327,6 +6327,14 @@ maps, smaps_rollup and io was denied. The reported wchan was 0.
 A same-UID reader could still open the crash JSON written by the
 capable process's own panic and signal handlers.
 
+The desktop's command line doesn't always say `--tty-udev`. The login
+entry is `Exec=olo-session` with no arguments, and the session takes
+the seat by itself. The argument appears once the session has replaced
+itself for an upgrade (`start_args`). A check that went by the argument
+alone would pass after an upgrade and fail again at the next login
+(2026-12-24, Agent Screens' check for old settings files). Try such a
+check on a session started both ways.
+
 ### Files swapped for a measurement: save in one step, restore from it (2026-11-24)
 
 Measuring a change against the last commit means putting the
