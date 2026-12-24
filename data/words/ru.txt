@@ -11779,6 +11779,9 @@ No Olo Agent Armada installation was found on this host.
 No Other Windows
 Нет других окон
 
+No Paired Devices
+Нет сопряжённых устройств
+
 No Project
 Нет проекта
 

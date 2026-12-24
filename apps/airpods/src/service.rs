@@ -297,8 +297,16 @@ fn expire_later(inner: &mut Inner) {
 /// Read BlueZ again: AirPods paired, connected or not; open the channel
 /// to those newly connected.
 fn refresh() {
-    let status = match bt::status() {
-        Ok(s) => s,
+    let status = match bt::status_if_running() {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            // (BlueZ has stopped, and every connection with it. The pairs
+            // are kept: it has them again when it starts.)
+            let mut inner = service().inner.lock().unwrap();
+            inner.devices.values_mut().for_each(disconnected);
+            publish(&mut inner);
+            return;
+        }
         Err(e) => {
             tracing::debug!("airpods: BlueZ: {e}");
             return;
@@ -326,22 +334,15 @@ fn refresh() {
             i.product = product;
             i.model = model.name.to_owned();
             i.abilities = ap::Abilities { noise_control: model.noise_control, adaptive: model.adaptive, buds: model.buds };
-            if i.connected && !o.connected {
-                d.lost_at = Some(Instant::now());
-            }
-            i.connected = o.connected;
             if o.connected {
+                i.connected = true;
                 i.elsewhere = false;
-            }
-            if o.connected && !d.linking {
-                d.linking = true;
-                start.push(o.address.clone());
-            }
-            if !o.connected {
-                if let Some(l) = d.link.take() {
-                    l.close();
+                if !d.linking {
+                    d.linking = true;
+                    start.push(o.address.clone());
                 }
-                forget_live(d);
+            } else {
+                disconnected(d);
             }
         }
         publish(&mut inner);
@@ -349,6 +350,17 @@ fn refresh() {
     for addr in start {
         std::thread::Builder::new().name("airpods-link".into()).spawn(move || talk(addr)).expect("thread");
     }
+}
+
+/// They aren't connected here (any more).
+fn disconnected(d: &mut Dev) {
+    if std::mem::take(&mut d.info.connected) {
+        d.lost_at = Some(Instant::now());
+    }
+    if let Some(l) = d.link.take() {
+        l.close();
+    }
+    forget_live(d);
 }
 
 /// What's only true while connected.

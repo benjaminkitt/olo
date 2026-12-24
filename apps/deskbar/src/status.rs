@@ -72,12 +72,17 @@ const WIFI_HOLD: u32 = 4;
 pub struct Bluetooth {
     pub adapter: String,
     pub powered: bool,
+    /// Its hardware doesn't do what BlueZ says
+    /// (`olo_system::bluetooth::Adapter::not_answering`).
+    pub not_answering: bool,
+    /// Those connected first, then by name.
     pub devices: Vec<BluetoothDevice>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BluetoothDevice {
     pub path: String,
+    pub address: String,
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
@@ -86,37 +91,55 @@ pub struct BluetoothDevice {
 impl Bluetooth {
     fn of(s: olo_system::bluetooth::Status) -> Option<Bluetooth> {
         let adapter = s.adapter?;
-        let devices = s.devices.into_iter().filter(|d| d.paired).map(|d| BluetoothDevice { path: d.path, name: d.name, connected: d.connected, battery: d.battery }).collect();
-        Some(Bluetooth { adapter: adapter.path, powered: adapter.powered, devices })
+        let devices = s.devices.into_iter().filter(|d| d.paired).map(|d| BluetoothDevice { path: d.path, address: d.address, name: d.name, connected: d.connected, battery: d.battery }).collect();
+        Some(Bluetooth { not_answering: adapter.not_answering(), adapter: adapter.path, powered: adapter.powered, devices })
     }
 
     pub fn connected(&self) -> impl Iterator<Item = &BluetoothDevice> {
-        self.devices.iter().filter(|d| self.powered && d.connected)
+        self.devices.iter().filter(|d| self.on() && d.connected)
+    }
+
+    pub fn on(&self) -> bool {
+        self.powered && !self.not_answering
+    }
+
+    /// Made up, in the state `demo` names (`bluetooth_demo`).
+    fn made_up(demo: &str) -> Bluetooth {
+        let device =
+            |n: u8, name: &str, connected: bool, battery| BluetoothDevice { path: format!("/demo/{n}"), address: String::new(), name: name.into(), connected: connected && demo != "apart", battery };
+        // (The address of the pair `OLO_FAKE_AIRPODS` makes up, for its levels.)
+        let pods = BluetoothDevice { address: "AA:BB:CC:DD:EE:FF".into(), ..device(1, "AirPods Pro", true, None) };
+        let mouse = if demo == "long-name" { "Travel Mouse of the Upstairs Reading Room by the North Window" } else { "Travel Mouse" };
+        let devices = vec![pods, device(2, "Studio Headphones", true, Some(80)), device(3, mouse, false, None)];
+        Bluetooth { adapter: "/demo".into(), powered: demo != "off", not_answering: demo == "not-answering", devices: if demo == "unpaired" { Vec::new() } else { devices } }
     }
 }
 
-/// Made-up devices in place of this computer's, as in Preferences ▸
-/// Bluetooth, for a look headless: a test session shares the real adapter.
-pub fn bluetooth_demo() -> bool {
-    std::env::var_os("OLO_BLUETOOTH_DEMO").is_some()
+/// A made-up adapter and devices in place of this computer's, as in
+/// Preferences ▸ Bluetooth, for a look headless: a test session shares
+/// the real one. `OLO_BLUETOOTH_DEMO` is 1, or the state to show: `apart`
+/// (nothing connected), `off`, `unpaired`, `not-answering`, `long-name`.
+/// What its menu asks stays under way, or with `refusing` fails at once.
+pub fn bluetooth_demo() -> Option<String> {
+    std::env::var("OLO_BLUETOOTH_DEMO").ok()
 }
 
-fn watch_bluetooth(changed: impl Fn(Option<Bluetooth>) + Send + 'static) {
-    if bluetooth_demo() {
-        let device = |name: &str, connected, battery| BluetoothDevice { path: format!("/demo/{connected}"), name: name.into(), connected, battery };
-        return changed(Some(Bluetooth { adapter: "/demo".into(), powered: true, devices: vec![device("Studio Headphones", true, Some(80)), device("Travel Mouse", false, None)] }));
+pub fn watch_bluetooth(changed: impl Fn(Option<Bluetooth>) + Send + 'static) {
+    if let Some(demo) = bluetooth_demo() {
+        return changed(Some(Bluetooth::made_up(&demo)));
+    }
+    // Every session here shares the computer's one adapter: an agent that
+    // turned Bluetooth off on its own screen would take the person's
+    // keyboard with it. Only their own Deskbar has it.
+    if !olo_system::env::at_the_computer() {
+        return;
     }
     let _ = std::thread::Builder::new().name("deskbar-bluetooth".into()).spawn(move || {
-        let changed = Arc::new(Mutex::new(changed));
-        let read = move || {
-            let now = olo_system::bluetooth::status().ok().and_then(Bluetooth::of);
-            changed.lock().unwrap()(now);
-        };
-        // (Followed before it's first read, so nothing between is missed.)
-        if let Err(e) = olo_system::bluetooth::watch(read.clone()) {
+        // (BlueZ stopped is as no adapter, and stays stopped.)
+        let read = move || changed(olo_system::bluetooth::status_if_running().ok().flatten().and_then(Bluetooth::of));
+        if let Err(e) = olo_system::bluetooth::watch(read) {
             tracing::debug!("bluetooth: {e}");
         }
-        read();
     });
 }
 
@@ -138,7 +161,8 @@ pub struct Status {
     pub battery: Option<Battery>,
     pub wifi: Option<Wifi>,
     pub wired: Option<Wired>,
-    /// The Bluetooth adapter (None without one, or without BlueZ).
+    /// The Bluetooth adapter (None without one, without BlueZ, and
+    /// anywhere but in the person's own session).
     pub bluetooth: Option<Bluetooth>,
     /// What carries the default route, of the links.
     pub primary: Option<olo_system::network::Kind>,
@@ -985,16 +1009,34 @@ pub fn draw_wifi(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, bars: Option<u
     }
 }
 
-/// Bluetooth's rune: dim while it's off, a dot at each side while a
-/// device is connected.
-pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, powered: bool, connected: bool) {
-    let (cx, cy) = (f32::from(r.center().x), f32::from(r.center().y));
-    let color = if powered { ink(p) } else { dim(p) };
-    let rune = [(-3.5, -3.5), (3.5, 3.5), (0.0, 7.0), (0.0, -7.0), (3.5, -3.5), (-3.5, 3.5)].map(|(x, y)| (cx + x, cy + y));
-    polyline(g, &rune, 1.4, false, color);
-    if connected {
-        disc(g, (cx - 6.0, cy), 1.2, color);
-        disc(g, (cx + 6.0, cy), 1.2, color);
+/// Bluetooth's rune: dim while it's off, with a dot at each side (`dots`)
+/// while a device is connected, or a dim one while the first connects.
+/// Its stem is on device pixels, and all the rest is placed from it.
+pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, dots: Option<bool>) {
+    let color = if on { ink(p) } else { dim(p) };
+    let (s, mid) = (g.scale_factor(), r.center());
+    let line = 1.4;
+    let stem = style::snap_centred(g, point(mid.x, mid.y - px(0.25)), line, 14.6);
+    let (cx, cy) = (f32::from(stem.center().x), f32::from(stem.center().y));
+    let (w, h) = (f32::from(stem.size.width), f32::from(stem.size.height));
+    // A line at 45° reaches this far over its middle. The arms bend where
+    // their edge meets the stem's end at its far side.
+    let over = line / std::f32::consts::SQRT_2;
+    let bend = ((h / 2.0 + w / 2.0 - over) * s).round() / (2.0 * s);
+    let tip = bend + over / 2.0;
+    style::fill_rect(g, stem, color);
+    // (Cut level with the stem's ends: a line's own point runs on past them.)
+    let band = Bounds { origin: point(r.left(), stem.top()), size: size(r.size.width, stem.size.height) };
+    g.with_content_mask(Some(olo_kit::ContentMask { bounds: band }), |g| {
+        for k in [1.0, -1.0] {
+            polyline(g, &[(cx - tip, cy + k * tip), (cx + bend, cy - k * bend), (cx, cy - 2.0 * k * bend)], line, false, color);
+        }
+    });
+    if let Some(connected) = dots {
+        let at = (6.0 * s).round() / s;
+        for x in [cx - at, cx + at] {
+            disc(g, (x, cy), 1.25, if connected { ink(p) } else { dim(p) });
+        }
     }
 }
 

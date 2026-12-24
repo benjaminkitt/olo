@@ -11647,6 +11647,9 @@ Aucune installation d’Olo Agent Armada n’a été trouvée sur cet hôte.
 No Other Windows
 Aucune autre fenêtre
 
+No Paired Devices
+Aucun appareil jumelé
+
 No Project
 Aucun projet
 

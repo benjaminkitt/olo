@@ -11647,6 +11647,9 @@ No se encontró ninguna instalación de Olo Agent Armada en este host.
 No Other Windows
 Sin otras ventanas
 
+No Paired Devices
+No hay dispositivos enlazados
+
 No Project
 Ningún proyecto
 

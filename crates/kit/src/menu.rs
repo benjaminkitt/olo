@@ -2120,9 +2120,12 @@ impl MenuPopup {
                                 "MenuItem"
                             },
                             name: Some(a.label.clone()),
-                            // (A dimmed item's detail, why it is dimmed, is read where it has no other value.)
+                            // (Its detail, wherever that is what its row shows, is read where it has no other value.)
                             value: a.swatch_name.clone().or_else(|| a.window_emoji.as_ref().and_then(|e| emojis::get(e)).map(|e| e.name().into())).or_else(|| {
-                                a.detail.as_ref().filter(|_| !selectable).map(|d| d.status.as_ref().map_or_else(|| d.prefix.clone(), |(status, _)| format!("{}{status}", d.prefix).into()))
+                                a.detail
+                                    .as_ref()
+                                    .filter(|_| shown_keys(a, selectable).is_none())
+                                    .map(|d| d.status.as_ref().map_or_else(|| d.prefix.clone(), |(status, _)| format!("{}{status}", d.prefix).into()))
                             }),
                             bounds: row,
                             enabled: selectable,
@@ -2163,7 +2166,7 @@ impl MenuPopup {
                         g.agent(agent::Node {
                             role: "MenuItem",
                             name: Some(SharedString::from(m.title.clone())),
-                            value: m.detail.clone().filter(|_| !selectable),
+                            value: m.detail.clone().filter(|_| shown_opener_keys(m, !menu.disabled).is_none()),
                             bounds: row,
                             enabled: selectable,
                             clickable: selectable,
@@ -3875,7 +3878,11 @@ mod tests {
                 popup_size(&project(colours(false, None), Some("busy")), scale, 0.0),
                 "a dimmed submenu, at {scale}×: room for its reason, none for its keys"
             );
-            assert_eq!(popup_size(&project(colours(true, Some("Cmd+D A")), Some(why)), scale, 0.0), popup_size(&project(colours(true, Some("Cmd+D A")), None), scale, 0.0), "an enabled submenu, at {scale}×: room for its keys alone");
+            assert_eq!(
+                popup_size(&project(colours(true, Some("Cmd+D A")), Some(why)), scale, 0.0),
+                popup_size(&project(colours(true, Some("Cmd+D A")), None), scale, 0.0),
+                "an enabled submenu, at {scale}×: room for its keys alone"
+            );
         }
         let _lint = crate::lint::Lint::new();
         let window = fields();
@@ -3883,13 +3890,29 @@ mod tests {
         asked(&window, move |cx| {
             let mut colours = Menu::new("Accent Colour").open_with("Accent Colour…", "accent").item("None", "none").enabled(false).item("Teal", "teal").swatch(teal).enabled(false);
             colours.opener.as_mut().expect("its opener").keys = Some("Cmd+D A".into());
-            let menu = folder(Menu::new("Project")).enabled(false).item("Rename Project…", "rename").keys("Cmd+R").detail("renamed today").submenu(colours).detail(why).item("Cedar Market", "cedar").swatch_named(teal, "Teal");
+            let menu = folder(Menu::new("Project"))
+                .enabled(false)
+                .item("Rename Project…", "rename")
+                .keys("Cmd+R")
+                .detail("renamed today")
+                .submenu(colours)
+                .detail(why)
+                .item("Cedar Market", "cedar")
+                .swatch_named(teal, "Teal")
+                .item("Studio Headphones", "headphones")
+                .detail("80%");
             popup(cx, menu, Bounds::default(), Corner::BottomLeft, |_, _| ()).expect("the menu opens");
         });
         let nodes = menu_nodes(&window).expect("the menu is open");
         let row = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no row {name}")).clone();
         // (Its rows' words in the menu's language; a detail and a swatch's name as the app gave them.)
-        for (name, value, enabled) in [("Project Folder…", Some(why), false), ("Rename Project…", None, true), ("Accent Colour", Some(why), false), ("Cedar Market", Some("Teal"), true)] {
+        for (name, value, enabled) in [
+            ("Project Folder…", Some(why), false),
+            ("Rename Project…", None, true),
+            ("Accent Colour", Some(why), false),
+            ("Cedar Market", Some("Teal"), true),
+            ("Studio Headphones", Some("80%"), true),
+        ] {
             let row = row(tr(name));
             assert_eq!((row.value.as_deref(), row.enabled), (value, enabled), "{name}");
         }

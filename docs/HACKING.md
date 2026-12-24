@@ -6456,11 +6456,10 @@ it.
   a host older than accent colours). Its opener's keys (`open_with`)
   follow the item's rule: shown while it has an item to choose, its
   detail in their place once all are dimmed, and the row is measured
-  for the one it draws (`shown_opener_keys`). Agents read a dimmed
-  row's detail as its value, where it has no other (a swatch's name,
-  an emoji's).
-  Enabled rows' details are drawn text only, which agents don't read
-  yet. Dark-mode popups use `frame_focused[0]` for a crisp 1 px outer
+  for the one it draws (`shown_opener_keys`). Agents read a row's
+  detail as its value wherever the row shows it, dimmed or not, and the
+  row has no other value (a swatch's name, an emoji's).
+  Dark-mode popups use `frame_focused[0]` for a crisp 1 px outer
   border over dark headers. A menu shows no separator at either end or two together, so one
   built with items it has only sometimes needs no care with them (a
   menu field's, whose items are counted, is left as it is). A press anywhere in the window a menu opened over puts it away
@@ -13035,8 +13034,9 @@ workspace's: a click opens the modes for that display's workspace
 find the headings as `Button`s ("D1 Workspace 2", `selected` for the
 one showing).
 The tray's status icons (upgrade, a recording, DiskBackup, a share, a
-film playing on an AirPlay receiver ("AirPlay"), agent screens, battery, Bluetooth, Ethernet,
-Wi-Fi, volume, notifications, the Caffeinated cup and the approval key,
+film playing on an AirPlay receiver ("AirPlay"), agent screens, battery,
+Bluetooth, Ethernet, Wi-Fi, volume, notifications, the Caffeinated cup
+and the approval key,
 `status::draw_key`, `approve.rs`: see "Approving without asking") sit on
 a 22 px grid in a recessed well, in as many rows as they need, shared
 out evenly among them and each row centred (eight are two rows of
@@ -13058,12 +13058,28 @@ tray doesn't draw them, and a rate changes every few seconds): the
 watch keeps them aside (`status::links`) for the menu to read.
 
 Bluetooth's rune (`status::draw_bluetooth`) shows while there's an
-adapter: dim while it's off, a dot at each side while a device is
-connected. Its menu (`bluetooth_menu`) turns it on or off and lists the
-paired devices, where a click connects or disconnects one. A failure is
-said in a notification. It follows BlueZ's signals
-(`olo_system::bluetooth::watch`). `OLO_BLUETOOTH_DEMO=1` shows made-up
-devices, and then its commands do nothing.
+adapter: dim while it's off or its hardware doesn't answer, with a dot
+at each side while a device is connected, or a dim one while the first
+connects. Its menu (`bluetooth.rs`) turns it on or off and lists the
+paired devices, each connected one with its level (the AirPods' from
+`olo-airpods`), where a click connects or disconnects one. Until BlueZ
+answers, what was asked for is dimmed there and says "Connecting…" or
+"Disconnecting…" (`Asks`), so a second click can't ask again. A
+notification names the device that didn't connect or disconnect. It
+isn't sent when BlueZ refuses because the device is connected already or
+is connecting by itself, or when Bluetooth was turned off meanwhile.
+
+Only the person's own session has the icon (`env::at_the_computer`):
+every session shares the computer's one adapter, and an agent that
+turned Bluetooth off on its screen would take the person's keyboard with
+it. It follows BlueZ's signals (`olo_system::bluetooth::watch`), which
+leave out devices nearby that aren't paired, and reads with
+`status_if_running`: `status` has the bus start BlueZ, so a follower
+asking with it as BlueZ stops would start it again.
+`OLO_BLUETOOTH_DEMO=1` shows a made-up adapter and devices anywhere, and
+its other values show a state (`status::bluetooth_demo` lists them); its
+menu never asks BlueZ for anything. `bluetooth_test.rs` runs Deskbar's
+code against a stand-in BlueZ on a bus of its own.
 
 Other programs' tray icons come first in the well (`sni.rs`): Deskbar is
 the session's StatusNotifierWatcher (`org.kde.StatusNotifierWatcher`,

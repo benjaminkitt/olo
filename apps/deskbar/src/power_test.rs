@@ -14,22 +14,29 @@ use std::{
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
 
-const HANG_GUARD: Duration = Duration::from_secs(75);
+pub const HANG_GUARD: Duration = Duration::from_secs(75);
 const NAME: &str = "org.freedesktop.login1";
 const PATH: &str = "/org/freedesktop/login1";
-const SYSTEM: &str = "unix:path=/fixture/system";
+pub const SYSTEM: &str = "unix:path=/fixture/system";
 const SESSION: &str = "unix:path=/fixture/session";
 
 #[test]
 #[ignore = "live: private login service with olo-bus and bubblewrap"]
 fn sleep_in_the_olo_menu() {
+    if in_sandbox("sleep", &[]) {
+        exercise();
+    }
+}
+
+/// Runs the test that calls it again in a sandbox whose only buses are
+/// its own: true in there, and false out here once it has passed.
+pub fn in_sandbox(name: &str, vars: &[(&str, &str)]) -> bool {
     let exe = std::env::current_exe().unwrap();
     if exe == Path::new("/case") {
-        exercise();
-        return;
+        return true;
     }
     let deadline = Instant::now() + HANG_GUARD;
-    let dir = crate::test_dir::new("sleep");
+    let dir = crate::test_dir::new(name);
     let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")));
     // The PID namespace takes both brokers down even if the guard fires.
     let mut child = Command::new("bwrap")
@@ -40,6 +47,7 @@ fn sleep_in_the_olo_menu() {
         .env("XDG_RUNTIME_DIR", "/fixture")
         .env("DBUS_SYSTEM_BUS_ADDRESS", SYSTEM)
         .env("DBUS_SESSION_BUS_ADDRESS", SESSION)
+        .envs(vars.iter().copied())
         .args(["--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--dir", "/run"])
         .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/lib", "/lib"])
         .args(["--ro-bind", "/etc", "/etc", "--bind"])
@@ -54,12 +62,13 @@ fn sleep_in_the_olo_menu() {
         .spawn()
         .unwrap();
     assert!(test_child::wait(&mut child, deadline).success());
+    false
 }
 
-struct Broker(Child);
+pub struct Broker(Child);
 
 impl Broker {
-    fn start(address: &str) -> Self {
+    pub fn start(address: &str) -> Self {
         let mut bus = Self(Command::new("/broker").args([address, "--ready", "--with-parent"]).stdout(Stdio::piped()).spawn().unwrap());
         assert_eq!(BufReader::new(bus.0.stdout.take().unwrap()).lines().next().unwrap().unwrap(), "ready");
         bus

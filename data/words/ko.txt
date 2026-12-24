@@ -11581,6 +11581,9 @@ No Olo Agent Armada installation was found on this host.
 No Other Windows
 다른 창 없음
 
+No Paired Devices
+페어링된 기기 없음
+
 No Project
 프로젝트 없음
 
