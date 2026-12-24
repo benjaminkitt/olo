@@ -39,8 +39,87 @@ use olo_kit::{
     Child, Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div,
     lint::{Found, Lint, assert_clean},
     metrics as m, px,
-    widgets::{BBox, Button, CheckBox, RadioButton, TextControl, TextField, text_field},
+    widgets::{BBox, Button, CheckBox, LinkKind, LinkLook, LinkText, LinkTextEvent, RadioButton, TextControl, TextField, Words, WordsLink, link_text, text_field},
 };
+
+/// Words with a link in them, and where its owner was told to go.
+struct Linked {
+    link: Child<LinkText>,
+    target: &'static str,
+    kind: LinkKind,
+    width: f32,
+    went: Vec<String>,
+}
+
+impl Linked {
+    fn new(cx: &mut Cx<Self>, target: &'static str, kind: LinkKind, width: f32) -> Linked {
+        let link = link_text(cx, "linked");
+        cx.subscribe(&link, |this: &mut Self, event: &LinkTextEvent, _| {
+            let LinkTextEvent::Go { target, .. } = event;
+            this.went.push(target.to_string());
+        });
+        Linked { link, target, kind, width, went: Vec::new() }
+    }
+}
+
+impl View for Linked {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let written = self.kind == LinkKind::Web;
+        let text = if written { self.target.to_owned() } else { "the notes".to_owned() };
+        let link = WordsLink { range: 0..text.len(), target: self.target.into(), tip: self.target.into(), kind: self.kind, written };
+        let words = Words { text, links: vec![link], quiet: Vec::new() };
+        self.link.update(cx, |link, cx| link.set(words, LinkLook { width: self.width, ..Default::default() }, cx));
+        div().size_full().p(px(m::WINDOW_INSET)).child(div().w(px(self.width)).child(&self.link))
+    }
+}
+
+/// The link's node, once it is drawn.
+fn link_of(window: &olo_kit::WindowHandle<Linked>) -> olo_kit_base::commands::UiNode {
+    ask(window, |_, _| ());
+    olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Link").expect("the link is drawn")
+}
+
+/// A link's menu is of the link it was opened on, though its owner (an agent's pin) changes
+/// the words before the person chooses. Fault caught: Open Link going to another place than
+/// the one that was pressed.
+#[test]
+fn a_links_menu_opens_the_link_it_was_opened_on() {
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Links", 360.0, 200.0), |cx| Linked::new(cx, "pin:notes", LinkKind::Place, 300.0));
+    let n = link_of(&window);
+    let at = olo_kit::point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0));
+    ask(&window, move |_, cx| cx.headless_button(at, olo_kit::MouseButton::Right, true)).recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+    assert!(ask(&window, |_, cx| olo_kit::menu::shown(cx).is_some()), "no menu on the link");
+    ask(&window, |this, cx| {
+        this.target = "pin:elsewhere";
+        cx.invalidate();
+    });
+    assert_eq!(link_of(&window).value.as_deref(), Some("pin:elsewhere"));
+    assert!(ask(&window, |_, cx| olo_kit::menu::choose_shown(cx, "open-link")));
+    olo_kit::lint::until_drawn(&window, "Open Link to be heard", |this, _| !this.went.is_empty());
+    assert_eq!(ask(&window, |this, _| this.went.clone()), ["pin:notes"]);
+    window.close();
+}
+
+/// An address written out is cut where it would take three lines, as one whose long part goes
+/// down whole does though it is shorter than two; agents read all of it. Fault caught: three
+/// lines of an address where the design has two.
+#[test]
+fn an_address_that_breaks_onto_a_third_line_is_cut() {
+    const LONG: &str = "https://x.io/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let _lint = Lint::new();
+    let part = olo_kit::style::text_width(LONG["https://x.io/".len()..].to_owned(), olo_kit::style::PLAIN_SIZE, olo_kit::style::ui_font(olo_kit::FontWeight::NORMAL));
+    // (The part takes two lines, and the address before it one more.)
+    let width = f32::from(part) * 0.75;
+    let window = olo_kit::open_window(WindowOptions::new("Links", 400.0, 200.0), move |cx| Linked::new(cx, LONG, LinkKind::Web, width));
+    let n = link_of(&window);
+    let name = n.name.unwrap_or_default();
+    assert!(name.starts_with("https://x.io/") && name.contains('…'), "{name}");
+    assert_eq!(n.value.as_deref(), Some(LONG));
+    window.close();
+}
 
 /// A form: a labelled field, choices in a box with Reset, and buttons
 /// along the bottom.
@@ -2401,6 +2480,32 @@ fn ui_lint_a_box_that_folds_is_a_latch_and_clean() {
             assert!(mark.y + mark.height <= group.y + m::LABEL_ROW + 0.5, "{said}: the mark under the top line");
         }
     }
+}
+
+/// Boxes folded to their lines (`BBox::line`) are one height, the lead box among them, so a
+/// column of them is evenly spaced: open, a lead box's label has a taller row. (Fault: Agent
+/// Armada's strong pin stood 4 points out of step with every pin folded, 2026-12-22.)
+#[test]
+fn boxes_folded_to_a_line_are_one_height() {
+    struct Lines(bool);
+    use olo_kit::IntoElement as _;
+    impl View for Lines {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let set = |b: BBox| if self.0 { b.line(None) } else { b.child(CheckBox::new("Shipped", true)) };
+            let boxes = [("Plain", set(BBox::new("Plain"))), ("Lead", set(BBox::new("Lead").lead())), ("Quiet", set(BBox::new("Quiet").quiet()))];
+            let column = boxes.into_iter().map(|(name, b)| b.folds(name, !self.0, |_, _| {}));
+            div().w_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).children(column).into_element()
+        }
+    }
+    let tall = |folded: bool| {
+        let trees = Lint::new().trees(&WindowOptions::new("Lines", 300.0, 240.0), move |_| Lines(folded));
+        ["Plain", "Lead", "Quiet"].map(|name| trees[0].1.iter().find(|n| n.role == "Group" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no box {name}")).height)
+    };
+    assert_eq!(tall(true), [m::LABEL_ROW; 3]);
+    let [plain, lead, _] = tall(false);
+    assert!(lead > plain, "open, the lead box's row is the taller: {lead}, {plain}");
 }
 
 /// A paragraph of at most `most` lines (`StringView::lines`, or `wrap` where None), between

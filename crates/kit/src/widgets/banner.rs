@@ -69,6 +69,18 @@ impl Tone {
         olo_theme::readable(p.panel_text, self.fill(p), 4.5)
     }
 
+    /// The colour of a quiet note's rule ([`Banner::quiet`]): neutral slate for a note and
+    /// a success ([`crate::style::neutral_bar`]), a warning's amber, and a failure's red made
+    /// readable on the panel. Never health's green or a link's blue, which mean something
+    /// else beside it.
+    pub fn rule_ink(self, p: &olo_theme::Palette) -> Rgba {
+        match self {
+            Tone::Note | Tone::Success => crate::style::neutral_bar_rgba(p),
+            Tone::Warning => WARNING_AMBER,
+            Tone::Failure => olo_theme::readable(p.failure, p.panel_background, 3.0),
+        }
+    }
+
     /// The icon a note's and a warning's mark is (alerts' own).
     fn icon(self) -> Option<&'static str> {
         match self {
@@ -153,11 +165,24 @@ pub struct Banner {
     detail: SharedString,
     trailing: Option<Element>,
     inline: bool,
+    /// Without its fill and frame ([`Banner::quiet`]).
+    quiet: bool,
+    /// Its title and words as their owner draws them ([`Banner::drawn`]).
+    drawn: (Option<Element>, Option<Element>),
 }
 
+/// A quiet note's rule, across, and the room after it.
+const QUIET_RULE: f32 = 3.0;
+const QUIET_GAP: f32 = 9.0;
+/// How far a note's words are under its title.
+const QUIET_UNDER: f32 = 2.0;
+
 impl Banner {
+    /// How far in from its left a quiet one's words begin ([`Banner::quiet`]).
+    pub const QUIET_INSET: f32 = QUIET_RULE + QUIET_GAP;
+
     pub fn new(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Banner {
-        Banner { tone, title: crate::words::of(title), detail: crate::words::of(detail), trailing: None, inline: false }
+        Banner { tone, title: crate::words::of(title), detail: crate::words::of(detail), trailing: None, inline: false, quiet: false, drawn: (None, None) }
     }
 
     /// One among other content (a pin's callout), not news across a view:
@@ -166,7 +191,24 @@ impl Banner {
     /// take. A title may be empty: the words alone. Words given as they
     /// are (an app's own are translated by it).
     pub fn inline(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Banner {
-        Banner { tone, title: title.into(), detail: detail.into(), trailing: None, inline: true }
+        Banner { tone, title: title.into(), detail: detail.into(), trailing: None, inline: true, quiet: false, drawn: (None, None) }
+    }
+
+    /// An inline one without its fill, its frame or its mark: a rule 3 points wide down its
+    /// left in the tone's colour ([`Tone::rule_ink`]), and [`Banner::QUIET_INSET`] in from its left
+    /// its title in bold and its words under it, in the panel's ink. A note among a pin's
+    /// blocks that shouldn't stand out as a box.
+    pub fn quiet(mut self, on: bool) -> Self {
+        self.quiet = on;
+        self
+    }
+
+    /// An inline one's title and words as their owner draws them (words with links in them,
+    /// in [`Tone::title_ink`] and [`Tone::words_ink`] on [`Tone::fill`], or in the panel's
+    /// ink where it is quiet): its title and detail are still what agents read of it.
+    pub fn drawn(mut self, title: Option<Element>, detail: Option<Element>) -> Self {
+        self.drawn = (title, detail);
+        self
     }
 
     /// What goes on its right: what to do next.
@@ -178,6 +220,9 @@ impl Banner {
 
 impl IntoElement for Banner {
     fn into_element(self) -> Element {
+        if self.inline && self.quiet {
+            return self.quiet_element();
+        }
         if self.inline {
             return self.inline_element();
         }
@@ -233,13 +278,42 @@ impl Banner {
             canvas(move |g, b| verdict_mark(g, b, tone, INLINE_MARK, &theme::palette())).paint_key(style::key(("inline-mark", tone))).w(px(INLINE_MARK)).h(px(INLINE_MARK.max(line))).flex_shrink_0();
         let p = theme::palette();
         let mut words = div().flex().flex_col().gap(px(m::TIGHT)).flex_1().min_w_0().pt(px(((INLINE_MARK - line) / 2.0).max(0.0)));
+        let (drawn_title, drawn_detail) = self.drawn;
         if !title.is_empty() {
-            words = words.child(StringView::new(title).bold(true).wrap(true).color(style::c(tone.title_ink(&p))));
+            words = words.child(drawn_title.unwrap_or_else(|| StringView::new(title).bold(true).wrap(true).color(style::c(tone.title_ink(&p))).into_element()));
         }
         if !detail.is_empty() {
-            words = words.child(StringView::new(detail).wrap(true).color(style::c(tone.words_ink(&p))));
+            words = words.child(drawn_detail.unwrap_or_else(|| StringView::new(detail).wrap(true).color(style::c(tone.words_ink(&p))).into_element()));
         }
         let mut row = div().flex().flex_row().items_start().gap(px(m::SPACING)).w_full().p(px(m::SPACING)).child(mark).child(words);
+        if let Some(t) = self.trailing {
+            row = row.child(div().flex_shrink_0().child(t));
+        }
+        div().relative().w_full().child(back).child(row)
+    }
+
+    fn quiet_element(self) -> Element {
+        let (tone, title, detail) = (self.tone, self.title, self.detail);
+        let (name, value) = if title.is_empty() { (detail.clone(), SharedString::default()) } else { (title.clone(), detail.clone()) };
+        // (Its rule down its whole height, on whole device pixels; what it is to agents.)
+        let back = canvas(move |g, b| {
+            let p = theme::palette();
+            let rule = style::snap(g, Bounds::from_corners(b.origin, point(b.left() + px(QUIET_RULE), b.bottom())));
+            style::fill_rect(g, rule, style::c(tone.rule_ink(&p)));
+            g.agent(agent::Node { role: "Status", name: Some(name.clone()), value: (!value.is_empty()).then(|| value.clone()), bounds: b, enabled: true, ..Default::default() });
+        })
+        .paint_key(style::key(("quiet-banner", tone, &title, &detail)))
+        .absolute()
+        .inset_0();
+        let mut words = div().flex().flex_col().gap(px(QUIET_UNDER)).flex_1().min_w_0();
+        let (drawn_title, drawn_detail) = self.drawn;
+        if !title.is_empty() {
+            words = words.child(drawn_title.unwrap_or_else(|| StringView::new(title).bold(true).wrap(true).into_element()));
+        }
+        if !detail.is_empty() {
+            words = words.child(drawn_detail.unwrap_or_else(|| StringView::new(detail).wrap(true).into_element()));
+        }
+        let mut row = div().flex().flex_row().items_start().gap(px(m::SPACING)).w_full().py(px(1.0)).pl(px(Self::QUIET_INSET)).child(words);
         if let Some(t) = self.trailing {
             row = row.child(div().flex_shrink_0().child(t));
         }

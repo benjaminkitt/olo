@@ -104,6 +104,8 @@ pub(crate) struct Shared {
     pub(crate) to_span: Cell<Option<(Pixels, Pixels)>>,
     pub(crate) to_offset: Cell<Option<Point<Pixels>>>,
     pub(crate) to_middle: Cell<Option<(Pixels, Pixels)>>,
+    /// The same across it (left, right).
+    pub(crate) to_across: Cell<Option<(Pixels, Pixels)>>,
     /// Where each thing it holds is, in its content.
     pub(crate) children: RefCell<Vec<Bounds<Pixels>>>,
 }
@@ -135,6 +137,7 @@ impl ScrollHandle {
             to_span: Cell::new(None),
             to_offset: Cell::new(None),
             to_middle: Cell::new(None),
+            to_across: Cell::new(None),
             children: RefCell::default(),
         }))
     }
@@ -262,15 +265,29 @@ impl ScrollHandle {
     /// shows in the middle of its view, if it doesn't show already, once
     /// what it holds is next laid out (a list's chosen row brought into
     /// view with what's round it, before the list has ever been laid
-    /// out: its view's height isn't known until then).
+    /// out: its view's height isn't known until then). What is taller
+    /// than the view is shown from its start, [`OVER_TALL`] under the
+    /// view's top: its middle would leave its title out of view.
     pub fn reveal_in_middle(&self, cx: &mut WindowCx, top: Pixels, bottom: Pixels) {
         self.0.to_middle.set(Some((top, bottom)));
         cx.core.scroll_asked(self.clone());
     }
 
+    /// [`Self::reveal_in_middle`] across it, from `left` to `right`: the
+    /// word looked for in a line longer than its view.
+    pub fn reveal_across(&self, cx: &mut WindowCx, left: Pixels, right: Pixels) {
+        self.0.to_across.set(Some((left, right)));
+        cx.core.scroll_asked(self.clone());
+    }
+
     /// Whether something was asked of it that waits for layout.
     pub(crate) fn asked(&self) -> bool {
-        self.0.to_bottom.get() || self.0.to_item.get().is_some() || self.0.to_span.get().is_some() || self.0.to_offset.get().is_some() || self.0.to_middle.get().is_some()
+        self.0.to_bottom.get()
+            || self.0.to_item.get().is_some()
+            || self.0.to_span.get().is_some()
+            || self.0.to_offset.get().is_some()
+            || self.0.to_middle.get().is_some()
+            || self.0.to_across.get().is_some()
     }
 
     /// Puts it somewhere, from the looper's side: the stage is told with
@@ -332,11 +349,12 @@ impl ScrollHandle {
                 to.y = -(bottom - view);
             }
         }
-        if let Some((top, bottom)) = self.0.to_middle.take() {
-            let view = self.0.bounds.get().size.height;
-            if top < -to.y || bottom > -to.y + view {
-                to.y = -(top - (view - (bottom - top)) / 2.).max(px(0.));
-            }
+        let view = self.0.bounds.get().size;
+        if let Some(span) = self.0.to_middle.take() {
+            to.y = in_middle(span, to.y, view.height);
+        }
+        if let Some(span) = self.0.to_across.take() {
+            to.x = in_middle(span, to.x, view.width);
         }
         // On whole device pixels, as it's drawn there (a view's height
         // needn't be whole points, nor half what's left of it round a
@@ -350,6 +368,22 @@ impl ScrollHandle {
             self.put(to);
         }
         moved(at, to)
+    }
+}
+
+/// The room over what is taller than its view, shown from its start
+/// ([`ScrollHandle::reveal_in_middle`]).
+const OVER_TALL: Pixels = px(8.);
+
+/// Where a scroller at `at` goes, one way of its two, to show `from` to
+/// `to` of its content in the middle of its `view`.
+fn in_middle((from, to): (Pixels, Pixels), at: Pixels, view: Pixels) -> Pixels {
+    if to - from > view {
+        -(from - OVER_TALL).max(px(0.))
+    } else if from < -at || to > -at + view {
+        -(from - (view - (to - from)) / 2.).max(px(0.))
+    } else {
+        at
     }
 }
 
@@ -403,6 +437,41 @@ mod tests {
         let epoch = h.0.epoch.get();
         h.snap(2.0);
         assert_eq!(h.0.epoch.get(), epoch);
+    }
+
+    /// What is brought to the middle of its view and is taller than it shows its start (a
+    /// pin's title, a section's), not the middle of what it holds.
+    #[test]
+    fn what_is_taller_than_the_view_is_shown_from_its_start() {
+        let h = handle(1000., 200.);
+        h.0.to_middle.set(Some((px(300.), px(700.))));
+        h.settle(1.0);
+        assert_eq!(h.offset().y, px(-292.));
+        // (Some of it in view already: its start all the same.)
+        h.0.to_middle.set(Some((px(100.), px(400.))));
+        h.settle(1.0);
+        assert_eq!(h.offset().y, px(-92.));
+        h.0.to_middle.set(Some((px(4.), px(400.))));
+        h.settle(1.0);
+        assert_eq!(h.offset().y, px(0.));
+    }
+
+    /// A word far along a line is brought into view across, and up and down is left as it is;
+    /// one that shows already stays where it is.
+    #[test]
+    fn a_word_far_along_a_line_is_brought_into_view() {
+        let h = handle(1000., 200.);
+        h.0.max.set(size(px(3000.), px(1000.)));
+        h.0.offset.set(point(px(0.), px(-90.)));
+        h.0.to_across.set(Some((px(1500.), px(1540.))));
+        assert!(h.asked());
+        assert_eq!(h.settle(1.0), ACROSS);
+        assert_eq!(h.offset(), point(px(-1420.), px(-90.)));
+        h.0.to_across.set(Some((px(1440.), px(1480.))));
+        assert_eq!(h.settle(1.0), 0);
+        h.0.to_across.set(Some((px(30.), px(70.))));
+        h.settle(1.0);
+        assert_eq!(h.offset().x, px(0.));
     }
 
     #[test]

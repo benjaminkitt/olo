@@ -4,15 +4,16 @@
 //! Previous, Next and Close. Return goes to the next match, ⇧Return the
 //! one before, Escape closes it. The view owns the field and the matches;
 //! this is how they're shown, the same in every app (Viewer's PDFs and
-//! texts).
+//! texts). [`find_row`] is the same in a page that has margins of its own
+//! (Agent Armada's pins), over the well it searches.
 
 use std::rc::Rc;
 
-use olo_interface::{Child, Element, InteractiveElement as _, KeyDownEvent, ParentElement as _, Styled as _, WindowCx, canvas, div, px};
+use olo_interface::{Child, Element, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, Styled as _, WindowCx, canvas, div, px};
 use olo_kit_base::metrics as m;
 
-use super::{Button, StringView, TextControl, TextField};
-use crate::{style, theme};
+use super::{ArrowButton, Button, StringView, TextControl, TextField, button_width};
+use crate::{FontWeight, style, theme, words};
 
 /// What a find says: nothing before anything's typed, how many it
 /// found and which is shown, or that it's still looking (`looking`, its
@@ -20,10 +21,10 @@ use crate::{style, theme};
 pub fn find_said(query: &str, found: usize, current: Option<usize>, looking: Option<String>) -> String {
     match (query.is_empty(), found, current, looking) {
         (true, ..) => String::new(),
-        (false, 0, _, Some(l)) => format!("Looking… ({l})"),
-        (false, 0, _, None) => "Not found".into(),
-        (false, n, Some(c), l) => format!("{} of {n}{}", c + 1, if l.is_some() { "…" } else { "" }),
-        (false, n, None, _) => format!("{n} found"),
+        (false, 0, _, Some(l)) => crate::tr!("Looking… ({})", l),
+        (false, 0, _, None) => words::tr("Not found").into(),
+        (false, n, Some(c), l) => crate::tr!("{} of {}", c + 1, n) + if l.is_some() { "…" } else { "" },
+        (false, n, None, _) => crate::tr!("{} found", n),
     }
 }
 
@@ -38,9 +39,6 @@ pub const MIN_WIDTH: f32 = 640.0;
 /// whether it's back: `cx.msg_with(|back: &bool| ..)`) while anything's
 /// found, Close.
 pub fn find_bar(cx: &WindowCx, field: &Child<TextField>, said: String, found: bool, step: impl Fn(&bool, &mut WindowCx) + 'static, close: impl Fn(&(), &mut WindowCx) + 'static) -> Element {
-    let step = Rc::new(step);
-    let close = Rc::new(close);
-    let (back, next, before, esc, done) = (step.clone(), step.clone(), step, close.clone(), close);
     // The tool bar's band: the panel's ground, a line under it.
     let ground = canvas(|g, b| {
         let p = theme::palette();
@@ -51,21 +49,72 @@ pub fn find_bar(cx: &WindowCx, field: &Child<TextField>, said: String, found: bo
         style::hline_above(g, b.left(), b.right(), b.bottom(), style::shade(&p, p.panel_background, 1.3));
     })
     .paint_key(0)
+    // (At the band's own edges: `size_full` alone left it past the inset,
+    // its line 6 points in from the left and out past the right.)
     .absolute()
-    .size_full();
+    .inset_0();
     div()
         .relative()
         .h(px(m::TOOLBAR_HEIGHT))
         .w_full()
         .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(m::SPACING))
+        .flex_col()
+        .justify_center()
         // The field's text at the window's inset, under the menu bar's
         // first title (a field's text is `TEXT_INSET` and 4 more in).
         .pl(px(m::WINDOW_INSET - m::TEXT_INSET - 4.0))
         .pr(px(m::SPACING))
         .child(ground)
+        .child(controls(cx, field, StringView::new(said), FIELD, found, false, step, close))
+}
+
+/// The bar's field, where there is room for all of it.
+const FIELD: f32 = 260.0;
+/// [`find_row`]'s field at its least beside Previous and Next, and beside their arrows.
+const FIELD_LEAST: f32 = 160.0;
+const FIELD_LEAST_ARROWS: f32 = 80.0;
+
+/// The bar's controls alone, a control tall and `width` across: in a page
+/// with margins of its own, over the well it searches, its field and
+/// Close at the well's edges ([`find_bar`] is the band across a window).
+/// What it found is said in secondary ink and always whole: the field
+/// gives way to it, and Previous and Next are a pair of arrows where they
+/// would leave the field less than [`FIELD_LEAST`].
+pub fn find_row(cx: &WindowCx, width: f32, field: &Child<TextField>, said: String, found: bool, step: impl Fn(&bool, &mut WindowCx) + 'static, close: impl Fn(&(), &mut WindowCx) + 'static) -> Element {
+    // (The room of the longest it says, whatever it says now: the field keeps its width as
+    // the words are typed.)
+    let across = |words: &str| f32::from(style::text_width(words.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0;
+    let count = [across(&said), across(words::tr("Not found")), across(&crate::tr!("{} of {}", 99, 999))].into_iter().fold(0.0, f32::max);
+    let left = |steps: f32| width - steps - button_width("Close", false) - count - 3.0 * m::SPACING;
+    let named = left(button_width("Previous", false) + m::SPACING + button_width("Next", false));
+    let arrows = named < FIELD_LEAST;
+    let field_w = if arrows { left(2.0 * m::CONTROL_HEIGHT).max(FIELD_LEAST_ARROWS) } else { named }.min(FIELD);
+    controls(cx, field, StringView::new(said).dim(true), field_w, found, arrows, step, close)
+}
+
+/// The field `field_w` across, what is said of what it found, the way to the match before and
+/// the one after (`arrows`: a pair of arrows, for their names) and Close.
+#[allow(clippy::too_many_arguments)]
+fn controls(cx: &WindowCx, field: &Child<TextField>, said: StringView, field_w: f32, found: bool, arrows: bool, step: impl Fn(&bool, &mut WindowCx) + 'static, close: impl Fn(&(), &mut WindowCx) + 'static) -> Element {
+    let step = Rc::new(step);
+    let close = Rc::new(close);
+    let (back, next, before, esc, done) = (step.clone(), step.clone(), step, close.clone(), close);
+    let steps = if arrows {
+        let back = ArrowButton::back("Previous").enabled(found).on_click(move |_, cx| back(&true, cx));
+        let on = ArrowButton::on("Next").enabled(found).on_click(move |_, cx| next(&false, cx));
+        vec![div().flex().flex_row().flex_shrink_0().child(back).child(on).into_element()]
+    } else {
+        let back = Button::new("Previous").enabled(found).on_click(move |_, cx| back(&true, cx));
+        vec![back.into_element(), Button::new("Next").enabled(found).on_click(move |_, cx| next(&false, cx)).into_element()]
+    };
+    div()
+        .relative()
+        .h(px(m::CONTROL_HEIGHT))
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(m::SPACING))
         .on_key_down(move |e: &KeyDownEvent, cx| {
             if e.keystroke.key == "escape" {
                 esc(&(), cx);
@@ -79,10 +128,9 @@ pub fn find_bar(cx: &WindowCx, field: &Child<TextField>, said: String, found: bo
                 cx.stop_propagation();
             }
         })
-        .child(div().w(px(260.0)).child(TextControl::new(cx, field)))
-        .child(div().flex_1().min_w_0().child(StringView::new(said).cut(true)))
-        .child(Button::new("Previous").enabled(found).on_click(move |_, cx| back(&true, cx)))
-        .child(Button::new("Next").enabled(found).on_click(move |_, cx| next(&false, cx)))
+        .child(div().w(px(field_w)).child(TextControl::new(cx, field)))
+        .child(div().flex_1().min_w_0().child(said.cut(true)))
+        .children(steps)
         .child(Button::new("Close").on_click(move |_, cx| done(&(), cx)))
 }
 

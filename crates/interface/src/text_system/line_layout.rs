@@ -205,6 +205,9 @@ impl LineLayout {
         // text without one (nearly all) pays nothing for them.
         let mut free: Option<SmallVec<[WrapBoundary; 4]>> = None;
         let mut glue: Option<(WrapBoundary, Pixels)> = None;
+        // Olo: after the last `/`, `?`, `&` or `=` of a word wider than a
+        // line (`LineWrapper::breaks_inside`).
+        let mut soft: Option<(WrapBoundary, Pixels)> = None;
         let mut last_boundary = WrapBoundary { run_ix: 0, glyph_ix: 0 };
         let mut last_boundary_x = px(0.);
         let mut prev_ch = '\0';
@@ -244,6 +247,7 @@ impl LineLayout {
                     last_candidate_x = x;
                 }
                 Some(_) => glue = Some((boundary, x)),
+                None if LineWrapper::breaks_inside(prev_ch, ch) && first_non_whitespace_ix.is_some() => soft = Some((boundary, x)),
                 None => {}
             }
 
@@ -260,6 +264,7 @@ impl LineLayout {
             if width > wrap_width && boundary > last_boundary && !hangs {
                 let next = last_candidate_ix.take().map(|at| (at, last_candidate_x))
                     .or_else(|| glue.filter(|(at, _)| *at > last_boundary))
+                    .or_else(|| soft.filter(|(at, _)| *at > last_boundary))
                     .unwrap_or((boundary, x));
                 if max_lines.is_some_and(|limit| boundaries.len() + 1 >= limit) {
                     return (boundaries, Some(next.0));

@@ -20,14 +20,17 @@ use std::{
 use olo_protocol::{Chord, CommandKey, KeyboardProfile, Platform, app_keys, shortcuts};
 
 static PROFILE: Mutex<Option<KeyboardProfile>> = Mutex::new(None);
-/// Bumped when the profile changes, so keys worked out are again.
+/// Bumped when the profile changes, or the app's id is told, so keys worked out are again.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static COMMAND_KEY: AtomicBool = AtomicBool::new(false);
 static APP_ID: OnceLock<String> = OnceLock::new();
 
 /// The app whose own keys the profile has (its id, "olo.pool").
 pub fn set_app_id(app_id: &str) {
-    let _ = APP_ID.set(app_id.to_owned());
+    if APP_ID.set(app_id.to_owned()).is_ok() {
+        // (Keys worked out before it was told were no app's own.)
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// The program's id ("olo.deskcalc"), as `set_app_id` was given it.
@@ -124,6 +127,14 @@ pub fn app_side(c: &Chord, command: CommandKey, raw: bool) -> Option<Shortcut> {
     };
     let shift = c.shift || (raw && by_command_key && !c.ctrl);
     Some(Shortcut { key: c.key, shift, command: cmd, alt })
+}
+
+/// The command key and `key` as this program gets them: with the Shift app_server adds in
+/// one of Olo's terminals ([`terminal_app`]). For a window that matches such a key itself.
+/// (A menu's are matched so already, by [`known`].)
+pub fn command_here(key: u32) -> Shortcut {
+    let (shortcut, command) = (Shortcut::command(key), profile().command_key);
+    app_side(&physical(&shortcut, command), command, terminal_app()).unwrap_or(shortcut)
 }
 
 /// The physical chord an app's shortcut is pressed with, on a profile

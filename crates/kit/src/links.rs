@@ -181,6 +181,39 @@ pub fn open_with_policy(target: &str, policy: Policy) {
     });
 }
 
+/// Opens `target` as [`open_with_policy`] does, here and now (on a worker of the caller's:
+/// it reads files to find the app), and says whether it could: an address `policy` refuses
+/// is not opened, and fails.
+pub fn try_open(target: &str, policy: Policy) -> std::io::Result<()> {
+    if !policy.allows(target) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not an address this surface opens"));
+    }
+    olo_xdg::open::open(&olo_xdg::open::Target::Url(target.to_owned()))
+}
+
+/// `address` cut in its middle with "…" until `fits` takes it: its scheme and host whole at
+/// its start, its last `tail` characters at its end, and as much of what is between as
+/// fits; whole where it fits whole (a link's tip, an alert's lines, a pin's two lines).
+pub fn cut_address(address: &str, tail: usize, fits: impl Fn(&str) -> bool) -> String {
+    if fits(address) {
+        return address.to_owned();
+    }
+    // (Its host's end: past `://`, at the first `/`, `?` or `#`.)
+    let after = address.find("://").map_or(0, |at| at + 3);
+    let head = address[after..].find(['/', '?', '#']).map_or(address.len(), |at| after + at);
+    let starts: Vec<usize> = address.char_indices().map(|(i, _)| i).collect();
+    let tail_at = starts.get(starts.len().saturating_sub(tail)).copied().unwrap_or(address.len()).max(head);
+    // (Each place the kept part of its middle may end, from none of it to all.)
+    let ends: Vec<usize> = starts.iter().copied().filter(|i| (head..tail_at).contains(i)).chain([tail_at]).collect();
+    let made = |k: usize| format!("{}…{}", &address[..ends[k]], &address[tail_at..]);
+    let (mut lo, mut hi) = (0usize, ends.len() - 1);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if fits(&made(mid)) { lo = mid } else { hi = mid - 1 }
+    }
+    made(lo)
+}
+
 fn dispatch(target: &str, policy: Policy, launch: impl FnOnce(olo_xdg::open::Target)) {
     if policy.allows(target) {
         launch(olo_xdg::open::Target::Url(target.to_owned()));

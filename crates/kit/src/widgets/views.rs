@@ -76,7 +76,8 @@ impl StringView {
     /// value that may wrap, set `points` lower than its row's top as the
     /// label is), on its first line at every scale. Centred, About Olo's
     /// labels stood a point below their values at 1× and 2× (level at
-    /// 1.5×). [`LinkButton::line`](super::LinkButton::line) for a link.
+    /// 1.5×). [`LinkButton::line`](super::LinkButton::line) for a link. Smaller words than the
+    /// paragraph's say its size too ([`Self::beside`]), and stand on its baseline.
     pub fn line(mut self, points: f32) -> Self {
         self.line = Some(points);
         self.height = points;
@@ -239,17 +240,24 @@ impl IntoElement for StringView {
             if mono {
                 d = d.font_family(style::MONO_FONT);
             }
+            // (With what Find looks for in it, the same words, marked.)
+            let words = match crate::found::now().filter(|f| !f.ranges(&self.text).is_empty()) {
+                Some(found) => {
+                    let run = olo_interface::TextRun { len: self.text.len(), font, color: ink, background_color: None, underline: None, strikethrough: None, size: None };
+                    let runs = found.behind(&self.text, vec![run]);
+                    olo_interface::styled_text(self.text, runs)
+                }
+                None => self.text.into_element(),
+            };
             // (Its text node is what says it: told so there.)
-            if self.unlabelled {
-                return d.child(self.text.into_element().unlabelled());
-            }
-            return d.child(self.text);
+            return d.child(if self.unlabelled { words.unlabelled() } else { words });
         }
         let size = self.size;
         let said = !self.unlabelled;
+        let found = crate::found::now();
         if self.cut {
-            let (text, dim, color, beside, words, name, right, centred) = (self.text, self.dim, self.color, self.beside, self.cut_words, self.name, self.right, self.centred);
-            let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), self.bold, mono, beside.map(f32::to_bits), words, name, right, centred));
+            let (text, dim, color, beside, words, name, right, centred, line) = (self.text, self.dim, self.color, self.beside, self.cut_words, self.name, self.right, self.centred, self.line);
+            let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), self.bold, mono, beside.map(f32::to_bits), words, (name, right, centred, line.map(f32::to_bits), &found)));
             return canvas(move |g, b| {
                 let p = theme::palette();
                 let ink = color.unwrap_or_else(|| if dim { style::secondary_text(&p) } else { style::c(p.panel_text) });
@@ -264,20 +272,22 @@ impl IntoElement for StringView {
                 // status beside a title sat half a point off it.)
                 // (Beside one, at a word too: Olo Agent Armada's facts on its head's one
                 // line read "session ne…".)
-                let r = match beside {
-                    Some(of) if name => {
-                        let centre = style::baseline_at(g, b.center().y, of) - px(size * style::CAP_HEIGHT / 2.0);
-                        style::label_fit_name(g, x, centre, align, text.clone(), size, font.clone(), ink, b.size.width)
-                    }
-                    Some(of) if words => {
-                        let centre = style::baseline_at(g, b.center().y, of) - px(size * style::CAP_HEIGHT / 2.0);
-                        style::label_fit_words(g, x, centre, align, text.clone(), size, font.clone(), ink, b.size.width)
-                    }
-                    Some(of) => style::label_on_baseline_fit(g, x, style::baseline_at(g, b.center().y, of), align, text.clone(), size, font.clone(), ink, b.size.width),
-                    None if name => style::label_fit_name(g, x, b.center().y, align, text.clone(), size, font.clone(), ink, b.size.width),
-                    None if words => style::label_fit_words(g, x, b.center().y, align, text.clone(), size, font.clone(), ink, b.size.width),
-                    None => style::label_fit(g, x, b.center().y, align, text.clone(), size, font.clone(), ink, b.size.width),
+                // (On a paragraph's line, or on the line of what it is beside, or centred.)
+                let baseline = match (line, beside) {
+                    (Some(h), of) => Some(style::paragraph_baseline(g, b.top(), h, of.unwrap_or(size), font.clone())),
+                    (None, Some(of)) => Some(style::baseline_at(g, b.center().y, of)),
+                    (None, None) => None,
                 };
+                let centre = baseline.map_or(b.center().y, |at| at - px(size * style::CAP_HEIGHT / 2.0));
+                let r = crate::found::marking(found.clone(), || {
+                    if name {
+                        style::label_fit_name(g, x, centre, align, text.clone(), size, font.clone(), ink, b.size.width)
+                    } else if words {
+                        style::label_fit_words(g, x, centre, align, text.clone(), size, font.clone(), ink, b.size.width)
+                    } else {
+                        style::label_fit(g, x, centre, align, text.clone(), size, font.clone(), ink, b.size.width)
+                    }
+                });
                 if said {
                     g.agent(agent::Node::label(text.clone(), r));
                 }
@@ -290,17 +300,17 @@ impl IntoElement for StringView {
         let whole = style::text_width(self.text.clone(), size, font.clone());
         let w = f32::from(whole).ceil();
         let (text, dim, color, height, beside, line) = (self.text, self.dim, self.color, self.height, self.beside, self.line);
-        let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), self.bold, mono, beside.map(f32::to_bits), line.map(f32::to_bits)));
+        let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), self.bold, mono, beside.map(f32::to_bits), line.map(f32::to_bits), &found));
         canvas(move |g, b| {
             let p = theme::palette();
             let ink = color.unwrap_or_else(|| if dim { style::secondary_text(&p) } else { style::c(p.panel_text) });
             // (Its words inside its box at every scale: `style::left_in`.)
             let x = style::left_in(g, b.left(), b.right(), whole);
-            let r = match (line, beside) {
-                (Some(h), _) => style::label_on_baseline(g, x, style::paragraph_baseline(g, b.top(), h, size, font.clone()), style::Align::Left, text.clone(), size, font.clone(), ink),
+            let r = crate::found::marking(found.clone(), || match (line, beside) {
+                (Some(h), of) => style::label_on_baseline(g, x, style::paragraph_baseline(g, b.top(), h, of.unwrap_or(size), font.clone()), style::Align::Left, text.clone(), size, font.clone(), ink),
                 (None, Some(of)) => style::label_on_baseline(g, x, style::baseline_at(g, b.center().y, of), style::Align::Left, text.clone(), size, font.clone(), ink),
                 (None, None) => style::label(g, x, b.center().y, style::Align::Left, text.clone(), size, font.clone(), ink),
-            };
+            });
             if said {
                 g.agent(agent::Node::label(text.clone(), r));
             }
@@ -330,7 +340,8 @@ fn paragraph_rows(text: &str, size: f32, font: &olo_interface::Font, width: f32)
 fn bounded_paragraph(text: SharedString, most: usize, size: f32, font: olo_interface::Font, look: (bool, Option<Hsla>, bool, bool), said: bool) -> Element {
     let (dim, color, bold, mono) = look;
     let line_h = size * style::LINE_HEIGHT;
-    let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), bold, mono, most));
+    let found = crate::found::now();
+    let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), bold, mono, most, &found));
     let (measured, measured_font) = (text.clone(), font.clone());
     canvas(move |g, b| {
         let p = theme::palette();
@@ -346,7 +357,7 @@ fn bounded_paragraph(text: SharedString, most: usize, size: f32, font: olo_inter
                 SharedString::from(text[row.clone()].trim().to_owned())
             };
             let baseline = style::paragraph_baseline(g, b.top() + px(i as f32 * line_h), line_h, size, font.clone());
-            let r = style::label_on_baseline(g, b.left(), baseline, style::Align::Left, piece, size, font.clone(), ink);
+            let r = crate::found::marking(found.clone(), || style::label_on_baseline(g, b.left(), baseline, style::Align::Left, piece, size, font.clone(), ink));
             at = Some(at.map_or(r, |a| a.union(&r)));
         }
         if said && let Some(at) = at {
@@ -638,9 +649,89 @@ pub struct BBox {
     /// Its label is a disclosure latch's (`folds`): its id, whether it's
     /// open, and what hears it turned.
     fold: Option<(SharedString, bool, OnFold)>,
+    /// What gives its latch the keyboard ([`BBox::latch_focus`]).
+    latch_focus: Option<olo_interface::FocusHandle>,
     /// A dot after its label (`marked`): what it says, and its ink.
     mark: Option<(SharedString, olo_theme::Rgba)>,
+    /// How its label is set ([`BBox::lead`], [`BBox::quiet`]).
+    look: BoxLook,
+    /// What stands before its label ([`BBox::chip`], [`BBox::checked`]).
+    before: BeforeLabel,
+    /// Tighter inside ([`BBox::compact`]).
+    compact: bool,
+    /// Folded to one line ([`BBox::line`]): what stands at its right end, and how wide.
+    line: Option<Option<(AnyElement, f32)>>,
 }
+
+/// How a box's label is set.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum BoxLook {
+    /// Bold, in the plain size.
+    #[default]
+    Standard,
+    /// Bold, larger, its row taller ([`BBox::lead`]).
+    Lead,
+    /// Regular, in the secondary ink ([`BBox::quiet`]).
+    Quiet,
+}
+
+impl BoxLook {
+    /// Its label's size and weight, and its row's height.
+    fn set(self) -> (f32, FontWeight, f32) {
+        match self {
+            BoxLook::Standard => (style::PLAIN_SIZE, FontWeight::BOLD, m::LABEL_ROW),
+            BoxLook::Lead => (LEAD_SIZE, FontWeight::BOLD, LEAD_ROW),
+            BoxLook::Quiet => (style::PLAIN_SIZE, FontWeight::NORMAL, m::LABEL_ROW),
+        }
+    }
+
+    fn ink(self, p: &olo_theme::Palette) -> Hsla {
+        if self == BoxLook::Quiet { style::secondary_text(p) } else { style::c(p.panel_text) }
+    }
+}
+
+/// A lead box's label and its row ([`BBox::lead`]).
+const LEAD_SIZE: f32 = 15.0;
+const LEAD_ROW: f32 = 20.0;
+
+/// A box's chip ([`BBox::chip`]).
+const BOX_CHIP: f32 = 10.0;
+
+/// The room a box's check takes before its label, its gap in it ([`BBox::checked`]).
+const BOX_CHECK: f32 = 12.0;
+
+/// What stands before a box's label, in its gap of the top line: a chip's colour and its
+/// name, then a check and what it says.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+struct BeforeLabel {
+    chip: Option<(olo_theme::Rgba, SharedString)>,
+    check: Option<SharedString>,
+}
+
+impl BeforeLabel {
+    fn width(&self) -> f32 {
+        self.chip.as_ref().map_or(0.0, |_| BOX_CHIP + m::MARK_GAP) + self.check.as_ref().map_or(0.0, |_| BOX_CHECK)
+    }
+
+    /// Drawn from `x`, centred on `y`.
+    fn paint(&self, g: &mut Painter, x: Pixels, y: Pixels, p: &olo_theme::Palette) {
+        let mut x = x;
+        if let Some((colour, name)) = &self.chip {
+            let r = style::snap_centred(g, point(x + px(BOX_CHIP / 2.0), y), BOX_CHIP, BOX_CHIP);
+            style::paint_swatch(g, r, style::c(*colour), p);
+            g.agent(agent::Node::label(name.clone(), r));
+            x += px(BOX_CHIP + m::MARK_GAP);
+        }
+        if let Some(said) = &self.check {
+            let r = Bounds::centered_at(point(x + px(4.0), y), olo_interface::size(px(8.0), px(6.5)));
+            style::check_mark(g, r, style::secondary_text(p));
+            g.agent(agent::Node { role: "Status", name: Some(said.clone()), bounds: r, enabled: true, ..Default::default() });
+        }
+    }
+}
+
+/// A compact box's insets over and under what it holds, and between its rows ([`BBox::compact`]).
+const COMPACT_INSET: f32 = 10.0;
 
 /// What hears a box's latch turned ([`BBox::folds`]).
 type OnFold = std::rc::Rc<dyn Fn(&bool, &mut WindowCx)>;
@@ -654,12 +745,71 @@ const BOX_MARK: f32 = 6.0;
 
 impl BBox {
     pub fn new(label: impl Into<SharedString>) -> BBox {
-        BBox { label: Some(crate::words::of(label)), width: None, action: None, grow: false, children: SmallVec::new(), fold: None, mark: None }
+        BBox { label: Some(crate::words::of(label)), ..BBox::plain() }
     }
 
     /// Without a label.
     pub fn plain() -> BBox {
-        BBox { label: None, width: None, action: None, grow: false, children: SmallVec::new(), fold: None, mark: None }
+        BBox {
+            label: None,
+            width: None,
+            action: None,
+            grow: false,
+            children: SmallVec::new(),
+            fold: None,
+            latch_focus: None,
+            mark: None,
+            look: BoxLook::Standard,
+            before: BeforeLabel::default(),
+            compact: false,
+            line: None,
+        }
+    }
+
+    /// Its label 15 points and bold, in a row 20 points tall: the box that leads what is
+    /// around it (Agent Armada's pin set `--emphasis strong`). Folded to a line
+    /// ([`Self::line`]) its label is as any other's, so a column of lines is evenly spaced.
+    pub fn lead(mut self) -> Self {
+        self.look = BoxLook::Lead;
+        self
+    }
+
+    /// Its label regular, in the secondary ink: a box that steps back (a pin set
+    /// `--emphasis quiet`).
+    pub fn quiet(mut self) -> Self {
+        self.look = BoxLook::Quiet;
+        self
+    }
+
+    /// A swatch chip of `colour`, 10 points square, before its label (after a latch),
+    /// as a project's chip in its pop-up: what the box belongs to, never a state (a pin's
+    /// hue). Agents read it as a label named `name`.
+    pub fn chip(mut self, colour: olo_theme::Rgba, name: impl Into<SharedString>) -> Self {
+        self.before.chip = Some((colour, name.into()));
+        self
+    }
+
+    /// A check in the secondary ink before its label (after a chip): what it holds is
+    /// finished with (a pin resolved). Agents read it as a "Status" named `said`.
+    pub fn checked(mut self, said: impl Into<SharedString>) -> Self {
+        self.before.check = Some(said.into());
+        self
+    }
+
+    /// Tighter inside: 10 points over and under what it holds, and its rows
+    /// `metrics::TIGHT` apart (a pin set `--density compact`, its text a size smaller).
+    pub fn compact(mut self, on: bool) -> Self {
+        self.compact = on;
+        self
+    }
+
+    /// Folded to one line, its label's row: its latch and label, its mark, then its top
+    /// line alone, one etched rule, running to `trailing` at its right end (a few quiet
+    /// words: a folded pin's comments or its age), which is `width` wide. What it holds
+    /// isn't drawn. With [`Self::folds`], its latch opens it again.
+    pub fn line(mut self, trailing: Option<(AnyElement, f32)>) -> Self {
+        self.line = Some(trailing);
+        self
     }
 
     /// Its label opens and closes it: a disclosure latch before it, in
@@ -671,6 +821,13 @@ impl BBox {
     /// Armada's pins: one closed is its title and a line.)
     pub fn folds(mut self, id: impl Into<SharedString>, open: bool, on_toggle: impl Fn(&bool, &mut WindowCx) + 'static) -> Self {
         self.fold = Some((id.into(), open, std::rc::Rc::new(on_toggle)));
+        self
+    }
+
+    /// The handle that gives its latch the keyboard ([`Self::folds`]; a link followed to a
+    /// pin).
+    pub fn latch_focus(mut self, handle: &olo_interface::FocusHandle) -> Self {
+        self.latch_focus = Some(handle.clone());
         self
     }
 
@@ -717,13 +874,22 @@ impl ParentElement for BBox {
 impl IntoElement for BBox {
     fn into_element(self) -> Element {
         let titled = self.label.is_some() || self.action.is_some();
-        let label_h = if titled { m::LABEL_ROW } else { 0.0 };
+        let look = if self.line.is_some() && self.look == BoxLook::Lead { BoxLook::Standard } else { self.look };
+        let (label_size, label_weight, label_row) = look.set();
+        let label_h = if titled { label_row } else { 0.0 };
         let pad = m::BOX_INSET;
+        let (pad_y, rows) = if self.compact { (COMPACT_INSET, m::TIGHT) } else { (pad, m::STACK) };
         // (Under its label as far as its rows are from each other.)
-        let content_top = if titled { label_h + m::STACK } else { pad };
+        let content_top = if titled { label_h + rows } else { pad_y };
         // (A latch before a label that folds the box: the gap in the
         // top line is for both, and the latch draws the label.)
         let latch_w = if self.fold.is_some() { BOX_LATCH + m::MARK_GAP } else { 0.0 };
+        // (A chip and a check before the label, after the latch: in the same gap.)
+        let before = if self.label.is_some() { self.before.clone() } else { BeforeLabel::default() };
+        let before_w = before.width();
+        let found = crate::found::now();
+        let lined = self.line.is_some();
+        let trailing_w = self.line.as_ref().and_then(|t| t.as_ref().map(|(_, w)| *w));
         // (A mark after the label, in the same gap of the top line.)
         let mark = self.mark.clone().filter(|_| self.label.is_some());
         let mark_w = if mark.is_some() { m::MARK_GAP + BOX_MARK } else { 0.0 };
@@ -734,13 +900,48 @@ impl IntoElement for BBox {
         let label = self.label.clone().filter(|_| self.fold.is_none());
         let latched = self.label.clone().filter(|_| self.fold.is_some());
         let group = self.label.clone();
-        let key = style::key((&self.label, self.fold.is_some(), action_w.map(f32::to_bits), &mark));
+        let key = style::key((&self.label, self.fold.is_some(), action_w.map(f32::to_bits), &mark, look, &before, self.compact, lined, trailing_w.map(f32::to_bits), &found));
+        let (before_drawn, found_drawn) = (before.clone(), found.clone());
         let frame = canvas(move |g, b| {
             let p = theme::palette();
             // The frame's top line runs through the middle of the
             // label's row.
             let top = px((label_h / 2.0).floor());
             let frame = Bounds::from_corners(point(b.left(), b.top() + top), b.bottom_right());
+            let ink = look.ink(&p);
+            let font = style::ui_font(label_weight);
+            // (Folded to a line: the label, its mark, and one etched rule from them to what
+            // stands at the right end. Nothing round it.)
+            if lined {
+                let room = px((f32::from(b.size.width) - 2.0 * pad - latch_w - before_w - mark_w - trailing_w.map_or(0.0, |w| w + 8.0)).max(0.0));
+                let words_w = match &label {
+                    Some(l) => {
+                        before_drawn.paint(g, b.left() + px(pad), b.top() + px(label_h / 2.0), &p);
+                        let words = crate::found::marking(found_drawn.clone(), || style::label_fit(g, b.left() + px(pad + before_w), b.top() + px(label_h / 2.0), style::Align::Left, l.clone(), label_size, font.clone(), ink, room));
+                        f32::from(words.size.width).ceil() + before_w
+                    }
+                    None => f32::from(style::text_width(style::fit(g, latched.clone().unwrap_or_default(), label_size, &font, room), label_size, font.clone())).ceil() + latch_w + before_w,
+                };
+                let y = b.top() + top;
+                let from = b.left() + px(pad + words_w + mark_w + 4.0);
+                let to = b.right() - px(pad + trailing_w.map_or(-4.0, |w| w + 4.0));
+                if to > from {
+                    let dark = style::shade(&p, p.panel_background, 1.22);
+                    let y = style::snap_coord(g, y);
+                    style::hline(g, from, to, y, dark);
+                    style::hline(g, from, to, y + style::hairline(g), style::c(p.shine));
+                }
+                if let Some((said, dot)) = &mark {
+                    let centre = point(b.left() + px(pad + words_w + m::MARK_GAP + BOX_MARK / 2.0), b.top() + px(label_h / 2.0));
+                    style::dot(g, centre, BOX_MARK, style::c(*dot));
+                    let r = Bounds::centered_at(centre, olo_interface::size(px(BOX_MARK), px(BOX_MARK)));
+                    g.agent(crate::agent::Node { role: "Status", name: Some(said.clone()), bounds: r, enabled: true, ..Default::default() });
+                }
+                if let Some(l) = &group {
+                    g.agent(crate::agent::Node { role: "Group", name: Some(l.clone()), bounds: b, enabled: true, ..Default::default() });
+                }
+                return;
+            }
             // (What's in it must fit inside the frame's inset: on the
             // device pixels layout puts its children on, which it
             // rounds to; unrounded, a child flush with the inset read
@@ -751,16 +952,19 @@ impl IntoElement for BBox {
             // DiskBackup's Key button read as 1.6 points out.)
             let s = g.scale_factor();
             let out = |v: Pixels, outward: f32| px((f32::from(v) * s + outward * 0.01).round() / s);
-            crate::review::holding_box(g, Bounds::from_corners(point(out(frame.left() + px(pad), -1.0), frame.top()), point(out(frame.right() - px(pad), 1.0), out(frame.bottom() - px(pad), 1.0))));
+            crate::review::holding_box(g, Bounds::from_corners(point(out(frame.left() + px(pad), -1.0), frame.top()), point(out(frame.right() - px(pad), 1.0), out(frame.bottom() - px(pad_y), 1.0))));
             // (Its words cut with "…", whole in a tip and in its group's name, where the top
             // line hasn't room for them beside its latch, its mark and its action: a label
             // never runs past its box into what is beside it. The latch cuts its own to the
             // same room: the line its control is given, below.)
-            let room = px((f32::from(b.size.width) - 2.0 * pad - latch_w - mark_w - action_room).max(0.0));
-            let bold = style::ui_font(FontWeight::BOLD);
+            let room = px((f32::from(b.size.width) - 2.0 * pad - latch_w - before_w - mark_w - action_room).max(0.0));
             let words_w = match (&label, &latched) {
-                (Some(l), _) => Some(f32::from(style::label_fit(g, b.left() + px(pad), b.top() + px(label_h / 2.0), style::Align::Left, l.clone(), style::PLAIN_SIZE, bold, style::c(p.panel_text), room).size.width).ceil()),
-                (None, Some(l)) => Some(f32::from(style::text_width(style::fit(g, l.clone(), style::PLAIN_SIZE, &bold, room), style::PLAIN_SIZE, bold)).ceil() + latch_w),
+                (Some(l), _) => {
+                    before_drawn.paint(g, b.left() + px(pad), b.top() + px(label_h / 2.0), &p);
+                    let words = crate::found::marking(found_drawn.clone(), || style::label_fit(g, b.left() + px(pad + before_w), b.top() + px(label_h / 2.0), style::Align::Left, l.clone(), label_size, font.clone(), ink, room));
+                    Some(f32::from(words.size.width).ceil() + before_w)
+                }
+                (None, Some(l)) => Some(f32::from(style::text_width(style::fit(g, l.clone(), label_size, &font, room), label_size, font)).ceil() + latch_w + before_w),
                 (None, None) => None,
             };
             // (Gaps in the top line for the label and the action, as
@@ -791,37 +995,34 @@ impl IntoElement for BBox {
         }
         let latch = match (self.fold, &self.label) {
             (Some((id, open, on_toggle)), Some(l)) => {
-                let whole = f32::from(style::text_width(l.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil();
-                let (l, w) = (l.clone(), whole + latch_w);
+                let whole = f32::from(style::text_width(l.clone(), label_size, style::ui_font(label_weight))).ceil();
+                let (l, w) = (l.clone(), whole + latch_w + before_w);
                 let named = l.clone();
+                let key = style::key((&self.label, open, look, &before, &found));
                 let mut c = super::control(id, w, label_h, move |g, r, s| {
                     let p = theme::palette();
-                    let ink = if s.pressed { style::c(p.keyboard_navigation) } else { style::c(p.panel_text) };
+                    let ink = if s.pressed { style::c(p.keyboard_navigation) } else { look.ink(&p) };
                     style::latch(g, Bounds::centered_at(point(r.left() + px(BOX_LATCH / 2.0), r.center().y), olo_interface::size(px(BOX_LATCH), px(BOX_LATCH))), open, ink);
-                    let room = px((f32::from(r.size.width) - BOX_LATCH - m::MARK_GAP).max(0.0));
-                    let text = style::label_fit(
-                        g,
-                        r.left() + px(BOX_LATCH + m::MARK_GAP),
-                        r.center().y,
-                        style::Align::Left,
-                        l.clone(),
-                        style::PLAIN_SIZE,
-                        style::ui_font(FontWeight::BOLD),
-                        style::c(p.panel_text),
-                        room,
-                    );
+                    before.paint(g, r.left() + px(latch_w), r.center().y, &p);
+                    let room = px((f32::from(r.size.width) - latch_w - before_w).max(0.0));
+                    let text = crate::found::marking(found.clone(), || style::label_fit(g, r.left() + px(latch_w + before_w), r.center().y, style::Align::Left, l.clone(), label_size, style::ui_font(label_weight), ink, room));
                     if s.focused {
                         super::buttons::focus_underline(g, text, &p);
                     }
                 })
-                .look((&self.label, open))
+                .look(key)
                 .shrinks()
                 .focusable()
                 .agent("DisclosureTriangle", named, Some(open));
                 let next = !open;
                 c = c.on_click(move |_, cx| on_toggle(&next, cx));
                 // (As wide as its words, or the top line's room for them where that is less.)
-                Some(div().absolute().top_0().left(px(pad)).right(px(pad + mark_w + action_room)).child(c.into_element()))
+                let end = if lined { trailing_w.map_or(0.0, |w| w + 8.0) } else { action_room };
+                let c = match &self.latch_focus {
+                    Some(handle) => c.into_element().track_focus(handle),
+                    None => c.into_element(),
+                };
+                Some(div().absolute().top_0().left(px(pad)).right(px(pad + mark_w + end)).child(c))
             }
             _ => None,
         };
@@ -829,7 +1030,71 @@ impl IntoElement for BBox {
             let id = SharedString::from(format!("{}-{l}", self.label.as_ref().map_or("box", |s| s.as_ref())));
             div().absolute().top_0().right(px(pad)).child(super::LinkButton::new(l).id(id).on_click(move |event, cx| f(event, cx)))
         });
-        b.flex().flex_col().gap(px(m::STACK)).pt(px(content_top)).px(px(pad)).pb(px(pad)).child(frame).children(latch).children(action).children(self.children)
+        if let Some(trailing) = self.line {
+            // (Its label's row alone: what it holds isn't drawn.)
+            let trailing = trailing.map(|(e, w)| div().absolute().top_0().right(px(pad)).w(px(w)).h(px(label_h)).flex().items_center().justify_end().child(e));
+            return b.h(px(label_h)).flex_shrink_0().child(frame).children(latch).children(trailing);
+        }
+        b.flex().flex_col().gap(px(rows)).pt(px(content_top)).px(px(pad)).pb(px(pad_y)).child(frame).children(latch).children(action).children(self.children)
+    }
+}
+
+/// A heading over a group of what a page holds, set as the sidebar sets HOST and AGENTS:
+/// a latch that folds the group, its name in small bold capitals in the secondary ink, and
+/// what the group holds after it in the same size, plain ("7 pins", "6 pins · 2 changed").
+/// [`GROUP_HEADING`] tall. Agent Armada's bands of pins and their Resolved. Agents read it
+/// as a disclosure triangle named by its name, and the words after it as its status.
+pub struct GroupHeading {
+    id: SharedString,
+    label: SharedString,
+    words: SharedString,
+    open: bool,
+    on_toggle: OnFold,
+}
+
+/// How tall a [`GroupHeading`] is.
+pub const GROUP_HEADING: f32 = 22.0;
+
+/// A [`GroupHeading`] named `label` (the app's words, as shown), `open` or folded, with
+/// `words` after it; `on_toggle` hears whether it is open now. `id` stays while its name
+/// changes.
+pub fn group_heading(id: impl Into<SharedString>, label: impl Into<SharedString>, words: impl Into<SharedString>, open: bool, on_toggle: impl Fn(&bool, &mut WindowCx) + 'static) -> GroupHeading {
+    GroupHeading { id: id.into(), label: label.into(), words: words.into(), open, on_toggle: std::rc::Rc::new(on_toggle) }
+}
+
+/// From a heading's name to the words after it.
+const GROUP_WORDS_GAP: f32 = 10.0;
+
+impl IntoElement for GroupHeading {
+    fn into_element(self) -> Element {
+        let shown = self.label.to_uppercase();
+        let bold = style::ui_font(FontWeight::BOLD);
+        let plain = style::ui_font(FontWeight::NORMAL);
+        let name_w = f32::from(style::text_width(shown.clone(), style::SMALL_SIZE, bold.clone())).ceil();
+        let words_w = if self.words.is_empty() { 0.0 } else { GROUP_WORDS_GAP + f32::from(style::text_width(self.words.clone(), style::SMALL_SIZE, plain.clone())).ceil() };
+        let w = BOX_LATCH + m::MARK_GAP + name_w + words_w;
+        let (open, words, label) = (self.open, self.words.clone(), self.label.clone());
+        let mut c = super::control(self.id.clone(), w, GROUP_HEADING, move |g, r, s| {
+            let p = theme::palette();
+            let ink = if s.pressed { style::c(p.keyboard_navigation) } else { style::secondary_text(&p) };
+            style::latch(g, Bounds::centered_at(point(r.left() + px(BOX_LATCH / 2.0), r.center().y), olo_interface::size(px(BOX_LATCH), px(BOX_LATCH))), open, ink);
+            let room = px((f32::from(r.size.width) - BOX_LATCH - m::MARK_GAP).max(0.0));
+            let t = style::label_fit(g, r.left() + px(BOX_LATCH + m::MARK_GAP), r.center().y, style::Align::Left, shown.clone(), style::SMALL_SIZE, bold.clone(), ink, room);
+            if !words.is_empty() && t.right() + px(GROUP_WORDS_GAP) < r.right() {
+                let after = style::label_fit(g, t.right() + px(GROUP_WORDS_GAP), r.center().y, style::Align::Left, words.clone(), style::SMALL_SIZE, plain.clone(), style::secondary_text(&p), r.right() - t.right() - px(GROUP_WORDS_GAP));
+                g.agent(agent::Node { role: "Status", name: Some(words.clone()), bounds: after, enabled: true, ..Default::default() });
+            }
+            if s.focused {
+                super::buttons::focus_underline(g, t, &p);
+            }
+        })
+        .look((&self.label, &self.words, open))
+        .shrinks()
+        .focusable()
+        .agent("DisclosureTriangle", label, Some(open));
+        let (next, on_toggle) = (!open, self.on_toggle);
+        c = c.on_click(move |_, cx| on_toggle(&next, cx));
+        div().h(px(GROUP_HEADING)).flex().items_center().min_w_0().flex_shrink_0().child(c.into_element()).into_element()
     }
 }
 

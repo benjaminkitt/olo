@@ -34,6 +34,11 @@ impl LineWrapper {
         let mut free: Option<SmallVec<[usize; 4]>> = None;
         let mut glue_ix = 0;
         let mut glue_width = px(0.);
+        // Olo: just after the last `/`, `?`, `&` or `=` of a word, where a
+        // word wider than a line breaks before it breaks anywhere
+        // (`breaks_inside`): an address set over lines at its parts.
+        let mut soft_ix = 0;
+        let mut soft_width = px(0.);
         let mut last_wrap_ix = 0;
         let mut prev_c = '\0';
         // Olo: the last character that wasn't a space nor a joiner
@@ -69,6 +74,10 @@ impl LineWrapper {
                             Some(_) => {
                                 glue_ix = ix;
                                 glue_width = width;
+                            }
+                            None if Self::breaks_inside(prev_c, c) && first_non_whitespace_ix.is_some() => {
+                                soft_ix = ix;
+                                soft_width = width;
                             }
                             None => {}
                         }
@@ -112,6 +121,9 @@ impl LineWrapper {
                     } else if glue_ix > last_wrap_ix {
                         last_wrap_ix = glue_ix;
                         width -= glue_width;
+                    } else if soft_ix > last_wrap_ix {
+                        last_wrap_ix = soft_ix;
+                        width -= soft_width;
                     } else {
                         last_wrap_ix = ix;
                         width = item_width;
@@ -126,6 +138,14 @@ impl LineWrapper {
                         glue_width -= before - width;
                     } else {
                         glue_ix = 0;
+                    }
+                    // (So is the end of an address's part past the break: measured
+                    // from the old line's start, a later break there would leave
+                    // the next line counted too narrow.)
+                    if soft_ix > last_wrap_ix {
+                        soft_width -= before - width;
+                    } else {
+                        soft_ix = 0;
                     }
                     // (Olo: this character read, as below: returning
                     // without it, the next took the one before for its
@@ -190,6 +210,19 @@ impl LineWrapper {
     pub(crate) fn joins(c: char) -> bool {
         // (Each at U+00A0 or past it: one compare for most characters.)
         c >= '\u{00A0}' && matches!(c, '\u{00A0}' | '\u{2007}' | '\u{202F}' | '\u{2060}')
+    }
+
+    /// Olo: whether a word wider than a line may break before `c`, after
+    /// `prev`: after the last of a run of `/`, `?`, `&` and `=`, so an
+    /// address goes on to the next line at one of its parts
+    /// (`https://example.org/` | `docs/upgrade?from=` | `12&to=14`), not
+    /// at whatever letter reached the edge. Only inside a word already
+    /// wider than its line: one that fits a line still goes down whole.
+    /// One rule for the wrapper and the paragraph's layout.
+    #[inline(always)]
+    pub(crate) fn breaks_inside(prev: char, c: char) -> bool {
+        let part = |c: char| matches!(c, '/' | '?' | '&' | '=');
+        part(prev) && !part(c) && c != ' '
     }
 
     /// Olo: whether a line may break before `c`, after `prev` (`word`:
@@ -533,6 +566,79 @@ mod tests {
             starts.extend(wrapper.wrap_line(&[LineFragment::text(text)], px(width as f32)).map(|b| b.ix));
             for pair in starts.windows(2) {
                 assert!(text[pair[0]..pair[1]].trim_end().len() > 1, "at {width}: {:?}", &text[pair[0]..pair[1]]);
+            }
+        }
+    }
+
+    /// An address wider than its line goes on to the next line after one
+    /// of its parts (a `/`, `?`, `&` or `=`), by one rule where an alert
+    /// measures it (a character at a time) and where it is drawn (a shaped
+    /// line), and no line either makes is wider than its width; a word
+    /// that fits a line goes down whole. Faults caught: an address cut at
+    /// whatever letter reached the edge ("https://exam | ple.org"), the two
+    /// paths keeping different rules, the line after a break at a part
+    /// counted narrower than it is (and so set wider than its width), a
+    /// short word broken at its slash. (Each path is given widths by its
+    /// own measure, as the test below them: they differ by a point or two
+    /// over a line, so the same width can break them a part apart.)
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[test]
+    fn an_address_wider_than_a_line_breaks_after_its_parts() {
+        use super::{FontRun, LineFragment, px};
+        let mut wrapper = noto();
+        // (Its first line's words and a hair more: the next character runs over.)
+        let address = "https://example.org/docs/upgrade-rule?from=0.4.12&to=0.5.0#direct-jumps";
+        let run = FontRun { len: address.len(), font_id: wrapper.font_id, size: None };
+        let line = wrapper.platform_text_system.layout_line(address, wrapper.font_size, &[run]);
+        for (fits, first) in [
+            ("https://exam", "https://"),
+            ("https://example.org/docs/upgr", "https://example.org/docs/"),
+            ("https://example.org/docs/upgrade-rule?fr", "https://example.org/docs/upgrade-rule?"),
+            ("https://example.org/docs/upgrade-rule?from=0.4.12&t", "https://example.org/docs/upgrade-rule?from=0.4.12&"),
+        ] {
+            let width = fits.chars().fold(px(0.01), |width, c| width + wrapper.width_for_char(c));
+            let at = wrapper.wrap_line(&[LineFragment::text(address)], width).next().unwrap().ix;
+            assert_eq!(&address[..at], first, "measuring to {fits:?}");
+            let drawn = line.compute_wrap_boundaries(address, line.x_for_index(fits.len()) + px(0.01), None);
+            assert_eq!(&address[..line.glyph(drawn[0]).index], first, "drawing to {fits:?}");
+        }
+
+        // (In a sentence, over many widths: from 120 points every part fits a line,
+        // so the address breaks only after one.)
+        let text = "See https://example.org/docs/upgrade-rule?from=0.4.12&to=0.5.0#direct-jumps for the rule.";
+        let inside = text.find("https").unwrap() + 1..text.find(" for").unwrap();
+        let run = FontRun { len: text.len(), font_id: wrapper.font_id, size: None };
+        let line = wrapper.platform_text_system.layout_line(text, wrapper.font_size, &[run]);
+        let mut parted = [0; 2];
+        for width in (70..400).step_by(7) {
+            let w = px(width as f32);
+            let measured: Vec<usize> = wrapper.wrap_line(&[LineFragment::text(text)], w).map(|b| b.ix).collect();
+            let drawn: Vec<usize> = line.compute_wrap_boundaries(text, w, None).iter().map(|b| line.glyph(*b).index).collect();
+            for (path, breaks) in [&measured, &drawn].into_iter().enumerate() {
+                for (a, b) in std::iter::once(0).chain(breaks.iter().copied()).zip(breaks.iter().copied().chain([text.len()])) {
+                    let words = text[a..b].trim_end();
+                    let wide = match path {
+                        0 => words.chars().fold(0.0, |sum, c| sum + f32::from(wrapper.width_for_char(c))),
+                        _ => f32::from(line.x_for_index(a + words.len()) - line.x_for_index(a)),
+                    };
+                    assert!(wide <= width as f32 + 0.5, "path {path} at {width}: {words:?} is {wide} wide");
+                }
+                if width < 120 {
+                    continue;
+                }
+                for &at in breaks.iter().filter(|at| inside.contains(at)) {
+                    assert!(text[..at].ends_with(['/', '?', '&', '=']), "path {path} at {width}: broken at {:?} | {:?}", &text[..at], &text[at..]);
+                    parted[path] += 1;
+                }
+            }
+        }
+        assert!(parted.iter().all(|n| *n > 0), "{parted:?}");
+
+        // (A word that fits a line goes down whole, its slash and all.)
+        let text = "Read the notes in docs/upgrade first";
+        for width in (90..200).step_by(3) {
+            for at in wrapper.wrap_line(&[LineFragment::text(text)], px(width as f32)).map(|b| b.ix) {
+                assert!(text[..at].ends_with(' '), "at {width}: {:?} | {:?}", &text[..at], &text[at..]);
             }
         }
     }

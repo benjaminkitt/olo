@@ -291,6 +291,11 @@ pub fn neutral_bar_rgba(palette: &Palette) -> Rgba {
     if palette.mode == olo_theme::ThemeMode::Dark { [0x8c, 0x9d, 0xb3, 0xff] } else { [0x5e, 0x6e, 0x84, 0xff] }
 }
 
+/// The ink of a link's words on `surface`: the palette's blue, readable there (4.5 to 1).
+pub fn link_ink(palette: &Palette, surface: Rgba) -> Hsla {
+    c(olo_theme::readable(palette.hue(olo_theme::Hue::Blue), surface, 4.5))
+}
+
 /// The BeOS sunken well of text fields, lists and scroll views: a dark
 /// and light outer bevel and a darker inner line on top and left (the
 /// keyboard's colour all round when focused). In a light look the outer
@@ -557,6 +562,21 @@ fn paint_label(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text:
     let baseline = snap_coord(g, center_y + px(font_size * CAP_HEIGHT / 2.0));
     let top = baseline - line.ascent;
     let height = line.ascent + line.descent;
+    // (What Find looks for, marked under the words, as tall as a paragraph's line.)
+    let marked = crate::found::now().map(|found| (found.ranges(&text), found.current)).filter(|(ranges, _)| !ranges.is_empty());
+    let line = match marked {
+        Some((ranges, current)) => {
+            let p = crate::theme::palette();
+            let (fill, ink) = find_mark(&p, current);
+            let half = px(font_size * LINE_HEIGHT / 2.0);
+            for r in &ranges {
+                let mark = snap(g, Bounds::from_corners(point(left + line.x_for_index(r.start), center_y - half), point(left + line.x_for_index(r.end), center_y + half)));
+                fill_rect(g, mark, c(fill));
+            }
+            line.inked(&ranges, c(ink))
+        }
+        None => line,
+    };
     let _ = line.paint(point(left, top), height, g);
     let at = Bounds { origin: point(left, top), size: size(line.width, height) };
     crate::review::text(g, at, baseline, &text, font_size);
@@ -2359,6 +2379,28 @@ pub fn thousands(n: usize) -> String {
 /// A reading rounded to one decimal place in the current language.
 pub fn decimal(v: f64) -> String {
     fixed(v, 1)
+}
+
+/// What Find marks a match with while its bar is open: the fill behind the words, a
+/// translucent yellow, and orange for the match Find is on (`current`); and the ink of the
+/// words on it, whatever theirs was, the same on a panel, a document and a list. The ink is
+/// the primary one. In the dark it is black on the orange, and on the yellow lightened as far
+/// as it needs to read (4.5 to 1) over the lightest of those grounds: in 18 of the 28 looks
+/// the primary ink didn't (One Dark's was 2.6 to 1).
+pub fn find_mark(palette: &Palette, current: bool) -> (Rgba, Rgba) {
+    let ink = palette.panel_text;
+    match (palette.mode == olo_theme::ThemeMode::Dark, current) {
+        (false, true) => ([255, 149, 0, 170], ink),
+        (false, false) => ([255, 210, 64, 105], ink),
+        (true, true) => ([255, 149, 0, 215], olo_theme::BLACK),
+        (true, false) => {
+            let fill = [255, 210, 64, 90];
+            let grounds = [palette.panel_background, palette.document_background, palette.list_background];
+            let marks = grounds.map(|ground| olo_theme::mix(ground, [fill[0], fill[1], fill[2], 255], f32::from(fill[3]) / 255.0));
+            let lightest = marks.into_iter().max_by(|a, b| olo_theme::luminance(*a).total_cmp(&olo_theme::luminance(*b))).unwrap_or(ink);
+            (fill, olo_theme::readable(ink, lightest, 4.5))
+        }
+    }
 }
 
 /// A rubber-band selection rectangle (Tracker, desktop, any list): a

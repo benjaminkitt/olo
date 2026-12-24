@@ -271,7 +271,29 @@ struct Model {
     /// It may take the keyboard (unless [`ColumnListView::keyboard`]
     /// said not, as last shown).
     keyboard: bool,
+    /// Each shown row's cells that are links, as it was last drawn
+    /// ([`Cell::link`]); the one under the pointer (its row and column),
+    /// and the one a press began on.
+    links: HashMap<usize, LinkSpots>,
+    link_lit: Option<(usize, usize)>,
+    link_pressed: Option<(usize, usize)>,
+    /// The layer over the rows that draws the lit link's underline.
+    link_by: Option<olo_interface::NodeRef>,
 }
+
+/// A cell that is a link, as its row last drew it: its column, where its
+/// words are across the row and its underline down it (from the row's
+/// corner), and its tip.
+#[derive(Clone)]
+struct LinkSpot {
+    column: usize,
+    x0: f32,
+    x1: f32,
+    under: f32,
+    tip: SharedString,
+}
+
+type LinkSpots = smallvec::SmallVec<[LinkSpot; 1]>;
 
 /// The app's rows in the order shown, and the sort that made it.
 struct Sorted {
@@ -315,7 +337,35 @@ impl ListModel {
             lit: None,
             lit_by: None,
             keyboard: true,
+            links: HashMap::new(),
+            link_lit: None,
+            link_pressed: None,
+            link_by: None,
         })))
+    }
+
+    /// The link cell at `position` (in the window): its row as shown and its column, where
+    /// the pointer is over its words ([`Cell::link`]).
+    pub fn link_at(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
+        self.link_in(position, self.rows_bounds())
+    }
+
+    fn link_in(&self, p: Point<Pixels>, body: Bounds<Pixels>) -> Option<(usize, usize)> {
+        let row = self.row_at(p, body)?;
+        let m = self.0.borrow();
+        let x = f32::from(p.x - body.left() - m.scroll.offset().x);
+        m.links.get(&row)?.iter().find(|s| (s.x0..=s.x1).contains(&x)).map(|s| (row, s.column))
+    }
+
+    /// Row `row`'s first link cell from the left (as shown), its column and where its words
+    /// begin, under them (in the window): where Return opens a row's link and the Menu key
+    /// opens its menu.
+    pub fn first_link(&self, row: usize) -> Option<(usize, Point<Pixels>)> {
+        let body = self.rows_bounds();
+        let m = self.0.borrow();
+        let spot = m.links.get(&row)?.iter().min_by(|a, b| a.x0.total_cmp(&b.x0))?;
+        let off = m.scroll.offset();
+        Some((spot.column, point(body.left() + off.x + px(spot.x0), body.top() + off.y + px(row as f32 * m.row_height + spot.under + 2.0))))
     }
 
     /// Where cell (`row`, `column`: the column's own index of `columns`)
@@ -682,6 +732,9 @@ pub struct Cell<'a> {
     pub text_color: Hsla,
     pub align: style::Align,
     texts: &'a mut RowTexts,
+    /// Its row's corner, and its row's link cells ([`Cell::link`]).
+    corner: Point<Pixels>,
+    spots: &'a mut LinkSpots,
 }
 
 impl Cell<'_> {
@@ -704,6 +757,41 @@ impl Cell<'_> {
         };
         style::label_runs_fit(g, x, self.bounds.center().y, self.align, text.clone(), style::PLAIN_SIZE, runs, self.bounds.size.width - inset * 2.0);
         self.texts.push(text);
+    }
+
+    /// Its words a link to `target`: in the link ink (blue, readable on
+    /// the list), cut as any cell's text; in a selected row in the row's
+    /// ink, underlined. Under the pointer it is underlined, the pointer a
+    /// hand, and `tip` shows (the whole words first where they are cut);
+    /// a click on the words opens it ([`ColumnListView::on_link`]) as it
+    /// selects the row, and the row's menu is the link's
+    /// ([`ListModel::link_at`]). Agents read it as a `Link`, `target`
+    /// its value.
+    pub fn link(&mut self, g: &mut Painter, words: impl Into<SharedString>, target: impl Into<SharedString>, tip: impl Into<SharedString>) {
+        let (words, target, tip) = (words.into(), target.into(), tip.into());
+        let p = theme::palette();
+        let ink = if self.selected { self.text_color } else { style::c(olo_theme::readable(p.hue(olo_theme::Hue::Blue), p.list_background, 4.5)) };
+        let font = style::ui_font(FontWeight::NORMAL);
+        let inset = px(m::CELL_INSET);
+        let room = self.bounds.size.width - inset * 2.0;
+        let x = match self.align {
+            style::Align::Left => self.bounds.left() + inset,
+            style::Align::Center => self.bounds.center().x,
+            style::Align::Right => self.bounds.right() - inset,
+        };
+        let cut = style::text_width(words.clone(), style::PLAIN_SIZE, font.clone()) > room;
+        let r = style::label_fit(g, x, self.bounds.center().y, self.align, words.clone(), style::PLAIN_SIZE, font, ink, room);
+        // (A device pixel under its baseline, a device pixel thick, as a text's link.)
+        let s = g.scale_factor();
+        let under = px((f32::from(style::baseline_at(g, self.bounds.center().y, style::PLAIN_SIZE)) * s).round() / s + 1.0 / s);
+        if self.selected {
+            g.paint_quad(olo_interface::fill(Bounds::from_corners(point(style::snap_coord(g, r.left()), under), point(style::snap_coord(g, r.right()), under + px(1.0 / s))), ink));
+        }
+        g.set_cursor_style(olo_interface::CursorStyle::PointingHand, r);
+        g.agent(agent::Node { role: "Link", name: Some(words.clone()), value: Some(target), bounds: r, enabled: true, clickable: true, ..Default::default() });
+        let tip = if cut { format!("{words}\n{tip}").into() } else { tip };
+        self.spots.push(LinkSpot { column: self.column, x0: f32::from(r.left() - self.corner.x), x1: f32::from(r.right() - self.corner.x), under: f32::from(under - self.corner.y), tip });
+        self.texts.push(words);
     }
 
     /// What agents read of a cell the caller draws itself (its row is
@@ -817,7 +905,11 @@ struct Handlers {
     sort: Option<Handler>,
     /// ↑ on the first row or ↓ on the last ([`ColumnListView::on_past_end`]).
     past_end: Option<EndFn>,
+    /// A click on a link cell's words ([`ColumnListView::on_link`]).
+    link: Option<LinkFn>,
 }
+
+type LinkFn = Rc<dyn Fn(&(usize, usize), &mut WindowCx)>;
 
 impl Handlers {
     fn sort_by(&self, model: &ListModel, column: usize, cx: &mut WindowCx) {
@@ -1049,6 +1141,14 @@ impl<V: View> ColumnListView<V> {
         self
     }
 
+    /// A click on a link cell's words ([`Cell::link`]): its row (as
+    /// shown, as [`Cell::row`]) and column. The row is selected as by any
+    /// click; a double click on the words opens nothing more.
+    pub fn on_link(mut self, f: impl Fn(&(usize, usize), &mut WindowCx) + 'static) -> Self {
+        self.handlers.link = Some(Rc::new(f));
+        self
+    }
+
     /// `element` over cell (`row`, `column`: the column's own index), in
     /// the rows (it scrolls with them): a name edited in place (Tracker's
     /// Edit Name, a `TextField`), or a row's own button (the Edit
@@ -1256,7 +1356,17 @@ impl<V: View> IntoElement for ColumnListView<V> {
                     let mut row_el = view_canvas::<V>(move |view, g, r| {
                         let painter = model.0.borrow().painter.clone().and_then(|p| p.downcast::<RowPainter<V>>().ok());
                         if let Some(p) = painter {
-                            paint_row(view, g, r, row, selected, focused, bare, sideways, &p.columns, &widths, &order, &*p.cell);
+                            let mut spots = LinkSpots::new();
+                            paint_row(view, g, r, row, selected, focused, bare, sideways, &p.columns, &widths, &order, &*p.cell, &mut spots);
+                            // (Where its link cells are, for the pointer: kept only by a list that has them.)
+                            let mut m = model.0.borrow_mut();
+                            if spots.is_empty() {
+                                if !m.links.is_empty() {
+                                    m.links.remove(&row);
+                                }
+                            } else {
+                                m.links.insert(row, spots);
+                            }
                         }
                     });
                     if let Some(key) = row_key.clone() {
@@ -1317,6 +1427,11 @@ impl<V: View> IntoElement for ColumnListView<V> {
             if bare {
                 relight(&near_model, near_scroll.bounds(), true, cx);
             }
+            if near_model.0.borrow().link_lit.is_some() {
+                let body = near_scroll.bounds();
+                let at = near_model.link_in(cx.mouse_position(), body);
+                light_link(&near_model, at, body, cx);
+            }
         });
 
         // Over the rows: the pointer (a press, a band, a right click) and
@@ -1326,6 +1441,18 @@ impl<V: View> IntoElement for ColumnListView<V> {
         let pointer = canvas(move |g, b| {
             crate::review::scroll_area(g, b);
             let m = band_model.0.borrow();
+            // The link cell under the pointer, underlined (a selected row's always is).
+            if let Some((row, column)) = m.link_lit
+                && !m.state.selected.contains(&row)
+                && let Some(spot) = m.links.get(&row).and_then(|spots| spots.iter().find(|s| s.column == column))
+            {
+                let p = theme::palette();
+                let ink = style::c(olo_theme::readable(p.hue(olo_theme::Hue::Blue), p.list_background, 4.5));
+                let off = m.scroll.offset();
+                let (top, s) = (b.top() + off.y + px(row as f32 * m.row_height + spot.under), g.scale_factor());
+                let line = Bounds::from_corners(point(b.left() + off.x + px(spot.x0), top), point(b.left() + off.x + px(spot.x1), top + px(1.0 / s)));
+                g.with_content_mask(Some(ContentMask { bounds: b }), |g| g.paint_quad(olo_interface::fill(style::snap(g, line), ink)));
+            }
             if let Some(Drag::Press { from, now, band: true, .. }) = &m.drag {
                 let off = m.scroll.offset();
                 let start = point(b.left() + off.x + from.x, b.top() + off.y + from.y);
@@ -1368,6 +1495,27 @@ impl<V: View> IntoElement for ColumnListView<V> {
                 rows_released(&up_model, &up_handlers, e, cx);
             }
         });
+        // (Over a list with link cells: which one the pointer is over, at
+        // their edges, which their hands note.)
+        let pointer = if model.0.borrow().links.is_empty() && self.handlers.link.is_none() {
+            pointer
+        } else {
+            let (link_model, leave_model) = (model.clone(), model.clone());
+            pointer
+                .moves_matter_at_edges()
+                .on_mouse_move(move |e: &olo_interface::MouseMoveEvent, cx| {
+                    let body = cx.listener_bounds();
+                    link_model.0.borrow_mut().link_by = cx.listener_node();
+                    let at = link_model.link_in(e.position, body);
+                    light_link(&link_model, at, body, cx);
+                })
+                .on_hover(move |over, cx| {
+                    if !*over {
+                        let body = cx.listener_bounds();
+                        light_link(&leave_model, None, body, cx);
+                    }
+                })
+        };
 
         // Behind the rows (where layout put them, as it put the header):
         // what's said when there are none.
@@ -1604,6 +1752,35 @@ impl<V: View> IntoElement for ColumnListView<V> {
     }
 }
 
+/// The link cell under the pointer is `at` (its row as shown, its
+/// column): underlined, its tip shown, the list's pointer layer drawn
+/// again where that changed.
+fn light_link(model: &ListModel, at: Option<(usize, usize)>, body: Bounds<Pixels>, cx: &mut WindowCx) {
+    let was = std::mem::replace(&mut model.0.borrow_mut().link_lit, at);
+    if was == at {
+        return;
+    }
+    let by = model.0.borrow().link_by;
+    if let Some(node) = by {
+        cx.repaint_node(node);
+    }
+    let key = |(row, column): (usize, usize)| SharedString::from(format!("list link {row} {column}"));
+    if let Some(was) = was {
+        crate::tip::hover(cx, key(was), "", Bounds::default(), false);
+    }
+    let m = model.0.borrow();
+    if let Some((row, column)) = at
+        && let Some(spot) = m.links.get(&row).and_then(|spots| spots.iter().find(|s| s.column == column))
+    {
+        let off = m.scroll.offset();
+        let top = body.top() + off.y + px(row as f32 * m.row_height);
+        let anchor = Bounds::from_corners(point(body.left() + off.x + px(spot.x0), top), point(body.left() + off.x + px(spot.x1), top + px(m.row_height)));
+        let tip = spot.tip.clone();
+        drop(m);
+        crate::tip::hover(cx, key((row, column)), tip, anchor, true);
+    }
+}
+
 /// A bare list's row under the pointer is lit: which one is worked out
 /// again from where the pointer is, in `body`, where the rows show (none
 /// while the pointer is elsewhere), and what lights it is drawn again
@@ -1652,6 +1829,7 @@ fn paint_row<V>(
     widths: &[f32],
     order: &[usize],
     cell: &dyn Fn(&V, &mut Cell, &mut Painter),
+    spots: &mut LinkSpots,
 ) {
     let p = theme::palette();
     let text_color = if bare {
@@ -1671,7 +1849,7 @@ fn paint_row<V>(
         let i = order[at];
         let b = Bounds::from_corners(point(x0, r.top()), point(x1, r.bottom()));
         g.with_content_mask(Some(ContentMask { bounds: b }), |g| {
-            cell(view, &mut Cell { bounds: b, row, column: i, selected, text_color, align: columns[i].align, texts: &mut texts }, g);
+            cell(view, &mut Cell { bounds: b, row, column: i, selected, text_color, align: columns[i].align, texts: &mut texts, corner: r.origin, spots }, g);
         });
     }
     let name = row_name(&texts);
@@ -1724,6 +1902,14 @@ fn rows_pressed(model: &ListModel, h: &Handlers, e: &MouseDownEvent, cx: &mut Wi
             // opened at the press, so a row clicked and then dragged at
             // once opened and never dragged.
             let open = e.click_count >= 2 && row.is_some();
+            // (A press on a link cell's words opens it at the release, where
+            // it is let go on them; the second of a double click is
+            // nothing more.)
+            let link = h.link.as_ref().and_then(|_| model.link_in(e.position, body));
+            model.0.borrow_mut().link_pressed = link.filter(|_| !open);
+            if open && link.is_some() {
+                return;
+            }
             if !open
                 && let (Some(r), Some(f)) = (row, &h.press)
                 && f(&(r, e.position), cx) == Some(true)
@@ -1858,8 +2044,12 @@ fn rows_released(model: &ListModel, h: &Handlers, e: &MouseUpEvent, cx: &mut Win
     if e.button != MouseButton::Left {
         return;
     }
+    let link = model.0.borrow_mut().link_pressed.take();
     let Some(Drag::Press { row, band, defer, open, at, .. }) = model.0.borrow().drag.clone() else { return };
     model.0.borrow_mut().drag = None;
+    // (Let go on the words it was pressed on: the link opens, once its
+    // row is selected.)
+    let link = link.filter(|&(r, c)| !band && model.link_in(e.position, cx.listener_bounds()) == Some((r, c)) && r < model.0.borrow().rows);
     // A double click let go where it was pressed: its row opens (a row
     // the list still has).
     if open {
@@ -1892,6 +2082,9 @@ fn rows_released(model: &ListModel, h: &Handlers, e: &MouseUpEvent, cx: &mut Win
     }
     if band {
         cx.repaint();
+    }
+    if let (Some(at), Some(f)) = (link, &h.link) {
+        f(&at, cx);
     }
 }
 
