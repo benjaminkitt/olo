@@ -206,11 +206,16 @@ impl Copy {
         // SAFETY: the descriptor just opened, ours alone.
         let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
         let mut ready = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let left = self.deadline.saturating_duration_since(Instant::now()).as_millis();
-        // SAFETY: one pollfd, as given.
-        let n = unsafe { libc::poll(&mut ready, 1, i32::try_from(left).unwrap_or(i32::MAX)) };
-        assert_eq!(n, 1, "hit the hang guard waiting for the process to end after its stderr closed: {:#?}", self.said);
-        self.child.wait().unwrap()
+        loop {
+            let left = self.deadline.saturating_duration_since(Instant::now()).as_millis();
+            // SAFETY: one pollfd, as given.
+            let n = unsafe { libc::poll(&mut ready, 1, i32::try_from(left).unwrap_or(i32::MAX)) };
+            if n == -1 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            assert!(n == 1 && ready.revents & libc::POLLIN != 0, "hit the hang guard waiting for the process to end after its stderr closed: {:#?}", self.said);
+            return self.child.wait().unwrap();
+        }
     }
 }
 

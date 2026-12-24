@@ -19004,25 +19004,27 @@ certificate would change the fingerprint every device saved.
   `WAYLAND_DISPLAY`, which olo-session gave systemd, so olo-session's
   `check_stale` finds it. A marker that can't be written is tried again
   at each wake, and every 2 s for 90 s at most (`MARK_AGAIN`), so it can
-  still be there in time when nothing else wakes the service. The
-  service makes the marker with `O_EXCL`, so it never writes through a
-  link left there. It removes the marker as it ends, and removes one
-  left under its pid as it starts. A stop heard with the upgrade comes
-  first: olo-session has already let the copy go, so the copy ends
-  instead of carrying on as the new version. That includes a SIGTERM or
-  SIGINT that comes while the old version puts the sound back, after the
-  runtime that heard signals has gone. The same signals set a flag
-  (`signal-hook`), which `run` reads once SIGTERM and SIGINT are back to
-  their default action, just before it starts the new version. The copy
-  starts the new version with `olo_xdg::exec_self`, which keeps SIGPIPE
-  ignored. It reads the program's path as bytes, which keeps an install
-  folder's name intact when it isn't UTF-8, and takes the kernel's
-  ` (deleted)` off once, never from a file of that name that is the one
-  running. Only the unit is given `--before-sign-in`. Until 2026-12-23
-  the session's copy ignored SIGURG, and olo-session stopped it 90 s
-  into every upgrade, which cut off the device connected then.
-  app_server's own reload still ends the connection, since the capture
-  of `REMOTE-1` ends with it.
+  still be there in time when nothing else wakes the service. One that
+  has gone since it was written is written again at olo-session's next
+  SIGURG. The service makes the marker with `O_EXCL`, so it never writes
+  through a link left there, and makes or removes one only in a markers'
+  folder that is a folder of its account's, not a link. It removes the
+  marker as it ends, and removes one left under its pid as it starts. A
+  stop heard with the upgrade comes first: olo-session has already let
+  the copy go, so the copy ends instead of carrying on as the new
+  version. That includes a SIGTERM or SIGINT that comes while the old
+  version puts the sound back, after the runtime that heard signals has
+  gone. The same signals set a flag (`signal-hook`), which `run` reads
+  once SIGTERM and SIGINT are back to their default action, just before
+  it starts the new version. The copy starts the new version with
+  `olo_xdg::exec_self`, which keeps SIGPIPE ignored. It reads the
+  program's path as bytes, which keeps an install folder's name intact
+  when it isn't UTF-8, and takes the kernel's ` (deleted)` off once,
+  never from a file of that name that is the one running. Only the unit
+  is given `--before-sign-in`. Until 2026-12-23 the session's copy
+  ignored SIGURG, and olo-session stopped it 90 s into every upgrade,
+  which cut off the device connected then. app_server's own reload still
+  ends the connection, since the capture of `REMOTE-1` ends with it.
 - **Notices.** The service posts “sam-macbook connected” once the
   device has passed the lock screen (the desktop's `Locked { locked:
   false }`: `Session::passed`). At the next unlock at the computer it
@@ -19122,8 +19124,10 @@ password's file that can't be written, a unit that ends before it writes
 its state or that is no longer enrolled, a session's copy that starts
 while the unit serves, an upgrade heard as a handshake finishes or
 while a device is connected to either copy (the session's copy's first
-marker refused and written at the next try, a link where the unit's
-goes, a marker of the old version's at the new one's start), and a stop
+marker refused under a link where the markers' folder goes and written
+at the next try, a marker gone and written again at the next SIGURG, a
+link where the unit's marker goes, a marker of the old version's at the
+new one's start), and a stop
 heard with an upgrade. tests/status.rs runs `--status` against files of
 its own. tests/upgrade.rs runs both copies from an install folder whose
 name isn't UTF-8, the program named as the kernel names a replaced

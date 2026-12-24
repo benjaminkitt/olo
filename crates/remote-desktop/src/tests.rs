@@ -274,6 +274,18 @@ impl Rig {
         }
     }
 
+    /// The new version of the copy that ended, in the same world (in the
+    /// service, under the same pid): started, and stopped once it has
+    /// published its state.
+    async fn next_version(&mut self, mode: Mode) {
+        self.state.borrow_and_update();
+        let (wake, ended) = self.run(mode);
+        tokio::time::timeout(HANG_GUARD, self.state.changed()).await.expect("hit the hang guard waiting for the new version's state").unwrap();
+        wake.send(Wake::Stop).unwrap();
+        let exit = tokio::time::timeout(HANG_GUARD, ended).await.expect("hit the hang guard waiting for the new version to stop");
+        assert_eq!(exit.unwrap(), Exit::Stopped);
+    }
+
     /// Send `wake`, and wait for the state the service publishes after it.
     async fn after(&mut self, wake: Wake) -> State {
         self.state.borrow_and_update();
@@ -1436,36 +1448,47 @@ fn an_upgrade_waits_for_a_device_that_passed_the_password() {
 /// for the device (`olo-upgrade-waits/PID`), so olo-session doesn't stop
 /// it 90 s later. That includes the unit, which olo-session finds when
 /// the unit was started from the desktop. A marker that can't be written
-/// is tried again shortly, with nothing else waking the service. One is
-/// never written through a link that stands in its place. Once the device
-/// has gone, the service removes the marker and starts again as the new
-/// program, and the new version starts with no marker of the old one's.
+/// is tried again shortly, with nothing else waking the service, and one
+/// that has gone since it was written is written again at olo-session's
+/// next SIGURG. Nothing is written or removed through a link, where the
+/// markers' folder goes or where a marker goes. Once the device has gone,
+/// the service removes the marker and starts again as the new program,
+/// and the new version starts with no marker of the old one's.
 #[test]
 fn an_upgrade_waits_for_the_device_connected() {
     run(async || {
-        // The session's copy, whose first marker can't be written.
+        // The session's copy. Where its markers' folder goes, a link to a
+        // folder elsewhere, which holds a file under the copy's name.
         let mut rig = Rig::start_holding(32, &on(&[Network::Ethernet])).await;
         rig.state("listening", |s| s.status == Status::Listening).await;
         let mut stream = connect_with(rig.at(rig.ethernet), SignIn::Right, async || {}).await.expect("the password");
         rig.state("a device", |s| s.connected.is_some()).await;
         let markers = rig.dir.path().join("run/olo-upgrade-waits");
         let marker = markers.join("Session");
-        std::fs::write(&markers, "a file where the folder goes").unwrap();
+        let elsewhere = rig.dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("Session"), "kept").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &markers).unwrap();
 
         rig.wake.send(Wake::Upgrade).unwrap();
         // (Answered after the upgrade: it has been heard.)
         let state = rig.after(Wake::Network).await;
         assert!(state.connected.is_some(), "the device was let go for the upgrade");
-        assert!(!marker.exists(), "a marker was written where its folder can't be");
+        // (Refused there, the marker is tried again: in a folder of its own
+        // once the link has gone.)
+        std::fs::remove_file(&markers).unwrap();
         let (written_tx, mut written) = mpsc::unbounded_channel();
         let _watch = olo_watch::watch([marker.clone()], move |_| {
             let _ = written_tx.send(());
         })
         .expect("inotify");
-        std::fs::remove_file(&markers).unwrap();
         while !marker.exists() {
             tokio::time::timeout(HANG_GUARD, written.recv()).await.expect("hit the hang guard waiting for the marker to be tried again").unwrap();
         }
+        std::fs::remove_file(&marker).unwrap();
+        rig.wake.send(Wake::Upgrade).unwrap();
+        rig.after(Wake::Network).await;
+        assert!(marker.exists(), "a marker gone since it was written wasn't written again at the next SIGURG");
         press_a(&mut stream).await;
         rig.seen("the device's key after the upgrade", pressed_a).await;
 
@@ -1475,18 +1498,15 @@ fn an_upgrade_waits_for_the_device_connected() {
         assert_eq!(exit.unwrap(), Exit::Upgrade);
         assert!(!marker.exists(), "the marker outlived the old version");
         // The new version, in the same process: a marker found under its
-        // pid isn't its own.
+        // pid isn't its own. Through a link where the folder goes, nothing
+        // is removed.
         std::fs::write(&marker, "").unwrap();
-        rig.state.borrow_and_update();
-        (rig.wake, rig.ended) = {
-            let (wake, ended) = rig.run(Mode::Session);
-            (wake, Some(ended))
-        };
-        tokio::time::timeout(HANG_GUARD, rig.state.changed()).await.expect("hit the hang guard waiting for the new version's state").unwrap();
+        rig.next_version(Mode::Session).await;
         assert!(!marker.exists(), "the new version kept the old one's marker");
-        rig.wake.send(Wake::Stop).unwrap();
-        let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the new version to stop");
-        assert_eq!(exit.unwrap(), Exit::Stopped);
+        std::fs::remove_dir(&markers).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &markers).unwrap();
+        rig.next_version(Mode::Session).await;
+        assert_eq!(std::fs::read_to_string(elsewhere.join("Session")).ok().as_deref(), Some("kept"), "a file elsewhere was written or removed through the link");
 
         // The unit, its device at the login screen.
         let mut unit = Rig::start_as(33, &before(&[Network::Ethernet]), Mode::Unit).await;
