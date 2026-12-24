@@ -284,23 +284,31 @@ impl Profile {
         seat(&self.engine, || self.start(check), |run| Command { id: Some(id), view: 0, request, action: open(run) })
     }
 
-    // Called with the engine's lock held.
-    fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<Running> {
-        let root = engine_directory()?;
-        let profile = self.directory.clone();
-        let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
-        let modifiers = olo_kit::external_modifiers(u32::from_le_bytes(*b"XR24"));
-        let options = Launch {
+    fn launch(&self, root: PathBuf, dark: bool) -> Launch {
+        // The pages are painted in another program and shown here from
+        // GPU memory, so they need the desktop's own GPU and its layouts.
+        let olo_kit::ExternalLayouts { mut modifiers, gpu } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+        // The desktop's favourites come first.
+        modifiers.truncate(olo_browser_engine::MAX_MODIFIERS);
+        Launch {
             root,
-            profile,
+            profile: self.directory.clone(),
             memory_limit_mib: 0,
             private: self.private,
             agent: self.agent,
             spelling: !self.private && !self.agent,
-            dark: theme.dark,
+            dark,
             language: olo_kit::words::current().code.to_owned(),
-            modifiers: modifiers.clone(),
-        };
+            modifiers,
+            gpu,
+        }
+    }
+
+    // Called with the engine's lock held.
+    fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<Running> {
+        let root = engine_directory()?;
+        let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
+        let options = self.launch(root, theme.dark);
         let generation = next_id();
         let mut receiver = Receiver {
             _folder: self.folder.clone(),
@@ -311,7 +319,7 @@ impl Profile {
             generation,
             buffers: HashMap::new(),
             members: Vec::new(),
-            modifiers,
+            modifiers: options.modifiers.clone(),
         };
         let watch = self.watch.clone();
         let engine = Engine::start(options, check, move |pid| watch.attach(pid), move |event| receiver.receive(event))?;
@@ -548,6 +556,7 @@ impl Receiver {
             fourcc,
             modifier,
             planes,
+            refused: None,
             released: Arc::new(move |_| {
                 #[cfg(any(debug_assertions, feature = "development"))]
                 if let Some(ticket) = ticket {
@@ -577,6 +586,9 @@ impl Receiver {
         })
     }
 }
+
+#[cfg(test)]
+mod gpu_tests;
 
 #[cfg(test)]
 mod tests {

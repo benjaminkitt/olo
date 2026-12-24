@@ -8309,6 +8309,7 @@ dependencies = [
  "lopdf",
  "olo-browser-engine",
  "olo-crash",
+ "olo-interface",
  "olo-keychain",
  "olo-kit",
  "olo-kit-base",
@@ -8325,6 +8326,8 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "url",
+ "wayland-protocols 0.32.13",
+ "wayland-server",
  "zbus",
  "zeroize",
 ]

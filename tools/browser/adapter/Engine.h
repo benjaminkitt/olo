@@ -23,6 +23,8 @@ typedef struct {
     uint8_t spelling;
     const uint64_t* modifiers;
     size_t modifier_count;
+    /* The DRM device number of the desktop's GPU. 0 if it is unknown. */
+    uint64_t gpu_device;
     uint32_t memory_limit_mib;
     OloEvent event;
     void* context;

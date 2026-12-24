@@ -923,7 +923,7 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
             match live.next_frame() {
                 Ok(Some(f)) => {
                     let planes = f.planes.into_iter().map(|(fd, offset, stride)| ExternalPlane { fd, offset, stride }).collect();
-                    let buffer = ExternalBuffer { id: f.id, width: f.width, height: f.height, fourcc: f.fourcc, modifier: f.modifier, planes, released: released.clone() };
+                    let buffer = ExternalBuffer { id: f.id, width: f.width, height: f.height, fourcc: f.fourcc, modifier: f.modifier, planes, released: released.clone(), refused: None };
                     if !watch.publish(CaptureEvent::Dmabuf(buffer), on_event, &generation) {
                         break;
                     }

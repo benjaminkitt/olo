@@ -6761,8 +6761,19 @@ it.
     pixel: corners at whole points, then the device pixels the compositor
     rounds them to. Draw round that.
   - `olo_kit::external_modifiers(fourcc)` lists the modifiers the compositor
-    takes (linux-dmabuf v3's events). It's empty without a subcompositor,
-    viewporter or linux-dmabuf.
+    takes. It's empty without a subcompositor, viewporter or linux-dmabuf.
+    `olo_kit::external_layouts(fourcc)` gives them with the GPU the desktop
+    draws with, as a DRM device number. A program that has another process
+    paint the pictures needs both, as Browser does for its engine. The kit
+    reads them from the default feedback of linux-dmabuf version 4 and
+    keeps only the layouts for the main device. A compositor with version
+    3 sends its modifiers as events and names no GPU.
+  - The desktop can move to another GPU while a program runs. The kit
+    then refuses a picture whose layout the compositor no longer takes,
+    since importing it can end the program's connection. It calls the
+    buffer's `refused` and then its `released`. An `ExternalFrame` is
+    rejected as it is for a failed import. Ask for the layouts again, as
+    an Agent Screen's pane does to start a new watch.
   - On Wayland it's a desynchronized `wl_subsurface` with an empty input
     region (the pointer reaches the window under it), scaled by a
     `wp_viewport`. When the place changes with a frame, it's synchronized

@@ -5326,6 +5326,12 @@ Learned on the second pass (2026-11-20):
   app draws with: `cat /proc/PID/task/*/comm | grep -c llvmpipe`, or
   `LD_DEBUG=files` on a kit test (`libvulkan_radeon.so` against
   `libvulkan_lvp.so`).
+- **An open NVIDIA device doesn't mean a program paints there.** Every
+  Vulkan program that lists the GPUs loads each driver, and NVIDIA's
+  opens `/dev/nvidia0` then. Ladybird's helpers do this even when they
+  paint on Intel's GPU. Compare each GPU's engine time over a few seconds
+  (`drm-engine-*` in `/proc/PID/fdinfo/*`, or `drm-cycles-*` with `xe`).
+  `tools/browser/gpu-report` does it for Browser.
 - **Who wakes a sleeping GPU**: watch its `power/runtime_status` (a
   sysfs attribute: reading it doesn't wake it) every 50 ms and, the
   moment it leaves `suspended`, list the processes that have

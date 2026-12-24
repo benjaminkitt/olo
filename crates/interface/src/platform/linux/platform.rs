@@ -40,9 +40,9 @@ pub trait LinuxClient {
     fn linger_for_clipboard(&self) -> bool {
         false
     }
-    /// as `Platform::external_modifiers`.
-    fn external_modifiers(&self, _fourcc: u32) -> Vec<u64> {
-        Vec::new()
+    /// as `crate::external_layouts`.
+    fn external_layouts(&self, _fourcc: u32) -> crate::ExternalLayouts {
+        crate::ExternalLayouts::default()
     }
     /// what's on the clipboard if it's ours.
     fn own_clipboard(&self) -> Option<ClipboardItem> {

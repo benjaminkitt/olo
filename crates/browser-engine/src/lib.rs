@@ -14,6 +14,8 @@ pub use transport::{Engine, Lease, Verification};
 pub const MAX_UPLOADS: usize = 128;
 pub const MAX_ADDRESS: usize = 8192;
 pub const MAX_SPELLING_GUESS: usize = 256;
+/// As many as the engine worker and its adapter take.
+pub const MAX_MODIFIERS: usize = 256;
 pub const VERSION: &str = "2026.50.2";
 const REVISION: &str = "d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4";
 const HUB_PROTOCOL: &str = "8576571d9a8bdc8c7e1832c5a7d70a3382f6c1d39fe1ab6cc728cde12e8f0861";
@@ -27,7 +29,13 @@ pub struct Launch {
     pub spelling: bool,
     pub language: String,
     pub dark: bool,
+    /// The layouts the desktop reads, [`MAX_MODIFIERS`] at most.
     pub modifiers: Vec<u64>,
+    /// The GPU the desktop draws with, which the modifiers are for: its
+    /// DRM device number. Ladybird paints on it. With none it picks a
+    /// GPU itself, and prefers a discrete one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<u64>,
     pub memory_limit_mib: u32,
 }
 

@@ -1,0 +1,158 @@
+#!/usr/bin/python3
+"""Report which GPU Browser's running engine uses, and its CPU use.
+
+Scroll a page or play a video in Browser while this counts. It reads
+/proc and changes nothing. A GPU a process has open isn't always the one
+it paints on, since Vulkan opens each one to list it. Go by the time each
+GPU's engines were busy. NVIDIA's driver counts none, so a page painted
+there leaves the other GPU's engines at 0.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import time
+
+PROGRAMS = ("ladybird-gpu", "ladybird-video")
+
+
+def stat(directory):
+    """When a process started, and the seconds of CPU it has used."""
+    # The program's name comes first, in brackets, and can hold any byte.
+    fields = (directory / "stat").read_bytes().rpartition(b") ")[2].split()
+    return int(fields[19]), (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def number(info, key):
+    words = info.get(key, "").split()
+    return int(words[0]) if words and words[0].isdecimal() else None
+
+
+def engines(directory):
+    """What each engine of each DRM client has counted so far.
+
+    The kernel describes the keys in Documentation/gpu/drm-usage-stats.rst.
+    A driver gives an engine's busy nanoseconds, its busy cycles, or both.
+    """
+    counted = {}
+    for entry in (directory / "fdinfo").iterdir():
+        try:
+            lines = entry.read_text(errors="replace").splitlines()
+        except FileNotFoundError:
+            continue  # closed meanwhile
+        info = {key: value.strip() for key, colon, value in (line.partition(":") for line in lines) if colon}
+        client = info.get("drm-client-id")
+        if not client:
+            continue
+        gpu = f"{info.get('drm-pdev', '')} ({info.get('drm-driver', '')})"
+        for key in info:
+            for prefix in ("drm-engine-", "drm-cycles-"):
+                if key.startswith(prefix) and not key.startswith("drm-engine-capacity-"):
+                    engine = key.removeprefix(prefix)
+                    # Several descriptors can lead to one client.
+                    counted[gpu, client, engine] = {
+                        "time": number(info, f"drm-engine-{engine}"),
+                        "cycles": number(info, f"drm-cycles-{engine}"),
+                        "total": number(info, f"drm-total-cycles-{engine}"),
+                        "capacity": number(info, f"drm-engine-capacity-{engine}") or 1,
+                    }
+    return counted
+
+
+def sample(directory):
+    """One look at a process. OSError says that it ended, or isn't yours."""
+    started, _ = stat(directory)
+    counted = engines(directory)
+    again, cpu = stat(directory)
+    if again != started:
+        raise ProcessLookupError(f"another process took the number {directory.name}")
+    return started, time.monotonic_ns(), cpu, counted
+
+
+def processes(proc):
+    """Your painters and decoders, with the GPU each was given and a sample."""
+    found = {}
+    for directory in proc.glob("[0-9]*"):
+        try:
+            if directory.stat().st_uid != os.getuid():
+                continue
+            started, _ = stat(directory)
+            words = os.fsdecode((directory / "cmdline").read_bytes()).split("\0")
+            name = Path(words[0]).name
+            if name in PROGRAMS:
+                given = words[words.index("--gpu-device") + 1] if "--gpu-device" in words else None
+                first = sample(directory)
+                if first[0] == started:  # not another process by now
+                    found[directory] = name, given, first
+        except OSError:
+            continue
+    return found
+
+
+def share(first, last, elapsed):
+    """How much of `elapsed` nanoseconds a client kept an engine busy.
+
+    None if its counters don't say, as when it opened or closed meanwhile.
+    One that opened can be from another process, and have counted there.
+    """
+    if not first or not last:
+        return None
+    if last["time"] is not None:
+        used, whole = (last["time"], first["time"]), (elapsed, 0)
+    else:
+        used, whole = (last["cycles"], first["cycles"]), (last["total"], first["total"])
+    if None in used + whole or used[0] < used[1] or whole[0] <= whole[1]:
+        return None
+    return (used[0] - used[1]) / (whole[0] - whole[1]) / last["capacity"]
+
+
+def busy(first, last, elapsed):
+    """How busy a process kept each GPU's engines, in words."""
+    shares = {}
+    for gpu, client, engine in sorted(first.keys() | last.keys()):
+        key = gpu, client, engine
+        shares.setdefault((gpu, engine), []).append(share(first.get(key), last.get(key), elapsed))
+    lines = []
+    for (gpu, engine), clients in sorted(shares.items()):
+        known = [client for client in clients if client is not None]
+        least = "at least " if len(known) < len(clients) else ""
+        lines.append(f"{gpu} {engine}: busy {least}{100 * sum(known):.1f}%" if known else f"{gpu} {engine}: the driver's counters don't say")
+    return lines
+
+
+def compare(directory, found):
+    """What a process did since `found`, a line at a time."""
+    name, given, (started, began, cpu, first) = found
+    try:
+        again, ended, cpu_now, last = sample(directory)
+    except OSError:
+        again = None
+    if again != started:
+        return [f"{name} {directory.name}: ended meanwhile"]
+    elapsed = ended - began
+    return [f"{name} {directory.name}: {100e9 * (cpu_now - cpu) / elapsed:.1f}% of one core, GPU named by the desktop: {given or 'none'}",
+            *(f"  {line}" for line in busy(first, last, elapsed) or ["no engine counters, as with NVIDIA's driver or painting on the CPU"])]
+
+
+def seconds(text):
+    value = float(text)
+    if not 0 < value <= 24 * 60 * 60:  # NaN is neither
+        raise argparse.ArgumentTypeError(f"{text} isn't more than 0 and at most a day")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--seconds", type=seconds, default=30, help="how long to count (default: 30)")
+    args = parser.parse_args()
+    found = processes(Path("/proc"))
+    if not found:
+        raise SystemExit("Browser's engine isn't running. Open a page first.")
+    print(f"Counting for {args.seconds:g} seconds. Scroll the page now.", flush=True)
+    time.sleep(args.seconds)
+    for directory, before in found.items():
+        print("\n".join(compare(directory, before)))
+
+
+if __name__ == "__main__":
+    main()

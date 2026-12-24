@@ -10,6 +10,7 @@
 #include <AK/Memory.h>
 #include <AK/Random.h>
 #include <AK/StringBuilder.h>
+#include <AK/Time.h>
 #include <Hub/HubClientEndpoint.h>
 #include <Hub/HubServerEndpoint.h>
 #include <LibCore/EventLoop.h>
@@ -19,6 +20,7 @@
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ShareableBitmap.h>
 #include <LibGfx/SystemTheme.h>
+#include <LibGfx/VulkanContext.h>
 #include <LibIPC/ConnectionToServer.h>
 #include <LibIPC/Encoder.h>
 #include <LibURL/Origin.h>
@@ -28,8 +30,15 @@
 #include <LibWebView/NotificationAttribution.h>
 #include <LibWebView/PageBackingStores.h>
 #include <LibWebView/Utilities.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 struct OloEngine {
     explicit OloEngine(OloLaunch const& launch)
@@ -191,6 +200,10 @@ void Connection::receive()
     }
 }
 
+#ifdef USE_VULKAN_DMABUF_IMAGES
+#include "PresentationGpu.inc"
+#endif
+
 }
 
 ErrorOr<int> OloEngine::drive()
@@ -209,6 +222,13 @@ ErrorOr<int> OloEngine::drive()
     info.preferred_languages.append(TRY(String::from_utf8(StringView(options.language, strlen(options.language)))));
     for (size_t i = 0; i < options.modifier_count; ++i)
         info.presentation_drm_format_modifiers.append(options.modifiers[i]);
+#ifdef USE_VULKAN_DMABUF_IMAGES
+    if (options.gpu_device && options.modifier_count) {
+        info.presentation_gpu_device = presentation_gpu(options.gpu_device);
+        if (!info.presentation_gpu_device.has_value())
+            warnln("Vulkan did not find the desktop's GPU ({}:{}), so Ladybird chooses one", major(options.gpu_device), minor(options.gpu_device));
+    }
+#endif
 
     IPC::MessageBuffer buffer;
     IPC::Encoder encoder { buffer };
@@ -287,9 +307,9 @@ extern "C" __attribute__((visibility("default"))) OloApi const* olo_browser_engi
     static constexpr OloApi api {
         sizeof(OloApi), 1, OLO_LADYBIRD_REVISION, OLO_HUB_SHA256,
 #ifdef USE_VULKAN_DMABUF_IMAGES
-        3,
+        7,
 #else
-        1,
+        5,
 #endif
         start_engine, run_engine, [](OloEngine* engine) { delete engine; }
     };

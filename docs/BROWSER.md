@@ -860,12 +860,24 @@ check that reopening the window loads only its selected page. Keep
 2. The engine worker loads [the C adapter](../tools/browser/adapter/Engine.h).
    Hub routes requests to the page. Ladybird composites the web content,
    including video, before Browser presents it.
+   Browser tells the worker which GPU the desktop draws with, by its
+   DRM device number, and the layouts that GPU reads. The adapter looks
+   the number up in Vulkan and gives Ladybird the device's UUIDs. A child
+   process does the lookup and has ten seconds. If a driver crashes or
+   hangs there, Browser starts without the answer. Hub's helpers load
+   the drivers for themselves later, and a broken one can still stop
+   them. Hub starts `ladybird-gpu` with the UUIDs, and the video decoder
+   follows the GPU that `ladybird-gpu` paints on. If the desktop names
+   no GPU, or the lookup finds none, Ladybird chooses one and prefers a
+   discrete GPU.
 3. [The page view](../apps/browser/src/page.rs) gives Stage a frame for
    the page rectangle. Stage can import a dma-buf or use a shared
-   bitmap. A rejected import requests the bitmap path. The kit still
-   draws the toolbar, tabs and panels. When a new page surface takes the
-   same space, Stage draws a pixel of the parent so Wayland can apply
-   the placement even if the toolbar and tabs stayed the same.
+   bitmap. A rejected import requests the bitmap path. The kit rejects
+   one itself if the desktop has since moved to a GPU that doesn't take
+   its layout. The kit still draws the toolbar, tabs and panels. When a
+   new page surface takes the same space, Stage draws a pixel of the
+   parent so Wayland can apply the placement even if the toolbar and
+   tabs stayed the same.
 4. The compositor may keep reading a submitted buffer. Return the
    credit when it releases the buffer, including after a tab switch or
    window close. A compositor can also copy a picture, release its buffer
@@ -947,6 +959,42 @@ that window to transfer another port. Once the document is gone, the
 port alone must not keep the old page alive. The check reloads ten
 times with a fresh 12 MiB chart on each load and follows the same
 renderer to another page on the site.
+
+### Check which GPU paints a page
+
+[The GPU check](../tools/browser/gpu-check) needs no GPU and no display.
+It gives the worker a Vulkan driver that stands in for a laptop with two
+GPUs, then reads the GPU that `ladybird-gpu` and the system probe were
+given. It also covers a computer with no Vulkan driver and one whose
+drivers don't list the desktop's GPU. In the other cases the adapter's
+lookup goes wrong, as when the driver crashes or hangs. The driver works
+again once Hub's helpers load it, so the check says nothing about a
+helper with a broken one. Use a signed development set.
+
+```sh
+tools/browser/gpu-check "$OLO_BROWSER_ENGINE"
+```
+
+It can't show that frames reach the desktop as GPU buffers. For that,
+use a computer with two GPUs and a release build. Open a long page, run
+the report and scroll the page while it counts. Do the same with the
+release before the change, on the same page and display.
+
+```sh
+/usr/bin/python3 tools/browser/gpu-report --seconds 30
+```
+
+The report says "at least" when part of the time isn't known, as when a
+program opened or closed the GPU while it counted.
+`tools/tests/test_browser_gpu_report.py` tests the arithmetic with a
+made-up `/proc`.
+
+With the desktop on Intel's GPU, `ladybird-gpu` should name a GPU and its
+Intel engines should be busy during the scroll. Before the change they
+stayed at 0. Browser's log should no longer say "falling back to shareable
+bitmaps". Play a video as well and check that `ladybird-video` uses the
+same GPU. NVIDIA's device can still be open in both programs, because
+Vulkan opens each GPU to list it.
 
 ## Release a matched set
 
@@ -1080,6 +1128,7 @@ measurements and the owner of each failure.
 | What stays resident, and why? | `launch-check`, `memory-check`, `pressure-check`, `lifecycle-check`, `reclaim-check` |
 | Does a quiet window wake the desktop? | `tools/dev/rest-check --browser` and a scheduler trace |
 | Can the display keep up? | `scroll-check` and timestamps from the physical display |
+| Does a page paint on the desktop's GPU? | `gpu-check`, and `gpu-report` on a computer with two GPUs |
 | Do audio, video and sharing survive switches? | `fullscreen-check`, `captions-check`, `player-check`, `playback-check`, `grid-check`, `permission-check`, `display-check`, `tools/dev/share-check` |
 | Does a download resume from the last saved byte? | `download-check` |
 | Can Browser complete a sign-in, card form and authenticator setup? | `account-check`, `wallet-check`, `otp-check` |

@@ -1414,6 +1414,13 @@ pub enum PaneMsg {
         capture: CaptureGeneration,
         buffer: ExternalBuffer,
     },
+    /// The window's compositor didn't take the layout of this
+    /// `LiveDmabuf`'s frame.
+    LiveRefused {
+        watch: u64,
+        conn_gen: u64,
+        capture: CaptureGeneration,
+    },
     LiveStatus {
         watch: u64,
         conn_gen: u64,
@@ -1535,10 +1542,14 @@ impl LiveGenTracker {
         }
     }
 
+    fn is_retired(&self, watch: u64, conn_gen: u64) -> bool {
+        self.retired.is_some_and(|(w, rg)| w == watch && conn_gen <= rg)
+    }
+
     /// Accept an incoming frame for `(watch, conn_gen)` iff its generation has
     /// not already been retired.
     fn accept_frame(&mut self, watch: u64, conn_gen: u64) -> bool {
-        if self.retired.is_some_and(|(w, rg)| w == watch && conn_gen <= rg) {
+        if self.is_retired(watch, conn_gen) {
             return false;
         }
         self.shown = Some((watch, conn_gen));
@@ -2275,8 +2286,13 @@ impl ScreenPane {
                 };
                 match ev {
                     LiveEvent::Capture { generation, event } => match event {
-                        CaptureEvent::Dmabuf(buffer) => {
-                            me.send(PaneMsg::LiveDmabuf { watch, conn_gen: conn_gen.load(Ordering::Acquire), capture: generation, buffer });
+                        CaptureEvent::Dmabuf(mut buffer) => {
+                            let conn_gen = conn_gen.load(Ordering::Acquire);
+                            let (tell, capture) = (me.clone(), generation.clone());
+                            buffer.refused = Some(Arc::new(move |_| {
+                                tell.send(PaneMsg::LiveRefused { watch, conn_gen, capture: capture.clone() });
+                            }));
+                            me.send(PaneMsg::LiveDmabuf { watch, conn_gen, capture: generation, buffer });
                         }
                         CaptureEvent::Rgba(shot) => queue_picture(shot, Some(generation)),
                         CaptureEvent::Failed(message) => queue_failure(message, Some(generation)),
@@ -3824,6 +3840,19 @@ impl ScreenPane {
                 }
                 return;
             }
+            PaneMsg::LiveRefused { watch, conn_gen, capture } => {
+                // A newer frame may show by now, and it was taken.
+                if !self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) || !capture.is_current() || self.live_gen.is_retired(watch, conn_gen) {
+                    return;
+                }
+                // The desktop moved to another GPU. Watch again with what
+                // it takes now, or in pictures if that hasn't changed.
+                let now = olo_kit::external_modifiers(XRGB8888);
+                self.modifiers = if now == self.modifiers { Vec::new() } else { now };
+                self.watching = None;
+                self.forget_live(cx);
+                self.sync_watch(cx);
+            }
             PaneMsg::LiveStatus { watch, conn_gen, status } => {
                 if self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) {
                     let newer_shown = match &status {
@@ -4588,6 +4617,8 @@ mod tests {
         clipboard_joins: usize,
         clipboard_drops: usize,
         renames: Vec<Option<String>>,
+        /// The modifiers each live watch was started with.
+        watches: Vec<Vec<u64>>,
     }
 
     struct ClipboardGuard(Arc<Mutex<MockLog>>);
@@ -4598,6 +4629,7 @@ mod tests {
     }
 
     type TestQuery<T> = mpsc::Sender<mpsc::Sender<Result<T, String>>>;
+    type LiveCallback = Box<dyn Fn(LiveEvent) + Send + Sync>;
     type HistoryCallback = Box<dyn Fn(HistoryEvent) + Send + Sync>;
 
     struct MockSource {
@@ -4608,6 +4640,7 @@ mod tests {
         workspace_queries: Option<TestQuery<Vec<(String, u32, String)>>>,
         give_queries: Option<TestQuery<moving::Outcome>>,
         history_callbacks: Option<mpsc::Sender<HistoryCallback>>,
+        live_callbacks: Option<mpsc::Sender<LiveCallback>>,
     }
 
     impl MockSource {
@@ -4628,7 +4661,7 @@ mod tests {
                 owner: None,
                 capabilities: PaneCapabilities::local(name),
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true, workspace_queries: None, give_queries: None, history_callbacks: None })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true, workspace_queries: None, give_queries: None, history_callbacks: None, live_callbacks: None })
         }
 
         fn remote_running(host_id: &str, host_label: &str, name: &str, can_control: bool, reason: Option<&str>) -> Arc<MockSource> {
@@ -4651,7 +4684,7 @@ mod tests {
                 owner: None,
                 capabilities: caps,
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None, history_callbacks: None })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None, history_callbacks: None, live_callbacks: None })
         }
     }
 
@@ -4662,7 +4695,11 @@ mod tests {
         fn info(&self) -> ScreenInfo {
             self.info.lock().unwrap().clone()
         }
-        fn watch_live(&self, _: Vec<u64>, _: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
+        fn watch_live(&self, modifiers: Vec<u64>, on_event: LiveCallback) -> Box<dyn LiveHandle> {
+            self.log.lock().unwrap().watches.push(modifiers);
+            if let Some(callbacks) = &self.live_callbacks {
+                let _ = callbacks.send(on_event);
+            }
             Box::new(NoopHandle)
         }
         fn set_controlled(&self, on: bool) -> Result<(), String> {
@@ -4946,7 +4983,16 @@ mod tests {
                 watch,
                 conn_gen: 3,
                 capture: generation,
-                buffer: ExternalBuffer { id: 9, width: 2, height: 2, fourcc: 0, modifier: 0, planes: Vec::new(), released: Arc::new(move |_| released_by_pane.store(true, Ordering::Release)) },
+                buffer: ExternalBuffer {
+                    id: 9,
+                    width: 2,
+                    height: 2,
+                    fourcc: 0,
+                    modifier: 0,
+                    planes: Vec::new(),
+                    released: Arc::new(move |_| released_by_pane.store(true, Ordering::Release)),
+                    refused: None,
+                },
             };
             pane.set_tab(Tab::History, cx);
             pane.set_tab(Tab::Live, cx);
@@ -4974,6 +5020,101 @@ mod tests {
         });
         window.close();
         assert_eq!(result.recv().unwrap(), [true; 6], "the pane mishandled a stale, current or terminal capture event");
+    }
+
+    /// The desktop can move to another GPU while a screen is watched. The
+    /// frames made for the first one can't be shown, and a watch that
+    /// went on with them would leave the picture empty.
+    #[test]
+    fn a_screen_whose_frames_the_desktop_no_longer_takes_is_watched_again() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (callbacks, watched) = mpsc::channel();
+        let mut source = MockSource::local_running("moved");
+        Arc::get_mut(&mut source).unwrap().live_callbacks = Some(callbacks);
+        let log = source.log.clone();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Moved test", 800.0, 600.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| {
+            // What the desktop took as the window opened. It takes none now.
+            pane.modifiers = vec![7];
+            pane.set_source(Some(source), cx);
+        });
+        let first = watched.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        let (release, released) = mpsc::channel();
+        for id in [1, 2] {
+            let release = release.clone();
+            first(LiveEvent::Capture {
+                generation: CaptureGeneration::default(),
+                event: CaptureEvent::Dmabuf(ExternalBuffer {
+                    id,
+                    width: 2,
+                    height: 2,
+                    fourcc: XRGB8888,
+                    modifier: 7,
+                    planes: Vec::new(),
+                    released: Arc::new(move |id| release.send(id).unwrap()),
+                    refused: None,
+                }),
+            });
+        }
+        let second = watched.recv_timeout(olo_kit::lint::HANG_GUARD).expect("the screen is watched again");
+        assert_eq!([(); 2].map(|()| released.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap()), [1, 2], "its frames went back");
+        second(LiveEvent::Rgba(Arc::new(Shot { size: [3, 1], rgba: vec![4; 12] })));
+        olo_kit::lint::until_drawn(&window, "the screen's picture", |pane, _| pane.state.live_pixel_size == Some((3, 1)));
+        assert_eq!(log.lock().unwrap().watches, [vec![7], vec![]], "once, with what the desktop takes now");
+        window.close();
+    }
+
+    /// Leaving the Live tab and coming back starts a new capture on the
+    /// same watch, and so does a connection that is made again. A refusal
+    /// of a frame from before that is late, and must not take down the
+    /// picture that shows now.
+    #[test]
+    fn a_late_refusal_of_an_earlier_captures_frame_leaves_the_picture_alone() {
+        let _lint = olo_kit::lint::Lint::new();
+        for reconnected in [false, true] {
+            let (callbacks, watched) = mpsc::channel();
+            let mut source = MockSource::local_running("resumed");
+            Arc::get_mut(&mut source).unwrap().live_callbacks = Some(callbacks);
+            let log = source.log.clone();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Late test", 800.0, 600.0), |cx| ScreenPane::new(Tab::Live, cx));
+            change_pane(&window, move |pane, cx| {
+                pane.modifiers = vec![7];
+                pane.set_source(Some(source), cx);
+            });
+            let live = Arc::new(watched.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap());
+            let (release, released) = mpsc::channel();
+            let (earlier, events, pane) = (CaptureGeneration::default(), live.clone(), window.clone());
+            // The window takes what is sent to it in order, and shows the
+            // frame only after this turn. The display thread's refusal so
+            // comes behind what makes it late.
+            change_pane(&window, move |_, _| {
+                events(LiveEvent::Capture {
+                    generation: earlier.clone(),
+                    event: CaptureEvent::Dmabuf(ExternalBuffer {
+                        id: 1,
+                        width: 2,
+                        height: 2,
+                        fourcc: XRGB8888,
+                        modifier: 7,
+                        planes: Vec::new(),
+                        released: Arc::new(move |id| release.send(id).unwrap()),
+                        refused: None,
+                    }),
+                });
+                if reconnected {
+                    events(LiveEvent::Status(LiveStatus::Reconnecting));
+                } else {
+                    pane.with(move |_| earlier.cancel());
+                }
+            });
+            // The refusal is on its way before the frame comes back.
+            assert_eq!(released.recv_timeout(olo_kit::lint::HANG_GUARD), Ok(1));
+            live(LiveEvent::Capture { generation: CaptureGeneration::default(), event: CaptureEvent::Rgba(Arc::new(Shot { size: [3, 1], rgba: vec![4; 12] })) });
+            let watches = log.clone();
+            olo_kit::lint::until_drawn(&window, "the new capture's picture", move |pane, _| pane.state.live_pixel_size == Some((3, 1)) || watches.lock().unwrap().watches.len() > 1);
+            assert_eq!(log.lock().unwrap().watches, [vec![7]], "the watch goes on, reconnected: {reconnected}");
+            window.close();
+        }
     }
 
     #[test]
@@ -5315,6 +5456,7 @@ mod tests {
             workspace_queries: None,
             give_queries: None,
             history_callbacks: None,
+            live_callbacks: None,
         }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(refusing));
@@ -5459,6 +5601,7 @@ mod tests {
             workspace_queries: None,
             give_queries: None,
             history_callbacks: None,
+            live_callbacks: None,
         }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(remote));
@@ -5566,6 +5709,7 @@ mod tests {
             workspace_queries: None,
             give_queries: None,
             history_callbacks: None,
+            live_callbacks: None,
         }));
         let mut pane = PaneState::new(Tab::Live);
         pane.set_source(Some(remote.clone()));

@@ -1,0 +1,283 @@
+#!/usr/bin/python3
+"""Check which GPU the engine paints on when the desktop names its own.
+
+This needs no GPU and no display. It starts the worker of a staged set
+as Browser does, with a Vulkan driver that stands in for a laptop with
+an integrated and a discrete GPU, and reads the GPU that the system probe
+and ladybird-gpu are given. It can't show frames shared as GPU buffers.
+docs/BROWSER.md has the check for a computer with two GPUs.
+"""
+
+import argparse
+from contextlib import contextmanager
+import errno
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import select
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+until = runpy.run_path(HERE / "desktop.py")["until"]
+HANG_GUARD = 75
+# Ladybird names a GPU by its device UUID and then its driver UUID. Keep
+# these in step with gpu-fixture.cpp.
+GPUS = {"integrated": "11" * 16 + "22" * 16, "discrete": "33" * 16 + "44" * 16}
+
+
+def node(minor):
+    return os.makedev(226, minor)
+
+
+DEFAULT = GPUS["discrete"]  # Ladybird's own choice
+UNLISTED = os.makedev(1, 3)  # /dev/null is no GPU
+
+# What the desktop says, what goes wrong while Browser looks it up (see
+# gpu-fixture.cpp), the GPU ladybird-gpu should be given, and the GPU the
+# system probe should describe.
+CASES = (
+    ("the desktop on the integrated GPU's card", node(1), None, GPUS["integrated"], GPUS["integrated"]),
+    ("the desktop on the integrated GPU's render node", node(128), None, GPUS["integrated"], GPUS["integrated"]),
+    ("the desktop on the discrete GPU's card", node(0), None, GPUS["discrete"], GPUS["discrete"]),
+    ("the desktop on the discrete GPU's render node", node(129), None, GPUS["discrete"], GPUS["discrete"]),
+    ("a desktop that names no GPU", None, None, None, DEFAULT),
+    ("a GPU that Vulkan does not list", UNLISTED, None, None, DEFAULT),
+    ("no Vulkan driver at all", node(1), "no driver", None, None),
+    ("a card added while Vulkan lists them", node(1), "a late card", GPUS["integrated"], GPUS["integrated"]),
+    ("an extension added while Vulkan lists them", node(1), "a late extension", GPUS["integrated"], GPUS["integrated"]),
+    ("cards when Vulkan first listed none", node(1), "late cards", GPUS["integrated"], GPUS["integrated"]),
+    ("extensions when Vulkan first listed none", node(1), "late extensions", GPUS["integrated"], GPUS["integrated"]),
+    ("another card that has failed", node(1), "a failed card", GPUS["integrated"], GPUS["integrated"]),
+    ("another card that counts 4097 extensions", node(1), "an endless card", GPUS["integrated"], GPUS["integrated"]),
+    ("a signal while the worker waits", node(1), "a signal", GPUS["integrated"], GPUS["integrated"]),
+    ("a worker that started with its children ignored", node(1), "ignored children", GPUS["integrated"], GPUS["integrated"]),
+    ("a signal as the lookup is told to start", node(1), "an interrupted start", GPUS["integrated"], GPUS["integrated"]),
+    ("a lookup that can't be told to start", node(1), "no start", None, DEFAULT),
+    ("a driver that crashes", node(1), "a crash", None, DEFAULT),
+    ("an answer that is too short", node(1), "half an answer", None, DEFAULT),
+    ("an answer that is too long", node(1), "a long answer", None, DEFAULT),
+    ("an answer that never ends", node(1), "an open answer", None, DEFAULT),
+    ("no thread to wait for the lookup", node(1), "no thread", None, DEFAULT),
+    ("a driver that never returns", node(1), "no answer", None, DEFAULT),
+    ("a driver that never returns after its answer closed", node(1), "a closed answer", None, DEFAULT),
+)
+# Vulkan's loader hides these from Browser, so the driver is preloaded too.
+PRELOADED = ("a late card", "a late extension", "late cards", "late extensions", "a failed card", "an endless card", "a signal",
+             "ignored children", "an interrupted start", "no start", "no thread", "an ended worker")
+# The lookup must meet the bad card before it finds the desktop's.
+MET = ("a failed card", "an endless card")
+# These end before a driver is loaded.
+UNLOADED = ("no driver", "no start", "no thread")
+# The lookup can't be killed or reaped until the check lets go of it.
+HELD = ("no answer", "a closed answer")
+
+
+def build(directory):
+    """The stand-in driver, and the manifest that names it to Vulkan."""
+    library, manifest = directory / "libgpu-fixture.so", directory / "gpu.json"
+    subprocess.run([os.environ.get("CXX", "clang++"), "-std=c++23", "-Wall", "-Wextra", "-Werror", "-O1",
+                    "-fPIC", "-shared", "-fvisibility=hidden", HERE / "gpu-fixture.cpp", "-o", library], check=True)
+    manifest.write_text(json.dumps(
+        {"file_format_version": "1.0.0", "ICD": {"library_path": str(library), "api_version": "1.3.0"}}))
+    return library, manifest
+
+
+def left(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError("The engine took too long")
+    return seconds
+
+
+def processes():
+    """Every process's parent and state."""
+    found = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # A program's name can hold any byte, also a bracket.
+            state, parent = stat.read_bytes().rpartition(b") ")[2].split()[:2]
+        except OSError:
+            continue
+        found[int(stat.parent.name)] = int(parent), state
+    return found
+
+
+def arguments(pid, program):
+    """How `program` was started, if a descendant of `pid` is running it."""
+    listed, family = processes(), [pid]
+    for parent in family:
+        family += [child for child, (its, _) in listed.items() if its == parent]
+    for child in family[1:]:
+        try:
+            words = os.fsdecode(Path(f"/proc/{child}/cmdline").read_bytes()).split("\0")
+        except OSError:
+            continue
+        if Path(words[0]).name == program:
+            return words
+    return None
+
+
+def receive(events, deadline):
+    events.settimeout(left(deadline))
+    return events.recv(96 * 1024)
+
+
+@contextmanager
+def worker(engine, home, driver, fault, gpu, log, deadline):
+    """The engine's worker, started as Browser starts it."""
+    library, manifest = driver
+    if fault == "no driver":
+        manifest = home / "none.json"
+    # These two take the place of the computer's own drivers in every
+    # folder that Vulkan's loader reads.
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(home), "VK_LOADER_LAYERS_DISABLE": "~implicit~",
+           "VK_DRIVER_FILES": str(manifest), "VK_ICD_FILENAMES": str(manifest), "OLO_GPU_FIXTURE_HOLD": str(home / "hold")}
+    if fault:
+        env["OLO_GPU_FIXTURE"] = fault
+    if fault in PRELOADED:
+        env["LD_PRELOAD"] = str(library)
+    for name in ("CONFIG", "CACHE", "DATA", "STATE"):
+        env[f"XDG_{name}_HOME"] = str(home / name.lower())
+    runtime = home / "run"
+    runtime.mkdir(mode=0o700)
+    env["XDG_RUNTIME_DIR"] = str(runtime)
+    os.mkfifo(home / "hold")
+    # Browser sends at most this many layouts.
+    launch = dict(root=str(engine), profile=str(home / "Profile"), private=False, agent=False, spelling=False,
+                  language="en", dark=False, modifiers=list(range(256)), memory_limit_mib=1024)
+    if gpu is not None:
+        launch["gpu"] = gpu
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with ours:
+        with theirs:
+            # An ignored signal stays ignored in a program that is started.
+            ignore = (lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN)) if fault == "ignored children" else None
+            process = subprocess.Popen([engine / "bin/olo-browser-engine"], stdin=theirs, stdout=log, stderr=log, env=env, preexec_fn=ignore)
+        try:
+            ours.send(json.dumps(launch).encode())
+            yield process, ours
+            # The worker ends its Hub once Browser has no more to say. It
+            # fails if what it says meanwhile isn't read.
+            ours.shutdown(socket.SHUT_WR)
+            while receive(ours, deadline):
+                pass
+            process.wait(left(deadline))
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(10)
+
+
+def let_go(home):
+    """Lets the held lookup go, once its holder waits for that."""
+    try:
+        os.close(os.open(home / "hold", os.O_WRONLY | os.O_NONBLOCK))
+    except OSError as error:
+        if error.errno != errno.ENXIO:
+            raise
+        return False
+    return True
+
+
+def named(engine, home, driver, fault, gpu):
+    """The GPUs that ladybird-gpu was given and the probe described."""
+    deadline = time.monotonic() + HANG_GUARD
+    with open(home / "log", "wb") as log, worker(engine, home, driver, fault, gpu, log, deadline) as (process, events):
+        while True:
+            event = receive(events, deadline)
+            if not event:
+                raise RuntimeError("The engine stopped before it was ready")
+            if event[0] and json.loads(event)["type"] == "ready":
+                break
+        words = until(lambda: arguments(process.pid, "ladybird-gpu"), left(deadline))
+        given = words[words.index("--gpu-device") + 1] if "--gpu-device" in words else None
+        facts = until(lambda: next(iter((home / "Profile").rglob("SystemFacts.json")), None), left(deadline))
+        described = (json.loads(facts.read_text())["facts"].get("gpu") or {}).get("device_identity")
+        if fault in HELD:
+            until(lambda: let_go(home), left(deadline))
+        # The worker is still open, and must have ended and reaped its lookup.
+        said = (home / "log").read_text(errors="replace")
+        lookups = [int(pid) for pid in re.findall(r"Browser's lookup (\d+) loaded", said)]
+        if len(lookups) != (gpu is not None and fault not in UNLOADED):
+            raise RuntimeError(f"These lookups loaded a driver: {lookups}")
+        if fault in MET and "Browser's lookup met the bad card" not in said:
+            raise RuntimeError("The lookup ended before it met the bad card")
+        until(lambda: not any(parent == process.pid and (state == b"Z" or pid in lookups)
+                              for pid, (parent, state) in processes().items()), left(deadline))
+    if process.returncode:
+        raise RuntimeError(f"The engine ended with {process.returncode}")
+    return given, described
+
+
+def orphaned(engine, home, driver):
+    """What a lookup says after the worker that started it was killed."""
+    deadline = time.monotonic() + HANG_GUARD
+    said = b""
+    read, write = os.pipe()
+    with open(read, "rb", buffering=0) as output:
+        with open(write, "wb") as log, worker(engine, home, driver, "an ended worker", node(1), log, deadline) as (process, _):
+            process.wait(left(deadline))
+        # The output ends once the lookup has ended too.
+        while True:
+            if not select.select([output], [], [], left(deadline))[0]:
+                raise TimeoutError("The lookup went on without its worker")
+            if not (more := output.read(4096)):
+                break
+            said += more
+    if process.returncode != -signal.SIGKILL:
+        raise RuntimeError(f"The engine ended with {process.returncode} before its lookup began")
+    return said.decode(errors="replace")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("engine", type=Path, nargs="?", default=os.environ.get("OLO_BROWSER_ENGINE"),
+                        help="a staged set (default: $OLO_BROWSER_ENGINE)")
+    args = parser.parse_args()
+    if not args.engine or not os.environ.get("TMPDIR"):
+        parser.error("Name a staged engine and set TMPDIR to a build folder")
+    temporary = Path(os.environ["TMPDIR"]).absolute()
+    if re.search(r"[\s:]", str(temporary)):
+        parser.error(f"TMPDIR can't hold a space or a colon, where LD_PRELOAD would split it: {temporary}")
+    engine = Path(args.engine).resolve(strict=True)
+    failed = 0
+
+    def report(right, case, found):
+        nonlocal failed
+        failed += not right
+        print(f"{'ok' if right else 'WRONG'}: {case}: {found}", flush=True)
+
+    with tempfile.TemporaryDirectory(dir=temporary, prefix="gpu.") as directory:
+        directory = Path(directory)
+        driver = build(directory)
+        for number, (case, gpu, fault, *expected) in enumerate(CASES):
+            home = directory / str(number)
+            home.mkdir()
+            try:
+                found = named(engine, home, driver, fault, gpu)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                report(False, case, f"{error}\n{(home / 'log').read_text(errors='replace')}")
+                continue
+            # The worker says so when it looked and found nothing.
+            warned = "did not find the desktop's GPU" in (home / "log").read_text(errors="replace")
+            right = found == tuple(expected) and warned == (gpu is not None and expected[0] is None)
+            report(right, case, f"ladybird-gpu given {found[0]}, probe described {found[1]}")
+        home = directory / "orphan"
+        home.mkdir()
+        try:
+            said = orphaned(engine, home, driver)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            said = str(error)
+        report(not said, "a worker that ends as its lookup starts", said.strip() or "the lookup loaded no driver")
+    if failed:
+        raise SystemExit(f"{failed} of {len(CASES) + 1} cases are wrong")
+
+
+if __name__ == "__main__":
+    main()

@@ -227,22 +227,17 @@ const EXTERNAL_KEEP: usize = 6;
 
 impl External {
     /// Attach `shown` (made into a buffer the first time) and commit.
-    fn attach(&mut self, globals: &Globals) {
+    fn attach(&mut self, dmabuf: Option<&super::dmabuf::Dmabuf>, qh: &wayland_client::QueueHandle<WaylandClientStatePtr>) {
         let Some(b) = self.shown.as_ref() else { return };
         let made = self.imported.iter().find(|(id, w, h, _)| (*id, *w, *h) == (b.id, b.width, b.height)).map(|(.., buffer)| buffer.clone());
         let buffer = match made {
             Some(buffer) => buffer,
             None => {
-                let Some(dmabuf) = &globals.linux_dmabuf else {
-                    return;
+                let Some(params) = dmabuf.and_then(|dmabuf| dmabuf.params(b, qh, ())) else {
+                    return self.shown.take().unwrap().refuse();
                 };
-                let params = dmabuf.create_params(&globals.qh, ());
-                for (i, plane) in b.planes.iter().enumerate() {
-                    use std::os::fd::AsFd as _;
-                    params.add(plane.fd.as_fd(), i as u32, plane.offset, plane.stride, (b.modifier >> 32) as u32, b.modifier as u32);
-                }
                 let release = crate::platform::linux::wayland::ExternalRelease { id: b.id, released: b.released.clone() };
-                let buffer = params.create_immed(b.width as i32, b.height as i32, b.fourcc, zwp_linux_buffer_params_v1::Flags::empty(), &globals.qh, release);
+                let buffer = params.create_immed(b.width as i32, b.height as i32, b.fourcc, zwp_linux_buffer_params_v1::Flags::empty(), qh, release);
                 params.destroy();
                 if self.imported.len() >= EXTERNAL_KEEP {
                     let (.., old) = self.imported.remove(0);
@@ -2521,7 +2516,7 @@ impl PlatformWindow for WaylandWindow {
             } else if e.attached || e.shown.is_none() {
                 e.surface.commit();
             } else {
-                e.attach(&state.globals);
+                e.attach(state.globals.linux_dmabuf.as_ref(), &state.globals.qh);
             }
             state.externals_synced.push(*key);
         }
@@ -2551,7 +2546,7 @@ impl PlatformWindow for WaylandWindow {
             return;
         };
         if state.globals.linux_dmabuf.is_none() || !state.make_external(key) {
-            return (buffer.released)(buffer.id);
+            return buffer.refuse();
         }
         let e = state.externals.get_mut(&key).unwrap();
         // One never shown never will be now.
@@ -2564,7 +2559,7 @@ impl PlatformWindow for WaylandWindow {
         e.shown = Some(buffer);
         e.attached = false;
         if e.place.is_some() {
-            e.attach(&state.globals);
+            e.attach(state.globals.linux_dmabuf.as_ref(), &state.globals.qh);
         }
     }
 
