@@ -31786,6 +31786,9 @@ Browser использует камеру. Нажмите, чтобы отклю
 Browser is using the microphone. Click to stop it.
 Browser использует микрофон. Нажмите, чтобы отключить его.
 
+Browser opens only HTML files from this computer.
+Browser открывает с этого компьютера только HTML-файлы.
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Когда вы вернётесь, Browser загрузит эти страницы заново. Если памяти мало, Browser может раньше выгрузить спящие вкладки.
 
@@ -32176,11 +32179,8 @@ On for {}
 Open Link in New Tab
 Открыть ссылку в новой вкладке
 
-Open Page
-Открыть страницу
-
-Open Page…
-Открыть страницу…
+Open File…
+Открыть файл…
 
 Open Passwords
 Открыть Passwords

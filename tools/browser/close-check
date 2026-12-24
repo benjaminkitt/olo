@@ -52,8 +52,8 @@ def private_panel(desk):
     desk.key(125, 42, 49)
     parent = until(lambda: desk.mapped(desk.window()) if (desk.window() or {}).get("title") == "Browser (Private)" else None)
     desk.key(125, 24)
-    panel = until(lambda: next((w for w in desk.windows() if w["title"] == "Open Page" and desk.mapped(w)), None), 4)
-    assert all(w.get("title") != "Open Page" for w in desk.ask(tree=True)), "Private file panel appeared in the tree"
+    panel = until(lambda: next((w for w in desk.windows() if w["title"] == "Open File" and desk.mapped(w)), None), 4)
+    assert all(w.get("title") != "Open File" for w in desk.ask(tree=True)), "Private file panel appeared in the tree"
     assert desk.ipc("close", id=parent["id"])["type"] == "ok"
     until(lambda: {w["id"] for w in desk.windows()} == {original}, 4)
     assert panel["id"] != original

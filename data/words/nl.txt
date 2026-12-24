@@ -31195,6 +31195,9 @@ Browser gebruikt de camera. Klik om deze uit te schakelen.
 Browser is using the microphone. Click to stop it.
 Browser gebruikt de microfoon. Klik om deze uit te schakelen.
 
+Browser opens only HTML files from this computer.
+Browser opent alleen HTML-bestanden van deze computer.
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser laadt deze pagina’s opnieuw als u terugkeert. Als er weinig geheugen vrij is, kan Browser slapende tabbladen eerder uit het geheugen verwijderen.
 
@@ -31585,11 +31588,8 @@ Aan voor {}
 Open Link in New Tab
 Link openen in nieuw tabblad
 
-Open Page
-Pagina openen
-
-Open Page…
-Pagina openen…
+Open File…
+Bestand openen…
 
 Open Passwords
 Passwords openen

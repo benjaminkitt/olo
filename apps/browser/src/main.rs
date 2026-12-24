@@ -36,6 +36,8 @@ mod trace;
 mod ui;
 mod upload;
 mod watchdog;
+#[cfg(test)]
+mod window_test;
 
 use olo_browser::profiles::{Folder, Home, Id};
 use olo_browser_engine::{Action, Event, HistoryEntry, Identity, Viewport};
@@ -422,6 +424,10 @@ impl Browser {
             TextFieldEvent::Changed => {
                 v.suggestion = 0;
                 v.editing = true;
+                // A path has no Search button for an earlier status to name.
+                if session::names_file(v.address.read(cx).text()) {
+                    v.status.clear();
+                }
                 v.show_panel(Some(Panel::Suggestions), cx);
             }
             TextFieldEvent::Entered => v.enter(cx),
@@ -922,7 +928,7 @@ impl View for Browser {
             Msg::Lost(run, error) => {
                 // A window can open a page on the next engine run before it hears that the
                 // last one has gone. It then puts away only what belonged to the lost run.
-                // An Open Page panel belongs to no run and stays.
+                // An Open File panel belongs to no run and stays.
                 let loss = lost::Loss::of(&self.tabs, self.selected, self.closing.as_ref(), self.saving, run);
                 if loss.save {
                     if let Some(panel) = self.files.take() {

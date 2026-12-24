@@ -30901,6 +30901,9 @@ Browser 正在使用相機。按一下即可停用。
 Browser is using the microphone. Click to stop it.
 Browser 正在使用麥克風。按一下即可停用。
 
+Browser opens only HTML files from this computer.
+Browser 只能開啟這台電腦上的 HTML 檔案。
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 返回分頁時，Browser 會重新載入網頁。記憶體不足時，Browser 可能會提早釋放休眠分頁佔用的記憶體。
 
@@ -31291,11 +31294,8 @@ On for {}
 Open Link in New Tab
 在新分頁中打開連結
 
-Open Page
-開啟網頁
-
-Open Page…
-開啟網頁…
+Open File…
+開啟檔案…
 
 Open Passwords
 開啟 Passwords
@@ -35528,7 +35528,7 @@ Save All Files
 儲存所有檔案
 
 Open File
-打開檔案
+開啟檔案
 
 Show File in Folder
 在資料夾中顯示檔案

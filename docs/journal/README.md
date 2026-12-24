@@ -4,6 +4,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-24
+
+### Browser: HTML files from this computer
+
+*00:46* — Type the path of an HTML file in the address bar and Return opens it. The panel shows the path from the home folder. For any other local file it says which files Browser opens, and offers no search, so the path is never sent to the search provider. Open Page… in the File menu is now Open File…, and it is in the ⋮ menu too.
+
+![Browser: HTML files from this computer](2026-12-24/004657-browser-html-files-from-this-computer.png)
+
 ## 2026-12-23
 
 ### Remote Desktop: before sign-in that couldn't start

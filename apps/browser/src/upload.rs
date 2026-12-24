@@ -1,7 +1,7 @@
 //! The picker owns the selection. The renderer gets read-only handles
 //! for the chosen files, with no directory paths or ambient file access.
 
-use crate::{Browser, Msg, next_id};
+use crate::{Browser, Msg, next_id, session};
 use olo_browser_engine::{Action, FileDrop, Identity, MAX_UPLOADS};
 use olo_kit::{
     Cx, DragAction, DropAccept, DropOffer, Dropped, LocalWindow, Pixels, Point, agent,
@@ -36,6 +36,17 @@ impl Drop for Upload {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
     }
+}
+
+/// The one HTML file in a dropped URI list. A drag's own list of paths
+/// leaves out what is on another computer, so count the URIs again here.
+fn dropped_page(list: &[u8]) -> Option<url::Url> {
+    let mut uris = std::str::from_utf8(list).ok()?.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let uri = uris.next()?;
+    if uris.next().is_some() {
+        return None;
+    }
+    session::page_of(uri)
 }
 
 fn selected(paths: Vec<PathBuf>, drop_at: Option<FileDrop>, scratch: impl Fn() -> io::Result<File>, mut progress: impl FnMut(u64, u64) -> io::Result<()>) -> io::Result<Action> {
@@ -133,6 +144,16 @@ impl Browser {
         }
     }
 
+    /// The tab a dropped HTML file opens in. A web page takes a drop as
+    /// files for its site (`drop_target`), so no tab does both.
+    fn open_target(&self) -> Option<String> {
+        let tab = self.tab();
+        let ready = self.shown && self.panel.is_none() && self.prompt.is_none() && self.upload.is_none() && !crate::capture::locked();
+        let settled = tab.pending_url.is_none() && !tab.hung && tab.state.certificate_error.is_none();
+        let opens = tab.start_page() || tab.error.is_some() || (settled && (tab.state.error_document || tab.committed.starts_with("file:")));
+        (ready && opens).then(|| format!("open:{}:{}", tab.surface, tab.generation))
+    }
+
     fn drop_target(&self) -> Option<String> {
         let tab = self.tab();
         if !self.showing_page()
@@ -154,17 +175,29 @@ impl Browser {
         if !offer.copy || !offer.has("text/uri-list") {
             return None;
         }
-        self.drop_position(at)?;
-        Some(DropAccept { target: self.drop_target()?, mime: "text/uri-list".into(), action: DragAction::Copy, allow_copy: false })
+        let target = if let Some(target) = self.open_target() {
+            let [path] = offer.paths.as_slice() else { return None };
+            session::page_at(path)?;
+            target
+        } else {
+            self.drop_position(at)?;
+            self.drop_target()?
+        };
+        Some(DropAccept { target, mime: "text/uri-list".into(), action: DragAction::Copy, allow_copy: false })
     }
 
     pub fn offer_files(&mut self, dropped: Dropped, cx: &mut Cx<Self>) {
-        if dropped.action != DragAction::Copy
-            || dropped.mime != "text/uri-list"
-            || dropped.data.len() > 128 * 1024
-            || self.drop_target().as_ref() != Some(&dropped.target)
-            || self.tab().origin().is_empty()
-        {
+        if dropped.action != DragAction::Copy || dropped.mime != "text/uri-list" || dropped.data.len() > 128 * 1024 {
+            return;
+        }
+        if self.open_target().as_ref() == Some(&dropped.target) {
+            if let Some(url) = dropped_page(&dropped.data) {
+                cx.activate_window();
+                self.navigate(url.into(), cx);
+            }
+            return;
+        }
+        if self.drop_target().as_ref() != Some(&dropped.target) || self.tab().origin().is_empty() {
             return;
         }
         let Some((x, y)) = self.drop_position(dropped.position) else { return };
@@ -299,6 +332,8 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window_test;
+    use olo_kit::View;
     use std::{fs, os::unix::fs::symlink};
 
     #[test]
@@ -342,5 +377,41 @@ mod tests {
         symlink(&path, &link).unwrap();
         assert!(pick(link).is_err());
         assert!(pick(dir.path().into()).is_err());
+    }
+
+    /// A web page takes a dropped file as an upload, never as a page to
+    /// open. The drag's own paths leave out another computer's file.
+    #[test]
+    fn one_dropped_html_file_opens_and_anything_else_stays_out() {
+        let Some(opened) = window_test::open("upload::tests::one_dropped_html_file_opens_and_anything_else_stays_out") else { return };
+        const RIDGE: &str = "file:///srv/Field%20notes/ridge.html";
+        let drop = |committed: &'static str, stopped: bool, uris: &'static [&'static str]| {
+            opened.with(move |browser, cx| {
+                browser.perform("new-tab", cx);
+                let tab = browser.tab_mut();
+                tab.committed = committed.into();
+                tab.requested = !committed.is_empty() && !stopped;
+                tab.error = stopped.then_some(crate::tabs::PageError::Stopped);
+                let paths = uris.iter().filter_map(|uri| url::Url::parse(uri).ok()?.to_file_path().ok()).collect();
+                let offer = DropOffer { types: vec!["text/uri-list".into()], copy: true, paths, ..DropOffer::default() };
+                let at = Point::default();
+                let accept = browser.drop_over(Some(&offer), at, cx)?;
+                let data = uris.join("\r\n").into_bytes();
+                browser.dropped(Dropped { target: accept.target, mime: accept.mime, data, action: accept.action, position: at, types: offer.types, from_us: false }, cx);
+                Some(browser.tab().pending_url.clone())
+            })
+        };
+        let opens = Some(Some(RIDGE.to_owned()));
+        assert_eq!(drop("", false, &[RIDGE]), opens, "the Start Page");
+        assert_eq!(drop("file:///srv/south.html", false, &[RIDGE]), opens, "a local page");
+        assert_eq!(drop("https://example.org/", true, &[RIDGE]), opens, "a page that stopped");
+        // Refused while the drag is still over the window.
+        assert_eq!(drop("https://example.org/", false, &[RIDGE]), None, "a web page");
+        for uris in [&[RIDGE, "file:///srv/south.html"][..], &["file:///srv/notes.txt"], &["file://other-host/srv/ridge.html"], &["https://example.org/ridge.html"], &[]] {
+            assert_eq!(drop("", false, uris), None, "{uris:?}");
+        }
+        // The drag showed one path. The list it dropped names two files.
+        assert_eq!(drop("", false, &[RIDGE, "file://other-host/srv/south.html"]), Some(None));
+        opened.close();
     }
 }

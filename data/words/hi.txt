@@ -31196,6 +31196,9 @@ Browser कैमरे का इस्तेमाल कर रहा है�
 Browser is using the microphone. Click to stop it.
 Browser माइक्रोफ़ोन का इस्तेमाल कर रहा है। उसे बंद करने के लिए क्लिक करें।
 
+Browser opens only HTML files from this computer.
+Browser इस कंप्यूटर की सिर्फ़ HTML फ़ाइलें खोलता है।
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 जब आप इन पेजों पर लौटते हैं, तो Browser इन्हें फिर लोड करता है। मेमोरी कम होने पर वह सोए हुए टैब की मेमोरी पहले भी खाली कर सकता है।
 
@@ -31586,11 +31589,8 @@ On for {}
 Open Link in New Tab
 लिंक नए टैब में खोलें
 
-Open Page
-पेज खोलें
-
-Open Page…
-पेज खोलें…
+Open File…
+फ़ाइल खोलें…
 
 Open Passwords
 Passwords खोलें

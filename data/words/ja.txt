@@ -30901,6 +30901,9 @@ Browser がカメラを使用中です。クリックすると停止します。
 Browser is using the microphone. Click to stop it.
 Browser がマイクを使用中です。クリックすると停止します。
 
+Browser opens only HTML files from this computer.
+Browser で開けるこのコンピューター上のファイルは、HTML ファイルだけです。
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 これらのページに戻ると、Browser が再読み込みします。メモリが不足すると、スリープ中のタブのメモリを早めに解放することがあります。
 
@@ -31291,11 +31294,8 @@ On for {}
 Open Link in New Tab
 リンクを新しいタブで開く
 
-Open Page
-ページを開く
-
-Open Page…
-ページを開く…
+Open File…
+ファイルを開く…
 
 Open Passwords
 Passwords を開く

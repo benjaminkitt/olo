@@ -31199,6 +31199,9 @@ Browser utilise la caméra. Cliquez pour l’arrêter.
 Browser is using the microphone. Click to stop it.
 Browser utilise le microphone. Cliquez pour l’arrêter.
 
+Browser opens only HTML files from this computer.
+Browser n’ouvre que les fichiers HTML de cet ordinateur.
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser recharge ces pages à votre retour. Si la mémoire vient à manquer, il peut libérer plus tôt celle des onglets en veille.
 
@@ -31589,11 +31592,8 @@ Activé pour {}
 Open Link in New Tab
 Ouvrir le lien dans un nouvel onglet
 
-Open Page
-Ouvrir une page
-
-Open Page…
-Ouvrir une page…
+Open File…
+Ouvrir un fichier…
 
 Open Passwords
 Ouvrir Passwords

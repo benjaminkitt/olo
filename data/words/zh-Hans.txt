@@ -30901,6 +30901,9 @@ Browser 正在使用摄像头。点击可停用。
 Browser is using the microphone. Click to stop it.
 Browser 正在使用麦克风。点击可停用。
 
+Browser opens only HTML files from this computer.
+Browser 只能打开这台电脑上的 HTML 文件。
+
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 返回标签页时，Browser 会重新加载页面。内存不足时，Browser 可能提前释放休眠标签页占用的内存。
 
@@ -31291,11 +31294,8 @@ On for {}
 Open Link in New Tab
 在新标签页中打开链接
 
-Open Page
-打开页面
-
-Open Page…
-打开页面…
+Open File…
+打开文件…
 
 Open Passwords
 打开 Passwords

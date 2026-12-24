@@ -223,10 +223,15 @@ impl Tab {
     }
 
     pub fn reload_command(&self, bypass: bool) -> Option<Action> {
-        if self.can_reload_live() {
+        // The engine never reads a local file for its own error page. The
+        // file can be there now, so ask for it as the address field does.
+        // With a `#` section the engine would only look for it in the
+        // error page, and the tab would never finish loading.
+        let failed_file = self.state.error_document && self.committed.starts_with("file:") && !self.committed.contains('#');
+        if self.can_reload_live() && !failed_file {
             Some(Action::Reload { bypass })
-        } else if self.error.is_some() || (!self.requested && self.related.is_none() && !self.state.loading) {
-            let url = crate::session::address(self.url())?;
+        } else if failed_file || self.error.is_some() || (!self.requested && self.related.is_none() && !self.state.loading) {
+            let url = crate::session::reopen(self.url())?;
             Some(Action::Navigate { url: url.into() })
         } else {
             None
@@ -521,8 +526,21 @@ mod tests {
         matches_command(&tab, true);
         tab.error = Some(PageError::Stopped);
         matches_command(&tab, true);
-        tab.committed = "file:///notes.html".into();
+        tab.committed = "about:settings".into();
         matches_command(&tab, false);
+        // The engine stopped while the tab showed a local page.
+        tab.committed = "file:///srv/notes.html?q=1#south".into();
+        matches_command(&tab, true);
+        assert!(matches!(tab.reload_command(false), Some(Action::Navigate { url }) if url == "file:///srv/notes.html?q=1#south"));
+        // The file was missing, and the engine shows its error page.
+        tab.error = None;
+        tab.requested = true;
+        tab.state.error_document = true;
+        assert!(matches!(tab.reload_command(true), Some(Action::Reload { bypass: true })), "a section would leave the tab loading");
+        tab.committed = "file:///srv/notes.html?q=1".into();
+        assert!(matches!(tab.reload_command(false), Some(Action::Navigate { url }) if url == "file:///srv/notes.html?q=1"));
+        tab.committed = "http://127.0.0.1:12345/light-only".into();
+        assert!(matches!(tab.reload_command(true), Some(Action::Reload { bypass: true })));
     }
 
     #[test]

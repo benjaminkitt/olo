@@ -14,6 +14,34 @@ the other site is still responding, Reload returns to the page you kept.
 The address bar also follows a page that updates its own address as
 you read. Cancelling “Leave this page?” keeps the draft and its address.
 
+To open an HTML file from this computer, choose File > Open File… or
+type its path in the address bar. Browser takes a full path, a path from
+your home folder such as `~/Field notes/ridge.html`, or a `file:`
+address. A `#section` or `?query` after the name goes to the page. You
+can also drop one HTML file on the Start Page, on another local page or
+on a page that failed to open. On a website, a dropped file is offered
+to the site as an upload.
+
+Browser opens files whose names end in `.html`, `.htm` or `.xhtml`. For
+any other local path the address bar says so. It offers no search,
+because a search would send the path to the search provider. It lists no
+website either, even if you have been to one whose address has the same
+words. A `file:` address that names another computer does not open.
+
+The address bar shows a local file's name as Tracker does, from your home
+folder down if the file is in there. It keeps the encoded address if the
+name is not valid text, or has a line break, an invisible character or a
+mark that changes the direction it reads in, since that could pass for
+another name. The joiners in Persian and Hindi names and the variation
+selectors in emoji (U+200C, U+200D and U+FE00 to U+FE0F) are allowed.
+
+A website cannot open a local file. The Hub refuses its links, scripts,
+forms, redirects, frames and new windows. The app also ignores a `file:`
+address that a page supplies. Reload can reopen a local page after its
+process stops. It also looks again for a file that was missing, unless the
+address has a `#` section. History, Bookmarks and saved tabs leave local
+pages out.
+
 Browser is optional. Installing it leaves the current handler for links
 alone. A missing engine still lets you read your list of tabs. For an
 ordinary web address you can choose Open in Chrome… on the error page.
@@ -284,6 +312,21 @@ inline frames still work. The second check tries a profile that used to
 offer certificate exceptions. Browser must keep the rejected site's
 address on its warning.
 
+### Check pages from this computer
+
+```sh
+/usr/bin/python3 tools/browser/open-check "$TMPDIR/open"
+```
+
+The check opens local pages from the command line, the address bar and
+the Open File panel. Its page needs a stylesheet, a script and a picture
+from the same folder. It ends the page's process and presses Reload. It
+types paths Browser cannot open, chooses Go > Search and checks that the
+address stays put. Then a website tries to reach the file through a link,
+a new tab, a script, a new window, a form, a redirect, a timed refresh, a
+frame and `fetch()`. The file asks the site for an address whenever it
+runs. That request must not come until the check opens the file itself.
+
 ### Check a failed request in a short tile
 
 ```sh
@@ -491,7 +534,11 @@ sure escaping them does not lose a record.
 
 Run `/usr/bin/python3 -I tools/browser/drop-check "$TMPDIR/drop"` with
 `olo-tracker` built in the same profile. The test moves Tracker to the
-second headless display and drags two files to a site on the first.
+second headless display. It drops a text file, three files at once and
+one HTML file on the Start Page. Only the last one opens. A second HTML
+file opens over that page, and on a site the same file brings up the
+upload panel. The test then drags two files to a site on the first
+display.
 The site keeps the files it copied during the drop. The transfer's
 [FileList](https://html.spec.whatwg.org/multipage/dnd.html#dom-datatransfer-files)
 must be empty after that event. The site also builds an attachment list
@@ -775,8 +822,8 @@ chooses Wait and resumes the Hub. The server must see one reload.
 
 An engine can stop while two windows of a profile show its pages. To
 check that, run `tools/browser/fault-check "$TMPDIR/windows" windows`.
-The check opens Open Page in the second window, ends its own engine
-and waits for both windows to say so. Open Page must still be up. The
+The check opens Open File in the second window, ends its own engine
+and waits for both windows to say so. Open File must still be up. The
 check cancels it and reloads the second window, which starts the
 engine again, and the first window must still show its notice. Then it
 reloads the first window and presses a key in its page.

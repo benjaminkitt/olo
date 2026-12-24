@@ -49,6 +49,38 @@ Each note: what to do, then why (what happened), then how to apply it.
   To see them on a private desktop, set
   `RUST_LOG=info,app_server::headless=debug` before starting
   `tsession`. Keep that setting out of performance runs.
+- **Test a change to Browser's window with the released engine.** A
+  change that touches only `apps/browser` needs no Ladybird build. Check
+  `git log TAG..HEAD -- crates/browser-engine tools/browser/adapter
+  tools/browser/patches` first: it must list nothing. Unpack the
+  release and copy its set from `share/olo/Browser/Engine/Versions/`
+  into `$TMPDIR`. Replace `bin/olo-browser` and `bin/olo-browser-engine`
+  with your dev builds, copy `data/words/*.txt` over
+  `share/olo/words/` (the set reads its own catalogs, so new words stay
+  English without this) and delete `Browser.json` and `Browser.sig`.
+  Link the worker to the adapter as `stage-engine` does (`patchelf
+  --set-rpath '$ORIGIN/../lib' --add-needed libolo-ladybird.so`), or it
+  stops at once with exit status 1. `target/debug/olo-browser-package
+  develop DIR` signs the set and prints the key for
+  `OLO_BROWSER_ENGINE_DEV_KEY`. Sign again after each rebuild. A second
+  set with the old window gives the failing run of the same check.
+- **Give each page of a Browser check its own title.** A check that waits
+  for a title can be satisfied by the page before it, and its click then
+  lands there (`tools/browser/open-check`).
+- **Wait for a page's own text before taking its picture.** A page's
+  title can arrive before the finished page. The first frame can be blank,
+  and three of twelve pictures for #221 showed only that. On a busy computer
+  the finished frame came up to 1.5 seconds after the first. Wait until
+  the page's area has text on its own background, then until two pictures
+  in a row are the same.
+- **Prove that a Browser page ran again.** A tab keeps its title after its
+  page's process ends, and a duplicated tab has the title before it loads.
+  Waiting for the title passed at once for #221. Wait for a request the
+  page makes to the check's own site, then for the Reload button.
+- **Reload by its command in a Browser check.** The kit ignores a second
+  click in one place within half a second if the control there has changed
+  (`guards_clicks`). Stop becomes Reload in the same place, so the click
+  can do nothing. Use `desk.ask(invoke="reload")`.
 - **Keep the Browser window with the engine you staged.** A rebuild
   can replace `target/debug/olo-browser` while a long check is running.
   Browser compares its own executable to the signed manifest before

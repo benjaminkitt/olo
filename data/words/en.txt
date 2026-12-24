@@ -10298,6 +10298,7 @@ Browser doesn’t trust the issuer of this certificate.
 Browser is using the camera and microphone. Click to stop both.
 Browser is using the camera. Click to stop it.
 Browser is using the microphone. Click to stop it.
+Browser opens only HTML files from this computer.
 Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
 Browser sends what you type to this provider only when you choose Search.
 Browser will forget your visits when you close the last private window. Files you save will stay.
@@ -10428,8 +10429,7 @@ Off for {}
 Offer saved logins and verification codes
 On for {}
 Open Link in New Tab
-Open Page
-Open Page…
+Open File…
 Open Passwords
 Open in Chrome
 Open in Chrome…
