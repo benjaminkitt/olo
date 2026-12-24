@@ -472,7 +472,7 @@ mod tests {
             let state = &mut rig.state;
             state.saver.use_test_launches();
             state.settings.screen_saver.module = "Flip".into();
-            state.commands.push(olo_protocol::shortcuts::CommandShortcut { name: "Read".into(), command: "olo-styled-edit".into(), keys: vec!["Ctrl+Alt+Y U".into()] });
+            state.commands.push(olo_protocol::shortcuts::CommandShortcut { name: "Read".into(), command: "olo-styled-edit".into(), keys: vec!["Ctrl+Alt+Y U".into()], ..Default::default() });
             state.runnable_commands.push(true);
             state.rebind_keys();
             state.press_physical(&[29, 56, 21]); // Ctrl+Alt+Y

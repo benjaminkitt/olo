@@ -9805,6 +9805,84 @@ Launching…
 Layout:
 배치:
 
+Keyboard layout:
+키보드 배열:
+
+Keyboard:
+키보드:
+
+Keyboard: {}
+키보드: {}
+
+This Computer: {}
+이 컴퓨터: {}
+
+Other Layouts…
+다른 배열…
+
+Keyboard Layouts
+키보드 배열
+
+Use Layout
+배열 사용
+
+Rare Layouts
+드문 배열
+
+No Layouts Found
+배열을 찾을 수 없음
+
+Language, country or layout
+언어, 국가 또는 배열
+
+Try a language, a country or a layout’s name.
+언어, 국가 또는 배열 이름으로 찾아보세요.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo가 이 컴퓨터의 키보드 배열 목록을 읽을 수 없습니다.
+
+{n} layouts
+other: 배열 {n}개
+
+{n} layouts. Search finds rare ones too.
+other: 배열 {n}개. 검색하면 드문 배열도 찾을 수 있습니다.
+
+{}: keyboards there use {} too.
+{}의 키보드도 {} 배열을 사용합니다.
+
+Couldn’t load {}. Olo is using {}.
+{} 배열을 불러올 수 없습니다. Olo는 {} 배열을 사용 중입니다.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+이 컴퓨터의 배열이 이제 {} 배열입니다. Olo는 다음에 시작할 때 이 배열을 사용합니다. 지금 사용하려면 위에서 선택하세요.
+
+This computer also lists {}. To use another layout, choose it above.
+이 컴퓨터에는 {} 배열도 있습니다. 다른 배열을 사용하려면 위에서 선택하세요.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+이 컴퓨터에는 {} 배열이 있지만 A부터 Z까지 입력할 수 없습니다. Olo는 영어 (미국) 배열을 사용 중입니다.
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+이 컴퓨터에는 {} 배열이 있지만 모두 A부터 Z까지 입력할 수 없습니다. Olo는 영어 (미국) 배열을 사용 중입니다.
+
+The login screen uses this computer’s layout, {}.
+로그인 화면은 이 컴퓨터의 배열인 {} 배열을 사용합니다.
+
+This computer’s keyboard is {}
+이 컴퓨터의 키보드: {}
+
+Olo is set to English (US).
+Olo는 영어 (미국) 배열로 설정되어 있습니다.
+
+Keep English (US)
+영어 (미국) 유지
+
+“{}” uses these keys on this layout.
+이 배열에서는 “{}”에서 이 키를 사용합니다.
+
+No key types {} on this layout.
+이 배열에는 {}을(를) 입력하는 키가 없습니다.
+
 Lead Agent Configuration
 리드 에이전트 설정
 

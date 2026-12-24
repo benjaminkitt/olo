@@ -122,8 +122,9 @@ pub fn secondary_text(p: &Palette) -> Hsla {
     secondary_on(p, p.panel_background)
 }
 
-/// A hint in an empty field sits on the paper inside the well.
-pub(crate) fn secondary_on(p: &Palette, ground: Rgba) -> Hsla {
+/// [`secondary_text`] on `ground`: a hint in an empty field sits on the
+/// paper inside the well, a dim row of a list on the list's own ground.
+pub fn secondary_on(p: &Palette, ground: Rgba) -> Hsla {
     let dark = p.mode == olo_theme::ThemeMode::Dark;
     let quiet = olo_theme::mix(p.panel_text, p.panel_background, if dark { 0.37 } else { 0.42 });
     c(olo_theme::readable(quiet, ground, 4.5))

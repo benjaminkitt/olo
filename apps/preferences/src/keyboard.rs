@@ -17,7 +17,7 @@ use olo_kit::{
     Child, Cx, ParentElement as _, SharedString, Styled as _, div, metrics as m, px,
     widgets::{Button, MenuField, Slider, TabView, TextControl, TextField},
 };
-use olo_protocol::{Client, CommandKey, Event, EventKind, KeyboardProfile, OutputInfo, Platform, PowerStatus, Reply, Request, Settings};
+use olo_protocol::{Client, CommandKey, Event, EventKind, KeyboardLayouts, KeyboardProfile, KeyboardSettings, OutputInfo, Platform, PowerStatus, Reply, Request, Settings};
 
 use crate::{Msg, PanelView, form::Ui, panel, server::Server};
 
@@ -27,9 +27,21 @@ pub struct State {
     backlight: Option<(f32, Instant)>,
     tab: usize,
     pub shortcuts: crate::shortcuts::State,
-    /// The keyboards plugged in (app_server's `Request::Keyboards`, again
-    /// as they come and go): None until it says.
-    keyboards: Arc<Mutex<Option<Plugged>>>,
+    told: Arc<Mutex<Told>>,
+    opened: crate::keyboard_layouts::Opened,
+}
+
+/// What app_server says of the keyboards: None of each until it does.
+#[derive(Default)]
+pub struct Told {
+    /// Those plugged in (`Request::Keyboards`, again as they come and go).
+    plugged: Option<Plugged>,
+    /// The computer's layouts, and the one in use (`Request::KeyboardLayouts`,
+    /// again when the settings' layout changes).
+    pub layouts: Option<KeyboardLayouts>,
+    /// How many times app_server may have changed the person's commands: it
+    /// names their keys anew once a layout loads.
+    commands: u64,
 }
 
 /// The keyboards plugged in, as app_server lists them.
@@ -48,9 +60,22 @@ impl State {
         TABS[self.tab]
     }
 
+    /// The computer's layout that Olo would go by now. None until
+    /// app_server has said.
+    pub fn computers_layout(&self) -> Option<(String, String)> {
+        self.told.lock().unwrap_or_else(|e| e.into_inner()).layouts.as_ref().map(crate::keyboard_layouts::followed)
+    }
+
+    /// What Revert goes back to (`opened`), with the settings as they are
+    /// `now`.
+    pub fn keep_opened_layout(&mut self, opened: &mut KeyboardSettings, now: &KeyboardSettings) {
+        let theirs = self.computers_layout();
+        self.opened.keep(opened, now, theirs);
+    }
+
     pub fn new(cx: &mut Cx<PanelView>) -> State {
         let test = olo_kit::widgets::text_field(cx, |f| f.hint("Type here to try the settings"));
-        State { test, backlight: None, tab: 0, shortcuts: crate::shortcuts::State::new(cx), keyboards: watch_keyboards(olo_kit::proxy()) }
+        State { test, backlight: None, tab: 0, shortcuts: crate::shortcuts::State::new(cx), told: watch_keyboards(olo_kit::proxy()), opened: Default::default() }
     }
 }
 
@@ -60,30 +85,6 @@ pub fn state_of(v: &mut PanelView) -> Option<&mut State> {
         _ => None,
     }
 }
-
-/// Common layouts: xkb name and what to call it.
-const LAYOUTS: &[(&str, &str)] = &[
-    ("us", "English (US)"),
-    ("gb", "English (UK)"),
-    ("au", "English (Australia)"),
-    ("ca", "French (Canada)"),
-    ("de", "German"),
-    ("fr", "French"),
-    ("es", "Spanish"),
-    ("it", "Italian"),
-    ("pt", "Portuguese"),
-    ("br", "Portuguese (Brazil)"),
-    ("nl", "Dutch"),
-    ("se", "Swedish"),
-    ("no", "Norwegian"),
-    ("dk", "Danish"),
-    ("fi", "Finnish"),
-    ("ch", "Swiss"),
-    ("pl", "Polish"),
-    ("cz", "Czech"),
-    ("ru", "Russian"),
-    ("jp", "Japanese"),
-];
 
 /// The layout lint's made-up computer is an ASUS laptop (with a Magic
 /// Keyboard plugged into it) and not the MacBook. (Global: the lint draws
@@ -106,18 +107,30 @@ fn demo(asus: bool) -> Plugged {
     Plugged { asus_display_key: false, fn_row: names.clone(), names }
 }
 
-/// The keyboards plugged in, kept up to date on a thread (subscribed to
-/// app_server's device events before asking, as Touchpad's devices are).
-fn watch_keyboards(proxy: olo_kit::Proxy) -> Arc<Mutex<Option<Plugged>>> {
-    let shared: Arc<Mutex<Option<Plugged>>> = Default::default();
+/// Whether there is an app_server to ask: in a test, only one that has a
+/// stand-in for it.
+pub fn live() -> bool {
+    #[cfg(test)]
+    return STAND_IN.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(test))]
+    true
+}
+
+#[cfg(test)]
+pub static STAND_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What app_server says of the keyboards, kept up to date on a thread
+/// (subscribed to its events before asking, as Touchpad's devices are).
+fn watch_keyboards(proxy: olo_kit::Proxy) -> Arc<Mutex<Told>> {
+    let shared: Arc<Mutex<Told>> = Default::default();
     // Tests (the layout lint), and a look headless (`OLO_KEYBOARDS_DEMO`).
-    if cfg!(test) || std::env::var_os("OLO_KEYBOARDS_DEMO").is_some() {
+    if !live() || std::env::var_os("OLO_KEYBOARDS_DEMO").is_some() {
         #[cfg(test)]
         let asus = ASUS_DEMO.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(test))]
         let asus = false;
         let asus = asus || std::env::var("OLO_KEYBOARDS_DEMO").is_ok_and(|v| v == "asus");
-        *shared.lock().unwrap() = Some(demo(asus));
+        *shared.lock().unwrap() = Told { plugged: Some(demo(asus)), layouts: Some(crate::keyboard_layouts::demo()), commands: 0 };
         return shared;
     }
     let out = Arc::downgrade(&shared);
@@ -125,26 +138,61 @@ fn watch_keyboards(proxy: olo_kit::Proxy) -> Arc<Mutex<Option<Plugged>>> {
         .name("keyboards".into())
         .spawn(move || {
             loop {
-                let events = Client::connect().ok().and_then(|c| c.into_events_of(&[EventKind::InputDevices]).ok());
-                let ask = || {
-                    let names = Client::connect().ok().and_then(|mut c| match c.request(&Request::Keyboards) {
-                        Ok(Reply::Keyboards { names, fn_row, asus_display_key }) => Some(Plugged { names, fn_row, asus_display_key }),
-                        _ => None,
-                    });
+                let events = Client::connect().ok().and_then(|c| c.into_events_of(&[EventKind::InputDevices, EventKind::Settings]).ok());
+                let ask = |request| {
+                    let reply = Client::connect().ok().and_then(|mut c| c.request(&request).ok());
                     let Some(shared) = out.upgrade() else { return false };
-                    let mut slot = shared.lock().unwrap();
-                    if names.is_some() && *slot != names {
-                        *slot = names;
+                    let mut told = shared.lock().unwrap();
+                    let new = match reply {
+                        Some(Reply::Keyboards { names, fn_row, asus_display_key }) => {
+                            let plugged = Some(Plugged { names, fn_row, asus_display_key });
+                            std::mem::replace(&mut told.plugged, plugged.clone()) != plugged
+                        }
+                        Some(Reply::KeyboardLayouts(layouts)) => {
+                            let layouts = Some(layouts);
+                            std::mem::replace(&mut told.layouts, layouts.clone()) != layouts
+                        }
+                        _ => false,
+                    };
+                    if new {
                         proxy.send(Msg::Redraw);
                     }
                     true
                 };
-                if !ask() {
+                let commands_changed = || {
+                    if let Some(shared) = out.upgrade() {
+                        shared.lock().unwrap().commands += 1;
+                        proxy.send(Msg::Redraw);
+                    }
+                };
+                if events.is_some() {
+                    commands_changed();
+                }
+                if !(ask(Request::Keyboards) && ask(Request::KeyboardLayouts)) {
                     return;
                 }
+                // (Of the settings, the ones a layout comes from, and those
+                // that wait for one. Told again as they were, they are for
+                // a layout that was loaded again.)
+                let layout = |s: &Settings| {
+                    let k = &s.keyboard;
+                    (k.layout.clone(), k.variant.clone(), k.options.clone(), k.layout_from_computer, k.recorded_on.clone())
+                };
+                let mut had: Option<Settings> = None;
                 for e in events.into_iter().flatten() {
-                    let Ok(Event::InputDevicesChanged { .. }) = e else { break };
-                    if !ask() {
+                    let asked = match e {
+                        Ok(Event::InputDevicesChanged { .. }) => ask(Request::Keyboards),
+                        Ok(Event::SettingsChanged { settings }) => {
+                            let news = had.as_ref().is_none_or(|had| layout(had) != layout(&settings) || *had == settings);
+                            if news || had.as_ref().is_some_and(|had| had.keyboard.command_keys != settings.keyboard.command_keys) {
+                                commands_changed();
+                            }
+                            had = Some(settings);
+                            !news || ask(Request::KeyboardLayouts)
+                        }
+                        _ => break,
+                    };
+                    if !asked {
                         return;
                     }
                 }
@@ -231,7 +279,7 @@ fn apple_row(ui: &mut Ui, name: &str, globe: bool) {
 /// Each keyboard's own settings: Alt and the Windows key swapped, or not
 /// (a check box for each, by name).
 fn keyboards(ui: &mut Ui, st: &State) {
-    let plugged = st.keyboards.lock().unwrap().clone();
+    let plugged = st.told.lock().unwrap().plugged.clone();
     let Some(plugged) = plugged else {
         ui.note("Reading…");
         return;
@@ -285,7 +333,10 @@ pub fn ui(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serv
     ui.small_notes(true);
     let items = ui.collect(|ui| match st.tab {
         0 => keyboard(ui, outputs, power, server, st),
-        1 => crate::shortcuts::ui(ui, server, &mut st.shortcuts),
+        1 => {
+            let commands = st.told.lock().unwrap().commands;
+            crate::shortcuts::ui(ui, server, &mut st.shortcuts, commands);
+        }
         2 => keyboards(ui, st),
         _ => power_button(ui),
     });
@@ -308,28 +359,9 @@ pub fn ui(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serv
 
 fn keyboard(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State) {
     let k = ui.s.keyboard.clone();
-    let mut names: Vec<SharedString> = LAYOUTS.iter().map(|(_, n)| SharedString::from(*n)).collect();
-    let i = LAYOUTS.iter().position(|(id, _)| *id == k.layout).unwrap_or_else(|| {
-        // Something set elsewhere: show it as is.
-        names.push(k.layout.clone().into());
-        names.len() - 1
-    });
     let width = crate::windows::page_width(ui.width());
-    let divider = crate::form::divider_for(&["Layout:", "Try the keys"]).max(120.0);
-    ui.menu(
-        "layout",
-        names,
-        i,
-        |f| f.label("Layout:").divider(divider).width(width),
-        |s, i| {
-            if let Some((id, _)) = LAYOUTS.get(i)
-                && *id != s.keyboard.layout
-            {
-                s.keyboard.layout = id.to_string();
-                s.keyboard.variant.clear();
-            }
-        },
-    );
+    let divider = crate::form::divider_for(&[crate::keyboard_layouts::LABEL, "Try the keys"]).max(120.0);
+    crate::keyboard_layouts::row(ui, &st.told, divider, width);
 
     ui.check("Num Lock on when Olo starts", k.num_lock, |s, v| s.keyboard.num_lock = v);
     let test = &st.test;
@@ -524,10 +556,7 @@ pub fn profile(ui: &mut Ui, saving: Option<&Child<TextField>>) {
                 let Some(st) = state_of(v) else { return };
                 let Some(field) = st.shortcuts.saving.take() else { return };
                 let name = field.read(cx).text().trim().to_owned();
-                crate::prefs().edit_as("", "Save Profile", |s| {
-                    s.keyboard.profile.name = name;
-                    s.keyboard.save_profile();
-                });
+                crate::prefs().edit_as("", "Save Profile", |s| s.keyboard.save_profile_as(&name));
                 cx.notify();
             });
             let cancel = ui.on_click_view(|v, cx| {

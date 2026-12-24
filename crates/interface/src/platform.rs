@@ -37,9 +37,9 @@ pub use keystroke::*;
 
 pub(crate) use blade::*;
 #[cfg(target_os = "linux")]
-pub use linux::ImeInput;
-#[cfg(target_os = "linux")]
 pub(crate) use linux::*;
+#[cfg(target_os = "linux")]
+pub use linux::{ImeInput, keyboard_layout};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{lock_session_on_display, unlock_session_on_display};
 #[cfg(target_os = "macos")]

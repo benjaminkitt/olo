@@ -64,10 +64,7 @@ fn clipboard() -> Option<String> {
 
 /// A key pressed that types nothing: its name, Ctrl or Shift held.
 fn key(name: &str, ctrl: bool, shift: bool) -> KeyDownEvent {
-    KeyDownEvent {
-        keystroke: Keystroke { key: name.into(), modifiers: Modifiers { control: ctrl, shift, ..Default::default() }, key_char: None },
-        is_held: false,
-    }
+    KeyDownEvent { keystroke: Keystroke { key: name.into(), modifiers: Modifiers { control: ctrl, shift, ..Default::default() }, key_char: None, names: None, composing: false }, is_held: false }
 }
 
 /// A key the kitty keyboard protocol says more of than xterm goes with its name beside

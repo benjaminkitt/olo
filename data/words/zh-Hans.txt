@@ -9805,6 +9805,84 @@ Launching…
 Layout:
 布局：
 
+Keyboard layout:
+键盘布局：
+
+Keyboard:
+键盘：
+
+Keyboard: {}
+键盘：{}
+
+This Computer: {}
+这台电脑：{}
+
+Other Layouts…
+其他布局…
+
+Keyboard Layouts
+键盘布局
+
+Use Layout
+使用布局
+
+Rare Layouts
+罕见布局
+
+No Layouts Found
+未找到布局
+
+Language, country or layout
+语言、国家或布局
+
+Try a language, a country or a layout’s name.
+请尝试语言、国家或布局的名称。
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo 无法读取这台电脑的键盘布局列表。
+
+{n} layouts
+other: {n} 种布局
+
+{n} layouts. Search finds rare ones too.
+other: {n} 种布局。搜索还能找到罕见布局。
+
+{}: keyboards there use {} too.
+{}的键盘也使用{}。
+
+Couldn’t load {}. Olo is using {}.
+无法加载{}。Olo 正在使用{}。
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+这台电脑的布局现在是{}。Olo 下次启动时会使用它。要立即使用，请在上方选择。
+
+This computer also lists {}. To use another layout, choose it above.
+这台电脑还列出了{}。要使用其他布局，请在上方选择。
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+这台电脑列出了{}，它无法输入 A 到 Z。Olo 正在使用英语（美国）。
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+这台电脑列出了{}，它们无法输入 A 到 Z。Olo 正在使用英语（美国）。
+
+The login screen uses this computer’s layout, {}.
+登录屏幕使用这台电脑的布局：{}。
+
+This computer’s keyboard is {}
+这台电脑的键盘是{}
+
+Olo is set to English (US).
+Olo 目前设置为英语（美国）。
+
+Keep English (US)
+保留英语（美国）
+
+“{}” uses these keys on this layout.
+在此布局中，“{}”使用这些键。
+
+No key types {} on this layout.
+此布局中没有可输入 {} 的键。
+
 Lead Agent Configuration
 主导代理设置
 

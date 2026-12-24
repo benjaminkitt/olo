@@ -9871,6 +9871,86 @@ Iniciando…
 Layout:
 Disposição:
 
+Keyboard layout:
+Disposição do teclado:
+
+Keyboard:
+Teclado:
+
+Keyboard: {}
+Teclado: {}
+
+This Computer: {}
+Este computador: {}
+
+Other Layouts…
+Outras disposições…
+
+Keyboard Layouts
+Disposições de teclado
+
+Use Layout
+Usar disposição
+
+Rare Layouts
+Disposições raras
+
+No Layouts Found
+Nenhuma disposição encontrada
+
+Language, country or layout
+Idioma, país ou disposição
+
+Try a language, a country or a layout’s name.
+Tente um idioma, um país ou o nome de uma disposição.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+O Olo não conseguiu ler a lista de disposições de teclado deste computador.
+
+{n} layouts
+one: {n} disposição
+other: {n} disposições
+
+{n} layouts. Search finds rare ones too.
+one: {n} disposição. A busca também encontra as raras.
+other: {n} disposições. A busca também encontra as raras.
+
+{}: keyboards there use {} too.
+{}: os teclados de lá também usam {}.
+
+Couldn’t load {}. Olo is using {}.
+Não foi possível carregar {}. O Olo está usando {}.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+A disposição deste computador agora é {}. O Olo vai usá-la na próxima vez que iniciar. Para usá-la agora, escolha-a acima.
+
+This computer also lists {}. To use another layout, choose it above.
+Este computador também lista {}. Para usar outra disposição, escolha-a acima.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+Este computador lista {}, que não digita de A a Z. O Olo está usando Inglês (EUA).
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+Este computador lista {}, que não digitam de A a Z. O Olo está usando Inglês (EUA).
+
+The login screen uses this computer’s layout, {}.
+A tela de login usa a disposição deste computador: {}.
+
+This computer’s keyboard is {}
+Teclado deste computador: {}
+
+Olo is set to English (US).
+O Olo está configurado para Inglês (EUA).
+
+Keep English (US)
+Manter Inglês (EUA)
+
+“{}” uses these keys on this layout.
+“{}” usa essas teclas nesta disposição.
+
+No key types {} on this layout.
+Nesta disposição, nenhuma tecla digita {}.
+
 Lead Agent Configuration
 Configuração do agente líder
 

@@ -6008,7 +6008,7 @@ English (UK)
 英語（英國）
 
 English (US)
-英語（美國）
+英語 (美式)
 
 Enhancement
 增強功能
@@ -9804,6 +9804,84 @@ Launching…
 
 Layout:
 配置：
+
+Keyboard layout:
+鍵盤配置：
+
+Keyboard:
+鍵盤：
+
+Keyboard: {}
+鍵盤：{}
+
+This Computer: {}
+這台電腦：{}
+
+Other Layouts…
+其他配置…
+
+Keyboard Layouts
+鍵盤配置
+
+Use Layout
+使用配置
+
+Rare Layouts
+罕見配置
+
+No Layouts Found
+找不到配置
+
+Language, country or layout
+語言、國家或配置
+
+Try a language, a country or a layout’s name.
+請嘗試語言、國家或配置的名稱。
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo 無法讀取這台電腦的鍵盤配置清單。
+
+{n} layouts
+other: {n} 種配置
+
+{n} layouts. Search finds rare ones too.
+other: {n} 種配置。搜尋也能找到罕見配置。
+
+{}: keyboards there use {} too.
+{}的鍵盤也使用{}。
+
+Couldn’t load {}. Olo is using {}.
+無法載入{}。Olo 正在使用{}。
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+這台電腦的配置現在是{}。Olo 下次啟動時會使用它。若要立即使用，請在上方選擇。
+
+This computer also lists {}. To use another layout, choose it above.
+這台電腦還列出了{}。若要使用其他配置，請在上方選擇。
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+這台電腦列出了{}，它無法輸入 A 到 Z。Olo 正在使用英語 (美式)。
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+這台電腦列出了{}，它們無法輸入 A 到 Z。Olo 正在使用英語 (美式)。
+
+The login screen uses this computer’s layout, {}.
+登入畫面使用這台電腦的配置：{}。
+
+This computer’s keyboard is {}
+這台電腦的鍵盤是{}
+
+Olo is set to English (US).
+Olo 目前設定為英語 (美式)。
+
+Keep English (US)
+保留英語 (美式)
+
+“{}” uses these keys on this layout.
+在此配置中，「{}」使用這些按鍵。
+
+No key types {} on this layout.
+此配置中沒有可輸入 {} 的按鍵。
 
 Lead Agent Configuration
 主導代理設定

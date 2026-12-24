@@ -444,6 +444,9 @@ pub struct IpcState {
     /// Keys other programs took (`GrabKeys`, grabs.rs): who, the id they
     /// gave, the chord.
     pub key_grabs: Vec<(Rc<Conn>, String, olo_protocol::shortcuts::Chord)>,
+    /// Who waits for the computer's keyboard layouts, while a thread reads
+    /// them (`AnvilState::tell_keyboard_layouts`).
+    pub(crate) layouts_asked: Option<Vec<Rc<Conn>>>,
     /// The applications that announced themselves (`Request::Announce`,
     /// roster.rs), by connection.
     pub roster: crate::roster::Roster,
@@ -649,6 +652,7 @@ pub fn init<B: Backend + 'static>(handle: &LoopHandle<'static, AnvilState<B>>, w
         maps: Vec::new(),
         map_revision: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64,
         key_grabs: Vec::new(),
+        layouts_asked: None,
         roster: Default::default(),
         owned_input: Vec::new(),
         put_down: PutDown::default(),
@@ -1588,8 +1592,16 @@ impl<B: Backend + 'static> AnvilState<B> {
             },
             Request::GetSettings => Reply::Settings { settings: self.told_settings() },
             Request::CommandKeys => Reply::CommandKeys { keys: self.keymap.command_keys().map(|(keys, i)| (self.commands[i].name.clone(), keys.to_string())).collect() },
+            Request::KeyboardLayouts => {
+                self.tell_keyboard_layouts(conn.clone());
+                return None;
+            }
+            Request::LoadKeyboardLayout => {
+                self.load_layout();
+                Reply::Ok
+            }
             Request::Commands => Reply::Commands { commands: self.commands.clone() },
-            Request::SetCommands { commands } => match self.set_commands(commands, conn.clone()) {
+            Request::SetCommands { commands, was, recorded } => match self.set_commands(commands, was, recorded, conn.clone()) {
                 Ok(()) => return None,
                 Err(message) => Reply::Error { message },
             },

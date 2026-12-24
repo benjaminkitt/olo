@@ -44,6 +44,7 @@ mod imap;
 mod imap_dialog;
 mod integrations;
 mod keyboard;
+mod keyboard_layouts;
 mod language;
 #[cfg(test)]
 mod lint;
@@ -258,6 +259,8 @@ impl Prefs {
         f(s);
         keep_server_support(s, &before);
         if *s != before {
+            // (Undo has it with the keys it puts back.)
+            s.keyboard.keep_recorded(&before.keyboard);
             // The panel and each box probe copies to decide whether to
             // show Reset. Only a real edit reaches this point.
             if s.language != before.language {
@@ -273,6 +276,16 @@ impl Prefs {
             }
             self.server.set_settings(s.clone());
             self.redraw();
+        }
+    }
+
+    /// `edit_as` for the keyboard's layout. The one there is, chosen again,
+    /// is for app_server to load again: it may not have been able to.
+    pub fn choose_layout(&mut self, name: &str, f: impl FnOnce(&mut Settings)) {
+        let before = self.settings.clone();
+        self.edit_as("", name, f);
+        if self.settings == before {
+            self.server.load_keyboard_layout();
         }
     }
 
@@ -1267,9 +1280,11 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
                     println!("the settings as they were: {}", p.display());
                 }
                 // app_server keeps its own copy: hand it the backup's.
-                if let Some(settings) = i.settings
+                if let Some(mut settings) = i.settings
+                    && let Some(now) = backup::settings_here()
                     && let Ok(mut c) = olo_protocol::Client::connect()
                 {
+                    backup::for_here(&mut settings, Some(&now));
                     let _ = c.request(&olo_protocol::Request::SetSettings { settings });
                 }
             })

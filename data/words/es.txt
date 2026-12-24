@@ -9871,6 +9871,86 @@ Iniciando…
 Layout:
 Disposición:
 
+Keyboard layout:
+Disposición del teclado:
+
+Keyboard:
+Teclado:
+
+Keyboard: {}
+Teclado: {}
+
+This Computer: {}
+Este ordenador: {}
+
+Other Layouts…
+Otras disposiciones…
+
+Keyboard Layouts
+Disposiciones de teclado
+
+Use Layout
+Usar disposición
+
+Rare Layouts
+Disposiciones poco comunes
+
+No Layouts Found
+No se encontraron disposiciones
+
+Language, country or layout
+Idioma, país o disposición
+
+Try a language, a country or a layout’s name.
+Prueba con un idioma, un país o el nombre de una disposición.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo no pudo leer la lista de disposiciones de teclado de este ordenador.
+
+{n} layouts
+one: {n} disposición
+other: {n} disposiciones
+
+{n} layouts. Search finds rare ones too.
+one: {n} disposición. La búsqueda también encuentra las poco comunes.
+other: {n} disposiciones. La búsqueda también encuentra las poco comunes.
+
+{}: keyboards there use {} too.
+{}: los teclados de allí también usan {}.
+
+Couldn’t load {}. Olo is using {}.
+No se pudo cargar {}. Olo está usando {}.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+La disposición de este ordenador ahora es {}. Olo la usará la próxima vez que se inicie. Para usarla ahora, elígela arriba.
+
+This computer also lists {}. To use another layout, choose it above.
+Este ordenador también incluye {}. Para usar otra disposición, elígela arriba.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+Este ordenador incluye {}, que no escribe de la A a la Z. Olo está usando Inglés (EE. UU.).
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+Este ordenador incluye {}, que no escriben de la A a la Z. Olo está usando Inglés (EE. UU.).
+
+The login screen uses this computer’s layout, {}.
+La pantalla de acceso usa la disposición de este ordenador: {}.
+
+This computer’s keyboard is {}
+El teclado de este ordenador es {}
+
+Olo is set to English (US).
+Olo está configurado en Inglés (EE. UU.).
+
+Keep English (US)
+Mantener Inglés (EE. UU.)
+
+“{}” uses these keys on this layout.
+«{}» usa estas teclas en esta disposición.
+
+No key types {} on this layout.
+En esta disposición, ninguna tecla escribe {}.
+
 Lead Agent Configuration
 Configuración del agente líder
 

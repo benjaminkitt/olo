@@ -49,7 +49,7 @@ xkbcommon = "0.8.0"
 smithay-drm-extras = { workspace = true, optional = true }
 profiling = "1.0"
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 olo-protocol.workspace = true
 olo-theme.workspace = true
 olo-xdg.workspace = true
@@ -93,6 +93,10 @@ debug = []
 profile-with-tracy-mem = []
 
 [dev-dependencies]
+# The computer's keyboard layout, offered to a stand-in for Notifications.
+olo-bus = { path = "../bus" }
+zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }
+smol = "2"
 # A Wayland client that drops text onto its own window.
 olo-interface.workspace = true
 tempfile = "3"

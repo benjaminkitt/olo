@@ -6008,7 +6008,7 @@ English (UK)
 英語（英国）
 
 English (US)
-英語（米国）
+英語 (US)
 
 Enhancement
 機能改善
@@ -9804,6 +9804,84 @@ Launching…
 
 Layout:
 配置:
+
+Keyboard layout:
+キーボード配列:
+
+Keyboard:
+キーボード:
+
+Keyboard: {}
+キーボード: {}
+
+This Computer: {}
+このコンピューター: {}
+
+Other Layouts…
+その他の配列…
+
+Keyboard Layouts
+キーボード配列
+
+Use Layout
+配列を使う
+
+Rare Layouts
+まれな配列
+
+No Layouts Found
+配列が見つかりません
+
+Language, country or layout
+言語、国、または配列
+
+Try a language, a country or a layout’s name.
+言語、国、または配列の名前で検索してください。
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+このコンピューターのキーボード配列の一覧を読み込めませんでした。
+
+{n} layouts
+other: {n}件の配列
+
+{n} layouts. Search finds rare ones too.
+other: {n}件の配列。検索ではまれな配列も見つかります。
+
+{}: keyboards there use {} too.
+{}のキーボードでも{}を使います。
+
+Couldn’t load {}. Olo is using {}.
+{}を読み込めませんでした。Olo は{}を使用しています。
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+このコンピューターの配列は現在{}です。Olo は次回の起動時からこの配列を使います。今すぐ使うには、上で選んでください。
+
+This computer also lists {}. To use another layout, choose it above.
+このコンピューターには{}も設定されています。別の配列を使うには、上で選んでください。
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+このコンピューターには{}が設定されていますが、A から Z を入力できません。Olo は英語 (US)を使用しています。
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+このコンピューターには{}が設定されていますが、どれも A から Z を入力できません。Olo は英語 (US)を使用しています。
+
+The login screen uses this computer’s layout, {}.
+ログイン画面では、このコンピューターの配列（{}）を使います。
+
+This computer’s keyboard is {}
+このコンピューターのキーボードは{}です
+
+Olo is set to English (US).
+Olo は英語 (US)に設定されています。
+
+Keep English (US)
+英語 (US)のままにする
+
+“{}” uses these keys on this layout.
+この配列では「{}」がこのキーを使います。
+
+No key types {} on this layout.
+この配列には {} を入力するキーがありません。
 
 Lead Agent Configuration
 リードエージェントの設定

@@ -274,7 +274,7 @@ impl ApplicationHandler for MacAppRunner {
                     WinitKey::Named(n) => named_key_to_olo(*n).to_owned(),
                     _ => return,
                 };
-                let ks = Keystroke { modifiers: mods, key: key_name.to_lowercase(), key_char: event.text.as_ref().map(|t| t.to_string()) };
+                let ks = Keystroke { modifiers: mods, key: key_name.to_lowercase(), key_char: event.text.as_ref().map(|t| t.to_string()), names: None, composing: false };
                 if let Some(ref mut cb) = w.on_input {
                     match event.state {
                         ElementState::Pressed => {

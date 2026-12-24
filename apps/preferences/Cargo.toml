@@ -12,6 +12,8 @@ path = "src/main.rs"
 olo-crash.workspace = true
 olo-net.workspace = true
 olo-kit.workspace = true
+# (The keyboard layouts by name, sorted as the language sorts them.)
+olo-kit-base = { workspace = true, features = ["collation"] }
 olo-xdg.workspace = true
 olo-release.workspace = true
 # (The ssh configuration's agent, for Security's SSH agent setting.)
@@ -46,10 +48,13 @@ olo-greet = { path = "../../crates/greet" }
 olo-sync.workspace = true
 olo-complete.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# (`raw_value`: Backup keeps the numbers in a command shortcut as they are written.)
+serde_json = { workspace = true, features = ["raw_value"] }
 tracing.workspace = true
 libc = "0.2"
 jiff = "0.2"
+# Finding a keyboard layout by a name typed without its accents.
+unicode-normalization = "0.1"
 # Integrations: asking GitHub who a token is.
 olo-pqc = { workspace = true, features = ["tls"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }

@@ -5,6 +5,7 @@
 
 use olo_interface::Keystroke;
 pub use olo_kit_base::keys::{Shortcut, profile, shortcut};
+use smallvec::SmallVec;
 
 /// Whether the key that opens a link is held, for a click in a
 /// terminal (where Ctrl is the program's): the command key (⌘, Super)
@@ -195,13 +196,66 @@ pub fn opens_settings(k: &Keystroke, raw: bool) -> bool {
 }
 
 pub fn pressed(s: &Shortcut, k: &Keystroke) -> bool {
-    let Some(name) = key_name(s.key) else { return false };
-    let key = k.key.to_ascii_lowercase();
-    let plus = name == "=" && key == "+";
-    // (A keystroke names a shifted symbol as itself, without Shift: ⇧- is "_".)
-    let (key, shifted) = unshifted(&key);
+    presses(k).iter().any(|p| p.presses(s))
+}
+
+/// A keystroke as shortcuts would have it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Press {
+    pub shortcut: Shortcut,
+    /// It types +, which is taken for =, with Shift or without.
+    plus: bool,
+}
+
+impl Press {
+    pub fn presses(&self, s: &Shortcut) -> bool {
+        const EQUAL: u32 = 13;
+        // (The keypad's Enter is Enter.)
+        let key = key_name(s.key).map_or(s.key, evdev);
+        let this = &self.shortcut;
+        let key = (key == this.key && s.shift == this.shift) || (key == EQUAL && self.plus);
+        key && s.command == this.command && s.alt == this.alt
+    }
+}
+
+/// Every shortcut `k` can press, by the keyboard's layout
+/// ([`olo_protocol::letters`]). A shortcut on the first is asked for
+/// before one on another: ⇧⌘7 on a German keyboard is a shortcut on 7, or
+/// else ⌘/. Empty with the Super key, which no app's shortcut has.
+pub fn presses(k: &Keystroke) -> SmallVec<[Press; 3]> {
     let m = &k.modifiers;
-    (key == name || plus) && (s.shift == (m.shift || shifted) || plus) && s.command == m.control && s.alt == m.alt && !m.platform
+    if m.platform {
+        return SmallVec::new();
+    }
+    let press = |key, shift| Press { shortcut: Shortcut { key, shift, command: m.control, alt: m.alt }, plus: k.key == "+" };
+    if let Some(names) = k.names {
+        // (The Shift app_server adds in a terminal app is there however
+        // the symbol is typed: ⌘/ comes as Ctrl+Shift+/.)
+        let raw = m.control && olo_kit_base::keys::terminal_app();
+        let [symbol, place] = names.also;
+        let symbol = symbol.map(|c| press(c.key, c.shift || raw));
+        return [Some(press(names.first.key, names.first.shift)), symbol, place.map(|c| press(c.key, c.shift))].into_iter().flatten().collect();
+    }
+    // (A keystroke names a shifted symbol as itself, without Shift: ⇧- is "_".)
+    let key = k.key.to_ascii_lowercase();
+    let (key, shifted) = unshifted(&key);
+    let code = evdev(key);
+    if code == 0 && k.key != "+" { SmallVec::new() } else { SmallVec::from_slice(&[press(code, m.shift || shifted)]) }
+}
+
+/// The key `k` is on as a US keyboard names it, and whether it has Shift:
+/// for a program whose person writes its keys in a file ("ctrl+/"), by
+/// what they type.
+pub fn named(k: &Keystroke) -> (std::borrow::Cow<'static, str>, bool) {
+    let key = k.key.to_ascii_lowercase();
+    let (base, shifted) = unshifted(&key);
+    // (French has & on the 1, without Shift, and a German # is no 3.)
+    if let Some(names) = k.names.filter(|n| shifted && n.first.key != evdev(base))
+        && let Some(name) = key_name(names.first.key)
+    {
+        return (name.into(), names.first.shift);
+    }
+    (base.to_owned().into(), k.modifiers.shift || shifted)
 }
 
 /// US keys' shifted symbols and the keys they're on.

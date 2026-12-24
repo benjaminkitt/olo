@@ -141,7 +141,7 @@ fn click(mouse: &Dev, pressed: bool) -> Ev<Button> {
 /// A shortcut of two keys that belongs to the desktop: Control, Option
 /// and Y, then U.
 fn desktop_group(rig: &mut Rig) {
-    let two_keys = olo_protocol::shortcuts::CommandShortcut { name: "Two keys".into(), command: "/bin/sh".into(), keys: vec!["Ctrl+Alt+Y U".into()] };
+    let two_keys = olo_protocol::shortcuts::CommandShortcut { name: "Two keys".into(), command: "/bin/sh".into(), keys: vec!["Ctrl+Alt+Y U".into()], ..Default::default() };
     assert_eq!(rig.replace_commands(vec![two_keys]), Reply::Ok);
 }
 

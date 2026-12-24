@@ -126,7 +126,7 @@ fn the_settings_and_files_keys_start_preferences_and_tracker() {
         const CTRL: u32 = 29;
         const ALT: u32 = 56;
         const Y: u32 = 21;
-        let two_keys = CommandShortcut { name: "Two keys".into(), command: "/bin/sh".into(), keys: vec!["Ctrl+Alt+Y U".into()] };
+        let two_keys = CommandShortcut { name: "Two keys".into(), command: "/bin/sh".into(), keys: vec!["Ctrl+Alt+Y U".into()], ..Default::default() };
         assert_eq!(rig.replace_commands(vec![two_keys]), Reply::Ok);
         rig.state.press_physical(&[CTRL, ALT, Y]);
         assert!(rig.state.keymap.chord_waiting().is_some());

@@ -32,4 +32,5 @@ tempfile = "3"
 [dev-dependencies]
 olo-capture = { workspace = true, features = ["buffer-import-fixture"] }
 olo-kit = { workspace = true, features = ["lint"] }
+olo-kit-base.workspace = true
 olo-preview.workspace = true

@@ -153,7 +153,7 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "integrations", tab: "GitHub", group: "", name: "Check Again", role: "Button" },
     Setting { panel: "integrations", tab: "Telegram", group: "", name: "Open my.telegram.org", role: "Button" },
     Setting { panel: "integrations", tab: "Telegram", group: "", name: "Save", role: "Button" },
-    Setting { panel: "keyboard", tab: "Typing", group: "", name: "Layout", role: "ComboBox" },
+    Setting { panel: "keyboard", tab: "Typing", group: "", name: "Keyboard layout", role: "ComboBox" },
     Setting { panel: "keyboard", tab: "Typing", group: "", name: "Num Lock on when Olo starts", role: "CheckBox" },
     Setting { panel: "keyboard", tab: "Typing", group: "Key Repeat", name: "Repeat rate", role: "Slider" },
     Setting { panel: "keyboard", tab: "Typing", group: "Key Repeat", name: "Delay until repeat", role: "Slider" },

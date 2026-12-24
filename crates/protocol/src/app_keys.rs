@@ -757,15 +757,15 @@ pub const APP_KEYS: &[AppKey] = &[
     k("chrome.full-screen", CHROME, "full-screen", "Enter Full Screen", &["Ctrl+Cmd+F"], &["F11"], &["Alt+Shift+F"]),
 ];
 
-/// For a profile: each of Chrome's keys it has (its own, changed or not)
+/// For a profile: each of Chrome's keys it has that works here (its own,
+/// changed or not), by its one name ([`crate::letters::Letters::settled`]),
 /// and what Chrome takes for that command on Linux ([`CHROME_NATIVE`]).
 pub fn chrome_keys(profile: &crate::shortcuts::KeyboardProfile) -> Vec<(crate::Keys, crate::Chord)> {
+    let letters = crate::letters::current();
     let mut out = Vec::new();
     for (id, native) in CHROME_NATIVE {
-        let (Some(e), Ok(to)) = (crate::shortcuts::entry(id), native.parse::<crate::Chord>()) else { continue };
-        for from in e.keys(profile) {
-            out.push((from, to));
-        }
+        let Ok(to) = native.parse::<crate::Chord>() else { continue };
+        out.extend(crate::shortcuts::working_keys(id, profile).into_iter().filter_map(|from| Some((letters.settled(from)?, to))));
     }
     out
 }

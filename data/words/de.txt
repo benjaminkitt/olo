@@ -9871,6 +9871,86 @@ Wird gestartet …
 Layout:
 Belegung:
 
+Keyboard layout:
+Tastaturbelegung:
+
+Keyboard:
+Tastatur:
+
+Keyboard: {}
+Tastatur: {}
+
+This Computer: {}
+Dieser Computer: {}
+
+Other Layouts…
+Andere Belegungen …
+
+Keyboard Layouts
+Tastaturbelegungen
+
+Use Layout
+Belegung verwenden
+
+Rare Layouts
+Seltene Belegungen
+
+No Layouts Found
+Keine Belegungen gefunden
+
+Language, country or layout
+Sprache, Land oder Belegung
+
+Try a language, a country or a layout’s name.
+Suchen Sie nach einer Sprache, einem Land oder dem Namen einer Belegung.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo konnte die Liste der Tastaturbelegungen dieses Computers nicht lesen.
+
+{n} layouts
+one: {n} Belegung
+other: {n} Belegungen
+
+{n} layouts. Search finds rare ones too.
+one: {n} Belegung. Die Suche findet auch seltene.
+other: {n} Belegungen. Die Suche findet auch seltene.
+
+{}: keyboards there use {} too.
+{}: Die Tastaturen dort verwenden ebenfalls {}.
+
+Couldn’t load {}. Olo is using {}.
+{} konnte nicht geladen werden. Olo verwendet {}.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+Dieser Computer verwendet jetzt die Belegung {}. Olo übernimmt sie beim nächsten Start. Um sie jetzt zu verwenden, wählen Sie sie oben aus.
+
+This computer also lists {}. To use another layout, choose it above.
+Dieser Computer bietet auch {} an. Eine andere Belegung wählen Sie oben aus.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+Auf diesem Computer ist {} eingestellt. Damit lassen sich A bis Z nicht tippen. Olo verwendet Englisch (USA).
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+Auf diesem Computer sind {} eingestellt. Damit lassen sich A bis Z nicht tippen. Olo verwendet Englisch (USA).
+
+The login screen uses this computer’s layout, {}.
+Der Anmeldebildschirm verwendet die Belegung dieses Computers: {}.
+
+This computer’s keyboard is {}
+Tastatur dieses Computers: {}
+
+Olo is set to English (US).
+Olo ist auf Englisch (USA) eingestellt.
+
+Keep English (US)
+Englisch (USA) behalten
+
+“{}” uses these keys on this layout.
+„{}“ nutzt diese Tasten bei dieser Belegung.
+
+No key types {} on this layout.
+Bei dieser Belegung gibt es keine Taste für {}.
+
 Lead Agent Configuration
 Leitagent einrichten
 

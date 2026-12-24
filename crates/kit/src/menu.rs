@@ -618,12 +618,16 @@ impl Menu {
 
     /// The command its keys press, searching submenus too.
     pub fn find_shortcut(&self, k: &olo_interface::Keystroke) -> Option<&str> {
+        keys::presses(k).iter().find_map(|press| self.find_press(press))
+    }
+
+    fn find_press(&self, press: &keys::Press) -> Option<&str> {
         if self.disabled {
             return None;
         }
         self.items.iter().find_map(|item| match item {
-            MenuItem::Action(a) if a.enabled && a.shortcut.is_some_and(|s| keys::pressed(&s, k)) => Some(a.command.as_str()),
-            MenuItem::Submenu(m) => m.opener.as_ref().filter(|o| o.shortcut.is_some_and(|s| keys::pressed(&s, k)) && m.any_enabled()).map(|o| o.command).or_else(|| m.find_shortcut(k)),
+            MenuItem::Action(a) if a.enabled && a.shortcut.is_some_and(|s| press.presses(&s)) => Some(a.command.as_str()),
+            MenuItem::Submenu(m) => m.opener.as_ref().filter(|o| o.shortcut.is_some_and(|s| press.presses(&s)) && m.any_enabled()).map(|o| o.command).or_else(|| m.find_press(press)),
             _ => None,
         })
     }
@@ -773,7 +777,7 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
 
 /// The command `k` presses in `menus`, if any.
 pub fn find_shortcut(menus: &[Menu], k: &olo_interface::Keystroke) -> Option<String> {
-    menus.iter().find_map(|m| m.find_shortcut(k)).map(str::to_owned)
+    keys::presses(k).iter().find_map(|press| menus.iter().find_map(|m| m.find_press(press))).map(str::to_owned)
 }
 
 /// What to do with the command chosen, in the window the menu opened

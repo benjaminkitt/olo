@@ -1258,7 +1258,7 @@ fn letter_for(rig: &Rig, place: &str) -> u32 {
     let pads = rig.state.snap_info().pads;
     let pad = pads.iter().find(|p| p.place == place).unwrap_or_else(|| panic!("no letter for {place}: {pads:?}"));
     let letter = pad.letter.to_ascii_lowercase().chars().next();
-    (0..128).find(|k| crate::hints::letter(*k) == letter).expect("its key")
+    (0..128).find(|k| olo_protocol::letters::current().letter(*k) == letter).expect("its key")
 }
 
 /// The guide's letter for a window that has closed, pressed before the

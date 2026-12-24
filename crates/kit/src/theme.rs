@@ -147,7 +147,7 @@ fn startup_words(startup: StartupLanguage, settings: Option<&Settings>) -> Prepa
 fn initial(settings: Option<Settings>, language: PreparedLanguage) -> Appearance {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if let Some(s) = &settings {
-        olo_kit_base::keys::set(&s.keyboard.profile);
+        set_keys(&s.keyboard);
         crate::tip::set_delay(s.tip_delay_ms);
         crate::when::set_twenty_four_hour(s.clock.twenty_four_hour);
         olo_interface::set_natural_swiping(s.touchpad.natural_swiping());
@@ -264,10 +264,16 @@ fn follow_outputs(outputs: &[OutputInfo]) {
     }
 }
 
+/// What the shortcuts are, and which keys the person's own programs have.
+fn set_keys(keyboard: &olo_protocol::KeyboardSettings) {
+    olo_protocol::shortcuts::set_command_keys(&keyboard.command_keys);
+    olo_kit_base::keys::set(&keyboard.profile);
+}
+
 /// The settings as they are now: the windows draw again if the look
 /// changed.
 fn look(settings: Settings) {
-    olo_kit_base::keys::set(&settings.keyboard.profile);
+    set_keys(&settings.keyboard);
     // (How long a tip waits: the desktop's, for every program at once.)
     crate::tip::set_delay(settings.tip_delay_ms);
     // (And which way a swipe goes Back: the touchpad's natural swiping.)

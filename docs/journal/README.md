@@ -88,6 +88,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![The first login asks for the password in Olo's own window](2026-12-22/134533-the-first-login-asks-for-the-password-in-olo-s-o.png)
 
+### Shortcuts go by the letter on every layout
+
+*11:11* — On Dvorak (left) keyboard hints begin with A, O, E and U, the letters of its home row. On a German keyboard (right) Forward is ⌘Ä, the second key right of L.
+
+![Shortcuts go by the letter on every layout](2026-12-22/111140-shortcuts-go-by-the-letter-on-every-layout.png)
+
+### The login screen says which keyboard layout it uses
+
+*11:11* — It has the computer’s layout, so a password is typed on the keys its owner knows. With several layouts it is a choice, and the greeter remembers it.
+
+![The login screen says which keyboard layout it uses](2026-12-22/111139-the-login-screen-says-which-keyboard-layout-it-u.png)
+
+### The computer’s keyboard layout, and every other one
+
+*11:11* — Olo starts on the layout the computer is set to (#222). Preferences, Keyboard, Typing has 20 more in its menu, and Other Layouts… finds all of xkb’s by language, country or name and shows what the keys type.
+
+![The computer’s keyboard layout, and every other one](2026-12-22/111138-the-computer-s-keyboard-layout-and-every-other-o.png)
+
 ### Agent Pins: a board with bands and comments
 
 *10:04* — The lead and people put pins in named bands and order them, and each person's folds are their own. People and the project's agents comment on a pin, and an open card has the whole thread with a dot on what is new. The sidebar counts the pins changed since the person last looked. Links in a pin's words can be clicked, and Find looks in folded pins too (issues #166, #208 and #186).

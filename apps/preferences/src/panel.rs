@@ -246,6 +246,17 @@ impl Page {
     /// asks whether that would change anything (at every drawing).
     pub fn reset(self, settings: &mut Settings, from: &Settings, to_defaults: bool) {
         match self {
+            // (Its default layout is the computer's: the one Olo has from
+            // it, or the one in `from`.)
+            Page::Whole(Panel::Keyboard) if to_defaults => {
+                let now = settings.keyboard.layout_from_computer().then(|| (settings.keyboard.layout.clone(), settings.keyboard.variant.clone()));
+                Panel::Keyboard.reset(settings, from);
+                let keyboard = &mut settings.keyboard;
+                keyboard.layout_from_computer = Some(true);
+                if let Some(now) = now {
+                    (keyboard.layout, keyboard.variant) = now;
+                }
+            }
             Page::Whole(panel) => panel.reset(settings, from),
             Page::Rex(page) => rex::reset(page, settings, from, to_defaults),
             Page::Terminal(page) => terminal::reset(page, settings, from),
@@ -878,7 +889,15 @@ impl Panel {
                 let mut saved = std::mem::take(&mut settings.keyboard.profiles);
                 saved.retain(|p| !from.keyboard.profiles.iter().any(|f| f.name == p.name));
                 let drag_windows = settings.keyboard.drag_windows;
+                let command_keys = std::mem::take(&mut settings.keyboard.command_keys);
+                let waiting = settings.keyboard.recorded_on.take();
                 settings.keyboard = from.keyboard.clone();
+                settings.keyboard.command_keys = command_keys;
+                // (Those profiles may have shortcuts that wait for a layout.)
+                if let Some(waiting) = waiting {
+                    let all = settings.keyboard.recorded_on.get_or_insert_default();
+                    all.extend(waiting.into_iter().filter(|r| saved.iter().any(|p| p.name == r.profile)));
+                }
                 settings.keyboard.asus_display_key = Some(from.keyboard.asus_display_key());
                 settings.keyboard.accents = Some(from.keyboard.accents());
                 settings.keyboard.profiles.extend(saved);
@@ -1237,7 +1256,12 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
         return framed(root);
     }
 
-    let defaults = Settings::default();
+    let mut defaults = Settings::default();
+    if let State::Keyboard(st) = &v.state
+        && let Some(theirs) = st.computers_layout()
+    {
+        (defaults.keyboard.layout, defaults.keyboard.variant) = theirs;
+    }
     let differs = |from: &Settings, to_defaults: bool| {
         let mut probe = s.clone();
         page.reset(&mut probe, from, to_defaults);
@@ -1255,6 +1279,9 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
         }
         opened.hot_corners = Some(st.displaced.clone());
     }
+    if let State::Keyboard(st) = &mut v.state {
+        st.keep_opened_layout(&mut opened.keyboard, &s.keyboard);
+    }
     let (to_defaults, to_opened) = (differs(&defaults, true) && !typing && page.has_defaults(), differs(&opened, false) && !typing);
     let footer = div()
         .flex()
@@ -1262,7 +1289,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
         .gap(px(m::SPACING))
         .px(px(m::WINDOW_INSET))
         .pb(px(m::WINDOW_INSET))
-        .child(Button::new("Defaults").min_width(m::BUTTON_MIN_WIDTH).enabled(to_defaults).on_click(move |_, _| page.reset_pressed("Defaults", &Settings::default())))
+        .child(Button::new("Defaults").min_width(m::BUTTON_MIN_WIDTH).enabled(to_defaults).on_click(move |_, _| page.reset_pressed("Defaults", &defaults)))
         .child(Button::new("Revert").min_width(m::BUTTON_MIN_WIDTH).enabled(to_opened).on_click(move |_, _| page.reset_pressed("Revert", &opened)));
     let footer = if matches!(panel, Panel::Rex | Panel::Appearance | Panel::Keyboard | Panel::Language | Panel::Touchpad) { footer.child(div().flex_1()).child(close(!typing)) } else { footer };
     framed(root.child(footer))
@@ -1407,6 +1434,57 @@ mod tests {
         assert!(settings.security.passwords.unlock_with_screen);
         manager.reset(&mut settings, &security, false);
         assert!(settings == security, "Revert did not restore the manager's settings");
+    }
+
+    /// Defaults goes back to the computer's own layout, keeping the name of
+    /// the one followed, and Revert to what was chosen when the panel
+    /// opened. (The settings' own default is `us`, chosen by nobody.)
+    #[test]
+    fn keyboard_defaults_follow_the_computers_layout() {
+        let page = Page::Whole(Panel::Keyboard);
+        let mut opened = Settings::default();
+        (opened.keyboard.layout, opened.keyboard.variant) = ("us".into(), "dvorak".into());
+        opened.keyboard.layout_from_computer = Some(false);
+        let layout = |s: &Settings| (s.keyboard.layout.clone(), s.keyboard.variant.clone(), s.keyboard.layout_from_computer);
+        let mut settings = opened.clone();
+        page.reset(&mut settings, &Settings::default(), true);
+        assert!(settings.keyboard.layout_from_computer());
+        // (app_server says which one that is.)
+        settings.keyboard.layout = "de".into();
+        let followed = layout(&settings);
+        page.reset(&mut settings, &Settings::default(), true);
+        assert_eq!(layout(&settings), followed, "Defaults again left the computer's layout");
+        page.reset(&mut settings, &opened, false);
+        assert_eq!(layout(&settings), layout(&opened));
+        // The one the computer has is in use at once.
+        let mut theirs = Settings::default();
+        theirs.keyboard.layout = "de".into();
+        page.reset(&mut settings, &theirs, true);
+        assert_eq!(layout(&settings), ("de".into(), String::new(), Some(true)));
+    }
+
+    /// Someone whose window opened on English (US), which Olo had from a
+    /// computer that has German by now, gets English back after trying
+    /// German, and still has it when Olo starts again.
+    #[test]
+    fn keyboard_revert_keeps_the_layout_the_window_opened_on() {
+        let page = Page::Whole(Panel::Keyboard);
+        let mut opened = Settings::default();
+        opened.keyboard.layout_from_computer = Some(true);
+        let german = || Some(("de".to_owned(), String::new()));
+        let mut kept = crate::keyboard_layouts::Opened::default();
+        let mut settings = opened.clone();
+        let mut revert = |settings: &mut Settings| {
+            let mut from = opened.clone();
+            kept.keep(&mut from.keyboard, &settings.keyboard, german());
+            page.reset(settings, &from, false);
+        };
+        let layout = |settings: &Settings| (settings.keyboard.layout.clone(), settings.keyboard.layout_from_computer);
+        revert(&mut settings);
+        assert_eq!(layout(&settings), layout(&opened), "Revert had something to do in a window that has just opened");
+        settings.keyboard.layout = "de".into();
+        revert(&mut settings);
+        assert_eq!(layout(&settings), ("us".into(), Some(false)));
     }
 
     #[test]

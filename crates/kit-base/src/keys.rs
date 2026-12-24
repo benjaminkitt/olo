@@ -17,7 +17,7 @@ use std::{
     },
 };
 
-use olo_protocol::{Chord, CommandKey, KeyboardProfile, Platform, app_keys, shortcuts};
+use olo_protocol::{Chord, CommandKey, KeyboardProfile, Platform, app_keys, letters, shortcuts::working_keys};
 
 static PROFILE: Mutex<Option<KeyboardProfile>> = Mutex::new(None);
 /// Bumped when the profile changes, or the app's id is told, so keys worked out are again.
@@ -73,10 +73,12 @@ pub fn terminal_app() -> bool {
     app_keys::OLO_TERMINALS.contains(&app_id())
 }
 
-/// How many times the profile has been set: what an app keeps of its
-/// keys is good for as long as this says the same.
+/// How many times the profile has been set or the keyboard's layout has
+/// changed: what an app keeps of its keys is good for as long as this
+/// says the same.
 pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
+    // (Each only grows, so their sum is never one it was before.)
+    GENERATION.load(Ordering::Relaxed) + letters::generation()
 }
 
 /// A shortcut as the app sees it: an evdev key, with the command key
@@ -172,13 +174,15 @@ impl Groups {
             self.generation = Some(stamp);
             self.prefixes.clear();
             let profile = profile();
+            let letters = letters::current();
             let side = |c| app_side(&c, profile.command_key, raw);
             for entry in app_keys::APP_KEYS.iter().filter(|e| e.app.is_none_or(|a| a == app_id())) {
                 if entry.app.is_none() && app_keys::app_key(app_id(), entry.command).is_some_and(|e| e.app.is_some()) {
                     continue;
                 }
-                let Some(binding) = shortcuts::entry(entry.id) else { continue };
-                for keys in binding.keys(&profile) {
+                // (By the one name of its keys: two groups that begin on
+                // the same keys are one.)
+                for keys in working_keys(entry.id, &profile).into_iter().filter_map(|keys| letters.settled(keys)) {
                     let first = keys.first;
                     let (Some(start), Some((then, together))) = (side(first), keys.seconds()) else { continue };
                     if let (Some(alone), Some(held)) = (side(then), side(together)) {
@@ -210,7 +214,7 @@ pub fn known(command: &str, raw: bool) -> Option<Known> {
     // menus ask for every item at every body, and nothing is made to ask.)
     type Cache = (u64, [HashMap<String, Option<Known>>; 2]);
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
-    let generation = GENERATION.load(Ordering::Relaxed);
+    let generation = generation();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.as_ref().is_none_or(|(g, _)| *g != generation) {
         *cache = Some((generation, Default::default()));
@@ -222,7 +226,7 @@ pub fn known(command: &str, raw: bool) -> Option<Known> {
     }
     let known = app_keys::app_key(app_id(), command).map(|entry| {
         let p = profile();
-        let chords = shortcuts::entry(entry.id).map(|e| e.keys(&p)).unwrap_or_default();
+        let chords = working_keys(entry.id, &p);
         let keys = chords.iter().find_map(|k| match k.single() {
             Some(c) => Some((Some(app_side(&c, p.command_key, raw)?), Arc::from(k.label(p.platform)))),
             None => Some((None, Arc::from(k.label(p.platform)))),
@@ -244,7 +248,7 @@ pub fn shortcut(command: &str) -> Option<Shortcut> {
 /// Tracker's). None if it has none.
 pub fn shortcut_of(id: &str) -> Option<Shortcut> {
     static CACHE: Mutex<Option<(u64, HashMap<String, Option<Shortcut>>)>> = Mutex::new(None);
-    let generation = GENERATION.load(Ordering::Relaxed);
+    let generation = generation();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.as_ref().is_none_or(|(g, _)| *g != generation) {
         *cache = Some((generation, HashMap::new()));
@@ -254,7 +258,7 @@ pub fn shortcut_of(id: &str) -> Option<Shortcut> {
         return *known;
     }
     let p = profile();
-    let known = shortcuts::entry(id).map(|e| e.keys(&p)).unwrap_or_default().iter().find_map(|k| app_side(&k.single()?, p.command_key, false));
+    let known = working_keys(id, &p).iter().find_map(|k| app_side(&k.single()?, p.command_key, false));
     map.insert(id.to_owned(), known);
     known
 }
@@ -264,12 +268,7 @@ pub fn shortcut_of(id: &str) -> Option<Shortcut> {
 /// (Terminal, to its shell).
 pub fn own_shortcuts(app: &str, raw: bool) -> Vec<Shortcut> {
     let p = profile();
-    app_keys::APP_KEYS
-        .iter()
-        .filter(|e| e.app == Some(app))
-        .flat_map(|e| shortcuts::entry(e.id).map(|x| x.keys(&p)).unwrap_or_default())
-        .filter_map(|k| app_side(&k.single()?, p.command_key, raw))
-        .collect()
+    app_keys::APP_KEYS.iter().filter(|e| e.app == Some(app)).flat_map(|e| working_keys(e.id, &p)).filter_map(|k| app_side(&k.single()?, p.command_key, raw)).collect()
 }
 
 /// A menu item with keys the profile doesn't list: they can't be changed

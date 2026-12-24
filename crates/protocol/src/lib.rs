@@ -31,6 +31,7 @@ pub mod doctor;
 pub mod glance;
 pub mod keyboards;
 pub mod launch;
+pub mod letters;
 pub mod mice;
 pub mod notifications;
 pub mod panels;
@@ -399,6 +400,14 @@ pub enum Request {
     InputDevices,
     /// The keyboards plugged in, by name (real ones: with letter keys).
     Keyboards,
+    /// The keyboard layout in use, and those the computer is set to
+    /// outside Olo ([`Reply::KeyboardLayouts`]). To choose one, send
+    /// settings with it ([`KeyboardSettings::layout`]).
+    KeyboardLayouts,
+    /// The layout in the settings was chosen again: try to load it, where
+    /// xkb couldn't, and look first which one the computer has now, where
+    /// Olo goes by the computer's. Sending the same settings does neither.
+    LoadKeyboardLayout,
     /// Every GPU and the displays wired to it ([`Reply::Gpus`]): each
     /// display is composed by its own GPU.
     Gpus,
@@ -414,6 +423,17 @@ pub enum Request {
     /// list clears them) and save them. `SetSettings` never changes them.
     SetCommands {
         commands: Vec<shortcuts::CommandShortcut>,
+        /// The commands that `commands` was made of, as [`Reply::Commands`]
+        /// had them. If there are others by now, this is refused and saves
+        /// nothing. A client from before this field leaves it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<Vec<shortcuts::CommandShortcut>>,
+        /// The keys in `commands` that the person has recorded for this
+        /// change, also where they are called what they were before. A client
+        /// that read the commands before their layout was loaded has another
+        /// name for those, and from then on it isn't taken for the same keys.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recorded: Vec<String>,
     },
     /// Every theme, the icon sets, the colours of a theme that can be
     /// changed, and the palette in use: what Preferences ▸ Themes offers.
@@ -922,9 +942,10 @@ pub enum Request {
     ScreenFillEnd {
         guard: String,
     },
-    /// Press `keys` together and let them go (evdev codes, as a keyboard
-    /// sends them: through the keyboard profile, so ⌘ is the person's
-    /// command key), into whatever has the keyboard once the asking
+    /// Press `keys` together and let them go (evdev codes, as a US
+    /// keyboard names them: app_server presses the key that types the
+    /// same on the person's layout, through the keyboard profile, so ⌘ is
+    /// the person's command key), into whatever has the keyboard once the asking
     /// program hasn't (the command palette, on its way out, doing a text
     /// shortcut in the window it was opened over). It waits a second at
     /// most; the reply comes once they're pressed.
@@ -1259,6 +1280,7 @@ pub enum Reply {
         #[serde(default)]
         asus_display_key: bool,
     },
+    KeyboardLayouts(KeyboardLayouts),
     Gpus {
         gpus: Vec<GpuInfo>,
     },
@@ -4646,9 +4668,35 @@ impl TouchpadSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct KeyboardSettings {
+    /// The layout as xkb names it ("us", "de") and its variant ("dvorak",
+    /// empty: the layout itself).
     pub layout: String,
     pub variant: String,
+    /// xkb's options ("compose:ralt"), the person's own on every layout.
     pub options: String,
+    /// The layout and the variant are the computer's own (GNOME's,
+    /// Plasma's or the system's), read again each time the desktop starts:
+    /// how a first start is. Another layout sent with it is a choice, and
+    /// turns it off. An older client omits it, and app_server keeps what it
+    /// has. In a settings file from before it, the layout was chosen, or is
+    /// Olo's own `us`: whoever has that on a computer with another layout is
+    /// asked once, and it stays away until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout_from_computer: Option<bool>,
+    /// The keys of shortcuts from before they went by the letter, for as
+    /// long as xkb can't load the layout they were recorded on. An older
+    /// client omits it, and app_server keeps what it has
+    /// ([`Self::keep_recorded`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_on: Option<Vec<Recorded>>,
+    /// The keys of the person's own command shortcuts
+    /// ([`shortcuts::CommandShortcut`]), and nothing else of them.
+    /// app_server takes them before the window that has the keyboard, so no
+    /// menu shows them beside something else ([`shortcuts::working_keys`]).
+    /// app_server fills this in. What a client sends is ignored, and no file
+    /// has it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub command_keys: Vec<String>,
     pub repeat_delay_ms: i32,
     pub repeat_rate_hz: i32,
     /// The keyboard profile in use (Mac, Windows, BeOS, or one changed or
@@ -4806,7 +4854,8 @@ pub struct SnapInfo {
 /// One key entry listed on the drag guide.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnapPad {
-    /// The key that puts the window there.
+    /// What is written on the key that puts the window there, on the
+    /// keyboard's layout: Q, or ' on Dvorak.
     pub letter: String,
     /// What it is: a part of the display (`TopLeft`, `Left`, `Top`…),
     /// `Whole`, `Unlock`, or `Window N` (that window's place: the two swap).
@@ -5012,7 +5061,185 @@ impl DragKey {
     }
 }
 
+/// Keys of a shortcut of the person's own from a release before shortcuts
+/// went by the letter, still named as on a US keyboard
+/// ([`KeyboardSettings::recorded_on`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Recorded {
+    /// The layout they were recorded on.
+    pub layout: String,
+    pub variant: String,
+    /// The name of the profile they are in.
+    pub profile: String,
+    /// The shortcut's id.
+    pub shortcut: String,
+    pub keys: String,
+}
+
+/// A keyboard layout the computer is set to, as xkb names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComputerLayout {
+    pub layout: String,
+    /// Empty: the layout itself.
+    pub variant: String,
+    /// xkb has it.
+    pub loads: bool,
+    /// It types A to Z, or most of them. Olo goes by the first that does:
+    /// it has one layout at a time, and a password needs Latin letters.
+    pub latin: bool,
+}
+
+/// The layout the keyboard has, and the computer's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyboardLayouts {
+    /// The settings' layout and variant.
+    pub set: (String, String),
+    /// Those in use. Not the settings' where xkb couldn't load them.
+    pub in_use: (String, String),
+    /// What the computer is set to for the person: in GNOME or Plasma, or
+    /// for everyone. The one to use first comes first.
+    pub computer: Vec<ComputerLayout>,
+    /// What the login screen has: the computer's for everyone.
+    pub login: Vec<ComputerLayout>,
+}
+
+impl ComputerLayout {
+    /// Which of the computer's `layouts` Olo goes by. None where none types
+    /// A to Z: then it is English (US).
+    pub fn followed(layouts: &[ComputerLayout]) -> Option<&ComputerLayout> {
+        layouts.iter().find(|l| l.latin)
+    }
+
+    pub fn is(&self, layout: &str, variant: &str) -> bool {
+        self.layout == layout && self.variant == variant
+    }
+}
+
 impl KeyboardSettings {
+    /// Whether the layout is the computer's own, not chosen in Olo.
+    pub fn layout_from_computer(&self) -> bool {
+        self.layout_from_computer.unwrap_or(false)
+    }
+
+    /// Whether `other` is on the same layout.
+    pub fn same_layout(&self, other: &KeyboardSettings) -> bool {
+        (&self.layout, &self.variant) == (&other.layout, &other.variant)
+    }
+
+    /// Settings a release from before shortcuts went by the letter saved.
+    /// It knew nothing of the computer's layout, so one other than `us` in
+    /// them was chosen, and the shortcuts recorded on it stay on their keys.
+    /// `letters`: how a layout names them. None where xkb can't load it:
+    /// they are named once it can ([`Self::recorded_on`]). Whether anything
+    /// was done.
+    pub fn from_before_letters(&mut self, letters: impl Fn(&KeyboardSettings) -> Option<letters::Letters>) -> bool {
+        let from_before = self.layout_from_computer.is_none() && !self.same_layout(&KeyboardSettings::default());
+        if from_before {
+            self.layout_from_computer = Some(false);
+            let mut waiting = Vec::new();
+            for profile in self.all_profiles() {
+                for (shortcut, keys) in profile.shortcuts.iter().flat_map(|(id, all)| all.iter().map(move |keys| (id, keys))) {
+                    let recorded = Recorded { layout: self.layout.clone(), variant: self.variant.clone(), profile: profile.name.clone(), shortcut: shortcut.clone(), keys: keys.clone() };
+                    // (The profile in use is among those saved too.)
+                    if !waiting.contains(&recorded) {
+                        waiting.push(recorded);
+                    }
+                }
+            }
+            self.recorded_on = Some(waiting).filter(|w| !w.is_empty());
+        }
+        let mut layouts: Vec<(String, String)> = self.recorded_on.iter().flatten().map(|r| (r.layout.clone(), r.variant.clone())).collect();
+        layouts.dedup();
+        let mut named = false;
+        for (layout, variant) in layouts {
+            if let Some(letters) = letters(&KeyboardSettings { layout: layout.clone(), variant: variant.clone(), ..Default::default() }) {
+                named |= self.name_recorded((&layout, &variant), &letters);
+            }
+        }
+        from_before || named
+    }
+
+    /// Name the shortcuts that wait for the layout `on` and its variant
+    /// ([`Self::recorded_on`]) by its `letters`. Whether any did. One that
+    /// would come to the keys of another of the person's in the same profile
+    /// stays as it is, and waits no more.
+    pub fn name_recorded(&mut self, on: (&str, &str), letters: &letters::Letters) -> bool {
+        let (named, waiting): (Vec<_>, Vec<_>) = self.recorded_on.take().unwrap_or_default().into_iter().partition(|r| (r.layout.as_str(), r.variant.as_str()) == on);
+        for profile in std::iter::once(&mut self.profile).chain(&mut self.profiles) {
+            let mut all = Vec::new();
+            for (id, theirs) in &mut profile.shortcuts {
+                // (One this version doesn't know may be an app's.)
+                let scope = shortcuts::entry(id).map_or(Some(None), |e| e.scope);
+                for keys in theirs {
+                    let waited = named.iter().any(|r| r.profile == profile.name && r.shortcut == *id && r.keys == *keys);
+                    let then = waited.then(|| shortcuts::on_their_keys(Some(id), keys, letters));
+                    all.push(shortcuts::Named { keys, then, scope });
+                }
+            }
+            shortcuts::rename(all);
+        }
+        self.recorded_on = Some(waiting).filter(|w| !w.is_empty());
+        !named.is_empty()
+    }
+
+    /// These settings take the place of `old`: which shortcuts wait for
+    /// their layout still ([`Self::recorded_on`]). They are those the client
+    /// lists that have their keys yet. One that lists none is from before
+    /// that: those of `old` wait that have their keys, and a profile `old`
+    /// hasn't is a copy of the one that was in use. (With none left, the
+    /// list is empty and not missing: a client says so.)
+    pub fn keep_recorded(&mut self, old: &KeyboardSettings) {
+        let listed = self.recorded_on.take().or_else(|| {
+            let mut waiting = old.recorded_on.clone()?;
+            for copy in self.all_profiles().filter(|p| !old.all_profiles().any(|o| o.name == p.name)) {
+                let of = waiting.iter().filter(|r| r.profile == old.profile.name);
+                waiting.extend(of.map(|r| Recorded { profile: copy.name.clone(), ..r.clone() }).collect::<Vec<_>>());
+            }
+            Some(waiting)
+        });
+        let Some(waiting) = listed else { return };
+        let mut kept: Vec<Recorded> = Vec::new();
+        for r in waiting {
+            let has = self.all_profiles().any(|p| p.name == r.profile && p.shortcuts.get(&r.shortcut).is_some_and(|keys| keys.contains(&r.keys)));
+            if has && !kept.contains(&r) {
+                kept.push(r);
+            }
+        }
+        self.recorded_on = Some(kept);
+    }
+
+    /// The profile in use has another name now, and is a copy of `from`. What
+    /// waited in the one that had the name is gone with it.
+    fn copied(&mut self, from: &str) {
+        let name = &self.profile.name;
+        if let Some(waiting) = self.recorded_on.as_mut().filter(|_| name != from) {
+            waiting.retain(|r| r.profile != *name);
+            let theirs: Vec<Recorded> = waiting.iter().filter(|r| r.profile == from).map(|r| Recorded { profile: name.clone(), ..r.clone() }).collect();
+            waiting.extend(theirs);
+        }
+    }
+
+    /// Give the shortcut `id` just `keys` in the profile in use, as
+    /// [`shortcuts::assign`] does. They are named by the layout there is,
+    /// also where they are called what the ones before were.
+    pub fn record(&mut self, id: &str, keys: Option<shortcuts::Keys>) -> Vec<&'static str> {
+        let taken = shortcuts::assign(&mut self.profile, id, keys);
+        self.profile_changed();
+        if let Some(waiting) = &mut self.recorded_on {
+            waiting.retain(|r| r.profile != self.profile.name || r.shortcut != id);
+        }
+        taken
+    }
+
+    /// The profile in use, then those saved (it is among them too, once it
+    /// isn't a platform's).
+    fn all_profiles(&self) -> impl Iterator<Item = &KeyboardProfile> {
+        std::iter::once(&self.profile).chain(&self.profiles)
+    }
+
     /// The key that moves and resizes windows from anywhere in them, if any.
     pub fn drag_key(&self) -> DragKey {
         self.drag_windows.unwrap_or_default()
@@ -5043,6 +5270,9 @@ impl Default for KeyboardSettings {
             layout: "us".into(),
             variant: String::new(),
             options: String::new(),
+            layout_from_computer: None,
+            recorded_on: None,
+            command_keys: Vec::new(),
             repeat_delay_ms: 300,
             repeat_rate_hz: 35,
             profile: KeyboardProfile::default(),
@@ -5118,10 +5348,20 @@ impl KeyboardSettings {
     /// platform's ("Mac (Customized)"), and kept among the saved ones so
     /// picking another doesn't lose it.
     pub fn profile_changed(&mut self) {
+        let was = self.profile.name.clone();
         self.profile.changed();
+        self.copied(&was);
         if !Platform::ALL.iter().any(|b| b.name() == self.profile.name) {
             self.save_profile();
         }
+    }
+
+    /// Save the profile in use as `name`, over the one that has the name if
+    /// any, and use that.
+    pub fn save_profile_as(&mut self, name: &str) {
+        let was = std::mem::replace(&mut self.profile.name, name.to_owned());
+        self.copied(&was);
+        self.save_profile();
     }
 
     /// Keep the profile in use among the saved ones, under its name.

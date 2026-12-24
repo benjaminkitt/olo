@@ -1913,10 +1913,18 @@ fn read_startup_log(file: &std::fs::File) -> Option<String> {
 }
 
 /// The person's settings, made right for a screen nobody sits at: its
-/// own scale, one display, and nothing that locks, blanks or sleeps.
+/// own scale, one display, and nothing that locks, blanks or sleeps. Its
+/// keyboard is a US one whatever the person's is: what types into it
+/// (`parse_chord`, `type_text`, the pane's keys) finds each character
+/// where a US keyboard has it, and typed another on a German or Dvorak
+/// one.
 pub fn screen_settings(person: Option<Settings>, scale: f64) -> Settings {
     let mut s = person.unwrap_or_default();
     s.display = olo_protocol::DisplaySettings { scale, ..Default::default() };
+    let us = olo_protocol::KeyboardSettings::default();
+    (s.keyboard.layout, s.keyboard.variant, s.keyboard.options, s.keyboard.layout_from_computer) = (us.layout, us.variant, us.options, None);
+    // (The person's command shortcuts aren't the screen's.)
+    s.keyboard.command_keys.clear();
     s.power.set_idle_minutes(false, false, 0);
     s.power.set_idle_minutes(false, true, 0);
     s.power.set_idle_minutes(true, false, 0);
@@ -4974,7 +4982,9 @@ mod tests {
         person.power.sleep_minutes = 15;
         person.screen_saver.enabled = true;
         person.display.scale = 2.0;
+        (person.keyboard.layout, person.keyboard.variant, person.keyboard.options) = ("de".into(), "neo".into(), "ctrl:swapcaps".into());
         let s = screen_settings(Some(person), 1.0);
+        assert!(s.keyboard.same_layout(&Default::default()), "its keys are named by a US keyboard: {:?}", s.keyboard.layout);
         assert_eq!((s.power.sleep_minutes, s.power.display_off_minutes, s.screen_saver.enabled, s.display.scale), (0, 0, false, 1.0));
     }
 

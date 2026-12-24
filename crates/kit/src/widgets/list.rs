@@ -957,6 +957,8 @@ pub struct ColumnListView<V> {
     framed: bool,
     /// It takes the keyboard ([`ColumnListView::keyboard`]).
     keyboard: bool,
+    /// What moves its selection has it ([`ColumnListView::driven`]).
+    driven: bool,
 }
 
 impl<V: View> ColumnListView<V> {
@@ -981,6 +983,7 @@ impl<V: View> ColumnListView<V> {
             passed: false,
             framed: true,
             keyboard: true,
+            driven: false,
         }
     }
 
@@ -1060,6 +1063,15 @@ impl<V: View> ColumnListView<V> {
     /// header never takes it either.
     pub fn keyboard(mut self, takes: bool) -> Self {
         self.keyboard = takes;
+        self
+    }
+
+    /// For a list whose selection follows the keys of a field beside it,
+    /// which keeps the keyboard ([`Self::keyboard`] is off): whether that
+    /// field has it now. A selected row is then drawn as in a list with
+    /// the keyboard, as Return would use it.
+    pub fn driven(mut self, by_the_field: bool) -> Self {
+        self.driven = by_the_field;
         self
     }
 
@@ -1306,7 +1318,7 @@ impl<V: View> IntoElement for ColumnListView<V> {
                 m.header_cursor = None;
             }
         }
-        let (rows, row_h, columns, handlers, focused, bare) = (self.rows, self.row_height, self.columns.clone(), self.handlers.clone(), self.focused && self.keyboard, self.bare);
+        let (rows, row_h, columns, handlers, focused, bare) = (self.rows, self.row_height, self.columns.clone(), self.handlers.clone(), self.driven || (self.focused && self.keyboard), self.bare);
         // (A bare list has no frame, nor one told it has none.)
         let framed = self.framed && !bare;
         let (scroll, focus, revision) = {

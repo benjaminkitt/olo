@@ -634,6 +634,17 @@ pub trait ScreenSource: Send + Sync {
     /// Must never block the UI thread.
     fn send_input(&self, events: Vec<SyntheticEvent>);
 
+    /// Whether [`ScreenSource::send_text`] reaches the screen. (A remote
+    /// host's protocol has no message for it.)
+    fn takes_text(&self) -> bool {
+        false
+    }
+
+    /// Enqueue text for the field with the keyboard, in order with
+    /// [`ScreenSource::send_input`]'s events: what the person types that no
+    /// key of the screen's US keyboard does. Must never block the UI thread.
+    fn send_text(&self, _text: String) {}
+
     /// Join the screen's clipboard with the person's while controlling.
     /// Returns `None` for remote hosts (never shares the person's clipboard
     /// over Rex).

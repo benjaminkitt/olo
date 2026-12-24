@@ -1522,7 +1522,7 @@ impl Deskbar {
         let mut m = Menu::new("Workspaces");
         for i in 0..count {
             m = m.item(self.workspace_name(display, i), format!("workspace:{i}")).checked(i == current);
-            if let Some(keys) = shortcuts::by_id(&format!("workspace-{}", i + 1)).and_then(|info| shortcuts::keys_for(info, &self.keys).first().map(|c| c.label(self.keys.platform))) {
+            if let Some(keys) = shortcuts::working_keys(&format!("workspace-{}", i + 1), &self.keys).first().map(|c| c.label(self.keys.platform)) {
                 m = m.keys(keys);
             }
         }
@@ -2769,7 +2769,7 @@ fn add_keys(menu: &mut Menu, profile: &KeyboardProfile) {
                     c => c.strip_prefix("arrange:").unwrap_or(c),
                 };
                 if let Some(info) = shortcuts::by_id(id) {
-                    a.keys = shortcuts::keys_for(info, profile).first().map(|c| c.label(profile.platform).into());
+                    a.keys = shortcuts::working_keys(info.id, profile).first().map(|c| c.label(profile.platform).into());
                 }
             }
             MenuItem::Submenu(m) => add_keys(m, profile),

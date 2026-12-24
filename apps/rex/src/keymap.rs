@@ -66,9 +66,8 @@ impl KeyChord {
     pub fn from_keystroke(ks: &Keystroke, cmd: bool) -> Self {
         // (Alt is the terminal's Meta, both keys, as in Olo's Terminal.)
         let alt = ks.modifiers.alt;
-        let lower = ks.key.to_ascii_lowercase();
-        let (base, shifted) = olo_kit::keys::unshifted(&lower);
-        Self { ctrl: ks.modifiers.control && !cmd, alt, shift: (ks.modifiers.shift || shifted) && !cmd, meta: cmd || ks.modifiers.platform, key: normalize_key_name(base) }
+        let (key, shift) = olo_kit::keys::named(ks);
+        Self { ctrl: ks.modifiers.control && !cmd, alt, shift: shift && !cmd, meta: cmd || ks.modifiers.platform, key: normalize_key_name(&key) }
     }
 
     pub fn format_human(&self) -> String {
@@ -196,8 +195,7 @@ pub fn to_rex_key_event(e: &KeyDownEvent, cmd: bool) -> RexKeyEvent {
     let plain;
     let ks = if cmd {
         let mut ks = e.keystroke.clone();
-        let lower = ks.key.to_ascii_lowercase();
-        ks.key = olo_kit::keys::unshifted(&lower).0.to_owned();
+        ks.key = olo_kit::keys::named(&ks).0.into_owned();
         ks.modifiers.shift = false;
         ks.key_char = None;
         plain = ks;

@@ -6045,7 +6045,7 @@ English (UK)
 अंग्रेज़ी (ब्रिटेन)
 
 English (US)
-अंग्रेज़ी (अमेरिका)
+English (US)
 
 Enhancement
 बेहतरी
@@ -9870,6 +9870,86 @@ Launching…
 
 Layout:
 व्यवस्था:
+
+Keyboard layout:
+कीबोर्ड लेआउट:
+
+Keyboard:
+कीबोर्ड:
+
+Keyboard: {}
+कीबोर्ड: {}
+
+This Computer: {}
+यह कंप्यूटर: {}
+
+Other Layouts…
+अन्य लेआउट…
+
+Keyboard Layouts
+कीबोर्ड लेआउट
+
+Use Layout
+लेआउट इस्तेमाल करें
+
+Rare Layouts
+कम इस्तेमाल होने वाले लेआउट
+
+No Layouts Found
+कोई लेआउट नहीं मिला
+
+Language, country or layout
+भाषा, देश या लेआउट
+
+Try a language, a country or a layout’s name.
+कोई भाषा, देश या लेआउट का नाम आज़माएँ।
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo इस कंप्यूटर के कीबोर्ड लेआउट की सूची नहीं पढ़ सका।
+
+{n} layouts
+one: {n} लेआउट
+other: {n} लेआउट
+
+{n} layouts. Search finds rare ones too.
+one: {n} लेआउट। खोज में कम इस्तेमाल होने वाले भी मिलते हैं।
+other: {n} लेआउट। खोज में कम इस्तेमाल होने वाले भी मिलते हैं।
+
+{}: keyboards there use {} too.
+{} के कीबोर्ड भी {} इस्तेमाल करते हैं।
+
+Couldn’t load {}. Olo is using {}.
+{} लोड नहीं हो सका। Olo {} इस्तेमाल कर रहा है।
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+इस कंप्यूटर का लेआउट अब {} है। Olo अगली बार शुरू होने पर इसे इस्तेमाल करेगा। इसे अभी इस्तेमाल करने के लिए ऊपर चुनें।
+
+This computer also lists {}. To use another layout, choose it above.
+इस कंप्यूटर की सूची में यह भी शामिल है: {}। दूसरा लेआउट इस्तेमाल करने के लिए उसे ऊपर चुनें।
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+इस कंप्यूटर की सूची में {} है, जिससे A से Z टाइप नहीं होते। Olo English (US) इस्तेमाल कर रहा है।
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+इस कंप्यूटर की सूची में {} हैं, जिनसे A से Z टाइप नहीं होते। Olo English (US) इस्तेमाल कर रहा है।
+
+The login screen uses this computer’s layout, {}.
+लॉगिन स्क्रीन इस कंप्यूटर का लेआउट {} इस्तेमाल करती है।
+
+This computer’s keyboard is {}
+इस कंप्यूटर का कीबोर्ड {} है
+
+Olo is set to English (US).
+Olo अभी English (US) पर सेट है।
+
+Keep English (US)
+English (US) ही रखें
+
+“{}” uses these keys on this layout.
+इस लेआउट में “{}” इन कुंजियों का उपयोग करता है।
+
+No key types {} on this layout.
+इस लेआउट में {} किसी कुंजी से टाइप नहीं होता।
 
 Lead Agent Configuration
 लीड एजेंट की सेटिंग

@@ -184,7 +184,7 @@ fn assistant(ui: &mut Ui, part: Part, alone: bool) {
         Part::Ask => ui.note("In the command palette, type /ask and a question: the answer shows there with code to copy (its number, then Return). Space asks a follow-up."),
         Part::Emoji => {
             let profile = &ui.s.keyboard.profile;
-            let keys = shortcuts::by_id("emoji-picker").map(|i| shortcuts::keys_for(i, profile)).unwrap_or_default();
+            let keys = shortcuts::working_keys("emoji-picker", profile);
             if let Some(k) = keys.first() {
                 ui.note(olo_kit::tr!("In the emoji picker ({}), describe what you want to say and press ⌘↩ for five emoji that say it.", k.label(profile.platform)));
             } else {
@@ -303,25 +303,8 @@ fn feature(ui: &mut Ui, id: &str, f: &AiFeature, label: &'static str, of: fn(&mu
 mod tests {
     use super::*;
     use crate::panel::Panel;
-    use olo_kit::{WindowHandle, WindowOptions, lint::Lint, open_window};
-
-    fn click(window: &WindowHandle<PanelView>, role: &'static str, name: &'static str) -> Vec<olo_kit::commands::UiNode> {
-        const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
-        let (tx, rx) = std::sync::mpsc::channel();
-        window.with(move |cx| {
-            cx.refresh();
-            cx.flush_then(move |cx| {
-                let nodes = cx.agent_nodes();
-                let bounds = nodes.iter().find(|n| n.role == role && n.name.as_ref().is_some_and(|text| text.starts_with(words::tr(name)))).unwrap_or_else(|| panic!("missing {role} {name}")).bounds;
-                tx.send([true, false].map(|down| cx.headless_button(bounds.center(), olo_kit::MouseButton::Left, down))).unwrap();
-            });
-        });
-        for queued in rx.recv_timeout(HANG_GUARD).unwrap() {
-            queued.recv_timeout(HANG_GUARD).unwrap();
-        }
-        // The display acknowledges a click when queued. Read after the looper takes it.
-        olo_kit::lint::nodes(window)
-    }
+    use crate::lint::click;
+    use olo_kit::{WindowOptions, lint::Lint, open_window};
 
     #[test]
     fn choosing_mail_changes_nothing_until_edited_and_reset_leaves_the_other_features_alone() {

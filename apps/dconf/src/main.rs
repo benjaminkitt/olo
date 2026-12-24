@@ -3,7 +3,7 @@
 //! GSettings (GTK and GNOME apps, Chrome; app_server's toolkit look,
 //! `olo_system::dconf`). The same D-Bus interface and the same files, so
 //! nothing reading them changes: programs read the database themselves
-//! (`$XDG_CONFIG_HOME/dconf/user`, GLib's GVDB format: `gvdb.rs`) and ask
+//! (`$XDG_CONFIG_HOME/dconf/user`, GLib's GVDB format: `olo_xdg::gvdb`) and ask
 //! this service to change it.
 //!
 //! `ca.desrt.dconf.Writer` at `/ca/desrt/dconf/Writer/NAME` (NAME the
@@ -32,7 +32,6 @@
 //! ```
 
 mod changeset;
-mod gvdb;
 
 use std::{
     io::Write as _,
@@ -41,6 +40,8 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
+
+use olo_xdg::gvdb;
 
 const NAME: &str = "ca.desrt.dconf";
 const PREFIX: &str = "/ca/desrt/dconf/Writer/";

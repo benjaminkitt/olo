@@ -30,7 +30,6 @@ use smithay::{
         input_method::InputMethodSeat,
         keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
         shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer},
-        virtual_keyboard::{VirtualKeyboardBackend, VirtualKeyboardHandler, VirtualKeyboardSpecialEvent},
     },
 };
 
@@ -42,7 +41,7 @@ const BTN_LEFT: u32 = 0x110;
 
 #[cfg(feature = "winit")]
 use smithay::output::Output;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 use crate::state::Backend;
 
@@ -71,7 +70,7 @@ use smithay::{
 impl<BackendData: Backend> AnvilState<BackendData> {
     // Allow in this method because of existing usage
     #[allow(clippy::uninlined_format_args)]
-    fn process_common_key_action(&mut self, action: KeyAction) {
+    pub(crate) fn process_common_key_action(&mut self, action: KeyAction) {
         match action {
             KeyAction::None => (),
 
@@ -119,7 +118,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    fn keyboard_key_to_action<B: InputBackend>(&mut self, evt: B::KeyboardKeyEvent) -> KeyAction {
+    pub(crate) fn keyboard_key_to_action<B: InputBackend>(&mut self, evt: B::KeyboardKeyEvent) -> KeyAction {
         let key = evt.key_code().raw().saturating_sub(8);
         // The power button: the computer's own does what Preferences ▸
         // Keyboard says (power_button.rs); another keyboard's power key,
@@ -270,6 +269,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// A key from a device (or a test): map it (⌘, Caps Lock, …), act on
     /// app_server's own chords and send the rest to the focused client.
     fn physical_key(&mut self, key: u32, pressed: bool, time: InputTime) -> KeyAction {
+        self.keymap_for_key();
+        // (Before anything looks for the key among the shortcuts, which are
+        // on other keys in another layout.)
+        if pressed
+            && let Some(keyboard) = self.seat.get_keyboard()
+            && let Some(letters) = self.keymap.set_layout(keyboard.modifier_state().serialized.layout_effective as usize).cloned()
+        {
+            self.letters_changed(letters);
+        }
         if pressed {
             crate::contacts::note_key();
             if crate::showing::keys() {
@@ -3306,7 +3314,7 @@ mod clamp_tests {
 /// Possible results of a keyboard action
 #[allow(dead_code)] // some of these are only read if udev is enabled
 #[derive(Debug)]
-enum KeyAction {
+pub(crate) enum KeyAction {
     /// Quit the compositor
     Quit,
     /// Trigger a vt-switch
@@ -3341,38 +3349,6 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
         Some(KeyAction::VtSwitch((keysym.raw() - xkb::KEY_XF86Switch_VT_1 + 1) as i32))
     } else {
         None
-    }
-}
-
-impl<BackendData: Backend> VirtualKeyboardHandler for AnvilState<BackendData> {
-    fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
-        let keyboard = self.seat.get_keyboard().unwrap();
-
-        match event {
-            // The device's keycodes only mean anything under its own keymap, so
-            // activate it before processing events. Anvil never switches back;
-            // a real compositor should track which device the seat keymap came
-            // from and restore its configured one when a physical key arrives.
-            InputEvent::DeviceAdded { device } | InputEvent::Special(VirtualKeyboardSpecialEvent::KeymapChanged { device }) => {
-                let Some(keymap) = device.keymap() else {
-                    return;
-                };
-                if let Err(err) = keyboard.set_keymap_from_string(self, keymap.to_string()) {
-                    warn!(?err, "Failed to apply virtual keyboard keymap");
-                }
-            }
-            InputEvent::Keyboard { event } => {
-                match self.keyboard_key_to_action::<VirtualKeyboardBackend>(event) {
-                    action @ (KeyAction::None | KeyAction::Quit | KeyAction::Run(_) | KeyAction::ToggleDecorations) => self.process_common_key_action(action),
-                    // VT switching and output changes are out-of-scope for virtual keyboards.
-                    action => debug!(?action, "ignoring key action from a virtual keyboard"),
-                }
-            }
-            InputEvent::Special(VirtualKeyboardSpecialEvent::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. }) => {
-                keyboard.with_xkb_state(self, |mut context| context.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group));
-            }
-            _ => (),
-        }
     }
 }
 
@@ -3513,3 +3489,7 @@ mod places_ask_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "program_key_tests.rs"]
 mod program_key_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "keyboard_layout_tests.rs"]
+mod keyboard_layout_tests;

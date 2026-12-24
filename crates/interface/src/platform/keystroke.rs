@@ -30,6 +30,18 @@ pub struct Keystroke {
     /// this binding was pressed.
     /// e.g. for s this is "s", for option-s "ß", and cmd-s None
     pub key_char: Option<String>,
+
+    /// What shortcuts call the key and its Shift, by the keyboard's layout
+    /// (`olo_protocol::letters`; the other modifiers aren't said). None
+    /// where `key` says it: a key that types nothing, one typed with
+    /// AltGr, a keystroke no keyboard made.
+    #[serde(skip)]
+    pub names: Option<olo_protocol::letters::Names>,
+
+    /// It began or went on with a character that more keys make (^ before
+    /// e on a German keyboard), so nothing is typed yet.
+    #[serde(skip)]
+    pub composing: bool,
 }
 
 /// Represents a keystroke that can be used in keybindings and displayed to the user.
@@ -190,7 +202,7 @@ impl Keystroke {
 
         let key = key.ok_or_else(|| InvalidKeystrokeError { keystroke: source.to_owned() })?;
 
-        Ok(Keystroke { modifiers, key, key_char })
+        Ok(Keystroke { modifiers, key, key_char, names: None, composing: false })
     }
 
     /// Produces a representation of this key that Parse can understand.

@@ -2,9 +2,11 @@
 //! Find, screenshots, …): what each does, its keys on each platform a
 //! keyboard profile follows ([`Platform`]: Mac, Windows, BeOS), and the
 //! profile ([`KeyboardProfile`], Preferences ▸ Keyboard) with the changes
-//! made to them. Keys are written "Ctrl+Cmd+Shift+Left" and are the
-//! physical ones: Cmd is the Super key (⌘ on a Mac, the Windows key,
-//! BeOS's Option), Alt is ⌥ (BeOS's command key).
+//! made to them. Keys are written "Ctrl+Cmd+Shift+Left". The modifiers
+//! are the physical ones: Cmd is the Super key (⌘ on a Mac, the Windows
+//! key, BeOS's Option), Alt is ⌥ (BeOS's command key). The key is named
+//! as a US keyboard has it, and is the one that types that on the
+//! keyboard's layout ([`crate::letters`]).
 //!
 //! A shortcut's keys are one chord, or two pressed in turn ([`Keys`],
 //! written with a space between: "Ctrl+Alt+Cmd+Z V"): the first starts a
@@ -12,16 +14,26 @@
 //! "you do the first part to start Float/Move/etc and then the second
 //! part to select the specific option").
 
-use std::{collections::BTreeMap, fmt, str::FromStr};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fmt,
+    str::FromStr,
+    sync::Mutex,
+};
 
 use serde::{Deserialize, Serialize};
+
+use crate::letters::{self, Letters};
 
 /// Both the desktop and kit windows wait this long before showing the choices.
 pub const CHORD_SHOW_AFTER: std::time::Duration = std::time::Duration::from_millis(350);
 /// After this interval the next key starts a new shortcut or goes to the view.
 pub const CHORD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A key with modifiers. `key` is an evdev code.
+/// A key with modifiers. `key` is an evdev code: of a shortcut's keys the
+/// US keyboard's, and of keys pressed their own
+/// ([`Letters::read`](crate::letters::Letters::read) goes from one to the
+/// other).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Chord {
     pub ctrl: bool,
@@ -145,38 +157,49 @@ impl Chord {
         mods.iter().filter(|(on, _)| *on).map(|&(_, code)| code).chain(std::iter::once(self.key)).collect()
     }
 
-    /// Whether `key` can be part of a shortcut.
+    /// Whether `key` can be part of a shortcut on the keyboard's layout.
     pub fn known_key(key: u32) -> bool {
-        KEYS.iter().any(|(k, ..)| *k == key)
+        KEYS.iter().any(|(k, ..)| *k == key) || letters::current().has(key)
     }
 
     /// As `platform` writes it: on a Mac "⌃⌥⇧⌘←"; on Windows
     /// "Win+Ctrl+Alt+Shift+←" (the Super key is the Windows key); on BeOS
     /// "Ctrl+Alt+Opt+Shift+←" (Haiku's names; the Super key is Option).
+    /// The key is the one to press on the keyboard's layout: ⌘[ is "⌘Ö"
+    /// on a German keyboard, and ⌘/ is "⇧⌘7".
     pub fn label(&self, platform: Platform) -> String {
         let mods: &[(bool, &str)] = match platform {
             Platform::Mac => return self.symbols(),
             Platform::Windows => &[(self.cmd, "Win"), (self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift")],
             Platform::Beos => &[(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.cmd, "Opt"), (self.shift, "Shift")],
         };
+        let (typed, shift) = letters::current().label(*self);
         let mut s = String::new();
         for (on, name) in mods {
-            if *on {
+            if *on || (*name == "Shift" && shift) {
                 s.push_str(name);
                 s.push('+');
             }
         }
-        s.push_str(&key_word(self.key));
+        match typed {
+            Some(c) => s.push(c),
+            None => s.push_str(&key_word(self.key)),
+        }
         s
     }
 
     /// As on a Mac menu: "⌃⌥⇧⌘←".
     pub fn symbols(&self) -> String {
+        let (typed, shift) = letters::current().label(*self);
         let mut s = String::new();
-        for (on, sym) in [(self.ctrl, "⌃"), (self.alt, "⌥"), (self.shift, "⇧"), (self.cmd, "⌘")] {
+        for (on, sym) in [(self.ctrl, "⌃"), (self.alt, "⌥"), (shift, "⇧"), (self.cmd, "⌘")] {
             if on {
                 s.push_str(sym);
             }
+        }
+        if let Some(c) = typed {
+            s.push(c);
+            return s;
         }
         let key = KEYS.iter().find(|(k, ..)| *k == self.key).map_or("?", |(_, _, sym)| sym);
         if s.is_empty() || key.chars().count() == 1 {
@@ -572,6 +595,165 @@ pub struct CommandShortcut {
     pub command: String,
     /// Its keys, written as every shortcut's are ("Cmd+Q").
     pub keys: Vec<String>,
+    /// Those of its keys that wait for the layout they were recorded on. A
+    /// client sends them back with the row they came in, but for keys that
+    /// were recorded again since. None: whoever wrote this knew nothing of
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_on: Option<Vec<KeysOn>>,
+    /// What a newer Olo has beside these. It stays with the row.
+    #[serde(flatten)]
+    pub others: BTreeMap<String, serde_json::Value>,
+}
+
+/// Keys of a command from a release before shortcuts went by the letter,
+/// still named as on a US keyboard
+/// ([`Recorded`](crate::Recorded) for the other shortcuts).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeysOn {
+    /// The layout they were recorded on, and its variant.
+    pub layout: String,
+    pub variant: String,
+    pub keys: String,
+    /// What a newer Olo has beside these. It stays for as long as they wait.
+    #[serde(flatten)]
+    pub others: BTreeMap<String, serde_json::Value>,
+}
+
+impl KeysOn {
+    /// Which keys they are, on which layout and variant, whatever else is said
+    /// of them.
+    pub fn which(&self) -> (&str, &str, &str) {
+        (&self.layout, &self.variant, &self.keys)
+    }
+}
+
+impl CommandShortcut {
+    /// Whether the person would call `other` the same: its name, program and
+    /// keys are.
+    pub fn is(&self, other: &CommandShortcut) -> bool {
+        (&self.name, &self.command, &self.keys) == (&other.name, &other.command, &other.keys)
+    }
+
+    /// Its keys were recorded on the layout `on` (and its variant), all of
+    /// them, unless it says otherwise.
+    pub fn recorded_on(&mut self, on: &(String, String)) {
+        let keys = &self.keys;
+        self.recorded_on.get_or_insert_with(|| keys.iter().map(|keys| KeysOn { layout: on.0.clone(), variant: on.1.clone(), keys: keys.clone(), ..Default::default() }).collect());
+    }
+}
+
+/// The commands in `rows`, a file's. A row without a program is another
+/// release's, which has it by some other name: this one can't read the file.
+pub fn read_commands(rows: serde_json::Value) -> Result<Vec<CommandShortcut>, String> {
+    if !rows.as_array().is_some_and(|rows| rows.iter().all(|row| row.get("command").is_some())) {
+        return Err("it has no list of commands".into());
+    }
+    serde_json::from_value(rows).map_err(|e| format!("malformed: {:?}", e.classify()))
+}
+
+/// Beside the settings' `keyboard`, for commands an older release has there
+/// or in a file that can't be written: the layout they were recorded on, and
+/// its variant.
+pub const COMMANDS_ON: &str = "commands_on";
+
+/// Which layout, and which variant of it, commands that don't say were
+/// recorded on, by the `keyboard` in the settings file they came with.
+pub fn commands_on(keyboard: &serde_json::Value) -> Option<(String, String)> {
+    let said = |key: &str| keyboard.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let on = keyboard.get(COMMANDS_ON).and_then(|on| serde_json::from_value(on.clone()).ok());
+    on.or_else(|| Some((said("layout")?, said("variant").unwrap_or_default())))
+}
+
+/// Name the keys of `commands` that wait for a layout and its variant by its
+/// `letters`, where there are any now ([`on_their_keys`], [`rename`]). What
+/// each of them came to, which can be the name it had, is for other copies of
+/// the same commands ([`name_as`]).
+pub fn name_commands(commands: &mut [CommandShortcut], letters: impl Fn(&str, &str) -> Option<Letters>) -> Vec<(KeysOn, String)> {
+    let mut layouts: Vec<(String, String)> = commands.iter().flat_map(|c| c.recorded_on.iter().flatten()).map(|r| (r.layout.clone(), r.variant.clone())).collect();
+    layouts.sort();
+    layouts.dedup();
+    let mut named = Vec::new();
+    for (layout, variant) in layouts {
+        let Some(letters) = letters(&layout, &variant) else { continue };
+        let waits = |r: &KeysOn| (&r.layout, &r.variant) == (&layout, &variant);
+        let (mut all, mut waited) = (Vec::new(), Vec::new());
+        for c in &mut *commands {
+            for keys in &mut c.keys {
+                let recorded = c.recorded_on.iter().flatten().find(|r| waits(r) && r.keys == *keys).cloned();
+                let then = recorded.is_some().then(|| on_their_keys(None, keys, &letters));
+                all.push(Named { keys, then, scope: None });
+                waited.push(recorded);
+            }
+        }
+        rename(all);
+        let now = commands.iter().flat_map(|c| &c.keys);
+        named.extend(waited.into_iter().zip(now).filter_map(|(recorded, now)| Some((recorded?, now.clone()))));
+        for recorded in commands.iter_mut().filter_map(|c| c.recorded_on.as_mut()) {
+            recorded.retain(|r| !waits(r));
+        }
+    }
+    named
+}
+
+/// Give the keys of `commands` that wait the names that [`name_commands`]
+/// has `named` them since, in another copy.
+pub fn name_as(commands: &mut [CommandShortcut], named: &[(KeysOn, String)]) {
+    // (Of two names for the same keys, the first.)
+    let names: HashMap<_, &String> = named.iter().rev().map(|(had, now)| (had.which(), now)).collect();
+    for c in commands {
+        let Some(waiting) = &mut c.recorded_on else { continue };
+        let now: HashMap<&str, &String> = waiting.iter().rev().filter_map(|r| Some((r.keys.as_str(), *names.get(&r.which())?))).collect();
+        for keys in &mut c.keys {
+            if let Some(now) = now.get(keys.as_str()) {
+                *keys = now.to_string();
+            }
+        }
+        waiting.retain(|r| !names.contains_key(&r.which()));
+    }
+}
+
+/// Whether `error`, from locking the folder that `commands.json` goes into,
+/// says that this disk can't lock one. Only then do app_server and Preferences
+/// put the file there without the lock. (`ENOLCK` doesn't say it: the kernel
+/// had no room for one more lock, and another program may have this one.)
+pub fn cannot_lock(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::EOPNOTSUPP | libc::ENOSYS)) || error.kind() == std::io::ErrorKind::Unsupported
+}
+
+/// Keys the person recorded, and what they are called on the layout they
+/// were recorded on (None: that isn't known now).
+pub(crate) struct Named<'a> {
+    pub keys: &'a mut String,
+    pub then: Option<String>,
+    pub scope: Option<Option<&'static str>>,
+}
+
+/// Give `all` their other names, but for those that would come to keys
+/// another has. Whoever has them keeps them, and the one from before keeps
+/// the name it had. That can be in the way of a third, which keeps its own
+/// then.
+pub(crate) fn rename(all: Vec<Named<'_>>) {
+    let parse = |keys: &str| keys.parse::<Keys>().ok();
+    let names: Vec<[Option<Keys>; 2]> = all.iter().map(|n| [parse(n.keys), n.then.as_deref().and_then(parse)]).collect();
+    let mut renamed: Vec<bool> = names.iter().map(|[_, then]| then.is_some()).collect();
+    loop {
+        let name = |i: usize| names[i][usize::from(renamed[i])];
+        let clash = |i: usize, j: usize| i != j && scopes_clash(all[i].scope, all[j].scope) && name(i).zip(name(j)).is_some_and(|(one, other)| one.clashes(&other));
+        let stay: Vec<usize> = (0..all.len()).filter(|&i| renamed[i] && (0..all.len()).any(|j| clash(i, j))).collect();
+        if stay.is_empty() {
+            break;
+        }
+        for i in stay {
+            renamed[i] = false;
+        }
+    }
+    for (named, _) in all.into_iter().zip(renamed).filter(|(_, renamed)| *renamed) {
+        if let Some(then) = named.then {
+            *named.keys = then;
+        }
+    }
 }
 
 /// A part of a display a window can be tiled into.
@@ -1237,6 +1419,10 @@ pub fn bindings(profile: &KeyboardProfile) -> Vec<(Keys, Shortcut)> {
 /// out of trouble or into the desktop's own tools.
 pub const KEPT_FROM_COMMANDS: [Shortcut; 3] = [Shortcut::Lock, Shortcut::Palette, Shortcut::ActivityMonitor];
 
+fn kept_from_commands(id: &str) -> bool {
+    SHORTCUTS.iter().any(|i| i.id == id && KEPT_FROM_COMMANDS.contains(&i.action))
+}
+
 /// Why a command shortcut can't have `keys` in `profile`, or `None` when
 /// it can. Kept are: the keys of [`KEPT_FROM_COMMANDS`] in this profile,
 /// Olo Rescue (Ctrl+Shift+Cmd+Delete or Backspace), the emergency quit
@@ -1244,9 +1430,28 @@ pub const KEPT_FROM_COMMANDS: [Shortcut; 3] = [Shortcut::Lock, Shortcut::Palette
 /// F12), Escape, a modifier alone, and keys that type: a first part needs
 /// Ctrl, Alt or Cmd unless it's a key meant for shortcuts (F1 to F24,
 /// Print, the spare launch keys). A second part is checked both as
-/// written and as pressed with the first's modifiers still held. The reason is for the person and never
-/// names the program.
+/// written and as pressed with the first's modifiers still held. Keys are
+/// the same when they are pressed on the same keys of the keyboard's
+/// layout: ⇧⌘7 is Lock's on a German keyboard where that is on ⌘/. One of
+/// [`KEPT_FROM_COMMANDS`] that lost its keys to another of them keeps
+/// nothing. The reason is for the person and never names the program.
 pub fn refuse_command_keys(keys: &Keys, profile: &KeyboardProfile) -> Option<String> {
+    let letters = letters::current();
+    refused(keys, &kept_keys(profile, &letters), &letters)
+}
+
+/// The keys that [`KEPT_FROM_COMMANDS`] work on, by their settled names.
+fn kept_keys(profile: &KeyboardProfile, letters: &Letters) -> Vec<(Shortcut, Keys)> {
+    let mut rows: Vec<Row> = SHORTCUTS.iter().filter(|i| KEPT_FROM_COMMANDS.contains(&i.action)).filter_map(|i| entry(i.id)).flat_map(|e| Row::of_entry(&e, profile, letters)).collect();
+    settle(&mut rows, |_| true);
+    let kept = |row: Row| if let Whose::Entry(id) = row.whose { Some((by_id(id)?.action, letters.settled(row.keys)?)) } else { None };
+    rows.into_iter().filter(|row| row.works).filter_map(kept).collect()
+}
+
+/// [`refuse_command_keys`], where those that no command may take have the
+/// `kept` keys.
+fn refused(keys: &Keys, kept: &[(Shortcut, Keys)], letters: &Letters) -> Option<String> {
+    let keys = &letters.settled(*keys).unwrap_or(*keys);
     // Every chord the keys are pressed as: the first, and a second part
     // both as written and with the first's modifiers still held (the
     // keymap takes either: `Keys::picked_by`).
@@ -1264,17 +1469,13 @@ pub fn refuse_command_keys(keys: &Keys, profile: &KeyboardProfile) -> Option<Str
         if first && plain && !assignable_alone(chord.key) {
             return Some("Keys that type are kept for typing. Add Ctrl, Alt or Cmd.".into());
         }
-        for info in SHORTCUTS.iter().filter(|i| KEPT_FROM_COMMANDS.contains(&i.action)) {
-            let theirs = keys_for(info, profile);
-            let taken = if first { theirs.iter().any(|k| k.clashes(keys)) } else { theirs.iter().any(|k| k.first == chord) };
-            if taken {
-                let what = match info.action {
-                    Shortcut::Lock => "locking the screen",
-                    Shortcut::Palette => "the Palette",
-                    _ => "Activity Monitor",
-                };
-                return Some(format!("These keys are kept for {what} in this keyboard profile."));
-            }
+        if let Some((action, _)) = kept.iter().find(|(_, k)| if first { k.clashes(keys) } else { k.first == chord }) {
+            let what = match action {
+                Shortcut::Lock => "locking the screen",
+                Shortcut::Palette => "the Palette",
+                _ => "Activity Monitor",
+            };
+            return Some(format!("These keys are kept for {what} in this keyboard profile."));
         }
     }
     None
@@ -1323,39 +1524,252 @@ pub fn desktop_keeps(chord: Chord, bindings: &[(Keys, Shortcut)]) -> bool {
 /// before every shortcut but those kept from them
 /// ([`refuse_command_keys`]): keys they gave a program are the
 /// program's, unless a change of profile gave them to Lock, the Palette
-/// or Activity Monitor since.
+/// or Activity Monitor since. What the person chose comes before what comes
+/// with the platform: a chord they gave a shortcut isn't taken from it by a
+/// group that begins with that chord in a newer Olo.
+///
+/// Each is by the one name of its keys on the keyboard's layout
+/// ([`Letters::settled`]), so a press is one chord to look for and the
+/// groups that begin on the same keys are one. What no key types, and what a
+/// program can't have, is left out before the rest are weighed: it would
+/// take a key for nothing.
 pub fn bindings_with(profile: &KeyboardProfile, commands: &[CommandShortcut]) -> Vec<(Keys, Shortcut)> {
-    let mut out: Vec<(Keys, Shortcut)> = Vec::new();
-    for info in SHORTCUTS.iter().filter(|i| KEPT_FROM_COMMANDS.contains(&i.action)) {
-        for c in keys_for(info, profile) {
-            if !out.iter().any(|(o, _)| o.clashes(&c)) {
-                out.push((c, info.action));
-            }
-        }
+    let letters = letters::current();
+    let runs = commands.iter().enumerate().take(usize::from(u16::MAX)).filter(|(_, c)| !c.command.trim().is_empty());
+    let works = weigh(profile, runs, &letters, |_| true).into_iter().filter(|row| row.works && row.scope.is_none());
+    let binding = |row: Row| {
+        let action = match row.whose {
+            Whose::Command(n) => Shortcut::Command(n as u16),
+            Whose::Entry(id) => SHORTCUTS.iter().find(|i| i.id == id)?.action,
+        };
+        Some((letters.settled(row.keys)?, action))
+    };
+    works.filter_map(binding).collect()
+}
+
+/// `keys` of the person's own, recorded before shortcuts went by the
+/// keyboard's layout, named so that they stay on the keys they were on.
+/// app_server went by a key's place on a US keyboard (the desktop's, a
+/// command's, Chrome's and any of two parts), an app of Olo's by the
+/// character it typed. `id`: the shortcut's, or None for a command's.
+pub fn on_their_keys(id: Option<&str>, keys: &str, letters: &Letters) -> String {
+    let Ok(saved) = keys.parse::<Keys>() else { return keys.to_owned() };
+    let by_place = id.is_none_or(|id| crate::app_keys::CHROME_NATIVE.iter().any(|(chrome, _)| *chrome == id) || SHORTCUTS.iter().any(|s| s.id == id));
+    let now = match saved.then {
+        None if !by_place => Keys::from(letters.moved(saved.first)),
+        _ => Keys { first: letters.read(saved.first).first, then: saved.then.map(|then| letters.read(then).first) },
+    };
+    if now == saved { keys.to_owned() } else { now.to_string() }
+}
+
+/// Whose a shortcut is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Whose {
+    /// The [`Entry`] with this id.
+    Entry(&'static str),
+    /// A program of the person's own ([`CommandShortcut`]), by its place in
+    /// their list.
+    Command(usize),
+}
+
+/// A shortcut that doesn't work because another is on the same keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shadowed {
+    pub whose: Whose,
+    pub keys: Keys,
+    pub by: Whose,
+}
+
+/// A shortcut as it is weighed against the others ([`weigh`]).
+struct Row {
+    whose: Whose,
+    scope: Option<Option<&'static str>>,
+    keys: Keys,
+    pressed: Keys,
+    /// It gives way first: (a command may have its keys, it comes with the
+    /// platform, its first chord borrows Shift, it is no command, its second
+    /// borrows Shift). Two with the same first name are equal in the third,
+    /// so a command has its keys before a shortcut.
+    weak: (bool, bool, bool, bool, bool),
+    /// Its key goes by something else than what it types.
+    special: bool,
+    works: bool,
+    /// What has its keys, by another name of them, and that name.
+    by: Option<(Whose, Keys)>,
+    /// Nothing has its keys, and they don't start the command.
+    gone: bool,
+}
+
+impl Row {
+    /// None: no key of the layout types it.
+    fn new(whose: Whose, scope: Option<Option<&'static str>>, recorded: bool, keys: Keys, letters: &Letters) -> Option<Row> {
+        let press = |c| letters.press(c);
+        let pressed = Keys { first: press(keys.first)?, then: if let Some(then) = keys.then { Some(press(then)?) } else { None } };
+        let (first, then) = (letters.borrows_shift(keys.first), keys.then.is_some_and(|c| letters.borrows_shift(c)));
+        let yields = !matches!(whose, Whose::Entry(id) if kept_from_commands(id));
+        Some(Row {
+            whose,
+            scope,
+            keys,
+            pressed,
+            weak: (yields, !recorded, first, !matches!(whose, Whose::Command(_)), then),
+            special: first || then || std::iter::once(keys.first).chain(keys.then).any(Letters::by_place),
+            works: true,
+            by: None,
+            gone: false,
+        })
     }
-    for (n, command) in commands.iter().enumerate().take(usize::from(u16::MAX)) {
-        if command.command.trim().is_empty() {
-            continue;
-        }
-        for c in command.keys.iter().filter_map(|k| k.parse::<Keys>().ok()) {
-            if refuse_command_keys(&c, profile).is_none() && !out.iter().any(|(o, _)| o.clashes(&c)) {
-                out.push((c, Shortcut::Command(n as u16)));
-            }
-        }
+
+    fn of_entry(e: &Entry, profile: &KeyboardProfile, letters: &Letters) -> Vec<Row> {
+        let recorded = profile.shortcuts.contains_key(e.id);
+        e.keys(profile).into_iter().filter_map(|keys| Row::new(Whose::Entry(e.id), e.scope, recorded, keys, letters)).collect()
     }
-    // What the person chose before what comes with the platform: a chord
-    // they gave a shortcut isn't taken from it by a group that begins
-    // with that chord in a newer Olo.
-    for chosen in [true, false] {
-        for info in SHORTCUTS.iter().filter(|i| profile.shortcuts.contains_key(i.id) == chosen) {
-            for c in keys_for(info, profile) {
-                if !out.iter().any(|(o, _)| o.clashes(&c)) {
-                    out.push((c, info.action));
+
+    fn shadowed(self) -> Option<Shadowed> {
+        Some(Shadowed { whose: self.whose, keys: self.keys, by: self.by?.0 })
+    }
+}
+
+/// Whether any key of the keyboard's layout may have two names. None has on
+/// a US keyboard, or on Dvorak.
+fn two_names<'a>(profile: &KeyboardProfile, commands: impl Iterator<Item = &'a CommandShortcut>, letters: &Letters) -> bool {
+    letters.any_borrows() || profile.shortcuts.values().flatten().chain(commands.flat_map(|c| &c.keys)).any(|k| k.contains("Key"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has weighed every shortcut.
+    static WEIGHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The shortcuts in `profile` and the `commands` (each with its place in the
+/// person's list) that the keyboard's layout has keys for, the strongest
+/// first, and which of them work. One loses its keys only to one that has
+/// its own: what lost them takes nobody's, nor does a command whose keys
+/// don't `start` it.
+fn weigh<'a>(profile: &KeyboardProfile, commands: impl Iterator<Item = (usize, &'a CommandShortcut)> + Clone, letters: &Letters, start: impl Fn(&Keys) -> bool) -> Vec<Row> {
+    // (By the same name an app's keys are its own, whatever the desktop's
+    // are: the apps' are weighed only where names differ.)
+    #[cfg(test)]
+    WEIGHED.with(|n| n.set(n.get() + 1));
+    let two_names = two_names(profile, commands.clone().map(|(_, c)| c), letters);
+    let kept = kept_keys(profile, letters);
+    let mut rows: Vec<Row> = Vec::new();
+    for (n, command) in commands {
+        let row = |keys: &String| Row::new(Whose::Command(n), None, true, keys.parse().ok()?, letters);
+        rows.extend(command.keys.iter().filter_map(row).map(|row| Row { works: refused(&row.keys, &kept, letters).is_none(), ..row }));
+    }
+    rows.extend(entries().filter(|e| two_names || e.scope.is_none()).flat_map(|e| Row::of_entry(&e, profile, letters)));
+    settle(&mut rows, start);
+    rows
+}
+
+/// Sort `rows`, the strongest first, and find which of them work, where a
+/// command's keys do if they `start` it.
+fn settle(rows: &mut [Row], start: impl Fn(&Keys) -> bool) {
+    rows.sort_by_key(|row| row.weak);
+    for i in 0..rows.len() {
+        let (stronger, rest) = rows.split_at_mut(i);
+        let row = &mut rest[0];
+        for other in stronger.iter().filter(|other| other.works && scopes_clash(row.scope, other.scope)) {
+            if row.keys.clashes(&other.keys) {
+                if row.scope.is_none() && other.scope.is_none() {
+                    row.works = false;
                 }
+            } else if (row.special || other.special) && row.pressed.clashes(&other.pressed) {
+                (row.works, row.by) = (false, Some((other.whose, other.keys)));
+                break;
             }
         }
+        // (One that lost its keys starts nothing for that reason alone.)
+        row.gone = row.works && matches!(row.whose, Whose::Command(_)) && !start(&row.keys);
+        row.works &= !row.gone;
     }
-    out
+}
+
+/// The shortcuts that differ in `profile` and come to the same keys on the
+/// keyboard's layout, all but the one that has them: ⌘/ and ⇧⌘7 are both
+/// ⇧⌘7 on a German keyboard. One no command may have
+/// ([`KEPT_FROM_COMMANDS`]) keeps them. Then one the person recorded has
+/// them before one that comes with the platform, and one that names its
+/// Shift before one that borrows it.
+pub fn shadowed(profile: &KeyboardProfile, commands: &[CommandShortcut], letters: &Letters) -> Vec<Shadowed> {
+    if !two_names(profile, commands.iter(), letters) {
+        return Vec::new();
+    }
+    weigh(profile, commands.iter().enumerate(), letters, |_| true).into_iter().filter_map(Row::shadowed).collect()
+}
+
+/// [`shadowed`], for a list of all the person's `commands`, where app_server
+/// says which keys start one (`KeyboardSettings::command_keys`). A command
+/// whose program is gone has none of them and takes nobody's. Keys of its that
+/// start another command are that one's.
+pub fn shadowed_in_list(profile: &KeyboardProfile, commands: &[CommandShortcut], starting: &[String], letters: &Letters) -> Vec<Shadowed> {
+    if !two_names(profile, commands.iter(), letters) {
+        return Vec::new();
+    }
+    let starting: Vec<Keys> = starting.iter().filter_map(|keys| keys.parse().ok()).collect();
+    let rows = weigh(profile, commands.iter().enumerate(), letters, |keys| starting.contains(keys));
+    let gone: HashSet<Whose> = rows.iter().filter(|row| row.gone).map(|row| row.whose).collect();
+    // The command that each of the keys starts: the strongest that isn't gone.
+    let mut starts: HashMap<Keys, Whose> = HashMap::new();
+    for row in rows.iter().filter(|row| matches!(row.whose, Whose::Command(_)) && !gone.contains(&row.whose)) {
+        starts.entry(row.keys).or_insert(row.whose);
+    }
+    let mut lost: Vec<Shadowed> = Vec::new();
+    for row in rows.iter().filter(|row| !gone.contains(&row.whose)) {
+        let Some((by, keys)) = row.by else { continue };
+        let by = if gone.contains(&by) { starts.get(&keys).copied().unwrap_or(by) } else { by };
+        lost.push(Shadowed { whose: row.whose, keys: row.keys, by });
+    }
+    lost
+}
+
+/// The keys the person's own programs have, all as one command's.
+static COMMAND_KEYS: Mutex<Option<CommandShortcut>> = Mutex::new(None);
+
+/// `keys` are the ones the person's own programs have
+/// (`KeyboardSettings::command_keys`): no other shortcut works on them
+/// ([`working_keys`]), but for those kept from commands.
+pub fn set_command_keys(keys: &[String]) {
+    let mut now = COMMAND_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    if now.as_ref().map_or(&[][..], |c| &c.keys) != keys {
+        *now = Some(CommandShortcut { keys: keys.to_vec(), ..Default::default() });
+        letters::changed();
+    }
+}
+
+/// Every shortcut in `profile` whose keys another has, on the keyboard's
+/// layout and with the commands there are.
+fn lost(profile: &KeyboardProfile, letters: &Letters) -> Vec<Shadowed> {
+    let commands: Vec<CommandShortcut> = COMMAND_KEYS.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+    let mut lost = shadowed(profile, &commands, letters);
+    let theirs: Vec<Keys> = commands.iter().flat_map(|c| &c.keys).filter_map(|k| k.parse().ok()).collect();
+    if !theirs.is_empty() {
+        for e in entries().filter(|e| !kept_from_commands(e.id)) {
+            let taken = e.keys(profile).into_iter().filter(|keys| theirs.iter().any(|c| c.clashes(keys)));
+            lost.extend(taken.map(|keys| Shadowed { whose: Whose::Entry(e.id), keys, by: Whose::Command(0) }));
+        }
+    }
+    lost
+}
+
+/// The keys shortcut `id` (the desktop's or a program's) has in `profile`
+/// that work on the keyboard's layout: some key types them, and no other
+/// shortcut has them ([`shadowed`]), nor a program of the person's own.
+/// What a menu or a list says to press.
+pub fn working_keys(id: &str, profile: &KeyboardProfile) -> Vec<Keys> {
+    // (Which don't is worked out from all of them, so it is kept.)
+    static LOST: Mutex<Option<(u64, KeyboardProfile, Vec<Shadowed>)>> = Mutex::new(None);
+    let Some(entry) = entry(id) else { return Vec::new() };
+    let (letters, now) = (letters::current(), letters::generation());
+    let mut kept = LOST.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.as_ref().is_none_or(|(at, of, _)| (*at, of) != (now, profile)) {
+        *kept = Some((now, profile.clone(), lost(profile, &letters)));
+    }
+    let lost = kept.as_ref().map_or(&[][..], |(.., lost)| lost);
+    let works = |keys: &Keys| letters.settled(*keys).is_some() && !lost.iter().any(|l| l.keys == *keys && l.whose == Whose::Entry(entry.id));
+    entry.keys(profile).into_iter().filter(works).collect()
 }
 
 /// The submenu of the window menu a shortcut is in (by its id): what a
@@ -1436,14 +1850,13 @@ pub fn menu_name(id: &str, facts: WindowFacts) -> Option<std::borrow::Cow<'stati
 /// group is called (if all of it is one menu's). Empty: the chord begins
 /// nothing.
 pub fn begun_by(first: Chord, profile: &KeyboardProfile) -> (Option<&'static str>, Vec<(Chord, &'static ShortcutInfo)>) {
+    let letters = letters::current();
+    let first = letters.settled(first.into()).map(|k| k.first);
+    let bound = bindings(profile);
     let mut out: Vec<(Chord, &'static ShortcutInfo)> = Vec::new();
     for info in SHORTCUTS {
-        for k in keys_for(info, profile) {
-            if let Some(then) = k.then.filter(|_| k.first == first)
-                && !out.iter().any(|(c, _)| *c == then)
-            {
-                out.push((then, info));
-            }
+        for (k, _) in bound.iter().filter(|(k, action)| *action == info.action && Some(k.first) == first) {
+            out.extend(k.then.map(|then| (then, info)));
         }
     }
     // (A workspace's number key: 1 to 9 and 0, the top row's keys, 2 to
@@ -1483,10 +1896,15 @@ impl Entry {
     /// other). An app's own may have a key every app's has: it is that
     /// app's choice (Passwords' ⌘C copies the username).
     fn clashes_with(&self, other: &Entry) -> bool {
-        match (self.scope, other.scope) {
-            (None, _) | (_, None) => true,
-            (Some(a), Some(b)) => a == b,
-        }
+        scopes_clash(self.scope, other.scope)
+    }
+}
+
+/// [`Entry::clashes_with`], by the two entries' scopes.
+fn scopes_clash(one: Option<Option<&'static str>>, other: Option<Option<&'static str>>) -> bool {
+    match (one, other) {
+        (None, _) | (_, None) => true,
+        (Some(a), Some(b)) => a == b,
     }
 }
 
@@ -2178,7 +2596,7 @@ mod tests {
         assert!(refused("Cmd+K T", &custom).is_none(), "a different second key in the group still works");
         // Cmd+L is free on the Mac profile and Lock's on Windows.
         let lock_keys: Keys = "Cmd+L".parse().unwrap();
-        let mine = [CommandShortcut { name: "Mine".into(), command: "/bin/true".into(), keys: vec!["Cmd+L".into()] }];
+        let mine = [CommandShortcut { name: "Mine".into(), command: "/bin/true".into(), keys: vec!["Cmd+L".into()], ..Default::default() }];
         assert!(bindings_with(&mac, &mine).contains(&(lock_keys, Shortcut::Command(0))));
         assert!(refused("Cmd+L", &windows).is_some_and(|why| why.contains("locking")));
         let after = bindings_with(&windows, &mine);
@@ -2385,6 +2803,30 @@ mod tests {
         let mut p = KeyboardProfile::default();
         assert!(assign(&mut p, "zoom", "Ctrl+Alt+Q Z".parse().ok()).is_empty());
         assert_eq!(begun_by(c("Ctrl+Alt+Q"), &p).1.len(), 1);
+    }
+
+    /// Commands whose programs are gone have no keys and take nobody's, and
+    /// weighing every shortcut once finds them all. It was done again for each
+    /// of them, while Preferences drew its list. Keys that one of them shares
+    /// with a command that starts are that one's: the tip named the other.
+    #[test]
+    fn a_list_is_weighed_once_however_many_commands_are_gone() {
+        let command = |keys: &str| CommandShortcut { name: "Gone".into(), command: "gone".into(), keys: vec![keys.into()], ..Default::default() };
+        // (By their places on the keyboard: Q to P, and [.)
+        let mut commands: Vec<_> = (4112..4123).map(|key| command(&format!("Shift+Cmd+Key{key}"))).collect();
+        let mut profile = KeyboardProfile::default();
+        profile.shortcuts.insert("overview".into(), vec!["Shift+Cmd+BracketLeft".into()]);
+        let shadowed = |commands: &[CommandShortcut], starting: &[String]| shadowed_in_list(&profile, commands, starting, &letters::current()).into_iter().map(|s| (s.whose, s.by)).collect::<Vec<_>>();
+        assert_eq!(shadowed(&commands, &[]), []);
+        assert_eq!(WEIGHED.with(std::cell::Cell::get), 1);
+        let (last, by_the_last) = (commands[10].keys.clone(), (Whose::Entry("overview"), Whose::Command(10)));
+        assert!(shadowed(&commands, &last).contains(&by_the_last), "its program is there");
+        commands[0].keys.extend(last.clone());
+        assert!(shadowed(&commands, &last).contains(&by_the_last), "the first's isn't");
+        commands[1].keys.extend(last.clone());
+        commands.push(commands[10].clone());
+        assert!(shadowed(&commands, &last).contains(&by_the_last), "nor is the second's, and a third has them too");
+        assert_eq!(WEIGHED.with(std::cell::Cell::get), 4);
     }
 
     #[test]

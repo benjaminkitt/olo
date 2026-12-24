@@ -8,6 +8,7 @@ use olo_protocol::{
     ChordInfo, ChordOption, app_keys,
     shortcuts::{CHORD_SHOW_AFTER, CHORD_WAIT},
 };
+use smallvec::SmallVec;
 
 use crate::{
     Element, Frame, KeyDownEvent, LocalWindow, SharedString, WindowCx,
@@ -171,20 +172,26 @@ fn action(menus: &[Menu], choice: Choice) -> Option<Item> {
 
 pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
     let k = &event.keystroke;
-    let (name, shifted) = crate::keys::unshifted(&k.key);
-    let code = cx.physical_keycode().unwrap_or_else(|| crate::keys::evdev(name));
     let m = &k.modifiers;
-    let key = Shortcut { key: code, command: m.control, shift: m.shift || shifted, alt: m.alt };
+    // What the key is called on the layout, or its place where it types
+    // nothing or the layout is no Latin one.
+    let keys: SmallVec<[Shortcut; 3]> = match cx.physical_keycode().filter(|_| k.names.is_none()) {
+        Some(code) => {
+            let shift = m.shift || crate::keys::unshifted(&k.key).1;
+            SmallVec::from_slice(&[Shortcut { key: code, command: m.control, shift, alt: m.alt }])
+        }
+        None => crate::keys::presses(k).iter().map(|p| p.shortcut).collect(),
+    };
     if let Some(pending) = finish(cx) {
         if pending.started.elapsed() >= CHORD_WAIT {
             return false;
         }
         cx.capture_press(event);
         // A disabled or missing command still owns the second press.
-        if code != 1
+        if k.key != "escape"
             && !m.platform
             && pending.generation == keys::generation()
-            && let Some(item) = pending.items.iter().find(|i| i.choice.alone == key || i.choice.held == key)
+            && let Some(item) = keys.iter().find_map(|key| pending.items.iter().find(|i| i.choice.alone == *key || i.choice.held == *key))
             && item.enabled
             && let Some((menus, _, choose)) = menu::chord_bar(cx)
             && action(menus, item.choice).is_some_and(|a| a.enabled && a.command == item.command)
@@ -201,11 +208,8 @@ pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
     if raw && keys::command_key() && m.control && !crate::right_control_held() {
         return false;
     }
-    let choices = cx.window_state::<State>().groups.choices(key, raw);
-    if choices.is_empty() {
-        return false;
-    }
-    let choices = choices.to_vec();
+    let groups = &mut cx.window_state::<State>().groups;
+    let Some(choices) = keys.iter().map(|key| groups.choices(*key, raw).to_vec()).find(|c| !c.is_empty()) else { return false };
     let Some((menus, _, _)) = menu::chord_bar(cx) else { return false };
     let items = choices.into_iter().filter_map(|choice| action(menus, choice)).collect::<Vec<_>>();
     if items.is_empty() {

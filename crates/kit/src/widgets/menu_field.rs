@@ -49,16 +49,15 @@ pub fn divider_for(labels: &[&str]) -> f32 {
 
 /// Labelled menu fields set one under another in a form, lined up: each
 /// given the divider of the widest of their labels as shown (in the
-/// person's language) and the gap after it, so their fields begin on one
-/// edge, at least `least` in (the column's own, where other fields under
-/// them have one). A form's pop-ups each begun after their own label
-/// began at as many places as there were labels ("one edge, after the
-/// longest label; the kit's forms to offer": Opus 5.5's look at
+/// person's language) and the gap after it (the wider one of
+/// [`MenuField::label_shown_open`] where they have it), so their fields
+/// begin on one edge, at least `least` in (the column's own, where other
+/// fields under them have one). A form's pop-ups each begun after their
+/// own label began at as many places as there were labels ("one edge,
+/// after the longest label; the kit's forms to offer": Opus 5.5's look at
 /// Preferences, 2026-11-20). Fields without a label are as they were.
 pub fn line_up(fields: Vec<MenuField>, least: f32) -> Vec<MenuField> {
-    let font = style::ui_font(FontWeight::NORMAL);
-    let widest = fields.iter().filter_map(|f| f.label.as_ref()).map(|l| f32::from(style::text_width(l.clone(), style::PLAIN_SIZE, font.clone())).ceil()).fold(0.0, f32::max);
-    let divider = (widest + m::LABEL_GAP).max(least);
+    let divider = fields.iter().map(MenuField::label_width).fold(least, f32::max);
     fields.into_iter().map(|f| if f.label.is_some() { f.divider(divider) } else { f }).collect()
 }
 
@@ -113,6 +112,8 @@ pub struct MenuField {
     /// label of its own (`name`).
     name: Option<SharedString>,
     quiet: bool,
+    /// On the desktop's ground ([`MenuField::on_desktop`]).
+    desktop: bool,
     divider: Option<f32>,
     /// Its label still in view while its menu is open
     /// ([`MenuField::label_shown_open`]).
@@ -144,6 +145,8 @@ pub struct MenuField {
     /// Headings in its menu, each with the choice it stands over
     /// ([`MenuField::headings`]).
     headings: Vec<(usize, SharedString)>,
+    /// The choices with a line before them ([`MenuField::parted`]).
+    lines: Vec<usize>,
     /// What it says for its choice in place of the menu's words
     /// ([`MenuField::said`]).
     said: Option<SharedString>,
@@ -187,6 +190,7 @@ impl MenuField {
             label: None,
             name: None,
             quiet: false,
+            desktop: false,
             divider: None,
             label_open: false,
             options,
@@ -205,6 +209,7 @@ impl MenuField {
             below: false,
             opener: None,
             headings: Vec::new(),
+            lines: Vec::new(),
             said: None,
             short: None,
             all: None,
@@ -278,6 +283,14 @@ impl MenuField {
         self
     }
 
+    /// Lines in its menu, one before each of these choices: for groups
+    /// that need no heading ("This Computer: German" in Preferences, then
+    /// the layouts by name).
+    pub fn parted(mut self, before: impl IntoIterator<Item = usize>) -> Self {
+        self.lines = before.into_iter().collect();
+        self
+    }
+
     /// What the closed field says for its choice, where that is more
     /// than the menu's words: "olo on harbor" for the choice "olo"
     /// under its host's heading. Agents read it as the field's value.
@@ -314,6 +327,13 @@ impl MenuField {
         self
     }
 
+    /// It stands on the desktop, not on a panel (the login screen's): its
+    /// label in the ink of the words there, light in either look.
+    pub fn on_desktop(mut self) -> Self {
+        self.desktop = true;
+        self
+    }
+
     /// Its label quiet, as facts' are (a field set among them, its
     /// choice on their values' line with [`Self::divider`]).
     pub fn quiet_label(mut self) -> Self {
@@ -331,8 +351,9 @@ impl MenuField {
     /// Its label stays in view while its menu is open: the field starts
     /// far enough after the label that the menu, which opens with the
     /// chosen item's words on the field's (its check column to their
-    /// left), stops short of it. For a lone field, as on Camera's bar;
-    /// a form's fields line up by their `divider` instead.
+    /// left), stops short of it. For a lone field, as on Camera's bar, or
+    /// a few under one another ([`line_up`]), as on the login screen; a
+    /// form's fields line up by their `divider` instead.
     pub fn label_shown_open(mut self) -> Self {
         self.label_open = true;
         self
@@ -497,7 +518,7 @@ impl IntoElement for MenuField {
         let unchosen = self.many.is_none() && self.options.get(self.selected).is_none() && self.empty.is_some();
         let (details, actions, tip) = (self.details.clone(), self.actions.clone(), self.tip.clone());
         let many = self.many.clone();
-        let (below, headings, all, on_chosen) = (self.below, self.headings.clone(), self.all.clone(), self.on_chosen.clone());
+        let (below, headings, lines, all, on_chosen) = (self.below, self.headings.clone(), self.lines.clone(), self.all.clone(), self.on_chosen.clone());
         let in_short = counted.clone().or_else(|| self.short.clone().filter(|_| self.said.is_some() && self.options.get(self.selected).is_some()));
         let label = self.label.clone();
         let name = self.label.clone().map(|l| SharedString::from(crate::words::label_name(&l).to_owned())).or_else(|| self.name.clone()).unwrap_or_default();
@@ -505,7 +526,7 @@ impl IntoElement for MenuField {
         let notify_reselect = self.notify_reselect;
         let id = self.id.clone();
         let shown = current.clone();
-        let quiet = self.quiet;
+        let (quiet, desktop) = (self.quiet, self.desktop);
         let mark = self.mark.clone();
         let swatches = if many.is_some() { Vec::new() } else { self.swatches.clone() };
         // (The closed field's chip: its choice's colour. A dimmed field is faded whole in a
@@ -523,7 +544,13 @@ impl IntoElement for MenuField {
             }
             let p = theme::palette();
             let color = if s.enabled { style::c(p.panel_text) } else { style::disabled_text(&p) };
-            let label_color = if quiet || !s.enabled { style::disabled_text(&p) } else { color };
+            let label_color = if desktop {
+                style::c(p.desktop_text)
+            } else if quiet || !s.enabled {
+                style::disabled_text(&p)
+            } else {
+                color
+            };
             let value_color = if unchosen { style::disabled_text(&p) } else { color };
             let named = label.as_ref().map(|l| style::label(g, r.left(), r.center().y, style::Align::Left, l.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), label_color));
             let field = field_bounds(r, label_w);
@@ -575,7 +602,7 @@ impl IntoElement for MenuField {
                 super::buttons::focus_underline(g, named.unwrap_or(value), &p);
             }
         })
-        .look((&self.label, &current, &counted, &self.short, quiet, label_w.to_bits(), unchosen, &self.mark, &chip_look))
+        .look((&self.label, &current, &counted, &self.short, (quiet, desktop), label_w.to_bits(), unchosen, &self.mark, &chip_look))
         .shrinks()
         .focusable()
         .agent_value("ComboBox", name, self.read_as.clone().unwrap_or(current));
@@ -602,6 +629,9 @@ impl IntoElement for MenuField {
             let lying = selected.min(options.len().saturating_sub(1));
             let mut over = 0;
             for (i, o) in options.iter().enumerate() {
+                if i > 0 && lines.contains(&i) {
+                    menu = menu.separator();
+                }
                 for (n, (_, heading)) in headings.iter().enumerate().filter(|(_, (at, _))| *at == i) {
                     // (A line parts the choices under no heading from
                     // the first heading.)

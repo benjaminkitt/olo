@@ -233,7 +233,7 @@ const KNOWN_AS: &[(&str, &str, &str)] = &[
     ("hot-corners", "Bottom left corner", "hot corners active screen corners mission control expose app overview show desktop"),
     ("hot-corners", "Bottom right corner", "hot corners active screen corners mission control expose app overview show desktop"),
     ("keyboard", "Key Repeat", "key repeat typematic"),
-    ("keyboard", "Layout", "keymap language input source qwerty dvorak"),
+    ("keyboard", "Keyboard layout", "keymap language input source qwerty dvorak"),
     ("keyboard", "Caps Lock is another Control key", "remap caps ctrl"),
     ("keyboard", "Press Control twice for keyboard hints", "ctrl ctrl hints"),
     ("keyboard", "Profile", "mac windows beos shortcuts keys"),
@@ -414,7 +414,7 @@ pub fn context() -> (Option<WindowInfo>, Vec<Item>) {
     };
     let front = windows.iter().find(|w| w.focused).cloned();
     for info in shortcuts::SHORTCUTS.iter().filter(|i| i.action != olo_protocol::Shortcut::Palette) {
-        let keys = shortcuts::keys_for(info, &profile);
+        let keys = shortcuts::working_keys(info.id, &profile);
         // (Deskbar's fold said as it stands: Hide Deskbar, Show Deskbar; off
         // everywhere but the top right, saying why.)
         let (title, subtitle, fold_enabled) = match info.action {

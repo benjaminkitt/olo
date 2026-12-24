@@ -113,6 +113,7 @@ pub fn screen_info_for(name: &str, running: Option<&Screen>, title: Option<Strin
 
 enum LocalInputCmd {
     Events(Vec<SyntheticEvent>),
+    Text(String),
     Release { final_events: Vec<SyntheticEvent>, lock: Option<ControlLock>, done: Arc<(Mutex<bool>, Condvar)> },
 }
 
@@ -255,13 +256,18 @@ fn spawn_bound_input_worker(name: String, pinned: PinnedSession, timeout: Durati
                     while let Ok(next) = rx.try_recv() {
                         match next {
                             LocalInputCmd::Events(more) => events.extend(more),
-                            release @ LocalInputCmd::Release { .. } => {
-                                pending = Some(release);
+                            other => {
+                                pending = Some(other);
                                 break;
                             }
                         }
                     }
                     send_input_batch_to(&mut client, &pinned, &name, events, timeout);
+                }
+                LocalInputCmd::Text(text) => {
+                    // (Once: a reply that was lost is no reason to type it
+                    // twice.)
+                    send_input_to(&mut client, &pinned, &name, &Request::InsertText { text }, 1, timeout);
                 }
                 LocalInputCmd::Release { final_events, mut lock, done } => {
                     if !final_events.is_empty() {
@@ -293,6 +299,10 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
         return true;
     }
     let max_attempts = if is_retry_safe(&events) { 2 } else { 1 };
+    send_input_to(client, pinned, name, &Request::Synthetic { events }, max_attempts, timeout)
+}
+
+fn send_input_to(client: &mut Option<Client>, pinned: &PinnedSession, name: &str, input: &Request, max_attempts: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     for _ in 0..max_attempts {
         if Instant::now() >= deadline || !pinned.is_alive() {
@@ -319,7 +329,7 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
         }
         let Some(c) = client.as_mut() else { return false };
         c.set_deadline(deadline);
-        match c.request(&Request::Synthetic { events: events.clone() }) {
+        match c.request(input) {
             Ok(Reply::Ok) => return true,
             Err(olo_protocol::ClientError::Server(message)) => {
                 // Explicit server refusal: never retry.
@@ -1274,6 +1284,16 @@ impl ScreenSource for LocalScreenSource {
         }
     }
 
+    fn takes_text(&self) -> bool {
+        true
+    }
+
+    fn send_text(&self, text: String) {
+        if let Some(session) = self.control.lock().unwrap_or_else(|e| e.into_inner()).active.as_ref() {
+            let _ = session.input_tx.send(LocalInputCmd::Text(text));
+        }
+    }
+
     fn join_clipboard(&self) -> Option<Box<dyn Send>> {
         let display = self.control.lock().unwrap_or_else(|e| e.into_inner()).active.as_ref().map(|s| s.wayland_display.clone())?;
         Some(Box::new(clip::join_display(display)))
@@ -1781,6 +1801,31 @@ mod tests {
         writeln!(peer, "{{\"type\":\"ok\"}}").unwrap();
         std::thread::sleep(budget);
         assert!(matches!(client.request(&Request::OwnInput), Err(olo_protocol::ClientError::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut), "input request got a new deadline after connect");
+    }
+
+    /// Text and keys reach the screen in the order they were typed, though
+    /// keys that wait are sent together.
+    #[test]
+    fn text_goes_to_the_screen_in_its_place_among_the_keys() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::text_goes_to_the_screen_in_its_place_among_the_keys")) {
+            return;
+        }
+        let listener = UnixListener::bind("text.sock").unwrap();
+        let pinned = PinnedSession::pin(std::process::id() as i32, "text.sock".into());
+        let (input, worker) = spawn_bound_input_worker("text".into(), pinned, LONG_ENOUGH).unwrap();
+        let events = |key| vec![SyntheticEvent::Key { key, pressed: true }, SyntheticEvent::Key { key, pressed: false }];
+        for sent in [LocalInputCmd::Events(events(30)), LocalInputCmd::Text("ü".into()), LocalInputCmd::Events(events(48))] {
+            input.send(sent).unwrap();
+        }
+        drop(input);
+        let (peer, _) = listener.accept().unwrap();
+        let mut said = Vec::new();
+        for line in BufReader::new(&peer).lines() {
+            said.push(serde_json::from_str::<Request>(&line.unwrap()).unwrap());
+            writeln!(&peer, "{{\"type\":\"ok\"}}").unwrap();
+        }
+        assert_eq!(said, [Request::OwnInput, Request::Synthetic { events: events(30) }, Request::InsertText { text: "ü".into() }, Request::Synthetic { events: events(48) }]);
+        worker.join().unwrap();
     }
 
     #[test]

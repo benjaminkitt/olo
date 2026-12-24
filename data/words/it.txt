@@ -6045,7 +6045,7 @@ English (UK)
 Inglese (Regno Unito)
 
 English (US)
-Inglese (Stati Uniti)
+Inglese (USA)
 
 Enhancement
 Miglioramento
@@ -9870,6 +9870,86 @@ Avvio…
 
 Layout:
 Disposizione:
+
+Keyboard layout:
+Disposizione tastiera:
+
+Keyboard:
+Tastiera:
+
+Keyboard: {}
+Tastiera: {}
+
+This Computer: {}
+Questo computer: {}
+
+Other Layouts…
+Altre disposizioni…
+
+Keyboard Layouts
+Disposizioni di tastiera
+
+Use Layout
+Usa disposizione
+
+Rare Layouts
+Disposizioni rare
+
+No Layouts Found
+Nessuna disposizione trovata
+
+Language, country or layout
+Lingua, paese o disposizione
+
+Try a language, a country or a layout’s name.
+Prova con una lingua, un paese o il nome di una disposizione.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo non è riuscito a leggere l’elenco delle disposizioni di tastiera di questo computer.
+
+{n} layouts
+one: {n} disposizione
+other: {n} disposizioni
+
+{n} layouts. Search finds rare ones too.
+one: {n} disposizione. La ricerca trova anche quelle rare.
+other: {n} disposizioni. La ricerca trova anche quelle rare.
+
+{}: keyboards there use {} too.
+{}: anche lì le tastiere usano {}.
+
+Couldn’t load {}. Olo is using {}.
+Impossibile caricare {}. Olo sta usando {}.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+La disposizione di questo computer ora è {}. Olo la userà al prossimo avvio. Per usarla subito, sceglila qui sopra.
+
+This computer also lists {}. To use another layout, choose it above.
+Questo computer elenca anche {}. Per usare un’altra disposizione, sceglila qui sopra.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+Questo computer elenca {}, che non scrive dalla A alla Z. Olo sta usando Inglese (USA).
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+Questo computer elenca {}, che non scrivono dalla A alla Z. Olo sta usando Inglese (USA).
+
+The login screen uses this computer’s layout, {}.
+La schermata di accesso usa la disposizione di questo computer: {}.
+
+This computer’s keyboard is {}
+Tastiera di questo computer: {}
+
+Olo is set to English (US).
+Olo è impostato su Inglese (USA).
+
+Keep English (US)
+Mantieni Inglese (USA)
+
+“{}” uses these keys on this layout.
+“{}” usa questi tasti con questa disposizione.
+
+No key types {} on this layout.
+Con questa disposizione nessun tasto scrive {}.
 
 Lead Agent Configuration
 Configurazione dell’agente principale

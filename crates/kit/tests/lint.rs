@@ -1688,7 +1688,7 @@ fn a_pinned_bar_says_its_menus_said_as_theyre_used() {
             let window = cx.window_id();
             cx.looper().handle().post(move |looper| {
                 olo_kit::with_window_on(looper, window, |cx| {
-                    let key = olo_kit::Keystroke { modifiers: Default::default(), key: "f13".into(), key_char: None };
+                    let key = olo_kit::Keystroke { modifiers: Default::default(), key: "f13".into(), key_char: None, names: None, composing: false };
                     let _ = olo_kit::menu::shortcut_command(cx, &key);
                 });
             });
@@ -2069,7 +2069,7 @@ fn settings_asked_for_by_command_are_the_asking_windows_own() {
     let mut profile = olo_protocol::shortcuts::KeyboardProfile::builtin(olo_protocol::shortcuts::Platform::Mac);
     profile.shortcuts.insert("app.settings".into(), vec!["F6".into()]);
     olo_kit_base::keys::set(&profile);
-    let f6 = olo_kit::Keystroke { modifiers: Default::default(), key: "f6".into(), key_char: None };
+    let f6 = olo_kit::Keystroke { modifiers: Default::default(), key: "f6".into(), key_char: None, names: None, composing: false };
     let taken = olo_kit::keys::opens_settings(&f6, false);
     olo_kit_base::keys::set(&olo_protocol::shortcuts::KeyboardProfile::builtin(olo_protocol::shortcuts::Platform::Mac));
     assert!(taken, "F6, bound to Settings, opens them");

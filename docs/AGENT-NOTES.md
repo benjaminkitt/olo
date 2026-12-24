@@ -1034,6 +1034,23 @@ for the later, forwarded launch. Its Rust wrapper guards each line the
 driver prints (75 s) rather than the whole run, so a slow host doesn't
 fail a run that works.
 
+### A test desktop on another keyboard layout (2026-12-22, #222)
+
+- A test desktop never reads this computer's layout. Give it a made-up
+  computer: a folder with `etc/vconsole.conf` (`XKBLAYOUT="de,fr"` and
+  `XKBVARIANT=",bepo"`), named in `OLO_KEYBOARD_ROOT` when the desktop
+  starts, and `"layout_from_computer": true` in its keyboard settings.
+  HACKING, "Keyboard layouts", has the other files it reads.
+- `tsession type` and `tsession key` send the keys of a US keyboard. On
+  Dvorak, `tsession type NAME german` types something else: translate the
+  text to the US keys that type it there first.
+- For a layout xkb can't load, copy `/usr/share/X11/xkb`, break one file
+  in its `symbols`, and start the desktop with `XKB_CONFIG_ROOT` naming
+  the copy.
+- For the login screen, start the desktop with `OLO_GREETER=1` and run
+  `olo-greeter` with `OLO_LOGIN_SOCKET` naming a socket of a stand-in
+  that speaks `olo-login`'s JSON lines.
+
 ### Restart, Shut Down and Sleep on a test desktop asked this computer (2026-12-20, #162)
 
 Until #162, Deskbar's Restart, Shut Down and Sleep asked logind on the

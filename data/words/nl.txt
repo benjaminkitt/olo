@@ -9871,6 +9871,86 @@ Starten…
 Layout:
 Indeling:
 
+Keyboard layout:
+Toetsenbordindeling:
+
+Keyboard:
+Toetsenbord:
+
+Keyboard: {}
+Toetsenbord: {}
+
+This Computer: {}
+Deze computer: {}
+
+Other Layouts…
+Andere indelingen…
+
+Keyboard Layouts
+Toetsenbordindelingen
+
+Use Layout
+Indeling gebruiken
+
+Rare Layouts
+Zeldzame indelingen
+
+No Layouts Found
+Geen indelingen gevonden
+
+Language, country or layout
+Taal, land of indeling
+
+Try a language, a country or a layout’s name.
+Probeer een taal, een land of de naam van een indeling.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo kon de lijst met toetsenbordindelingen van deze computer niet lezen.
+
+{n} layouts
+one: {n} indeling
+other: {n} indelingen
+
+{n} layouts. Search finds rare ones too.
+one: {n} indeling. Zoeken vindt ook zeldzame.
+other: {n} indelingen. Zoeken vindt ook zeldzame.
+
+{}: keyboards there use {} too.
+{}: toetsenborden daar gebruiken ook {}.
+
+Couldn’t load {}. Olo is using {}.
+{} kon niet worden geladen. Olo gebruikt {}.
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+De indeling van deze computer is nu {}. Olo gebruikt die bij de volgende start. Kies de indeling hierboven als u die nu wilt gebruiken.
+
+This computer also lists {}. To use another layout, choose it above.
+De lijst van deze computer bevat ook {}. Kies hierboven een andere indeling als u die wilt gebruiken.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+Op deze computer staat {} in de lijst. Daarmee kunt u A tot en met Z niet typen. Olo gebruikt Engels (VS).
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+Op deze computer staan {} in de lijst. Daarmee kunt u A tot en met Z niet typen. Olo gebruikt Engels (VS).
+
+The login screen uses this computer’s layout, {}.
+Het aanmeldscherm gebruikt de indeling van deze computer: {}.
+
+This computer’s keyboard is {}
+Toetsenbord van deze computer: {}
+
+Olo is set to English (US).
+Olo is ingesteld op Engels (VS).
+
+Keep English (US)
+Engels (VS) behouden
+
+“{}” uses these keys on this layout.
+“{}” gebruikt deze toetsen bij deze indeling.
+
+No key types {} on this layout.
+Bij deze indeling typt geen enkele toets {}.
+
 Lead Agent Configuration
 Instellingen van de hoofdagent
 

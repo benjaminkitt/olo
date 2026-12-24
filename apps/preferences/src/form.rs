@@ -153,7 +153,7 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
     }
 
     /// In each box being built: `set`, the setting as it is now.
-    fn probe(&mut self, set: impl Fn(&mut Settings) + 'static) {
+    pub fn probe(&mut self, set: impl Fn(&mut Settings) + 'static) {
         if self.boxes.is_empty() || !self.resets {
             return;
         }

@@ -1551,7 +1551,11 @@ fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
     items.extend(p.icons.iter().filter(|i| i.whole).map(|i| i.rect).filter(|r| !in_line(*r)).map(|r| (r, r.center().y, "an icon".to_owned())));
     for (r, middle, name) in items {
         let Some(band) = band_of(p, r) else { continue };
-        let d = middle - band.center().y;
+        // Lines one over the other in one band (the two characters on a
+        // key of a keyboard's picture) are centred in it together.
+        let stacked = p.texts.iter().map(caps).filter(|t| (t.center().y - middle).abs() > SAME && t.x_range().intersects(r.x_range()) && band.contains_rect(*t));
+        let all = stacked.fold(r, |all, t| all.union(t));
+        let d = if all == r { middle } else { all.center().y } - band.center().y;
         if d.abs() > 1.0 {
             let way = if d > 0.0 { "low" } else { "high" };
             let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: centre it", d.abs(), band.height());
@@ -1803,6 +1807,26 @@ mod tests {
         let mut cells = on(11.0, 12.0);
         cells.grids = vec![Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0))];
         assert_eq!(found(&cells, 2.0).len(), 1);
+    }
+
+    /// Two characters on one key, one over the other, are centred on it
+    /// together: neither is found by itself. The two set low are, and so
+    /// is one alone where the lower of two stands.
+    #[test]
+    fn two_lines_in_one_band_are_centred_together() {
+        let key = Rect::from_min_max(pos2(20.0, 20.0), pos2(49.0, 47.0));
+        let on = |label: &str, size: f32, middle: f32| Text {
+            rect: Rect::from_min_max(pos2(31.0, middle - size * 0.7), pos2(38.0, middle + size * 0.7)),
+            baseline: middle + size * CAP_HEIGHT / 2.0,
+            middle,
+            left: 31.0,
+            label: label.into(),
+            size,
+        };
+        let found = |texts: Vec<Text>| review(&Parts { texts, whole_covers: vec![key], ..Parts::default() }, 400.0, 300.0, 2.0).into_iter().filter(|f| f.kind == "off-centre").count();
+        assert_eq!(found(vec![on("1", 13.0, 38.0), on("!", 9.0, 26.5)]), 0);
+        assert!(found(vec![on("1", 13.0, 40.5), on("!", 9.0, 29.0)]) > 0);
+        assert_eq!(found(vec![on("1", 13.0, 38.0)]), 1);
     }
 
     /// A title laid out past its room, over the buttons beside it, is

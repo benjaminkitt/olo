@@ -79,6 +79,33 @@ fn a_menu_group_takes_both_presses_before_the_focused_view_and_checks_the_live_c
     w.close();
 }
 
+/// ⌘/ and ⇧⌘7 are the same keys on a German keyboard, so two groups that
+/// begin with them are one there: each did nothing for half of the seconds.
+#[test]
+fn groups_begun_by_the_same_keys_of_a_layout_are_one() {
+    use olo_protocol::letters::{Letters, set_current};
+    let _lint = Lint::new();
+    let german = Letters::of(olo_kit::keyboard_layout("de", "").expect("this computer has no layout de"));
+    set_current(german.clone());
+    keys::set_app_id("olo.armada");
+    let mut profile = olo_protocol::KeyboardProfile::default();
+    profile.shortcuts.insert("armada.mode".into(), vec!["Cmd+Slash M".into()]);
+    profile.shortcuts.insert("armada.lock".into(), vec!["Shift+Cmd+7 L".into()]);
+    keys::set(&profile);
+    let w = olo_kit::open_window(WindowOptions::new("Keys", 360., 240.), |_| Target { focus: FocusHandle::new(), enabled: true, seen: Vec::new() });
+    ask(&w, |v, cx| v.focus.focus(cx));
+    let first = Keystroke { names: Some(german.read("Shift+Cmd+7".parse().unwrap())), ..Keystroke::parse("ctrl-shift-7").unwrap() };
+    for second in ["m", "l"] {
+        for keystroke in [first.clone(), Keystroke::parse(second).unwrap()] {
+            ask(&w, move |_, cx| cx.headless_key_event(KeyDownEvent { keystroke, is_held: false })).recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+    }
+    let seen = ask(&w, |v, _| v.seen.clone());
+    set_current(Letters::default());
+    w.close();
+    assert_eq!(seen, ["mode.switch", "agent.toggle_lock"]);
+}
+
 #[test]
 fn a_picture_without_a_bar_takes_the_terminal_command_key_on_first_offer_and_refresh() {
     use olo_kit::{WindowCx, menu};

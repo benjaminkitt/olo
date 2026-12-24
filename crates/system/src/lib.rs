@@ -38,6 +38,7 @@ pub mod gpu_load;
 pub mod gpu_tuning;
 pub mod gpus;
 pub mod hid_monitor;
+pub mod host_keyboard;
 pub mod hosts;
 pub mod kernel_tuning;
 pub mod keyring_prompt;
@@ -71,6 +72,7 @@ pub mod splash;
 pub mod systemd;
 pub mod tilt;
 pub mod time;
+pub mod xkb_registry;
 
 mod bus;
 

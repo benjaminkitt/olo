@@ -74,7 +74,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use olo_protocol::shortcuts::Tile;
+use olo_protocol::{letters::Letters, shortcuts::Tile};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -179,8 +179,9 @@ const SHADOW: u8 = 76;
 /// Font size (logical points) for the lock header and extra line labels.
 const LABEL_FONT: f32 = 11.0;
 
-/// The nine screen places in reading order (the 3 × 3 block at the left of
-/// a QWERTY keyboard; key positions match `hints::letter` on every layout).
+/// The nine screen places in reading order, and the key of each by its
+/// letter on a US keyboard: the 3 × 3 block at its left. They stay those
+/// keys on every layout ([`cap`] is what is written on them).
 const PLACES: [(Place, char); 9] = [
     (Place::Tile(Tile::TopLeft), 'q'),
     (Place::Tile(Tile::Top), 'w'),
@@ -197,10 +198,24 @@ const PLACES: [(Place, char); 9] = [
 /// first (`'u'` is skipped when a locked window uses `'u'` for Unlock).
 const WINDOWS: &str = "jklhuiopynmbgtrfv";
 
+/// The letter a US keyboard has on `key`, as [`PLACES`] and [`WINDOWS`]
+/// name it.
+fn us_letter(key: u32) -> Option<char> {
+    Letters::default().letter(key)
+}
+
+/// What the layout in use has on the key of `letter`, one of a US
+/// keyboard's: on Dvorak the first of the nine places is ' and not Q.
+fn cap(letter: char) -> char {
+    let here = olo_protocol::letters::current();
+    olo_protocol::letters::typing_keys().find(|key| us_letter(*key) == Some(letter)).and_then(|key| here.cap(key)).unwrap_or(letter)
+}
+
 /// One key entry shown on the drag guide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideEntry {
     pub place: Place,
+    /// Its key's letter on a US keyboard.
     pub letter: char,
     /// Words shown beside the key cap for lines below the screen picture
     /// (`"Unlock"` or a window's title); `None` for the nine screen places.
@@ -232,7 +247,8 @@ pub struct GuideLayout {
 }
 
 impl GuideLayout {
-    /// The place bound to key letter `c`, if listed on the guide.
+    /// The place on the key a US keyboard has `c` on, if listed on the
+    /// guide.
     pub fn place_for(&self, c: char) -> Option<Place> {
         self.entries.iter().find(|e| e.letter == c).map(|e| e.place)
     }
@@ -257,7 +273,7 @@ impl GuideLayout {
                 (tag, e.letter, e.label.clone().unwrap_or_default())
             })
             .collect();
-        (self.auto, self.lit, rows)
+        (self.auto, self.lit, olo_protocol::letters::generation(), rows)
     }
 }
 
@@ -729,7 +745,7 @@ static PICTURES_MADE: AtomicU64 = AtomicU64::new(0);
 static ELEMENTS_PLACED: AtomicU64 = AtomicU64::new(0);
 
 /// Cache key for a rendered guide panel at the current scale and theme.
-type GuideKey = (bool, Option<char>, Vec<(u8, char, String)>);
+type GuideKey = (bool, Option<char>, u64, Vec<(u8, char, String)>);
 
 /// Cached guide pictures for the current `(scale_millis, theme_generation)`.
 #[derive(Default)]
@@ -838,7 +854,7 @@ pub fn guide_pixmap(p: &olo_theme::Palette, guide: &GuideLayout, s: f64) -> Opti
     let paint = tiny_skia::PixmapPaint::default();
     let id_xf = tiny_skia::Transform::identity();
     for (idx, entry) in guide.entries.iter().take(PLACES.len()).enumerate() {
-        let cap = crate::hints::key_cap(p, entry.letter, s, guide.lit == Some(entry.letter));
+        let cap = crate::hints::key_cap(p, cap(entry.letter), s, guide.lit == Some(entry.letter));
         let (cw, ch) = (cap.width() as i32, cap.height() as i32);
         let cx = col_cx[idx % 3] - cw / 2;
         let cy = row_cy[idx / 3] - ch / 2;
@@ -855,7 +871,7 @@ pub fn guide_pixmap(p: &olo_theme::Palette, guide: &GuideLayout, s: f64) -> Opti
         rect(&mut pm, pad, dy, sw, u, div_dark, 255);
         rect(&mut pm, pad, dy + u, sw, u, lit, 255);
 
-        let caps: Vec<Pixmap> = lines.iter().map(|e| crate::hints::key_cap(p, e.letter, s, false)).collect();
+        let caps: Vec<Pixmap> = lines.iter().map(|e| crate::hints::key_cap(p, cap(e.letter), s, false)).collect();
         let rh = px(ROW_H as f64);
         let pitch = px((ROW_H + ROW_GAP) as f64);
         let cap_col_w = caps.iter().map(|c| c.width() as i32).max().unwrap_or(rh).max(rh);
@@ -1930,7 +1946,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if chord.alt && !typing_level {
             return false;
         }
-        let place = if typing_level { None } else { crate::hints::letter(key).and_then(|c| snap.guide.place_for(c)) };
+        let place = if typing_level { None } else { us_letter(key).and_then(|c| snap.guide.place_for(c)) };
         if snap.by_keys {
             const ESC: u32 = 1;
             match place {
@@ -1991,7 +2007,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 .entries
                 .iter()
                 .map(|e| olo_protocol::SnapPad {
-                    letter: e.letter.to_ascii_uppercase().to_string(),
+                    letter: cap(e.letter).to_ascii_uppercase().to_string(),
                     place: e.place.name(),
                     x: e.rect.loc.x,
                     y: e.rect.loc.y,

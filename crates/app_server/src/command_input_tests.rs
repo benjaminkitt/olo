@@ -4,7 +4,7 @@ use std::{path::Path, time::Instant};
 
 use olo_protocol::{Reply, Request, shortcuts::CommandShortcut};
 
-use crate::test_panels::{HANG_GUARD, Rig, isolated_with_env};
+use crate::test_panels::{HANG_GUARD, Rig, isolated, isolated_with_env};
 
 const CTRL: u32 = 29;
 const ALT: u32 = 56;
@@ -46,7 +46,7 @@ fn a_command_starts_its_program_apart_and_is_reaped() {
         let out = dir.join("started");
         let program = stand_in(&dir, &out);
         let mut rig = Rig::start();
-        let speak = CommandShortcut { name: "Speak".into(), command: format!("{program} 'one arg'"), keys: vec!["Ctrl+Alt+T".into()] };
+        let speak = CommandShortcut { name: "Speak".into(), command: format!("{program} 'one arg'"), keys: vec!["Ctrl+Alt+T".into()], ..Default::default() };
         assert_eq!(set(&mut rig, vec![speak]), Reply::Ok);
 
         rig.state.press_physical(&[CTRL, ALT, T]);
@@ -84,7 +84,7 @@ fn a_command_stays_on_the_muted_screen_that_started_it() {
         let out = dir.join("started");
         let mut rig = Rig::start();
         rig.state.socket_name = Some("wayland-dana".into());
-        let row = CommandShortcut { name: "Read".into(), command: stand_in(&dir, &out), keys: vec!["Ctrl+Alt+T".into()] };
+        let row = CommandShortcut { name: "Read".into(), command: stand_in(&dir, &out), keys: vec!["Ctrl+Alt+T".into()], ..Default::default() };
         assert_eq!(set(&mut rig, vec![row]), Reply::Ok);
         rig.state.press_physical(&[CTRL, ALT, T]);
         until("an isolated launch", || out.exists());
@@ -105,8 +105,8 @@ fn commands_stay_off_while_locked_and_a_waiting_second_key_is_let_go() {
         let program = stand_in(&dir, &dir.join("started"));
         let mut rig = Rig::start();
         let commands = vec![
-            CommandShortcut { name: "Speak".into(), command: program.clone(), keys: vec!["Ctrl+Alt+T".into()] },
-            CommandShortcut { name: "Two keys".into(), command: program, keys: vec!["Ctrl+Alt+Y U".into()] },
+            CommandShortcut { name: "Speak".into(), command: program.clone(), keys: vec!["Ctrl+Alt+T".into()], ..Default::default() },
+            CommandShortcut { name: "Two keys".into(), command: program, keys: vec!["Ctrl+Alt+Y U".into()], ..Default::default() },
         ];
         assert_eq!(set(&mut rig, commands), Reply::Ok);
 
@@ -147,17 +147,17 @@ fn commands_stay_off_while_locked_and_a_waiting_second_key_is_let_go() {
 
 #[test]
 fn a_bad_row_is_refused_with_its_reason_and_others_bind() {
-    isolated_with_env("input_handler::command_input_tests::a_bad_row_is_refused_with_its_reason_and_others_bind", &[], || {
+    isolated("input_handler::command_input_tests::a_bad_row_is_refused_with_its_reason_and_others_bind", || {
         let mut rig = Rig::start();
-        let good = |name: &str, keys: &str| CommandShortcut { name: name.into(), command: "/bin/true".into(), keys: vec![keys.into()] };
+        let good = |name: &str, keys: &str| CommandShortcut { name: name.into(), command: "/bin/true".into(), keys: vec![keys.into()], ..Default::default() };
         let refused = |rig: &mut Rig, row: CommandShortcut| match set(rig, vec![good("First", "Ctrl+Alt+T"), row, good("Last", "Ctrl+Alt+U")]) {
             Reply::Error { message } => message,
             other => panic!("expected a refusal, got {other:?}"),
         };
         // Its reason, never its arguments.
-        let missing = refused(&mut rig, CommandShortcut { name: "Missing".into(), command: "/nowhere/speak --secret".into(), keys: vec!["Ctrl+Alt+Y".into()] });
+        let missing = refused(&mut rig, CommandShortcut { name: "Missing".into(), command: "/nowhere/speak --secret".into(), keys: vec!["Ctrl+Alt+Y".into()], ..Default::default() });
         assert!(missing.contains("“Missing”") && !missing.contains("secret"), "{missing}");
-        let quoting = refused(&mut rig, CommandShortcut { name: "Quotes".into(), command: "/bin/true 'secret".into(), keys: vec!["Ctrl+Alt+Y".into()] });
+        let quoting = refused(&mut rig, CommandShortcut { name: "Quotes".into(), command: "/bin/true 'secret".into(), keys: vec!["Ctrl+Alt+Y".into()], ..Default::default() });
         assert!(quoting.contains("quotes") && !quoting.contains("secret"), "{quoting}");
         let lock = refused(&mut rig, good("Locker", "Ctrl+Cmd+Q"));
         assert!(lock.contains("locking the screen"), "{lock}");
@@ -173,14 +173,20 @@ fn a_bad_row_is_refused_with_its_reason_and_others_bind() {
         let unsaved = set(&mut rig, vec![]);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(&unsaved, Reply::Error { message } if message.contains("could not be saved")), "{unsaved:?}");
-        assert_eq!(rig.state.commands, [good("Kept", "Ctrl+Alt+T")], "the live commands changed though the save failed");
+        assert!(matches!(rig.state.commands.as_slice(), [kept] if kept.is(&good("Kept", "Ctrl+Alt+T"))), "the live commands changed though the save failed");
 
         // A bad row written into the file by hand: both good rows bind,
-        // the bad one's keys stay free, and the settings are untouched.
-        let rows = [good("First", "Ctrl+Alt+T"), CommandShortcut { name: "Missing".into(), command: "/nowhere/speak".into(), keys: vec!["Ctrl+Alt+Y".into()] }, good("Last", "Ctrl+Alt+U")];
+        // the bad one's keys stay free, and nothing else of the settings
+        // is changed.
+        let rows = [
+            good("First", "Ctrl+Alt+T"),
+            CommandShortcut { name: "Missing".into(), command: "/nowhere/speak".into(), keys: vec!["Ctrl+Alt+Y".into()], ..Default::default() },
+            good("Last", "Ctrl+Alt+U"),
+        ];
         std::fs::create_dir_all(crate::desktop::commands_path().parent().unwrap()).unwrap();
         std::fs::write(crate::desktop::commands_path(), serde_json::to_vec(&rows).unwrap()).unwrap();
-        let settings = rig.state.settings.clone();
+        let mut settings = rig.state.settings.clone();
+        settings.keyboard.command_keys = vec!["Ctrl+Alt+T".into(), "Ctrl+Alt+U".into()];
         drop(rig);
         let mut rig = Rig::start();
         rig.wait_for_commands();

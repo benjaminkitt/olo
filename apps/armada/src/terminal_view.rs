@@ -2269,8 +2269,10 @@ mod tests {
         });
         ask(&window, |_, _| ());
 
-        let key =
-            |name: &str, control: bool| KeyDownEvent { keystroke: Keystroke { key: name.into(), modifiers: olo_kit::Modifiers { control, ..Default::default() }, key_char: None }, is_held: false };
+        let key = |name: &str, control: bool| KeyDownEvent {
+            keystroke: Keystroke { key: name.into(), modifiers: olo_kit::Modifiers { control, ..Default::default() }, key_char: None, names: None, composing: false },
+            is_held: false,
+        };
         let (enter, interrupt) = (key("enter", false), key("c", true));
         ask(&window, move |t, cx| {
             t.insert_text("ls -la", cx);

@@ -4935,9 +4935,14 @@ it.
   choice over the field, its words on the field's (the menu as far left
   of the field as its check column, and as much wider): `menu::popup_over`;
   that column covers the end of a label 10 points away, so
-  `label_shown_open()` starts a lone field 22 pt after its label.
+  `label_shown_open()` starts a field 22 pt after its label: a lone
+  one, or several that `line_up` puts under one another.
   This leaves 6 pt clear when the menu opens. See Camera's Timer
-  and the Speed field in the Controls example. `opens_below()` hangs
+  and the Speed field in the Controls example. `parted([1])` draws a line
+  before that choice, for groups that need no heading.
+  `on_desktop()` is for a field that stands on the desktop and not on a
+  panel, as the login screen's do: its label takes the ink of the words
+  there. `opens_below()` hangs
   the menu under the field instead, as a menu button's hangs, at least
   as wide as the field, its current choice checked and lit
   (`menu::popup_hung`): for a field in a head row or a tool bar, and
@@ -7241,6 +7246,11 @@ it.
     chosen already or not, after `on_choose`. A page chosen with the
     arrow keys keeps the keyboard in the sidebar, and a page pressed
     gives it to the page: the app does the second in `on_press`.
+  - `ColumnListView::driven(field.is_focused(cx))` is for a list whose
+    selection follows the keys of a field beside it (Search in the
+    Keyboard Layouts dialog, which passes Up, Down and the Page keys on).
+    The field keeps the keyboard, so the list has `keyboard(false)`, and
+    its selected row is drawn as in a list that has it.
   - `ColumnListView::bare()` draws the list without its well, on the
     ground behind it, with a scroll bar only while its rows don't fit.
     Scrolled off its top it draws the sidebar's edge line across its
@@ -9157,8 +9167,10 @@ with `--revert-plymouth`.
   app_server has said which display is main, the first window has it.
   The greeter's own app_server picks the main display from its own
   settings, so without a choice saved there it is the first display
-  connected. It remembers who logged in last and their session
-  (`$XDG_STATE_HOME/olo/greeter.json`, in `/var/lib/olo-greeter`). It
+  connected. It remembers who logged in last, their session and the
+  keyboard layout chosen (`$XDG_STATE_HOME/olo/greeter.json`, in
+  `/var/lib/olo-greeter`; "Keyboard layouts" has the row under the
+  panel). It
   used to put the panel on the first display in a hash map's order,
   which changed from one start to the next (2026-12-15).
 * **Remote Desktop before sign-in** (#152; the service's side is in
@@ -10771,7 +10783,9 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
   edges are its lengths', nor a piece of a line set in pieces, which
   starts where the piece before it on its line ends: “· Not saved”
   after each name in Save All's report),
-  `off-centre` (text or an icon off-centre in the band it sits in; only
+  `off-centre` (text or an icon off-centre in the band it sits in, or
+  lines one over the other in a band, such as the two characters on a
+  key of a keyboard's picture, when all of them together are; only
   bands no clip cuts, since a card at the foot of a scroll view is
   centred in the whole of it, not in what shows, and only icons no clip
   cuts: a row's half scrolled under a menu bar isn't in the bar's
@@ -13906,6 +13920,430 @@ Chrome and other programs bind the seat at the version they know: those
 at 9 or under repeat by their own timers still, and a late release can
 still type their key again.
 
+## Keyboard layouts (olo_system host_keyboard and xkb_registry, olo_protocol letters.rs, app_server computer_layout.rs, Preferences keyboard_layouts.rs)
+
+`KeyboardSettings` holds one layout as xkb names it: `layout` ("us"),
+`variant` ("dvorak", or empty) and `options` ("compose:ralt"). While
+`layout_from_computer` is on, app_server reads the first two from the
+computer at each start. If the computer's layout has changed since,
+Preferences shows the layout in use by its name and offers the new one.
+app_server never takes the computer's options.
+
+**A new desktop starts on the computer's layout.** Olo used to start on
+a US keyboard whatever the computer was set to (#222: a Dvorak typist got
+QWERTY, on the login screen too). `host_keyboard::sources` reads the
+layout from these places, and the first one that names any counts:
+
+1. the person's GNOME (`~/.config/dconf/user`): the input source used
+   last (`mru-sources`), then the others (`sources`);
+2. their Plasma (`~/.config/kxkbrc`), unless its `Use` is off;
+3. the administrator's dconf databases, in the order
+   `/etc/dconf/profile/user` has them;
+4. the system: `/etc/vconsole.conf` (`XKBLAYOUT`),
+   `/etc/X11/xorg.conf.d/00-keyboard.conf`, `/etc/default/keyboard`
+   (Debian and Ubuntu), and last `KEYMAP`, all that an Arch set up by
+   hand has, by systemd's `kbd-model-map` or by its own name.
+
+Olo reads these files in process and only up to a set size. It passes
+over one that is damaged or isn't a plain file. A place whose layouts
+type no Latin letters is passed over too, for the next one that has a
+Latin layout.
+
+**Olo goes by the first of them that types A to Z** (13 of the letters or
+more without modifiers: `letters::is_latin`). Olo can't switch between two
+layouts yet, and with Russian alone nobody could type a password in Latin
+letters. A computer that lists Russian and nothing else gets English (US).
+
+**A layout set by name turns `layout_from_computer` off.** Any
+`Request::SetSettings` that changes the layout or variant to something
+other than the computer's does it (`computer_layout::settle_choice`), so a
+client that doesn't know the field can't undo the person's choice. Turning
+the field on again takes the computer's layout. For both, a thread reads
+the computer's files (`ask_the_computer`), because a home folder can be
+slow to answer. Its answer counts only while no other layout has been
+chosen since. Settings with the layout they already had never change it,
+even when the computer's is another one by then.
+
+**A layout that xkb can't load leaves the one in use as it was.**
+app_server tries it again when someone chooses it again, and never at a
+change of another setting. For the one that is set already, a program sends
+`Request::LoadKeyboardLayout` (`Prefs::choose_layout`), because the same
+settings change nothing. Where Olo goes by the computer's layout, that reads
+the computer's again too.
+
+**Someone who used Olo before it read these keeps `us`.** Their settings
+file has no `layout_from_computer`. Where the computer's layout types
+something else, app_server shows them one notice with `Keep English (US)`
+and `Use …` (`offer_computer_layout`), then writes the field so that the
+notice never comes back. A click on it opens Preferences ▸ Keyboard.
+`Use German` gives them German: followed if the computer still has it, and
+otherwise set by its name. Choosing a layout anywhere else closes the
+notice, or stops it if it hasn't been shown yet. A file with any other
+layout is taken as their choice, with no notice.
+
+**The login screen always has the system's layout** (4, above). Its
+app_server reads it at each start, whatever is in its own settings file.
+Headless and nested desktops and Agent Screens never read the computer's
+layout. `OLO_KEYBOARD_ROOT=DIR` gives a test a made-up computer: `DIR/etc`,
+`DIR/usr`, and the person's config folder at `DIR/config`.
+`OLO_GREETER=1` beside it makes a test desktop read what the login screen
+would.
+
+`Request::KeyboardLayouts` answers with the layout set, the one in use
+(they differ when xkb couldn't load the first), the computer's list for
+the person and the login screen's list. Each entry says whether xkb loads
+it and whether it is Latin.
+
+**An Agent Screen's keyboard is a US one** (`screen_settings`), whatever
+the person's is. `olo-screen key`, its typing and the viewer's keys all
+name a key by what a US keyboard types there. A character that no US key
+types, such as ü or д, goes from the viewer to the screen as text
+(`ScreenSource::send_text`), in its place among the keys. A screen on
+another computer takes no text yet, so there the key is pressed by its
+place. The first key of a character that two keys make (^ and E for ê)
+sends nothing: `Keystroke::composing` marks it.
+
+### Shortcuts go by the letter (olo_protocol letters.rs)
+
+A shortcut is stored with its key's place on a US keyboard (evdev's code:
+⌘C is 46). `letters::Letters` says which key that is on the layout in use,
+and it is the only place that does. app_server matches the desktop's
+shortcuts with it, the kit matches a program's (`olo_kit::keys::presses`),
+and every label is written with it. The file's own first comment has the
+order in which the keys are given out. The results worth knowing:
+
+- On Dvorak, ⌘C is the key that types C.
+- On German, Spanish, Italian and Portuguese, Back and Forward (⌘[ and
+  ⌘]) are the two keys right of L: ⌘Ö and ⌘Ä on German.
+- A symbol typed with Shift takes Shift along: ⌘/ is ⇧⌘7 on German.
+- A layout that types fewer than 13 of A to Z keeps the US places and
+  labels. Russian and Greek do.
+- Some layouts have no key for a shortcut, or two shortcuts for one key
+  (`shortcuts::shadowed`). Lock, the Palette and Activity Monitor keep
+  their keys from every other shortcut. After them a shortcut someone
+  recorded wins over a default, and a default that needs no borrowed Shift
+  wins over one that does. A shortcut loses its keys only to one that has
+  its own: three on one key in a row leave the first and the third working
+  where the second alone is in the way of both. Menus, the shortcuts sheet and the palette
+  leave out the keys that don't work (`shortcuts::working_keys`, for every
+  list of keys). Preferences keeps the row, dim, with the reason in its
+  tip.
+- A key no US name fits (German ß) is stored as 4096 and its place
+  (`Key4108`). A release from before 2026-12-22 leaves such a shortcut
+  alone.
+
+The same keys can have several names: ⌘/ and ⇧⌘7 on German, or a key by
+its place and by what it types. `Letters::settled` gives the one that
+app_server's keymap and the kit's groups go by. Two groups begun by the
+same keys are therefore one, and a shortcut with a part that no key types
+is never installed, so it can't begin a group.
+
+`KeyboardSettings::command_keys` has the keys of the person's own command
+shortcuts, and nothing else of them. app_server puts them in the settings
+it sends, so that no program's menu shows keys that start a command. They
+are not in the settings file, and what a client sends in the field is
+ignored.
+
+A program learns the layout from the keymap app_server sends it, and
+`Keystroke::names` has what the shortcut's key is called, by its place too
+where it has that name (Х on a Russian keyboard, the key left of Z). Code
+that keeps labels or key tables compares
+`olo_kit_base::keys::generation()`, which changes with the profile and with
+the layout.
+
+Shortcuts recorded before 2026-12-22 were stored by place.
+`KeyboardSettings::from_before_letters` converts each one that would move,
+once, so it stays on the key it was recorded on. That takes the layout they
+were recorded on. Where xkb can't load it, `KeyboardSettings::recorded_on`
+lists the keys that wait for it, each with the layout, the profile and the
+shortcut, and app_server converts them when the layout loads. Whoever
+changes the settings keeps the list. `KeyboardSettings::record` gives a
+shortcut keys and takes it off the list, also when the new keys have the old
+name. `save_profile_as` copies a profile together with what waits in it.
+app_server goes by the list a client sends, and works one out only for a
+client from before the list (`keep_recorded`). Preferences' Undo puts the
+list back with the keys.
+
+A shortcut that waits can come to keys the person has given to something
+else since. The newer one keeps them. The older one keeps the name it has
+and stops waiting, so it doesn't move when the newer one is removed later.
+If its name is in the way of another that waits, that one stays too
+(`shortcuts::rename`). The rule holds among the command shortcuts, and among
+the shortcuts recorded in one profile.
+
+The person's command shortcuts are in `commands.json`. Older releases had
+them in the settings file (`keyboard.commands`). Until `commands.json` can
+be read and written, app_server leaves them there as they were, with the
+layout they were recorded on in `keyboard.commands_on`. Once it has read a
+`commands.json`, it doesn't go back to those in the settings, even if that
+file is removed while app_server is still converting it or saving another
+list. It also takes them out of the settings file then, as described below.
+
+A command's keys that wait for a layout are listed in its `recorded_on`,
+each with the layout, in `commands.json` and in what clients get and send. A
+command without that field in the file is from an older release, and all its
+keys wait for the layout in `commands_on`, or else the one in the settings.
+Preferences writes the field into the commands of an older backup as it
+restores them, also when the backup's settings aren't restored. It writes it
+into the commands it exports when the person chose which parts to export,
+because the settings may not be among them.
+
+An export has `commands.json` and `app_server.json` as they were at one
+moment. app_server may be moving an earlier version's commands from one to
+the other, and a backup could have them in neither, or with the layout of
+settings that were written later. So Preferences keeps `commands.json` open
+while it reads the settings once. It lists the files and reads both again if
+there is another `commands.json` after that, the same one has changed, or
+one has come or gone. If there is no `commands.json`, one may have come and
+gone meanwhile, while the settings had no commands either. So once
+Preferences has opened the settings, it checks that there is still none and
+that the open settings are the ones there, unchanged. If not, it starts
+again. It also does that if another program was writing into the settings as
+it read them, and, if the settings are exported, if they came while it
+listed the files, or were saved then and the list left them out. They
+wouldn't be in the backup otherwise. Settings that are saved again and again
+hold no export up. Nor does a folder that can't be listed: nothing in it is
+found, and Preferences looks no further. Preferences reads the settings only
+if they are exported or a command that is exported doesn't say its layout,
+and the commands only if they are exported. It takes no lock for that,
+because app_server's loop saves the settings without one. If a command needs
+the layout and there is an `app_server.json` that is damaged or can't be
+read, also a link whose file has gone, nothing is exported and Preferences
+says which file it was. The same happens if the settings are gone by the
+time Preferences lists the files or reads them, or couldn't be read before
+they went, and the person chose them for the backup, or a command needs the
+layout. Everything else in the commands is exported as it is written, also
+fields Preferences doesn't know and numbers too long for it.
+
+When the layout loads, app_server writes the names it gave the keys to
+`commands.json` too, because the layout may be gone at the next start. It
+remembers those names until it ends (`named_commands`), and gives them to a
+command that a client sends as it was before, until a client records those
+keys again or that command gets others. Another command that gets the keys by
+that name was given them anew (`before_the_change` says which command is
+which). A layout that loads while commands are being
+saved names them after the save. Several such layouts name them in the order
+they loaded (`layouts_to_name`), so keys that two commands come to go to the
+same one as without the save. Once app_server has started, only a thread
+writes that file. The one that writes the names checks first that app_server
+still has the list they belong to (`COMMANDS_LIST`). It writes nothing if a
+client has saved a list since or app_server has read another one from the
+file.
+
+Once nothing is left to do of the commands in the settings file, a thread
+takes them out of it (`tidy_settings`): after a start that found or wrote a
+`commands.json`, after the names of a layout were written, and after every
+save of the commands, whether that succeeds or not. After a start with
+settings from before shortcuts went by the letter, it also writes the new
+names of the shortcuts there. The client that saved commands has its answer
+before that, and other clients can save theirs, so a slow disk with the
+settings keeps nobody waiting. One thread at a time does it, and goes over the
+file once more if it was asked to meanwhile.
+
+A backup may have been restored since app_server read its settings, so the
+thread reads the file again. It removes `commands` only if they are the ones
+app_server has read, as they are written there and with the same layout for
+those that don't say theirs, and `commands_on` when nothing needs it.
+Another program may have put a `commands.json` there whose commands don't
+say their layout. `commands_on` stays then, and so does one that is new
+there, unless it says the layout of the commands that go. app_server gives
+such commands that layout at the next save or start. It reads the settings
+file for that (`recorded_by_the_settings`), once for each list it finds, and
+once more before it puts the list with the layout in place. If they say
+another layout by then, it starts again. If it can't read them, or they are
+damaged, the list stays as it is. app_server then refuses the save, or has
+no command shortcuts after a start, until it can. Everything else stays as
+it is written, also what this Olo doesn't know. In a list that has other
+entries by then, a profile keeps that by its name, and keys that wait for a
+layout by what is said of them (`entries_before`). Once its temporary file
+is on the disk, it reads the settings a second time. It puts its file in
+place only if a link still leads to the same file, and that has the same
+permissions and text. If not, it starts again. `SETTINGS_FILE` has the
+commands there that app_server has read or written and hasn't taken out, so
+whatever couldn't be taken out is tried again with the next save. Commands
+that the thread finds there and leaves don't become those: nobody has read
+them, so they stay the next time too. The thread holds it for the rename and
+never while it reads, writes or looks whether a folder is still there,
+because the loop needs it to save a setting. The loop counts its saves
+there, and the thread starts again if there was one since it began to read.
+
+app_server never writes over a `commands.json` it can't read: one from a
+later release, a damaged one, or a link to a disk that isn't there. A row
+without a `command` counts as a later release's. A field app_server doesn't
+know stays with its row, or with its entry in `recorded_on`, also when a
+client from before `recorded_on` sends the row back without it
+(`keep_unknown`). app_server writes it as the row it came from has it
+(`commands_written`), because a number there may be longer than it can hold.
+It looks for that row among those where the field is the same to it. If all
+of them have it written the same way, nothing else matters. If not, the row
+is the command's own when no client changed that. (If one of two commands
+that look the same has gone, app_server doesn't know which.) For a changed
+command it is the row whose name and program the command has, or one of its
+keys. app_server refuses the save if the command has something of a second
+such row, or another command has as much of the first (`Rows::written`). A
+name or a program alone isn't enough, because a client may have given the
+command those of another.
+
+If the file can't be read when app_server starts, the person has no command
+shortcuts. If it can't be read later on, the ones app_server has keep
+working. app_server reads the file before each save, and refuses the save if
+it can't.
+
+app_server also keeps the text of the file as it last read or wrote it
+(`COMMANDS_FILE`). If the file says something else before a save, or is
+gone, another program did that, for example by restoring a backup.
+app_server then reads the commands again. If they aren't the ones the client
+changed, it refuses the save and goes by those in the file from then on
+(none, if the file is gone), and Preferences says that the commands changed.
+The same happens when the file couldn't be read at the start and can be by
+then. Only the commands count. If app_server has none and the file is gone,
+or says `[]` where it couldn't be read before, that is the same empty list
+and the save goes through. If app_server can't read the commands, or the
+settings that say their layout, it keeps the text it had, also if it could
+read the file a moment before. The next save then finds another text there
+and reads the file again, instead of writing over it.
+
+app_server compares the text again once its temporary file is on the disk,
+right before the rename. It locks the folder (`flock`) for the comparison
+and the rename, and Preferences locks it while it restores
+`config/commands.json`, so neither writes over the other's. Both do the same
+for `app_server.json` when app_server brings an earlier version's up to date
+and when Preferences restores it. app_server's own threads share the lock
+(`hold_config_folder`), so a save of the commands doesn't wait for one that
+is at the settings. If another folder has been put in the place of the
+locked one, they lock that one, and so does Preferences. It looks for that
+before it writes, and also where the locked folder has the same file
+already. It goes on until the folder stays, or until the person cancels the
+import. An import has the state folder locked from its beginning, and
+`flock` would wait for that for good. If the settings' folder has become the
+state folder, the import ends and says which file couldn't be written. The
+temporary file and the rename stay in the folder as it was opened, and
+nothing is renamed if that isn't the one there any more
+(`replace_config_file`). The files are read again then. As it starts,
+app_server doesn't wait for that lock to convert the commands. If
+Preferences has it, app_server uses the ones it read and converts the file
+at the next start. On a disk that has no such locks (`EOPNOTSUPP`, `ENOSYS`)
+both go on without one (`shortcuts::cannot_lock`). Any other error stops the
+save or the import, also `ENOLCK`, which says that the kernel had no room
+for one more lock.
+
+A client says which commands it changed (`was` in `SetCommands`). app_server
+refuses the save if it has others by then, because the client's list would
+undo another client's change. It ignores the names that a layout gave their
+keys since, but not keys that another client recorded again. Those can have
+the name already that the layout gave them, so a client lists the keys that
+were recorded for a change in `recorded`, and app_server no longer takes that
+name for the one from before. The thread that saves compares the lists. A client from before `was` leaves it out, and only
+the file is compared. An app_server from before `was` saves whatever it gets.
+Its commands have no `recorded_on`, so Preferences compares them with its own
+before it sends a change to such a host.
+
+If the connection ends after app_server has saved a change and before
+Preferences has read the commands again, Preferences shows the list it sent.
+A new command in that list has no `recorded_on` yet. Commands that
+Preferences read from an earlier app_server, before that was upgraded, don't
+have it either. Before each change, Preferences asks for the commands and
+gives such a command what app_server has for the one with the same name,
+program and keys. It makes the change to that list, so a command that gets
+another name and program keeps what is known of it, and its keys go on
+waiting. Keys that the person recorded again in the editor don't wait, even
+if they are called the same.
+
+Preferences asks for the commands again when the layout changes or is
+loaded again and when `command_keys` changes. app_server may have named them
+anew. It sends `SettingsChanged` with the settings as they were when the
+layout is loaded again, and when the commands are others after a save but
+`command_keys` is the same. That can be so when a command's program is gone.
+
+app_server also reads a key by its letter where it stands one program's
+shortcut for another (Chrome's keys, ⌘[ and ⌘], ⌘⌫ in a terminal), and
+sends the key that types the other's letter. `Request::PressKeys` works
+the same way. Where no key types one of the keys asked for, it presses
+none and answers with an error.
+
+app_server builds the keymap again only when the layout, variant or
+options change. A program controlling the computer over libei is then
+given a new keyboard, because one of libei's keeps its keymap for life.
+
+**A virtual keyboard's keymap is for its own keys** (app_server
+`virtual_keyboard.rs`). An on-screen keyboard or a tool that types brings a
+keymap with it, and the seat has only one. app_server puts the program's on
+the seat before a key of that keyboard, and the person's back before the
+next real key, or when the program's keyboard goes. Caps Lock, Num Lock and
+the shortcuts come back with it. The person's comes back from its own
+text, so it doesn't matter if the layout's file is gone. When the program's
+is on the seat again, its keyboard is on the layout and holds the modifiers
+it had set. An input method brings back the keymap it was given, which
+changes nothing.
+
+### Choosing one (Preferences ▸ Keyboard ▸ Typing)
+
+`Keyboard layout:` is a menu: `This Computer: …`, the 20 layouts most
+people want, and `Other Layouts…`. Dim lines under the field say when
+the computer has another layout by now than the one Olo had from it, when
+it lists several, when none of them types A to Z, and when the login
+screen has another layout. A line in error ink says when xkb couldn't load
+the one chosen (`keyboard_layouts::Row`).
+
+`Other Layouts…` opens the `Keyboard Layouts` dialog
+(`keyboard_layouts/dialog.rs`). It lists every layout and variant of
+xkb's registry and finds one by its name, its code, its languages or its
+countries. The rarer layouts (`evdev.extras.xml`) appear only in a search.
+A variant of the US layout is also found by a country whose own layout
+types English, when another word typed matches the variant: "australia
+dvorak" finds English (Dvorak). A layout found by its own names is
+selected before one found through a country: "united kingdom dvorak"
+selects English (UK, Dvorak). The keyboard under the list shows what the
+keys type (`keyboard_layouts/picture.rs`). It is a US keyboard with a key
+left of Z, one left of the right Shift (Brazil and Japan) or one left of
+Delete (Japan) where that key types a character no other key drawn does. A
+worker thread builds the keymap for it. When that fails, the line under the
+list says so and `Use Layout` is disabled.
+
+**The names** come from xkb's registry (`xkb_registry::entries`:
+`evdev.xml` and `evdev.extras.xml` in each folder libxkbcommon looks in,
+a person's `~/.config/xkb` first), in the person's language from
+xkeyboard-config's own message catalogs. xkeyboard-config has no Hindi, so
+there they are in English. Plain `us` always has Olo's own word for
+`English (US)`, which whole sentences of Olo's have in them.
+`xkb_registry::regions` names the countries and languages, from the
+`iso-codes` package where it is installed and from the time zones'
+`iso3166.tab` otherwise.
+
+### On the login screen (apps/greeter keyboard.rs)
+
+`Keyboard:` stands under the panel, below `Session:` where there is one.
+With one layout it is text, and with several a menu. The choice applies
+at once and the password typed so far stays. The menu shows the layout
+app_server says is in use, so a change that failed can be made again. The
+greeter remembers the choice beside the session in `greeter.json` and
+makes it again by itself at the next login, but not while a password is
+being typed or checked. Then it waits until the field is empty or the
+password is refused, also when the panel goes to another display meanwhile.
+
+The field takes nothing while app_server changes the layout, so that no
+password is typed on two. The greeter holds it as the last thing before it
+sends a change (`Msg::Hold`), and gives it back with the keyboard's focus
+and what was in it as the row changes. The person's own choice always holds
+it. The last login's layout doesn't come when the field has something in it
+or a password is being checked. A hold lasts five seconds at the most,
+counted from its start: the panel's answer and both requests to app_server
+come out of the same five. `Greeter::held` holds the field of a panel that
+comes to another display meanwhile.
+
+When app_server was told of a change and didn't say what came of it, the
+menu reads `Unknown` with no row ticked, any row can be chosen, and
+`greeter.json` keeps the layout asked for. The greeter doesn't try the last
+login's again by itself then. It asks which layouts there are until
+app_server answers, a second after a connection that ended before the whole
+answer had come. app_server reads the computer's files once for everyone who
+asks at the same time, because a disk that hangs would keep one more thread
+waiting for each new request.
+
+A plain English (US) keyboard shows no row until a password is refused,
+because the layout may be why. A layout in use that the computer doesn't
+list is in the menu too.
+
 ## Keyboard profiles (olo_protocol::shortcuts and app_keys, app_server keymap.rs, olo_kit_base::keys)
 
 **Each keyboard's own** (Preferences ▸ Keyboard ▸ Keyboards): Alt and
@@ -14175,8 +14613,9 @@ alone, Rescue, emergency quit (Ctrl+Alt+Backspace) and text consoles
 (Ctrl+Alt+F1 to F12). Start with Ctrl, Alt or Cmd, or use F1 to F24,
 Print or a spare launch key. Right Alt stays available for typing.
 The second key must leave protected shortcuts and their prefixes free,
-both with the first key's modifiers held and with them released.
-`bindings_with` checks again when the profile changes.
+both with the first key's modifiers held and with them released. One of
+those three shortcuts that lost its keys to another of them reserves
+nothing. `bindings_with` checks again when the profile changes.
 
 `commands_live` prevents a command from starting while the screen is
 locked, during Rescue, while a layer or popup takes the keyboard or
@@ -14192,7 +14631,7 @@ screen keeps that file. Deleting the screen removes it under the
 lifecycle lock. Only a missing file permits migration from the older
 `keyboard.commands` field. Migration copies the list and can retry a
 failed write on the next start. A malformed or unreadable file gives
-no commands. A worker checks programs at startup. A missing program
+no commands at a start, and the older field stays as it is. A worker checks programs at startup. A missing program
 or bad quoting leaves that row's keys free. The check looks for an
 executable file. A program can still fail to start or disappear later.
 
@@ -14200,9 +14639,17 @@ executable file. A program can still fail to start or disappear later.
 uses `CommandKeys` for active names and keys only. Clients with access
 to app_server's socket can read full arguments with `Commands` and
 replace the whole list with `SetCommands` (an empty list clears it).
+Send a row's `recorded_on` back as it came, without the keys that were
+recorded again. Send the list as `Commands` gave it in `was`. app_server
+then refuses the change if another client has changed the commands since.
+Send the keys that were recorded for the change in `recorded`, also if they
+are called what they were before.
 Keep secrets out of arguments. Only one save runs at a time. A worker
-checks the list and writes an exclusive temporary file with mode
-0600 in the same folder, then renames it into place. app_server
+checks the rows that changed and writes an exclusive temporary file with
+mode 0600 in the same folder, then renames it into place unless another
+program has changed `commands.json` by then. A row app_server
+already has isn't refused, whatever became of its program or of its keys on
+the keyboard's layout. No other row can have its keys. app_server
 updates bindings before replying. A rejected list or failed write
 leaves the previous shortcuts active.
 
@@ -16181,8 +16628,9 @@ quadrant panes) with the nine places marked by keyboard-hint key caps
 
 The corner caps (`Q E Z C`) sit inside their quadrants, the side caps
 (`W A D X`) straddle the split between two quadrants, and `S` sits over the
-center intersection. The letters are key positions (`hints::letter`), the
-same physical keys on every keyboard layout.
+center intersection. The nine are key positions, the same physical keys on
+every keyboard layout, and each cap shows what its key types there
+(`Letters::cap`): `' , .`, `A O E` and `; Q J` on Dvorak.
 
 Under the screen picture, below an etched horizontal rule, the guide lists
 up to `MAX_LINES` (6) extra keys (fewer if a very small display has less
@@ -16546,14 +16994,14 @@ begins each thing that waits for the next key with the guide up, and
 checks that the guide goes and that the key goes where that thing sends
 it.
 
-## Keyboard hints (app_server hints.rs, Preferences ▸ Keyboard ▸ Shortcuts)
+## Keyboard hints (app_server hints.rs, Preferences ▸ Keyboard ▸ Typing)
 
-Opt-in (`KeyboardSettings::hints`), in the Keyboard Hints box on the
-Shortcuts tab, under the keyboard profile. Pressing Control twice quickly
+Opt-in (`KeyboardSettings::hints`), under Keyboard Hints on the Typing
+tab. Pressing Control twice quickly
 (either Control, or Caps Lock when it is one), with nothing else down or
 typed in between, is the keymap's `Action::Hints`: the second press must
 come within `KeyboardSettings::double_press_ms` of the first (Preferences
-▸ Keyboard ▸ Shortcuts ▸ Double-press speed, 400 ms by default) and each press be
+▸ Keyboard ▸ Typing ▸ Double-press speed, 400 ms by default) and each press be
 shorter than that. A yellow key cap with a letter goes on everything
 that can be picked, as Vim's EasyMotion does. Typing a letter picks it; Backspace goes back a level;
 Esc, Control (tapped once: on its release, and it still goes on to be
@@ -16562,8 +17010,10 @@ them away. A letter typed with Control held picks it as ever, but
 another window's (on its tab) makes it its tiles' main window where
 they are Main and Stack's (`make_main`), and the hints go (Ben,
 2026-11-14: "if i hold down ctrl and type the letter of a window it
-makes it main"). Letters are by key position, as on a
-US keyboard, home row first (`LETTERS`).
+makes it main"). The letters are given out by key position, the
+home row first, and each is the one its key types on the keyboard's
+layout (`hints::letters`): A O E U on Dvorak. A key that types no
+letter there is skipped.
 
 They must show at once, however busy the screen. What can be picked
 comes from the kit's trees, asked for only the surfaces showing
@@ -22041,7 +22491,8 @@ Its input comes one of two ways, as the portal says:
   olo-portal), connects, and hands the program that socket. app_server
   takes a connection only from the process that holds a grant (its
   `SO_PEERCRED` pid; a grant lapses after 10 s), and gives its seat the
-  granted devices only: a keyboard on the session's layout, with a text
+  granted devices only: a keyboard on the session's layout (a new one
+  when the layout changes), with a text
   device; a pointer and an absolute pointer whose regions are the
   displays (`mapping_id` the connector, as the screen shares' streams
   name theirs), updated as the displays change; a touch screen. Its
@@ -31450,9 +31901,9 @@ shell's words, and **only what that app is started with for a note**
 follow it, none of them another option: Terminal's `--show-shell ID`,
 Calendar's and To-Do's `--show`, Rex's `--focus-block`, `--session`,
 `--focus-host`, Screenshot's `--saved ACTION PATH RECEIPT`,
-StyledEdit's `--show-saved=RECEIPT`; anything else is dropped as the
-note comes and refused if it's asked, so that a note saying it's
-Screenshot's can't have a click start a recording).
+StyledEdit's `--show-saved=RECEIPT`, Preferences' `keyboard`; anything
+else is dropped as the note comes and refused if it's asked, so that a
+note saying it's Screenshot's can't have a click start a recording).
 StyledEdit's is one word, the receipt 64 lowercase hex digits
 (`notifications::styled_edit_receipt`), so an older StyledEdit given it
 never reads it as a file to open, and it is kept only for a click and
@@ -32657,7 +33108,7 @@ clients send it (a GVariant `a{smv}`, read by its framing alone in
 never decoded and encoded again), makes it in the database as it is on
 disk then (read again each time, so nothing another writer did is
 lost; a folder path with no value resets the folder), writes the file
-whole (GLib's GVDB format, `gvdb.rs`, as dconf's writer makes it: every
+whole (GLib's GVDB format, `olo_xdg::gvdb`, as dconf's writer makes it: every
 folder up to "/" an `L` item listing its children, each item keyed by
 what it adds to its parent's key, one bucket per item, no bloom
 filter), renames it into place with its mode kept, sets the readers'

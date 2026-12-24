@@ -350,6 +350,7 @@ dependencies = [
  "libc",
  "mlua",
  "olo-boot-gpu",
+ "olo-bus",
  "olo-color",
  "olo-crash",
  "olo-emoji",
@@ -372,6 +373,7 @@ dependencies = [
  "signal-hook 0.3.18",
  "smithay",
  "smithay-drm-extras",
+ "smol",
  "tempfile",
  "thiserror 1.0.69",
  "tiny-skia 0.12.0",
@@ -384,6 +386,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "wayland-scanner",
  "xkbcommon 0.8.0",
+ "zbus",
  "zeroize",
 ]
 
@@ -8579,6 +8582,7 @@ name = "olo-dconf"
 version = "0.1.0"
 dependencies = [
  "olo-crash",
+ "olo-xdg",
  "tracing",
  "tracing-subscriber",
  "zbus",
@@ -9017,6 +9021,7 @@ dependencies = [
  "olo-greet",
  "olo-kit",
  "olo-protocol",
+ "olo-system",
  "olo-theme",
  "olo-xdg",
  "serde",
@@ -9732,6 +9737,7 @@ dependencies = [
  "olo-greet",
  "olo-keychain",
  "olo-kit",
+ "olo-kit-base",
  "olo-mail",
  "olo-net",
  "olo-palm",
@@ -9757,6 +9763,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tracing",
+ "unicode-normalization",
  "ureq",
  "zeroize",
  "zstd 0.14.3",
@@ -10188,6 +10195,7 @@ dependencies = [
  "olo-capture",
  "olo-keychain",
  "olo-kit",
+ "olo-kit-base",
  "olo-preview",
  "olo-protocol",
  "olo-rex-link",

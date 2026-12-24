@@ -3266,6 +3266,32 @@ Launches with --dangerously-bypass-approvals-and-sandbox.
 Launches with --dangerously-skip-permissions.
 Launching…
 Layout:
+Keyboard layout:
+Keyboard:
+Keyboard: {}
+This Computer: {}
+Other Layouts…
+Keyboard Layouts
+Use Layout
+Rare Layouts
+No Layouts Found
+Language, country or layout
+Try a language, a country or a layout’s name.
+Olo couldn’t read this computer’s list of keyboard layouts.
+{n} layouts
+{n} layouts. Search finds rare ones too.
+{}: keyboards there use {} too.
+Couldn’t load {}. Olo is using {}.
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+This computer also lists {}. To use another layout, choose it above.
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+The login screen uses this computer’s layout, {}.
+This computer’s keyboard is {}
+Olo is set to English (US).
+Keep English (US)
+“{}” uses these keys on this layout.
+No key types {} on this layout.
 Lead Agent Configuration
 Lead Handle
 Lead Handle and Working Directory are required.

@@ -12107,9 +12107,21 @@ mod activity_tests {
         let raw_list = olo_screen_pane::control_shortcuts(true);
         assert!(!raw_list.is_empty(), "screen.control must resolve in raw mode");
         if matches!(p.command_key, olo_protocol::CommandKey::Command | olo_protocol::CommandKey::Alt) {
-            let plain_ctrl_k = olo_kit::Keystroke { key: "k".into(), key_char: None, modifiers: olo_kit::Modifiers { control: true, shift: false, alt: false, platform: false, function: false } };
+            let plain_ctrl_k = olo_kit::Keystroke {
+                key: "k".into(),
+                key_char: None,
+                names: None,
+                composing: false,
+                modifiers: olo_kit::Modifiers { control: true, shift: false, alt: false, platform: false, function: false },
+            };
             assert!(!olo_screen_pane::is_control_shortcut(&plain_ctrl_k, true), "plain Ctrl+K must pass through to controlled screens in raw mode");
-            let shifted_cmd_k = olo_kit::Keystroke { key: "k".into(), key_char: None, modifiers: olo_kit::Modifiers { control: true, shift: true, alt: false, platform: false, function: false } };
+            let shifted_cmd_k = olo_kit::Keystroke {
+                key: "k".into(),
+                key_char: None,
+                names: None,
+                composing: false,
+                modifiers: olo_kit::Modifiers { control: true, shift: true, alt: false, platform: false, function: false },
+            };
             assert!(olo_screen_pane::is_control_shortcut(&shifted_cmd_k, true), "raw terminal Cmd+K / Alt+K (Ctrl+Shift+K) must match screen.control");
         }
 

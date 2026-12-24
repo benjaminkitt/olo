@@ -1,6 +1,7 @@
 mod dispatcher;
 mod headless;
 mod keyboard;
+mod layout;
 mod platform;
 mod text_system;
 mod wayland;
@@ -8,6 +9,7 @@ mod wayland;
 pub(crate) use dispatcher::*;
 pub(crate) use headless::*;
 pub(crate) use keyboard::*;
+pub use layout::keyboard_layout;
 pub(crate) use platform::*;
 pub(crate) use text_system::*;
 pub use wayland::ImeInput;

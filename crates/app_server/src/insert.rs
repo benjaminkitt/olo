@@ -282,7 +282,13 @@ impl<B: Backend> AnvilState<B> {
         if theirs.is_some() && theirs == self.pressing.from {
             return;
         }
-        let keys = std::mem::take(&mut self.pressing.keys);
+        // (By the person's own keyboard, whoever typed last.)
+        self.own_keymap();
+        let Some(keys) = self.keymap.keys_typing(&self.pressing.keys) else {
+            self.press_done(Err("No key on the person’s keyboard types one of these.".into()));
+            return;
+        };
+        self.pressing.keys.clear();
         self.press_physical(&keys);
         info!(?keys, "keys pressed for whoever asked");
         self.press_done(Ok(()));

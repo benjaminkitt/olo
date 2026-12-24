@@ -6119,7 +6119,7 @@ English (UK)
 Английский (Великобритания)
 
 English (US)
-Английский (США)
+Английская (США)
 
 Enhancement
 Улучшение
@@ -10002,6 +10002,90 @@ Launching…
 
 Layout:
 Раскладка:
+
+Keyboard layout:
+Раскладка клавиатуры:
+
+Keyboard:
+Клавиатура:
+
+Keyboard: {}
+Клавиатура: {}
+
+This Computer: {}
+Раскладка компьютера: {}
+
+Other Layouts…
+Другие раскладки…
+
+Keyboard Layouts
+Раскладки клавиатуры
+
+Use Layout
+Использовать раскладку
+
+Rare Layouts
+Редкие раскладки
+
+No Layouts Found
+Раскладки не найдены
+
+Language, country or layout
+Язык, страна или раскладка
+
+Try a language, a country or a layout’s name.
+Попробуйте язык, страну или название раскладки.
+
+Olo couldn’t read this computer’s list of keyboard layouts.
+Olo не удалось прочитать список раскладок клавиатуры этого компьютера.
+
+{n} layouts
+one: {n} раскладка
+few: {n} раскладки
+many: {n} раскладок
+other: {n} раскладки
+
+{n} layouts. Search finds rare ones too.
+one: {n} раскладка. Поиск находит и редкие.
+few: {n} раскладки. Поиск находит и редкие.
+many: {n} раскладок. Поиск находит и редкие.
+other: {n} раскладки. Поиск находит и редкие.
+
+{}: keyboards there use {} too.
+{}: там на клавиатурах тоже используется раскладка «{}».
+
+Couldn’t load {}. Olo is using {}.
+Не удалось загрузить раскладку «{}». Olo использует раскладку «{}».
+
+This computer’s layout is now {}. Olo uses it the next time it starts. To use it now, choose it above.
+Раскладка этого компьютера теперь: {}. Olo перейдёт на неё при следующем запуске. Чтобы использовать её сейчас, выберите её выше.
+
+This computer also lists {}. To use another layout, choose it above.
+В списке этого компьютера есть также: {}. Чтобы использовать другую, выберите её выше.
+
+This computer lists {}, which doesn’t type A to Z. Olo is using English (US).
+На этом компьютере задана раскладка: {}. С ней нельзя набрать буквы от A до Z. Olo использует раскладку «Английская (США)».
+
+This computer lists {}, which don’t type A to Z. Olo is using English (US).
+На этом компьютере заданы раскладки: {}. С ними нельзя набрать буквы от A до Z. Olo использует раскладку «Английская (США)».
+
+The login screen uses this computer’s layout, {}.
+Экран входа использует раскладку этого компьютера: {}.
+
+This computer’s keyboard is {}
+Клавиатура этого компьютера: {}
+
+Olo is set to English (US).
+В Olo выбрана раскладка «Английская (США)».
+
+Keep English (US)
+Оставить «Английская (США)»
+
+“{}” uses these keys on this layout.
+В этой раскладке эти клавиши использует «{}».
+
+No key types {} on this layout.
+В этой раскладке нет клавиши для {}.
 
 Lead Agent Configuration
 Настройка ведущего агента

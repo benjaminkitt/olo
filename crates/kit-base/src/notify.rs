@@ -414,6 +414,21 @@ impl Notifier {
     }
 }
 
+/// Waits until there is a notifications service on the session's bus: for
+/// a program that starts before it, with something to say once. False
+/// where there is no bus, or it went. Only that ends the wait, so it is for
+/// a thread of its own.
+pub fn service_comes() -> bool {
+    let wait = || -> zbus::Result<bool> {
+        let bus = zbus::blocking::fdo::DBusProxy::new(&Connection::session()?)?;
+        // (Listened to before it is asked, so none that comes between is
+        // missed.)
+        let mut owners = bus.receive_name_owner_changed_with_args(&[(0, NAME)])?;
+        Ok(bus.name_has_owner(NAME.try_into()?)? || owners.any(|change| change.args().is_ok_and(|a| a.new_owner().is_some())))
+    };
+    wait().inspect_err(|e| tracing::info!("no notifications service: {e}")).unwrap_or(false)
+}
+
 /// Takes `desktop_entry`'s banners off the screen now, as if their time
 /// had run out (they stay in the list as they were, unread, their
 /// actions as they were), and returns once the screen no longer shows

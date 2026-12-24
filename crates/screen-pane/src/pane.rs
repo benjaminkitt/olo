@@ -338,13 +338,22 @@ fn evdev(key: &str) -> Option<u32> {
         _ => {}
     }
     match keys::evdev(key) {
-        0 => {
-            let mut chars = key.chars();
-            let (Some(ch), None) = (chars.next(), chars.next()) else { return None };
-            screens::key_for(ch).map(|(code, _)| code)
-        }
+        0 => screens::key_for(only_char(key)?).map(|(code, _)| code),
         code => Some(code),
     }
+}
+
+/// The one character `text` is.
+fn only_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+/// The character `k` types, where no key of the agent's US keyboard does.
+fn only_as_text(k: &Keystroke) -> Option<char> {
+    let ch = only_char(k.key_char.as_deref()?)?;
+    let held = &k.modifiers;
+    (!held.control && !held.alt && !held.platform && !ch.is_control() && screens::key_for(ch).is_none()).then_some(ch)
 }
 
 /// A wheel's notches one way or the other: 1, −1, or none (`signum`
@@ -389,22 +398,11 @@ fn chord_app_side_detailed(c: &olo_protocol::Chord, command: olo_protocol::Comma
 }
 
 /// Resolve `screen.control` shortcuts with physical-command-key provenance
-/// (Astra #25 / Neon #2).
+/// (Astra #25 / Neon #2). None where its keys can't be pressed on the
+/// person's keyboard, or do something else there: the menu has the command.
 pub fn control_shortcuts_detailed(raw: bool) -> Vec<ResolvedControlShortcut> {
     let p = keys::profile();
-    let list: Vec<ResolvedControlShortcut> =
-        olo_protocol::shortcuts::entry("screen.control").map(|e| e.keys(&p)).unwrap_or_default().into_iter().filter_map(|k| chord_app_side_detailed(&k.single()?, p.command_key, raw)).collect();
-    if !list.is_empty() {
-        return list;
-    }
-    let chord = olo_protocol::Chord {
-        key: keys::evdev("k"),
-        ctrl: p.command_key == olo_protocol::CommandKey::Control,
-        cmd: p.command_key == olo_protocol::CommandKey::Command,
-        alt: p.command_key == olo_protocol::CommandKey::Alt,
-        shift: false,
-    };
-    chord_app_side_detailed(&chord, p.command_key, raw).into_iter().collect()
+    olo_protocol::shortcuts::working_keys("screen.control", &p).into_iter().filter_map(|k| chord_app_side_detailed(&k.single()?, p.command_key, raw)).collect()
 }
 
 /// Resolve the `screen.control` shortcut (⌘K by default, respecting keyboard
@@ -1083,23 +1081,35 @@ impl PaneState {
         if !self.controlling {
             return false;
         }
-        // (The screen repeats a key held itself.)
-        if held {
+        // (Where a screen takes no text, the key is pressed by its place.)
+        let text = only_as_text(k).filter(|_| pressed).zip(self.source.clone().filter(|s| s.takes_text()));
+        // The screen repeats a key held itself. The first key of a character
+        // that two make (^ and e) types nothing.
+        if k.composing || (held && text.is_none()) {
             return true;
         }
         let mut out = Vec::new();
-        self.sync_modifiers(&k.modifiers, &mut out);
-        // A character that needs Shift on the agent's keyboard come
-        // without it (typed by an input method, a virtual keyboard):
-        // typed there with Shift, at once.
-        let mut chars = k.key.chars();
-        let shifted = match (chars.next(), chars.next()) {
-            (Some(ch), None) => screens::key_for(ch).is_some_and(|(_, shift)| shift) && !k.modifiers.shift,
-            _ => false,
+        // (A repeat has the modifiers of its press. They may be others now.)
+        if !held {
+            self.sync_modifiers(&k.modifiers, &mut out);
+        }
+        if let Some((ch, source)) = text {
+            self.send_input(out);
+            source.send_text(ch.into());
+            return true;
+        }
+        // Typed there at once: a character that needs Shift on the agent's
+        // keyboard come without it (typed by an input method, a virtual
+        // keyboard), and one that two keys make here (^ and Space).
+        let at_once = match only_char(&k.key) {
+            Some(ch) => screens::key_for(ch).filter(|(_, shift)| *shift && !k.modifiers.shift),
+            None => k.key_char.as_deref().and_then(only_char).filter(|_| evdev(&k.key).is_none()).and_then(screens::key_for),
         };
-        if shifted {
-            if pressed && let Some(code) = evdev(&k.key) {
-                out.extend([(42, true), (code, true), (code, false), (42, false)].map(|(key, pressed)| SyntheticEvent::Key { key, pressed }));
+        if let Some((code, shift)) = at_once {
+            if pressed {
+                let other = shift != k.modifiers.shift;
+                let keys = [(42, shift, other), (code, true, true), (code, false, true), (42, !shift, other)];
+                out.extend(keys.into_iter().filter(|(.., needed)| *needed).map(|(key, pressed, _)| SyntheticEvent::Key { key, pressed }));
             }
         } else if pressed {
             if let Some(code) = evdev(&k.key) {
@@ -4614,6 +4624,8 @@ mod tests {
     struct MockLog {
         controlled_calls: Vec<bool>,
         inputs: Vec<Vec<SyntheticEvent>>,
+        /// Text, and how many of `inputs` came before it.
+        texts: Vec<(usize, String)>,
         clipboard_joins: usize,
         clipboard_drops: usize,
         renames: Vec<Option<String>>,
@@ -4709,6 +4721,15 @@ mod tests {
         }
         fn send_input(&self, events: Vec<SyntheticEvent>) {
             self.log.lock().unwrap().inputs.push(events);
+        }
+        fn takes_text(&self) -> bool {
+            // (As the clipboard's: a screen of this computer.)
+            self.allow_clipboard
+        }
+        fn send_text(&self, text: String) {
+            let mut log = self.log.lock().unwrap();
+            let before = log.inputs.len();
+            log.texts.push((before, text));
         }
         fn join_clipboard(&self) -> Option<Box<dyn Send>> {
             if self.allow_clipboard {
@@ -5163,7 +5184,7 @@ mod tests {
     }
 
     fn keystroke(key: &str, mods: Modifiers) -> Keystroke {
-        Keystroke { key: key.into(), key_char: None, modifiers: mods }
+        Keystroke { key: key.into(), key_char: None, modifiers: mods, names: None, composing: false }
     }
 
     #[test]
@@ -5220,6 +5241,110 @@ mod tests {
         let last = log.inputs.last().unwrap();
         assert!(last.contains(&SyntheticEvent::Key { key: 30, pressed: false }));
         assert!(last.contains(&SyntheticEvent::Button { button: screens::LEFT, pressed: false }));
+    }
+
+    /// On a German or a Russian keyboard ü and д reach the agent's screen as
+    /// themselves, among the keys as they were typed, and again while held.
+    /// Its US keyboard has no key for them: ü came out as [.
+    #[test]
+    fn a_character_no_us_key_types_reaches_the_screen_as_text() {
+        let typed = |key: &str, types: &str| Keystroke { key_char: Some(types.into()), ..keystroke(key, Modifiers::default()) };
+        let (a, umlaut, russian) = (typed("a", "a"), typed("[", "ü"), typed("l", "д"));
+        let source = MockSource::local_running("agent");
+        let remote = MockSource::remote_running("h1", "build-box", "web", true, None);
+        for source in [&source, &remote] {
+            let mut pane = PaneState::new(Tab::Live);
+            pane.set_source(Some(source.clone()));
+            assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
+            for (key, held) in [(&a, false), (&umlaut, false), (&umlaut, true), (&a, false), (&russian, false)] {
+                pane.handle_key(key, true, held);
+                pane.handle_key(key, false, false);
+            }
+            // With Ctrl it is a shortcut, by its key.
+            pane.handle_key(&Keystroke { modifiers: Modifiers { control: true, ..Default::default() }, ..umlaut.clone() }, true, false);
+        }
+        let pressed = |source: &MockSource| {
+            source.log.lock().unwrap().inputs.iter().flatten().filter_map(|e| if let SyntheticEvent::Key { key, pressed: true } = e { Some(*key) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(pressed(&source), [30, 30, 29, 26]);
+        assert_eq!(source.log.lock().unwrap().texts, [(2, "ü".into()), (2, "ü".into()), (4, "д".into())]);
+        // (Another computer's screen takes no text.)
+        assert_eq!(pressed(&remote), [30, 26, 30, 38, 29, 26]);
+        assert!(remote.log.lock().unwrap().texts.is_empty());
+    }
+
+    /// ^ and E on a German keyboard make ê, and ^ and Space make ^. The
+    /// first key typed ` on the agent's screen, and ^ came out as nothing.
+    #[test]
+    fn a_character_two_keys_make_reaches_the_screen_once() {
+        let shift = |shift| Modifiers { shift, ..Default::default() };
+        let began = Keystroke { composing: true, ..keystroke("`", shift(false)) };
+        let made = |name: &str, types: &str, held| Keystroke { key_char: Some(types.into()), ..keystroke(name, shift(held)) };
+        let source = MockSource::local_running("agent");
+        let mut pane = PaneState::new(Tab::Live);
+        pane.set_source(Some(source.clone()));
+        assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
+        let mut sent = |last: &Keystroke, key: &str| {
+            for (key, held) in [(&began, false), (&began, true), (last, false)] {
+                pane.handle_key(key, true, held);
+            }
+            pane.handle_key(&keystroke(key, last.modifiers), false, false);
+            pane.handle_modifiers(&shift(false));
+            let mut log = source.log.lock().unwrap();
+            let keys: Vec<_> = std::mem::take(&mut log.inputs).into_iter().flatten().filter_map(|e| if let SyntheticEvent::Key { key, pressed } = e { Some((key, pressed)) } else { None }).collect();
+            (keys, std::mem::take(&mut log.texts).into_iter().map(|(_, text)| text).collect::<Vec<_>>())
+        };
+        let (shift_down, shift_up) = ((42, true), (42, false));
+        assert_eq!(sent(&made("ecircumflex", "ê", false), "e"), (vec![], vec!["ê".to_owned()]));
+        assert_eq!(sent(&made("asciicircum", "^", false), "space"), (vec![shift_down, (7, true), (7, false), shift_up], vec![]));
+        // (^ is still held as Shift for ` is.)
+        assert_eq!(sent(&made("grave", "`", true), "space"), (vec![shift_down, shift_up, (41, true), (41, false), shift_down, shift_up], vec![]));
+    }
+
+    /// The kit repeats a held key with the modifiers of its press. Shift let
+    /// go of or pressed since stays so on the agent's screen: Shift was left
+    /// down on another computer's.
+    #[test]
+    fn a_held_keys_repeats_leave_shift_as_it_is_now() {
+        let shift = |shift| Modifiers { shift, ..Default::default() };
+        for source in [MockSource::local_running("agent"), MockSource::remote_running("h1", "build-box", "web", true, None)] {
+            for (key, types) in [("a", "a"), ("[", "ü")] {
+                for at_press in [false, true] {
+                    let mut pane = PaneState::new(Tab::Live);
+                    pane.set_source(Some(source.clone()));
+                    assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
+                    let held = Keystroke { key_char: Some(types.into()), ..keystroke(key, shift(at_press)) };
+                    pane.handle_modifiers(&shift(at_press));
+                    pane.handle_key(&held, true, false);
+                    for now in [!at_press, at_press] {
+                        source.log.lock().unwrap().inputs.clear();
+                        pane.handle_modifiers(&shift(now));
+                        pane.handle_key(&held, true, true);
+                        let sent: Vec<_> =
+                            source.log.lock().unwrap().inputs.iter().flatten().filter_map(|e| if let SyntheticEvent::Key { key, pressed } = e { Some((*key, *pressed)) } else { None }).collect();
+                        assert_eq!(sent, [(42, now)], "{types} pressed with Shift {at_press}, and Shift {now} since");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Take Control's keys changed to ⌘[, which no key types on a BÉPO
+    /// keyboard: ⌘K, which it has as it comes, is the agent's screen's then.
+    #[test]
+    fn a_control_shortcut_no_key_types_takes_no_other_key() {
+        use olo_protocol::letters::{Letters, set_current};
+        if crate::private_test_process(concat!(module_path!(), "::a_control_shortcut_no_key_types_takes_no_other_key"), "control-key-") {
+            return;
+        }
+        let takes = |key: &str| is_control_shortcut(&keystroke(key, Modifiers { control: true, shift: true, ..Default::default() }), true);
+        assert!(takes("k"));
+        let mut profile = olo_protocol::KeyboardProfile::default();
+        profile.shortcuts.insert("screen.control".into(), vec!["Cmd+BracketLeft".into()]);
+        olo_kit_base::keys::set(&profile);
+        assert!(takes("[") && !takes("k"));
+        set_current(Letters::of(olo_kit::keyboard_layout("fr", "bepo").expect("this computer has no layout fr bepo")));
+        assert!(!takes("k"), "⌘K was taken from the screen");
     }
 
     #[test]
@@ -6021,7 +6146,7 @@ mod tests {
         assert!(resolved_mac.requires_physical_command);
         assert!(resolved_mac.shortcut.shift && resolved_mac.shortcut.command);
 
-        let k_ctrl_shift = Keystroke { key: "k".into(), key_char: None, modifiers: Modifiers { control: true, shift: true, ..Modifiers::default() } };
+        let k_ctrl_shift = Keystroke { key: "k".into(), key_char: None, names: None, composing: false, modifiers: Modifiers { control: true, shift: true, ..Modifiers::default() } };
         assert!(!match_resolved_control_shortcuts(std::slice::from_ref(&resolved_mac), &k_ctrl_shift, false), "Left Ctrl+Shift+K on Mac/BeOS raw mode must NOT be swallowed");
         assert!(match_resolved_control_shortcuts(std::slice::from_ref(&resolved_mac), &k_ctrl_shift, true), "Physical Command+K on Mac/BeOS raw mode MUST match");
 
@@ -6030,14 +6155,14 @@ mod tests {
         let alt_k = Chord { key: keys::evdev("k"), ctrl: false, cmd: false, alt: true, shift: false };
         let resolved_alt = chord_app_side_detailed(&alt_k, CommandKey::Command, true).expect("resolve custom Alt+K");
         assert!(!resolved_alt.requires_physical_command);
-        let k_alt = Keystroke { key: "k".into(), key_char: None, modifiers: Modifiers { alt: true, ..Modifiers::default() } };
+        let k_alt = Keystroke { key: "k".into(), key_char: None, names: None, composing: false, modifiers: Modifiers { alt: true, ..Modifiers::default() } };
         assert!(match_resolved_control_shortcuts(&[resolved_alt], &k_alt, false), "custom non-command Alt+K binding must match without physical Command");
 
         // 3. Linux/Control-primary profile (`Ctrl+K`): does NOT set `requires_physical_command`.
         let linux_ctrl_k = Chord { key: keys::evdev("k"), ctrl: true, cmd: false, alt: false, shift: false };
         let resolved_linux = chord_app_side_detailed(&linux_ctrl_k, CommandKey::Control, true).expect("resolve Linux Ctrl+K");
         assert!(!resolved_linux.requires_physical_command);
-        let k_ctrl = Keystroke { key: "k".into(), key_char: None, modifiers: Modifiers { control: true, ..Modifiers::default() } };
+        let k_ctrl = Keystroke { key: "k".into(), key_char: None, names: None, composing: false, modifiers: Modifiers { control: true, ..Modifiers::default() } };
         assert!(match_resolved_control_shortcuts(&[resolved_linux], &k_ctrl, false), "Linux Ctrl+K must match");
     }
 
