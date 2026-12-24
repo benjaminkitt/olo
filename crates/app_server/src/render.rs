@@ -386,6 +386,13 @@ where
             // a display (drawn by that one).
             // (Kept to another display: not drawn on this one.)
             if !region.overlaps(bbox) || w.meta().covered.get() || w.meta().fullscreen.get() && slide.is_none() || w.meta().confined.borrow().as_ref().is_some_and(|(_, c)| !c.overlaps(region)) {
+                // The window in hand not drawn here (a Scrolling column
+                // kept to the display it came from, one on its way
+                // elsewhere): its outline still where it is in the stack,
+                // over the windows behind it, a zoomed one too.
+                if let Some((_, under)) = outline.take_if(|(id, _)| *id == w.id()) {
+                    out.extend(under.into_iter().map(|e| window(WindowRenderElement::Decoration(e))));
+                }
                 continue;
             }
             if dim.as_ref().is_some_and(|(bright, _)| !bright.contains(&w.id())) {
@@ -410,7 +417,7 @@ where
                 out.extend(under.into_iter().map(|e| window(WindowRenderElement::Decoration(e))));
             }
         }
-        // (Its window not drawn on this display: under every window.)
+        // (Its window not in the space: under every window.)
         if let Some((_, under)) = outline {
             out.extend(under.into_iter().map(|e| window(WindowRenderElement::Decoration(e))));
         }

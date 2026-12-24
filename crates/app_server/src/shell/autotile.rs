@@ -1552,6 +1552,17 @@ fn build_free_region(nodes: Vec<Node>, away: Vec<Node>, layout: olo_protocol::Ti
     away.into_iter().fold(built, |t, k| Node::split(Cut::Columns, 1.0, t, k))
 }
 
+/// Whether `locked`'s slots cover the whole screen, all four quarters.
+fn covers_all(locked: &[(u64, Tile)]) -> bool {
+    let mut m = 0u8;
+    for &(_, tile) in locked {
+        if let Some(b) = slot_mask(tile) {
+            m |= b;
+        }
+    }
+    m == (Q_TL | Q_TR | Q_BL | Q_BR)
+}
+
 /// Compose an auto-tiling tree with `locked` windows held in their exact screen
 /// slots and `unlocked` windows auto-tiled into the maximal contiguous remaining
 /// space using `layout`.
@@ -2642,16 +2653,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 })
             });
             if has_unlocked {
-                let all_covered = |list: &[(u64, Tile)]| -> bool {
-                    let mut m = 0u8;
-                    for &(_, tile) in list {
-                        if let Some(b) = slot_mask(tile) {
-                            m |= b;
-                        }
-                    }
-                    m == (Q_TL | Q_TR | Q_BL | Q_BR)
-                };
-                while locked_now.len() > 1 && all_covered(&locked_now) {
+                while locked_now.len() > 1 && covers_all(&locked_now) {
                     locked_now.remove(0);
                 }
             }
@@ -2669,31 +2671,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             if let Some(t) = tree.as_mut() {
                 let tiles_now = tiles_with_room(t);
                 let need_compose = locks_changed || switched || windows_changed || tiles_now != tiles_before || self.auto.built_as.get(&key) != Some(&(layout, place, count));
-                if need_compose {
-                    let (ord_l, ord_p) = prev.map_or((layout, place), |(l, p, _)| (l, p));
-                    let all = in_order(ord_l, ord_p, t);
-                    let locked_ids: HashSet<u64> = locked_now.iter().map(|(id, _)| *id).collect();
-                    let mut unlocked = Vec::new();
-                    let mut away = Vec::new();
-                    for n in all {
-                        if n == Node::hole() || n.is_gap() {
-                            continue;
-                        }
-                        if let Node::Window(id) = n
-                            && locked_ids.contains(&id)
-                        {
-                            continue;
-                        }
-                        if has_room(&n) {
-                            unlocked.push(n);
-                        } else {
-                            away.push(n);
-                        }
-                    }
-                    let m = self.auto.mains.get(&key).copied().unwrap_or_default();
-                    if let Some(composed) = compose_with_locks(&locked_now, unlocked, away, layout, place, count as usize, m, aspect) {
-                        *t = composed;
-                    }
+                if need_compose && let Some(composed) = self.compose_locked(&key, t, &locked_now, aspect) {
+                    *t = composed;
                 }
             }
             self.auto.built_locked.insert(key.clone(), locked_now.clone());
@@ -3860,30 +3839,137 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// Lock `w` into `tile` on `output` (handling cross-display drags onto another
-    /// auto-tiled display cleanly).
+    /// auto-tiled display cleanly). False if `output` doesn't auto-tile, or
+    /// its tiles didn't take `w`.
     pub fn lock_slot_on(&mut self, w: &WindowElement, output: &Output, tile: Tile) -> bool {
         let ws = self.showing(output);
         if !self.auto_on(output, ws) {
             return false;
         }
+        let (key, id) = ((ws, output.name()), w.id());
+        // A display's tiles are the windows it is kept to (a Scrolling
+        // column's) or else whose middle is over it (`window_output`). So
+        // it is kept to none now, and its middle goes in the slot, however
+        // wide it is: a tile wider than the room at the corner it was let
+        // go at was over the display beside, and the next look moved it
+        // there and dropped its lock; one put at the left of a narrower
+        // display still had its middle over the display it came from.
+        self.unconfine(w);
+        if self.window_output(w).as_ref() != Some(output)
+            && let (Some(area), Some(frame)) = (self.tile_area(output), self.heading_frame(w))
+        {
+            let slot = part(area, tile.fraction(), self.tile_gap());
+            let middle = slot.loc + slot.size.downscale(2).to_point();
+            self.space.map_element(w.clone(), middle - frame.size.downscale(2).to_point(), true);
+        }
         // (By the tree it's in, not the display its middle is over: a tile
         // dragged from one display to the next is over the next while
         // still in the first's tree, and locked there it would take a slot
         // from a window of the first.)
-        if self.tree_of(w) != Some((ws, output.name())) {
-            // Move window onto `output` first so `auto_output` puts it into that
-            // display's tree, clearing any lock on the display it left.
-            let id = w.id();
+        if self.tree_of(w) != Some(key.clone()) {
+            // Into that display's tree, any lock on the one it left cleared.
             for locks in self.auto.locked.values_mut() {
                 locks.retain(|(i, _)| *i != id);
-            }
-            if let Some(area) = self.tile_area(output) {
-                self.space.map_element(w.clone(), area.loc, true);
             }
             self.auto.dirty = true;
             self.auto_tick();
         }
+        if self.tree_of(w) != Some(key) {
+            return false;
+        }
         self.lock_slot(w, Some(tile))
+    }
+
+    /// `w` kept to no display (`confined`): placed on another by hand, a
+    /// Scrolling column kept to the one it left was drawn on neither, and
+    /// stayed in that display's tiles. One still a column is kept to its
+    /// display again as the tiles are laid out.
+    pub(super) fn unconfine(&mut self, w: &WindowElement) {
+        if self.auto.confined.remove(&w.id()) {
+            *w.meta().confined.borrow_mut() = None;
+        }
+    }
+
+    /// Where `w` goes locked into `tile` on `output` (`lock_slot_on`): the
+    /// tiles built round the locks and laid out with each window's least
+    /// size, as the next look does it. A move's outline shows it, so
+    /// letting go puts the window where the outline was (`snap`), not in
+    /// a half the window beside can't give up. None where `output` has no
+    /// room for windows.
+    pub(super) fn auto_lock_frame(&self, w: &WindowElement, output: &Output, tile: Tile) -> Option<Rectangle<i32, Logical>> {
+        let key = (self.showing(output), output.name());
+        let (area, gap, id) = (self.tile_area(output)?, self.tile_gap(), w.id());
+        let slot = |f: Part| fit(part(area, f, gap), self.min_frame(w), area);
+        // The locks as `lock_slot` leaves them.
+        let mut locks = self.auto.locked.get(&key).cloned().unwrap_or_default();
+        locks.retain(|(i, _)| *i != id);
+        if slot_mask(tile).is_some() {
+            locks.retain(|(_, other)| !slots_overlap(*other, tile));
+        } else {
+            locks.clear();
+        }
+        locks.push((id, tile));
+        let Some(tree) = self.auto.trees.get(&key) else { return Some(slot(tile.fraction())) };
+        // (Scrolling with room left for its strip: the slot as it is.)
+        if self.layout_of(&key) == olo_protocol::TilingLayout::Scrolling && scrolling_free_part(&locks).is_some() {
+            return Some(slot(tile.fraction()));
+        }
+        // As `auto_output` keeps them: those of its windows, the oldest
+        // giving way where the locks would leave no room for the rest.
+        locks.retain(|(i, _)| *i == id || tree.contains(*i));
+        if tree.windows().iter().any(|i| !locks.iter().any(|(l, _)| l == i)) {
+            while locks.len() > 1 && covers_all(&locks) {
+                locks.remove(0);
+            }
+        }
+        let aspect = area.size.w as f32 / area.size.h.max(1) as f32;
+        let composed;
+        let built = if tree.contains(id) && self.auto.built_locked.get(&key) == Some(&locks) {
+            tree
+        } else {
+            composed = self.compose_locked(&key, tree, &locks, aspect).unwrap_or_else(|| tree.clone());
+            &composed
+        };
+        let windows: Vec<WindowElement> = built.windows().into_iter().filter_map(|i| if i == id { Some(w.clone()) } else { self.window_by_id(i) }).collect();
+        let mins = self.auto_mins(&windows, area);
+        let min = |i: u64| mins.get(&i).copied().unwrap_or((0.0, 0.0));
+        let f = layout(built, &min, Inset::of(area, gap)).into_iter().find_map(|(n, p)| (*n == Node::Window(id)).then_some(p))?;
+        Some(slot(f))
+    }
+
+    /// Tree `t` of `key` built again round `locked` (`compose_with_locks`),
+    /// its other tiles in the order it was last built in.
+    fn compose_locked(&self, key: &(u32, String), t: &Node, locked: &[(u64, Tile)], aspect: f32) -> Option<Node> {
+        let layout = self.layout_of(key);
+        let (place, _) = self.main_places(key);
+        let count = self.main_count_of(key);
+        let (ord_l, ord_p) = self.auto.built_as.get(key).map_or((layout, place), |(l, p, _)| (*l, *p));
+        let mut unlocked = Vec::new();
+        let mut away = Vec::new();
+        for n in in_order(ord_l, ord_p, t) {
+            if n == Node::hole() || n.is_gap() {
+                continue;
+            }
+            if let Node::Window(id) = n
+                && locked.iter().any(|(l, _)| *l == id)
+            {
+                continue;
+            }
+            if has_room(&n) {
+                unlocked.push(n);
+            } else {
+                away.push(n);
+            }
+        }
+        let m = self.auto.mains.get(key).copied().unwrap_or_default();
+        compose_with_locks(locked, unlocked, away, layout, place, count as usize, m, aspect)
+    }
+
+    /// `output`'s tiles and their locks, as `auto_lock_frame` works a slot
+    /// out from them (with the windows' least sizes).
+    pub(super) fn auto_tiles_on(&self, output: &Output) -> (Option<&Node>, &[(u64, Tile)]) {
+        let key = (self.showing(output), output.name());
+        (self.auto.trees.get(&key), self.auto.locked.get(&key).map_or(&[], Vec::as_slice))
     }
 
     /// Swap two auto-tiled windows in place (preserving any slot locks on their

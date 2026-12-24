@@ -1201,6 +1201,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // app closing it puts it down, `toplevel_destroyed`, and the grab
         // holds the press till it's let go.)
         let start_data = PointerGrabStartData { focus: None, ..start_data };
+        let finger = self.seat_buttons.iter().find(|(_, b)| *b == start_data.button).is_some_and(|(by, _)| by == crate::input_handler::TOUCH_POINTER_DEVICE);
         let marked = window.clone();
         let grab = PointerMoveSurfaceGrab {
             bundle_tab,
@@ -1215,6 +1216,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             inside,
             abandoned: false,
             parkings,
+            finger,
         };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);

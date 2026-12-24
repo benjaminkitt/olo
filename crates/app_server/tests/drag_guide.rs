@@ -133,7 +133,11 @@ impl TestServer {
         let stderr_file = OpenOptions::new().create_new(true).write(true).open(&stderr_path).unwrap();
 
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_olo-app-server"));
-        cmd.args(["--headless", size])
+        // (In its scratch folder, so a picture asked for by a relative
+        // path lands there: the request names a path as text, which a
+        // scratch folder's own path may not be.)
+        cmd.current_dir(&dir)
+            .args(["--headless", size])
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &home)
@@ -250,8 +254,7 @@ impl TestServer {
     }
 
     fn screenshot(&self, tag: &str) {
-        let path = self.guard.dir.join(format!("shot-{tag}.png"));
-        match self.request(&Request::Screenshot { path: path.to_string_lossy().into_owned(), format: ImageFormat::Png, output: None, window: None, border: true, pointer: false, as_shown: false }) {
+        match self.request(&Request::Screenshot { path: format!("shot-{tag}.png"), format: ImageFormat::Png, output: None, window: None, border: true, pointer: false, as_shown: false }) {
             Reply::Ok => {}
             other => panic!("screenshot {tag} failed: {other:?}"),
         }

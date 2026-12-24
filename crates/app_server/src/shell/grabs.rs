@@ -59,6 +59,11 @@ pub struct PointerMoveSurfaceGrab<BackendData: Backend + 'static> {
     /// How many times its window had been put away as the grab began
     /// (`WindowMeta::parkings`): `put_away` tells by it.
     pub parkings: u64,
+    /// A finger works the pointer that moves it: it made the press that
+    /// reached the seat, the first of that button's, and not a mouse
+    /// beside a finger resting on the screen. Its band at the screen's
+    /// edges is a finger's, as for a window that takes touch.
+    pub finger: bool,
 }
 
 /// `delta` is past `distance` (a move, not a click).
@@ -504,13 +509,7 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             // pointer (taken from inside, the pointer where it was on it).
             // One with no places (`snap_begin`), zoomed, unzooms as it's
             // taken away, under the pointer.
-            // (A finger working the pointer has a band at the screen's
-            // edges, as one moving a window that takes touch has: when it
-            // made the press that reached the seat, the first of that
-            // button's, and not a mouse beside a finger resting on the
-            // screen.)
-            let finger = data.seat_buttons.iter().find(|(_, b)| *b == self.start_data.button).is_some_and(|(by, _)| by == crate::input_handler::TOUCH_POINTER_DEVICE);
-            match data.snap_begin(&self.window, from, self.start_data.location, event.location, self.inside, finger) {
+            match data.snap_begin(&self.window, from, self.start_data.location, event.location, self.inside, self.finger) {
                 Some(at) => self.initial_window_location = at,
                 None => {
                     if data.unzoom_to_move(&self.window) {
@@ -686,17 +685,18 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
         self.window.meta().counted_move();
         // Placed by a drag-guide key, or let go at an edge's outline:
         // it's there (`snap`).
+        // (Over another window's tab, while it shows so: an edge's zone
+        // shown with the pointer still takes that away, `snap_relay`.)
+        let hovering = self.window.meta().ghost.replace(false);
         if data.snap_end(&self.window, super::snap::End::Dropped) {
-            self.window.meta().ghost.set(false);
-            if self.over.take().is_some() {
+            if self.over.take().is_some() && hovering {
                 crate::window_drop::tell(&self.window, None, false);
             }
             return;
         }
-        if let Some((onto, at)) = self.over.take() {
+        if let Some((onto, at)) = self.over.take().filter(|_| hovering) {
             crate::window_drop::tell(&self.window, Some((&onto, at)), true);
         }
-        self.window.meta().ghost.set(false);
         data.auto_dropped(&self.window, self.last_location);
     }
 }

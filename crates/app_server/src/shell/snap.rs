@@ -95,6 +95,7 @@ use tiny_skia::Pixmap;
 
 use super::{
     WindowElement,
+    autotile::Node,
     tiling::Part,
     wm::{PreZoom, ZoomedFrom},
 };
@@ -533,8 +534,11 @@ struct Laid {
     /// Every display's frame, global logical: one plugged in, taken out,
     /// moved or turned.
     displays: Vec<Rect>,
-    /// The scale of the display the move is on.
+    /// The scale of the display the move is on, and its size in device
+    /// pixels as its mode and turn give it (`Edges::far`: at 150 %, 2048
+    /// and 2049 pixels are both 1366 points across).
     scale: f64,
+    mode: Option<Size<i32, Physical>>,
     /// The room for windows there (`tile_area`): the margins, Deskbar's
     /// room and a panel's.
     area: Option<Rect>,
@@ -542,7 +546,16 @@ struct Laid {
     gap: i32,
     /// Whether that display auto-tiles the window (`snap_auto`).
     auto: Option<bool>,
+    /// The least sizes the outline gives way to (`snap_frame`): the
+    /// window's, and where Auto-Tiling places it, those of the windows in
+    /// that display's tiles, by window (`snap_mins`).
+    mins: Vec<(u64, Size<i32, Logical>)>,
+    /// Those tiles and their locks (`auto_tiles_on`).
+    tiles: Option<Tiles>,
 }
+
+/// A display's tiles in Auto-Tiling mode, and the slots locked in them.
+type Tiles = (Option<Node>, Vec<(u64, Tile)>);
 
 /// A swapped-out window's brief 1-second fade glow so the person sees where
 /// it moved.
@@ -571,6 +584,11 @@ struct Slot {
     shown: olo_sync::Mutex<Option<Shown>>,
     /// When `snap_show` last wrote it (`SHOWN`).
     written: AtomicU64,
+}
+
+/// `output`'s size in device pixels, as its mode and turn give it.
+fn mode_size(output: &Output) -> Option<Size<i32, Physical>> {
+    output.current_mode().map(|m| output.current_transform().transform_size(m.size))
 }
 
 fn slot(output: &Output) -> &Slot {
@@ -1228,12 +1246,21 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// What a move on `output` is worked out from now (`Laid`).
     fn snap_laid(&self, window: &WindowElement, output: &Output) -> Laid {
         let area = self.tile_area(output);
+        let auto = self.snap_auto_in(window, output, area);
+        let mut mins = Vec::new();
+        self.snap_mins(window, output, auto, &mut |id, least| mins.push((id, least)));
         Laid {
             displays: self.space.outputs().filter_map(|o| self.space.output_geometry(o)).collect(),
             scale: output.current_scale().fractional_scale(),
+            mode: mode_size(output),
             area,
             gap: self.tile_gap(),
-            auto: self.snap_auto_in(window, output, area),
+            auto,
+            mins,
+            tiles: (auto == Some(true)).then(|| {
+                let (tree, locks) = self.auto_tiles_on(output);
+                (tree.cloned(), locks.to_vec())
+            }),
         }
     }
 
@@ -1244,11 +1271,42 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.space.outputs().filter_map(|o| self.space.output_geometry(o)).eq(laid.displays.iter().copied()) {
             return false;
         }
-        if output.current_scale().fractional_scale() != laid.scale || self.tile_gap() != laid.gap {
+        if output.current_scale().fractional_scale() != laid.scale || mode_size(output) != laid.mode || self.tile_gap() != laid.gap {
             return false;
         }
         let area = self.tile_area(output);
-        area == laid.area && self.snap_auto_in(&snap.window, output, area) == laid.auto
+        let auto = self.snap_auto_in(&snap.window, output, area);
+        if area != laid.area || auto != laid.auto {
+            return false;
+        }
+        if let Some((tree, locks)) = &laid.tiles
+            && self.auto_tiles_on(output) != (tree.as_ref(), locks.as_slice())
+        {
+            return false;
+        }
+        let (mut mins, mut same) = (laid.mins.iter(), true);
+        self.snap_mins(&snap.window, output, auto, &mut |id, least| same &= mins.next() == Some(&(id, least)));
+        same && mins.next().is_none()
+    }
+
+    /// Each least size the outline on `output` gives way to (`snap_frame`):
+    /// the window's (an app can change it while the window is in hand),
+    /// and where Auto-Tiling places it, those of the windows in that
+    /// display's tiles (`auto_lock_frame`).
+    fn snap_mins(&self, window: &WindowElement, output: &Output, auto: Option<bool>, each: &mut dyn FnMut(u64, Size<i32, Logical>)) {
+        each(window.id(), self.least_frame(window));
+        if auto != Some(true) {
+            return;
+        }
+        let Some(tree) = self.auto_tiles_on(output).0 else { return };
+        tree.each_leaf(&mut |n| {
+            if let Node::Window(id) = n
+                && *id != window.id()
+                && let Some(w) = self.window_by_id(*id)
+            {
+                each(*id, self.least_frame(&w));
+            }
+        });
     }
 
     /// The displays, the room for windows or the windowing mode changed
@@ -1267,7 +1325,15 @@ impl<B: Backend + 'static> AnvilState<B> {
             let screens: Vec<Rect> = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).collect();
             at = crate::input_handler::clamp_to_screens(&screens, at);
         }
-        let Some(output) = self.space.output_under(at).next().cloned() else { return };
+        let Some(output) = self.space.output_under(at).next().cloned() else {
+            // (No display left: no edge and no outline, the move still in
+            // hand. The first display back is laid out afresh.)
+            let snap = self.snap.as_mut().unwrap();
+            snap.laid.displays.clear();
+            (snap.zone, snap.outline, snap.guide.lit) = (None, None, None);
+            self.snap_show();
+            return;
+        };
         let locked = self.locked_slot_of(&window);
         let parts = self.snap_parts(&window, &output, locked, snap.hidden);
         // (One with no room for windows: the guide stays where it was.)
@@ -1289,6 +1355,12 @@ impl<B: Backend + 'static> AnvilState<B> {
             snap.zone = None;
         }
         self.snap_zone_at(at, true);
+        // (An edge's zone shown with the pointer still: no window under it
+        // takes the window as a tab now, as after a motion. `grabs.rs`
+        // joins them only while it shows so, `ghost`.)
+        if self.snap_at_edge(&window) && window.meta().ghost.replace(false) {
+            crate::window_drop::tell(&window, None, false);
+        }
         self.snap_show();
     }
 
@@ -1384,7 +1456,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let display = self.space.output_geometry(output)?;
         let scale = output.current_scale().fractional_scale();
         // (As Smithay works out `display`'s size, before rounding it up.)
-        let exact = output.current_mode().map_or(display.size.to_f64(), |m| output.current_transform().transform_size(m.size).to_f64().to_logical(scale));
+        let exact = mode_size(output).map_or(display.size.to_f64(), |m| m.to_f64().to_logical(scale));
         let others: Vec<Rect> = self.space.outputs().filter(|o| *o != output).filter_map(|o| self.space.output_geometry(o)).collect();
         Some(Edges::of(display, exact, scale, &others))
     }
@@ -1575,10 +1647,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    /// The frame `place` gives the window being moved (Standard mode).
+    /// The frame `place` gives the window being moved: in Standard mode,
+    /// as `snap_keep` places it; in Auto-Tiling mode, a slot as the tiles
+    /// beside it leave it (`auto_lock_frame`).
     fn snap_frame(&self, snap: &Snap, place: Place) -> Option<Rect> {
         let area = self.tile_area(&snap.output)?;
         match place {
+            Place::Tile(tile) if snap.auto => self.auto_lock_frame(&snap.window, &snap.output, tile),
             Place::Tile(tile) => Some(self.given_way(&snap.window, super::tiling::part(area, tile.fraction(), self.tile_gap()), area)),
             Place::Whole => Some(area),
             Place::Window(id) => snap.others.iter().find(|(i, _)| *i == id).map(|(_, a)| a.frame),
@@ -1695,10 +1770,12 @@ impl<B: Backend + 'static> AnvilState<B> {
                     self.lock_slot(window, None);
                 }
                 Place::Whole => {
+                    // (On the display the outline was on, whichever the
+                    // window's middle is over, and whichever a Scrolling
+                    // column was kept to.)
+                    self.unconfine(window);
                     self.auto.changed();
                     self.auto_tick();
-                    // (On the display the outline was on, whichever the
-                    // window's middle is over.)
                     let area = self.tile_area(&snap.output);
                     self.zoom_window_into(window, area);
                 }
