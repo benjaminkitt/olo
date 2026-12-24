@@ -2240,7 +2240,7 @@ fn get_surface_dmabuf_feedback(
         node: scanout_node.dev_id(),
         formats: surface.plane_info().formats.iter().copied().chain(surface.planes().overlay.iter().flat_map(|p| p.formats.iter().copied())).collect(),
     };
-    Some(surface_dmabuf_feedback(primary_gpu.dev_id(), primary_formats, composer, planes))
+    surface_dmabuf_feedback(primary_gpu.dev_id(), primary_formats, composer, planes)
 }
 
 /// The GPU that composes a display's frames, for what its windows are
@@ -2260,8 +2260,10 @@ struct Planes {
 }
 
 /// The buffers the windows on a display are offered to draw into, best
-/// first: while they're composed, and when one could go on a plane.
-fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet, composer: Option<Composer>, planes: Planes) -> SurfaceDmabufFeedback {
+/// first: while they're composed, and when one could go on a plane. `None`
+/// where the primary GPU takes no buffers: a list has to have its layouts.
+fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet, composer: Option<Composer>, planes: Planes) -> Option<SurfaceDmabufFeedback> {
+    primary_formats.iter().next()?;
     let builder = DmabufFeedbackBuilder::new(primary_gpu, primary_formats.clone());
 
     // A display on a GPU apps don't draw with, whose driver reads a
@@ -2279,7 +2281,7 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
         && composer.linear_rows > 1
     {
         let feedback = builder.build().unwrap();
-        return SurfaceDmabufFeedback { render_feedback: feedback.clone(), scanout_feedback: feedback };
+        return Some(SurfaceDmabufFeedback { render_feedback: feedback.clone(), scanout_feedback: feedback });
     }
 
     let (render_device, render_formats) = composer.map(|c| (c.device, c.formats)).unzip();
@@ -2303,7 +2305,7 @@ fn surface_dmabuf_feedback(primary_gpu: libc::dev_t, primary_formats: FormatSet,
         .build()
         .unwrap();
 
-    SurfaceDmabufFeedback { render_feedback, scanout_feedback }
+    Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
 }
 
 #[derive(Default)]
@@ -5085,6 +5087,7 @@ mod tests {
             Some(Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows }),
             Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: planes },
         )
+        .unwrap()
     }
 
     /// Apps draw with Intel's GPU and the display is on NVIDIA's: they're
@@ -5119,13 +5122,21 @@ mod tests {
 
     /// A display's GPU that reads any linear buffer goes on being offered
     /// first, its planes before it: a buffer both GPUs know is shown with
-    /// no copy.
+    /// no copy. Each tranche has the layouts of the GPU it names.
     #[test]
     fn a_gpu_that_reads_any_linear_buffer_has_its_layouts_offered_first() {
+        use super::{Fourcc, Modifier};
+        use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
         let super::SurfaceDmabufFeedback { render_feedback, scanout_feedback } = on_nvidias_display(1);
-        let devices = |feedback| heard(feedback, 6).tranches.iter().map(|t| t.device).collect::<Vec<_>>();
-        assert_eq!(devices(&render_feedback), [NVIDIA, INTEL]);
-        assert_eq!(devices(&scanout_feedback), [NVIDIA_CARD, NVIDIA_CARD, INTEL]);
+        let tiled = formats(&[(Fourcc::Argb8888, &[Modifier::Nvidia_16bx2_block_four_gob])]);
+        let offered = |feedback| {
+            let argb = |t: Tranche| (t.device, t.flags, t.formats.into_iter().filter(|f| f.code == Fourcc::Argb8888).collect::<Vec<_>>());
+            heard(feedback, 6).tranches.into_iter().map(argb).collect::<Vec<_>>()
+        };
+        let tranche = |device, flags: TrancheFlags, of: super::FormatSet| (device, flags.bits(), of.iter().filter(|f| f.code == Fourcc::Argb8888).copied().collect::<Vec<_>>());
+        let intel = tranche(INTEL, TrancheFlags::Sampling, intel_formats());
+        assert_eq!(offered(&render_feedback), [tranche(NVIDIA, TrancheFlags::Sampling, nvidia_formats()), intel.clone()]);
+        assert_eq!(offered(&scanout_feedback), [tranche(NVIDIA_CARD, TrancheFlags::Scanout, tiled), tranche(NVIDIA_CARD, TrancheFlags::Sampling, nvidia_formats()), intel]);
     }
 
     /// Nor does the primary GPU's own display change, however long its
@@ -5135,10 +5146,22 @@ mod tests {
         use super::{Composer, Fourcc, Modifier, Planes};
         let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: formats(&[(Fourcc::Xrgb8888, &[Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear])]) };
         let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows: 32 };
-        let feedback = super::surface_dmabuf_feedback(NVIDIA, nvidia_formats(), Some(composer), planes);
+        let feedback = super::surface_dmabuf_feedback(NVIDIA, nvidia_formats(), Some(composer), planes).unwrap();
         let scanout = heard(&feedback.scanout_feedback, 6).tranches;
         assert_eq!((scanout[0].device, scanout[0].formats.len()), (NVIDIA_CARD, 2));
         assert_eq!(heard(&feedback.render_feedback, 6).tranches.iter().map(|t| t.device).collect::<Vec<_>>(), [NVIDIA]);
+    }
+
+    /// A primary GPU that takes no buffers leaves nothing to offer: no list
+    /// at all, not one without a tranche, which the protocol doesn't allow.
+    #[test]
+    fn a_primary_gpu_that_takes_no_buffers_has_no_list_made() {
+        use super::{Composer, FormatSet, Planes};
+        for linear_rows in [1, 32] {
+            let composer = Composer { device: NVIDIA, formats: nvidia_formats(), linear_rows };
+            let planes = Planes { device: NVIDIA_CARD, node: NVIDIA_CARD, formats: nvidia_formats() };
+            assert!(super::surface_dmabuf_feedback(INTEL, FormatSet::default(), Some(composer), planes).is_none(), "rows of {linear_rows}");
+        }
     }
 
     /// A Wayland client connecting while the compositor waits for seat

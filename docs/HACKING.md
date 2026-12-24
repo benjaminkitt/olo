@@ -19160,8 +19160,9 @@ messed up / scrambled"; driver 615.71). So:
   `ERROR_OUT_OF_HOST_MEMORY`, and the window stayed on its last frame
   (NVIDIA's driver 595.112). Mesa's EGL tries each tranche in turn, so
   OpenGL programs weren't affected. What this costs: an app drawing with
-  NVIDIA's GPU gives linear buffers to NVIDIA's own display too, until
-  buffers only that GPU reads can be taken in.
+  NVIDIA's GPU isn't offered that GPU's own layouts on its own display,
+  until buffers only it reads can be taken in. With driver 595.112,
+  `vkcube` on that GPU gave linear buffers instead.
 
 **`olo-app-server --probe-shared [FOLDER [SIZES]]`** is how it was
 found and is how to check it, with no display plugged in: for each pair
