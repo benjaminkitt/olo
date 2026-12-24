@@ -16500,6 +16500,38 @@ dispatch as a keyboard's, in each of those states; under `cfg(test)`,
 `spawn_program` keeps what it was asked to start
 (`desktop::started_by_tests`) and starts nothing.
 
+**The playback keys** (`keys::PLAY_PAUSE`, `NEXT_SONG` and
+`PREVIOUS_SONG`: an Apple keyboard's F7 to F9, a Logitech MX Keys' F8
+to F10; and `PLAY_CD`, `PAUSE_CD` and `STOP_CD`, which BlueZ gives for
+a Bluetooth headset's buttons) are app_server's too. Before, they went
+to the window with the keyboard, so a player behind it, such as Apple
+Music in Chrome, never heard them. `olo_system::media::Remote` sends
+each as its MPRIS command (`PlayPause`, `Next` and so on) to a player
+on the session bus. It runs on a thread of its own with a connection of
+its own, so app_server's loop never waits on a player, and a player has
+2 s to answer. The key goes to a player that is playing before one that
+isn't, and of those to the one that started or stopped playing last or
+had the last key. So the play key resumes what it paused, and a player
+started since takes the keys over. The players' `PropertiesChanged`
+signals say when each started or stopped, so a player played or paused
+with the mouse counts too. At each key the thread reads every player's
+status and then takes the signals queued before those answers, as
+`dnf.rs` does, so a signal it hasn't taken yet still counts. Nothing
+polls, since the thread waits for a key or a signal. Chrome and Firefox
+are MPRIS players for every site that uses the Media Session API,
+YouTube and Apple Music among them. The keys work everywhere, as the
+volume keys do: over the lock screen, and for a remote device that has
+the session. Only the person's session sends them on (`Power::media`).
+A test desktop or an agent screen without a bus of its own shares the
+person's bus, and a key there would stop their music. An agent presses
+the keys as a person does (`Request::Synthetic`), or asks a player
+itself over MPRIS.
+`media::tests::a_key_goes_to_the_player_playing_or_else_the_one_that_played_last`
+plays and pauses two stand-in players on a bus of the test's own, and
+`input_handler::playback_key_tests` presses each key through the keyboard's
+dispatch: a stand-in player gets its command, and the window with the
+keyboard gets nothing.
+
 **An ASUS laptop's keys** (`asus_keys.rs`; a ProArt PX13, 2026-12-11).
 Its own keyboard ("N-KEY Device", USB 0b05) sends two keys of its row as
 nothing Olo knew, and its camera key is the camera service's (below).
@@ -18633,10 +18665,10 @@ While a device is connected:
   brightness, the keyboard's light, airplane mode, sleep and the camera
   key. They can only be the device's or a program's synthetic ones, and
   they changed a backlight kept dark for the device or cut it off with
-  nobody at the computer. The volume, microphone and program keys still
-  work. For the same reason the power status reports neither the
-  backlight's level nor the keyboard light's while the device has the
-  session, so Preferences shows no slider for them, and the requests
+  nobody at the computer. The volume, microphone, playback and program
+  keys still work. For the same reason the power status reports neither
+  the backlight's level nor the keyboard light's while the device has
+  the session, so Preferences shows no slider for them, and the requests
   that set them (`SetBrightness`, `SetKeyboardBacklight`,
   `SetOutputBrightness` for one of the computer's own displays) are
   refused with `KEPT_DARK`.

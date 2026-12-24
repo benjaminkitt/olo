@@ -3507,3 +3507,7 @@ mod places_ask_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "program_key_tests.rs"]
 mod program_key_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "playback_key_tests.rs"]
+mod playback_key_tests;
