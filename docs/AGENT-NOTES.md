@@ -9072,6 +9072,12 @@ above is of the days before). What met:
   socket in `/tmp`, where none of its programs looked ("no compositor
   to connect to" on a screen that ran). Give the folder once, to
   everything you start.
+- **An `oa` job has no `XDG_RUNTIME_DIR` (2026-12-24).** An agent's own
+  shell has one, and `tools/dev/stay-home` sets one for the tests it
+  runs. A test that needs the variable can pass in both and fail in
+  every job. #238's upgrade test did, because `olo-capture` ignored the
+  display it was given. Run a new test once with `env -u
+  XDG_RUNTIME_DIR` too.
 - **A unit's `TasksMax` counts everything under it (2026-12-04).**
   systemd's default for a service is 15% of the system's tasks. A
   daemon whose agents, their builds and their screens' programs all run
