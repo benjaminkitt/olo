@@ -8,7 +8,7 @@ use std::{collections::HashMap, path::Path};
 
 use zvariant::{DynamicType, OwnedObjectPath, OwnedValue};
 
-use crate::{Result, bus};
+use crate::{Result, bus, dnf};
 
 const DEST: &str = "org.freedesktop.PackageKit";
 const PATH: &str = "/org/freedesktop/PackageKit";
@@ -168,6 +168,13 @@ trait Client {
     fn install_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()>;
     fn remove_packages(&mut self, ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()>;
     fn get_updates(&mut self) -> Result<Vec<Package>>;
+    /// Installed packages that provide `names` under their own names
+    /// (dnf's `whatprovides`), each with the name asked for. Only dnf's
+    /// daemon answers this; everywhere else, none.
+    fn provides_installed(&mut self, names: &[String]) -> Vec<(String, Package)> {
+        let _ = names;
+        Vec::new()
+    }
 }
 
 struct SystemClient;
@@ -193,6 +200,21 @@ impl Client for SystemClient {
 
     fn get_updates(&mut self) -> Result<Vec<Package>> {
         transaction("GetUpdates", &(FILTER_NONE,), &mut |_| {})
+    }
+
+    fn provides_installed(&mut self, names: &[String]) -> Vec<(String, Package)> {
+        if !on_the_bus(dnf::DEST) {
+            return Vec::new();
+        }
+        let asked: Vec<&str> = names.iter().map(String::as_str).collect();
+        dnf::installed_providing(&asked)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, p)| {
+                let id = format!("{name};{};{};{}", p.evr, p.arch, p.from_repo_id);
+                (name, Package { id, installed: true, summary: p.summary })
+            })
+            .collect()
     }
 }
 
@@ -224,7 +246,20 @@ fn resolve_with(pk: &mut impl Client, names: &[&str]) -> std::result::Result<Vec
     }
     let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     let mut out: Vec<Package> = pk.resolve(FILTER_INSTALLED, names.clone()).map_err(ResolveError::Dbus)?.into_iter().filter(native).collect();
-    let rest: Vec<String> = names.into_iter().filter(|n| !out.iter().any(|p| p.name() == n)).collect();
+    let mut rest: Vec<String> = names.iter().filter(|n| !out.iter().any(|p| p.name() == *n)).cloned().collect();
+    if !rest.is_empty() {
+        // (PackageKit's DNF5 backend matches package names exactly, so a
+        // package installed under a name that only provides the wanted one
+        // — mesa-vulkan-drivers-freeworld provides mesa-vulkan-drivers
+        // after the documented `dnf swap` — reads as missing. dnf's
+        // whatprovides sees the provider.)
+        for (name, p) in pk.provides_installed(&rest) {
+            if !out.iter().any(|q| q.name() == name) {
+                out.push(p);
+            }
+        }
+        rest = names.iter().filter(|n| !out.iter().any(|p| p.name() == *n)).cloned().collect();
+    }
     if !rest.is_empty() {
         for p in pk.resolve(FILTER_NEWEST | FILTER_NOT_INSTALLED, rest).map_err(ResolveError::Dbus)?.into_iter().filter(native) {
             if !out.iter().any(|q| q.name() == p.name()) {
@@ -461,6 +496,7 @@ mod tests {
         refreshes: usize,
         installed: Vec<Vec<String>>,
         removed: Vec<Vec<String>>,
+        provides: Vec<(String, Package)>,
     }
 
     impl FakePk {
@@ -501,6 +537,10 @@ mod tests {
         fn get_updates(&mut self) -> Result<Vec<Package>> {
             Ok(Vec::new())
         }
+
+        fn provides_installed(&mut self, names: &[String]) -> Vec<(String, Package)> {
+            self.provides.iter().filter(|(n, _)| names.iter().any(|q| q == n)).cloned().collect()
+        }
     }
 
     #[test]
@@ -508,7 +548,7 @@ mod tests {
         let pkgs = vec![FakePk::pkg("glibc", true), FakePk::pkg("libwayland-server", true)];
 
         // Wedged daemon that heals when RefreshCache re-runs dnf5_setup_base.
-        let mut pk = FakePk { loaded: false, refresh_heals: true, packages: pkgs.clone(), refreshes: 0, installed: vec![], removed: vec![] };
+        let mut pk = FakePk { loaded: false, refresh_heals: true, packages: pkgs.clone(), refreshes: 0, installed: vec![], removed: vec![], provides: vec![] };
         assert!(matches!(resolve_with(&mut pk, &["libwayland-server"]), Err(ResolveError::EmptySack)));
         assert_eq!(updates_with(&mut pk).unwrap_err().to_string(), EMPTY_SACK_MESSAGE);
 
@@ -522,7 +562,7 @@ mod tests {
         assert_eq!(pk.removed.len(), 1);
 
         // Wedged daemon that stays unloaded even after RefreshCache.
-        let mut stuck = FakePk { loaded: false, refresh_heals: false, packages: pkgs, refreshes: 0, installed: vec![], removed: vec![] };
+        let mut stuck = FakePk { loaded: false, refresh_heals: false, packages: pkgs, refreshes: 0, installed: vec![], removed: vec![], provides: vec![] };
         assert_eq!(install_with(&mut stuck, &["libwayland-server"], &mut |_| {}).unwrap_err().to_string(), EMPTY_SACK_MESSAGE);
         assert_eq!(remove_with(&mut stuck, &["libwayland-server"], &mut |_| {}).unwrap_err().to_string(), EMPTY_SACK_MESSAGE);
         assert_eq!(stuck.refreshes, 2);
@@ -530,13 +570,35 @@ mod tests {
 
     #[test]
     fn healthy_empty_resolve_stays_empty() {
-        let mut pk = FakePk { loaded: true, refresh_heals: false, packages: vec![FakePk::pkg("glibc", true)], refreshes: 0, installed: vec![], removed: vec![] };
+        let mut pk = FakePk { loaded: true, refresh_heals: false, packages: vec![FakePk::pkg("glibc", true)], refreshes: 0, installed: vec![], removed: vec![], provides: vec![] };
         assert_eq!(resolve_with(&mut pk, &["akmod-nvidia"]).unwrap(), Vec::new());
         assert_eq!(updates_with(&mut pk).unwrap(), Vec::new());
         assert_eq!(install_with(&mut pk, &["akmod-nvidia"], &mut |_| {}).unwrap_err().to_string(), "not in any repository: akmod-nvidia");
         remove_with(&mut pk, &["akmod-nvidia"], &mut |_| {}).unwrap();
         assert_eq!(pk.refreshes, 0);
         assert!(pk.removed.is_empty());
+    }
+
+    /// A package installed under a name that only provides the wanted one
+    /// (mesa-vulkan-drivers-freeworld provides mesa-vulkan-drivers after
+    /// the documented `dnf swap`): the name reads as installed through
+    /// dnf's whatprovides, and the fix sees nothing left to install.
+    #[test]
+    fn installed_under_another_name() {
+        let provider = Package { id: "mesa-vulkan-drivers;26.3.2-1.fc45;x86_64;@System".into(), installed: true, summary: String::new() };
+        let mut pk = FakePk {
+            loaded: true,
+            refresh_heals: false,
+            packages: vec![FakePk::pkg("glibc", true)],
+            refreshes: 0,
+            installed: vec![],
+            removed: vec![],
+            provides: vec![("mesa-vulkan-drivers".to_owned(), provider)],
+        };
+        let found = resolve_with(&mut pk, &["mesa-vulkan-drivers"]).expect("answered");
+        assert_eq!(found.iter().map(|p| (p.name(), p.installed)).collect::<Vec<_>>(), vec![("mesa-vulkan-drivers", true)]);
+        install_with(&mut pk, &["mesa-vulkan-drivers"], &mut |_| {}).expect("already installed under another name");
+        assert!(pk.installed.is_empty());
     }
 
     /// This machine’s package lists.
