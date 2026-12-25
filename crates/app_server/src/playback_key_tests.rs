@@ -2,7 +2,8 @@
 //! (an Apple keyboard's F7 to F9, a Logitech MX Keys' F8 to F10, a
 //! Bluetooth headset's buttons): each reaches the player on the session
 //! bus as its MPRIS command, and the window with the keyboard gets
-//! neither its press nor its release.
+//! neither its press nor its release. Where no players are followed, the
+//! window gets both.
 use std::sync::mpsc;
 
 use olo_protocol::SyntheticEvent as Input;
@@ -58,6 +59,8 @@ fn tap(rig: &mut Rig, key: u32) {
 /// which did nothing with them, so Apple Music playing in Chrome behind
 /// it never heard them. Each now reaches the player as its MPRIS
 /// command, over the lock screen too, and the window gets none of them.
+/// Outside the person's session (an agent's screen) no players are
+/// followed, and the window gets each key as it did before.
 #[test]
 fn the_playback_keys_reach_the_player_and_not_the_window() {
     isolated("input_handler::playback_key_tests::the_playback_keys_reach_the_player_and_not_the_window", || {
@@ -84,7 +87,6 @@ fn the_playback_keys_reach_the_player_and_not_the_window() {
             .unwrap();
 
         let mut rig = Rig::start();
-        rig.state.power.media = Some(olo_system::media::Remote::start(move || zbus::blocking::connection::Builder::address(address.as_str())?.build()));
         let mut window = Window::framed(&mut rig, 0);
         let element = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
         rig.state.focus_window(&element);
@@ -96,6 +98,13 @@ fn the_playback_keys_reach_the_player_and_not_the_window() {
         assert_eq!(window.take_keys(&mut rig), [KEY_A, KEY_A]);
 
         let commands = [(keys::PREVIOUS_SONG, "Previous"), (keys::PLAY_PAUSE, "PlayPause"), (keys::NEXT_SONG, "Next"), (keys::PLAY_CD, "Play"), (keys::PAUSE_CD, "Pause"), (keys::STOP_CD, "Stop")];
+        // (The test's backend is no session, so nothing follows players yet.)
+        for (key, _) in commands {
+            tap(&mut rig, key);
+            assert_eq!(window.take_keys(&mut rig), [key, key], "outside the session");
+        }
+
+        rig.state.power.media = olo_system::media::Remote::start(move || zbus::blocking::connection::Builder::address(address.as_str())?.build());
         for (key, command) in commands {
             tap(&mut rig, key);
             assert_eq!(heard.recv_timeout(HANG_GUARD), Ok(command), "key {key}");

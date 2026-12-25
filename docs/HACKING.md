@@ -17311,29 +17311,47 @@ to the window with the keyboard, so a player behind it, such as Apple
 Music in Chrome, never heard them. `olo_system::media::Remote` sends
 each as its MPRIS command (`PlayPause`, `Next` and so on) to a player
 on the session bus. It runs on a thread of its own with a connection of
-its own, so app_server's loop never waits on a player, and a player has
-2 s to answer. The key goes to a player that is playing before one that
-isn't, and of those to the one that started or stopped playing last or
-had the last key. So the play key resumes what it paused, and a player
-started since takes the keys over. The players' `PropertiesChanged`
-signals say when each started or stopped, so a player played or paused
-with the mouse counts too. At each key the thread reads every player's
-status and then takes the signals queued before those answers, as
-`dnf.rs` does, so a signal it hasn't taken yet still counts. Nothing
-polls, since the thread waits for a key or a signal. Chrome and Firefox
-are MPRIS players for every site that uses the Media Session API,
-YouTube and Apple Music among them. The keys work everywhere, as the
-volume keys do: over the lock screen, and for a remote device that has
-the session. Only the person's session sends them on (`Power::media`).
-A test desktop or an agent screen without a bus of its own shares the
-person's bus, and a key there would stop their music. An agent presses
-the keys as a person does (`Request::Synthetic`), or asks a player
-itself over MPRIS.
-`media::tests::a_key_goes_to_the_player_playing_or_else_the_one_that_played_last`
-plays and pauses two stand-in players on a bus of the test's own, and
-`input_handler::playback_key_tests` presses each key through the keyboard's
-dispatch: a stand-in player gets its command, and the window with the
-keyboard gets nothing.
+its own, so app_server's loop never waits on a player. The key goes to
+a player that is playing before one that isn't, and of those to the one
+that started or stopped playing last or had the last key. So the play
+key resumes what it paused, and a player started since takes the keys
+over. The thread reads every player's status when it connects, and the
+players' `PropertiesChanged` signals say when each started or stopped
+after that, so a player played or paused with the mouse counts too. At
+each key the thread reads every player's status again and takes the
+signals queued by then. Answers and signals count in the order they
+reached the connection (`recv_position`), because a player may pause
+after its answer while another is slow to give its own. Nothing polls,
+since the thread waits for a key or a signal.
+
+A player has 2 s to answer, and all are asked at once. One that doesn't
+answer (Activity Monitor's Pause stops a program that way) gets no key,
+and the next player does. Each key after that waits 0.1 s for it, until
+it answers or signals again. At most 8 keys wait meanwhile. A player
+that answers with an error, or with a status MPRIS doesn't have, gets no
+key either: some keep their name on the bus after their player object
+has gone. One that answers the play key with an error comes after the
+others until it plays.
+
+Chrome and Firefox are MPRIS players for every site that uses the Media
+Session API, YouTube and Apple Music among them. The keys work
+everywhere, as the volume keys do: over the lock screen, and for a
+remote device that has the session. Only the person's session follows
+players (`Power::media`). A test desktop or an agent screen without a
+bus of its own shares the person's bus, and a key there would stop their
+music, so there the keys go to the window with the keyboard. In the
+person's session an agent presses the keys as a person does
+(`Request::Synthetic`). On any bus it can ask a player itself over
+MPRIS.
+
+`media::tests` runs stand-in players on a bus of the test's own: which
+one each key reaches, one that was playing before the thread connected,
+one that hangs, one that fails, one that says only that it changed, and
+what the others do while one is slow to answer.
+`input_handler::playback_key_tests` presses each key
+through the keyboard's dispatch: a stand-in player gets its command and
+the window with the keyboard gets nothing, or the window gets the key
+where no players are followed.
 
 **An ASUS laptop's keys** (`asus_keys.rs`; a ProArt PX13, 2026-12-11).
 Its own keyboard ("N-KEY Device", USB 0b05) sends two keys of its row as

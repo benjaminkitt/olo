@@ -2,10 +2,14 @@
 //! and playing them as headphones' ear detection wants, and the media
 //! keys' commands, each sent to the player it is for (`Remote`).
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    task::Poll,
+    time::Duration,
+};
 
 use futures_lite::StreamExt as _;
-use zbus::blocking::Connection;
+use zbus::{blocking::Connection, message::Sequence};
 use zvariant::OwnedValue;
 
 use crate::{Result, bus};
@@ -69,6 +73,21 @@ impl Command {
 /// it behind a player that hangs.
 const ANSWER: Duration = Duration::from_secs(2);
 
+/// How long a player that didn't answer the last time has, so that only
+/// the first key waits `ANSWER` for a player that hangs. One that hangs no
+/// more answers well within it.
+const ANSWER_AGAIN: Duration = Duration::from_millis(100);
+
+/// The most keys that wait while a player takes its time. The thread
+/// takes a key in a few milliseconds, so only a player that hangs lets
+/// them gather, and a key past these does nothing.
+const WAITING: usize = 8;
+
+/// The most times in a row players are asked for a change they announced
+/// without its value. One that announces a change each time it is asked
+/// would keep the thread busy for good.
+const ROUNDS: usize = 8;
+
 /// The most players `Played` remembers. A player is forgotten when it
 /// leaves the bus, but only at the next key, so a browser restarted
 /// again and again with no key pressed would otherwise add one each time.
@@ -88,21 +107,26 @@ pub struct Remote {
 
 impl Remote {
     /// On the session bus, on a connection of its own.
-    pub fn session() -> Remote {
+    pub fn session() -> Option<Remote> {
         Remote::start(|| zbus::blocking::connection::Builder::session()?.method_timeout(ANSWER).build())
     }
 
     /// On the bus `connect` reaches. It connects now, so that players are
     /// followed from the start, and again at the next key when it
-    /// couldn't (a bus not up yet) or the bus has gone.
-    pub fn start(connect: impl Fn() -> Result<Connection> + Send + 'static) -> Remote {
-        let (commands, keys) = async_channel::unbounded();
-        std::thread::Builder::new().name("media-keys".into()).spawn(move || serve(&connect, &keys)).expect("media keys thread");
-        Remote { commands }
+    /// couldn't (a bus not up yet) or the bus has gone. None when the
+    /// system gives it no thread.
+    pub fn start(connect: impl Fn() -> Result<Connection> + Send + 'static) -> Option<Remote> {
+        let (commands, keys) = async_channel::bounded(WAITING);
+        let thread = std::thread::Builder::new().name("media-keys".into()).spawn(move || serve(&connect, &keys));
+        thread.map_err(|e| tracing::warn!("media keys: no thread ({e})")).ok()?;
+        Some(Remote { commands })
     }
 
+    /// Never waits.
     pub fn send(&self, command: Command) {
-        let _ = self.commands.try_send(command);
+        if let Err(e) = self.commands.try_send(command) {
+            tracing::info!("media key {command:?} dropped: {e}");
+        }
     }
 }
 
@@ -124,7 +148,7 @@ fn serve(connect: &dyn Fn() -> Result<Connection>, keys: &async_channel::Receive
         match next {
             Next::Signal(Some(Ok(msg))) => {
                 if let Some(l) = &mut link {
-                    l.heard(&msg);
+                    l.hear(told(&msg), Vec::new());
                 }
             }
             Next::Signal(Some(Err(_))) => {}
@@ -159,6 +183,10 @@ struct Link {
     conn: Connection,
     signals: zbus::MessageStream,
     played: Played,
+    /// The players that didn't answer in time when last asked. They get no
+    /// key and `ANSWER_AGAIN` the next time, until they answer or signal
+    /// that they play or stop.
+    silent: HashSet<String>,
 }
 
 impl Link {
@@ -171,86 +199,256 @@ impl Link {
             // to this thread's own calls too (zbus drops nothing), so
             // there is room for many while a call waits.
             let signals = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(256))?.into_inner();
-            Ok(Link { conn, signals, played: Played::default() })
+            let mut link = Link { conn, signals, played: Played::default(), silent: HashSet::new() };
+            // What plays already counts too (app_server was reloaded with
+            // music on): paused before the first key, it is still the one
+            // that played last.
+            link.look()?;
+            Ok(link)
         };
         open().map_err(|e| tracing::warn!("media keys: no session bus ({e})")).ok()
     }
 
-    /// Takes what a player says of its playback, when its changed
-    /// properties include it.
-    fn heard(&mut self, msg: &zbus::Message) {
-        let Some(sender) = msg.header().sender().map(ToString::to_string) else { return };
-        let Ok((_, mut changed, invalidated)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else { return };
-        let status = match changed.remove("PlaybackStatus") {
-            Some(v) => String::try_from(v).ok(),
-            None if invalidated.iter().any(|p| p == "PlaybackStatus") => self.status(&sender),
-            None => return,
-        };
-        if let Some(status) = status {
-            self.played.saw(&sender, &status);
+    /// Asks `ask` for their status and takes the players' signals too, from
+    /// `first` on. All of it counts in the order it reached this connection:
+    /// an answer is older than the signals that came while another player
+    /// was slow to give its own. A player that announces a change without
+    /// its value is asked as well. This returns the players that answered,
+    /// with their status now.
+    fn hear(&mut self, first: Option<Said>, mut ask: Vec<String>) -> HashMap<String, Status> {
+        let mut said: Vec<Said> = first.into_iter().collect();
+        let mut answered = HashMap::new();
+        for _ in 0..ROUNDS {
+            let mut silent = Vec::new();
+            for (player, answer) in self.ask(&ask) {
+                match answer {
+                    Answer::Is(at, status) => said.push(Said { at, player, what: What::Answer(status) }),
+                    Answer::Fails => {
+                        tracing::info!(%player, "a media player doesn't say whether it plays");
+                        self.silent.remove(&player);
+                        answered.remove(&player);
+                    }
+                    Answer::Silent => {
+                        tracing::warn!(%player, "a media player didn't answer in time");
+                        answered.remove(&player);
+                        silent.push(player);
+                    }
+                }
+            }
+            // (Every signal sent before those answers is queued by now.)
+            while let Some(Some(Ok(msg))) = futures_lite::future::block_on(futures_lite::future::poll_once(self.signals.next())) {
+                said.extend(told(&msg));
+            }
+            said.sort_by_key(|s| s.at);
+            let mut announced: Vec<String> = Vec::new();
+            for Said { player, what, .. } in said.drain(..) {
+                self.silent.remove(&player);
+                announced.retain(|p| *p != player);
+                match what {
+                    What::Answer(status) => {
+                        self.played.saw(&player, status);
+                        answered.insert(player, status);
+                    }
+                    What::Signal(Some(status)) => {
+                        self.played.saw(&player, status);
+                        if let Some(now) = answered.get_mut(&player) {
+                            *now = status;
+                        }
+                    }
+                    What::Signal(None) => announced.push(player),
+                }
+            }
+            announced.retain(|p| !silent.contains(p));
+            // (Players may come and go with no key pressed.)
+            if self.silent.len() + silent.len() > REMEMBERED {
+                self.silent.clear();
+            }
+            self.silent.extend(silent);
+            if announced.is_empty() {
+                break;
+            }
+            ask = announced;
         }
+        answered
     }
 
-    fn status(&self, player: &str) -> Option<String> {
-        bus::property::<String>(&self.conn, player, PATH, PLAYER, "PlaybackStatus").ok()
+    /// What each of `players` answers. All are asked at once, so several
+    /// that hang take no longer than one.
+    fn ask(&self, players: &[String]) -> Vec<(String, Answer)> {
+        let mut asked: Vec<_> = players.iter().map(|p| (p, Box::pin(status(self.conn.inner(), p, self.silent.contains(p))))).collect();
+        let mut answers = Vec::new();
+        futures_lite::future::block_on(std::future::poll_fn(|cx| {
+            asked.retain_mut(|(player, asked)| match asked.as_mut().poll(cx) {
+                Poll::Ready(answer) => {
+                    answers.push((player.clone(), answer));
+                    false
+                }
+                Poll::Pending => true,
+            });
+            if asked.is_empty() { Poll::Ready(()) } else { Poll::Pending }
+        }));
+        answers
+    }
+
+    /// Every player that answers, by its connection (the name its signals
+    /// come from), with its status now, which `played` then knows too. An
+    /// error is the bus's own.
+    fn look(&mut self) -> Result<Vec<(String, Status)>> {
+        let mut owners: Vec<String> = Vec::new();
+        for name in names(&self.conn)? {
+            let Ok(owner) = bus::call::<_, String>(&self.conn, DBUS, DBUS_PATH, DBUS, "GetNameOwner", &(name.as_str(),)) else { continue };
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+        // (Before the signals are taken: one that has joined since the
+        // list was made may have played already.)
+        self.played.keep(&owners);
+        self.silent.retain(|p| owners.contains(p));
+        let answered = self.hear(None, owners.clone());
+        Ok(owners.into_iter().filter_map(|p| answered.get(&p).copied().map(|status| (p, status))).collect())
     }
 
     /// Sends `command` to the player it is for. It returns an error only
     /// when the bus itself fails; a player that fails is logged.
     fn send(&mut self, command: Command) -> Result<()> {
-        // Each player once, by its connection (the name its signals come
-        // from), with its status now.
-        let mut players: Vec<(String, String)> = Vec::new();
-        for name in names(&self.conn)? {
-            let Ok(owner) = bus::call::<_, String>(&self.conn, DBUS, DBUS_PATH, DBUS, "GetNameOwner", &(name.as_str(),)) else { continue };
-            if !players.iter().any(|(p, _)| *p == owner) {
-                players.push((owner, String::new()));
-            }
-        }
-        for (player, status) in &mut players {
-            *status = self.status(player).unwrap_or_default();
-        }
-        // Every signal sent before those answers is queued by now, though
-        // this thread may not have taken it yet. The changes they tell
-        // count first, in order, and then the statuses just read.
-        while let Some(Some(Ok(msg))) = futures_lite::future::block_on(futures_lite::future::poll_once(self.signals.next())) {
-            self.heard(&msg);
-        }
-        self.played.keep(&players);
-        for (player, status) in &players {
-            self.played.saw(player, status);
-        }
-        let Some(player) = self.played.choose(&players) else {
+        let players = self.look()?;
+        let Some((player, status)) = self.played.choose(&players) else {
             tracing::info!("media key {command:?}: no player");
             return Ok(());
         };
-        self.played.chose(&player);
-        if let Err(e) = bus::call::<_, ()>(&self.conn, &player, PATH, PLAYER, command.method(), &()) {
-            tracing::warn!(%player, "media key {command:?}: {e}");
+        match bus::call::<_, ()>(&self.conn, &player, PATH, PLAYER, command.method(), &()) {
+            Ok(()) => self.played.chose(&player),
+            Err(e) => {
+                tracing::warn!(%player, "media key {command:?}: {e}");
+                // The next key goes to another player if this one won't
+                // play. One that didn't answer in time may play all the
+                // same, and says so itself.
+                if status != Status::Playing && matches!(command, Command::PlayPause | Command::Play) && !timed_out(&e) {
+                    self.played.refused(&player);
+                }
+            }
         }
         Ok(())
     }
 }
 
-/// When each player last started or stopped playing, or was sent a key,
-/// by its connection's unique name: a count that goes up with each, and
-/// whether it is playing.
+/// What a player says of its playback (`PlaybackStatus`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Playing,
+    Paused,
+    Stopped,
+}
+
+impl Status {
+    /// None for anything else than the three MPRIS has.
+    fn of(value: OwnedValue) -> Option<Status> {
+        match String::try_from(value).ok()?.as_str() {
+            "Playing" => Some(Status::Playing),
+            "Paused" => Some(Status::Paused),
+            "Stopped" => Some(Status::Stopped),
+            _ => None,
+        }
+    }
+}
+
+/// A player's answer when asked for its status.
+enum Answer {
+    Is(Sequence, Status),
+    /// It answers with an error or with something else: it has a player's
+    /// name on the bus, and nothing there that plays.
+    Fails,
+    /// It didn't answer in time.
+    Silent,
+}
+
+/// What a player said, and where it came among all this connection got.
+struct Said {
+    at: Sequence,
+    player: String,
+    what: What,
+}
+
+enum What {
+    Answer(Status),
+    /// A change of its status, or None when it announced one without the
+    /// value.
+    Signal(Option<Status>),
+}
+
+/// What the signal `msg` tells of its sender's playback, if anything.
+fn told(msg: &zbus::Message) -> Option<Said> {
+    let player = msg.header().sender()?.to_string();
+    let (_, mut changed, invalidated) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>().ok()?;
+    let status = match changed.remove("PlaybackStatus") {
+        Some(value) => Some(Status::of(value)?),
+        None if invalidated.iter().any(|p| p == "PlaybackStatus") => None,
+        None => return None,
+    };
+    Some(Said { at: msg.recv_position(), player, what: What::Signal(status) })
+}
+
+fn timed_out(e: &zbus::Error) -> bool {
+    matches!(e, zbus::Error::InputOutput(e) if e.kind() == std::io::ErrorKind::TimedOut)
+}
+
+/// Asks `player` for its status. It has the connection's time for a call,
+/// or `ANSWER_AGAIN` if it was `silent` the last time.
+async fn status(conn: &zbus::Connection, player: &str, silent: bool) -> Answer {
+    let ask = async {
+        match conn.call_method(Some(player), PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(PLAYER, "PlaybackStatus")).await {
+            Ok(reply) => reply.body().deserialize::<OwnedValue>().ok().and_then(Status::of).map_or(Answer::Fails, |status| Answer::Is(reply.recv_position(), status)),
+            Err(e) if timed_out(&e) => Answer::Silent,
+            Err(_) => Answer::Fails,
+        }
+    };
+    if !silent {
+        return ask.await;
+    }
+    futures_lite::future::or(ask, async {
+        async_io::Timer::after(ANSWER_AGAIN).await;
+        Answer::Silent
+    })
+    .await
+}
+
+/// When each player last started or stopped playing, or took a key, by its
+/// connection's unique name: a count that goes up with each (-1 for one
+/// that refused to play since), and whether it is playing.
 #[derive(Default)]
 struct Played {
-    players: HashMap<String, (u64, bool)>,
-    count: u64,
+    players: HashMap<String, (i64, bool)>,
+    count: i64,
 }
 
 impl Played {
     /// What `player` says it is doing: counted when it starts or stops
     /// playing, and not when it says the same again.
-    fn saw(&mut self, player: &str, status: &str) {
-        let playing = status == "Playing";
+    fn saw(&mut self, player: &str, status: Status) {
+        let playing = status == Status::Playing;
         if self.players.get(player).is_some_and(|&(_, was)| was) == playing {
             return;
         }
         self.count += 1;
-        self.players.insert(player.to_owned(), (self.count, playing));
+        self.put(player, self.count, playing);
+    }
+
+    /// `player` took a key: the next one goes to it too, unless another
+    /// starts playing first.
+    fn chose(&mut self, player: &str) {
+        self.count += 1;
+        self.put(player, self.count, self.players.get(player).is_some_and(|&(_, playing)| playing));
+    }
+
+    /// `player` was asked to play and answered with an error: it comes
+    /// after every other until it plays.
+    fn refused(&mut self, player: &str) {
+        self.put(player, -1, false);
+    }
+
+    fn put(&mut self, player: &str, when: i64, playing: bool) {
+        self.players.insert(player.to_owned(), (when, playing));
         if self.players.len() > REMEMBERED
             && let Some(oldest) = self.players.iter().min_by_key(|(_, (when, _))| *when).map(|(p, _)| p.clone())
         {
@@ -258,83 +456,147 @@ impl Played {
         }
     }
 
-    /// A key went to `player`: the next one goes to it too, unless
-    /// another starts playing first.
-    fn chose(&mut self, player: &str) {
-        self.count += 1;
-        self.players.entry(player.to_owned()).or_insert((0, false)).0 = self.count;
-    }
-
     /// Forgets the players no longer on the bus.
-    fn keep(&mut self, players: &[(String, String)]) {
-        self.players.retain(|p, _| players.iter().any(|(q, _)| q == p));
+    fn keep(&mut self, players: &[String]) {
+        self.players.retain(|p, _| players.contains(p));
     }
 
-    /// The player a key is for: one playing, else one that played; the
-    /// latest of those; else one paused, which has something to resume.
-    fn choose(&self, players: &[(String, String)]) -> Option<String> {
+    /// The player a key is for, with its status: one playing, else one that
+    /// played; the latest of those; else one paused, which has something to
+    /// resume.
+    fn choose(&self, players: &[(String, Status)]) -> Option<(String, Status)> {
         let when = |p: &str| self.players.get(p).map_or(0, |&(when, _)| when);
-        players.iter().max_by_key(|(p, status)| (status == "Playing", when(p), status == "Paused")).map(|(p, _)| p.clone())
+        players.iter().max_by_key(|(p, status)| (*status == Status::Playing, when(p), *status == Status::Paused)).cloned()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
 
     use super::*;
 
     const HANG_GUARD: Duration = Duration::from_secs(75);
 
-    /// A stand-in player: says what it was asked, and plays as the test
-    /// says (a key doesn't change it).
+    /// Who was asked, and what: a command, or "status".
+    type Asked = (&'static str, &'static str);
+
+    /// How a stand-in player answers.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Does {
+        Plays,
+        /// It tells its status, and refuses every command.
+        Refuses,
+        /// Its name is on the bus, and the object that plays has gone.
+        Fails,
+        /// It answers nothing.
+        Hangs,
+    }
+
+    /// A stand-in player. It says what it was asked, and plays as the test
+    /// says (a key doesn't change it). It takes one call at a time, so its
+    /// answer is on the bus before anything the test has it say after.
     struct Player {
-        name: &'static str,
-        asked: mpsc::Sender<(&'static str, &'static str)>,
-        status: Mutex<&'static str>,
+        conn: Connection,
+        /// While the test holds this, the player answers nothing.
+        state: Arc<Mutex<(&'static str, Does)>>,
     }
 
-    #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
     impl Player {
-        fn play_pause(&self) {
-            let _ = self.asked.send((self.name, "PlayPause"));
+        fn serve(&self, name: &'static str, asked: mpsc::Sender<Asked>, read: mpsc::Sender<&'static str>) {
+            let (conn, state) = (self.conn.clone(), self.state.clone());
+            let calls = zbus::blocking::MessageIterator::from(&conn);
+            std::thread::spawn(move || {
+                for call in calls.flatten().filter(|m| m.message_type() == zbus::message::Type::MethodCall) {
+                    let header = call.header();
+                    let command = [Command::PlayPause, Command::Next, Command::Previous].map(Command::method).into_iter().find(|c| header.member().is_some_and(|m| m == *c));
+                    if let Some(command) = command {
+                        let _ = asked.send((name, command));
+                    }
+                    let (status, does) = *state.lock().unwrap();
+                    let _ = match (does, command) {
+                        (Does::Hangs, _) => Ok(()),
+                        (Does::Fails, _) => conn.reply_error(&header, "org.freedesktop.DBus.Error.UnknownObject", &"No such object"),
+                        (Does::Refuses, Some(_)) => conn.reply_error(&header, "org.freedesktop.DBus.Error.NotSupported", &"Not now"),
+                        (Does::Plays, Some(_)) => conn.reply(&header, &()),
+                        (Does::Plays | Does::Refuses, None) => conn.reply(&header, &zvariant::Value::from(status)),
+                    };
+                    if command.is_none() {
+                        let _ = read.send(name);
+                    }
+                }
+            });
         }
 
-        fn next(&self) {
-            let _ = self.asked.send((self.name, "Next"));
+        fn does(&self, does: Does) {
+            self.state.lock().unwrap().1 = does;
         }
 
-        fn previous(&self) {
-            let _ = self.asked.send((self.name, "Previous"));
+        /// It now says `status`, as a player started or paused with the
+        /// mouse does.
+        fn plays(&self, status: &'static str) {
+            self.state.lock().unwrap().0 = status;
+            self.changed(&HashMap::from([("PlaybackStatus", zvariant::Value::from(status))]), &[]);
         }
 
-        #[zbus(property)]
-        fn playback_status(&self) -> String {
-            (*self.status.lock().unwrap()).to_owned()
+        /// It now has `status`, and says only that it changed.
+        fn announces(&self, status: &'static str) {
+            self.state.lock().unwrap().0 = status;
+            self.changed(&HashMap::new(), &["PlaybackStatus"]);
+        }
+
+        /// Once the bus has answered it after the signal, the bus has passed
+        /// the signal on (it reads each connection in order).
+        fn changed(&self, changed: &HashMap<&str, zvariant::Value<'_>>, invalidated: &[&str]) {
+            self.conn.emit_signal(None::<&str>, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", &(PLAYER, changed, invalidated)).unwrap();
+            let _: String = bus::call(&self.conn, DBUS, DBUS_PATH, DBUS, "GetId", &()).unwrap();
+        }
+
+        fn leaves(&self, name: &str) {
+            self.conn.release_name(format!("{PREFIX}{name}")).unwrap();
         }
     }
 
-    fn player(address: &str, name: &'static str, status: &'static str, asked: &mpsc::Sender<(&'static str, &'static str)>) -> Connection {
-        let player = Player { name, asked: asked.clone(), status: Mutex::new(status) };
-        zbus::blocking::connection::Builder::address(address).unwrap().name(format!("{PREFIX}{name}")).unwrap().serve_at(PATH, player).unwrap().build().unwrap()
+    /// A bus of the test's own, and what the players on it were asked.
+    struct Stage {
+        address: String,
+        asked: mpsc::Sender<Asked>,
+        heard: mpsc::Receiver<Asked>,
+        read: mpsc::Sender<&'static str>,
+        reads: mpsc::Receiver<&'static str>,
     }
 
-    /// `conn`'s player now says `status`, as a player started or paused
-    /// with the mouse does. Once the bus has answered `conn` after it, the
-    /// bus has passed the signal on (it reads each connection in order).
-    fn plays(conn: &Connection, status: &'static str) {
-        let iface = conn.object_server().interface::<_, Player>(PATH).unwrap();
-        *iface.get().status.lock().unwrap() = status;
-        zbus::block_on(iface.get().playback_status_changed(iface.signal_emitter())).unwrap();
-        let _: String = bus::call(conn, DBUS, DBUS_PATH, DBUS, "GetId", &()).unwrap();
+    impl Stage {
+        /// A player that joins the bus with `status`.
+        fn player(&self, name: &'static str, status: &'static str) -> Player {
+            let conn = zbus::blocking::connection::Builder::address(self.address.as_str()).unwrap().build().unwrap();
+            let player = Player { conn, state: Arc::new(Mutex::new((status, Does::Plays))) };
+            player.serve(name, self.asked.clone(), self.read.clone());
+            player.conn.request_name(format!("{PREFIX}{name}")).unwrap();
+            player
+        }
+
+        fn remote(&self, answer: Duration) -> Remote {
+            let address = self.address.clone();
+            Remote::start(move || zbus::blocking::connection::Builder::address(address.as_str())?.method_timeout(answer).build()).unwrap()
+        }
+
+        /// The next `n` players that have answered with their status.
+        fn answered(&self, n: usize) -> Vec<&'static str> {
+            let mut names: Vec<_> = (0..n).map(|_| self.reads.recv().unwrap()).collect();
+            names.sort_unstable();
+            names
+        }
+
+        /// The player `command` reaches.
+        fn press(&self, remote: &Remote, command: Command) -> Asked {
+            remote.send(command);
+            self.heard.recv().unwrap()
+        }
     }
 
-    /// The media keys go to the player playing, or else to the one that
-    /// played last, so the play key resumes what it paused, and a player
-    /// played and paused with the mouse in between counts too. Players
-    /// are two stand-ins on a bus of the test's own.
-    #[test]
-    fn a_key_goes_to_the_player_playing_or_else_the_one_that_played_last() {
+    /// `test` with a bus of its own, ended by the hang guard at most.
+    fn on_a_bus(test: impl FnOnce(&Stage) + Send + 'static) {
         let (done, finished) = mpsc::channel();
         let test = std::thread::spawn(move || {
             let dir = crate::test_dir::with_limit("mpris-", 103);
@@ -357,34 +619,8 @@ mod tests {
                     });
                 });
                 ready.recv().expect("private bus startup");
-
-                let (asked, heard) = mpsc::channel();
-                let a = player(&address, "a", "Paused", &asked);
-                let b = player(&address, "b", "Stopped", &asked);
-                let to = address.clone();
-                let remote = Remote::start(move || zbus::blocking::connection::Builder::address(to.as_str())?.build());
-                let press = |command| {
-                    remote.send(command);
-                    heard.recv().unwrap()
-                };
-
-                assert_eq!(press(Command::PlayPause), ("a", "PlayPause"), "with none played yet, the one paused");
-                plays(&b, "Playing");
-                assert_eq!(press(Command::Next), ("b", "Next"), "the one playing");
-                plays(&a, "Playing");
-                assert_eq!(press(Command::PlayPause), ("a", "PlayPause"), "of two playing, the one that started last");
-                plays(&a, "Paused");
-                assert_eq!(press(Command::PlayPause), ("b", "PlayPause"), "the one playing, over one paused since");
-                plays(&b, "Paused");
-                assert_eq!(press(Command::PlayPause), ("b", "PlayPause"), "the one the key paused resumes");
-                plays(&a, "Playing");
-                plays(&a, "Paused");
-                assert_eq!(press(Command::PlayPause), ("a", "PlayPause"), "the one played and paused with the mouse since");
-                a.release_name(format!("{PREFIX}a")).unwrap();
-                assert_eq!(press(Command::Previous), ("b", "Previous"), "the one left when the other has gone");
-
-                drop(remote);
-                drop((a, b));
+                let ((asked, heard), (read, reads)) = (mpsc::channel(), mpsc::channel());
+                test(&Stage { address: address.clone(), asked, heard, read, reads });
                 // (The bus stops as `stop` goes, a failed assertion's
                 // unwinding too.)
                 drop(stop);
@@ -396,5 +632,144 @@ mod tests {
             Err(mpsc::RecvTimeoutError::Disconnected) => std::panic::resume_unwind(test.join().unwrap_err()),
             Err(mpsc::RecvTimeoutError::Timeout) => panic!("hit the hang guard ({HANG_GUARD:?}) on the private bus"),
         }
+    }
+
+    /// The media keys go to the player playing, or else to the one that
+    /// played last, so the play key resumes what it paused, and a player
+    /// played and paused with the mouse in between counts too. Players
+    /// are two stand-ins on a bus of the test's own.
+    #[test]
+    fn a_key_goes_to_the_player_playing_or_else_the_one_that_played_last() {
+        on_a_bus(|stage| {
+            let a = stage.player("a", "Paused");
+            let b = stage.player("b", "Stopped");
+            let remote = stage.remote(HANG_GUARD);
+            let press = |command| stage.press(&remote, command);
+
+            assert_eq!(press(Command::PlayPause), ("a", "PlayPause"), "with none played yet, the one paused");
+            b.plays("Playing");
+            assert_eq!(press(Command::Next), ("b", "Next"), "the one playing");
+            a.plays("Playing");
+            assert_eq!(press(Command::PlayPause), ("a", "PlayPause"), "of two playing, the one that started last");
+            a.plays("Paused");
+            assert_eq!(press(Command::PlayPause), ("b", "PlayPause"), "the one playing, over one paused since");
+            b.plays("Paused");
+            assert_eq!(press(Command::PlayPause), ("b", "PlayPause"), "the one the key paused resumes");
+            a.plays("Playing");
+            a.plays("Paused");
+            assert_eq!(press(Command::PlayPause), ("a", "PlayPause"), "the one played and paused with the mouse since");
+            a.leaves("a");
+            assert_eq!(press(Command::Previous), ("b", "Previous"), "the one left when the other has gone");
+        });
+    }
+
+    /// A player that was playing before the thread connected (app_server
+    /// was reloaded with music on) and stopped with the mouse since is
+    /// the one that played last. Before, the thread knew nothing of it,
+    /// and the play key started another player.
+    #[test]
+    fn a_player_already_playing_at_the_start_counts() {
+        on_a_bus(|stage| {
+            let a = stage.player("a", "Playing");
+            let _b = stage.player("b", "Paused");
+            let remote = stage.remote(HANG_GUARD);
+            assert_eq!(stage.answered(2), ["a", "b"], "each asked at the start, before any key");
+            a.plays("Stopped");
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("a", "PlayPause"));
+        });
+    }
+
+    /// A player that hangs (paused in Activity Monitor) gets no key, and
+    /// the next player does. Before, it counted as the one that had just
+    /// stopped, so it got every key until it left the bus.
+    #[test]
+    fn a_player_that_hangs_keeps_no_key_from_the_others() {
+        // The one wait of the test, for an answer that never comes. The
+        // other player has as long to give its own.
+        const ANSWER: Duration = Duration::from_secs(10);
+        on_a_bus(|stage| {
+            let _b = stage.player("b", "Paused");
+            let remote = stage.remote(ANSWER);
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("b", "PlayPause"));
+
+            // It says it plays, and answers nothing.
+            let hung = stage.player("hung", "Paused");
+            hung.does(Does::Hangs);
+            hung.plays("Playing");
+
+            for press in ["first", "second"] {
+                assert_eq!(stage.press(&remote, Command::PlayPause), ("b", "PlayPause"), "the {press} key");
+            }
+        });
+    }
+
+    /// A player whose name is on the bus with nothing behind it, or that
+    /// refuses to play, doesn't keep the keys from the next player. Before,
+    /// its error counted as having just stopped, and each key it failed to
+    /// take made it the first choice for the next.
+    #[test]
+    fn a_player_that_fails_keeps_no_key_from_the_others() {
+        on_a_bus(|stage| {
+            let a = stage.player("a", "Playing");
+            let _b = stage.player("b", "Paused");
+            let remote = stage.remote(HANG_GUARD);
+            assert_eq!(stage.answered(2), ["a", "b"]);
+            a.does(Does::Fails);
+            for press in ["first", "second"] {
+                assert_eq!(stage.press(&remote, Command::PlayPause), ("b", "PlayPause"), "the {press} key, with a's object gone");
+            }
+
+            a.does(Does::Refuses);
+            a.plays("Playing");
+            a.plays("Paused");
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("a", "PlayPause"), "the one that played last, which refuses");
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("b", "PlayPause"), "the next key");
+        });
+    }
+
+    /// What players do while another is slow to answer counts after the
+    /// answers they gave before it, and a player that joins meanwhile
+    /// counts too. Before, the older answers counted last, and the one that
+    /// had joined was forgotten.
+    #[test]
+    fn what_players_do_during_a_slow_answer_counts_after_their_own() {
+        on_a_bus(|stage| {
+            let (a, b, slow) = (stage.player("a", "Playing"), stage.player("b", "Paused"), stage.player("slow", "Stopped"));
+            let held = slow.state.lock().unwrap();
+            let remote = stage.remote(HANG_GUARD);
+            assert_eq!(stage.answered(2), ["a", "b"]);
+            a.plays("Paused");
+            b.plays("Playing");
+            b.plays("Paused");
+            let c = stage.player("c", "Paused");
+            c.plays("Playing");
+            c.plays("Paused");
+            drop(held);
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("c", "PlayPause"), "the one that joined and played last");
+            c.leaves("c");
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("b", "PlayPause"), "the one that played last before it");
+        });
+    }
+
+    /// A player that says only that its status changed is asked for it at
+    /// once, so its place among the others is right at the next key.
+    #[test]
+    fn a_change_announced_without_its_value_counts() {
+        on_a_bus(|stage| {
+            let (a, b) = (stage.player("a", "Paused"), stage.player("b", "Paused"));
+            let remote = stage.remote(HANG_GUARD);
+            assert_eq!(stage.answered(2), ["a", "b"]);
+            for status in ["Playing", "Paused"] {
+                b.announces(status);
+                assert_eq!(stage.answered(1), ["b"]);
+            }
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("b", "PlayPause"));
+            assert_eq!(stage.answered(2), ["a", "b"]);
+            for status in ["Playing", "Paused"] {
+                a.announces(status);
+                assert_eq!(stage.answered(1), ["a"]);
+            }
+            assert_eq!(stage.press(&remote, Command::PlayPause), ("a", "PlayPause"));
+        });
     }
 }

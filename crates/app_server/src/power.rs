@@ -86,8 +86,9 @@ pub mod keys {
     /// it. An ASUS laptop's sends KEY_CAMERA instead (asus_keys.rs).
     pub const CAMERA_ACCESS_TOGGLE: u32 = 589;
     /// The playback keys, on an Apple keyboard's F7 to F9, a Logitech MX
-    /// Keys' F8 to F10 and most other keyboards. Each goes to a player on
-    /// the session bus (`olo_system::media::Remote`).
+    /// Keys' F8 to F10 and most other keyboards. In the person's session
+    /// each goes to a player on the session bus
+    /// (`olo_system::media::Remote`).
     pub const NEXT_SONG: u32 = 163;
     pub const PLAY_PAUSE: u32 = 164;
     pub const PREVIOUS_SONG: u32 = 165;
@@ -399,7 +400,7 @@ impl Power {
             airplane: false,
             camera_off: false,
             camera_watched: false,
-            media: is_session.then(olo_system::media::Remote::session),
+            media: is_session.then(olo_system::media::Remote::session).flatten(),
             presence_tx,
             presence_rx,
             presence_stop: None,
@@ -1706,11 +1707,13 @@ impl<B: Backend> AnvilState<B> {
     /// program. True if `key` was one (then it is not passed to clients;
     /// both press and release are taken).
     pub fn media_key(&mut self, key: u32, pressed: bool) -> bool {
-        use olo_system::media::Command;
         // (While a remote device has the session, the computer's own
         // keyboard reaches nothing: these keys are the device's, or a
         // program's synthetic ones.)
         if self.remote_desktop.holds() && keys::THE_COMPUTERS.contains(&key) {
+            return true;
+        }
+        if self.playback_key(key, pressed) {
             return true;
         }
         let action: fn(&mut Self) = match key {
@@ -1722,12 +1725,6 @@ impl<B: Backend> AnvilState<B> {
             keys::MIC_MUTE => |s| s.volume_key(Job::ToggleMicMute),
             keys::RFKILL => |s| s.volume_key(Job::ToggleAirplane),
             keys::CAMERA_ACCESS_TOGGLE => |s| s.camera_key(),
-            keys::PLAY_PAUSE => |s| s.media_command(Command::PlayPause),
-            keys::PLAY_CD => |s| s.media_command(Command::Play),
-            keys::PAUSE_CD => |s| s.media_command(Command::Pause),
-            keys::STOP_CD => |s| s.media_command(Command::Stop),
-            keys::NEXT_SONG => |s| s.media_command(Command::Next),
-            keys::PREVIOUS_SONG => |s| s.media_command(Command::Previous),
             keys::SWITCH_VIDEO_MODE => |s| s.spawn_program("olo-preferences", &["display"]),
             keys::EMOJI_PICKER => |s| s.spawn_program("olo-emoji-picker", &["--toggle"]),
             keys::NOTIFICATION_CENTER => |s| s.spawn_program("olo-notifications", &["--history"]),
@@ -1772,6 +1769,29 @@ impl<B: Backend> AnvilState<B> {
         true
     }
 
+    /// A playback key's command, sent to the player it is for. True if
+    /// `key` was one and was taken. Outside the person's session no player
+    /// is followed, because a headless screen without a bus of its own
+    /// shares the person's bus, and a key there would stop their music.
+    /// The window with the keyboard gets the key there.
+    fn playback_key(&self, key: u32, pressed: bool) -> bool {
+        use olo_system::media::Command;
+        let command = match key {
+            keys::PLAY_PAUSE => Command::PlayPause,
+            keys::PLAY_CD => Command::Play,
+            keys::PAUSE_CD => Command::Pause,
+            keys::STOP_CD => Command::Stop,
+            keys::NEXT_SONG => Command::Next,
+            keys::PREVIOUS_SONG => Command::Previous,
+            _ => return false,
+        };
+        let Some(remote) = &self.power.media else { return false };
+        if pressed {
+            remote.send(command);
+        }
+        true
+    }
+
     /// Whether `key` may open its program or the overview. Not where
     /// command shortcuts can't start (`keyboard_free_for`): over the lock
     /// screen, in the login screen's session or in Olo Rescue, nor while
@@ -1806,17 +1826,6 @@ impl<B: Backend> AnvilState<B> {
             return;
         }
         self.power.send(Job::CameraUnserved);
-    }
-
-    /// Sends a playback key's command to the player it is for. Outside the
-    /// person's session no player is touched, because a headless screen
-    /// without a bus of its own shares the person's bus, and a key there
-    /// would stop their music.
-    fn media_command(&mut self, command: olo_system::media::Command) {
-        match &self.power.media {
-            Some(remote) => remote.send(command),
-            None => info!(?command, "playback key (simulated: not the session)"),
-        }
     }
 
     /// At start: the camera service's outcomes followed, where it's
