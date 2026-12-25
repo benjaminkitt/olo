@@ -418,6 +418,17 @@ struct ListedScreens {
     verified: Option<(u64, Instant, Vec<RemoteScreenInfo>)>,
 }
 
+/// How many times one request asks for the list, where a change overtakes each answer.
+const LIST_ATTEMPTS: usize = 3;
+
+/// Why one asking gave no current list ([`ScreenManager::list_once`]).
+enum Unlisted {
+    /// `olo-screen` gave no list that can be read.
+    Unavailable,
+    /// It gave one, but a change came while it was asked, and no later list is verified yet.
+    Overtaken,
+}
+
 impl ListedScreens {
     fn invalidate(&mut self) {
         self.generation += 1;
@@ -734,8 +745,23 @@ impl ScreenManager {
         self.list_checked(false).unwrap_or_else(|| self.listed.lock().unwrap_or_else(|e| e.into_inner()).verified.as_ref().map(|(_, _, screens)| screens.clone()).unwrap_or_default())
     }
 
-    /// None if there is no current verified list of the account's screens.
+    /// None if there is no current verified list of the account's screens. An answer that a
+    /// change overtook may be from before it, so the list is asked for again. (It was taken
+    /// for no answer: a run that ended while the list was asked for made the account's
+    /// screens unavailable, though `olo-screen` had listed them.)
     pub(crate) fn list_checked(&self, fresh: bool) -> Option<Vec<RemoteScreenInfo>> {
+        for _ in 0..LIST_ATTEMPTS {
+            match self.list_once(fresh) {
+                Ok(screens) => return Some(screens),
+                Err(Unlisted::Unavailable) => return None,
+                Err(Unlisted::Overtaken) => {}
+            }
+        }
+        None
+    }
+
+    /// [`Self::list_checked`], `olo-screen` asked once at most.
+    fn list_once(&self, fresh: bool) -> Result<Vec<RemoteScreenInfo>, Unlisted> {
         let generation = {
             let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
             if !fresh
@@ -743,7 +769,7 @@ impl ScreenManager {
                 && *generation == listed.watermark
                 && at.elapsed() < LISTED_FOR
             {
-                return Some(screens.clone());
+                return Ok(screens.clone());
             }
             listed.generation += 1;
             listed.generation
@@ -756,10 +782,14 @@ impl ScreenManager {
         };
         let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
         if generation < listed.watermark {
-            return listed.verified.as_ref().filter(|(generation, _, _)| *generation == listed.watermark).map(|(_, _, screens)| screens.clone());
+            return match &listed.verified {
+                Some((verified, _, screens)) if *verified == listed.watermark => Ok(screens.clone()),
+                _ if answered.is_some() => Err(Unlisted::Overtaken),
+                _ => Err(Unlisted::Unavailable),
+            };
         }
         listed.watermark = generation;
-        let said = answered?;
+        let said = answered.ok_or(Unlisted::Unavailable)?;
         let mut screens: Vec<RemoteScreenInfo> = said
             .iter()
             .filter_map(|s| {
@@ -778,7 +808,7 @@ impl ScreenManager {
             let _ = self.db.remove_screen(&gone.screen_id);
         }
         listed.verified = Some((generation, asked, screens.clone()));
-        Some(screens)
+        Ok(screens)
     }
 
     /// `olo-screen` with `args`, run in an agent's run by its supervisor, its screens

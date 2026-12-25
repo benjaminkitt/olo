@@ -15685,6 +15685,54 @@ fi
     }
 
     #[test]
+    fn issue209_a_request_overtaken_by_a_change_lists_the_account_again() {
+        let (engine, _dir) = test_engine();
+        let bin = engine.screens.prefix().join("bin");
+        assert!(bin.starts_with(&engine.home_dir));
+        std::fs::create_dir_all(&bin).unwrap();
+        // The first two lists read the state and are held until they are let go (or for 75 s,
+        // so a failed test ends).
+        write_fake_script(
+            &bin,
+            "olo-screen",
+            r#"#!/bin/sh
+set -eu
+cd "$XDG_RUNTIME_DIR"
+state=$(cat state)
+for held in request change; do
+    if mkdir "$held" 2>/dev/null; then
+        touch "$held/asked"
+        tries=0
+        while [ ! -f "$held/go" ] && [ "$tries" -lt 3750 ]; do sleep 0.02; tries=$((tries + 1)); done
+        break
+    fi
+done
+printf '[{"name":"web","state":"%s"}]\n' "$state"
+"#,
+        );
+        let runtime = engine.screens.runtime().to_owned();
+        std::fs::write(runtime.join("state"), "running").unwrap();
+        let asked = |held: &str| until("its list is asked for", 75, &|| runtime.join(held).join("asked").exists());
+        let go = |held: &str| std::fs::write(runtime.join(held).join("go"), "").unwrap();
+        let answer = std::thread::scope(|scope| {
+            let request = scope.spawn(|| engine.inventory_for_request());
+            asked("request");
+            // The change, as the runs' watch tells it: its own list is still being read when
+            // the request's is answered.
+            std::fs::write(runtime.join("state"), "stopped").unwrap();
+            let change = scope.spawn(|| engine.screens_changed());
+            asked("change");
+            go("request");
+            let answer = request.join().unwrap();
+            go("change");
+            change.join().unwrap();
+            answer
+        });
+        assert!(answer.complete && answer.account_complete, "a list that was answered was called unavailable: {answer:?}");
+        assert!(answer.screens.iter().any(|s| s.screen_id == "web" && !s.running), "the request was given the list from before the change: {answer:?}");
+    }
+
+    #[test]
     fn issue209_unavailable_screen_source_preserves_the_inventory() {
         use std::io::{BufRead as _, Write as _};
         use std::os::unix::fs::PermissionsExt as _;
