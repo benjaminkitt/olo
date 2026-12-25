@@ -29631,6 +29631,15 @@ file in one read) and:
   `ignored`, by name or command), Show in Activity Monitor (`--inspect`),
   Stop Process (TERM, then KILL after 3 s). Not asked again after an
   upgrade.
+  - **Stop Process goes by more than the process's number** (`stop.rs`).
+    The alert can be open for hours, and the kernel gives the number of a
+    process that has ended to another one. So the alert also keeps when
+    the process started. Stop opens a pidfd for the number, then checks
+    that the process there started at that time, and sends both signals
+    through that pidfd. If the process has ended, nothing is sent. If its
+    pidfd can't be opened or its start can't be read, nothing is sent
+    either, and the log says why: there is no `kill` by number to fall
+    back on.
 
 **The embedded controller, watched** (`ecwatch.rs`,
 `olo_system::ec_storm`; always on, whatever Performance says: it isn't

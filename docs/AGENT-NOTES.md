@@ -1210,6 +1210,30 @@ it is read. The service reads the pid from the pidfd's
 `/proc/self/fdinfo` entry, checks the program at that pid, and then
 polls the pidfd: readable means the process ended during the check.
 
+### A process's number used again: what the kernel does, and a test of it (2026-12-25)
+
+Seen on kernel 7.3 while mending the supervisor's Stop Process
+(`apps/supervisor/src/stop.rs`):
+- `/proc/PID` exists again as soon as another process has the number, so
+  "is `/proc/PID` still there" doesn't say that the first one runs. A
+  pidfd opened on the first one answers `ESRCH` to a signal.
+- Threads get their numbers from the same series. `kill(TID)` ends the
+  whole process that the thread belongs to. `pidfd_open(TID, 0)` is refused
+  with `ENOENT`.
+- A process that has ended keeps its number, its `/proc/PID` and its
+  start time until its parent waits for it. A signal to it through a
+  pidfd succeeds. `poll` on the pidfd says at once that it has ended.
+- The start time in `/proc/PID/stat` counts hundredths of a second. Two
+  processes that start in the same one can't be told apart by number and
+  start.
+
+A test can have a number used again without root and without starting
+four million processes: run the test program in `unshare --user
+--map-root-user --pid --fork --mount-proc --kill-child`, wait for the
+first process, write its number less one to
+`/proc/sys/kernel/ns_last_pid`, and start the next one. It gets that
+number.
+
 ### A stopped program's menus socket (2026-12-21, #162)
 
 A test or picture that stops a kit program (`SIGSTOP`, as a program

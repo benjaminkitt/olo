@@ -13,8 +13,9 @@
 //!   as the active window changes (app_server's events).
 //! - **Watchdog** (`detect`): stuck processes, leaks, memory the system
 //!   is short of, zombies, each from several signals with evidence and a
-//!   confidence; an urgent one asks in an alert (Stop Process, Show in
-//!   Activity Monitor, Ignore This Process), once a process and kind.
+//!   confidence; an urgent one asks in an alert (Stop Process (`stop`),
+//!   Show in Activity Monitor, Ignore This Process), once a process and
+//!   kind.
 //!
 //! What it does is published in `olo-supervisor.json` (the runtime
 //! folder) for Deskbar, Activity Monitor and agents; `--status [--json]`
@@ -29,6 +30,7 @@ mod power_budget;
 mod priority;
 mod sample;
 mod starts;
+mod stop;
 mod who;
 
 use olo_sync::Mutex;
@@ -85,8 +87,8 @@ fn now_secs() -> u64 {
 
 /// What the app hears.
 enum Msg {
-    /// A finding to ask the person about.
-    Urgent(Finding),
+    /// A finding to ask the person about, and when its process started.
+    Urgent(Finding, u64),
 }
 
 /// One process followed.
@@ -349,8 +351,9 @@ struct Supervisor {
     settings: Arc<Mutex<PerformanceSettings>>,
     /// The active window's app, and those that have had the active window.
     windows: Arc<Mutex<Windows>>,
-    /// Asks the person about an urgent finding.
-    urgent: Box<dyn Fn(Finding) + Send>,
+    /// Asks the person about an urgent finding, whose process started then
+    /// (its number may be another one's by the time they choose).
+    urgent: Box<dyn Fn(Finding, u64) + Send>,
     /// Where what it does is published.
     state: PathBuf,
     /// Nobody is asked until it is set.
@@ -442,7 +445,7 @@ impl Supervisor {
         group: group::Group,
         state: PathBuf,
         only_under: Option<i32>,
-        urgent: Box<dyn Fn(Finding) + Send>,
+        urgent: Box<dyn Fn(Finding, u64) + Send>,
     ) -> Supervisor {
         // SAFETY: plain getuid.
         let uid = unsafe { libc::getuid() };
@@ -1727,7 +1730,7 @@ impl Supervisor {
             let start = self.followed.get(&f.pid).map_or(0, |x| x.start);
             let before = self.asked_before.iter().any(|(pid, name, kind)| *pid == f.pid && *name == f.name && *kind == f.kind);
             if f.urgent && settings.alerts && !self.olo_pid(f.pid) && self.asked.insert((f.pid, start, f.kind)) && !before {
-                (self.urgent)(f.clone());
+                (self.urgent)(f.clone(), start);
             }
         }
         self.findings = found;
@@ -2179,8 +2182,9 @@ fn alert_text(f: &Finding) -> String {
     format!("“{}” ({}): {}\n{}\n({:.0}% sure.)", f.name, f.pid, f.summary, evidence.join("\n"), f.confidence * 100.0)
 }
 
-/// What the person chose for a finding.
-fn chose(f: &Finding, choice: usize) {
+/// What the person chose for a finding about the process that started at
+/// `start`.
+fn chose(f: &Finding, start: u64, choice: usize) {
     match choice {
         0 => {
             let name = f.name.clone();
@@ -2198,18 +2202,18 @@ fn chose(f: &Finding, choice: usize) {
             });
         }
         1 => show_in_activity_monitor(f.pid),
-        _ => stop(f.pid, f.name.clone()),
+        _ => stop::stop(f.pid, start, f.name.clone()),
     }
 }
 
 /// Asks the person about an urgent finding (an alert of the program's
 /// own, on a looper of its own; closing it from its tab is no choice).
-fn ask(f: Finding) {
+fn ask(f: Finding, start: u64) {
     let icon = if f.kind == FindingKind::Zombies { "warning" } else { "stop" };
     let text = alert_text(&f);
     widgets::open_app_alert(f.kind.title(), icon, &text, BUTTONS, move |choice| {
         if let Some(choice) = choice {
-            chose(&f, choice);
+            chose(&f, start, choice);
         }
     });
 }
@@ -2227,24 +2231,6 @@ fn show_in_activity_monitor(pid: i32) {
             tracing::warn!("supervisor: can't open Activity Monitor: {e}");
         }
     }
-}
-
-/// Ask `pid` to end, and make it if it hasn't in a few seconds (one of
-/// the person's own: it is theirs to stop).
-fn stop(pid: i32, name: String) {
-    std::thread::spawn(move || {
-        // SAFETY: plain kill on a pid the person chose to stop.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(100));
-            if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
-                return;
-            }
-        }
-        tracing::info!("supervisor: {name} ({pid}) didn't end when asked; killing it");
-        // SAFETY: as above.
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-    });
 }
 
 /// `--status`: what the running supervisor published.
@@ -2327,7 +2313,7 @@ fn main() -> std::process::ExitCode {
             group::Group::new(),
             SupervisorState::path(),
             std::env::var("OLO_SUPERVISOR_ONLY_UNDER").ok().and_then(|p| p.parse().ok()),
-            Box::new(move |finding| proxy.send(Msg::Urgent(finding))),
+            Box::new(move |finding, start| proxy.send(Msg::Urgent(finding, start))),
         );
         sup.windows_now = Box::new(windows_now);
         sup.units = Some(Units::of_the_session());
@@ -2366,8 +2352,8 @@ fn main() -> std::process::ExitCode {
         drop(go);
         olo_kit::message_handler(app, move |message, _| {
             if let Ok(msg) = message.downcast::<Msg>() {
-                let Msg::Urgent(f) = *msg;
-                ask(f);
+                let Msg::Urgent(f, start) = *msg;
+                ask(f, start);
             }
         });
     });
@@ -2482,14 +2468,28 @@ mod fixtures {
     /// Ends process `pid`, which a test's child started, and waits until it
     /// has.
     pub fn end(pid: i32) {
-        // SAFETY: a new descriptor, owned here at once; a signal to a
-        // process of this test's; one descriptor open for the whole poll.
+        until_ended(pid, || {
+            // SAFETY: a signal to a process of this test's.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        });
+    }
+
+    /// How `child` ended, once it has.
+    pub fn end_of(child: &mut Child) -> std::process::ExitStatus {
+        until_ended(child.id() as i32, || {});
+        child.wait().unwrap()
+    }
+
+    /// Waits until process `pid`, a test's own, has ended after `f`.
+    fn until_ended(pid: i32, f: impl FnOnce()) {
+        // SAFETY: a new descriptor, owned here at once; one descriptor open
+        // for the whole poll.
         unsafe {
             use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
             let process = libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32;
             assert!(process >= 0, "{}", std::io::Error::last_os_error());
             let process = OwnedFd::from_raw_fd(process);
-            libc::kill(pid, libc::SIGKILL);
+            f();
             let mut ended = libc::pollfd { fd: process.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             assert_eq!(libc::poll(&mut ended, 1, HANG_GUARD.as_millis() as i32), 1, "hang guard waiting for {pid} to end");
         }
@@ -2767,7 +2767,7 @@ mod look_tests {
             group::Group::with(None, String::new(), PathBuf::new(), None),
             state.to_owned(),
             Some(under),
-            Box::new(|_| {}),
+            Box::new(|_, _| {}),
         );
         sup.windows_now = Box::new(|| Some(Vec::new()));
         sup
@@ -5068,6 +5068,39 @@ mod look_tests {
         starts.follow(None);
         let after = Build::start(dir.path(), "my-start");
         assert_eq!(runs(after.pids()[0]), runs(0));
+    }
+
+    /// Stop Process, in the alert that a look asks for, ends the process that
+    /// the look found.
+    #[test]
+    fn stop_process_in_the_alert_ends_what_was_found() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let dir = fixtures::scratch("olo-supervisor-alert-");
+        let program = fixtures::program(dir.path(), "a) R 1 (b");
+        let mut child = std::process::Command::new(program).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let pid = child.id() as i32;
+        let mut sup = supervisor_under(pid, "my-build", &dir.path().join("state.json"));
+        {
+            let mut settings = sup.settings.lock().unwrap();
+            settings.watchdog = true;
+            // (Any process holds too much memory, and the system is short.)
+            let th = &mut settings.thresholds;
+            (th.memory_share, th.memory_available, th.memory_stall) = (0.0, 100.0, 0.0);
+        }
+        let (alert, alerts) = std::sync::mpsc::channel();
+        sup.urgent = Box::new(move |finding, start| alert.send((finding, start)).unwrap());
+        // (A look at a busy computer may end before it comes to this one.)
+        let guard = Instant::now() + fixtures::HANG_GUARD;
+        let (finding, start) = loop {
+            sup.tick();
+            if let Ok(asked) = alerts.try_recv() {
+                break asked;
+            }
+            assert!(Instant::now() < guard, "hang guard waiting for a look to ask about {pid}");
+        };
+        assert_eq!(finding.pid, pid);
+        chose(&finding, start, BUTTONS.iter().position(|b| *b == "Stop Process").unwrap());
+        assert_eq!(fixtures::end_of(&mut child).signal(), Some(libc::SIGTERM));
     }
 
     /// A build that starts between two looks, where the kernel says so and
